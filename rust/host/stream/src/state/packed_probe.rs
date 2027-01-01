@@ -307,11 +307,13 @@ impl Host {
         &self,
         config: &Config,
         negotiated: &butterpollo_media_policy::rtsp::Negotiated,
+        native: bool,
         probe: PackedProbe,
     ) -> Result<()> {
         self.announce_on(
             config,
             negotiated,
+            native,
             #[cfg(target_os = "linux")]
             butterpollo_win_graphics::encoder::stream_vendor(config),
             probe,
@@ -322,6 +324,7 @@ impl Host {
         &self,
         config: &Config,
         negotiated: &butterpollo_media_policy::rtsp::Negotiated,
+        native: bool,
         #[cfg(target_os = "linux")] vendor: Option<u32>,
         probe: impl FnOnce(
             &Config,
@@ -336,7 +339,25 @@ impl Host {
         if vendor.is_some_and(butterpollo_media_policy::encoder_gpu::is_amd) {
             return butterpollo_win_graphics::encoder::packed_amd(config, negotiated);
         }
-        let _probe = self.optional_probe.lock().unwrap();
+        // Only native PLAY holds the launch turn here. A GameStream ANNOUNCE
+        // belongs to an earlier turn and must not observe another player's stop.
+        let stopped = || self.stop.load(Ordering::Acquire) || (native && self.launch_stopped());
+        let _probe = if native {
+            loop {
+                anyhow::ensure!(!stopped(), "launch stopped before picture probe");
+                match self.optional_probe.try_lock() {
+                    Ok(guard) => break guard,
+                    Err(std::sync::TryLockError::WouldBlock) => {
+                        std::thread::sleep(Duration::from_millis(10))
+                    }
+                    Err(std::sync::TryLockError::Poisoned(_)) => {
+                        anyhow::bail!("picture probe failed")
+                    }
+                }
+            }
+        } else {
+            self.optional_probe.lock().unwrap()
+        };
         let active_video = || {
             self.sessions.lock().unwrap().active.values().any(|s| {
                 !s.stopping() && s.launch.role != butterpollo_session::session::Role::InputOnly
@@ -352,9 +373,7 @@ impl Host {
             );
             return Ok(());
         }
-        probe(config, negotiated, &|| {
-            self.stop.load(Ordering::Acquire) || active_video()
-        })
+        probe(config, negotiated, &|| stopped() || active_video())
     }
 
     /// Offer what a probe of the `probed` modes found, beside the modes it
@@ -548,6 +567,7 @@ mod tests {
             .announce_on(
                 &Config::default(),
                 &Default::default(),
+                false,
                 Some(butterpollo_media_policy::encoder_gpu::AMD_VENDOR),
                 |_, _, _| panic!("a second AMD encoder immediately before PLAY"),
             )
@@ -564,6 +584,7 @@ mod tests {
             .announce_on(
                 &Config::default(),
                 &Default::default(),
+                false,
                 Some(butterpollo_media_policy::encoder_gpu::NVIDIA_VENDOR),
                 |_, _, _| {
                     called.store(true, Ordering::Release);
@@ -572,6 +593,40 @@ mod tests {
             )
             .unwrap();
         assert!(called.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn native_stream_launch_stop_interrupts_picture_probe_and_lock_wait() {
+        let f = Fixture::new();
+        let _launch = f.host.launch_started("player");
+        f.host
+            .announce_on(
+                &Config::default(),
+                &Default::default(),
+                true,
+                #[cfg(target_os = "linux")]
+                None,
+                |_, _, stop| {
+                    assert!(!stop());
+                    f.host.stop_launch_for_shutdown();
+                    assert!(stop());
+                    Ok(())
+                },
+            )
+            .unwrap();
+        let _guard = f.host.optional_probe.lock().unwrap();
+        assert!(
+            f.host
+                .announce_on(
+                    &Config::default(),
+                    &Default::default(),
+                    true,
+                    #[cfg(target_os = "linux")]
+                    None,
+                    |_, _, _| panic!("the stopped launch cannot enter another probe"),
+                )
+                .is_err()
+        );
     }
 
     #[test]
@@ -588,6 +643,7 @@ mod tests {
             .announce_on(
                 &config,
                 &negotiated,
+                false,
                 #[cfg(target_os = "linux")]
                 None,
                 |_, _, _| {
@@ -615,6 +671,7 @@ mod tests {
             host.announce_on(
                 &Config::default(),
                 &Default::default(),
+                false,
                 #[cfg(target_os = "linux")]
                 None,
                 |_, _, _| {

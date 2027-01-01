@@ -140,6 +140,7 @@ impl Host {
         }
         let host = self.clone();
         let (config, requested) = (config.clone(), stream.clone());
+        let native = launch.transport == butterpollo_session::session::Transport::Native;
         let result = tokio::task::spawn_blocking(move || {
             // Never queue a one-card launch behind an optional hardware probe.
             if !several_cards(&capture::gpus()?) {
@@ -151,7 +152,7 @@ impl Host {
             }
             let selected = probe_options(&config, virtual_mode, output);
             butterpollo_win_io::input::on_input_desktop(|| {
-                host.announce_on(&selected, &requested, |cfg, stream, stop| {
+                host.announce_on(&selected, &requested, native, |cfg, stream, stop| {
                     host.check_display_codec(cfg, stream, stop)
                 })
             })

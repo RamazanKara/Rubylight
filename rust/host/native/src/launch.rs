@@ -188,7 +188,13 @@ fn play(
     let service = &device.service;
     let (request, settings) = plan::prepare(&link.hello, &launch)?;
     let resume = launch.running.is_some();
+    let audio = tokio::runtime::Handle::current().block_on(negotiate::probe_play_audio(
+        &service.h,
+        &request,
+        settings.clone(),
+    ));
     let protocol = Native {
+        audio: std::cell::Cell::new(Some(audio)),
         device,
         link,
         launch,
@@ -206,6 +212,7 @@ fn play(
 }
 
 struct Native<'a> {
+    audio: std::cell::Cell<Option<negotiate::AudioProbe>>,
     device: &'a Device,
     link: &'a Arc<Link>,
     launch: api::Launch,
@@ -344,7 +351,8 @@ impl Native<'_> {
         let media = service.pipeline.as_ref().context("missing media workers")?;
         let mut n = self.settings.clone();
         h.sessions.lock().unwrap().claim(&launch.id)?;
-        let (dolby, _, check) = negotiate::probe_audio(h, launch, || Some(n.clone()), None).await?;
+        // Preserve the launch's permission checks and rollback on a probe failure.
+        let (dolby, _, check) = self.audio.take().context("missing audio probe")??;
         if let Some(refused) = negotiate::check(
             h,
             launch,
@@ -371,6 +379,7 @@ impl Native<'_> {
             }
             .into());
         }
+        ensure!(!h.launch_stopped(), "launch stopped during media checks");
         ensure!(
             self.link.live() && self.device.viewer(),
             LaunchRefusal::Unpaired

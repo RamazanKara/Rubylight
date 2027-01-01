@@ -78,6 +78,22 @@ pub fn is_superseded(h: &Shared, launch: &Launch) -> bool {
             }))
 }
 
+pub type AudioProbe = Result<(u8, u8, Option<Result<()>>)>;
+
+/// Native play already carries an announcement and rejects isolated games.
+/// Keep FFmpeg library loading and codec checks outside the shared launch turn.
+pub async fn probe_play_audio(
+    h: &Shared,
+    request: &super::LaunchRequest,
+    stream: Negotiated,
+) -> AudioProbe {
+    let surround = request
+        .surround_audio_info
+        .as_deref()
+        .and_then(crate::stream::audio_encoder::surround_audio_info);
+    probe_audio_for(h, surround, false, Some(stream), None).await
+}
+
 /// Probe off the async worker. The chosen codec's check is consumed only after
 /// the stream and its extensions pass validation.
 pub async fn probe_audio(
@@ -85,13 +101,28 @@ pub async fn probe_audio(
     launch: &Launch,
     announcement: impl FnOnce() -> Option<Negotiated>,
     host_header: Option<&str>,
-) -> Result<(u8, u8, Option<Result<()>>)> {
+) -> AudioProbe {
+    probe_audio_for(
+        h,
+        launch.options.surround_audio_info,
+        launch.isolated,
+        announcement(),
+        host_header,
+    )
+    .await
+}
+
+async fn probe_audio_for(
+    h: &Shared,
+    surround: Option<u32>,
+    isolated: bool,
+    announced: Option<Negotiated>,
+    host_header: Option<&str>,
+) -> AudioProbe {
     use crate::stream::audio_encoder::{check_announce, dolby_codecs, launch_channels};
     let directory = ffmpeg_directory(h);
-    let channels = launch_channels(launch.options.surround_audio_info);
-    let announced = announcement();
+    let channels = launch_channels(surround);
     let host_header = host_header.map(str::to_owned);
-    let isolated = launch.isolated;
     #[cfg(any(test, feature = "test-support"))]
     let panics = h
         .reconnect_fixture()
@@ -358,6 +389,7 @@ pub async fn check(
             let probe_host = h.clone();
             let probe_config = config.clone();
             let probe_negotiated = negotiated.clone();
+            let native = launch.transport == super::Transport::Native;
             #[cfg(windows)]
             let prepared = crate::state::display_codec::prepared_output(launch);
             match tokio::task::spawn_blocking(move || {
@@ -376,6 +408,7 @@ pub async fn check(
                 probe_host.probe_packed_for_announce(
                     &probe_config,
                     &probe_negotiated,
+                    native,
                     |cfg, neg, cancel| {
                         butterpollo_win_graphics::codec_probe::packed_with(
                             cfg,

@@ -89,6 +89,8 @@ pub(super) fn restored_all(
 pub(super) enum RecoverScope {
     /// Skip live entries owned by this running process (only replay `stale` leftovers).
     StaleOnlyIfOwned,
+    /// The crash watcher has no background audio watcher of its own.
+    Crashed,
     /// Replay every entry in the journal, even when this process owns the journal, and
     /// forget what concerns the displays whatever comes of it (`reset()`).
     All,
@@ -120,7 +122,7 @@ pub(super) fn recover_crashed(path: &Path) -> Result<()> {
             // None are waited for that this host made since.
             || dpi::wait_for_virtual_displays(dpi::LEAVE_AFTER_CRASH, dpi::in_use),
         )?;
-        recover_inline(path, RecoverScope::StaleOnlyIfOwned)
+        recover_inline(path, RecoverScope::Crashed)
     })
 }
 
@@ -230,7 +232,7 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
     }
     let mut journal: Journal = serde_json::from_slice(&std::fs::read(path)?)?;
     let current_pid = std::process::id();
-    let stale_only = matches!(scope, RecoverScope::StaleOnlyIfOwned) && journal.pid == current_pid;
+    let stale_only = !matches!(scope, RecoverScope::All) && journal.pid == current_pid;
     let forget = matches!(scope, RecoverScope::All);
     let directory = path.parent().context("journal directory missing")?;
     let mut failures = Vec::new();
@@ -241,17 +243,29 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
     };
     // A failed display read must not block or repeat unrelated restoration.
     let mut recovered_hook = false;
-    for (what, flag, restore) in [
+    let mut deferred_audio = None;
+    let restores_layout = journal
+        .entries
+        .values()
+        .any(|e| (!stale_only || e.stale) && e.arrangement.is_some());
+    for (what, flag, restore, retry_after_layout) in [
         (
             "frame limiter",
             (|e: &mut Entry| &mut e.external) as fn(&mut Entry) -> &mut bool,
             desktop.hooks.limiter,
+            false,
         ),
-        ("audio routing", |e| &mut e.audio, desktop.hooks.audio),
+        (
+            "audio routing",
+            |e| &mut e.audio,
+            desktop.hooks.audio,
+            restores_layout,
+        ),
         (
             "microphone routing",
             |e| &mut e.microphone,
             desktop.hooks.microphone,
+            false,
         ),
     ] {
         if journal
@@ -261,7 +275,11 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
         {
             let result = restored_all(&mut journal, stale_only, flag, restore(directory));
             recovered_hook |= result.is_ok();
-            step(what, result);
+            if retry_after_layout && result.is_err() {
+                deferred_audio = Some((what, flag, restore, result));
+            } else {
+                step(what, result);
+            }
         }
     }
 
@@ -277,6 +295,9 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
     let shown = match before_layout_replay(path, &mut journal, stale_only, desktop.capture) {
         Ok(found) => found,
         Err(error) => {
+            if let Some((what, _, _, result)) = deferred_audio {
+                step(what, result);
+            }
             step("display snapshot", Err(error));
             if !forget && !recovered_hook {
                 bail!("display recovery incomplete: {}", failures.join("; "));
@@ -663,6 +684,23 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
                 Err(anyhow::anyhow!("did not stay on {}", owed.join(", "))),
             );
         }
+    }
+    // HDMI audio may only become available once the arrangement and
+    // display settings have settled. A standalone crash watcher exits here.
+    if let Some((what, flag, restore, _)) = deferred_audio {
+        let mut result = restore(directory);
+        if scope == RecoverScope::Crashed {
+            // The monitor can be active seconds before the HDMI handshake
+            // finishes. Only the standalone watcher waits here.
+            for ms in [250, 500, 1000, 2000] {
+                if result.is_ok() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(ms));
+                result = restore(directory);
+            }
+        }
+        step(what, restored_all(&mut kept, stale_only, flag, result));
     }
     // After the last step, as each of them can move a display.
     let mut pending_layouts = kept

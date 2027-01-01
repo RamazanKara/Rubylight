@@ -112,6 +112,21 @@ static NEXT_ROUTE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 /// start at 1.
 const DETACHED: u64 = 0;
 
+/// Run once before clients can launch. If setup left the virtual speakers
+/// behind in an older version, use the normal recovery path and watcher.
+pub fn check_startup_speakers(directory: &Path) -> Result<()> {
+    recover_inner_with(&PLAYBACK_SETUP, &ACTIVE, directory, |directory| {
+        let _com = crate::os_helpers::ComGuard::new()?;
+        if journal::check_startup(directory, &defaults()?, &endpoints()?)? {
+            hooks::mark_audio(true)?;
+            if restore(directory).is_ok() {
+                hooks::mark_audio(false)?;
+            }
+        }
+        Ok(())
+    })
+}
+
 pub fn recover(directory: &Path) -> Result<()> {
     recover_inner_report(directory, false).0
 }
@@ -363,9 +378,7 @@ impl Route {
                     config,
                 )
                 .is_some();
-            if !has_disabled_candidate
-                && needs_steam_speakers_install(directory, config, &available)
-            {
+            if !has_disabled_candidate && needs_steam_speakers_install(config, &available) {
                 let pending = pending(directory);
                 let before = {
                     let install = STEAM_INSTALL.lock().unwrap();
@@ -414,6 +427,7 @@ impl Route {
         let policy = Policy::new()?;
         let (
             before,
+            speakers,
             selected,
             default,
             managed_virtual,
@@ -434,6 +448,15 @@ impl Route {
                 pre_display.map(|s| &s.playback),
             );
             drop(install);
+            let prior = pre_display
+                .map(|s| s.speakers.as_slice())
+                .or_else(|| {
+                    pending_before
+                        .as_ref()
+                        .map(|j| j.replacement.speakers.as_slice())
+                })
+                .unwrap_or_default();
+            let speakers = journal::replacement::remember(&before, &all, prior);
             let mut reenabled_endpoint = pending_before
                 .as_ref()
                 .and_then(|j| j.reenabled_endpoint.clone());
@@ -521,6 +544,7 @@ impl Route {
                 };
             (
                 before,
+                speakers,
                 selected.clone(),
                 default.clone(),
                 managed_virtual,
@@ -538,6 +562,12 @@ impl Route {
         };
         let mut journal = Journal {
             before,
+            install_until: pending_before.as_ref().and_then(|j| j.install_until),
+            replacement: journal::replacement::Replacement {
+                speakers,
+                ..Default::default()
+            },
+            unchecked_startup: false,
             replaced: pending_before
                 .as_ref()
                 .map(|pending| pending.replaced.clone())

@@ -347,6 +347,14 @@ impl Host {
         );
         drop(displays);
         crate::remote_display::disconnect(self, None);
+        // Windows may stop the audio service as soon as WM_ENDSESSION returns.
+        // Give back the speakers after waking the monitors, before waiting for
+        // scale changes or a game which may ignore its close request.
+        #[cfg(windows)]
+        {
+            let audio = self.app_audio.lock().unwrap().take();
+            drop(audio);
+        }
         // Also what a stream that just ended still does: Windows would keep the scales as they are.
         #[cfg(windows)]
         butterpollo_win_display::display_recovery::join_pending_restore();
@@ -468,8 +476,10 @@ impl Host {
             drop(ended);
             return;
         };
-        if held_for_app && sound.person(&*self.lost_connections.pc()) {
-            tracing::info!("somebody uses the PC; it gets its own speakers back");
+        if held_for_app
+            && let Some(reason) = sound.release_reason(&*self.lost_connections.pc(), now)
+        {
+            tracing::info!(reason, "the PC gets its own speakers back");
         } else {
             let held = held_for_app && (!on_desktop || sound.holds(now, idle, revert_delay));
             if held || idle < revert_delay {
@@ -1820,7 +1830,12 @@ mod drop_outside_lock_tests {
             .unwrap()
             .insert("client-1".into(), (display, None));
         assert!(f.host.has_displays_to_release());
+        *f.host.app_audio.lock().unwrap() = Some(Arc::new(
+            butterpollo_win_io::audio_route::Route::detached(&f.host.directory),
+        ));
         f.host.release_displays_for_shutdown();
+        #[cfg(windows)]
+        assert!(f.host.app_audio.lock().unwrap().is_none());
         assert!(!f.host.has_displays_to_release());
         assert!(f.host.app_display.lock().unwrap().is_empty());
     }

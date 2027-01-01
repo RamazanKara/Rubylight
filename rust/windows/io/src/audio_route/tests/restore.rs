@@ -45,6 +45,7 @@ fn playback_journal(
 
 fn fake_backend(playback: [Option<String>; 3], unplugged: &[&str]) -> FakeRestoreBackend {
     FakeRestoreBackend {
+        outputs: None,
         playback: Mutex::new(playback),
         capture: Mutex::new(Default::default()),
         unplugged: Mutex::new(unplugged.iter().map(|id| (*id).into()).collect()),
@@ -1153,5 +1154,126 @@ fn second_usb_microphone_forward_keeps_the_absent_original_until_release() -> Re
     expected[2] = Some("chosen".into());
     assert_eq!(*current.lock().unwrap(), expected);
     assert!(microphone_pending(dir.path())?.is_none());
+    Ok(())
+}
+
+#[test]
+fn speakers_corrupt_or_host_only_recovery_waits_for_real_playback() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let backend = fake_backend(roles_of("steam"), &[]);
+    for bytes in [
+        serde_json::to_vec(&playback_journal(roles_of("steam"), "steam", None))?,
+        b"{".to_vec(),
+    ] {
+        std::fs::write(path(dir.path()), bytes)?;
+        assert!(has_pending_playback(dir.path()));
+        assert!(restore_with(dir.path(), &[steam_endpoint("steam")], false, &backend).is_err());
+        assert!(has_pending_playback(dir.path()));
+    }
+    Ok(())
+}
+
+fn windows_speakers() -> (Vec<Endpoint>, FakeRestoreBackend) {
+    let all = vec![
+        steam_endpoint("steam"),
+        user_sink_endpoint("cable"),
+        endpoint("pc", "PC", "Speakers", "Audio"),
+        endpoint("new", "Renamed", "Headset", "2- USB"),
+        endpoint("mic", "Speakers", "Speakers", "Steam Streaming Microphone"),
+        endpoint("pad", "Speakers", "Speakers", "Wireless Controller"),
+    ];
+    let mut backend = fake_backend(roles_of("steam"), &[]);
+    backend.outputs = Some(journal::replacement::Outputs::from_active(
+        all.clone(),
+        &all,
+        |id| id != "cable",
+        |id, role| match id {
+            "pc" => [7, 5, 1][role],
+            "new" => [1, 2, 8][role],
+            _ => 999,
+        },
+    ));
+    (all, backend)
+}
+
+fn after_grace(dir: &Path) -> Result<()> {
+    let mut saved = pending(dir).context("still waiting")?;
+    assert!(saved.replacement.missing_since.iter().all(Option::is_some));
+    saved.replacement.missing_since = [Some(std::time::UNIX_EPOCH); 3];
+    save(dir, &saved)
+}
+
+#[test]
+fn speakers_wait_for_a_sleeping_output_then_prefer_its_new_id_over_windows_levels() -> Result<()> {
+    let (all, mut backend) = windows_speakers();
+    let dir = tempfile::tempdir()?;
+    let old = endpoint("old", "Old name", "Headset", "USB");
+    let mut saved = playback_journal(roles_of("old"), "steam", None);
+    saved.replacement.speakers =
+        journal::replacement::remember(&saved.before, std::slice::from_ref(&old), &[]);
+    save(dir.path(), &saved)?;
+    assert!(restore_with(dir.path(), &all, false, &backend).is_err());
+    assert_eq!(backend.defaults_for(eRender)?, roles_of("steam"));
+    after_grace(dir.path())?;
+    // The disabled output is still registered even though it isn't active.
+    backend.outputs.as_mut().unwrap().registered.push(old);
+    assert!(restore_with(dir.path(), &all, false, &backend).is_err());
+    assert_eq!(backend.defaults_for(eRender)?, roles_of("steam"));
+    backend.outputs.as_mut().unwrap().registered.pop();
+    restore_with(dir.path(), &all, false, &backend)?;
+    assert_eq!(backend.defaults_for(eRender)?, roles_of("new"));
+    assert!(!has_pending_playback(dir.path()));
+    Ok(())
+}
+
+#[test]
+fn speakers_lost_or_damaged_baseline_uses_windows_roles_and_never_virtual_outputs() -> Result<()> {
+    for bytes in [
+        serde_json::to_vec(&playback_journal(roles_of("gone"), "steam", None))?,
+        serde_json::to_vec(&playback_journal(roles_of("steam"), "steam", None))?,
+        b"{truncated".to_vec(),
+    ] {
+        let (all, backend) = windows_speakers();
+        let dir = tempfile::tempdir()?;
+        std::fs::write(path(dir.path()), bytes)?;
+        assert!(restore_with(dir.path(), &all, false, &backend).is_err());
+        assert_eq!(backend.defaults_for(eRender)?, roles_of("steam"));
+        after_grace(dir.path())?;
+        restore_with(dir.path(), &all, false, &backend)?;
+        assert_eq!(
+            backend.defaults_for(eRender)?,
+            ["pc", "pc", "new"].map(|s| Some(s.into()))
+        );
+        assert!(!has_pending_playback(dir.path()));
+    }
+    Ok(())
+}
+
+#[test]
+fn speakers_startup_repairs_only_once_and_only_steam_roles() -> Result<()> {
+    let (all, backend) = windows_speakers();
+    for initial in ["steam", "pc", "cable"] {
+        let dir = tempfile::tempdir()?;
+        let mut current = roles_of(initial);
+        current[1] = Some("cable".into());
+        *backend.playback.lock().unwrap() = current.clone();
+        assert_eq!(
+            journal::check_startup(dir.path(), &current, &all)?,
+            initial == "steam"
+        );
+        restore_with(dir.path(), &all, false, &backend)?;
+        if initial == "steam" {
+            current = ["pc", "cable", "new"].map(|s| Some(s.into()));
+        }
+        assert_eq!(backend.defaults_for(eRender)?, current);
+        assert!(!has_pending_playback(dir.path()));
+        // A later deliberate selection survives another startup.
+        assert!(!journal::check_startup(
+            dir.path(),
+            &roles_of("steam"),
+            &all
+        )?);
+        assert!(!has_pending_playback(dir.path()));
+    }
     Ok(())
 }

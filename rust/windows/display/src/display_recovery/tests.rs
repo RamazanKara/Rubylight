@@ -2222,6 +2222,60 @@ mod startup_replay {
         }
     }
 
+    #[test]
+    fn speakers_retry_when_the_layout_brings_hdmi_back() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("display-recovery.json");
+        let mut journal: Journal = serde_json::from_slice(&exclusive_tv()?)?;
+        journal
+            .entries
+            .retain(|_, entry| entry.arrangement.is_some());
+        journal.entries.insert(
+            "audio-routing".into(),
+            Entry {
+                audio: true,
+                ..Default::default()
+            },
+        );
+        butterpollo_session::state::write_json(&path, &journal)?;
+        restore::replay(
+            &path,
+            RecoverScope::Crashed,
+            restore::Replay {
+                hooks: RecoveryHooks {
+                    limiter: |_| unreachable!(),
+                    audio: |dir| {
+                        if !dir.join("awake").exists() {
+                            once(dir, "waiting")?;
+                            bail!("HDMI asleep");
+                        }
+                        if !dir.join("handshake").exists() {
+                            once(dir, "handshake")?;
+                            bail!("HDMI still negotiating");
+                        }
+                        once(dir, "restored")
+                    },
+                    microphone: |_| unreachable!(),
+                },
+                settle: &|_| Default::default(),
+                capture: &|| shown(4, (1440, 2560)),
+                arrange: &|_, _| once(dir.path(), "awake"),
+                active: &|| Ok(listing(vec![], true)),
+                available: &|| Ok(listing(vec![], true)),
+                rotation: &|_| unreachable!(),
+                set_rotation: &|_, _| unreachable!(),
+                timing: &|_, _, _, _, _, _| unreachable!(),
+                hdr: &|_, _| unreachable!(),
+                scale: &|_| unreachable!(),
+                set_scale: &|_, _| unreachable!(),
+            },
+        )?;
+        assert!(dir.path().join("waiting").exists());
+        assert!(dir.path().join("restored").exists());
+        assert!(read_journal(&path)?.entries.is_empty());
+        Ok(())
+    }
+
     impl Desktop {
         fn replay(&self, path: &Path, turn: u32, size: (u32, u32), fault: Fault) -> Result<()> {
             let current = Cell::new(turn);

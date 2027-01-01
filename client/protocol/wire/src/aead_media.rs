@@ -531,13 +531,34 @@ pub fn media_nonce(iv: &[u8; NONCE_LEN], seq: u64) -> [u8; NONCE_LEN] {
     n
 }
 
-struct PacketKey {
-    cipher: AeadCipher,
-    iv: [u8; NONCE_LEN],
+/// Cipher key and nonce base of one direction for one period of [`MEDIA_KEY_PACKETS`].
+pub(crate) struct PacketKey {
+    pub(crate) cipher: AeadCipher,
+    pub(crate) iv: [u8; NONCE_LEN],
 }
 
 impl PacketKey {
-    fn seal(&self, seq: u64, aad: &[u8], buf: &mut [u8]) -> Result<()> {
+    /// The key of period `index` from the direction's secret.
+    pub(crate) fn derive(suite: MediaSuite, secret: &[u8; 32], index: u64) -> Self {
+        let n = index.to_be_bytes();
+        let mut iv = [0u8; NONCE_LEN];
+        hkdf_expand_sha256(secret, &[b"rl iv", &n], &mut iv);
+        let cipher = match suite {
+            MediaSuite::Aes128Gcm => {
+                let mut k = Zeroizing::new([0u8; 16]);
+                hkdf_expand_sha256(secret, &[b"rl key", &n], &mut *k);
+                AeadCipher::aes128_gcm(&k)
+            }
+            MediaSuite::ChaCha20Poly1305 => {
+                let mut k = Zeroizing::new([0u8; 32]);
+                hkdf_expand_sha256(secret, &[b"rl key", &n], &mut *k);
+                AeadCipher::chacha20_poly1305(&k)
+            }
+        };
+        Self { cipher, iv }
+    }
+
+    pub(crate) fn seal(&self, seq: u64, aad: &[u8], buf: &mut [u8]) -> Result<()> {
         let split = buf
             .len()
             .checked_sub(TAG_LEN)
@@ -572,22 +593,7 @@ impl MediaDir {
         if let Some((_, k)) = keys.iter().find(|(i, _)| *i == index) {
             return Arc::clone(k);
         }
-        let n = index.to_be_bytes();
-        let mut iv = [0u8; NONCE_LEN];
-        hkdf_expand_sha256(&self.secret, &[b"rl iv", &n], &mut iv);
-        let cipher = match self.suite {
-            MediaSuite::Aes128Gcm => {
-                let mut k = Zeroizing::new([0u8; 16]);
-                hkdf_expand_sha256(&self.secret, &[b"rl key", &n], &mut *k);
-                AeadCipher::aes128_gcm(&k)
-            }
-            MediaSuite::ChaCha20Poly1305 => {
-                let mut k = Zeroizing::new([0u8; 32]);
-                hkdf_expand_sha256(&self.secret, &[b"rl key", &n], &mut *k);
-                AeadCipher::chacha20_poly1305(&k)
-            }
-        };
-        let key = Arc::new(PacketKey { cipher, iv });
+        let key = Arc::new(PacketKey::derive(self.suite, &self.secret, index));
         if keys.len() == 3 {
             keys.pop_front();
         }

@@ -1,0 +1,134 @@
+# Every input event (native::input), and a whole sealed part of the log.
+# Each block: a name, its fields, then the bytes. Bytes in fields are hexadecimal, and `-` is none.
+# A place is revision, x, y.
+
+key
+lease 2
+surface 4
+key 65
+flags 1
+modifiers 2
+down 1
+hex 010200040041010201
+
+text
+lease 2
+surface 4
+text Grüße
+hex 02020004004772c3bcc39f65
+
+button
+lease 2
+surface 4
+button 1
+down 1
+place 3/1000/65535
+hex 030200040001030300e803ffff
+
+button-relative
+lease 2
+surface 4
+button 5
+down 0
+place -
+hex 03020004000500000000000000
+
+wheel
+lease 2
+surface 4
+x -120
+y 240
+place 3/1000/65535
+hex 040200040088fff000020300e803ffff
+
+focus
+lease 2
+surface 4
+hex 0502000400
+
+contact
+lease 2
+surface 4
+contact 15
+action 1
+place 3/1000/65535
+pressure 65535
+major 300
+minor 200
+rotation 90
+hex 06020004000f010300e803ffffffff2c01c8005a00
+
+pen
+lease 2
+surface 4
+action 3
+tool 2
+buttons 1
+tilt 30
+place 3/1000/65535
+pressure 40000
+rotation 180
+roll 65535
+hex 07020004000302011e0300e803ffff409cb400ffff
+
+touchpad
+lease 2
+surface 4
+buttons 1
+width_mm 130
+height_mm 80
+contacts 0/100/200,3/65535/0
+hex 08020004000182005000006400c80003ffff0000ff00000000ff00000000ff00000000
+
+arrival
+lease 2
+surface 4
+family 2
+capabilities 263
+buttons 3211263
+vendor 1356
+product 3302
+hex 0902000400020701ffff30004c05e60c
+
+left
+lease 2
+surface 4
+hex 0a02000400
+
+pad
+lease 2
+surface 4
+buttons 4096
+triggers 255,1
+sticks -32768,32767,0,-1
+hex 0b0200040000100000ff010080ff7f0000ffff
+
+motion
+lease 2
+surface 4
+sensor 2
+xyz 1.5,-0.25,1000
+hex 0c02000400020000c03f000080be00007a44
+
+held-keys
+lease 2
+surface 4
+keys 65/1,16/0
+hex 0d020004004101100000000000000000000000000000000000000000000000000000000000
+
+pointer
+lease 2
+surface 4
+buttons 5
+place 3/1000/65535
+hex 0e0200040005020300e803ffff
+
+move
+lease 2
+surface 4
+dx -300
+dy 5
+hex 0f02000400d4fe0500
+
+part
+hex 05000000010001000000020f0201000000000102000400410102011b0301000000010a000000feffffff030200040001030300e803ffff0e0301000000010d000000feffffff191000000000020b0200040000100000ff010080ff7f0000ffff

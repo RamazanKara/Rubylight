@@ -1,0 +1,164 @@
+# Every record, its type and length included (native::hello, native::record).
+# Each block: a name, its fields, then the bytes. Bytes in fields are hexadecimal, and `-` is none.
+# The tests also append bytes to each one and expect today's fields from it.
+
+client-hello
+version 1
+role 1
+flags 1
+picture_tracks 4
+sound_tracks 2
+ciphers 3
+fastest 2
+features 7,300
+kinds 1,2,3,4,5,6,7,8,9,10,11,12
+codecs 2/3/5/0/3840/2160/995328,3/1/1/0/7680/4320/1990656
+hex 010036000100010104020302020207002c010c010102030405060708090a0b0c020c02030500000f700800300f0003010100001ee01000601e00
+
+client-hello-bare
+version 1
+role 6
+flags 0
+picture_tracks 0
+sound_tracks 0
+ciphers 1
+fastest 1
+features -
+kinds -
+codecs -
+hex 01000e00010006000000010100020001000c
+
+host-hello
+version 1
+cipher 2
+flags 0
+run 000102030405060708090a0b0c0d0e0f
+nonce f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff
+permissions 16909311
+features 300
+kinds 1,2,3,5,6
+hex 0200330001000200000102030405060708090a0b0c0d0e0ff0f1f2f3f4f5f6f7f8f9fafbfcfdfeffff03020101022c0105010102030506
+
+bulk-hello
+first 404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f
+hex 03002000404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f
+
+refused
+type 32777
+reason 1
+hex 0400040009800100
+
+track-ready
+track 3
+epoch 2
+picture 70000
+hex 100008000300020070110100
+
+track-changed
+track 3
+epoch 3
+reason 6
+hex 11000600030003000600
+
+track-ended
+track 258
+reason 3
+hex 1200040002010300
+
+focus
+lease 9
+surface 4
+taken 1
+hex 130005000900040001
+
+cursor-shape
+track 1
+shape 2
+id 16909060
+hex 2000070001000204030201
+
+clipboard-offer
+revision 72623859790382856
+formats 5
+size 6000000000
+hex 210012000807060504030201050000bca06501000000
+
+changed
+resource 3
+flags 0
+revision 41
+json 7b2261646d6974223a747275657d
+hex 22001b0003000029000000000000000e007b2261646d6974223a747275657d
+
+changed-too-large
+resource 4
+flags 1
+revision 42
+json -
+hex 22000d000400012a000000000000000000
+
+subscription-ended
+resource 3
+reason 2
+hex 2300040003000200
+
+battery
+controller 15
+generation 2
+state 1
+percent 87
+hex 240005000f02000157
+
+text
+round 1
+number 12
+lease 2
+surface 4
+text Grüße aus dem Fenster, länger als ein Eintrag im Log
+hex 3000430001000c0000000200040037004772c3bcc39f65206175732064656d2046656e737465722c206cc3a46e67657220616c732065696e2045696e7472616720696d204c6f67
+
+message
+scope 0
+epoch 0
+id 21824
+payload 01020304
+hex 40000c00000000004055040001020304
+
+message-action
+scope 2
+epoch 1
+id 21825
+payload -
+hex 408008000200010041550000
+
+cancel
+operation 11150031899836022791
+hex 0180080007000000f0debc9a
+
+stop
+what 4
+id 77
+hex 02800500044d000000
+
+revoke
+what 3
+id 5
+reason 2
+hex 0380070003050000000200
+
+motor-zero
+controller 1
+generation 3
+counter 65535
+hex 04800500010300ffff
+
+usb-data
+data 000102030405060708090a0b0c0d0e0f10111213
+hex 50001800000014000000000102030405060708090a0b0c0d0e0f10111213
+
+usb-message
+scope 0
+epoch 0
+id 21826
+payload 090807
+hex 40000b0000000000000042550300090807

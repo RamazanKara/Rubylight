@@ -221,6 +221,9 @@ pub enum StreamKey {
     Controller(u8),
     ControllerMotion { controller: u8, motion_type: u8 },
     ControllerTouch { controller: u8, bucket: u8 },
+    /// Something held on a native input device ([`crate::native::input`]); no `NV_INPUT_*` packet
+    /// has this key.
+    Native { device: u8, item: u8 },
     Other,
 }
 

@@ -117,6 +117,11 @@ name = "workstation_probe"
 path = "src/workstation.rs"
 test = true
 
+# An example, as it needs the client's half from the dev-dependencies; default builds skip it.
+[[example]]
+name = "native_speed"
+required-features = ["dev-probes"]
+
 [dependencies]
 anyhow.workspace = true
 butterpollo-crypto = { path = "../core/crypto" }

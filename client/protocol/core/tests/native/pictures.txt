@@ -1,0 +1,63 @@
+# Heads of pictures (native::picture).
+# Each block: a name, its fields, then the bytes. Bytes in fields are hexadecimal, and `-` is none.
+# The last is from a newer version and is only read.
+
+follows
+kind 0
+flags 0
+captured_us 123456789012
+reference 69998
+timed_picture 69990
+encode_us 1834
+hex 06010000141a99be1c0000006e110100661101002a070000
+
+recovery
+kind 2
+flags 0
+captured_us 123456789012
+reference 69998
+timed_picture 69990
+encode_us 1834
+hex 06010200141a99be1c0000006e110100661101002a070000
+
+keyframe
+kind 1
+flags 1
+captured_us 123456789012
+reference 69998
+timed_picture 69990
+encode_us 1834
+codec 2
+bits 10
+chroma 1
+color_flags 2
+primaries 9
+transfer 16
+matrix 9
+hdr 1
+size 3840,2160
+rate_millihz 119880
+setup 0
+hdr_values 35400,14600,8500,39850,6550,2300,15635,16450,1000,50,1000,400,800
+hex 12010101141a99be1c0000006e110100661101002a070000020a010209100901000f700848d4010000000000488a08393421aa9b9619fc08133d4240e8033200e803900120030000
+
+newer
+kind 1
+flags 1
+captured_us 123456789012
+reference 69998
+timed_picture 69990
+encode_us 1834
+codec 2
+bits 10
+chroma 1
+color_flags 2
+primaries 9
+transfer 16
+matrix 9
+hdr 1
+size 3840,2160
+rate_millihz 119880
+setup 0
+hdr_values 35400,14600,8500,39850,6550,2300,15635,16450,1000,50,1000,400,800
+hex 13020101141a99be1c0000006e110100661101002a070000020a010209100901000f700848d4010000000000488a08393421aa9b9619fc08133d4240e8033200e803900120030000eeeeeeee

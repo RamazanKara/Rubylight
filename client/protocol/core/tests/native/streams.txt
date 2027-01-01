@@ -1,0 +1,65 @@
+# Stream heads, and the heads of requests, answers and files (native::stream).
+# Each block: a name, its fields, then the bytes. Bytes in fields are hexadecimal, and `-` is none.
+# The stream heads are version 1.
+
+stream-urgent
+type 1
+version 1
+hex 01000100
+
+stream-text
+type 2
+version 1
+hex 02000100
+
+stream-state
+type 3
+version 1
+hex 03000100
+
+stream-request
+type 4
+version 1
+hex 04000100
+
+stream-usb
+type 5
+version 1
+hex 05000100
+
+stream-file
+type 6
+version 1
+hex 06000100
+
+request-launch
+method 16
+flags 0
+json 812
+operation 11150031899836022791
+hex 100000002c03000007000000f0debc9a
+
+request-library
+method 256
+flags 0
+json 2
+operation 0
+hex 00010000020000000000000000000000
+
+answer-library
+status 200
+flags 0
+json 1048577
+hex c800000001001000
+
+answer-refused
+status 409
+flags 0
+json 61
+hex 990100003d000000
+
+file
+transfer 1234605616436508552
+offset 5000000000
+bytes 262144
+hex 887766554433221100f2052a010000000000040000000000

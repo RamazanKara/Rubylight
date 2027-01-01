@@ -238,6 +238,30 @@ pub const fn repeat_after_ms(repeats: u32, transitions: bool) -> u32 {
     }
 }
 
+/// Takes one packet.
+type Apply<'a> = &'a mut dyn FnMut(&[u8]);
+
+/// What the log asks about the packets it carries. Moonlight's `NV_INPUT_*` packets here, native
+/// events in [`crate::native::input`].
+pub(crate) struct Packets {
+    /// The state a packet on a channel is the newest value of; [`StreamKey::Other`] for none.
+    pub key: fn(u8, &[u8]) -> StreamKey,
+    /// A transition on the channel of the state `(key, packet)` came after it: brings the state up
+    /// to date, or false when nothing of it is left.
+    pub follow: fn(u8, &[u8], StreamKey, &mut [u8]) -> bool,
+    /// The controller a transition says is there, when older packets must name it too.
+    pub joins: fn(&[u8]) -> Option<u8>,
+    /// Hands over a relative mouse move as a packet.
+    pub moved: fn(i16, i16, Apply<'_>),
+}
+
+static MOONLIGHT: Packets = Packets {
+    key: |_, packet| StreamKey::from_payload(packet),
+    follow: |_, transition, key, _| !replaces(transition, key),
+    joins,
+    moved: |dx, dy, apply| apply(&relative_move(dx, dy)),
+};
+
 /// A transition in the log.
 #[derive(Clone, Copy)]
 struct Logged {
@@ -328,6 +352,7 @@ fn name(packet: &mut [u8], joined: u8) {
 
 /// The client's end: numbers transitions and writes the datagrams that repeat them.
 pub struct Sender {
+    packets: &'static Packets,
     counts: [u32; CHANNELS],
     log: VecDeque<Logged>,
     states: Vec<State>,
@@ -352,7 +377,14 @@ pub struct Sender {
 
 impl Default for Sender {
     fn default() -> Self {
+        Self::carrying(&MOONLIGHT)
+    }
+}
+
+impl Sender {
+    pub(crate) fn carrying(packets: &'static Packets) -> Self {
         Self {
+            packets,
             counts: [0; CHANNELS],
             log: VecDeque::with_capacity(LOG_ENTRIES),
             states: Vec::with_capacity(8),
@@ -368,9 +400,19 @@ impl Default for Sender {
             scratch: Vec::with_capacity(MAX_LOGGED_ENTRY),
         }
     }
-}
 
-impl Sender {
+    /// The number of the channel's last transition.
+    pub(crate) fn count(&self, channel: u8) -> u32 {
+        self.counts[usize::from(channel)]
+    }
+
+    /// A datagram with new transitions left alone: their first copies follow
+    /// [`FIRST_COPY_MS`] apart.
+    pub(crate) fn left_alone(&mut self) {
+        self.repeats = 0;
+        self.early = 2;
+    }
+
     /// Numbers a transition, puts it in the log and appends its control message payload to
     /// `message`. False, with nothing changed, for a channel or length input does not use.
     pub fn transition(&mut self, channel: u8, packet: &[u8], message: &mut Vec<u8>) -> bool {
@@ -382,7 +424,7 @@ impl Sender {
         let number = self.counts[slot];
         // A host unplugs the controllers a packet leaves out. What is repeated from before this
         // one joined may reach it later than this, on another channel, so it names it too.
-        if let Some(joined) = joins(packet) {
+        if let Some(joined) = (self.packets.joins)(packet) {
             for logged in &mut self.log {
                 name(logged.packet_mut(), joined);
             }
@@ -414,8 +456,11 @@ impl Sender {
         // The channel's states the transition does not replace are still the newest, now after
         // it. A datagram on its way has them before it, and the host may already be past that,
         // so no earlier confirmation counts for them.
-        self.states
-            .retain(|state| state.channel != channel || !replaces(packet, state.key));
+        let follow = self.packets.follow;
+        self.states.retain_mut(|state| {
+            let bytes = &mut state.packet[..usize::from(state.len)];
+            state.channel != channel || follow(channel, packet, state.key, bytes)
+        });
         for state in self.states.iter_mut().filter(|s| s.channel == channel) {
             state.number = number;
             state.since = 0;
@@ -431,11 +476,11 @@ impl Sender {
     /// Sets the newest value of the state `packet` names. `repeat` keeps it in every datagram
     /// until the host confirms it. False for a packet that is not a state.
     pub fn state(&mut self, channel: u8, packet: &[u8], repeat: bool) -> bool {
-        let key = StreamKey::from_payload(packet);
-        if key == StreamKey::Other
-            || usize::from(channel) >= CHANNELS
-            || packet.len() > MAX_LOGGED_BYTES
-        {
+        if usize::from(channel) >= CHANNELS || packet.len() > MAX_LOGGED_BYTES {
+            return false;
+        }
+        let key = (self.packets.key)(channel, packet);
+        if key == StreamKey::Other {
             return false;
         }
         let mut bytes = [0; MAX_LOGGED_BYTES];
@@ -655,6 +700,7 @@ struct Applied {
 /// The host's end: applies each transition once, in order, and only the newest states, each
 /// report once.
 pub struct Receiver {
+    packets: &'static Packets,
     counts: [u32; CHANNELS],
     /// The newest datagram so far. It had every state the client still held on to, so one that
     /// comes after it with a lower number has none worth applying, sensors aside.
@@ -671,7 +717,14 @@ pub struct Receiver {
 
 impl Default for Receiver {
     fn default() -> Self {
+        Self::carrying(&MOONLIGHT)
+    }
+}
+
+impl Receiver {
+    pub(crate) fn carrying(packets: &'static Packets) -> Self {
         Self {
+            packets,
             counts: [0; CHANNELS],
             newest: 0,
             sensors: [0; 32],
@@ -702,6 +755,16 @@ impl Receiver {
         body: &[u8],
         mut apply: impl FnMut(&[u8]),
     ) -> Result<Confirm, DecodeError> {
+        self.datagram_on(seq, body, |_, packet| apply(packet))
+    }
+
+    /// [`Self::datagram`], with each packet's channel.
+    pub(crate) fn datagram_on(
+        &mut self,
+        seq: u32,
+        body: &[u8],
+        mut apply: impl FnMut(u8, &[u8]),
+    ) -> Result<Confirm, DecodeError> {
         let (&log, entries) = body.split_first().ok_or(DecodeError::Length)?;
         let mut check = entries;
         for _ in 0..log {
@@ -728,7 +791,7 @@ impl Receiver {
         }
         while !rest.is_empty() {
             let entry = Entry::take(&mut rest)?;
-            let key = StreamKey::from_payload(entry.packet);
+            let key = (self.packets.key)(entry.channel, entry.packet);
             let sensor = sensor_slot(key);
             let count = self.counts[usize::from(entry.channel)];
             let fresh = match sensor {
@@ -748,10 +811,10 @@ impl Receiver {
                 self.sensors[slot] = seq;
             }
             if let Some(total) = entry.total {
-                self.move_to(total, &mut apply);
+                self.move_to(entry.channel, total, &mut apply);
             }
             if !entry.packet.is_empty() && !self.has_applied(key, &entry) {
-                apply(entry.packet);
+                apply(entry.channel, entry.packet);
             }
         }
         // An older one may be complete only because ENet filled its gap since, with its states
@@ -782,9 +845,26 @@ impl Receiver {
         }
         let entry = Entry::take(&mut entry)?.transition()?;
         if entry.number > self.counts[usize::from(entry.channel)] {
-            self.transition(&entry, &mut apply);
+            self.transition(&entry, &mut |_, packet| apply(packet));
         }
         Ok(())
+    }
+
+    /// The number of the channel's last transition applied.
+    pub(crate) fn count(&self, channel: u8) -> u32 {
+        self.counts[usize::from(channel)]
+    }
+
+    /// Applies the channel's next transition, which came on another way than the log.
+    pub(crate) fn next(&mut self, channel: u8, packet: &[u8], apply: &mut impl FnMut(u8, &[u8])) {
+        let entry = Entry {
+            channel,
+            number: self.count(channel) + 1,
+            report: 0,
+            total: None,
+            packet,
+        };
+        self.transition(&entry, apply);
     }
 
     /// Everything held was let go, as after a silence: a state the client still repeats is
@@ -826,17 +906,17 @@ impl Receiver {
         self.confirmed
     }
 
-    fn transition(&mut self, entry: &Entry<'_>, apply: &mut impl FnMut(&[u8])) {
+    fn transition(&mut self, entry: &Entry<'_>, apply: &mut impl FnMut(u8, &[u8])) {
         self.counts[usize::from(entry.channel)] = entry.number;
         self.owed = true;
         if let Some(total) = entry.total {
-            self.move_to(total, apply);
+            self.move_to(entry.channel, total, apply);
         }
-        apply(entry.packet);
+        apply(entry.channel, entry.packet);
     }
 
     /// Moves the mouse by what the total gained.
-    fn move_to(&mut self, total: (i32, i32), apply: &mut impl FnMut(&[u8])) {
+    fn move_to(&mut self, channel: u8, total: (i32, i32), apply: &mut impl FnMut(u8, &[u8])) {
         let mut x = total.0.wrapping_sub(self.total.0);
         let mut y = total.1.wrapping_sub(self.total.1);
         self.total = total;
@@ -846,7 +926,7 @@ impl Receiver {
             }
             let part = |v: i32| v.clamp(i32::from(i16::MIN), i32::from(i16::MAX));
             let (dx, dy) = (part(x), part(y));
-            apply(&relative_move(dx as i16, dy as i16));
+            (self.packets.moved)(dx as i16, dy as i16, &mut |packet| apply(channel, packet));
             x -= dx;
             y -= dy;
         }

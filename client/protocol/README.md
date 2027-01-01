@@ -21,6 +21,7 @@ These are the Rubylight host's extensions, so the crate, its C header and the st
 
 - `pyrowave`: the client side of PyroWave framing, the packet container and the record reassembly that lets a frame with lost packets still decode.
 - `phase_lock` and `present_clock`: the client's report of how early frames are ready before its display latch, the host controller that times frames to land just before it, and the client's presentation schedule from the host's frame times.
+- `native`: version 1 of the native protocol, every byte of it. Its byte vectors are in `core/tests/native/`; `rubylight-wire`'s `native_media` seals its datagrams.
 - `roaming`: the client roaming wire format v1 ([client roaming](../docs/protocol/client-roaming.md)), with known answers for the AES-GCM the host and client seal it with.
 - `cursor_shape` ([cursor shape](../docs/protocol/cursor-shape.md)), `hdr`, `packed444`, `rate_change`, `fec_report`, `pipeline_rates`, `text_input`, `keyboard_layout`, `pen`, `clipboard_sync`, `pairing_uri`, `usb` and `usbip`: the other control messages and formats.
 

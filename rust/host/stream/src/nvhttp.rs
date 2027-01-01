@@ -15,8 +15,6 @@ use test_support::ensure_streaming_session as ensure_windows_streaming_session;
 fn virtual_display_available() -> bool {
     false
 }
-// Tests never touch the clipboard of the PC running them: they get the fake
-// in parity_tests.
 use axum::{
     Extension, Router,
     body::Bytes,
@@ -32,11 +30,9 @@ use butterpollo_session::{
     session::{Role, Transport},
     state::{App, Client, device_uuid},
 };
-#[cfg(not(any(test, feature = "test-support")))]
-use butterpollo_win_io::clipboard;
 use serde_json::json;
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::HashMap,
     ops::ControlFlow,
     sync::Mutex,
     time::{Duration, Instant},
@@ -57,6 +53,11 @@ mod quit;
 mod serverinfo;
 mod slow_list;
 
+#[cfg(any(test, feature = "test-support"))]
+pub use crate::clipboard_service::{
+    ClipboardType, IMAGE_TURNS, ImageTurns, RefusalLog, UNPAIRED_REFUSAL_LOG_INTERVAL,
+    UNPAIRED_REFUSAL_LOG_PEERS,
+};
 pub use crate::device_access::{
     CLIENT_DISABLED, CLIENT_NOT_PERMITTED, VIEW, as_requested, authenticated, authenticated_viewer,
     end_all_devices, end_device, release_all_devices, release_device, remote_owner, same_device,
@@ -76,10 +77,7 @@ pub(crate) use crate::quit::{
 };
 use clipboard_route::*;
 #[cfg(any(test, feature = "test-support"))]
-pub use clipboard_route::{
-    ClipboardType, IMAGE_TURNS, ImageTurns, RefusalLog, UNPAIRED_REFUSAL_LOG_INTERVAL,
-    UNPAIRED_REFUSAL_LOG_PEERS, clipboard_client, clipboard_write,
-};
+pub use clipboard_route::{clipboard_client, clipboard_write};
 use launch::*;
 pub use launch::{WebRtcLaunch, WebRtcLaunchError, check_streaming_session, launch_webrtc};
 #[cfg(any(test, feature = "test-support"))]

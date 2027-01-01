@@ -205,8 +205,10 @@ fn launch_enhancement_offered(launch: &Launch, config: &Config, offered: u8) -> 
         video_overridden: bool,
     }
 
-    let has_hdr_param = launch.options.contains_key(ne::RTX_HDR_PARAMETER);
-    let has_video_param = launch.options.contains_key(ne::RTX_VIDEO_PARAMETER);
+    let has_hdr_param = launch.options.enhancements.hdr
+        != butterpollo_media_policy::extensions::LaunchSwitch::Absent;
+    let has_video_param = launch.options.enhancements.video
+        != butterpollo_media_policy::extensions::LaunchSwitch::Absent;
     if !has_hdr_param && !has_video_param {
         return offered;
     }
@@ -520,11 +522,14 @@ pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
     let launch_offered = launch_enhancement_offered(launch, &config, offered);
     butterpollo_media_policy::nvidia_enhance::apply_launch(
         &mut config,
-        &launch.options,
+        launch.options.enhancements,
         launch_offered,
     );
     // And its `rlHdrDynamic=0` turns HDR10+ and HDR Vivid off for this stream.
-    butterpollo_media_policy::extensions::apply_hdr_dynamic(&mut config, &launch.options)?;
+    butterpollo_media_policy::extensions::apply_hdr_dynamic(
+        &mut config,
+        launch.options.hdr_dynamic,
+    )?;
     if gamepad_chosen(&launch.client, app.as_ref()) {
         config
             .values
@@ -1263,9 +1268,7 @@ mod tests {
         // toggled back to its initial value).
         *f.host.config.write().unwrap() = Config::parse("rtx_hdr = false\n").unwrap();
         let mut launch = f.launch(client, Role::Stream);
-        launch
-            .options
-            .insert(ne::RTX_HDR_PARAMETER.into(), "1".into());
+        launch.options.enhancements.hdr = butterpollo_media_policy::extensions::LaunchSwitch::On;
         let at_start = effective_config(&f.host, &launch).unwrap();
         assert!(ne::rtx_hdr_enabled(&at_start));
 
@@ -1298,9 +1301,8 @@ mod tests {
             serde_json::json!({"rtx_hdr": false}),
         );
         let mut device_launch = f.launch(device_off_client, Role::Stream);
-        device_launch
-            .options
-            .insert(ne::RTX_HDR_PARAMETER.into(), "1".into());
+        device_launch.options.enhancements.hdr =
+            butterpollo_media_policy::extensions::LaunchSwitch::On;
         let device_cfg = effective_config(&f.host, &device_launch).unwrap();
         assert!(!ne::rtx_hdr_enabled(&device_cfg));
         assert_eq!(ne::rtx_hdr_source(&device_cfg), "device_or_app");
@@ -1318,9 +1320,8 @@ mod tests {
             .extra
             .insert("rtx-hdr".into(), serde_json::json!(false));
         let mut app_launch = f.launch(plain_client.clone(), Role::Stream);
-        app_launch
-            .options
-            .insert(ne::RTX_HDR_PARAMETER.into(), "1".into());
+        app_launch.options.enhancements.hdr =
+            butterpollo_media_policy::extensions::LaunchSwitch::On;
         let app_cfg = effective_config(&f.host, &app_launch).unwrap();
         assert!(!ne::rtx_hdr_enabled(&app_cfg));
         assert_eq!(ne::rtx_hdr_source(&app_cfg), "device_or_app");
@@ -1335,9 +1336,8 @@ mod tests {
             .extra
             .insert("rtx-hdr".into(), serde_json::json!(true));
         let mut disable_launch = f.launch(plain_client, Role::Stream);
-        disable_launch
-            .options
-            .insert(ne::RTX_HDR_PARAMETER.into(), "0".into());
+        disable_launch.options.enhancements.hdr =
+            butterpollo_media_policy::extensions::LaunchSwitch::Off;
         let disabled_cfg = effective_config(&f.host, &disable_launch).unwrap();
         assert!(!ne::rtx_hdr_enabled(&disabled_cfg));
         assert_eq!(ne::rtx_hdr_source(&disabled_cfg), "client_param");

@@ -399,6 +399,9 @@ pub fn build_launch(
         audio_preparation: Default::default(),
         options: butterpollo_session::session::LaunchOptions {
             display: args.display.clone(),
+            hdr: args.hdr,
+            hdr_dynamic: args.hdr_dynamic,
+            enhancements: args.enhancements,
             confirm_replace: args.confirm_replace,
             remaining: args
                 .options

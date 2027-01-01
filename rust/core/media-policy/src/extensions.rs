@@ -772,17 +772,41 @@ pub fn fec_choice(options: &BTreeMap<String, String>) -> Result<FecChoice> {
     }
 }
 
-/// The client's `rlHdrDynamic` launch choice: `Ok(false)` when it asked for a
-/// stream without HDR10+ and HDR Vivid (`0`), `Ok(true)` when the host's own
-/// setting stays (`1` or absent), an error for anything else.
-pub fn hdr_dynamic_choice(options: &BTreeMap<String, String>) -> Result<bool> {
-    match options
-        .get(hdr::DYNAMIC_LAUNCH_PARAMETER)
-        .map(String::as_str)
-    {
-        None | Some("1") => Ok(true),
-        Some("0") => Ok(false),
-        Some(_) => bail!("invalid {}", hdr::DYNAMIC_LAUNCH_PARAMETER),
+/// A switch can be missing or malformed. Some features refuse a malformed
+/// choice, others ignore it but still remember that the client sent one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LaunchSwitch {
+    #[default]
+    Absent,
+    Off,
+    On,
+    Invalid,
+}
+impl LaunchSwitch {
+    pub fn parse(value: Option<&str>) -> Self {
+        match value {
+            None => Self::Absent,
+            Some("0") => Self::Off,
+            Some("1") => Self::On,
+            Some(_) => Self::Invalid,
+        }
+    }
+
+    pub fn value(self) -> Option<bool> {
+        match self {
+            Self::On => Some(true),
+            Self::Off => Some(false),
+            Self::Absent | Self::Invalid => None,
+        }
+    }
+}
+
+/// A device may turn dynamic metadata off. A missing choice keeps the host setting.
+pub fn hdr_dynamic_choice(choice: LaunchSwitch) -> Result<bool> {
+    match choice {
+        LaunchSwitch::Absent | LaunchSwitch::On => Ok(true),
+        LaunchSwitch::Off => Ok(false),
+        LaunchSwitch::Invalid => bail!("invalid {}", hdr::DYNAMIC_LAUNCH_PARAMETER),
     }
 }
 
@@ -792,23 +816,23 @@ pub fn hdr_dynamic_choice(options: &BTreeMap<String, String>) -> Result<bool> {
 /// dynamic metadata off.
 pub fn packed_hdr10_plus(
     config: &butterpollo_config::config::Config,
-    options: &BTreeMap<String, String>,
+    choice: LaunchSwitch,
     modes: u8,
     measures: bool,
 ) -> bool {
     modes & packed444::TEN_BIT_MODES != 0
         && measures
         && config.hdr_dynamic_metadata()
-        && hdr_dynamic_choice(options).unwrap_or(false)
+        && hdr_dynamic_choice(choice).unwrap_or(false)
 }
 
 /// Applies [`hdr_dynamic_choice`] over `hdr_dynamic_metadata` for one stream;
 /// it only ever turns the metadata off. Dolby Vision keeps its own statistics.
 pub fn apply_hdr_dynamic(
     config: &mut butterpollo_config::config::Config,
-    options: &BTreeMap<String, String>,
+    choice: LaunchSwitch,
 ) -> Result<()> {
-    if !hdr_dynamic_choice(options)? {
+    if !hdr_dynamic_choice(choice)? {
         config
             .values
             .insert("hdr_dynamic_metadata".into(), "false".into());

@@ -151,6 +151,9 @@ pub struct DisplayRequest {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LaunchOptions {
     pub display: DisplayRequest,
+    pub hdr: Option<bool>,
+    pub hdr_dynamic: butterpollo_media_policy::extensions::LaunchSwitch,
+    pub enhancements: butterpollo_media_policy::nvidia_enhance::LaunchChoices,
     pub guest: Option<u32>,
     pub guest_room: bool,
     pub guest_room_output: Option<String>,
@@ -227,7 +230,7 @@ impl<P, A> Launch<P, A> {
     /// /resume. Without `hdrMode` the format stays HDR, as older and
     /// third-party clients expect.
     pub fn ten_bit_sdr_requested(&self) -> bool {
-        self.options.get("hdrMode").is_some_and(|v| v == "0")
+        self.options.hdr == Some(false)
     }
     /// A session that only carries the device's microphone (`rlMicOnly=1`,
     /// [`crate::mic::ONLY_OPTION`]): input-only, without input or sound.

@@ -52,6 +52,8 @@ pub struct LaunchRequest {
     pub mode: Option<String>,
     pub display: butterpollo_session::session::DisplayRequest,
     pub hdr: Option<bool>,
+    pub hdr_dynamic: butterpollo_media_policy::extensions::LaunchSwitch,
+    pub enhancements: butterpollo_media_policy::nvidia_enhance::LaunchChoices,
     pub sops: bool,
     pub surround_audio_info: Option<String>,
     pub surround_params: Option<String>,
@@ -454,7 +456,7 @@ pub fn start_stream<P: DeviceProtocol>(
         // with protection the client did not ask for.
         butterpollo_media_policy::extensions::fec_choice(&launch.options)?;
         // And a refused `rlHdrDynamic`.
-        butterpollo_media_policy::extensions::hdr_dynamic_choice(&launch.options)?;
+        butterpollo_media_policy::extensions::hdr_dynamic_choice(launch.options.hdr_dynamic)?;
         // So does a refused `rlRateChange`, rather than a stream without 0x553C.
         butterpollo_media_policy::rate_change::launch_choice(&launch.options)?;
         // And a display scale Windows does not offer (`rlDisplayScale`).
@@ -1293,10 +1295,7 @@ impl WebRtcLaunch {
             hdr: Some(self.hdr),
             host_audio: self.guest_room,
             surround_audio_info: Some(surround.clone()),
-            options: Args::from([
-                ("surroundAudioInfo".into(), surround),
-                ("hdrMode".into(), u8::from(self.hdr).to_string()),
-            ]),
+            options: Args::from([("surroundAudioInfo".into(), surround)]),
             ..Default::default()
         }
     }

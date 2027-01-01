@@ -6,6 +6,7 @@ use crate::launch::{DeviceOutcome, DeviceProtocol, LaunchRequest, start_stream};
 /// The only translation of an HTTP launch into stream choices. Do not return an error
 /// here. Admission, the session check and app lookup all have priority over some bad values.
 pub(crate) fn request(args: &Args) -> LaunchRequest {
+    use butterpollo_media_policy::extensions::LaunchSwitch;
     let get = |key: &str| args.get(key).cloned();
     let on = |key: &str| args.get(key).is_some_and(|s| s == "1");
     LaunchRequest {
@@ -47,6 +48,11 @@ pub(crate) fn request(args: &Args) -> LaunchRequest {
             Some("0") => Some(false),
             Some("1") => Some(true),
             _ => None,
+        },
+        hdr_dynamic: LaunchSwitch::parse(args.get("rlHdrDynamic").map(String::as_str)),
+        enhancements: butterpollo_media_policy::nvidia_enhance::LaunchChoices {
+            hdr: LaunchSwitch::parse(args.get("rlRtxHdr").map(|s| s.trim())),
+            video: LaunchSwitch::parse(args.get("rlRtxVideo").map(|s| s.trim())),
         },
         sops: on("sops"),
         surround_audio_info: get("surroundAudioInfo"),

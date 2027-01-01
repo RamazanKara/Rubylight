@@ -2,6 +2,12 @@
 // the owner's clicks, and the assistant's calls in plain words.
 import type { WorkstationAgentState } from './workstations';
 
+// Translate keycaps for display only, keeping the registered chord intact.
+export function hotkey(shortcut: string): string {
+  const caps: Record<string, string> = { Ctrl: 'Ctrl', Shift: 'Shift', Enter: 'Enter', Del: 'Del' };
+  return shortcut.split('+').map((cap) => Object.hasOwn(caps, cap) ? caps[cap] : cap).join('+');
+}
+
 export interface AssistantRequest {
   id: string;
   /** Both are the assistant's own words. */

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api } from '../lib/api';
-  import { ASSISTANT_PAGE, timeLeft, type AssistantStatus } from '../lib/assistant';
+  import { ASSISTANT_PAGE, hotkey, timeLeft, type AssistantStatus } from '../lib/assistant';
   import { failed } from '../lib/feedback.svelte';
   import { poll } from '../lib/format';
   import Banner from './Banner.svelte';
@@ -41,7 +41,7 @@
   live
 >
   {#if control}
-    <span data-screen-control></span>{timeLeft(control.remaining_seconds)} left · Press <kbd>{control.hotkey}</kbd> to take over.
+    <span data-screen-control></span>{timeLeft(control.remaining_seconds)} left · Press <kbd>{hotkey(control.hotkey)}</kbd> to take over.
   {:else if grant}
     {timeLeft(grant.remaining_seconds)} left{grant.rights.log ? ' · Filtered logs' : ''}{grant.rights.suggest ? ' · Suggestions' : ''}
   {/if}

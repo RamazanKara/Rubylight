@@ -9,6 +9,7 @@
   import { api } from '../../lib/api';
   import {
     callText,
+    hotkey,
     RIGHTS,
     stateText,
     timeLeft,
@@ -147,7 +148,7 @@
       <div class="line"><p>The assistant helper is waiting for Rubylight.</p><Button size="sm" onclick={() => void click({ action: 'requests', on: true }, 'Checking again.')}>Retry</Button></div>
     {:else if agent?.enabled && !agent.takeover_hotkey_registered}
       <div class="line">
-        <p>Screen control is blocked because {agent.hotkey} is unavailable.</p>
+        <p>Screen control is blocked because {hotkey(agent.hotkey)} is unavailable.</p>
         {#if agent.hotkey !== 'Ctrl+Alt+Esc'}
           <Button size="sm" onclick={() => void click({ action: 'restore_shortcut' }, 'Default shortcut restored.')}>Restore Ctrl+Alt+Esc</Button>
         {:else}
@@ -163,7 +164,7 @@
         <div class="ask" role="group" aria-labelledby="measure-question">
           <h3 id="measure-question">Read stream measurements?</h3>
           <p>“<bdi>{asked.client || 'An assistant'}</bdi>” says “<bdi>{asked.reason || 'No reason given'}</bdi>”</p>
-          <p>For one hour it can read measurements, stream settings, hardware details and recent stream history. It cannot see the screen, type, click or change a setting. Logs and suggestions are off.</p>
+          <p>For one hour it can read measurements, stream settings, hardware details and recent stream history. It cannot see the screen, type, click or change a setting. The log and suggestions stay off until you turn them on.</p>
           <p class="sub">What it reads may go to its provider.</p>
           <div class="actions" use:focusDenial>
             <Button disabled={!!busy} onclick={deny}>Don't allow</Button>
@@ -183,7 +184,7 @@
           <p>The assistant asks “<bdi>{agent.reason || 'No reason given'}</bdi>”</p>
           {#if available}
             <p>For up to one hour it can see this screen, click and type. It could open files or send messages. Pictures may go to its provider.</p>
-            <p>Move the mouse to pause or press <kbd>{agent.hotkey}</kbd> to take over.</p>
+            <p>Move the mouse to pause or press <kbd>{hotkey(agent.hotkey)}</kbd> to take over.</p>
           {:else}
             <p>A separate display cannot be verified on this PC. The assistant has no screen access.</p>
           {/if}
@@ -204,7 +205,7 @@
     {:else if agent?.active}
       <div class="line active" role="status" data-screen-control>
         <div class="text"><h3>{agent.signed_in ? 'Using your signed-in desktop' : 'Using the separate display'}</h3>
-          <p>{timeLeft(agent.remaining_seconds)} left · Press <kbd>{agent.hotkey}</kbd> to take over.</p>
+          <p>{timeLeft(agent.remaining_seconds)} left · Press <kbd>{hotkey(agent.hotkey)}</kbd> to take over.</p>
         </div>
         <div class="actions">
           <Button disabled={!!busy} onclick={() => void supervise('pause_agent')}>Pause</Button>

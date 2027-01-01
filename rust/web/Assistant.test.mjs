@@ -2,17 +2,20 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, before, test } from 'node:test';
 import { createTestServer } from './test-server.mjs';
+import { languageFile } from './i18n/plugin.mjs';
 
 // AI troubleshooting in the console: the owner sees who asks, what was read and what would change,
 // and every step that matters is a click of theirs.
 let server;
 let render;
 let lib;
+let useLanguage;
 let AssistantCard;
 
 before(async () => {
   server = await createTestServer();
   ({ render } = await server.ssrLoadModule('svelte/server'));
+  ({ useLanguage } = await server.ssrLoadModule('/src/lib/i18n.ts'));
   lib = await server.ssrLoadModule('/src/lib/assistant.ts');
   AssistantCard = (await server.ssrLoadModule('/src/components/settings/AssistantCard.svelte')).default;
 });
@@ -42,8 +45,25 @@ test('a request shows the assistant\'s own words, escaped, with Allow and Don\'t
   assert.match(html, /Don't allow/);
   assert.match(html, /cannot see the screen, type, click or change a setting/);
   assert.match(html, /hardware details and recent stream history/);
-  assert.match(html, /Logs and suggestions are off/);
+  assert.match(html, /The log and suggestions stay off until you turn them on\./);
   assert.match(html, /What it reads may go to its provider\./);
+});
+
+test('German labels translate the displayed shortcut and preserve the original keys and prompt', () => {
+  try {
+    useLanguage('de', languageFile('de', null, 'console'));
+    assert.equal(lib.hotkey('Ctrl+Alt+Esc'), 'Strg+Alt+Esc');
+    assert.equal(lib.hotkey('Ctrl+Shift+F12'), 'Strg+Umschalt+F12');
+    const setup = { cursor: '#', vscode: '#', claude_code: 'claude', codex: 'codex', other: 'helper' };
+    const html = card({ connected: false, setup, requests: true });
+    assert.match(html, /Andere/);
+    assert.match(html, /<bdi>Warum ruckelt mein Stream\?<\/bdi>/);
+    assert.doesNotMatch(html, /“<bdi>Warum/);
+    const pending = card({ pending: { id: 'ask-1', client: 'A', reason: 'B', remaining_seconds: 200 } });
+    assert.match(pending, /Protokoll und Vorschläge bleiben aus, bis du sie einschaltest/);
+  } finally {
+    useLanguage('en', null);
+  }
 });
 
 test('an access in force shows what is left and can be ended', () => {

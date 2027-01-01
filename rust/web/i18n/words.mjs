@@ -116,6 +116,8 @@ export const SMALL_WORDS = {
 
 /** One English text with several meanings: key, then sense, then the files it has that meaning in, or a file and the property. */
 export const AMBIGUOUS = {
+  // Here the copy button means another assistant, not a group of settings.
+  Other: { assistant: ['components/settings/McpSetupCard.svelte'] },
   // Everywhere else "Never" is a choice.
   Never: { notYet: ['components/maintenance/UpdatesPanel.svelte'] },
   // Titles of the commands that run when a device connects or disconnects; elsewhere they are buttons.

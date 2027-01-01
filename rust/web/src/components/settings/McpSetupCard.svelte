@@ -43,7 +43,7 @@
   <h3 id="try-asking">Try asking</h3>
   <div class="card">
     {#each ['Why does my stream stutter?', ...(status.separate_available && status.target !== 'desktop' ? ['Fill in the test form on my separate display.'] : [])] as prompt (prompt)}
-      <div class="row"><span>“<bdi>{prompt}</bdi>”</span><CopyButton label={`Copy “${prompt}”`} value={prompt} what="Question" /></div>
+      <div class="row"><span><bdi>{prompt}</bdi></span><CopyButton label={`Copy “${prompt}”`} value={prompt} what="Question" /></div>
     {/each}
   </div>
 </section>

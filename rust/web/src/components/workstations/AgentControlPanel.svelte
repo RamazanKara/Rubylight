@@ -1,5 +1,6 @@
 <script lang="ts">
   import Button from '../Button.svelte';
+  import { hotkey } from '../../lib/assistant';
   import { formatActivityTime, type WorkstationAgentState } from '../../lib/workstations';
 
   let {
@@ -61,12 +62,12 @@
             {visibleAgent.signed_in ? 'Use the signed-in desktop?' : 'Use the separate display?'}
             {#if visibleAgent.reason}“<bdi>{visibleAgent.reason}</bdi>”{/if}
             For up to one hour the assistant could see the screen, click, type, open files or send messages.
-            Pictures may go to its provider. Press <kbd>{visibleAgent.hotkey}</kbd> to take over.
+            Pictures may go to its provider. Press <kbd>{hotkey(visibleAgent.hotkey)}</kbd> to take over.
             <Button size="sm" href="/settings/assistant">Review</Button>
           {:else if visibleAgent.killed}
             Emergency takeover engaged. Held inputs were released.
           {:else if visibleAgent.takeover_hotkey_registered}
-            Press <kbd class="agent-hotkey">{visibleAgent.hotkey || 'Ctrl+Alt+Esc'}</kbd> at any time to take over control.
+            Press <kbd class="agent-hotkey">{hotkey(visibleAgent.hotkey || 'Ctrl+Alt+Esc')}</kbd> at any time to take over control.
           {:else if visibleAgent.paused}
             Agent input is paused. Use Take over to end control and release any held inputs.
           {:else}

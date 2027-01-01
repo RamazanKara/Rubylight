@@ -2362,6 +2362,7 @@ test('Workstations and ActiveSessionPanel remount Approve button across pending_
   const agentPanelUrl = compileClientSvelte('./src/components/workstations/AgentControlPanel.svelte', {
     ...baseMap,
     '../Button.svelte': buttonUrl,
+    '../../lib/assistant': 'data:text/javascript,export const hotkey = chord => chord;',
     '../../lib/workstations': wsLibStubUrl,
   });
   const activePanelUrl = compileClientSvelte('./src/components/workstations/ActiveSessionPanel.svelte', {

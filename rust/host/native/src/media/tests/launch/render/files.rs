@@ -236,7 +236,15 @@ async fn bulk_play_clipboard_blob_roundtrip() {
 #[ignore = "several seconds with only sound and bulk deliveries"]
 async fn bulk_quiet_screen_still_delivers_and_yields_when_pictures_return() {
     let fixture = Fixture::new();
-    let run = start(&fixture, 1 << 31, Output::default()).await;
+    let run = start(
+        &fixture,
+        1 << 31,
+        Output {
+            clock: Some(Instant::now()),
+            ..Default::default()
+        },
+    )
+    .await;
     let client = run.client.clone();
     run.started.playback.play.pause(true);
     until("park", WAIT, || run.link.current().unwrap().paused()).await;
@@ -259,6 +267,7 @@ async fn bulk_quiet_screen_still_delivers_and_yields_when_pictures_return() {
     tokio::time::sleep(Duration::from_secs(3)).await;
     let next = count();
     let picture = run.out.video.load(Ordering::Relaxed);
+    run.out.times.lock().unwrap()[0].clear();
     run.started.playback.play.pause(false);
     until("first picture", WAIT, || {
         run.out.video.load(Ordering::Relaxed) > picture
@@ -270,10 +279,15 @@ async fn bulk_quiet_screen_still_delivers_and_yields_when_pictures_return() {
     })
     .await;
     let resumed = count();
+    let worst = run.out.times.lock().unwrap()[0][..10]
+        .iter()
+        .copied()
+        .max()
+        .unwrap();
     cancel.cancel();
     work.await.unwrap();
     eprintln!(
-        "paused bytes in 3s={first}, in 6s={next}, first picture={returned}, tenth={resumed}"
+        "paused bytes in 3s={first}, in 6s={next}, first picture={returned}, tenth={resumed}, max_us={worst}"
     );
     assert!(first > 0 && next > first);
     // Allow one receive window already in transit when the first picture arrived.

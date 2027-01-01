@@ -137,10 +137,31 @@ fn report(mut tracks: [Vec<u64>; 2], name: &str, phase: &str) {
     );
 }
 
+fn line_bytes() -> u64 {
+    // Inside the test's isolated Linux namespace, count all IP bytes
+    // including the reverse direction and the QUIC handshakes.
+    std::fs::read_to_string("/proc/net/dev")
+        .unwrap()
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("lo:"))
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
 async fn measure(name: &str, client: Arc<Client<()>>, out: &Output) {
     tokio::time::sleep(Duration::from_secs(1)).await;
     *out.times.lock().unwrap() = Default::default();
+    let baseline = line_bytes();
+    let idle = Instant::now();
     tokio::time::sleep(Duration::from_secs(5)).await;
+    eprintln!(
+        "{name} stream alone {:.3} Mbit/s",
+        (line_bytes() - baseline) as f64 * 8e-6 / idle.elapsed().as_secs_f64()
+    );
     let take = || std::mem::take(&mut *out.times.lock().unwrap());
     report(take(), name, "idle");
     let stop = Arc::new(TransferCancel::new());
@@ -155,19 +176,57 @@ async fn measure(name: &str, client: Arc<Client<()>>, out: &Output) {
             "transfer ended early"
         );
     });
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    let mut first = take();
-    let initial = received.load(Ordering::Relaxed);
-    report(first.clone(), name, "first-second");
-    tokio::time::sleep(Duration::from_secs(7)).await;
+    let mut samples: [Vec<u64>; 2] = Default::default();
+    let mut last = 0;
+    let mut initial = 0;
+    let mut after = [0; 2];
+    for half in 1..=16 {
+        let until = |ms| tokio::time::sleep_until((start + Duration::from_millis(ms)).into());
+        if half == 9 {
+            until(4300).await;
+            let mut transition = take();
+            eprintln!(
+                "{name} transition picture={} sound={} max_us={:?}",
+                transition[0].len(),
+                transition[1].len(),
+                transition.each_ref().map(|t| t.iter().max().copied())
+            );
+            for i in 0..2 {
+                samples[i].append(&mut transition[i]);
+                after[i] = samples[i].len();
+            }
+        }
+        until(half * 500).await;
+        let n = received.load(Ordering::Relaxed);
+        let mut batch = take();
+        eprintln!(
+            "{name} ms={} file_mbps={:.3} pictures={} max_us={:?}",
+            half * 500,
+            (n - last) as f64 * 16e-6,
+            batch[0].len(),
+            batch[0].iter().max()
+        );
+        last = n;
+        for i in 0..2 {
+            samples[i].append(&mut batch[i]);
+        }
+        if half == 2 {
+            initial = n;
+            report(samples.clone(), name, "first-second");
+        }
+        if half == 8 {
+            eprintln!("{name} change-line");
+        }
+    }
     let elapsed = start.elapsed().as_secs_f64();
-    let n = received.load(Ordering::Relaxed);
-    let mut samples = take();
+    let n = last;
     stop.cancel();
     work.await.unwrap();
-    for i in 0..2 {
-        samples[i].append(&mut first[i]);
-    }
+    report(
+        std::array::from_fn(|i| samples[i][after[i]..].to_vec()),
+        name,
+        "after-300ms",
+    );
     report(samples, name, "busy");
     eprintln!(
         "{name} first bytes={initial} total bytes={n} rate={:.3} Mbit/s",
@@ -189,9 +248,14 @@ async fn bulk_beside_timing() {
     };
     let fixture = Fixture::new();
     let run = start(&fixture, SIZE, out()).await;
-    run.link.output.high_guess();
+    if std::env::var("RUBYLIGHT_LINE_MBPS").as_deref() == Ok("50") {
+        run.link.output.high_guess();
+    }
     measure("native", run.client.clone(), &run.out).await;
     run.stop().await;
+    if std::env::var_os("RUBYLIGHT_NATIVE_ONLY").is_some() {
+        return;
+    }
 
     let f = Fixture::new();
     f.client(u32::MAX);

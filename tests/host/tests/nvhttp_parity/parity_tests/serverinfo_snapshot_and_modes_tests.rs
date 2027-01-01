@@ -117,7 +117,6 @@ async fn serverinfo_for_a_default_config_is_byte_identical() {
              <StreamDvrVersion>1</StreamDvrVersion>\
              <HdrDynamicControl>1</HdrDynamicControl>\
              <PartyAudioVersion>1</PartyAudioVersion>\
-             <FecGf16Version>1</FecGf16Version>\
              <AudioHiResPcmVersion>1</AudioHiResPcmVersion>\
              <PairingPakeVersion>1</PairingPakeVersion>\
              <SessionCiphers>7</SessionCiphers>\
@@ -199,7 +198,6 @@ async fn serverinfo_for_a_default_config_is_byte_identical() {
              <StreamDvrVersion>1</StreamDvrVersion>\
              <HdrDynamicControl>1</HdrDynamicControl>\
              <PartyAudioVersion>1</PartyAudioVersion>\
-             <FecGf16Version>1</FecGf16Version>\
              <AudioHiResPcmVersion>1</AudioHiResPcmVersion>\
              <PairingPakeVersion>1</PairingPakeVersion>\
              <SessionCiphers>7</SessionCiphers>\

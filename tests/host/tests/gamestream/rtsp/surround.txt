@@ -1,10 +1,10 @@
 --- host ---
-header 8000051b00000001
+header 8000050300000001
 RTSP/1.0 200 OK\r
 CSeq: 1\r
 X-RL-Setup: 1 48000 47998 47999 305419896 0123456789abcdef\r
 Content-Type: application/sdp\r
-Content-Length: 1166\r
+Content-Length: 1142\r
 \r
 a=x-ss-general.featureFlags:2\r
 a=x-ss-general.encryptionSupported:15\r
@@ -29,7 +29,6 @@ a=x-rl-audio.layout714:12,8,4,0,1,2,3,4,5,6,7,8,9,10,11\r
 a=x-rl-audio.layout714Hq:12,12,0,0,1,2,3,4,5,6,7,8,9,10,11\r
 a=fmtp:97 surround-params=12,8,4,0,1,2,3,4,5,6,7,8,9,10,11\r
 a=fmtp:97 surround-params=12,12,0,0,1,2,3,4,5,6,7,8,9,10,11\r
-a=x-rl-video.fecGf16:1\r
 a=x-rl-video.wifiKeepAwake:1\r
 a=x-rl-audio.pcmFormats:48000,24\r
 a=x-rl-cipher:7\r

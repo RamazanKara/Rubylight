@@ -8,12 +8,12 @@ Public: OPTIONS, DESCRIBE, SETUP, ANNOUNCE, PLAY, TEARDOWN\r
 
 DESCRIBE rtsp://127.0.0.1:48010
 --- host ---
-header 800004d100000002
+header 800004b900000002
 RTSP/1.0 200 OK\r
 CSeq: 2\r
 X-RL-Setup: 1 48000 47998 47999 305419896 0123456789abcdef\r
 Content-Type: application/sdp\r
-Content-Length: 1092\r
+Content-Length: 1068\r
 \r
 a=x-ss-general.featureFlags:2\r
 a=x-ss-general.encryptionSupported:15\r
@@ -36,7 +36,6 @@ a=x-rl-audio.layout714:12,8,4,0,1,2,3,4,5,6,7,8,9,10,11\r
 a=x-rl-audio.layout714Hq:12,12,0,0,1,2,3,4,5,6,7,8,9,10,11\r
 a=fmtp:97 surround-params=12,8,4,0,1,2,3,4,5,6,7,8,9,10,11\r
 a=fmtp:97 surround-params=12,12,0,0,1,2,3,4,5,6,7,8,9,10,11\r
-a=x-rl-video.fecGf16:1\r
 a=x-rl-video.wifiKeepAwake:1\r
 a=x-rl-audio.pcmFormats:48000,24\r
 a=x-rl-cipher:7\r

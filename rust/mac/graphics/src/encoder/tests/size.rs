@@ -136,3 +136,33 @@ fn low_rate_keeps_the_pictures_after_a_keyframe() {
         }
     }
 }
+
+/// Another tab after a rest, in 10 bits and so under the ordinary control, which has no limit for one
+/// picture. Without a cap from the host nothing is held back.
+#[test]
+fn another_page_after_a_rest_takes_less_of_the_ordinary_control() {
+    let _alone = alone();
+    let (width, height) = (2560, 1664);
+    // Scaled up, as fine as photos and text at 200%.
+    let page = |scene| upload(&busy(width / 2, height / 2, 0, scene));
+    let (old, new) = (page(0), page(7));
+    let config = Negotiated {
+        bitrate_kbps: 41_000,
+        sdr_10bit: true,
+        ..stream(1, width, height)
+    };
+    let after_rest = |cap: Option<u64>| {
+        let mut encoder = Encoder::new_gpu(&config, &old).unwrap();
+        if let Some(cap) = cap {
+            encoder.set_frame_cap(cap, 0);
+        }
+        let first = std::slice::from_ref(&old);
+        paced(&mut encoder, first, 60, 1, |_| false);
+        encoder.set_repeat(true);
+        paced(&mut encoder, first, 60, 60, |_| false);
+        encoder.set_repeat(false);
+        encode(&mut encoder, &new, false)[0].bytes.len()
+    };
+    let (free, held) = (after_rest(None), after_rest(Some(390_000)));
+    assert!(held * 10 < free * 9, "{held} bytes, {free} without a cap");
+}

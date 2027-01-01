@@ -512,6 +512,8 @@ async fn nightjar_knows_every_capability_the_host_advertises() -> Result<()> {
         .await?;
     let suspends = Arc::new(Suspends::default());
     h.h.power.set_backend(suspends.clone());
+    h.h.offers_gf16
+        .store(true, std::sync::atomic::Ordering::Release);
     let client = device(&h, u32::MAX, &[("allow_sleep", true)])?;
     let unpaired = client.server_info_http(true)?;
     let info = client.server_info_https()?;

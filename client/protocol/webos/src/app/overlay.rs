@@ -889,7 +889,9 @@ impl<'a> App<'a> {
                     MenuPage::Confirm(_) | MenuPage::ConfirmDisconnect => {}
                     MenuPage::Doctor => {
                         use nightjar_desktop_ui::ui::timing::{Export, show};
-                        if let Some(press) = show(ui, running.timing.view(), Export::Pc) {
+                        if let Some(press) =
+                            show(ui, running.timing.view(), Export::Pc, focus_first)
+                        {
                             running.timing.press(press);
                         }
                         if let Some(diagnosis) = &diagnosis {

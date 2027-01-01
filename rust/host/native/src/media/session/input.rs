@@ -103,7 +103,7 @@ impl Link {
             m.input_ready();
         }
     }
-    pub(in crate::media) fn enqueue(&self, epoch: u16, part: InputPart<'_>) {
+    pub(in crate::media) fn enqueue(&self, at: Instant, epoch: u16, part: InputPart<'_>) {
         if self.hello.role != rubylight_native::wire::hello::role::PLAY
             || self.current().is_none()
             || part.body.len() > dg::FIRST_DATAGRAM
@@ -115,7 +115,8 @@ impl Link {
             return;
         }
         let mut packet = Packet {
-            at: Instant::now(),
+            // MAX_AGE includes time in the endpoint's datagram queue.
+            at,
             epoch,
             number: part.number,
             len: part.body.len(),

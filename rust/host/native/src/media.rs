@@ -303,8 +303,8 @@ impl Link {
             return;
         }
         self.heard(received_us);
-        self.window
-            .received(self.output.start + std::time::Duration::from_micros(received_us));
+        let received = self.output.start + std::time::Duration::from_micros(received_us);
+        self.window.received(received);
         match part {
             Part::Sound(sound) if head.kind == kind::MICROPHONE => {
                 drop(input);
@@ -312,7 +312,7 @@ impl Link {
             }
             Part::Input(part) if head.track == 0 => {
                 drop(input);
-                self.enqueue(head.epoch, part);
+                self.enqueue(received, head.epoch, part);
             }
             Part::Clock(mut clock) if head.flags & dg::CLOCK_ANSWER == 0 => {
                 if input.clock_at.is_some_and(|last| {

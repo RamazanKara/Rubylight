@@ -101,6 +101,16 @@ impl Play {
         let (mut outcome, video_setup, sound) =
             setup::setup(&active.answer.plan, config.stream.clone())
                 .ok_or_else(|| failed(Stage::VideoStreamInit, error::UNUSABLE_ANSWER))?;
+        outcome
+            .host_control_messages
+            .push(rubylight_protocol::cursor_shape::CURSOR_SHAPE_REQUEST_MESSAGE_TYPE);
+        if self.live.clipboard {
+            outcome
+                .host_control_messages
+                .push(rubylight_protocol::clipboard_sync::CLIPBOARD_SYNC_MESSAGE_TYPE);
+        }
+        outcome.host_pen_touch = true;
+        outcome.host_pen_barrel_roll = true;
         if self.live.rate_change {
             outcome
                 .host_control_messages

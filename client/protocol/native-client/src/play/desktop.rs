@@ -1,0 +1,205 @@
+//! STATE carries cursor changes and clipboard offers. A request to
+//! fetch a body has its own stream, separate from urgent and text.
+use super::*;
+use nightjar_engine::control::{
+    ClientMessage, ControlEvent as Event, CursorShape as Shape, SendError,
+    model::CURSOR_SHAPE_REQUEST_MAX_EDGE,
+};
+use rubylight_native::{
+    fetch,
+    wire::{
+        record::{Cursor, Message, State},
+        route::Fetch,
+        stream::{self, fetch as body},
+    },
+};
+use rubylight_protocol::{
+    clipboard_sync::{CLIPBOARD_SYNC_MESSAGE_TYPE as CLIP, Frame},
+    cursor_shape::{
+        CURSOR_POSITION_MESSAGE_TYPE as POSITION, CURSOR_SHAPE_MESSAGE_TYPE as SHAPE,
+        CURSOR_SHAPE_REQUEST_MESSAGE_TYPE as REQUEST, CursorPosition, CursorShape,
+        CursorShapeRequest, CursorState,
+    },
+};
+
+impl Play {
+    pub fn desktop(&self, command: ClientMessage) -> Result<(), SendError> {
+        let active = self.live.current();
+        let inputs = &active.sockets.inputs;
+        let mut bytes = Vec::new();
+        let payload;
+        let state = match command {
+            ClientMessage::CursorShapeRequest {
+                enabled,
+                want_position,
+                want_state,
+            } => {
+                let Some(track) = active.answer.tracks.pictures.first() else {
+                    return Err(SendError::Unsupported);
+                };
+                payload = CursorShapeRequest {
+                    enabled,
+                    want_position,
+                    want_state,
+                    max_edge: CURSOR_SHAPE_REQUEST_MAX_EDGE,
+                }
+                .encode_bytes();
+                State::Message(Message {
+                    action: true,
+                    scope: track.track.id,
+                    epoch: active.video_epoch.load(Ordering::Acquire),
+                    id: REQUEST,
+                    payload: &payload,
+                })
+            }
+            ClientMessage::ClipboardSync(frame) if self.live.clipboard => {
+                if frame.is_hello() {
+                    payload = frame.encode().ok_or(SendError::Invalid)?;
+                    State::Message(Message {
+                        action: false,
+                        scope: 0,
+                        epoch: 0,
+                        id: CLIP,
+                        payload: &payload,
+                    })
+                } else {
+                    inputs.offers.clipboard(&frame).ok_or(SendError::Invalid)?
+                }
+            }
+            _ => return Err(SendError::Unsupported),
+        };
+        if !state.encode_into(&mut bytes) {
+            return Err(SendError::Invalid);
+        }
+        inputs
+            .state
+            .try_send((std::time::Instant::now(), bytes))
+            .map_err(|_| SendError::Stopped)
+    }
+}
+async fn read(live: &Live, mut stream: Stream) -> io::Result<()> {
+    let mut bytes = Vec::new();
+    loop {
+        let record = stream.read_record(&mut bytes).await?;
+        let active = live.current();
+        let Some(p) = active.answer.tracks.pictures.first() else {
+            continue;
+        };
+        let Some(shared) = live.listener() else {
+            continue;
+        };
+        let event = match State::decode(record) {
+            Some(State::CursorShape { track, cursor, id }) if track == p.track.id => {
+                let shape = match cursor {
+                    Cursor::Default => Shape::Default,
+                    Cursor::Hidden => Shape::Hide,
+                    Cursor::Image => {
+                        let key = Fetch {
+                            kind: body::CURSOR,
+                            revision: id.into(),
+                        };
+                        let Some(bytes) = fetch::get(&active.connection, key, None).await else {
+                            continue;
+                        };
+                        let Some(CursorShape::Image { id: key, image }) =
+                            CursorShape::decode(&bytes)
+                        else {
+                            continue;
+                        };
+                        if id != key {
+                            continue;
+                        }
+                        Shape::Image {
+                            id,
+                            width: image.width,
+                            height: image.height,
+                            hotspot_x: image.hotspot_x,
+                            hotspot_y: image.hotspot_y,
+                            scale_percent: image.scale,
+                            original_width: image.original_width,
+                            original_height: image.original_height,
+                            rgba: image.pixels,
+                        }
+                    }
+                };
+                Event::CursorShape(shape)
+            }
+            Some(State::Message(m))
+                if m.scope == p.track.id
+                    && m.epoch == active.video_epoch.load(Ordering::Acquire) =>
+            {
+                match m.id {
+                    POSITION => {
+                        if let Some(state) = CursorState::decode(m.payload) {
+                            Event::CursorState(state)
+                        } else if let Some(position) = CursorPosition::decode(m.payload) {
+                            Event::CursorPosition(position)
+                        } else {
+                            continue;
+                        }
+                    }
+                    SHAPE => {
+                        if let Some(CursorShape::Show { id }) = CursorShape::decode(m.payload) {
+                            Event::CursorShape(Shape::Show { id })
+                        } else {
+                            continue;
+                        }
+                    }
+                    _ => continue,
+                }
+            }
+            Some(State::ClipboardOffer {
+                revision,
+                formats,
+                size,
+            }) if live.clipboard => {
+                let Some(key) = fetch::item(formats, revision) else {
+                    continue;
+                };
+                let Some(bytes) = fetch::get(&active.connection, key, Some(size)).await else {
+                    continue;
+                };
+                let Some(frame) =
+                    Frame::decode(&bytes).filter(|frame| fetch::format(frame) == Some(formats))
+                else {
+                    continue;
+                };
+                Event::ClipboardSync(frame)
+            }
+            _ => continue,
+        };
+        if !shared.stopping.load(Ordering::Acquire) {
+            shared.listener.control_event(event)
+        }
+    }
+}
+
+pub(super) async fn serve(live: &Live) -> io::Result<()> {
+    let active = live.current();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let mut send = Some(tx);
+    let incoming = async {
+        loop {
+            let mut s = active.connection.accept().await?;
+            match s.kind() {
+                stream::STATE if send.is_some() => {
+                    let _ = send.take().unwrap().send(s);
+                }
+                stream::REQUEST => {
+                    let request = s
+                        .read_request_if(|method| method == method::FETCH, |_, _| Ok(0))
+                        .await?;
+                    let answer = active
+                        .sockets
+                        .inputs
+                        .offers
+                        .answer(&request, |kind| live.clipboard && kind != body::CURSOR);
+                    s.answer(method::FETCH, &answer).await?;
+                }
+                _ => s.reset(close::NOT_ALLOWED),
+            }
+        }
+    };
+    let changes = async { read(live, rx.await.map_err(|_| io::ErrorKind::BrokenPipe)?).await };
+    tokio::select! {result=incoming=>result,result=changes=>result}
+}

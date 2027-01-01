@@ -1,5 +1,6 @@
 //! An attachment is replaceable. The session, display, app, and workers are
 //! held exactly once by the shared host. No return can start or evict a game.
+pub(super) mod desktop;
 pub(super) mod input;
 mod motors;
 mod sink;
@@ -472,5 +473,5 @@ impl Active {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 pub(super) mod input_tests;

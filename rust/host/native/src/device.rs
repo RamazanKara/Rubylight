@@ -305,6 +305,7 @@ impl Device {
                             | method::RESUME
                             | method::END
                             | method::PLAN
+                            | method::FETCH
                             | method::TEST
                     )
                 },
@@ -366,7 +367,12 @@ impl Device {
         };
         let before = grant(&caller)?;
         let end = tls::ConnectionEnd::default();
-        let answer = if method == method::ROUTE
+        let answer = if method == method::FETCH {
+            caller
+                .link
+                .as_ref()
+                .map_or_else(|| json_answer(403, json!({})), |link| link.fetch(&request))
+        } else if method == method::ROUTE
             || (caller.link.is_some() && crate::launch::handles(method))
         {
             let device = caller.clone();

@@ -115,6 +115,12 @@ impl Link {
         let mut bytes = Vec::new();
         loop {
             let item = stream.read_record(&mut bytes).await?;
+            if !text
+                && let Some(state) = State::decode(item)
+                && self.desktop_record(state).await
+            {
+                continue;
+            }
             let allowed = if text {
                 Long::decode(item).is_some_and(|l| {
                     Event::decode(l.event).is_some_and(|event| {
@@ -151,7 +157,7 @@ impl Link {
             Ordering::Release,
         );
     }
-    fn rights(&self) -> u32 {
+    pub(super) fn rights(&self) -> u32 {
         let Some(host) = self.host.upgrade() else {
             return 0;
         };
@@ -162,7 +168,7 @@ impl Link {
             .client_by_certificate(&self.certificate)
             .filter(|c| {
                 c.uuid == self.device
-                    && c.allows(butterpollo_stream::device_access::VIEW)
+                    && c.perm & butterpollo_stream::device_access::VIEW != 0
                     && !butterpollo_stream::invites::invited_expired(c)
             })
             .map_or(0, |c| c.perm)
@@ -282,6 +288,8 @@ impl Active {
         }
         if blocked || silent {
             inbox.packets.lock().unwrap().clear();
+            link.desktop.clear();
+            desk.clipboard(0, None, |_| {});
             return;
         }
         let mut apply = Apply {
@@ -350,6 +358,7 @@ impl Active {
             receiver.release(desk, true, Some(&link));
         } else {
             desk.finish(received, rights);
+            self.desktop(&link, desk, rights, picture.track);
             if link.hello.kinds.contains(&kind::HAPTICS) {
                 receiver
                     .motors

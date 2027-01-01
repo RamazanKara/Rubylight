@@ -320,6 +320,7 @@ impl Session {
         #[cfg(feature = "native-connection")]
         if let Some(native) = &self.native {
             return match message {
+                m @ (ClientMessage::CursorShapeRequest{..}|ClientMessage::ClipboardSync(_))=>native.playback.play.desktop(m),
                 ClientMessage::RateChange(rate) =>
                     native.playback.play.rate_change(rate, self.parts.shared.clone()),
                 _ => Err(SendError::Unsupported),

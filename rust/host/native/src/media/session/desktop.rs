@@ -1,0 +1,232 @@
+//! STATE carries only the cursor descriptor, its place or a clipboard
+//! offer. FETCH bodies are delivered independently of input and urgent.
+use super::{Active, Link};
+use butterpollo_stream::stream::{self, native::InputDesk};
+use rubylight_native::{
+    Answer, Request,
+    fetch::{self, Offers},
+    wire::{
+        record::{Cursor, Message, State},
+        stream::fetch as body,
+    },
+};
+use rubylight_protocol::{
+    clipboard_sync::{CLIPBOARD_SYNC_MESSAGE_TYPE as CLIP, Frame},
+    cursor_shape::{
+        CURSOR_POSITION_MESSAGE_TYPE as POSITION, CURSOR_SHAPE_MESSAGE_TYPE as SHAPE,
+        CURSOR_SHAPE_REQUEST_MESSAGE_TYPE as REQUEST, CursorShape, CursorShapeRequest,
+    },
+};
+use std::{collections::VecDeque, sync::Mutex};
+
+#[derive(Default)]
+pub(in crate::media) struct Desktop {
+    offers: Offers,
+    changes: Mutex<VecDeque<(u16, Vec<u8>)>>,
+    changed: tokio::sync::Notify,
+    cursor: Mutex<Option<Vec<u8>>>,
+    copies: Mutex<VecDeque<Vec<u8>>>,
+}
+impl Desktop {
+    fn publish(&self, kind: u16, state: State<'_>) -> bool {
+        let mut bytes = Vec::new();
+        if !state.encode_into(&mut bytes) {
+            return false;
+        }
+        let mut queue = self.changes.lock().unwrap();
+        if kind == POSITION {
+            queue.retain(|(k, _)| *k != POSITION);
+        }
+        if queue.len() >= 16 {
+            return false;
+        }
+        queue.push_back((kind, bytes));
+        self.changed.notify_one();
+        true
+    }
+    fn cursor(&self, track: u16, epoch: u16, id: u16, payload: &[u8]) -> bool {
+        let raw = State::Message(Message {
+            action: false,
+            scope: track,
+            epoch,
+            id,
+            payload,
+        });
+        if id == POSITION {
+            return self.publish(id, raw);
+        }
+        let (cursor, id) = match CursorShape::decode(payload) {
+            Some(CursorShape::Hide) => (Cursor::Hidden, 0),
+            Some(CursorShape::Default) => (Cursor::Default, 0),
+            Some(CursorShape::Show { .. }) => return self.publish(SHAPE, raw),
+            Some(CursorShape::Image { id, .. }) => {
+                self.offers.cursor(id, payload);
+                (Cursor::Image, id)
+            }
+            None => return false,
+        };
+        self.publish(SHAPE, State::CursorShape { track, cursor, id })
+    }
+    pub(super) fn clear(&self) {
+        self.changes.lock().unwrap().clear();
+        self.offers.clear();
+        self.copies.lock().unwrap().clear();
+        self.cursor.lock().unwrap().take();
+    }
+}
+
+impl Link {
+    fn access(&self, kind: u16, writing: bool) -> bool {
+        let Some(host) = self.host.upgrade() else {
+            return false;
+        };
+        let Some(active) = self.current() else {
+            return false;
+        };
+        let Some(s) = active.session() else {
+            return false;
+        };
+        let state = active.state.lock().unwrap();
+        if state.ending
+            || !state.on(self)
+            || !self.live()
+            || s.stopping()
+            || state.answer.tracks.pictures.is_empty()
+            || host.h.moves.owner_revision() != state.answer.attachment.owner_revision
+            || active.screen.get().is_none_or(|screen| screen.locked())
+        {
+            return false;
+        }
+        drop(state);
+        let rights = self.rights();
+        if rights == 0 {
+            return false;
+        }
+        let Ok(cfg) = stream::effective_config(&host.h, &s.launch) else {
+            return false;
+        };
+        if matches!(kind, body::CURSOR | POSITION | SHAPE) {
+            return butterpollo_stream::extensions::cursor_shape_for_launch(
+                &host.h, &cfg, &s.launch,
+            );
+        }
+        if !s.launch.options.extensions.clipboard_sync
+            || s.launch.guest().is_some()
+            || !host.h.device_guests.full_access(&s)
+        {
+            return false;
+        }
+        let allowed = stream::clipboard_sync::allowed(&cfg, &s.launch).live(rights);
+        if kind == CLIP {
+            return allowed.any();
+        }
+        (if writing { allowed.write } else { allowed.read })
+            && (kind == body::TEXT || kind == body::IMAGE && allowed.png.is_some())
+    }
+    pub(crate) fn fetch(&self, req: &Request) -> Answer {
+        self.desktop
+            .offers
+            .answer(req, |kind| self.access(kind, false))
+    }
+    pub(crate) async fn next_desktop(&self) -> Vec<u8> {
+        loop {
+            let next = self.desktop.changes.lock().unwrap().pop_front();
+            if let Some((kind, bytes)) = next {
+                if self.access(kind, false) {
+                    return bytes;
+                }
+            } else {
+                self.desktop.changed.notified().await
+            }
+        }
+    }
+    pub(super) async fn desktop_record(&self, record: State<'_>) -> bool {
+        let bytes = match record {
+            State::Message(m) if m.id == REQUEST => {
+                let Some(active) = self.current() else {
+                    return true;
+                };
+                let state = active.state.lock().unwrap();
+                if state.on(self)
+                    && state
+                        .answer
+                        .tracks
+                        .pictures
+                        .first()
+                        .is_some_and(|p| (m.scope, m.epoch) == (p.track.id, p.track.epoch))
+                    && CursorShapeRequest::decode(m.payload).is_some()
+                {
+                    *self.desktop.cursor.lock().unwrap() = Some(m.payload.to_vec());
+                    self.wake_input();
+                }
+                return true;
+            }
+            State::Message(m)
+                if m.id == CLIP
+                    && m.scope == 0
+                    && m.epoch == 0
+                    && self.access(CLIP, true)
+                    && Frame::decode(m.payload).is_some_and(|frame| frame.is_hello()) =>
+            {
+                m.payload.to_vec()
+            }
+            State::ClipboardOffer {
+                revision,
+                formats,
+                size,
+            } => {
+                let Some(key) = fetch::item(formats, revision) else {
+                    return true;
+                };
+                if !self.access(key.kind, true) {
+                    return true;
+                }
+                let Some(data) = fetch::get(&self.connection, key, Some(size)).await else {
+                    return true;
+                };
+                if !self.access(key.kind, true)
+                    || Frame::decode(&data).as_ref().and_then(fetch::format) != Some(formats)
+                {
+                    return true;
+                }
+                data
+            }
+            _ => return false,
+        };
+        let mut queue = self.desktop.copies.lock().unwrap();
+        if queue.len() < 4 {
+            queue.push_back(bytes);
+            self.wake_input();
+        }
+        true
+    }
+}
+
+impl Active {
+    pub(super) fn desktop(
+        &self,
+        link: &Link,
+        desk: &mut InputDesk<'_>,
+        rights: u32,
+        track: rubylight_native_api::stream::Track,
+    ) {
+        let desktop = &link.desktop;
+        let request = desktop.cursor.lock().unwrap().take();
+        desk.cursor(request.as_deref(), |id, bytes| {
+            desktop.cursor(track.id, track.epoch, id, bytes)
+        });
+        let copy = desktop.copies.lock().unwrap().pop_front();
+        desk.clipboard(rights, copy.as_deref(), |packet| {
+            if let Some(frame) = Frame::decode(&packet)
+                && let Some(
+                    state @ State::ClipboardOffer {
+                        formats, revision, ..
+                    },
+                ) = desktop.offers.clipboard(&frame)
+                && let Some(key) = fetch::item(formats, revision)
+            {
+                desktop.publish(key.kind, state);
+            }
+        });
+    }
+}

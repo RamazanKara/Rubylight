@@ -10,6 +10,10 @@ struct Feedback {
     motor: AtomicBool,
     samples: AtomicBool,
     led: AtomicBool,
+    text: AtomicBool,
+    png: AtomicBool,
+    image: AtomicBool,
+    position: AtomicBool,
 }
 impl Listener for Feedback {
     fn control_event(&self, event: nightjar_engine::control::ControlEvent) {
@@ -18,6 +22,19 @@ impl Listener for Feedback {
             Rumble { low_frequency, .. } => self.motor.store(low_frequency != 0, Ordering::Release),
             ControllerHaptics(p) => self.samples.store(p.frames() == 240, Ordering::Release),
             SetControllerLed { controller: 0, .. } => self.led.store(true, Ordering::Release),
+            ClipboardSync(frame) => match frame.kind {
+                rubylight_protocol::clipboard_sync::KIND_TEXT => {
+                    self.text.store(true, Ordering::Release)
+                }
+                rubylight_protocol::clipboard_sync::KIND_PNG => {
+                    self.png.store(true, Ordering::Release)
+                }
+                _ => {}
+            },
+            CursorShape(nightjar_engine::control::CursorShape::Image { .. }) => {
+                self.image.store(true, Ordering::Release)
+            }
+            CursorPosition(_) => self.position.store(true, Ordering::Release),
             _ => {}
         }
     }
@@ -40,6 +57,13 @@ async fn while_held(stop: Stop) {
         ..Default::default()
     });
     fixture.host.set_reconnect_fixture(recorder.clone());
+    fixture
+        .host
+        .config
+        .write()
+        .unwrap()
+        .values
+        .insert("capture".into(), "dxgi".into());
     let (app, listener) = desktop(&fixture);
     let id = &fixture.host.identity;
     let device =
@@ -49,7 +73,9 @@ async fn while_held(stop: Stop) {
         .unwrap()
         .with_https_port(port);
     pc.pin_server_certificate_der(Some(id.der.clone()));
-    let play = tokio::task::spawn_blocking(move || Play::start(&pc, launch(app.id())))
+    let mut launch = launch(app.id());
+    launch.options.clipboard_sync = stop == Stop::Revoke;
+    let play = tokio::task::spawn_blocking(move || Play::start(&pc, launch))
         .await
         .unwrap()
         .unwrap();
@@ -114,6 +140,76 @@ async fn while_held(stop: Stop) {
             && feedback.samples.load(Ordering::Acquire)
     })
     .await;
+    if stop == Stop::Revoke {
+        use butterpollo_session::clipboard_image::{Image, encode_png};
+        use butterpollo_stream::stream::clipboard_sync::tests::FAKE;
+        use nightjar_engine::control::ClientMessage;
+        use rubylight_protocol::clipboard_sync::{Frame, KIND_PNG, KIND_TEXT};
+        let play = &started.playback.play;
+        let png = |v| {
+            encode_png(&Image {
+                width: 2,
+                height: 2,
+                rgba: vec![v; 16],
+            })
+            .unwrap()
+        };
+        let data = png(200);
+        for (kind, payload) in [(KIND_TEXT, vec![65; 2000]), (KIND_PNG, data.clone())] {
+            play.desktop(ClientMessage::ClipboardSync(Frame {
+                kind,
+                token: 5,
+                payload,
+            }))
+            .unwrap();
+        }
+        until(
+            "both client offers reach the memory clipboard",
+            WAIT,
+            || {
+                poll();
+                let c = FAKE.0.lock().unwrap();
+                c.text.len() == 2000 && c.png.as_ref() == Some(&data)
+            },
+        )
+        .await;
+        FAKE.copy_text_and_png(&"b".repeat(2200), png(245));
+        until("both host offers reach the Nightjar listener", WAIT, || {
+            poll();
+            feedback.text.load(Ordering::Acquire) && feedback.png.load(Ordering::Acquire)
+        })
+        .await;
+        #[cfg(not(target_os = "macos"))]
+        {
+            play.desktop(ClientMessage::CursorShapeRequest {
+                enabled: true,
+                want_position: true,
+                want_state: false,
+            })
+            .unwrap();
+            let session = fixture
+                .host
+                .sessions
+                .lock()
+                .unwrap()
+                .active
+                .values()
+                .next()
+                .unwrap()
+                .clone();
+            until("device-drawn pointer", WAIT, || {
+                poll();
+                session.client_cursor.active()
+            })
+            .await;
+            reconnect_harness::fixture::cursor(&session);
+            until("shape and position reach Nightjar", WAIT, || {
+                poll();
+                feedback.position.load(Ordering::Acquire) && feedback.image.load(Ordering::Acquire)
+            })
+            .await;
+        }
+    }
     let count = || recorder.input_releases.load(Ordering::Acquire);
     let before = count();
     let mut started = Some(started);
@@ -157,6 +253,26 @@ async fn while_held(stop: Stop) {
     })
     .await;
     until("motors zero", Duration::from_secs(1), || !running()).await;
+    if stop == Stop::Revoke {
+        let link = listener
+            .service
+            .hub
+            .as_ref()
+            .unwrap()
+            .routes
+            .lock()
+            .unwrap()
+            .peers
+            .values()
+            .find_map(|l| l.upgrade())
+            .unwrap();
+        let request = rubylight_native::Request {
+            method: 24,
+            json: br#"{"kind":2,"revision":1}"#.to_vec(),
+            ..Default::default()
+        };
+        assert_eq!(link.fetch(&request).status, 403);
+    }
     if matches!(stop, Stop::Revoke | Stop::Lock) {
         send.store(true, Ordering::Release);
         driver.waker().unpark();

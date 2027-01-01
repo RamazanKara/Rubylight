@@ -2,6 +2,7 @@
 //! Dispatch is a one-way boundary. Only an unanswered connection attempt can
 //! authorize the caller's automatic Moonlight fallback.
 
+mod desktop;
 mod input;
 mod motors;
 pub use input::Driver;
@@ -281,6 +282,7 @@ struct Live {
     input: input::Signal,
     shared: OnceLock<std::sync::Weak<nightjar_engine::session::Shared>>,
     rate_change: bool,
+    clipboard: bool,
 }
 
 impl Live {
@@ -335,6 +337,7 @@ impl Play {
                             termination: OnceLock::new(),
                             input: Default::default(),
                             shared: Default::default(),
+                            clipboard: launch.options.clipboard_sync,
                             rate_change: launch.options.rate_change == Some(true),
                         });
                         Ok((open, live))
@@ -524,6 +527,7 @@ async fn drive(
             biased;
             result = command => result.map_or_else(|_| open.connection.close_reason().and_then(closed), |_| Some(error::GRACEFUL)),
             _ = planning => Some(error::GRACEFUL),
+            _ = desktop::serve(live) => open.connection.close_reason().and_then(closed),
             error = open.connection.closed() => closed(error),
             result = listen => result.map_or_else(|_| open.connection.close_reason().and_then(closed), Some),
         };

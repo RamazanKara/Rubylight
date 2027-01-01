@@ -102,6 +102,7 @@ impl Hub {
             closed: Default::default(),
             output: send::Output::new(self.socket.clone(), peer, sealer),
             inbox: Default::default(),
+            desktop: Default::default(),
             input: Mutex::new(Input {
                 opener,
                 clock_at: None,
@@ -214,6 +215,7 @@ pub(crate) struct Link {
     closed: std::sync::atomic::AtomicBool,
     output: send::Output,
     inbox: session::input::Inbox,
+    desktop: session::desktop::Desktop,
     input: Mutex<Input>,
 }
 

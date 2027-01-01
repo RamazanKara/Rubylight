@@ -173,12 +173,14 @@ pub(super) struct Records {
     enabled: bool,
     pub closed: AtomicBool,
     text: tokio::sync::mpsc::Sender<Batch>,
-    state: tokio::sync::mpsc::Sender<Batch>,
+    pub state: tokio::sync::mpsc::Sender<Batch>,
+    pub offers: rubylight_native::fetch::Offers,
 }
 impl Records {
     pub fn new(connection: &Connection, enabled: bool) -> Self {
         Self {
             enabled,
+            offers: Default::default(),
             closed: AtomicBool::new(false),
             text: writer(connection, stream::TEXT),
             state: writer(connection, stream::STATE),

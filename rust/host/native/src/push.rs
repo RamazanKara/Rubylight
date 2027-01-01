@@ -168,6 +168,16 @@ pub(super) async fn serve(device: &Device, mut commands: mpsc::Receiver<Command>
     let mut heartbeat = Instant::now() + QUIET;
     loop {
         let changed = tokio::select! {
+            update=async {
+                match &device.link {
+                    Some(link)=>link.next_desktop().await,
+                    None=>std::future::pending().await,
+                }
+            }=>{
+                if state.is_none(){state=Some(timeout(WAIT,device.connection.open(stream::STATE)).await??);}
+                timeout(WAIT,state.as_mut().unwrap().write_record(&update)).await??;
+                continue;
+            }
             command=commands.recv()=>{
                 let Some(command)=command else{return Ok(())};
                 timeout(WAIT, change(&mut device,&mut active,&mut subscribed,command)).await??;

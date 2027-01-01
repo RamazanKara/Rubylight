@@ -660,3 +660,19 @@ pub fn audio_payload(layout: &OpusLayout) -> Vec<u8> {
     payload.extend_from_slice(&((layout.bitrate / 1000) as u16).to_be_bytes());
     payload
 }
+
+/// A small separated pointer, as from a display that reports its shape and place.
+pub fn cursor(s: &Session) {
+    s.client_cursor.note_with_position(
+        Some(butterpollo_input_policy::client_cursor::Pointer {
+            width: 2,
+            height: 2,
+            hotspot: [0, 0],
+            logic: false,
+            pixels: &Arc::from([255; 16]),
+        }),
+        "",
+        Some([30, 20]),
+        (1280, 720),
+    );
+}

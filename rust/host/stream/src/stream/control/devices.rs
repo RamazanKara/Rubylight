@@ -133,6 +133,48 @@ impl InputDesk<'_> {
         dispatch::submit(self.h, 48, self.p, self.s, false, event);
         true
     }
+    pub fn cursor(&mut self, request: Option<&[u8]>, emit: impl FnMut(u16, &[u8]) -> bool) {
+        if let Some(req) = request {
+            super::cursor::handle_cursor_packet(
+                self.h,
+                self.wake,
+                self.p,
+                self.s,
+                rubylight_protocol::cursor_shape::CURSOR_SHAPE_REQUEST_MESSAGE_TYPE,
+                req,
+            );
+        }
+        super::cursor::native_updates(self.wake, self.p, self.s, emit);
+    }
+
+    pub fn clipboard(&mut self, rights: u32, packet: Option<&[u8]>, mut emit: impl FnMut(Vec<u8>)) {
+        let p = &mut *self.p;
+        let s = self.s;
+        let access = s.launch.options.extensions.clipboard_sync
+            && s.launch.guest().is_none()
+            && self.h.device_guests.full_access(s);
+        let allowed = if access {
+            p.config(self.h, s)
+                .map(|config| clipboard_sync::allowed(&config, &s.launch).live(rights))
+                .unwrap_or_default()
+        } else {
+            Default::default()
+        };
+        if let Some(packet) = packet {
+            p.clipboard_sync.receive(s, packet, allowed, self.wake);
+        }
+        p.clipboard_sync.refresh(allowed);
+        for _ in 0..4 {
+            if !p.clipboard_sync.queued() {
+                break;
+            }
+            let Some(frame) = p.clipboard_sync.take(Instant::now(), || allowed.read) else {
+                break;
+            };
+            emit(frame);
+        }
+    }
+
     pub fn feedback(&mut self, mut emit: impl FnMut(u16, &[u8])) {
         let p = &mut *self.p;
         let s = self.s;

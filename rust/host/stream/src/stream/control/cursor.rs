@@ -70,6 +70,30 @@ pub(super) fn send_cursor_updates(
     p: &mut ControlPeer,
     s: &Arc<Session>,
 ) {
+    collect(control_wake, p, s, |p, kind, bytes, delivery| {
+        send(host, peer_id, p, s, kind, bytes, delivery)
+    })
+}
+
+pub(super) fn native_updates(
+    control_wake: &Arc<UdpSocket>,
+    p: &mut ControlPeer,
+    s: &Arc<Session>,
+    mut emit: impl FnMut(u16, &[u8]) -> bool,
+) {
+    // All STATE records are reliable. The compatibility path sends a second
+    // copy of mode changes; sending one copy here is enough.
+    collect(control_wake, p, s, |_, kind, bytes, delivery| {
+        (kind == POSITION && delivery == Delivery::Reliable) || emit(kind, bytes)
+    });
+}
+
+fn collect(
+    control_wake: &Arc<UdpSocket>,
+    p: &mut ControlPeer,
+    s: &Arc<Session>,
+    mut deliver: impl FnMut(&mut ControlPeer, u16, &[u8], Delivery) -> bool,
+) {
     // The device-drawn cursor's shapes (0x5541): reliable, the newest at
     // most every 16 ms.
     if s.client_cursor.queued() {
@@ -86,7 +110,7 @@ pub(super) fn send_cursor_updates(
                 )
             });
         if let Some(shape) = shape
-            && !send(host, peer_id, p, s, SHAPE, &shape, Delivery::Reliable)
+            && !deliver(p, SHAPE, &shape, Delivery::Reliable)
         {
             s.client_cursor.shape_not_sent(p.cursor_owner);
         }
@@ -96,7 +120,7 @@ pub(super) fn send_cursor_updates(
     if s.client_cursor.pos_queued()
         && let Some(pos) = s.client_cursor.take_position(p.cursor_owner)
     {
-        send(host, peer_id, p, s, POSITION, &pos, Delivery::Unreliable);
+        deliver(p, POSITION, &pos, Delivery::Unreliable);
     }
     // Cursor state (0x5542 version 2) for automatic mouse mode: Windows' cursor and clip read
     // now, the capture's pointer as the frame path noted it. A change beyond the position goes
@@ -110,9 +134,9 @@ pub(super) fn send_cursor_updates(
                 OsCursor::from_fractions(reading.showing, reading.position, reading.clip)
             });
         if let Some((state, reliable)) = s.client_cursor.take_state_with_os(p.cursor_owner, os) {
-            send(host, peer_id, p, s, POSITION, &state, Delivery::Unreliable);
+            deliver(p, POSITION, &state, Delivery::Unreliable);
             if reliable {
-                send(host, peer_id, p, s, POSITION, &state, Delivery::Reliable);
+                deliver(p, POSITION, &state, Delivery::Reliable);
             }
         }
     }

@@ -1,17 +1,25 @@
-//! The paired HTTPS routes that are not Moonlight's, asked through the router: SPAKE2 pairing,
-//! Play over the internet, quitting a named game, and what the router does for routes merged in.
-use super::*;
+//! The routes of paired devices, asked through the router without any streaming protocol: SPAKE2
+//! pairing, Play over the internet, and what the router does for routes merged in.
+use super::{PAKE_FINISH_PATH, PAKE_START_PATH, router};
 use crate::{
+    device_access::{CLIENT_NOT_PAIRED, authenticated},
     pairing_approvals::{Approval, Outcome, approvals},
-    state::test_support::Fixture,
+    state::{Shared, test_support::Fixture},
+    tls::Connection,
 };
 use axum::{
-    body::{Body, to_bytes},
-    http::{HeaderMap, Method, Request},
+    Extension, Router,
+    body::{Body, Bytes, to_bytes},
+    extract::State,
+    http::{HeaderMap, Method, Request, StatusCode, header},
 };
-use butterpollo_crypto::spake2::{ClientPairing, cert_fingerprint_der, identity_fingerprint};
-use rubylight_protocol::session_cipher::{PAKE_FINISH_PATH, PAKE_MAX_ATTEMPTS, PAKE_START_PATH};
-use serde_json::Value;
+use butterpollo_crypto::{
+    crypto,
+    spake2::{ClientPairing, cert_fingerprint_der, identity_fingerprint},
+};
+use rubylight_protocol::session_cipher::PAKE_MAX_ATTEMPTS;
+use serde_json::{Value, json};
+use std::time::{Duration, Instant};
 use tower::ServiceExt;
 
 const SALT: &str = "0102030405060708090a0b0c0d0e0f10";
@@ -64,7 +72,7 @@ async fn post(
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body.to_string()))
         .unwrap();
-    let (status, _, body) = ask(router(f.host.clone(), true), connection, request).await;
+    let (status, _, body) = ask(router(f.host.clone(), Router::new()), connection, request).await;
     (status, serde_json::from_slice(&body).unwrap())
 }
 
@@ -146,9 +154,7 @@ async fn the_pake_routes_take_only_a_short_post_over_tls_with_a_certificate() {
                 .body(Body::from("{}"))
                 .unwrap()
         };
-        let plain = router(f.host.clone(), false);
-        assert_eq!(ask(plain, &proven, request()).await.0, 404, "{path}");
-        let https = || router(f.host.clone(), true);
+        let https = || router(f.host.clone(), Router::new());
         assert_eq!(ask(https(), &proven, get_request(path)).await.0, 405);
         assert_eq!(ask(https(), &proven, request()).await.0, 422, "{path}");
         let long = Request::post(path)
@@ -400,7 +406,7 @@ async fn internet_play_tells_only_a_paired_device_how_to_come_back() {
     let get = |tls| {
         let request = get_request(route);
         let (host, connection) = (f.host.clone(), f.connection(tls));
-        async move { ask(router(host, true), &connection, request).await }
+        async move { ask(router(host, Router::new()), &connection, request).await }
     };
     let (status, _, body) = get(true).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
@@ -420,9 +426,6 @@ async fn internet_play_tells_only_a_paired_device_how_to_come_back() {
     assert_eq!(body["version"], crate::internet_play::VERSION);
     assert_eq!(body["enabled"], false);
     assert!(body.get("secret").is_none());
-    let plain = router(f.host.clone(), false);
-    let plain = ask(plain, &f.connection(true), get_request(route)).await;
-    assert_eq!(plain.0, StatusCode::NOT_FOUND);
 }
 
 /// `/api/native/v1` is merged in like this, and reads the second screen from the connection.
@@ -446,7 +449,7 @@ async fn a_merged_route_knows_the_second_screen_and_keeps_the_1_mib_limit() {
     };
     let merged = || {
         let extra = Router::new().route("/merged", axum::routing::post(who));
-        router_with(f.host.clone(), true, Some(extra))
+        router(f.host.clone(), extra)
     };
     let own = f.connection(true);
     let second = butterpollo_session::state::second_screen_uuid("parity-device");
@@ -465,92 +468,4 @@ async fn a_merged_route_knows_the_second_screen_and_keeps_the_1_mib_limit() {
     assert_eq!(body, b"parity-device");
     let (status, ..) = ask(merged(), &own, request("/merged", (1 << 20) + 1)).await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
-}
-
-#[tokio::test]
-async fn cancel_game_ends_only_the_game_it_names() {
-    use crate::workstation::games::{BackgroundGames, fake::Pad};
-    use rubylight_native_api::session::GameTarget;
-    let f = Fixture::new();
-    let pad = Pad::plugged();
-    let games: std::sync::Arc<dyn BackgroundGames> = std::sync::Arc::new(pad.clone());
-    assert!(f.host.background_games.set(games).is_ok());
-    let quit = |target: Option<String>, tls| {
-        let query = target.map_or_else(String::new, |target| {
-            let mut query = url::form_urlencoded::Serializer::new(String::new());
-            query.append_pair("target", &target);
-            format!("?{}", query.finish())
-        });
-        let request = get_request(&format!("/cancel-game{query}"));
-        let (host, connection) = (f.host.clone(), f.connection(tls));
-        async move {
-            let (status, _, body) = ask(router(host, true), &connection, request).await;
-            assert_eq!(status, StatusCode::OK, "the code is in the XML");
-            String::from_utf8(body).unwrap()
-        }
-    };
-    let answer = |code: u16, error: Option<&str>, fields: &str| {
-        let error = error.map_or_else(String::new, |e| format!(" status_message=\"{e}\""));
-        format!(
-            "<?xml version=\"1.0\" encoding=\"utf-8\"?><root status_code=\"{code}\"{error}>{fields}</root>"
-        )
-    };
-    let mut client = f.client(u32::MAX);
-    client.uuid = "device".into(); // Whose game the stand-in runs.
-    f.host.paired.write().unwrap().clients[0].uuid = client.uuid.clone();
-    let mut launch = f.launch(client, Role::Stream);
-    launch.isolated = true;
-    pad.bind_app(&launch.id, launch.app_id);
-    let stream = f.stream(launch);
-    let target = GameTarget::for_stream(stream.launch.app_id, &stream.launch.id);
-
-    for malformed in [None, Some("nonsense".to_owned())] {
-        let missing = answer(400, Some("A game to quit is required."), "");
-        assert_eq!(quit(malformed, true).await, missing);
-    }
-    assert_eq!(
-        quit(Some(target.to_string()), false).await,
-        answer(401, Some("TLS client authentication required"), "")
-    );
-    let other = GameTarget::for_stream(target.app_id, &uuid::Uuid::new_v4().to_string());
-    assert_eq!(
-        quit(Some(other.to_string()), true).await,
-        answer(409, Some("The running game changed."), "<cancel>0</cancel>")
-    );
-    assert!(!stream.stopping() && pad.status().is_some());
-    let named = target.to_string();
-    assert_eq!(
-        quit(Some(named.clone()), true).await,
-        answer(
-            200,
-            None,
-            &format!(
-                "<cancel>1</cancel><GameQuitTarget>{}</GameQuitTarget>",
-                escape(&named)
-            )
-        )
-    );
-    assert!(stream.stopping() && pad.status().is_none());
-}
-
-/// Unpairing every device at once: no stream and nothing any of them held stays.
-#[test]
-fn unpairing_all_devices_ends_and_releases_each_of_them() {
-    use crate::stream::clipboard_blobs::CLIPBOARD_BLOBS as store;
-    let f = Fixture::new();
-    let h = &f.host;
-    let mut streams = Vec::new();
-    let devices = ["first of all", "second of all", "second of all#screen2"];
-    for uuid in devices {
-        let mut client = f.client(u32::MAX);
-        client.uuid = uuid.into();
-        streams.push(f.session(client, Role::Stream));
-        store.insert_blob(uuid, "image/png", vec![1], 10).unwrap();
-    }
-    // Streams end first; what is held goes with the second step.
-    crate::device_access::end_all_devices(h);
-    assert!(streams.iter().all(|stream| stream.stopping()));
-    assert!(devices.iter().all(|uuid| store.blob_count(uuid) == 1));
-    crate::device_access::release_all_devices(h);
-    assert!(devices.iter().all(|uuid| store.blob_count(uuid) == 0));
 }

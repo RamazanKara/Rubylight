@@ -282,7 +282,7 @@ struct StoredBlob {
 /// One paste can span many range requests or pull tickets. They share the time of
 /// the last arrival, so that only a real stall ends an upload.
 #[derive(Clone)]
-pub(crate) struct CopyProgress {
+pub struct CopyProgress {
     pub started: Instant,
     pub done: u64,
     pub total: u64,

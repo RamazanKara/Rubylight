@@ -16,7 +16,7 @@ use std::{
 };
 
 /// The body of a clipboard request or answer.
-pub(super) struct Transfer {
+pub struct Transfer {
     // Goes before the copy, which holds the turn to read a file.
     source: Body,
     copy: RunningCopy,
@@ -35,7 +35,7 @@ pub(super) fn answer(error: &axum::Error) -> StatusCode {
 }
 
 impl Transfer {
-    pub(super) fn new(
+    pub fn new(
         host: &Shared,
         device: &str,
         source: Body,
@@ -48,12 +48,12 @@ impl Transfer {
         }
     }
 
-    pub(super) fn while_allowed(mut self, access: Access) -> Body {
+    pub fn while_allowed(mut self, access: Access) -> Body {
         self.copy.while_allowed(access);
         Body::new(self)
     }
 
-    pub(super) fn image(host: &Shared, device: &str, data: Bytes) -> Self {
+    pub fn image(host: &Shared, device: &str, data: Bytes) -> Self {
         let progress = CopyProgress::new(data.len() as u64);
         Self::new(host, device, Body::from(data), progress, false)
     }

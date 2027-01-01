@@ -28,7 +28,6 @@ use butterpollo_session::{
 use serde_json::json;
 use std::{
     collections::HashMap,
-    sync::Mutex,
     time::{Duration, Instant},
 };
 #[cfg(any(test, feature = "test-support"))]
@@ -41,18 +40,11 @@ pub(crate) mod launch_steps;
 pub mod pairing;
 #[cfg(not(any(test, feature = "test-support")))]
 mod pairing;
-mod pake;
 mod probe;
 mod quit;
 mod serverinfo;
 mod slow_list;
 
-#[cfg(test)]
-use crate::{
-    device_access::CLIENT_NOT_PAIRED,
-    launch::bitrate::client_bitrate_set,
-    quit::{StopStreams, stop_streams},
-};
 use crate::{
     device_access::{
         CLIENT_DISABLED, VIEW, authenticated, authenticated_viewer, comes_back, end_device,
@@ -61,6 +53,11 @@ use crate::{
     },
     launch::{LaunchRefusal, STARTUP_CODEC_WAIT, names_game, remote_game},
     quit::{QUIT_REFUSED, QuitTarget, game_target},
+};
+#[cfg(test)]
+use crate::{
+    launch::bitrate::client_bitrate_set,
+    quit::{StopStreams, stop_streams},
 };
 use clipboard_route::*;
 #[cfg(any(test, feature = "test-support"))]
@@ -94,7 +91,7 @@ const GAME_IS_DESKTOP: &str = "GameIsDesktop";
 #[cfg(test)]
 mod bandwidth_probe_tests;
 #[cfg(test)]
-mod paired_routes_tests;
+mod cancel_game_tests;
 #[cfg(test)]
 mod remote_monitor_tests;
 #[cfg(any(test, feature = "test-support"))]
@@ -147,86 +144,54 @@ pub fn router(h: Shared, https: bool) -> Router {
 }
 
 pub fn router_with(h: Shared, https: bool, extra: Option<Router<Shared>>) -> Router {
-    let r = Router::new()
+    if https {
+        let more = extra.unwrap_or_default().merge(https_routes());
+        crate::paired_https::router(h, more)
+    } else {
+        crate::paired_https::served(h, routes())
+    }
+}
+
+/// What the plain HTTP port answers: a device that isn't paired yet finds and pairs with the PC.
+fn routes() -> Router<Shared> {
+    Router::new()
         .route("/serverinfo", get(serverinfo))
         .route("/pair", get(pair).post(pair))
         .route("/pair/", get(pair).post(pair))
         // Plain HTTP answers too, but only HTTPS can identify a client.
-        .route("/unpair", get(unpair).post(unpair));
-    let r = if https {
-        let r = r
-            .route("/applist", get(applist))
-            .route("/launch", get(launch))
-            .route("/launch-paused", get(launch))
-            .route("/resume", get(resume))
-            .route("/cancel", get(cancel))
-            .route("/cancel-game", get(cancel_game))
-            .route("/appasset", get(appasset))
-            .route("/bitrate", get(bitrate))
-            .route("/api/abr/capabilities", get(abr))
-            .route("/api/hardware-metrics", get(hardware_metrics))
-            .route("/api/network-path", get(network_path))
-            .route(crate::internet_play::ROUTE, get(internet_play))
-            .route("/pyrowave-bandwidth-probe", get(pyrowave_bandwidth))
-            .route(
-                butterpollo_media_policy::bandwidth_probe::ROUTE,
-                get(bandwidth_probe),
-            )
-            .route("/pyrowave-udp-probe", get(pyrowave_udp_probe))
-            // An image may be larger than the 1 MiB below: `clipboard_write`
-            // sets the limit for each type.
-            .route(
-                "/actions/clipboard",
-                get(clipboard_read).merge(
-                    axum::routing::post(clipboard_write)
-                        .layer(axum::extract::DefaultBodyLimit::disable()),
-                ),
-            )
-            // Out-of-band clipboard blobs (>60 KiB PNGs / large file manifests) and
-            // bidirectional OS clipboard file transfer routes (paired TLS only).
-            .route(
-                "/api/v1/clipboard/blob",
-                axum::routing::post(clipboard_blob_upload)
+        .route("/unpair", get(unpair).post(unpair))
+}
+
+/// Moonlight's part of the HTTPS port, to merge into [`crate::paired_https::router`].
+pub fn https_routes() -> Router<Shared> {
+    routes()
+        .route("/applist", get(applist))
+        .route("/launch", get(launch))
+        .route("/launch-paused", get(launch))
+        .route("/resume", get(resume))
+        .route("/cancel", get(cancel))
+        .route("/cancel-game", get(cancel_game))
+        .route("/appasset", get(appasset))
+        .route("/bitrate", get(bitrate))
+        .route("/api/abr/capabilities", get(abr))
+        .route("/pyrowave-bandwidth-probe", get(pyrowave_bandwidth))
+        .route("/pyrowave-udp-probe", get(pyrowave_udp_probe))
+        // An image may be larger than the port's 1 MiB: `clipboard_write`
+        // sets the limit for each type.
+        .route(
+            "/actions/clipboard",
+            get(clipboard_read).merge(
+                axum::routing::post(clipboard_write)
                     .layer(axum::extract::DefaultBodyLimit::disable()),
-            )
-            .route("/api/v1/clipboard/blob/{id}", get(clipboard_blob_download))
-            .route(
-                "/api/v1/file-transfer/{id}/{index}",
-                get(file_transfer_download),
-            )
-            .route(
-                "/api/v1/file-transfer/chunk/{ticket}",
-                axum::routing::post(file_transfer_chunk_upload)
-                    .layer(axum::extract::DefaultBodyLimit::disable()),
-            )
-            // Sleep PC, as Vibepollo serves it. Every method reaches the
-            // sleep route, which refuses all but POST in its own format.
-            .route("/power-actions/v1", get(crate::power_action::capabilities))
-            .route(
-                "/power-actions/v1/sleep",
-                axum::routing::any(crate::power_action::sleep),
-            )
-            .route(
-                rubylight_protocol::session_cipher::PAKE_START_PATH,
-                axum::routing::post(pake::pake_start),
-            )
-            .route(
-                rubylight_protocol::session_cipher::PAKE_FINISH_PATH,
-                axum::routing::post(pake::pake_finish),
-            );
-        if let Some(extra) = extra {
-            r.merge(extra)
-        } else {
-            r
-        }
-    } else {
-        r
-    };
-    r.layer(axum::middleware::map_request(
-        crate::paired_https::mark_second_screen,
-    ))
-    .layer(axum::extract::DefaultBodyLimit::max(1024 * 1024))
-    .with_state(h)
+            ),
+        )
+        // Sleep PC, as Vibepollo serves it. Every method reaches the
+        // sleep route, which refuses all but POST in its own format.
+        .route("/power-actions/v1", get(crate::power_action::capabilities))
+        .route(
+            "/power-actions/v1/sleep",
+            axum::routing::any(crate::power_action::sleep),
+        )
 }
 
 fn supports_hdr(codecs: u32) -> bool {

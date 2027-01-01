@@ -1,7 +1,7 @@
 //! `GET /bandwidth-probe`: paired clients only, bounded in size and rate, and never
 //! while a stream runs or starts.
 use super::*;
-use crate::state::test_support::Fixture;
+use crate::{paired_https::probe::probe_refused, state::test_support::Fixture};
 use axum::{
     body::{Body, to_bytes},
     http::{HeaderMap, Request},

@@ -5,12 +5,20 @@
 //! The steps are [`crate::pairing::pake`]'s; here are their JSON and status codes. Legacy `/pair`
 //! remains untouched for stock Moonlight clients.
 
-use super::*;
-use crate::pairing::{
-    PinRefused,
-    pake::{MAX_MESSAGE, PakeError, Start, finish, start},
+use crate::{
+    pairing::{
+        PinRefused,
+        pake::{MAX_MESSAGE, PakeError, Start, finish, start},
+    },
+    state::Shared,
+    tls::Connection,
 };
-use axum::Json;
+use axum::{
+    Extension, Json,
+    extract::State,
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
 use butterpollo_crypto::spake2::CONFIRM_LEN;
 use serde::{Deserialize, Serialize};
 
@@ -158,16 +166,23 @@ pub(super) async fn pake_finish(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::device_access::CLIENT_DISABLED;
     use crate::pairing::{
         self,
         pake::{ActivePake, MAX_SESSIONS, TOO_MANY_ATTEMPTS},
     };
+    use crate::state::PendingPin;
+    use butterpollo_crypto::crypto;
     use butterpollo_crypto::spake2::{
         ClientPairing, FINGERPRINT_LEN, HostSpake2Pairing, cert_fingerprint_der,
         identity_fingerprint,
     };
+    use butterpollo_session::state::Client;
     use rubylight_protocol::session_cipher::PAKE_MAX_ATTEMPTS;
-    use std::net::SocketAddr;
+    use std::{
+        net::SocketAddr,
+        time::{Duration, Instant},
+    };
 
     fn static_identity(cert_pem: &str, key_pem: &str) -> crypto::Identity {
         crypto::Identity::from_pem(cert_pem.into(), key_pem.into()).unwrap()

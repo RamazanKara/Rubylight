@@ -192,10 +192,7 @@ impl Rate {
             self.sampled = now;
             self.last = all;
             self.fastest = u64::MAX;
-        } else if self.measuring
-            && elapsed >= 40_000.max(base + base / 2)
-            && self.fastest != u64::MAX
-        {
+        } else if self.measuring && elapsed >= 40_000.max(base) && self.fastest != u64::MAX {
             self.fastest = u64::MAX;
             let delivered = all.saturating_sub(self.last).saturating_mul(8_000_000) / elapsed;
             self.last = all;
@@ -210,7 +207,7 @@ impl Rate {
                 // Add no more than a few packets per round trip. A
                 // multiplicative jump alone can fill a long path's
                 // entire queue before the next ACK reports the change.
-                let packets = if delay > TARGET_US / 2 { 2 } else { 8 };
+                let packets = if delay > TARGET_US / 2 { 4 } else { 8 };
                 let step = packets * MTU * 8_000_000 / base.max(1);
                 self.bps + step.min(self.bps * 3 / 8)
             };

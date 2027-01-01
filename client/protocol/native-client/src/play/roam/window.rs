@@ -114,12 +114,15 @@ impl Route {
 
     pub(crate) fn transport(self: &Arc<Self>, file: bool) -> Arc<TransportConfig> {
         let mut transport = rubylight_native::client_transport();
+        // A local rebind preserves Quinn's last discovered MTU. Large
+        // packets from the previous network can delay an active upload
+        // for multiple loss rounds on the new one. Use the proven minimum
+        // on both client paths that may move.
+        if !file || self.files.lock().unwrap().path.is_some() {
+            transport.mtu_discovery_config(None);
+        }
         if !file {
-            // Small requests never need a larger MTU. Leave discovery on
-            // for the separate upload connection.
-            transport
-                .mtu_discovery_config(None)
-                .keep_alive_interval(Some(Duration::from_millis(400)));
+            transport.keep_alive_interval(Some(Duration::from_millis(400)));
         }
         transport.congestion_controller_factory(Arc::new(Factory(self.clone(), file)));
         Arc::new(transport)
@@ -304,8 +307,8 @@ async fn check_file_path(replace: bool) {
             assert!(route.files(&replacement));
             assert!(
                 matches!(
-                    client.close_reason(),
-                    Some(rubylight_native::quinn::ConnectionError::LocallyClosed)
+                    tokio::time::timeout(Duration::from_secs(1), client.closed()).await,
+                    Ok(rubylight_native::quinn::ConnectionError::LocallyClosed)
                 ),
                 "replacing an endpoint must close its existing connection"
             );

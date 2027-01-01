@@ -675,6 +675,25 @@ impl Windows {
     }
 }
 
+fn clipboard_refusal(err: anyhow::Error) -> ProviderError {
+    let detail = ClipboardRefusal::classify(&err);
+    tracing::warn!(
+        clipboard = detail.code(),
+        "Workstation clipboard privacy check refused"
+    );
+    let reason = match detail {
+        ClipboardRefusal::HistoryEnabled => RefusalReason::ClipboardHistory,
+        ClipboardRefusal::RoamingEnabled => RefusalReason::ClipboardRoaming,
+        _ => RefusalReason::ClipboardPrivacy,
+    };
+    Refusal {
+        reason,
+        step: None,
+        status: Some(detail.tag()),
+    }
+    .into_error()
+}
+
 impl HelperPlatform for Windows {
     type Worker = Rc<PrivateWorker>;
     type Peer = WorkerPeer;
@@ -709,14 +728,7 @@ impl HelperPlatform for Windows {
             .map_err(|_| RefusalReason::ChildDesktop.into_error())?;
         let clipboard =
             ClipboardPrivacyWatch::acquire_watched(&identity, self.playback_invalidator.clone())
-                .map_err(|err| {
-                    match ClipboardRefusal::classify(&err) {
-                        ClipboardRefusal::HistoryEnabled => RefusalReason::ClipboardHistory,
-                        ClipboardRefusal::RoamingEnabled => RefusalReason::ClipboardRoaming,
-                        _ => RefusalReason::ClipboardPrivacy,
-                    }
-                    .into_error()
-                })?;
+                .map_err(clipboard_refusal)?;
         let sound = Sound {
             playback: self.playback,
             microphone: self.microphone,
@@ -862,5 +874,42 @@ mod tests {
         assert!(readback_due(Some(last), last + Duration::from_millis(100)));
         assert!(readback_due(Some(last), last + Duration::from_secs(1)));
         assert!(readback_due(Some(last + Duration::from_millis(1)), last));
+    }
+
+    #[test]
+    fn clipboard_refusal_preserves_exact_stage_tag_across_helper_pipe() {
+        for (detail, expected_reason) in [
+            (
+                ClipboardRefusal::HistoryEnabled,
+                RefusalReason::ClipboardHistory,
+            ),
+            (
+                ClipboardRefusal::RoamingEnabled,
+                RefusalReason::ClipboardRoaming,
+            ),
+            (
+                ClipboardRefusal::SettingsQueryUnavailable,
+                RefusalReason::ClipboardPrivacy,
+            ),
+            (ClipboardRefusal::Runtime, RefusalReason::ClipboardPrivacy),
+            (
+                ClipboardRefusal::HistorySubscription,
+                RefusalReason::ClipboardPrivacy,
+            ),
+            (
+                ClipboardRefusal::RoamingSubscription,
+                RefusalReason::ClipboardPrivacy,
+            ),
+            (ClipboardRefusal::Drift, RefusalReason::ClipboardPrivacy),
+        ] {
+            let err = clipboard_refusal(anyhow::Error::new(detail));
+            let parsed = Refusal::from_error(&err).expect("fixed refusal envelope");
+            assert_eq!(parsed.reason, expected_reason);
+            assert_eq!(parsed.step, None);
+            assert_eq!(
+                parsed.status.and_then(ClipboardRefusal::from_tag),
+                Some(detail)
+            );
+        }
     }
 }

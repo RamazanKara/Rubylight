@@ -624,6 +624,7 @@ dependencies = [
  "nightjar-policy",
  "proptest",
  "reqwest",
+ "ring",
  "rubylight-native-api",
  "rubylight-protocol",
  "rubylight-traverse",

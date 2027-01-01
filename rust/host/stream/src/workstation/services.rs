@@ -2235,7 +2235,16 @@ impl Services for DesktopServices {
     fn browser_pending_visits(&self, m: &Attachment) -> Vec<u64> {
         self.browser.pending_visits(m)
     }
+    fn pause_browser(&self, visit: u64, next: u64) {
+        self.release_browser(visit, Some(next));
+    }
     fn close_browser(&self, visit: u64) {
+        self.release_browser(visit, None);
+    }
+}
+
+impl DesktopServices {
+    fn release_browser(&self, visit: u64, next: Option<u64>) {
         if let Ok(mut visits) = self.browser_live.lock() {
             visits.remove(&visit);
         }
@@ -2247,16 +2256,22 @@ impl Services for DesktopServices {
                 .as_ref()
                 .is_some_and(|decision| decision.visit == visit)
             {
-                slot.take()
+                let owner = slot.as_ref().map(|d| d.owner.clone());
+                if let (Some(next), Some(d)) = (next, slot.as_mut()) {
+                    d.visit = next;
+                } else {
+                    *slot = None;
+                }
+                owner
             } else {
                 None
             }
         } else {
             None
         };
-        if let Some(decision) = decision
+        if let Some(owner) = decision
             && let Some(s) = self
-                .controller_session(&decision.owner)
+                .controller_session(&owner)
                 .ok()
                 .or_else(|| self.observed_session())
         {

@@ -37,6 +37,7 @@ hyper-util = { version = "0.1", features = ["server-auto", "tokio", "service"] }
 tower = "0.5"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
 hex = "0.4"
+ring = "0.17"
 sha2 = "0.10"
 uuid = { version = "1.18", features = ["v4"] }
 url = "2.5"

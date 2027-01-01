@@ -42,7 +42,7 @@ impl Browser {
         assert_eq!(issued.status, StatusCode::OK);
         let exchange = web(
             s, "/work/auth",
-            Some(json!({"code":issued.json()["issued"]["token"], "device_name":"Video peer", "requested_role":role})),
+            Some(json!({"code":issued.json()["issued"]["token"], "device_name":"Video peer", "requested_role":role, "public_key":browser_key()})),
             None,
         ).await;
         assert_eq!(exchange.status, StatusCode::OK);
@@ -58,12 +58,12 @@ impl Browser {
             "Origin: https://localhost\r\nSec-WebSocket-Protocol: rubylight.work.v1\r\n",
         )
         .await;
-        socket
-            .send(
-                json!({"version":2, "type":"work-authenticate", "grant_token":grant["grant_token"],
+        sign_in_browser(
+            &mut socket,
+            json!({"version":2, "type":"work-authenticate", "grant_token":grant["grant_token"],
             "generation":grant["generation"],"role":role}),
-            )
-            .await;
+        )
+        .await;
         let generation = socket.expect("work-authenticated").await["generation"]
             .as_u64()
             .unwrap();

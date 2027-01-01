@@ -19,6 +19,7 @@
   import { CachedRect, exitPointerLock } from '../lib/webrtc/input';
   import { readStats, type Look, type StreamStats } from '../lib/webrtc/stats';
   import { createSurfaceInput } from '../lib/webrtc/surface-input';
+  import { WorkVisit, VISIT } from '../lib/webrtc/work-visit';
   import { SignallingError } from '../lib/webrtc/signalling';
   import {
     INPUT_RELEASE_SHORTCUT_LABEL,
@@ -34,6 +35,7 @@
     remainingGrantSeconds,
     resolveWorkUploadDestination,
     workSignalUrl,
+    WorkApprovalPause,
     WorkStream,
     type WorkAudienceMember,
     type WorkAuthGrant,
@@ -73,6 +75,13 @@
   let offerControl = $state(!linuxHost);
   let authError = $state('');
   let authBusy = $state(false);
+  const visit = new WorkVisit();
+  const pauses = [500, 1500, 3500, 8000, 16000, 32000, 64000];
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let stableTimer: ReturnType<typeof setTimeout> | undefined;
+  let failures = 0;
+  let retryBlocked = $state(false);
+  let returning = $state<'waiting' | 'retry' | 'replaced' | null>(null);
   let theme = $state<WorkTheme>(loadTheme());
 
   let grant = $state.raw<WorkAuthGrant | null>(null);
@@ -831,6 +840,70 @@
     return () => { current = false; };
   });
 
+  function stopRetries() {
+    clearTimeout(retryTimer);
+    clearTimeout(stableTimer);
+    retryBlocked = false;
+    returning = null;
+  }
+
+  function forgetVisit() {
+    stopRetries();
+    failures = 0;
+    visit.forget();
+  }
+
+  function replaced() {
+    stopRetries();
+    stream?.teardown();
+    stream = null;
+    teardownSession();
+    grant = null;
+    ending = null;
+    phase = 'disconnected';
+    returning = 'replaced';
+  }
+
+  function reconnect() {
+    if (!grant || !returning || returning === 'replaced') return;
+    if (!visit.current()) return replaced();
+    if (Date.now() >= grant.expiresAtMs) return enforceGrantExpiry();
+    clearTimeout(retryTimer);
+    if (!navigator.onLine) {
+      interrupted('connection-lost');
+      return;
+    }
+    returning = 'waiting';
+    void attachWorkstation(grant);
+  }
+
+  function interrupted(reason: string, pause?: WorkApprovalPause): boolean {
+    clearTimeout(stableTimer);
+    if (reason === 'work-replaced' || !visit.current()) {
+      replaced();
+      return true;
+    }
+    if (!grant || (!pause && reason && reason !== 'connection-lost' && reason !== 'network-unreachable' && reason !== 'approval-declined')) {
+      forgetVisit();
+      return false;
+    }
+    phase = 'disconnected';
+    connectionState = 'disconnected';
+    const delay = pauses[failures++];
+    if (pause || delay === undefined || reason === 'approval-declined') {
+      if (pause) {
+        retryBlocked = true;
+        retryTimer = setTimeout(() => { retryBlocked = false; }, pause.remainingMs);
+      }
+      ending = describeWorkEnding(reason || 'connection-lost');
+      returning = 'retry';
+    } else {
+      returning = 'waiting';
+      retryTimer = setTimeout(reconnect, delay);
+    }
+    return true;
+  }
+
   async function handleAuthorize(request: WorkAuthRequest) {
     authError = '';
     authBusy = true;
@@ -842,6 +915,7 @@
         throw new Error('Control is unavailable. You can still watch.');
       }
       issued = await authorizeWorkSession(request);
+      await visit.save(issued);
     } catch (error) {
       authError = error instanceof Error ? error.message : String(error);
       phase = 'auth';
@@ -1152,6 +1226,7 @@
             if (myId !== activeAttachmentId) return;
             stream = null;
             teardownSession({ clearNotice: true, invalidateToken: true });
+            if (interrupted(why.code)) return;
             grant = null;
             ending = why;
             connectionState = 'disconnected';
@@ -1176,6 +1251,8 @@
       controlReady = live.isControlReady();
       connectionState = 'connected';
       phase = 'streaming';
+      returning = null;
+      stableTimer = setTimeout(() => { failures = 0; }, 30_000);
       syncAudioElements();
       wakeToolbar();
       startStatsPolling(myId, mySignal);
@@ -1193,6 +1270,7 @@
       teardownSession({ clearNotice: true, invalidateToken: true });
       stream = null;
       const errCode = error instanceof SignallingError ? error.code : 'connection-lost';
+      if (interrupted(errCode, error instanceof WorkApprovalPause ? error : undefined)) return;
       const errMsg = error instanceof Error ? error.message : String(error);
       const resolvedEnding = describeWorkEnding(errCode, errMsg);
       grant = null;
@@ -1212,6 +1290,7 @@
   }
 
   function handleCancelConnect() {
+    forgetVisit();
     invalidateAttachment('cancelled');
     connectController?.abort('cancelled');
     connectController = null;
@@ -1226,6 +1305,7 @@
   }
 
   function handleDisconnect() {
+    forgetVisit();
     invalidateAttachment('disconnected');
     const activeStream = stream;
     stream = null;
@@ -1237,9 +1317,27 @@
     phase = 'disconnected';
   }
 
+  async function retryVisit() {
+    if (retryBlocked) return;
+    const reclaim = returning === 'replaced';
+    failures = 0;
+    returning = 'waiting';
+    if (reclaim) {
+      // Only a deliberate click can take the visit back from the other tab.
+      const saved = await visit.restore();
+      if (returning !== 'waiting') return;
+      if (!saved) {
+        returning = null;
+        phase = 'auth';
+        return;
+      }
+      grant = saved;
+    }
+    reconnect();
+  }
+
   function handleRetryStream() {
-    // Work WebRTC uses a single-use grant token: when the WebSocket is live, request a fresh
-    // keyframe and refresh video playback softly instead of tearing down and replaying the grant.
+    // Keep a live stream open while asking for a fresh picture.
     if (stream?.isSignallingLive()) {
       const requested = stream.requestKeyframe();
       if (video && activeVideoStream) {
@@ -1260,18 +1358,10 @@
       }
       say(requested
         ? 'Asked the PC for a fresh picture.'
-        : 'Still reconnecting. If the picture does not come back, use a new code.');
+        : 'Reconnecting…');
       return;
     }
-    // Re-authorize: a used code never opens a second connection.
-    invalidateAttachment('reauthorize-required');
-    stream?.teardown();
-    stream = null;
-    teardownSession({ clearNotice: true, invalidateToken: false });
-    grant = null;
-    connectionState = 'disconnected';
-    ending = describeWorkEnding('connection-lost');
-    phase = 'disconnected';
+    retryVisit();
   }
 
   function handleResetDisplay() {
@@ -1292,6 +1382,7 @@
     }
     const activeStream = stream;
     invalidateAttachment('restart-requested');
+    forgetVisit();
     stream = null;
     teardownSession({ clearNotice: true, invalidateToken: false });
     grant = null;
@@ -1323,6 +1414,7 @@
     }
     const activeStream = stream;
     invalidateAttachment('end-requested');
+    forgetVisit();
     stream = null;
     teardownSession({ clearNotice: true, invalidateToken: false });
     grant = null;
@@ -1774,6 +1866,7 @@
     const role = grant.role;
     if (role === 'controller') {
       invalidateAttachment('handoff-requested');
+      forgetVisit();
       stream = null;
       teardownSession({ clearNotice: true, invalidateToken: false });
       grant = null;
@@ -1880,10 +1973,12 @@
   }
 
   function enforceGrantExpiry(currentTime = Date.now()) {
-    const expiryCode = checkWorkGrantExpiry(phase, grant, currentTime);
+    const expiryCode = checkWorkGrantExpiry(phase, grant, currentTime)
+      ?? (returning && grant && currentTime >= grant.expiresAtMs ? 'expired-grant' : null);
     if (!expiryCode) return;
     const wasApproving = phase === 'approving';
     invalidateAttachment(expiryCode);
+    forgetVisit();
     connectController?.abort(expiryCode);
     connectController = null;
     if (stream) {
@@ -1908,7 +2003,7 @@
   $effect(() => {
     clearTimeout(expiryTimer);
     expiryTimer = undefined;
-    if (!grant || (phase !== 'approving' && phase !== 'connecting' && phase !== 'streaming')) {
+    if (!grant || (!returning && phase !== 'approving' && phase !== 'connecting' && phase !== 'streaming')) {
       return;
     }
     const deadline =
@@ -1937,6 +2032,30 @@
 
   onMount(() => {
     applyTheme(theme);
+    let mounted = true;
+    const onStorage = (event: StorageEvent) => {
+      if ((event.key === VISIT || !event.key) && grant && !visit.current()) replaced();
+    };
+    const offline = () => {
+      if (!grant || phase !== 'streaming') return;
+      stream?.teardown();
+      stream = null;
+      teardownSession({ clearNotice: true, invalidateToken: true });
+      interrupted('connection-lost');
+    };
+    const online = () => {
+      if (returning === 'waiting' && phase === 'disconnected') reconnect();
+    };
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('online', online);
+    window.addEventListener('offline', offline);
+    void visit.restore().then(saved => {
+      if (!mounted || authBusy || phase !== 'auth') return;
+      if (saved && visit.current()) {
+        returning = 'waiting';
+        void attachWorkstation(saved);
+      }
+    });
     browserCaps = detectBrowserCapabilities();
     const onFsChange = () => {
       fullscreen = Boolean(document.fullscreenElement);
@@ -1970,6 +2089,10 @@
     clockTimer = setInterval(() => (now = Date.now()), 1000);
 
     return () => {
+      mounted = false;
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('online', online);
+      window.removeEventListener('offline', offline);
       document.removeEventListener('fullscreenchange', onFsChange);
       document.removeEventListener('pointerlockchange', onPointerLockChange);
       document.removeEventListener('visibilitychange', onVisibilityChange);
@@ -1981,6 +2104,7 @@
   });
 
   onDestroy(() => {
+    stopRetries();
     invalidateAttachment('unmount');
     clearTimeout(barTimer);
     clearTimeout(statsTimer);
@@ -1999,6 +2123,9 @@
     <div class="entry">
       <WorkAuthCard
         {phase}
+        {returning}
+        {retryBlocked}
+        onreconnect={retryVisit}
         bind:code
         bind:deviceName
         bind:requestedRole
@@ -2012,6 +2139,8 @@
         onsubmit={handleAuthorize}
         oncancel={handleCancelConnect}
         onretry={() => {
+          forgetVisit();
+          grant = null;
           ending = null;
           authError = '';
           phase = 'auth';
@@ -2108,8 +2237,8 @@
         </div>
       {:else if controlLost && !activeDrawer}
         <div class="live-notice" role="status">
-          <span>Work lost the control connection. Leave and enter a new code to reconnect.</span>
-          <WorkButton onclick={handleDisconnect}>Leave</WorkButton>
+          <span>Connection lost</span>
+          <WorkButton onclick={retryVisit}>Reconnect</WorkButton>
         </div>
       {/if}
       <div class="visually-hidden" role="status">{spoken}</div>

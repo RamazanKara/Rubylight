@@ -51,7 +51,7 @@ mod browser;
 mod console;
 mod ending;
 mod viewers;
-pub use browser::BrowserCommand;
+pub use browser::{BrowserCommand, BrowserLink};
 pub use console::Management;
 
 pub(super) type Live<D> = Coordinator<ChildProvider<D, Worker>>;
@@ -513,6 +513,10 @@ impl Services for EpochServices {
         self.inner
             .clone()
             .signal(member, visit, control, current, message, activity)
+    }
+    fn pause_browser(&self, visit: u64, next: u64) {
+        self.bump();
+        self.inner.pause_browser(visit, next);
     }
     fn close_browser(&self, visit: u64) {
         self.bump();
@@ -1044,7 +1048,7 @@ impl Book {
     fn stay_awake(&mut self, power: &dyn crate::wake::PowerSystem) {
         let connected = self.visits.iter().filter(|v| !v.fenced && v.connected);
         let front = connected.filter_map(|v| v.in_front).max();
-        let used = awake::in_use(front, self.browser_activity().max(), Instant::now());
+        let used = awake::in_use(front, self.browser_activity(false).max(), Instant::now());
         self.awake.tick(used, power);
     }
 
@@ -1989,9 +1993,12 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                 let result = live.on_local_lock();
                 self.bump_auth_epoch();
                 if let Ok(mut book) = self.book.lock()
-                    && book.preferences.lock_policy() == LockPolicy::DisconnectOnLock
+                    && butterpollo_session::workstation::browser_visit::ends_on_lock(
+                        book.preferences.lock_policy(),
+                        true,
+                    )
                 {
-                    book.drop_unauthenticated_controllers(h);
+                    book.end_browser_visits(h, &mut live);
                 }
                 // Disconnecting everybody begins a new generation.
                 let (generation, gone) = live.workstation().map_or((0, true), |s| {

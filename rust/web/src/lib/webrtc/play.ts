@@ -4,6 +4,7 @@
 // with a proof of the secret. The stream is the console Stream page's, with this browser's pads
 // on the host's `control` and `gamepad` channels. Navigation is pure here, so Play.test.mjs
 // tests it in Node.
+import { browserKey, hexBytesOf } from './browser-key';
 import { ConsoleStream, type Capabilities } from './client';
 import { Pads, rumble, type PadSnapshot } from './gamepad';
 import { Signalling, SignallingError } from './signalling';
@@ -76,7 +77,7 @@ export async function proof(secret: string, nonce: string, subtle: SubtleCrypto 
   const bytes = new Uint8Array(secret.match(/../g)!.map((pair) => parseInt(pair, 16)));
   const key = await subtle.importKey('raw', bytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   const signature = await subtle.sign('HMAC', key, new TextEncoder().encode(PROOF_LABEL + nonce));
-  return [...new Uint8Array(signature)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  return hexBytesOf(signature);
 }
 
 // The sealed pairing reply's parameters, mirroring `butterpollo_crypto::pairing_seal`
@@ -113,16 +114,13 @@ function hexBytes(text: string): Uint8Array<ArrayBuffer> | null {
 export async function pairingEphemeral(subtle: SubtleCrypto | undefined = globalThis.crypto?.subtle): Promise<PairingEphemeral | null> {
   if (!subtle?.generateKey) return null;
   try {
-    const keys = await subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
-    const raw = new Uint8Array(await subtle.exportKey('raw', keys.publicKey));
-    if (raw.length !== PAIRING_PUBLIC_KEY_BYTES) return null;
-    const publicKeyHex = [...raw].map((b) => b.toString(16).padStart(2, '0')).join('');
+    const { privateKey, publicKeyHex } = await browserKey(subtle, 'ECDH');
     const unseal = async (clientId: string, nonce: string, sealedHex: string): Promise<Credentials> => {
       try {
         const blob = hexBytes(sealedHex);
         if (!blob || blob.length <= PAIRING_PUBLIC_KEY_BYTES + PAIRING_SEAL_NONCE_BYTES + PAIRING_SEAL_TAG_BYTES) throw new Error('short');
         const hostPublic = await subtle.importKey('raw', blob.slice(0, PAIRING_PUBLIC_KEY_BYTES), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
-        const shared = await subtle.deriveBits({ name: 'ECDH', public: hostPublic }, keys.privateKey, 256);
+        const shared = await subtle.deriveBits({ name: 'ECDH', public: hostPublic }, privateKey, 256);
         const base = await subtle.importKey('raw', shared, { name: 'HKDF' }, false, ['deriveBits']);
         const encoded = new TextEncoder();
         const keyBytes = await subtle.deriveBits(

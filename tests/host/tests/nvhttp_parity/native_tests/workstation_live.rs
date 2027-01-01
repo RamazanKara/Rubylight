@@ -89,6 +89,8 @@ struct Stub {
     peers: Peers,
     desktop_enabled: bool,
     allow_browser_control: bool,
+    approvals: AtomicU64,
+    refuse_browser: std::sync::atomic::AtomicBool,
     fail_next_prepare: Arc<std::sync::atomic::AtomicBool>,
     scope: std::sync::Mutex<String>,
     admitted: std::sync::Mutex<Vec<(u64, u64, host::Role)>>,
@@ -110,6 +112,8 @@ impl Stub {
             peers: Peers::new("127.0.0.1".parse().unwrap()),
             desktop_enabled,
             allow_browser_control,
+            approvals: AtomicU64::default(),
+            refuse_browser: Default::default(),
             fail_next_prepare,
             scope: std::sync::Mutex::new("apps".into()),
             admitted: Default::default(),
@@ -127,7 +131,8 @@ impl Recovery for Stub {
 impl worker::Services for Stub {
     fn interrupt(&self) {}
     fn approve_browser(&self, owner: &host::Attachment, visit: u64) -> bool {
-        if !self.allow_browser_control {
+        self.approvals.fetch_add(1, Ordering::Relaxed);
+        if !self.allow_browser_control || self.refuse_browser.load(Ordering::Relaxed) {
             return false;
         }
         let mut slot = self.decision.lock().unwrap();
@@ -242,6 +247,14 @@ impl worker::Services for Stub {
             assert!(self.peers.signal(visit, session, message).is_err());
         }
         Ok(response)
+    }
+    fn pause_browser(&self, visit: u64, next: u64) {
+        self.peers.close(visit);
+        if let Some((_, id)) = self.decision.lock().unwrap().as_mut()
+            && *id == visit
+        {
+            *id = next;
+        }
     }
     fn close_browser(&self, visit: u64) {
         self.peers.close(visit);
@@ -565,11 +578,48 @@ async fn issue_browser_code(s: &Setup, ticket: &wire::AttachmentTicket, id: u64)
     .json()["issued"]["token"]
         .clone()
 }
+fn browser_signer() -> &'static ring::signature::EcdsaKeyPair {
+    use ring::{
+        rand::SystemRandom,
+        signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair},
+    };
+    static KEY: std::sync::OnceLock<EcdsaKeyPair> = std::sync::OnceLock::new();
+    KEY.get_or_init(|| {
+        let rng = SystemRandom::new();
+        let alg = &ECDSA_P256_SHA256_FIXED_SIGNING;
+        let bytes = EcdsaKeyPair::generate_pkcs8(alg, &rng).unwrap();
+        EcdsaKeyPair::from_pkcs8(alg, bytes.as_ref(), &rng).unwrap()
+    })
+}
+
+fn browser_key() -> String {
+    use ring::signature::KeyPair;
+    hex::encode(browser_signer().public_key().as_ref())
+}
+
+async fn sign_in_browser(ws: &mut butterpollo_webrtc::test_support::Ws, mut body: Value) -> Value {
+    let challenge = ws.expect("work-challenge").await;
+    let message = format!(
+        "rubylight/work/v1\n{}\n{}\nhttps://localhost\n{}\n{}\n{}",
+        challenge["nonce"].as_str().unwrap(),
+        challenge["certificate"].as_str().unwrap(),
+        body["grant_token"].as_str().unwrap(),
+        body["role"].as_str().unwrap(),
+        body["generation"]
+    );
+    let signature = browser_signer()
+        .sign(&ring::rand::SystemRandom::new(), message.as_bytes())
+        .unwrap();
+    body["signature"] = hex::encode(signature.as_ref()).into();
+    ws.send(body.clone()).await;
+    body
+}
+
 async fn exchange_browser(s: &Setup, code: &Value, device_name: &str, role: &str) -> Reply {
     web(
         s,
         "/work/auth",
-        Some(json!({"code":code,"device_name":device_name,"requested_role":role})),
+        Some(json!({"code":code,"device_name":device_name,"public_key":browser_key(),"requested_role":role})),
         None,
     )
     .await
@@ -1226,8 +1276,7 @@ async fn browser_ignores_console_cookies_rejects_guest_tokens_and_replay_then_re
         web(&s, "/work/?token=guest", None, None).await.status,
         StatusCode::FORBIDDEN
     );
-    let exchange =
-        |code: Value| json!({"code":code,"device_name":"Test tab","requested_role":"viewer"});
+    let exchange = |code: Value| json!({"code":code,"device_name":"Test tab","public_key":browser_key(),"requested_role":"viewer"});
     let attempt = |body| web(&s, "/work/auth", Some(body), None);
     assert_eq!(
         attempt(exchange(json!("guest"))).await.status,
@@ -1259,7 +1308,7 @@ async fn browser_ignores_console_cookies_rejects_guest_tokens_and_replay_then_re
     assert!(replay["issued"].is_null());
     assert_eq!(replay["grants"].as_array().unwrap().len(), 1);
     assert_eq!(
-        attempt(json!({"code":code,"device_name":"Test tab","requested_role":"controller"}))
+        attempt(json!({"code":code,"device_name":"Test tab","public_key":browser_key(),"requested_role":"controller"}))
             .await
             .status,
         StatusCode::FORBIDDEN
@@ -1286,10 +1335,10 @@ async fn browser_ignores_console_cookies_rejects_guest_tokens_and_replay_then_re
     let (addr, server) = spawn_guest_ws_server(&s).await;
     let headers = format!("{GUEST_WS_HEADERS}Cookie: {}\r\n", auth.0);
     let mut unauthorized = Ws::connect_with(addr, "/work/signal", &headers).await;
-    unauthorized.send(json!({"version":2,"type":"work-authenticate","grant_token":auth.0,"role":"viewer","generation":t.generation})).await;
+    sign_in_browser(&mut unauthorized, json!({"version":2,"type":"work-authenticate","grant_token":auth.0,"role":"viewer","generation":t.generation})).await;
     unauthorized.closed().await;
     let mut ws = Ws::connect_with(addr, "/work/signal", &headers).await;
-    ws.send(json!({"version":2,"type":"work-authenticate","grant_token":grant["grant_token"],"role":"viewer","generation":t.generation})).await;
+    sign_in_browser(&mut ws, json!({"version":2,"type":"work-authenticate","grant_token":grant["grant_token"],"role":"viewer","generation":t.generation})).await;
     ws.expect("work-authenticated").await;
     ws.send(json!({"version":2,"type":"work-attach","generation":t.generation,"presentation_id":"apps"})).await;
     loop {
@@ -1826,7 +1875,7 @@ async fn switch_presentation_enforces_capability_viewer_consent_and_atomic_disco
         .clone();
     let (addr, server) = spawn_guest_ws_server(&s).await;
     let mut ws = Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
-    ws.send(json!({"version":2,"type":"work-authenticate","grant_token":browser_grant_token,"role":"viewer","generation":owner.generation})).await;
+    sign_in_browser(&mut ws, json!({"version":2,"type":"work-authenticate","grant_token":browser_grant_token,"role":"viewer","generation":owner.generation})).await;
     ws.expect("work-authenticated").await;
 
     // Both GET /workstation/status and POST /workstation/viewers expose the complete
@@ -2204,7 +2253,7 @@ async fn browser_desktop_switch_clears_pending_native_invitations() {
         exchange_browser_ok(&s, &code, "Browser ctrl", "controller").await["grant_token"].clone();
     let (addr, server) = spawn_guest_ws_server(&s).await;
     let mut ws = Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
-    ws.send(json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"controller","generation":owner.generation})).await;
+    sign_in_browser(&mut ws, json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"controller","generation":owner.generation})).await;
     ws.expect("work-authenticated").await;
     ws.send(json!({"version":2,"type":"work-switch-presentation","generation":owner.generation,"presentation_id":"desktop","disconnect_viewers":true})).await;
     let changed = loop {
@@ -2247,7 +2296,7 @@ async fn browser_invitations_and_exchanged_viewers_cannot_inherit_a_replacement_
             assert_eq!(reply.status, StatusCode::OK);
             codes.push(reply.json()["issued"]["token"].as_str().unwrap().to_owned());
         }
-        let viewer = |code: &str| json!({"code":code,"device_name":"Pending viewer","requested_role":"viewer"});
+        let viewer = |code: &str| json!({"code":code,"device_name":"Pending viewer","public_key":browser_key(),"requested_role":"viewer"});
         let exchange = web(&s, "/work/auth", Some(viewer(&codes[0])), None).await;
         assert_eq!(exchange.status, StatusCode::OK);
         let token = exchange.json()["grant_token"].clone();
@@ -2289,7 +2338,8 @@ async fn browser_invitations_and_exchanged_viewers_cannot_inherit_a_replacement_
 
         let (addr, server) = spawn_guest_ws_server(&s).await;
         let mut ws = Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
-        ws.send(
+        sign_in_browser(
+            &mut ws,
             json!({"version":2,"type":"work-authenticate","grant_token":token,
             "role":"viewer","generation":owner.generation}),
         )
@@ -2315,7 +2365,7 @@ async fn browser_viewer_continues_after_paired_publisher_disconnects_without_con
         exchange_browser_ok(&s, &code, "Browser viewer", "viewer").await["grant_token"].clone();
     let (addr, server) = spawn_guest_ws_server(&s).await;
     let mut ws = Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
-    ws.send(json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"viewer","generation":owner.generation})).await;
+    sign_in_browser(&mut ws, json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"viewer","generation":owner.generation})).await;
     ws.expect("work-authenticated").await;
 
     // The paired publisher disconnects normally. The invited browser viewer
@@ -2437,7 +2487,7 @@ async fn browser_viewer_incomplete_join_times_out_without_affecting_owner_or_att
 
     let (addr, server) = spawn_guest_ws_server(&s).await;
     let mut stale = Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
-    stale.send(json!({"version":2,"type":"work-authenticate","grant_token":expired_token,"role":"viewer","generation":owner.generation})).await;
+    sign_in_browser(&mut stale, json!({"version":2,"type":"work-authenticate","grant_token":expired_token,"role":"viewer","generation":owner.generation})).await;
     tokio::time::timeout(Duration::from_secs(5), stale.closed())
         .await
         .expect("an expired exchange cannot authenticate");
@@ -2463,7 +2513,7 @@ async fn browser_viewer_incomplete_join_times_out_without_affecting_owner_or_att
     let auth_token =
         exchange_browser_ok(&s, &auth_code, "Auth only", "viewer").await["grant_token"].clone();
     let mut auth_ws = Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
-    auth_ws.send(json!({"version":2,"type":"work-authenticate","grant_token":auth_token,"role":"viewer","generation":owner.generation})).await;
+    sign_in_browser(&mut auth_ws, json!({"version":2,"type":"work-authenticate","grant_token":auth_token,"role":"viewer","generation":owner.generation})).await;
     auth_ws.expect("work-authenticated").await;
     expire_joins();
     assert!(stub.browser_viewer.lock().unwrap().is_none());
@@ -2486,7 +2536,7 @@ async fn browser_viewer_incomplete_join_times_out_without_affecting_owner_or_att
         exchange_browser_ok(&s, &fresh_code, "Fresh viewer", "viewer").await["grant_token"].clone();
     assert!(stub.browser_viewer.lock().unwrap().is_some());
     let mut ws = Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
-    ws.send(json!({"version":2,"type":"work-authenticate","grant_token":fresh_token,"role":"viewer","generation":owner.generation})).await;
+    sign_in_browser(&mut ws, json!({"version":2,"type":"work-authenticate","grant_token":fresh_token,"role":"viewer","generation":owner.generation})).await;
     ws.expect("work-authenticated").await;
     ws.send(json!({"version":2,"type":"work-attach","generation":owner.generation,"presentation_id":"apps"})).await;
     let offer = loop {
@@ -2544,7 +2594,7 @@ async fn a_week_long_browser_visit_goes_on_after_unused_codes_lapse_and_stays_en
     assert_eq!(visit["expires_at_ms"].as_u64(), Some(ends));
     let (addr, server) = spawn_guest_ws_server(&s).await;
     let mut ws = Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
-    ws.send(json!({"version":2,"type":"work-authenticate","grant_token":visit["grant_token"],"role":"viewer","generation":owner.generation})).await;
+    sign_in_browser(&mut ws, json!({"version":2,"type":"work-authenticate","grant_token":visit["grant_token"],"role":"viewer","generation":owner.generation})).await;
     ws.expect("work-authenticated").await;
     ws.send(json!({"version":2,"type":"work-attach","generation":owner.generation,"presentation_id":"apps"})).await;
     while ws.next().await.unwrap()["type"] != "offer" {}
@@ -2590,7 +2640,7 @@ async fn a_week_long_browser_visit_goes_on_after_unused_codes_lapse_and_stays_en
     let again = exchange_browser(&s, &code, "Again", "viewer").await;
     assert_eq!(again.status, StatusCode::FORBIDDEN);
     let mut stale = Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
-    stale.send(json!({"version":2,"type":"work-authenticate","grant_token":visit["grant_token"],"role":"viewer","generation":owner.generation})).await;
+    sign_in_browser(&mut stale, json!({"version":2,"type":"work-authenticate","grant_token":visit["grant_token"],"role":"viewer","generation":owner.generation})).await;
     tokio::time::timeout(Duration::from_secs(5), stale.closed())
         .await
         .expect("an ended visit cannot come back");
@@ -2627,7 +2677,7 @@ async fn a_controller_that_never_signs_in_gives_control_free_after_its_minute_or
         let (addr, server) = spawn_guest_ws_server(&s).await;
         let sign_in = async |grant: &Value| {
             let mut ws = Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
-            ws.send(json!({"version":2,"type":"work-authenticate","grant_token":grant["grant_token"],"role":"controller","generation":grant["generation"]})).await;
+            sign_in_browser(&mut ws, json!({"version":2,"type":"work-authenticate","grant_token":grant["grant_token"],"role":"controller","generation":grant["generation"]})).await;
             ws
         };
         tokio::time::timeout(Duration::from_secs(5), sign_in(&gone).await.closed())
@@ -2693,7 +2743,7 @@ async fn browser_controller_requires_approval_fences_holder_and_hands_off_truthf
     let (addr, server) = spawn_guest_ws_server(&s).await;
     let before = stub.admitted.lock().unwrap().len();
     let mut ws = Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
-    ws.send(json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"controller","generation":owner.generation})).await;
+    sign_in_browser(&mut ws, json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"controller","generation":owner.generation})).await;
     ws.expect("work-authenticated").await;
     let admitted = stub.admitted.lock().unwrap().clone();
     assert_eq!(admitted.len(), before + 1);
@@ -2783,7 +2833,7 @@ async fn browser_controller_requires_approval_fences_holder_and_hands_off_truthf
         .clone();
     let before = stub.admitted.lock().unwrap().len();
     let mut ws = Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
-    ws.send(json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"controller","generation":owner.generation})).await;
+    sign_in_browser(&mut ws, json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"controller","generation":owner.generation})).await;
     ws.expect("work-authenticated").await;
     assert_eq!(stub.admitted.lock().unwrap().len(), before + 1);
     // Stale generations are rejected and fence the browser socket.
@@ -2852,7 +2902,7 @@ async fn browser_controller_readmits_after_paired_disconnect_and_releases_on_han
     let grant_token = exchanged_json["grant_token"].clone();
     let (addr, server) = spawn_guest_ws_server(&s).await;
     let mut ws = Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
-    ws.send(json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"controller","generation":generation})).await;
+    sign_in_browser(&mut ws, json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"controller","generation":generation})).await;
     ws.expect("work-authenticated").await;
     let admitted = stub.admitted.lock().unwrap().clone();
     assert!(admitted.iter().any(|(_, member_generation, role)| {
@@ -2917,7 +2967,7 @@ async fn paired_revocation_retires_active_browser_controller_and_returns_to_fres
             .clone();
     let (addr, server) = spawn_guest_ws_server(&s).await;
     let mut ws = Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
-    ws.send(json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"controller","generation":owner.generation})).await;
+    sign_in_browser(&mut ws, json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"controller","generation":owner.generation})).await;
     let authenticated = loop {
         let message = ws.next().await.unwrap();
         if message["type"] == "work-authenticated" {
@@ -3000,7 +3050,7 @@ async fn browser_controller_approval_survives_paired_disconnect_before_authentic
 
     let (addr, server) = spawn_guest_ws_server(&s).await;
     let mut ws = Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
-    ws.send(json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"controller","generation":owner.generation})).await;
+    sign_in_browser(&mut ws, json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"controller","generation":owner.generation})).await;
     let authenticated = loop {
         let message = ws.next().await.unwrap();
         if message["type"] == "work-authenticated" {
@@ -3025,5 +3075,110 @@ async fn browser_controller_approval_survives_paired_disconnect_before_authentic
         .await
         .json();
     assert_eq!(status["phase"], "detached");
+    server.abort();
+}
+
+#[tokio::test]
+async fn browser_return_fences_the_first_socket_and_needs_new_consent_after_the_grace() {
+    use butterpollo_stream::workstation::runtime::BrowserCommand::TestLapseControl;
+    use butterpollo_webrtc::test_support::Ws;
+    butterpollo_webrtc::sdp::testing::install_crypto();
+    let mut s = Setup::with(VIEW_BIT);
+    let (_failed, stub) = register_stub_with_tracked(&s, true, true);
+    grant_owner_control(&s);
+    let owner = start_ticket(&s).await;
+    let code = issue_browser_code(&s, &owner, 2).await;
+    let grant = exchange_browser_ok(&s, &code, "Laptop", "controller").await;
+    let auth = json!({"version":2,"type":"work-authenticate","grant_token":grant["grant_token"],
+        "role":"controller","generation":grant["generation"]});
+    let (addr, first_server) = spawn_guest_ws_server(&s).await;
+    let mut first = Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
+    let signed = sign_in_browser(&mut first, auth.clone()).await;
+    let admitted = first.expect("work-authenticated").await;
+    // The address changed but the origin, role and generation are the same.
+    s.connection.peer = "127.0.0.2:9876".parse().unwrap();
+    let (addr, server) = spawn_guest_ws_server(&s).await;
+    let open = async || Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
+    let mut replay = open().await;
+    replay.expect("work-challenge").await;
+    replay.send(signed).await;
+    replay.closed().await;
+    let mut second = open().await;
+    sign_in_browser(&mut second, auth.clone()).await;
+    let resumed = second.expect("work-authenticated").await;
+    assert_eq!(resumed["visit"], admitted["visit"]);
+    assert_ne!(resumed["connection"], admitted["connection"]);
+    assert_eq!(stub.approvals.load(Ordering::Relaxed), 1);
+    while let Some(message) = first.next().await {
+        assert_eq!(message["type"], "audience-updated");
+    }
+    assert_eq!(first.close_reason.as_deref(), Some("work-replaced"));
+    drop(second);
+    let runtime = s.host().work_runtime.get().unwrap();
+    runtime.browser(s.host(), TestLapseControl).unwrap();
+    let mut third = open().await;
+    sign_in_browser(&mut third, auth.clone()).await;
+    assert_eq!(
+        third.expect("work-authenticated").await["visit"],
+        admitted["visit"]
+    );
+    assert_eq!(stub.approvals.load(Ordering::Relaxed), 2);
+    drop(third);
+    runtime.browser(s.host(), TestLapseControl).unwrap();
+    stub.refuse_browser.store(true, Ordering::Relaxed);
+    for _ in 0..2 {
+        let mut retry = open().await;
+        sign_in_browser(&mut retry, auth.clone()).await;
+        let refusal = retry.expect("approval-declined").await;
+        assert_eq!(refusal["code"], "approval-declined");
+        assert!((1..=60_000).contains(&refusal["retry_after_ms"].as_u64().unwrap()));
+        stub.refuse_browser.store(false, Ordering::Relaxed);
+        assert_eq!(stub.approvals.load(Ordering::Relaxed), 3);
+    }
+    runtime.lock_by_person(s.host());
+    let mut locked = open().await;
+    sign_in_browser(&mut locked, auth).await;
+    locked.closed().await;
+    assert_eq!(stub.approvals.load(Ordering::Relaxed), 3);
+    server.abort();
+    first_server.abort();
+}
+
+#[tokio::test]
+async fn browser_return_reopens_only_the_invited_view_and_never_survives_emergency() {
+    use butterpollo_webrtc::test_support::Ws;
+    butterpollo_webrtc::sdp::testing::install_crypto();
+    let s = Setup::with(VIEW_BIT);
+    let (_failed, _stub) = register_stub_with_tracked(&s, false, false);
+    grant_owner_control(&s);
+    let owner = start_granted(&s).await;
+    let code = issue_browser_code(&s, &owner, 2).await;
+    let grant = exchange_browser_ok(&s, &code, "Viewer", "viewer").await;
+    let auth = json!({"version":2,"type":"work-authenticate","grant_token":grant["grant_token"],
+        "role":"viewer","generation":grant["generation"]});
+    let (addr, server) = spawn_guest_ws_server(&s).await;
+    let open = async || Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
+    let mut visit = Value::Null;
+    for _ in 0..2 {
+        let mut ws = open().await;
+        sign_in_browser(&mut ws, auth.clone()).await;
+        let reply = ws.expect("work-authenticated").await;
+        if !visit.is_null() {
+            assert_eq!(reply["visit"], visit);
+        }
+        visit = reply["visit"].clone();
+        ws.send(json!({"version":2,"type":"work-attach","generation":owner.generation,"presentation_id":"apps"})).await;
+        while ws.next().await.unwrap()["type"] != "offer" {}
+        drop(ws);
+    }
+    let mut wrong_role = open().await;
+    let mut controller = auth.clone();
+    controller["role"] = "controller".into();
+    sign_in_browser(&mut wrong_role, controller).await;
+    wrong_role.closed().await;
+    let _stop = s.host().work_access.interrupt().unwrap();
+    let mut ended = open().await;
+    sign_in_browser(&mut ended, auth).await;
+    ended.closed().await;
     server.abort();
 }

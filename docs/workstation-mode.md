@@ -124,7 +124,13 @@ On the controlling Nightjar Desktop or Android device, open **Work → Overview 
 
 The code works once and must be used within an hour. The visit ends when the chosen time since the code was created is over. Viewing uses the invited presentation. Taking control requires approval on the PC; the browser must then connect within a minute. While the original device is still connected, open **Browser access** and choose **End browser access** to cancel the code or disconnect the browser. Closing Nightjar alone can leave a browser viewer connected until expiry. After control moves to another device, use emergency disconnect on the PC if needed.
 
-- Authorization uses single-use expiring invite codes via `/work/auth` and signaling via `/work/signal` (`rubylight.work.v1`).
+### Coming back to a visit
+
+Use the same browser profile and the same HTTPS address. Reloading, reopening the tab or losing the connection leaves the original end time in place. The newest tab takes over. The page retries with longer pauses. Choose **Reconnect** if it stops. After 30 seconds away, taking control needs another yes on the PC. If the PC owner says no or does not answer, the PC waits a minute before asking again for this visit. Viewing still uses the presentation the owner shared.
+
+Use **Leave** when you are done, especially on a shared computer. Closing the tab alone lets someone using your browser profile return. A new profile, clearing site data or closing the last private window means you need a new code. Ending the visit, revoking access, emergency disconnect or restarting the host also ends the right to return. The PC's lock and idle settings still apply. A lock that disconnects a live visitor also ends a paused visit.
+
+- The page registers a new P-256 public key when it exchanges the code on `/work/auth`. Each connection to `/work/signal` (`rubylight.work.v1`) has eight seconds to prove it holds the corresponding private key. The host checks a fresh challenge, its certificate fingerprint, the page origin, the visit, the role and the desktop generation. The browser keeps the non-exportable signing key in IndexedDB and a separate visit token in local storage.
 - Supports scoped viewer and locally approved control sessions with live video, isolated Opus audio playback, keyboard/pointer/scroll input, bidirectional text/image clipboard and file offers, shared-folder browsing and SHA-256 verified file transfer, single-panel display sizing, explicit viewer consent on Full desktop switches, and instant WebSocket cutoff on revocation.
 - Open `/work/` over HTTPS so granted clipboard features run in a browser secure context.
 

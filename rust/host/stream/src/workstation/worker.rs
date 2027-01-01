@@ -421,6 +421,10 @@ pub trait Services: Recovery + Send + Sync {
     ) -> Result<Option<serde_json::Value>> {
         Err(ProviderError::Unavailable)
     }
+    /// Release this peer's routes. Only the local decision may move to the next peer.
+    fn pause_browser(&self, visit: u64, _next: u64) {
+        self.close_browser(visit);
+    }
     fn close_browser(&self, _visit: u64) {}
     fn games(&self) -> Option<&dyn super::games::PrivateGames> {
         None

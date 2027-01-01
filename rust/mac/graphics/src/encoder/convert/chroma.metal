@@ -26,6 +26,7 @@ kernel void subsample(texture2d<ushort, access::read> yIn [[texture(0)]],
                       constant uint &full [[buffer(0)]],
                       constant ushort *luma [[buffer(1)]],
                       uint2 at [[thread_position_in_grid]]) {
+    if (at.x >= uvOut.get_width() || at.y >= uvOut.get_height()) return;
     float3 sum = 0.0;
     // Left-sited 4:2:0. Centre on the even column, halfway between rows.
     for (uint row = 0; row < 2; ++row) {

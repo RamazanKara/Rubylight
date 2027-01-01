@@ -201,13 +201,14 @@ impl Filter {
             pass.setBytes_length_atIndex(NonNull::from(&full).cast(), size_of_val(&full), 0);
             pass.setBytes_length_atIndex(NonNull::from(luma).cast(), size_of_val(luma), 1);
         }
-        let grid = MTLSize {
-            width: CVPixelBufferGetWidthOfPlane(output, 1),
-            height: CVPixelBufferGetHeightOfPlane(output, 1),
+        // Older GPUs need whole groups. The shader clips the last group to the UV plane.
+        let groups = MTLSize {
+            width: CVPixelBufferGetWidthOfPlane(output, 1).div_ceil(16),
+            height: CVPixelBufferGetHeightOfPlane(output, 1).div_ceil(8),
             depth: 1,
         };
-        pass.dispatchThreads_threadsPerThreadgroup(
-            grid,
+        pass.dispatchThreadgroups_threadsPerThreadgroup(
+            groups,
             MTLSize {
                 width: 16,
                 height: 8,
@@ -217,6 +218,8 @@ impl Filter {
         pass.endEncoding();
         command.commit();
         command.waitUntilCompleted();
+        drop(planes);
+        self.cache.flush(0);
         ensure!(
             command.status() == MTLCommandBufferStatus::Completed,
             "Metal HDR conversion failed"
@@ -256,7 +259,7 @@ mod tests {
         }
         let _ = PIPELINE.get_or_init(compile);
         let filter = Filter::ready()?.unwrap();
-        let source = Pool::new(64, 16, SOURCE)?.take()?;
+        let source = Pool::new(66, 18, SOURCE)?.take()?;
         let mut locked = Locked::new(&source)?;
         for plane in 0..2 {
             let (base, stride, rows) = locked.plane(plane)?;
@@ -285,10 +288,19 @@ mod tests {
             (VIDEO, [605, 491], [577, 500]),
             (FULL, [618, 488], [587, 498]),
         ] {
-            let output = Pool::new(64, 16, format)?.take()?;
+            let output = Pool::new(66, 18, format)?.take()?;
             filter.run(&source, &output, format == FULL)?;
             let mut locked = Locked::new(&output)?;
-            let (base, stride, _) = locked.plane(1)?;
+            let (base, stride, rows) = locked.plane(1)?;
+            // SAFETY: The bottom-right sample is in the last, partial thread group.
+            let last = unsafe {
+                base.as_ptr()
+                    .add((rows - 1) * stride)
+                    .cast::<u16>()
+                    .add(64)
+                    .read()
+            };
+            assert_eq!(last >> 6, 512);
             // SAFETY: The first row of the locked UV plane has stride readable bytes.
             let uv = unsafe { std::slice::from_raw_parts(base.as_ptr().cast::<u16>(), stride / 2) };
             for (at, expected) in [

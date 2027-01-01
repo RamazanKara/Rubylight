@@ -100,9 +100,10 @@ impl Pool {
                 kCVPixelBufferHeightKey,
                 kCVPixelBufferPixelFormatTypeKey,
                 kCVPixelBufferIOSurfacePropertiesKey,
+                objc2_core_video::kCVPixelBufferMetalCompatibilityKey,
             ]
         };
-        let values: [&CFType; 4] = [&width, &height, &format, &surface];
+        let values: [&CFType; 5] = [&width, &height, &format, &surface, CFBoolean::new(true)];
         let attributes = CFDictionary::<CFString, CFType>::from_slices(&keys, &values);
         let mut pool = null_mut();
         // SAFETY: The attributes have the documented types, and `pool` receives a +1 reference.
@@ -340,7 +341,7 @@ impl Converter {
                 Ok(true) => return Ok(()),
                 Ok(false) => {}
                 Err(error) => {
-                    tracing::debug!(%error, "using VideoToolbox for HDR colour conversion");
+                    tracing::info!(%error, "using VideoToolbox for HDR colour conversion");
                     self.filter_hdr = false;
                     self.chroma = None;
                 }

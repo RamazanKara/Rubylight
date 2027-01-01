@@ -849,3 +849,40 @@ async fn explicit_native_never_silently_opens_https_and_observes_cancellation() 
     );
     GLOBAL.hide();
 }
+
+#[tokio::test]
+async fn range_requests_stay_on_https_even_in_required_mode() {
+    use nightjar_engine::http::{
+        page::{Call, Transport},
+        transport::{Cancel, Request, Timeouts},
+    };
+
+    let pages = Pages::new();
+    let (_server, pc) = pair();
+    pages.open(&pc, Policy::Unavailable);
+    let peer = pc.page_peer().unwrap();
+    let request = Request {
+        host: &peer.host,
+        port: peer.https,
+        target: "api/native/v1/library",
+        tls: None,
+        timeouts: Timeouts {
+            connect: CONNECT,
+            read: Some(CONNECT),
+        },
+        body_limit: 1024,
+    };
+    let cancel = Cancel::default();
+    let send = |headers| {
+        pages.send(Call {
+            peer: pc.page_peer().unwrap(),
+            method: "GET",
+            request: &request,
+            headers,
+            body: None,
+            cancel: &cancel,
+        })
+    };
+    assert!(matches!(send(&[]), Some(Err(_))));
+    assert!(send(&[("Range", "bytes=0-4")]).is_none());
+}

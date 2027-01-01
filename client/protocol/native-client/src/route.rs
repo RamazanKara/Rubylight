@@ -201,6 +201,17 @@ impl Transport for Pages {
             call.body.map_or(0, |b| b.bytes.len()),
         )?
         .min(call.request.body_limit);
+        // An unsupported header leaves the whole request on HTTPS. Never drop a precondition.
+        let headers = call
+            .headers
+            .iter()
+            .map(|(name, value)| {
+                let key = REQUEST_HEADERS
+                    .into_iter()
+                    .find(|k| k.eq_ignore_ascii_case(name))?;
+                Some((key, (*value).to_owned()))
+            })
+            .collect::<Option<Headers>>()?;
         let (link, required) = {
             let pages = self.page.lock().unwrap();
             let page = pages.as_ref().filter(|p| *p.target == call.peer)?;
@@ -218,7 +229,7 @@ impl Transport for Pages {
             // Never delay automatic HTTPS for an unproven UDP connection.
             link.current()?
         };
-        exchange(call, &link, live, limit).or_else(|| required.then(|| Err(unavailable())))
+        exchange(call, &link, live, limit, headers).or_else(|| required.then(|| Err(unavailable())))
     }
 }
 
@@ -233,18 +244,8 @@ fn exchange(
     link: &Link,
     live: Arc<Live>,
     limit: usize,
+    headers: Headers,
 ) -> Option<Result<Response, Error>> {
-    // An unsupported header leaves the whole request on HTTPS. Never drop a precondition.
-    let headers = call
-        .headers
-        .iter()
-        .map(|(name, value)| {
-            let key = REQUEST_HEADERS
-                .into_iter()
-                .find(|k| k.eq_ignore_ascii_case(name))?;
-            Some((key, (*value).to_owned()))
-        })
-        .collect::<Option<Headers>>()?;
     let request = call.request;
     let budget = request.timeouts.read?;
     let deadline = Instant::now() + budget;
@@ -417,6 +418,7 @@ mod tests {
             "api/native/v1/folders/a/content",
             "api/v1/clipboard/blob",
             "api/native/v1/dvr",
+            "api/native/v1/dvr/clips/id/content",
             "api/native/v1/future",
         ] {
             assert!(limits("GET", path, 0).is_none());

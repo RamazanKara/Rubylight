@@ -45,7 +45,7 @@ pub(super) fn endpoints(
     roots.add(client.certificate.clone()).unwrap();
     let verifier = WebPkiClientVerifier::builder_with_provider(
         Arc::new(roots),
-        Arc::new(rustls::crypto::ring::default_provider()),
+        Arc::new(config::crypto_provider()),
     )
     .build()
     .unwrap();
@@ -222,3 +222,6 @@ async fn first_packets_from_a_stranger_on_a_punched_socket_get_no_reply() {
     assert_eq!(replies.0.load(Ordering::Relaxed), 0);
     drop(connections);
 }
+
+#[cfg(feature = "pq")]
+mod pq;

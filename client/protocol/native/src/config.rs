@@ -11,6 +11,18 @@ use rustls::{
 };
 use std::{io, sync::Arc, time::Duration};
 
+/// Choose locally. The host can run other TLS services on ring in the same process.
+pub(super) fn crypto_provider() -> rustls::crypto::CryptoProvider {
+    #[cfg(feature = "pq")]
+    {
+        rustls::crypto::aws_lc_rs::default_provider()
+    }
+    #[cfg(not(feature = "pq"))]
+    {
+        rustls::crypto::ring::default_provider()
+    }
+}
+
 pub struct Identity {
     pub certificate: CertificateDer<'static>,
     pub key: PrivateKeyDer<'static>,
@@ -40,21 +52,10 @@ pub fn server_config(
     identity: Identity,
     proof: Arc<dyn ClientCertVerifier>,
 ) -> io::Result<ServerConfig> {
-    if !proof.offer_client_auth() || !proof.client_auth_mandatory() {
-        return Err(io::Error::other("client certificate proof required"));
-    }
-    let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_protocol_versions(&[&rustls::version::TLS13])
-    .map_err(io::Error::other)?
-    .with_client_cert_verifier(proof)
-    .with_single_cert(vec![identity.certificate], identity.key)
-    .map_err(io::Error::other)?;
-    tls.alpn_protocols = vec![ALPN.to_vec()];
-    tls.send_tls13_tickets = 0;
-    tls.session_storage = Arc::new(rustls::server::NoServerSessionStorage {});
-    tls.max_early_data_size = 0;
+    server_quic(server_tls(identity, proof, crypto_provider())?)
+}
+
+pub(super) fn server_quic(tls: rustls::ServerConfig) -> io::Result<ServerConfig> {
     let crypto = QuicServerConfig::try_from(tls).map_err(io::Error::other)?;
     let mut config = ServerConfig::with_crypto(Arc::new(crypto));
     config
@@ -65,6 +66,27 @@ pub fn server_config(
     Ok(config)
 }
 
+pub(super) fn server_tls(
+    identity: Identity,
+    proof: Arc<dyn ClientCertVerifier>,
+    provider: rustls::crypto::CryptoProvider,
+) -> io::Result<rustls::ServerConfig> {
+    if !proof.offer_client_auth() || !proof.client_auth_mandatory() {
+        return Err(io::Error::other("client certificate proof required"));
+    }
+    let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(io::Error::other)?
+        .with_client_cert_verifier(proof)
+        .with_single_cert(vec![identity.certificate], identity.key)
+        .map_err(io::Error::other)?;
+    tls.alpn_protocols = vec![ALPN.to_vec()];
+    tls.send_tls13_tickets = 0;
+    tls.session_storage = Arc::new(rustls::server::NoServerSessionStorage {});
+    tls.max_early_data_size = 0;
+    Ok(tls)
+}
+
 /// Supply the saved certificate as DER. Use None only for first pairing, then verify both
 /// PAKE confirmations before saving Connection::peer_certificate and connecting afresh.
 pub fn client_config(
@@ -72,7 +94,22 @@ pub fn client_config(
     pin: Option<&[u8]>,
     prefer_chacha: bool,
 ) -> io::Result<ClientConfig> {
-    let mut provider = rustls::crypto::ring::default_provider();
+    client_quic(client_tls(identity, pin, prefer_chacha, crypto_provider())?)
+}
+
+pub(super) fn client_quic(tls: rustls::ClientConfig) -> io::Result<ClientConfig> {
+    let crypto = QuicClientConfig::try_from(tls).map_err(io::Error::other)?;
+    let mut config = ClientConfig::new(Arc::new(crypto));
+    config.transport_config(transport(true));
+    Ok(config)
+}
+
+pub(super) fn client_tls(
+    identity: Identity,
+    pin: Option<&[u8]>,
+    prefer_chacha: bool,
+    mut provider: rustls::crypto::CryptoProvider,
+) -> io::Result<rustls::ClientConfig> {
     if prefer_chacha {
         provider
             .cipher_suites
@@ -114,10 +151,7 @@ pub fn client_config(
     tls.alpn_protocols = vec![ALPN.to_vec()];
     tls.resumption = rustls::client::Resumption::disabled();
     tls.enable_early_data = false;
-    let crypto = QuicClientConfig::try_from(tls).map_err(io::Error::other)?;
-    let mut config = ClientConfig::new(Arc::new(crypto));
-    config.transport_config(transport(true));
-    Ok(config)
+    Ok(tls)
 }
 
 // Migrations may retain the key in another certificate, including X.509 v2.
@@ -168,12 +202,12 @@ impl ServerCertVerifier for HostProof {
             message,
             &SubjectPublicKeyInfoDer::from(key(cert)?),
             signature,
-            &rustls::crypto::ring::default_provider().signature_verification_algorithms,
+            &crypto_provider().signature_verification_algorithms,
         )
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        rustls::crypto::ring::default_provider()
+        crypto_provider()
             .signature_verification_algorithms
             .supported_schemes()
     }
@@ -185,14 +219,12 @@ mod tests {
     #[tokio::test]
     async fn handshake_without_a_device_certificate_is_rejected() {
         let (server, mut client) = crate::tests::pair(false);
-        let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_protocol_versions(&[&rustls::version::TLS13])
-        .unwrap()
-        .dangerous()
-        .with_custom_certificate_verifier(Arc::new(HostProof(None)))
-        .with_no_client_auth();
+        let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(crypto_provider()))
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .unwrap()
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(HostProof(None)))
+            .with_no_client_auth();
         tls.alpn_protocols = vec![ALPN.to_vec()];
         client.set_default_client_config(ClientConfig::new(Arc::new(
             QuicClientConfig::try_from(tls).unwrap(),
@@ -219,15 +251,13 @@ mod tests {
         };
         let (server, mut client) = endpoints(false, same, Arc::new(()), Arc::new(()));
         let cache = Arc::new(ClientSessionMemoryCache::new(8));
-        let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_protocol_versions(&[&rustls::version::TLS13])
-        .unwrap()
-        .dangerous()
-        .with_custom_certificate_verifier(Arc::new(HostProof(None)))
-        .with_client_auth_cert(vec![device.certificate], device.key)
-        .unwrap();
+        let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(crypto_provider()))
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .unwrap()
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(HostProof(None)))
+            .with_client_auth_cert(vec![device.certificate], device.key)
+            .unwrap();
         tls.alpn_protocols = vec![ALPN.to_vec()];
         tls.resumption = Resumption::store(cache.clone());
         tls.enable_early_data = true;

@@ -6,17 +6,22 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+default = ["ring"]
+ring = ["quinn/rustls-ring", "rustls/ring"]
+pq = ["quinn/rustls-aws-lc-rs", "rustls/aws-lc-rs", "rustls/prefer-post-quantum"]
+
 [dependencies]
 rubylight-protocol = { path = "../core" }
-quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio"] }
+rustls = { version = "0.23", default-features = false, features = ["std"] }
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["time"] }
 x509-parser = "0.18"
 
 [dev-dependencies]
 rcgen = { version = "0.14", default-features = false, features = ["ring"] }
-tokio = { version = "1", features = ["rt", "macros", "test-util"] }
+tokio = { version = "1", features = ["rt", "macros", "net", "test-util"] }
 
 [lints]
 workspace = true

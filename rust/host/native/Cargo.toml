@@ -13,7 +13,7 @@ butterpollo-stream = { path = "../stream" }
 butterpollo-web = { path = "../web" }
 butterpollo-crypto = { path = "../../core/crypto" }
 butterpollo-session = { path = "../../core/session" }
-rubylight-native = { path = "../../../client/protocol/native" }
+rubylight-native = { path = "../../../client/protocol/native", default-features = false, features = ["pq"] }
 rubylight-protocol = { path = "../../../client/protocol/core" }
 axum = "0.8"
 tower = { version = "0.5", features = ["util"] }

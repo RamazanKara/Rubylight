@@ -377,3 +377,28 @@ async fn timed_write_fails_with_timed_out_when_writer_stalls() {
     let err = timed.write(b"hello").await.unwrap_err();
     assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
 }
+
+/// Building the host with the native provider must leave the other listeners
+/// offering exactly ring's groups, even with rustls's hybrid preference set.
+#[test]
+fn https_console_and_work_keep_their_ring_groups() -> Result<()> {
+    let f = crate::state::test_support::Fixture::new();
+    let console = butterpollo_crypto::crypto::ConsoleCertificate::generate()?;
+    let groups = |provider: &rustls::crypto::CryptoProvider| {
+        provider
+            .kx_groups
+            .iter()
+            .map(|g| g.name())
+            .collect::<Vec<_>>()
+    };
+    let expected = groups(&rustls::crypto::ring::default_provider());
+    for configuration in [
+        acceptor(&f.host.identity, true)?.config().clone(),
+        acceptor(&f.host.identity, false)?.config().clone(),
+        console_acceptor(&console)?.config().clone(),
+        work_config(&f.host)?,
+    ] {
+        assert_eq!(groups(configuration.crypto_provider()), expected);
+    }
+    Ok(())
+}

@@ -4,6 +4,9 @@
 //! The host opens STATE to publish changes. Pairing uses the existing PAKE JSON, identify
 //! returns {"paired":bool}, and (un)subscribe takes {"resources":[resource numbers]}.
 
+#[cfg(not(any(feature = "ring", feature = "pq")))]
+compile_error!("rubylight-native needs either the ring or the pq feature");
+
 mod config;
 pub mod push;
 mod socket;

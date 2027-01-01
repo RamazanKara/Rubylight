@@ -3,7 +3,7 @@
 use super::*;
 use crate::media::Audio;
 use nightjar_engine::{audio::AudioOutput, session::audio::AudioPipeline};
-use rubylight_native::wire::datagram::{CLOCK_ANSWER, HEADER_BYTES, PartHead, TAG_BYTES, kind};
+use rubylight_native::wire::datagram::CLOCK_ANSWER;
 use rubylight_protocol::capture_latency::CaptureClockReply;
 
 pub(super) fn receive(
@@ -13,7 +13,6 @@ pub(super) fn receive(
     shared: &Shared,
     stop: &AtomicBool,
 ) {
-    let mut packet = Vec::with_capacity(80);
     let mut stats = Default::default();
     while !stop.load(Ordering::Acquire) && !live.ended.load(Ordering::Acquire) {
         let active = live.current();
@@ -88,21 +87,7 @@ pub(super) fn receive(
             stats = audio.stats;
             pipe.publish_stats(stats);
             *active.audio_report.lock().unwrap() = Some(audio.state);
-            let question = sockets.receive.lock().unwrap().clock.ask(now);
-            if let Some(question) = question {
-                packet.clear();
-                packet.resize(HEADER_BYTES, 0);
-                packet.extend_from_slice(
-                    &PartHead {
-                        kind: kind::CLOCK,
-                        ..Default::default()
-                    }
-                    .encode(),
-                );
-                packet.extend_from_slice(&question.encode());
-                packet.resize(packet.len() + TAG_BYTES, 0);
-                let _ = sockets.send(&mut packet, Traffic::Feedback, 0);
-            }
+            let _ = sockets.clock_probe(now, None);
         }
     }
 }

@@ -371,3 +371,26 @@ fn clock_matches_one_question_removes_service_and_extends_sound_wrap() {
     assert!(clock.ask(250_099).is_none());
     assert!(clock.ask(250_100).is_some());
 }
+
+#[test]
+fn app_clock_echo_is_distinct_from_the_receiver_time_origin() {
+    let mut sync = ClockSync::default();
+    let question = sync.probe(100, 9_000_000_000);
+    let response = Clock {
+        asked_us: question.asked_us,
+        received_us: 1010,
+        answered_us: 1020,
+    };
+    assert_eq!(question.asked_us, 9_000_000_000);
+    assert!(!sync.answer(
+        Clock {
+            asked_us: 100,
+            ..response
+        },
+        130
+    ));
+    assert!(sync.answer(response, 130));
+    assert_eq!(sync.rtt_us(), Some(20));
+    assert_eq!(sync.host_us(150), Some(1050));
+    assert!(!sync.answer(response, 131));
+}

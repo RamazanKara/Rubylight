@@ -352,6 +352,12 @@ impl Play {
     pub fn rtt(&self) -> Duration {
         self.live.current().connection.rtt()
     }
+    pub fn capture_clock_probe(&self, client_us: u64) -> io::Result<()> {
+        self.live
+            .current()
+            .sockets
+            .clock_probe(nightjar_engine::session::now_us(), Some(client_us))
+    }
     pub fn pause(&self, paused: bool) {
         self.paused.send_replace(paused);
     }

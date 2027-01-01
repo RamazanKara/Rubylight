@@ -92,6 +92,30 @@ impl Sockets {
         Ok(())
     }
 
+    pub(super) fn clock_probe(&self, now: u64, stamp: Option<u64>) -> io::Result<()> {
+        let question = {
+            let mut receiver = self.receive.lock().unwrap();
+            match stamp {
+                Some(app) => receiver.clock.probe(now, app),
+                None => match receiver.clock.ask(now) {
+                    Some(c) => c,
+                    None => return Ok(()),
+                },
+            }
+        };
+        let head = PartHead {
+            kind: kind::CLOCK,
+            ..Default::default()
+        }
+        .encode();
+        let body = question.encode();
+        let mut packet = [0; HEADER_BYTES + datagram::PART_HEAD_BYTES + 24 + TAG_BYTES];
+        let (header, bytes) = packet[HEADER_BYTES..].split_at_mut(head.len());
+        header.copy_from_slice(&head);
+        bytes[..body.len()].copy_from_slice(&body);
+        self.send(&mut packet, Traffic::Feedback, 0)
+    }
+
     pub fn stop(&self) {
         self.seal.stop();
         self.receive.lock().unwrap().stop();

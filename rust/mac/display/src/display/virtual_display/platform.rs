@@ -26,11 +26,11 @@ pub(super) const MAX_PIXELS: u32 = 8192;
 /// Pixels per point. macOS starts a display this wide at half its size, so it gets the same pixels
 /// at double density, as on a 4K screen. Choosing the full size afterwards is no way out: such a
 /// display stays connected when it is released, and the next one never comes on. A smaller one is
-/// `dense` when the device or the console asks for it and half its size, upright or not, still
-/// holds a desktop of 640 by 360 points.
+/// `dense` when the device or the console asks for it and macOS takes it there, upright or not. It
+/// lists that mode for every size, but refused to change to it at 1560x1080 and 1920x1040.
 pub(in crate::display) fn density((width, height, _): Timing, dense: bool) -> u32 {
     let halves = width.is_multiple_of(2) && height.is_multiple_of(2);
-    let room = width.max(height) >= 1280 && width.min(height) >= 720;
+    let room = width.max(height) >= 1600 && width.min(height) >= 1050;
     if (dense && room || width >= 3840) && halves {
         2
     } else {

@@ -617,10 +617,10 @@ class Runs(unittest.TestCase):
 
 
 class Workflow(unittest.TestCase):
-    def test_one_variable_stops_it_and_only_main_runs_it(self):
+    def test_only_a_maintainer_starts_it_and_only_on_main(self):
         events, jobs, text = flow('beta.yml')
-        self.assertEqual(set(events), {'schedule', 'workflow_dispatch'})
-        self.assertEqual(jobs['plan']['if'], "github.ref == 'refs/heads/main' && (vars.DAILY_BETA == 'true' || inputs.rehearse)")
+        self.assertEqual(set(events), {'workflow_dispatch'})
+        self.assertEqual(jobs['plan']['if'], "github.ref == 'refs/heads/main'")
         self.assertIs(events['workflow_dispatch']['inputs']['rehearse']['default'], False)
         for name, job in jobs.items():
             self.assertTrue(name == 'plan' or 'plan' in job['needs'], name)

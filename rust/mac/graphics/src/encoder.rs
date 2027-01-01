@@ -78,7 +78,10 @@ pub fn native_capture(stream: &Negotiated, config: &Config) -> Option<crate::cap
 
 fn open(stream: &Negotiated, device: &Device, tuning: &Config, probe: bool) -> Result<Encoder> {
     let started = Instant::now();
-    let (plan, session) = session_for(Plan::new(stream, tuning)?, session::Session::open)?;
+    let fast = plan::TAKES_FAST.load(std::sync::atomic::Ordering::Relaxed);
+    let (plan, session) = session_for(Plan::new(stream, tuning)?, |plan| {
+        session::Session::open(plan, fast)
+    })?;
     let encoder = start(plan, session, device, probe)?;
     tracing::info!(
         codec = plan.codec.name(),

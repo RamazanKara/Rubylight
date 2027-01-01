@@ -180,9 +180,14 @@ mod tests {
             // A phone held upright.
             (200, (1170, 2532), 200),
             (200, (1080, 2400), 200),
-            // Half of these would leave no room for a desktop, or no whole points.
-            (200, (640, 1136), 100),
-            (200, (1136, 640), 100),
+            (200, (1920, 1080), 200),
+            (200, (1600, 1050), 200),
+            // macOS refuses it at these, and half of the last has no whole points.
+            (200, (1280, 720), 100),
+            (200, (720, 1280), 100),
+            (200, (1600, 900), 100),
+            (200, (1560, 1080), 100),
+            (200, (1920, 1040), 100),
             (200, (2751, 2064), 100),
             // macOS has no single density for a display this wide.
             (100, (3840, 2160), 200),

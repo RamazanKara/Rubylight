@@ -85,14 +85,15 @@ Other SDR formats and scaling use BGRA capture and VideoToolbox conversion.
 HEVC keyframes carry static mastering data. An encoder must return a picture before the
 host publishes its profile. AV1 needs a complete sequence header in the bitstream.
 
-The bounded rate controller processes one picture at a time. High pixel rates, low
-bitrates above 60 Hz and advanced HEVC profiles use two pictures in flight. HEVC at 4K and up
-to 60 fps uses the bounded one in the media engine's faster mode, if macOS has it. The host asks
-VideoToolbox for a one-second HEVC rate limit after a pause. A driver may still
-overshoot when motion resumes. Above 60 fps the two-picture controller therefore gets no
-time for a rest (`session.rs`, `Rhythm`), so it saves up no bits for the first pictures
-that move. Recovery requests a keyframe. The browser throughput
-estimate uses short 1440p encodes while idle and caches the result by chip and macOS build.
+The bounded rate controller processes one picture at a time. High pixel rates, low bitrates above
+60 Hz and advanced HEVC profiles use two pictures in flight. HEVC at 4K and up to 60 fps uses the
+bounded one in the media engine's faster mode, if macOS has it. The host asks VideoToolbox for a
+one-second HEVC rate limit after a pause. A driver may still overshoot when motion resumes. Above
+60 fps the two-picture controller therefore gets no time for a rest (`session.rs`, `Rhythm`), so
+it saves up no bits for the first pictures that move. Up to 60 fps it gets a keyframe's bitrate
+while pictures stay small, and until the pace has caught up (`worker.rs`, `Hold`). Recovery
+requests a keyframe. The browser throughput estimate uses short 1440p encodes while idle and
+caches the result by chip and macOS build.
 
 One host uses a profile at a time (`host.lock`). Switching to another user of the Mac ends the
 streams, removes their controllers and stops their input; a locked screen does not.

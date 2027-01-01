@@ -28,7 +28,14 @@ static ALLOCATOR: Counting = Counting;
 #[test]
 fn forged_packets_take_no_memory() {
     for suite in [MediaSuite::Aes128Gcm, MediaSuite::ChaCha20Poly1305] {
-        let end = |role| connection(Zeroizing::new([7; 32]), suite, role);
+        let end = |role| {
+            connection(
+                Zeroizing::new([7; 32]),
+                suite,
+                role,
+                ([127, 0, 0, 1], 0).into(),
+            )
+        };
         let ((sealer, _), (_, mut opener)) = (end(StreamRole::Host), end(StreamRole::Client));
         let mut honest = vec![1; 1_200];
         sealer.seal(&mut honest).unwrap();

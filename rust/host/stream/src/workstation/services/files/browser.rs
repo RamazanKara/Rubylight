@@ -445,8 +445,8 @@ impl BrowserChannel {
                     .context("runtime unavailable")?
                     .browser(
                         &h,
-                        crate::workstation::runtime::BrowserCommand::Message {
-                            visit: self.access.visit,
+                        crate::workstation::runtime::BrowserCommand::Data {
+                            peer: self.access.visit,
                             message,
                         },
                     )

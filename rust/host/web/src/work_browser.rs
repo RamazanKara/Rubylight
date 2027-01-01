@@ -8,17 +8,18 @@ use axum::{
     Extension, Json, Router,
     extract::{
         DefaultBodyLimit, Request, State, WebSocketUpgrade,
-        ws::{Message, WebSocket},
+        ws::{CloseFrame, Message, WebSocket},
     },
     http::{Method, StatusCode, Uri, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
+use butterpollo_session::workstation::browser_visit::{Binding, Challenge, Moment, PendingProofs};
 use butterpollo_stream::{
     state::Shared,
     tls::Connection,
-    workstation::runtime::{BrowserCommand, access_path},
+    workstation::runtime::{BrowserCommand, BrowserLink, access_path},
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -137,6 +138,7 @@ pub(super) fn routes() -> Router<Shared> {
         .route("/work/auth", post(auth))
         .route("/work/signal", get(signal))
         .route("/work/{*path}", get(page))
+        .layer(Extension(PendingProofs::default()))
         .layer(DefaultBodyLimit::max(4096))
         .layer(middleware::from_fn(boundary))
 }
@@ -299,6 +301,7 @@ async fn page(State(h): State<Shared>, method: Method, uri: Uri) -> Response {
 #[serde(deny_unknown_fields)]
 struct Exchange {
     code: String,
+    public_key: String,
     device_name: String,
     requested_role: Role,
 }
@@ -325,12 +328,19 @@ async fn auth(
     if h.work_runtime.get().is_none() {
         return denied();
     }
+    let Some(origin) = origin(&request) else {
+        return denied();
+    };
     let Ok(Json(body)) =
         <Json<Exchange> as axum::extract::FromRequest<()>>::from_request(request, &()).await
     else {
         return denied();
     };
+    let Some(binding) = Binding::new(origin, &body.public_key) else {
+        return denied();
+    };
     let cmd = BrowserCommand::Exchange {
+        binding,
         code: body.code,
         name: body.device_name,
         path: access_path(c.peer),
@@ -341,8 +351,14 @@ async fn auth(
         None => denied(),
     }
 }
+// The boundary already checked there is exactly one HTTPS origin matching Host.
+fn origin(request: &Request) -> Option<String> {
+    let origin = request.headers().get(header::ORIGIN)?.to_str().ok()?;
+    Some(format!("https://{}", normalize_host(origin.get(8..)?)?))
+}
 async fn signal(
     State(h): State<Shared>,
+    Extension(pending): Extension<PendingProofs>,
     Extension(c): Extension<Connection>,
     request: Request,
 ) -> Response {
@@ -358,14 +374,29 @@ async fn signal(
     {
         return denied();
     }
+    let Some(origin) = origin(&request) else {
+        return denied();
+    };
     let (mut parts, _) = request.into_parts();
     let Ok(ws) = WebSocketUpgrade::from_request_parts(&mut parts, &()).await else {
         return denied();
     };
+    let Some(challenge) = pending.issue(
+        rate_limit_key(c.peer.ip()),
+        Moment {
+            at: Instant::now(),
+            wall_ms: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64,
+        },
+    ) else {
+        return rate_limited();
+    };
     ws.protocols([PROTOCOL])
         .max_message_size(65536)
         .max_frame_size(65536)
-        .on_upgrade(move |socket| session(h, c, socket))
+        .on_upgrade(move |socket| session(h, c, origin, challenge, socket))
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -374,6 +405,7 @@ struct Authenticate {
     #[serde(rename = "type")]
     kind: String,
     grant_token: String,
+    signature: String,
     generation: u64,
     role: Role,
 }
@@ -394,13 +426,38 @@ async fn send(ws: &mut WebSocket, mut body: Value) -> bool {
         Ok(Ok(()))
     )
 }
-async fn session(h: Shared, c: Connection, mut ws: WebSocket) {
+async fn finish(ws: &mut WebSocket, reason: &'static str) {
+    let _ = tokio::time::timeout(
+        Duration::from_secs(1),
+        ws.send(Message::Close(Some(CloseFrame {
+            code: 4000,
+            reason: reason.into(),
+        }))),
+    )
+    .await;
+}
+
+async fn session(
+    h: Shared,
+    c: Connection,
+    origin: String,
+    challenge: Challenge,
+    mut ws: WebSocket,
+) {
     let Some(runtime) = h.work_runtime.get() else {
         return;
     };
-    let mut changes = runtime.subscribe();
+    let Some(certificate) = h.console.leaf_sha256_hex() else {
+        return;
+    };
+    let proof = async {
+        if !send(&mut ws, serde_json::json!({"type":"work-challenge","nonce":challenge.nonce,"certificate":certificate})).await {
+            return None;
+        }
+        ws.recv().await
+    };
     let Ok(Some(Ok(Message::Text(msg)))) =
-        tokio::time::timeout(Duration::from_secs(8), ws.recv()).await
+        tokio::time::timeout_at(challenge.deadline().into(), proof).await
     else {
         return;
     };
@@ -410,10 +467,14 @@ async fn session(h: Shared, c: Connection, mut ws: WebSocket) {
     if a.version != 2 || a.kind != "work-authenticate" {
         return;
     }
+    let mut changes = runtime.subscribe();
     let Some(auth) = run(
         &h,
         BrowserCommand::Authenticate {
             token: a.grant_token,
+            signature: a.signature,
+            origin,
+            challenge: Some(challenge),
             generation: a.generation,
             path: access_path(c.peer),
             control: matches!(a.role, Role::Controller),
@@ -421,38 +482,78 @@ async fn session(h: Shared, c: Connection, mut ws: WebSocket) {
     )
     .await
     else {
+        finish(&mut ws, "visit-ended").await;
         return;
     };
-    let Some(visit) = auth["visit"].as_u64() else {
+    if auth["type"] == "approval-declined" {
+        let _ = send(&mut ws, auth).await;
+        return;
+    }
+    let (Some(visit), Some(connection)) = (auth["visit"].as_u64(), auth["connection"].as_u64())
+    else {
         return;
     };
+    let link = BrowserLink { visit, connection };
+    let mut closing = BrowserCommand::Close(link);
     if send(&mut ws, auth).await {
+        // The socket may remain half-open through a laptop sleep. Only the page's
+        // reply, never a server poll or a notification, keeps the approval fresh.
+        let mut tick = tokio::time::interval(Duration::from_secs(1));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        tick.tick().await;
+        let mut waiting = None;
+        let mut sequence = 0u64;
         loop {
             let (command, notify) = tokio::select! {
-                changed=changes.changed()=>{if changed.is_err(){break}(BrowserCommand::Check(visit),true)}
-                _=tokio::time::sleep(Duration::from_secs(1))=>(BrowserCommand::Check(visit),false),
+                changed=changes.changed()=>{if changed.is_err(){break}(BrowserCommand::Check(link),true)}
+                _=tick.tick()=>{
+                    if waiting.is_none() {
+                        sequence += 1;
+                        let payload = sequence.to_be_bytes();
+                        if !matches!(tokio::time::timeout(Duration::from_secs(2), ws.send(Message::Ping(payload.to_vec().into()))).await, Ok(Ok(()))) { break }
+                        waiting = Some(payload);
+                    }
+                    (BrowserCommand::Check(link),false)
+                },
                 msg=ws.recv()=>{
                     let Some(Ok(msg))=msg else{break};
                     match msg{
                         Message::Text(text)=>{
-                            let Ok(message)=serde_json::from_str::<Value>(&text) else{break};
-                            if message["version"]!=2{break}
-                            (BrowserCommand::Message{visit,message},true)
+                            let Ok(message)=serde_json::from_str::<Value>(&text) else{closing=BrowserCommand::Reject(link);break};
+                            if message["version"]!=2{closing=BrowserCommand::Reject(link);break}
+                            (BrowserCommand::Message{link,message},true)
                         }
-                        Message::Ping(_)|Message::Pong(_)=>continue,
+                        Message::Pong(data) if waiting.as_ref().is_some_and(|p| data.as_ref() == p) => {
+                            waiting = None;
+                            (BrowserCommand::Heartbeat(link), false)
+                        }
+                        Message::Ping(_) | Message::Pong(_)=>continue,
                         _=>break,
                     }
                 }
             };
+            let checking = matches!(
+                command,
+                BrowserCommand::Check(_) | BrowserCommand::Heartbeat(_)
+            );
             let Some(response) = run(&h, command).await else {
-                break;
+                if !checking {
+                    closing = BrowserCommand::Reject(link);
+                }
+                let _ = run(&h, closing).await;
+                finish(&mut ws, "visit-ended").await;
+                return;
             };
-            if notify && !send(&mut ws, response).await {
+            if response["type"] == "work-replaced" {
+                finish(&mut ws, "work-replaced").await;
+                break;
+            }
+            if response["type"] == "work-offline" || (notify && !send(&mut ws, response).await) {
                 break;
             }
         }
     }
-    let _ = run(&h, BrowserCommand::Close(visit)).await;
+    let _ = run(&h, closing).await;
 }
 
 #[cfg(test)]

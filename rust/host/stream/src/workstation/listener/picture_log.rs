@@ -82,6 +82,34 @@ mod tests {
     use butterpollo_session::workstation::provider::ProviderError;
 
     #[test]
+    fn switch_presentation_back_to_apps_then_try_the_desktop_again() {
+        let mut log = PictureLog::default();
+        let desktop = (1_u64 << 53) - 1;
+        let app = 1;
+        log.agreed(&[app]);
+        log.picture(app);
+
+        log.agreed(&[desktop]);
+        assert_eq!(log.told[&desktop], Told::Agreed);
+        // Returning to Apps withdraws approval for the old feed. The app already
+        // had a picture, so nothing new is logged for it when it comes back.
+        let stale =
+            CoordinatorError::Policy(butterpollo_session::workstation::Refusal::StaleAttachment);
+        log.stopped(desktop, &stale);
+        let stopped = Told::Failed("Policy(StaleAttachment)".into());
+        assert_eq!(log.told[&desktop], stopped);
+        log.agreed(&[app]);
+        log.picture(app);
+        assert_eq!(log.told[&desktop], stopped);
+
+        // A second agreement is silent, and a frame is news even before delivery.
+        log.agreed(&[desktop]);
+        assert_eq!(log.told[&desktop], stopped);
+        log.picture(desktop);
+        assert_eq!(log.told[&desktop], Told::Shown);
+    }
+
+    #[test]
     fn trouble_is_told_once_until_something_else_happens() {
         let mut log = PictureLog::default();
         let encoder = CoordinatorError::Provider(ProviderError::failed("no encoder"));

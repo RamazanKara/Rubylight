@@ -118,13 +118,21 @@ Work can also be opened in a browser over an isolated WebRTC session at:
 https://<PC address>:47991/work/
 ```
 
-`/work/` runs on the separate public/guest HTTPS listener (default TCP port `47991`, i.e. base port + 2), never on the admin console port (the console port returns `404` for `/work/`). It is isolated from the console, `/play/`, and `/guest/`: admin console cookies and gaming invite links cannot open it.
+`/work/` runs on the separate public/guest HTTPS listener (default TCP port `47991`, i.e. base port + 2), never on the admin console port (the console port returns `404` for `/work/`). Console cookies and gaming invites cannot open Work. Read [browser security](../SECURITY.md#browser-visits) before sharing access.
 
 On the controlling Nightjar Desktop or Android device, open **Work → Overview → Invite browser**. Open the HTTPS address shown there on a trusted device, choose under **Length of visit** how long the visit may last (1 hour, 4 hours, 8 hours, 1 day or 7 days), then choose **Create code** in Nightjar. Nightjar remembers the choice for next time. With an older Rubylight on the PC, Nightjar offers 1 hour only. Use **Show code** or **Copy code** to enter it on that page. Keep the code separate from the address. Nightjar hides the code until you ask to see it and excludes copied invitation codes from automatic Work and gaming clipboard sync.
 
 The code works once and must be used within an hour. The visit ends when the chosen time since the code was created is over. Viewing uses the invited presentation. Taking control requires approval on the PC; the browser must then connect within a minute. While the original device is still connected, open **Browser access** and choose **End browser access** to cancel the code or disconnect the browser. Closing Nightjar alone can leave a browser viewer connected until expiry. After control moves to another device, use emergency disconnect on the PC if needed.
 
-- Authorization uses single-use expiring invite codes via `/work/auth` and signaling via `/work/signal` (`rubylight.work.v1`).
+### Coming back to a visit
+
+Use the same browser profile and the same HTTPS address. Reloading, reopening the tab or losing the connection leaves the original end time in place. The newest tab takes over. The page retries with longer pauses. Choose **Reconnect** if it stops. After 30 seconds away, taking control needs another yes on the PC. If the PC owner says no or does not answer, the PC waits a minute before asking again for this visit. Viewing still uses the presentation the owner shared.
+
+The console and Nightjar show **Offline** next to visitors who are away. The owner can remove them immediately. **Continue here** in Nightjar takes back control from a browser that is away and ends that browser’s visit. Only a connected desktop with a heartbeat reply refreshes the 30 seconds.
+
+Use **Leave** when you are done, especially on a shared computer. Closing the tab alone lets someone using your browser profile return. A new profile, clearing site data or closing the last private window means you need a new code. Ending the visit, revoking access, emergency disconnect or restarting the host also ends the right to return. The PC's lock and idle settings still apply. A lock that disconnects a live visitor also ends a paused visit.
+
+- The page registers a new P-256 public key when it exchanges the code on `/work/auth`. Each connection to `/work/signal` (`rubylight.work.v1`) has three seconds to prove it holds the corresponding private key. Up to 16 connections can wait for proof, at most four from one address or IPv6 /64. The host checks a fresh challenge, its certificate fingerprint, the page origin, the visit, the role and the desktop generation. The browser keeps the non-exportable signing key in IndexedDB and a separate visit token in local storage.
 - Supports scoped viewer and locally approved control sessions with live video, isolated Opus audio playback, keyboard/pointer/scroll input, bidirectional text/image clipboard and file offers, shared-folder browsing and SHA-256 verified file transfer, single-panel display sizing, explicit viewer consent on Full desktop switches, and instant WebSocket cutoff on revocation.
 - Open `/work/` over HTTPS so granted clipboard features run in a browser secure context.
 

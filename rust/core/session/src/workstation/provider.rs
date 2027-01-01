@@ -1062,6 +1062,33 @@ impl<P: WorkstationProvider> Coordinator<P> {
         )
     }
 
+    /// The host has matched this exact holder to an offline browser visit.
+    /// Its issuer is also the destination, unlike an ordinary paired handoff.
+    /// Reserve the same approval, fencing and fresh-attachment path.
+    pub fn begin_reclaim_from_browser(
+        &mut self,
+        current: &Attachment,
+        device: DeviceSession,
+        access: ControllerAccess,
+    ) -> Result<StartAttempt, CoordinatorError> {
+        if current.device != device.device
+            || !self
+                .start_access
+                .as_ref()
+                .is_some_and(|(id, original)| *id == current.id && original.same_grant(&access))
+        {
+            return Err(CoordinatorError::NotAuthenticated);
+        }
+        self.reserve_member(
+            Some(current),
+            device,
+            access,
+            current.presentation,
+            Role::Control,
+            true,
+        )
+    }
+
     fn reserve_member(
         &mut self,
         current: Option<&Attachment>,
@@ -1094,7 +1121,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
                 .validate_attachment(owner)
                 .map_err(CoordinatorError::Policy)?;
             if owner.role != Role::Control
-                || owner.device == device.device
+                || (owner.device == device.device) != browser
                 || self.start_access.as_ref().map(|(id, _)| *id) != Some(owner.id)
             {
                 return Err(CoordinatorError::Policy(Refusal::NotPermitted));
@@ -4344,6 +4371,54 @@ mod tests {
                 .is_err()
         );
         assert!(c.workstation().unwrap().validate_attachment(&owner).is_ok());
+    }
+
+    #[test]
+    fn browser_reclaim_rotates_only_the_exact_holder_and_keeps_normal_self_handoff_closed() {
+        let device = Paired::new(false);
+        let mut host = Coordinator::new(FakeProvider::new());
+        let attempt = device.reserve(&mut host);
+        let owner = host
+            .complete_paired_start(attempt, None, || {
+                Some((signed_in("laptop"), device.access()))
+            })
+            .unwrap()
+            .attachment;
+        let browser = host
+            .replace_with_browser_controller(
+                &owner,
+                signed_in("laptop"),
+                device.access(),
+                presentation(),
+            )
+            .unwrap()
+            .attachment;
+        assert!(
+            host.begin_paired_handoff(
+                &browser,
+                signed_in("laptop"),
+                device.access(),
+                presentation()
+            )
+            .is_err()
+        );
+        assert!(
+            host.begin_reclaim_from_browser(&owner, signed_in("laptop"), device.access())
+                .is_err()
+        );
+        let attempt = host
+            .begin_reclaim_from_browser(&browser, signed_in("laptop"), device.access())
+            .unwrap();
+        let recovered = host
+            .complete_paired_start(attempt, None, || {
+                Some((signed_in("laptop"), device.access()))
+            })
+            .unwrap()
+            .attachment;
+        assert_ne!(browser.id, recovered.id);
+        assert_ne!(browser.input_generation, recovered.input_generation);
+        assert!(host.queue(&browser, ActionKind::Input).is_err());
+        assert!(host.queue(&recovered, ActionKind::Input).is_ok());
     }
 
     #[test]

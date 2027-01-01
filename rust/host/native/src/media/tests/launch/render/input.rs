@@ -205,6 +205,14 @@ async fn while_held(stop: Stop) {
             .values()
             .find_map(|l| l.upgrade())
             .unwrap();
+        // An aborted FETCH, even before its header is read, must not
+        // close the STATE listener or restart the current attachment.
+        let mut aborted = link
+            .connection
+            .open(rubylight_native::wire::stream::REQUEST)
+            .await
+            .unwrap();
+        aborted.reset(rubylight_native::wire::stream::close::FORMAT);
         play.desktop(ClientMessage::ClipboardSync(Frame::hello(1)))
             .unwrap();
         play.desktop(ClientMessage::CursorShapeRequest {

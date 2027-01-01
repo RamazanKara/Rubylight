@@ -203,7 +203,11 @@ pub(super) async fn serve(live: &Live) -> io::Result<()> {
     let mut send = Some(tx);
     let incoming = async {
         loop {
-            let mut s = active.connection.accept().await?;
+            // Losing the connection ends Play. A reset during a single
+            // stream header belongs to that stream alone.
+            let Ok(mut s) = active.connection.incoming().await?.await else {
+                continue;
+            };
             match s.kind() {
                 stream::STATE if send.is_some() => {
                     let _ = send.take().unwrap().send(s);

@@ -1,6 +1,7 @@
 //! The bandwidth tests a device runs before a stream: `/bandwidth-probe` and PyroWave's paired UDP probe.
 
 use super::*;
+use crate::bandwidth_probe::{PROBE_CHUNK_BYTES, ProbeRefused, admit, data};
 
 static PYROWAVE_PROBE_PAYLOAD: std::sync::OnceLock<Bytes> = std::sync::OnceLock::new();
 
@@ -101,11 +102,7 @@ pub(super) async fn bandwidth_probe(
             (header::CACHE_CONTROL, "no-store"),
         ],
         axum::body::Body::from_stream(tokio_util::io::ReaderStream::with_capacity(
-            ProbeBody::new(
-                bytes as usize,
-                Instant::now() + probe::MAX_DURATION,
-                stream_starts(&h),
-            ),
+            data(&h, bytes),
             PROBE_CHUNK_BYTES,
         )),
     )
@@ -124,143 +121,31 @@ async fn probe_refused_async(
         Err(error) => Some((StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response()),
     }
 }
-/// Why a probe of `bytes` for `client` is refused now, if it is: a stream runs or starts (409, checked
-/// first), or the client is within its cooldown or past its budget in `limiter` (429).
+/// The answer to a probe of `bytes` that is refused now: a stream runs or starts (409), or the client
+/// is within its cooldown or past its budget in `limiter` (429).
 pub(super) fn probe_refused(
     h: &Shared,
     limiter: &std::sync::Mutex<butterpollo_media_policy::bandwidth_probe::Limiter>,
     client: &Client,
     bytes: u32,
 ) -> Option<Response> {
-    let busy = {
-        let mut sessions = h.sessions.lock().unwrap();
-        let expired = sessions.expire();
-        let busy = streaming(&sessions);
-        drop(sessions);
-        drop(expired);
-        busy
-    };
-    if busy {
-        return Some(
-            (
-                StatusCode::CONFLICT,
-                "Stop streaming before testing bandwidth",
-            )
-                .into_response(),
-        );
-    }
-    let admitted = limiter.lock().unwrap().admit(
-        butterpollo_session::state::device_uuid(&client.uuid),
-        bytes,
-        Instant::now(),
-    );
-    let wait = admitted.err()?;
-    let seconds = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
-    Some(
-        (
-            StatusCode::TOO_MANY_REQUESTS,
-            [(header::RETRY_AFTER, seconds.max(1).to_string())],
-            "Bandwidth probe limit reached",
+    let refused = match admit(h, limiter, &client.uuid, bytes).err()? {
+        ProbeRefused::Streaming => (
+            StatusCode::CONFLICT,
+            "Stop streaming before testing bandwidth",
         )
             .into_response(),
-    )
-}
-/// Whether a stream runs or starts, which a probe must not compete with.
-pub(super) fn streaming(sessions: &crate::state::Sessions) -> bool {
-    !sessions.active.is_empty() || !sessions.pending.is_empty()
-}
-/// Whether a stream runs or starts on `h` now, for a probe body to stop at.
-pub(super) fn stream_starts(h: &Shared) -> impl Fn() -> bool + Send + Unpin + 'static {
-    let h = h.clone();
-    move || streaming(&h.sessions.lock().unwrap())
-}
-const PROBE_CHUNK_BYTES: usize = 64 * 1024;
-
-/// The bandwidth probe's body: incompressible random bytes streamed in small
-/// chunks until `remaining` is sent, the deadline passes, or `busy` says a
-/// stream runs or starts.
-pub(super) struct ProbeBody<F> {
-    pub(super) remaining: usize,
-    offset: usize,
-    pub(super) deadline: Instant,
-    busy: F,
-    chunk: Vec<u8>,
-    rng: u64,
-    next_busy_check: Instant,
-}
-impl<F: Fn() -> bool> ProbeBody<F> {
-    pub(super) fn new(remaining: usize, deadline: Instant, busy: F) -> Self {
-        Self {
-            remaining,
-            offset: 0,
-            deadline,
-            busy,
-            chunk: Vec::new(),
-            rng: rand::random::<u64>() | 1,
-            next_busy_check: Instant::now(),
+        ProbeRefused::Wait(wait) => {
+            let seconds = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
+            (
+                StatusCode::TOO_MANY_REQUESTS,
+                [(header::RETRY_AFTER, seconds.max(1).to_string())],
+                "Bandwidth probe limit reached",
+            )
+                .into_response()
         }
-    }
-
-    fn next_u64(state: &mut u64) -> u64 {
-        *state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = *state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^ (z >> 31)
-    }
-
-    fn fill_chunk(&mut self) {
-        let len = self.remaining.min(PROBE_CHUNK_BYTES);
-        self.chunk.resize(len, 0);
-        let (chunks, tail_dst) = self.chunk.as_chunks_mut::<8>();
-        for word in chunks {
-            *word = Self::next_u64(&mut self.rng).to_le_bytes();
-        }
-        if !tail_dst.is_empty() {
-            let tail = Self::next_u64(&mut self.rng).to_le_bytes();
-            tail_dst.copy_from_slice(&tail[..tail_dst.len()]);
-        }
-        self.offset = 0;
-    }
-
-    #[cfg(test)]
-    pub(super) fn recheck_now(&mut self) {
-        self.next_busy_check = Instant::now();
-    }
-}
-impl<F: Fn() -> bool + Unpin> tokio::io::AsyncRead for ProbeBody<F> {
-    fn poll_read(
-        mut self: std::pin::Pin<&mut Self>,
-        _: &mut std::task::Context<'_>,
-        buf: &mut tokio::io::ReadBuf<'_>,
-    ) -> std::task::Poll<std::io::Result<()>> {
-        // The body ends early at the deadline, or when a stream runs or
-        // starts: the client times what arrived (busy check throttled to 1 Hz).
-        let now = Instant::now();
-        if self.remaining > 0 && now >= self.next_busy_check {
-            self.next_busy_check = now + std::time::Duration::from_secs(1);
-            if (self.busy)() {
-                tracing::info!(
-                    unsent = self.remaining,
-                    "bandwidth probe stopped for a stream"
-                );
-                self.remaining = 0;
-            }
-        }
-        if self.remaining > 0 && now < self.deadline && buf.remaining() > 0 {
-            if self.offset >= self.chunk.len() {
-                self.fill_chunk();
-            }
-            let n = self
-                .remaining
-                .min(buf.remaining())
-                .min(self.chunk.len() - self.offset);
-            buf.put_slice(&self.chunk[self.offset..self.offset + n]);
-            self.offset += n;
-            self.remaining -= n;
-        }
-        std::task::Poll::Ready(Ok(()))
-    }
+    };
+    Some(refused)
 }
 /// Vibeshine's paired UDP probe: two seconds of numbered packets from this
 /// host to the client's own address, so the client can count what a rate, or
@@ -412,30 +297,6 @@ mod tests {
             first.as_ptr(),
             second.as_ptr(),
             "both handles share the one allocation"
-        );
-    }
-
-    #[tokio::test]
-    async fn probe_body_streams_small_chunks_without_upfront_4mib_allocation() {
-        use tokio::io::AsyncReadExt;
-        let max_bytes = butterpollo_media_policy::bandwidth_probe::MAX_BYTES as usize;
-        let mut body = ProbeBody::new(max_bytes, Instant::now() + Duration::from_secs(60), || {
-            false
-        });
-        assert!(body.chunk.is_empty());
-        let mut buf = [0u8; 4096];
-        let n = body.read(&mut buf).await.unwrap();
-        assert_eq!(n, buf.len());
-        assert!(body.chunk.len() <= PROBE_CHUNK_BYTES);
-        let mut total = n;
-        let mut rest = Vec::new();
-        total += body.read_to_end(&mut rest).await.unwrap();
-        assert_eq!(total, max_bytes);
-        assert!(body.chunk.len() <= PROBE_CHUNK_BYTES);
-        // Distinct chunks must not just repeat one small pattern.
-        assert_ne!(
-            &rest[..64],
-            &rest[PROBE_CHUNK_BYTES..PROBE_CHUNK_BYTES + 64]
         );
     }
 }

@@ -11,7 +11,7 @@
 //! | 16 | [`Urgent::TrackReady`] | track u16, epoch u16, picture u32, format u8 |
 //! | 17 | [`Urgent::TrackChanged`] | track u16, epoch u16, reason u16, format u8 |
 //! | 18 | [`Urgent::TrackEnded`] | track u16, reason u16 |
-//! | 19 | [`Urgent::Focus`] | lease u16, surface u16, result u8 |
+//! | 19 | [`Urgent::FocusLost`] | lease u16 |
 //! | 32 | [`State::CursorShape`] | track u16, shape u8, id u32 |
 //! | 33 | [`State::ClipboardOffer`] | revision u64, formats u16, size u64 |
 //! | 34 | [`State::Changed`] | resource u16, flags u8, revision u64, bytes u16, JSON |
@@ -24,6 +24,7 @@
 //! | 0x8002 | [`Urgent::Stop`] | what u8, id u32 |
 //! | 0x8003 | [`Urgent::Revoke`] | what u8, id u32, reason u16 |
 //! | 0x8004 | [`Urgent::MotorZero`] | controller u8, generation u16, counter u16 |
+//! | 0x8005 | [`Urgent::TrackPause`] | track u16, paused u8 |
 //! | 0x8040 | [`Message`] that is an action | as 64 |
 //!
 //! [`Message`] carries a control message that keeps its format of today (`0x55XX` in
@@ -63,7 +64,7 @@ pub mod kind {
     pub const TRACK_READY: u16 = 16;
     pub const TRACK_CHANGED: u16 = 17;
     pub const TRACK_ENDED: u16 = 18;
-    pub const FOCUS: u16 = 19;
+    pub const FOCUS_LOST: u16 = 19;
     pub const CURSOR_SHAPE: u16 = 32;
     pub const CLIPBOARD_OFFER: u16 = 33;
     pub const CHANGED: u16 = 34;
@@ -76,6 +77,7 @@ pub mod kind {
     pub const STOP: u16 = ACTION | 2;
     pub const REVOKE: u16 = ACTION | 3;
     pub const MOTOR_ZERO: u16 = ACTION | 4;
+    pub const TRACK_PAUSE: u16 = ACTION | 5;
     pub const MESSAGE_ACTION: u16 = ACTION | MESSAGE;
 }
 
@@ -228,6 +230,8 @@ pub mod reason {
     /// Another device has it now.
     pub const MOVED: u16 = 10;
     pub const LOCKED: u16 = 11;
+    /// A track goes on after [`super::Urgent::TrackPause`].
+    pub const RESUMED: u16 = 12;
 }
 
 /// What [`Urgent::Stop`] and [`Urgent::Revoke`] name.
@@ -271,12 +275,10 @@ pub enum Urgent<'a> {
         track: u16,
         reason: u16,
     },
-    /// Whether the focus with this lease was taken, and the click with it
+    /// The PC refused the focus with this lease and the click with it, or its surface is gone
     /// ([`super::input`]).
-    Focus {
+    FocusLost {
         lease: u16,
-        surface: u16,
-        taken: bool,
     },
     /// Cancels an operation or transfer, if it still can be.
     Cancel {
@@ -299,6 +301,16 @@ pub enum Urgent<'a> {
         generation: u16,
         counter: u16,
     },
+    /// Nightjar's, for a picture track of its own. Paused (1 on the wire, else 0): the PC stops
+    /// capturing, encoding and sending the track; sound, input and the connection go on. That is no
+    /// error, ends nothing and has no time limit. Going on: the PC answers with
+    /// [`Self::TrackChanged`], a new epoch for [`reason::RESUMED`] that starts with a keyframe. The
+    /// state the track has already changes nothing. After a reconnect every track runs until this
+    /// says otherwise.
+    TrackPause {
+        track: u16,
+        paused: bool,
+    },
     Message(Message<'a>),
 }
 
@@ -310,12 +322,13 @@ impl<'a> Urgent<'a> {
             Self::TrackReady { .. } => kind::TRACK_READY,
             Self::TrackChanged { .. } => kind::TRACK_CHANGED,
             Self::TrackEnded { .. } => kind::TRACK_ENDED,
-            Self::Focus { .. } => kind::FOCUS,
+            Self::FocusLost { .. } => kind::FOCUS_LOST,
             Self::Cancel { .. } => kind::CANCEL,
             Self::Stop { .. } => kind::STOP,
             Self::Revoke { .. } => kind::REVOKE,
             Self::MotorZero { controller, .. } if *controller >= MAX_CONTROLLERS => return false,
             Self::MotorZero { .. } => kind::MOTOR_ZERO,
+            Self::TrackPause { .. } => kind::TRACK_PAUSE,
             Self::Message(message) => return message.encode_into(out, MAX_URGENT),
         };
         append(out, kind, MAX_URGENT, |out| match *self {
@@ -349,15 +362,7 @@ impl<'a> Urgent<'a> {
                 out.extend_from_slice(&track.to_le_bytes());
                 out.extend_from_slice(&reason.to_le_bytes());
             }
-            Self::Focus {
-                lease,
-                surface,
-                taken,
-            } => {
-                out.extend_from_slice(&lease.to_le_bytes());
-                out.extend_from_slice(&surface.to_le_bytes());
-                out.push(u8::from(taken));
-            }
+            Self::FocusLost { lease } => out.extend_from_slice(&lease.to_le_bytes()),
             Self::Cancel { operation } => out.extend_from_slice(&operation.to_le_bytes()),
             Self::Stop { what, id } => {
                 out.push(what);
@@ -376,6 +381,10 @@ impl<'a> Urgent<'a> {
                 out.push(controller);
                 out.extend_from_slice(&generation.to_le_bytes());
                 out.extend_from_slice(&counter.to_le_bytes());
+            }
+            Self::TrackPause { track, paused } => {
+                out.extend_from_slice(&track.to_le_bytes());
+                out.push(u8::from(paused));
             }
             Self::Message(_) => {}
         })
@@ -406,11 +415,7 @@ impl<'a> Urgent<'a> {
                 track: f.u16()?,
                 reason: f.u16()?,
             },
-            kind::FOCUS => Self::Focus {
-                lease: f.u16()?,
-                surface: f.u16()?,
-                taken: f.u8()? == 1,
-            },
+            kind::FOCUS_LOST => Self::FocusLost { lease: f.u16()? },
             kind::CANCEL => Self::Cancel {
                 operation: f.u64()?,
             },
@@ -427,6 +432,10 @@ impl<'a> Urgent<'a> {
                 controller: f.u8().filter(|id| *id < MAX_CONTROLLERS)?,
                 generation: f.u16()?,
                 counter: f.u16()?,
+            },
+            kind::TRACK_PAUSE => Self::TrackPause {
+                track: f.u16()?,
+                paused: f.u8().filter(|paused| *paused <= 1)? == 1,
             },
             _ => Self::Message(Message::decode(record)?),
         })
@@ -718,6 +727,18 @@ mod tests {
             (None, ACTION)
         );
         assert_eq!(used + more + last, stream.len());
+    }
+
+    #[test]
+    fn a_track_is_paused_or_not() {
+        for (paused, expected) in [(0, Some(false)), (1, Some(true)), (2, None), (255, None)] {
+            let record = Record {
+                kind: kind::TRACK_PAUSE,
+                body: &[3, 0, paused],
+            };
+            let expected = expected.map(|paused| Urgent::TrackPause { track: 3, paused });
+            assert_eq!(Urgent::decode(record), expected, "{paused}");
+        }
     }
 
     #[test]

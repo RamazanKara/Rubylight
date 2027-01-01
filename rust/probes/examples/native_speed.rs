@@ -4,13 +4,13 @@
 //!
 //! Today: the host seals Moonlight's 32-byte envelope in place and Nightjar opens it into a buffer,
 //! parity is GF(2^8) in blocks of up to 255 shards, or GF(2^16) between Rubylight and Nightjar.
-//! Native: 56 bytes around a shard, sealed and opened in place, one block, whose size says the code.
-//! The last table shows the step at 256 shards, and that block cut in two. All variants take turns, and each one's fastest turn counts, so that other work on the PC disturbs little.
+//! Native: 53 bytes around a shard, sealed and opened in place, GF(2^8) in such blocks. All variants
+//! take turns, and each one's fastest turn counts, so that other work on the PC disturbs little.
 
 use butterpollo_crypto::crypto::PacketSealer;
 use butterpollo_media_policy::packet::{cauchy_encode, gfni_active};
 use nightjar_core::fec::ReedSolomon;
-use rubylight_protocol::native::picture::{Code, MAX_SHARDS, code};
+use rubylight_protocol::native::picture::MAX_SHARDS;
 use rubylight_wire::aead_media::{ChaChaKey, MediaSuite, StreamRole, VideoPacketCipher};
 use rubylight_wire::fec::{Gf16Decoder, Gf16Encoder};
 use rubylight_wire::native_media::{Zeroizing, connection};
@@ -22,7 +22,7 @@ const TURN: Duration = Duration::from_millis(30);
 const BATCH: usize = 64;
 /// Bytes around a shard: native; today's envelope, RTP and video header, whose last 16 bytes
 /// GF(2^8) parity covers too; the same with GF(2^16)'s block header, which it doesn't cover.
-const NATIVE: usize = 56;
+const NATIVE: usize = 53;
 const TODAY_GF8: usize = 64;
 const TODAY_GF16: usize = 72;
 
@@ -281,27 +281,6 @@ fn gf8<'a>(blocks: &[(usize, usize)], bytes: usize) -> [Work<'a>; 2] {
     ]
 }
 
-/// The same with the native protocol's code for that size.
-fn native<'a>(blocks: &[(usize, usize)], bytes: usize) -> [Work<'a>; 2] {
-    let (data, parity) = blocks[0];
-    match code(data as u16, parity as u16) {
-        Code::Gf8 => gf8(blocks, bytes),
-        Code::Gf16 => gf16(blocks, bytes),
-    }
-}
-
-/// Parity and repair of a full block on either side of the border.
-fn border(size: usize) {
-    let bytes = size - NATIVE;
-    for blocks in [&[(231, 24)][..], &[(232, 24)], &[(116, 12), (116, 12)]] {
-        let [make, fix] = race(native(blocks, bytes)).map(|ns| ns / 1000.0);
-        let shape: Vec<_> = blocks.iter().map(|(a, b)| format!("{a}+{b}")).collect();
-        let (data, parity) = blocks[0];
-        let code = code(data as u16, parity as u16);
-        println!("| {} | {code:?} | {make:.1} | {fix:.1} |", shape.join(", "));
-    }
-}
-
 fn pictures(kib: usize, percent: usize, size: usize, packet: Packet) {
     let bytes = kib << 10;
     // GF(2^8) parity also covers the 16 bytes of the video header.
@@ -310,7 +289,7 @@ fn pictures(kib: usize, percent: usize, size: usize, packet: Packet) {
     let new = blocks(bytes, size - NATIVE, percent, MAX_SHARDS.into());
     let [old_make, old_fix] = gf8(&old, size - TODAY_GF8 + 16);
     let [middle_make, middle_fix] = gf16(&middle, size - TODAY_GF16);
-    let [new_make, new_fix] = native(&new, size - NATIVE);
+    let [new_make, new_fix] = gf8(&new, size - NATIVE);
     let fec = race([
         old_make,
         middle_make,
@@ -365,10 +344,4 @@ fn main() {
             pictures(kib, percent, 1200, aes);
         }
     }
-    println!(
-        "\nMicroseconds per picture around the border, as many shards lost as there is parity\n"
-    );
-    println!("| blocks | code | parity | repair |");
-    println!("|---|---|---|---|");
-    border(1200);
 }

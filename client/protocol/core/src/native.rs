@@ -23,12 +23,16 @@
 //!   follows, and a record shorter than its version-1 fields is an error. Text, JSON and lists
 //!   inside a record carry their own length, so that fields can follow them. An unknown record is
 //!   skipped, unless [`record::ACTION`] is set: then it is refused and has no effect.
+//! - The two hellos grow by tagged fields instead ([`hello`]).
 //! - **Datagram kinds** and the heads in [`stream`] never change. Another layout gets another kind
 //!   or stream version, which is used only when the other side's hello lists it.
 //! - Limits stand next to what they limit, and are checked before a number from the wire is used
 //!   for memory. Decoders return `None` for bytes to drop.
 //! - What a field's value means and this version doesn't know (a reason, a feature) is passed on as
 //!   it is.
+//! - A number, once given, keeps its meaning and is never given again. All of them are in
+//!   `tests/native/numbers.txt`, the retired ones too.
+//! - Times are µs of their sender's monotonic clock. Nobody reads one as a time of day.
 //! - No counter begins again under the same keys and the same name. Pictures count on when their
 //!   track's epoch changes ([`picture`]), input begins a new round before one of its counters ends
 //!   ([`input`]), and a new connection comes before the sequence of [`datagram`] ends.

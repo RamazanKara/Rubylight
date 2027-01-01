@@ -8,7 +8,7 @@ use rubylight_native_api::hub::{
     HEADER_CURRENT_REVISION, HubSnapshot, ProfileDeleteResult, ProfileScope, SyncProfile,
 };
 
-async fn send_with_headers(
+pub(super) async fn send_with_headers(
     f: &Fixture,
     connection: &Connection,
     method: &str,
@@ -36,7 +36,7 @@ async fn send_with_headers(
     }
 }
 
-fn png_bytes(w: u32, h: u32) -> Vec<u8> {
+pub(super) fn png_bytes(w: u32, h: u32) -> Vec<u8> {
     let mut png = vec![0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
     png.extend_from_slice(&13u32.to_be_bytes());
     png.extend_from_slice(b"IHDR");
@@ -46,7 +46,7 @@ fn png_bytes(w: u32, h: u32) -> Vec<u8> {
     png
 }
 
-fn add_device(f: &Fixture, uuid: &str, perm: u32, host_control: bool) -> Connection {
+pub(super) fn add_device(f: &Fixture, uuid: &str, perm: u32, host_control: bool) -> Connection {
     let identity = unused_test_identity(&f.host);
     let mut client = Client {
         name: format!("Device {uuid}"),

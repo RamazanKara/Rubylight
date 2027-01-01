@@ -1,13 +1,17 @@
 //! The native protocol's decoders. Inputs are its byte vectors, edited, cut short or extended, and
 //! random bytes; what decodes has to encode to bytes that decode to the same.
 
-use super::{message, proptest, vec, Index};
+use super::{Index, message, proptest, vec};
 use crate::native::datagram::{Header, Part, PartHead, Side};
 use crate::native::hello::{BulkHello, ClientHello, HostHello};
-use crate::native::input::{Applies, Event, InputPart, InputReceiver, InputSender, LongRead, Pc};
+use crate::native::input::{
+    Applies, CONTROLLER, Event, InputPart, InputReceiver, InputSender, KEYBOARD, LongRead, Pc,
+    Place,
+};
 use crate::native::picture::PictureHead;
 use crate::native::record::{
-    next, next_usb, Long, Record, State, Urgent, Usb, MAX_HELLO, MAX_STATE, MAX_TEXT, MAX_URGENT, MAX_USB,
+    Long, MAX_HELLO, MAX_STATE, MAX_TEXT, MAX_URGENT, MAX_USB, Record, State, Urgent, Usb, next,
+    next_usb,
 };
 use crate::native::route::{RouteAnswer, RouteRequest};
 use crate::native::{route, sort, stream};
@@ -26,16 +30,21 @@ const ROUTES: &str = include_str!("../../tests/native/routes.txt");
 mod vectors;
 use vectors::seeds;
 
-/// Lets every second surface have the focus.
-struct Evens;
+/// Lets every second surface have the focus. What counts whole has it, with its lease.
+#[derive(Default)]
+struct Evens(Option<u16>);
 
 impl Pc for Evens {
-    fn may_focus(&mut self, surface: u16) -> bool {
-        surface.is_multiple_of(2)
+    fn focus(&mut self, lease: u16, surface: u16, _: u8, _: Option<Place>) -> bool {
+        self.0 = surface.is_multiple_of(2).then_some(lease);
+        self.0.is_some()
     }
 
-    fn apply(&mut self, device: u8, event: &Event<'_>, _: Applies) {
+    fn apply(&mut self, device: u8, event: &Event<'_>, how: Applies) {
         assert!(event.belongs_to(device));
+        if (KEYBOARD..CONTROLLER).contains(&device) {
+            assert_eq!(how == Applies::Whole, self.0 == Some(event.lease));
+        }
     }
 }
 
@@ -179,6 +188,8 @@ proptest! {
     fn native_routes(bytes in message(select(seeds(ROUTES)))) {
         if let Some(request) = RouteRequest::decode(&bytes) {
             prop_assert!(request.target.starts_with('/') && !request.target.starts_with("//"));
+            let known = |(name, _): &(_, _)| route::REQUEST_HEADERS.contains(name);
+            prop_assert!(request.headers.iter().all(known));
             // Another writer's JSON may just fit without what ours always names.
             if let Some(json) = request.encode() {
                 same!(request, RouteRequest::decode(json.as_bytes()));
@@ -208,11 +219,17 @@ proptest! {
     fn native_input_from_a_broken_sender(
         steps in vec((message(select(seeds(INPUT))), 0u8..8, any::<Index>()), 1..12),
     ) {
-        let mut receiver = InputReceiver::default();
+        let (mut receiver, mut pc) = (InputReceiver::default(), Evens::default());
         for (bytes, step, at) in steps {
             let (round, before) = receiver.applied();
             match step {
-                0 => receiver.release(),
+                0 if at.index(2) == 0 => {
+                    prop_assert_eq!(receiver.unfocus(), pc.0.take());
+                }
+                0 => {
+                    receiver.release();
+                    pc.0 = None;
+                }
                 1 => {
                     let long = Long {
                         round: round.max(1),
@@ -220,18 +237,18 @@ proptest! {
                         number: at.index(3) as u32 + 1,
                         event: &bytes,
                     };
-                    if receiver.long(&long, &mut Evens) == LongRead::Done {
-                        prop_assert_eq!(receiver.long(&long, &mut Evens), LongRead::Done);
+                    if receiver.long(&long, &mut pc) == LongRead::Done {
+                        prop_assert_eq!(receiver.long(&long, &mut pc), LongRead::Done);
                     }
                 }
                 _ => {
                     if let Some(part) = bytes.get(6..).and_then(InputPart::decode) {
-                        let _ = receiver.part(round.max(1), &part, &mut Evens);
+                        let _ = receiver.part(round.max(1), &part, &mut pc);
                         let (_, applied) = receiver.applied();
                         prop_assert!(applied == before || applied == part.number);
                         // The other end hears any confirmation.
                         let mut sender = InputSender::default();
-                        let _ = sender.confirmed(part.number as u16, part.number);
+                        let _ = sender.confirmed(part.number as u16, part.number, &mut Vec::new());
                     }
                 }
             }

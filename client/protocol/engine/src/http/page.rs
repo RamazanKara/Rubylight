@@ -32,6 +32,7 @@ pub struct Call<'a> {
     pub peer: Peer,
     pub method: &'a str,
     pub request: &'a Request<'a>,
+    pub headers: &'a [(&'a str, &'a str)],
     pub body: Option<Body<'a>>,
     pub cancel: &'a Cancel,
 }
@@ -67,10 +68,7 @@ impl<P> Client<P> {
         body: Option<Body<'_>>,
     ) -> Option<Result<Response, Error>> {
         let transport = TRANSPORT.get()?;
-        // Never lose a precondition or custom header on the way to a handler.
-        if !headers.is_empty() || request.tls.is_none() {
-            return None;
-        }
+        request.tls.as_ref()?;
         let peer = self.page_peer()?;
         if peer.https != request.port {
             return None;
@@ -79,6 +77,7 @@ impl<P> Client<P> {
             peer,
             method,
             request,
+            headers,
             body,
             cancel: &self.cancel,
         })

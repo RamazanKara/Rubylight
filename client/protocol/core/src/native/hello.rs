@@ -12,10 +12,10 @@
 //! | 5 | u8 | sound tracks it can play at once |
 //! | 6 | u8 | ciphers it takes, as bits ([`cipher`]) |
 //! | 7 | u8 | the one of them it is fastest with |
-//! | 8 | u16 | shards of the largest block it wants, data and parity ([`super::picture::most_shards`]) |
-//! | 10 | list of u16 | features beyond version 1, each a number given when it is added; none yet |
+//! | 8 | list of u16 | features beyond version 1, each a number given when it is added; none yet |
 //! | | list of u8 | datagram kinds it reads |
 //! | | list of 12 bytes | [`CodecOffer`]: codec u8, samples u8, HDR u8, flags u8, width u16, height u16, thousand samples per second u32 |
+//! | | to the end | tagged fields |
 //!
 //! The PC's ([`HostHello`]), only after the device is proven and may come in:
 //!
@@ -29,12 +29,19 @@
 //! | 36 | u32 | this device's permissions, the host's own bits |
 //! | 40 | list of u16 | features |
 //! | | list of u8 | datagram kinds it reads |
+//! | | to the end | tagged fields |
 //!
 //! On the bulk connection Nightjar says [`BulkHello`] instead: 32 bytes from the first
 //! connection's exported secret, which name that one.
 //!
 //! A list is `count: u8`, `size: u8`, then the entries of `size` bytes. An entry can grow: a reader
-//! takes the bytes it knows of each. A request field, record or datagram kind that is not in version 1
+//! takes the bytes it knows of each.
+//!
+//! A **tagged field** is `tag: u16`, `length: u16`, then its bytes. These two hellos grow by them alone:
+//! a reader skips a tag it doesn't know and refuses a hello that has one twice or is cut inside a
+//! field. Version 1 has none.
+//!
+//! A request field, record or datagram kind that is not in version 1
 //! is only sent to a side whose hello lists its feature or kind.
 
 use alloc::vec::Vec;
@@ -98,8 +105,6 @@ pub struct ClientHello {
     pub sound_tracks: u8,
     pub ciphers: u8,
     pub fastest: u8,
-    /// [`super::picture::WANTED_SHARDS`].
-    pub block_shards: u16,
     pub features: Vec<u16>,
     pub kinds: Vec<u8>,
     pub codecs: Vec<CodecOffer>,
@@ -142,6 +147,21 @@ fn list<'a, const N: usize>(
     Some(entries.filter_map(|entry| entry.first_chunk().copied()))
 }
 
+/// Passes over the tagged fields; `None` when one is twice there or cut off.
+fn skip_tagged(mut f: Fields<'_>) -> Option<()> {
+    let mut seen = [0u64; 1 << 10];
+    while !f.0.is_empty() {
+        let (tag, len) = (usize::from(f.u16()?), usize::from(f.u16()?));
+        f.bytes(len)?;
+        let (word, bit) = (&mut seen[tag / 64], 1 << (tag % 64));
+        if *word & bit != 0 {
+            return None;
+        }
+        *word |= bit;
+    }
+    Some(())
+}
+
 fn fits(len: usize) -> bool {
     len <= usize::from(u8::MAX)
 }
@@ -162,7 +182,6 @@ impl ClientHello {
                     self.ciphers,
                     self.fastest,
                 ]);
-                out.extend_from_slice(&self.block_shards.to_le_bytes());
                 put_list(
                     out,
                     self.features.iter().map(|feature| feature.to_le_bytes()),
@@ -178,7 +197,7 @@ impl ClientHello {
             return None;
         }
         let mut f = Fields(record.body);
-        Some(Self {
+        let hello = Self {
             version: f.u16()?,
             role: f.u8()?,
             flags: f.u8()?,
@@ -186,13 +205,14 @@ impl ClientHello {
             sound_tracks: f.u8()?,
             ciphers: f.u8()?,
             fastest: f.u8()?,
-            block_shards: f.u16()?,
             features: list(&mut f)?.map(u16::from_le_bytes).collect(),
             kinds: list::<1>(&mut f)?.flatten().collect(),
             codecs: list(&mut f)?
                 .filter_map(|entry| CodecOffer::decode(&entry))
                 .collect(),
-        })
+        };
+        skip_tagged(f)?;
+        Some(hello)
     }
 }
 
@@ -245,7 +265,7 @@ impl HostHello {
             return None;
         }
         let mut f = Fields(record.body);
-        Some(Self {
+        let hello = Self {
             version: f.u16()?,
             cipher: f.u8()?,
             flags: f.u8()?,
@@ -254,7 +274,9 @@ impl HostHello {
             permissions: f.u32()?,
             features: list(&mut f)?.map(u16::from_le_bytes).collect(),
             kinds: list::<1>(&mut f)?.flatten().collect(),
-        })
+        };
+        skip_tagged(f)?;
+        Some(hello)
     }
 }
 
@@ -289,12 +311,12 @@ mod tests {
         let mut bytes = Vec::new();
         assert!(hello.encode_into(&mut bytes));
         // Features of three bytes each from a newer side.
-        let mut newer = bytes[..4 + 10].to_vec();
+        let mut newer = bytes[..4 + 8].to_vec();
         newer.extend_from_slice(&[2, 3, 7, 0, 0xEE, 44, 1, 0xEE, 2, 1, 1, 2, 0, 12]);
         newer[2] = (newer.len() - 4) as u8;
         let (record, _) = next(&newer, MAX_HELLO).unwrap().unwrap();
         assert_eq!(ClientHello::decode(record), Some(hello));
-        newer[15] = 1;
+        newer[13] = 1;
         let (record, _) = next(&newer, MAX_HELLO).unwrap().unwrap();
         assert_eq!(ClientHello::decode(record), None);
     }
@@ -323,6 +345,44 @@ mod tests {
         assert_eq!(read(&[1, 1, 44, 1, 1, 5]), None);
         assert_eq!(read(&[1, 0, 1, 1, 5]), None);
         assert_eq!(read(&[255, 255, 44, 1, 1, 1, 5]), None);
+    }
+
+    #[test]
+    fn a_hello_grows_by_tagged_fields() {
+        let (client, host) = (ClientHello::default(), HostHello::default());
+        let (mut first, mut second) = (Vec::new(), Vec::new());
+        assert!(client.encode_into(&mut first) && host.encode_into(&mut second));
+        let read = |tagged: &[u8]| {
+            let with = |kind, hello: &[u8]| {
+                let body = [&hello[4..], tagged].concat();
+                let record = Record { kind, body: &body };
+                (ClientHello::decode(record), HostHello::decode(record))
+            };
+            let (client, _) = with(kind::CLIENT_HELLO, &first);
+            let (_, host) = with(kind::HOST_HELLO, &second);
+            assert_eq!(client.is_some(), host.is_some());
+            client.zip(host)
+        };
+        let same = Some((client.clone(), host.clone()));
+        let every: Vec<u8> = (0..3_000u16)
+            .flat_map(|tag| tag.to_be_bytes().into_iter().chain([0; 2]))
+            .collect();
+        for unknown in [
+            &[][..],
+            &[7, 0, 0, 0],
+            &[
+                7, 0, 2, 0, 1, 2, 7, 1, 1, 0, 3, 0xFF, 0xFF, 0, 0, 0, 0, 0, 0,
+            ],
+            &every,
+        ] {
+            assert_eq!(read(unknown), same);
+        }
+        // Twice, also with others between; cut in a tag, a length and the bytes.
+        assert_eq!(read(&[7, 0, 0, 0, 7, 0, 0, 0]), None);
+        assert_eq!(read(&[255, 255, 0, 0, 7, 0, 1, 0, 9, 255, 255, 0, 0]), None);
+        for cut in [&[7][..], &[7, 0, 1], &[7, 0, 1, 0], &[7, 0, 255, 255, 1]] {
+            assert_eq!(read(cut), None);
+        }
     }
 
     #[test]

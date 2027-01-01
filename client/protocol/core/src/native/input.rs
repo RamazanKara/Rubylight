@@ -18,15 +18,17 @@
 //!
 //! # Rounds
 //!
-//! The part's `epoch` is the **round**: all numbers and the lease decisions start afresh with it.
-//! It begins with [`What::Controllers`], the arrival of every controller that is there, and the
-//! focus; then Nightjar sends a state of everything held. What the first doesn't name is unplugged.
-//! A round ends
+//! The part's `epoch` is the **round**: all numbers start afresh with it. It begins with
+//! [`What::Controllers`], the arrival of every controller that is there, each with the attributes
+//! it has, and the focus, asked for anew; then Nightjar sends a state of everything held. What the
+//! first doesn't name is unplugged. A round ends
 //!
 //! - when the PC heard nothing for 1.0 s and let go of everything held: its feedback names the
 //!   next one, and Nightjar follows;
-//! - when a counter nears its end: Nightjar begins the next, at a moment with nothing unconfirmed,
-//!   and the PC follows. Nothing is let go of.
+//! - when a counter nears its end: Nightjar takes no more edges until those it has are confirmed,
+//!   one answer later, then begins the next, and the PC follows. Nothing is let go of or lost. A
+//!   long edge that was its device's last is followed by an edge of kind 0, which does nothing:
+//!   once that is confirmed, so is the long one.
 //!
 //! Older rounds' datagrams and records are dropped. 0 is none. A change of address is no reason.
 //!
@@ -43,6 +45,7 @@
 //!
 //! | Kind | Event | Is | Fields |
 //! |---|---|---|---|
+//! | 0 | | edge | none, and does nothing |
 //! | 1 | [`What::Key`] | edge | key u8 (Windows virtual key), flags u8, modifiers u8, down u8 |
 //! | 2 | [`What::Text`] | edge | UTF-8 to the end |
 //! | 3 | [`What::Button`] | edge | button u8, flags u8 (1 down, 2 has a place), place |
@@ -50,7 +53,7 @@
 //! | 5 | [`What::Focus`] | edge | keyboard edges before it u32, button u8 (0 none), flags u8 (2 has a place), place |
 //! | 6 | [`What::Contact`] | both | contact u8, action u8, place, pressure, major, minor, rotation u16 each |
 //! | 7 | [`What::Pen`] | both | action u8, tool u8, buttons u8, tilt u8, place, pressure, rotation, roll u16 each |
-//! | 8 | [`What::Touchpad`] | both | buttons u8, width and height in mm u16 each, 5 × (contact u8, 255 for none, x u16, y u16) |
+//! | 8 | [`What::Touchpad`] | both | buttons u8, width and height in mm u16 each, 5 × (contact u8, 0 to 15 and each once, 255 for none, x u16, y u16) |
 //! | 9 | [`What::Arrival`] | edge | family u8, capabilities u16, buttons u32, vendor u16, product u16 |
 //! | 10 | [`What::Left`] | edge | none |
 //! | 11 | [`What::Pad`] | both | buttons u32, triggers 2 × u8, sticks 4 × i16 |
@@ -63,21 +66,27 @@
 //!
 //! Numbers that Moonlight's input packets have as well (keys, buttons, actions, tools, families,
 //! capabilities) mean the same here. A contact is a slot, 0 to 15: Nightjar gives each finger that
-//! is down one of its own, whatever number the hardware has for it.
+//! is down one of its own, on a touch screen and on a touchpad, whatever number the hardware has
+//! for it. The PC never sees that number.
 //!
 //! # Lease
 //!
 //! One lease for keyboard, mouse, pen and touch. A deliberate click elsewhere is one edge on
-//! [`MOUSE`] with the next lease number, the new surface and the button ([`What::Focus`]). It names
-//! how many keyboard edges came before it and waits for them, so what was typed before the click
-//! lands in the old window. The PC takes it or refuses it, click and all, and says so
-//! ([`super::record::Urgent::Focus`]). Then, for what carries
+//! [`MOUSE`] with the next lease number, the new surface and the button ([`What::Focus`]). For
+//! Nightjar it counts at once: all that follows has its lease, and no state taken under the one
+//! before is sent any more. It names how many keyboard edges came before it and waits for them, so
+//! what was typed before the click lands in the old window. In its turn the PC decides, by surface,
+//! button, place and the place's revision. Then, for what carries
 //!
-//! - the lease it granted last: applied;
-//! - a newer one than it decided last: the focus is still on its way. It waits, neither counted
-//!   nor confirmed;
-//! - any other, refused or replaced: dropped and confirmed, but for what it lets go of. A release,
-//!   or a state that no longer holds something, still ends that ([`Applies::Releases`]).
+//! - the last focus's lease, while its surface has the focus: applied;
+//! - a newer one: that focus is still on its way. It waits, neither counted nor confirmed;
+//! - any other, or the last one's when the PC refused it or its surface is gone: dropped and
+//!   confirmed, but for what it lets go of. A release, or a state that no longer holds something,
+//!   still ends that ([`Applies::Releases`]).
+//!
+//! After a refusal nothing has the focus, not the surface before either. The PC tells it
+//! ([`super::record::Urgent::FocusLost`]) for Nightjar to show and to ask anew, for that surface or
+//! another, with a new focus. Nothing else depends on the news, so late or lost it does no harm.
 //!
 //! For a controller `lease` is the generation its arrival began, and `surface` is the touchpad a
 //! contact is on, otherwise 0. What carries another generation is dropped: the controller it came
@@ -135,6 +144,7 @@ pub mod action {
 }
 
 mod event {
+    pub const NOTHING: u8 = 0;
     pub const KEY: u8 = 1;
     pub const TEXT: u8 = 2;
     pub const BUTTON: u8 = 3;
@@ -698,11 +708,11 @@ fn key(device: u8, packet: &[u8]) -> StreamKey {
 }
 
 /// Brings a state that still waits up to date with an edge after it. False when the edge says it
-/// all, or the state was another lease's or controller's.
+/// all, or the state was another controller's. Those of another lease went with the focus.
 fn follow(device: u8, edge: &[u8], state: StreamKey, packet: &mut [u8]) -> bool {
     let field = |at: usize| edge.get(HEAD_BYTES + at).copied().unwrap_or(0);
     match edge.first() {
-        Some(&(event::FOCUS | event::ARRIVAL | event::LEFT)) => false,
+        Some(&(event::ARRIVAL | event::LEFT)) => false,
         Some(&event::KEY) => {
             let (key, flags, down) = (field(0), field(1), field(3) & DOWN != 0);
             let (held, more) = packet[HEAD_BYTES..].as_chunks_mut::<2>();

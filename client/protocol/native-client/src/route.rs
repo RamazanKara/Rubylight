@@ -9,7 +9,7 @@ use nightjar_engine::http::{
 use rubylight_native::{
     Answer, Connection, Request,
     wire::{
-        route::{RouteAnswer, RouteRequest},
+        route::{Headers, REQUEST_HEADERS, RouteAnswer, RouteRequest},
         stream::{self, close, method},
     },
 };
@@ -178,6 +178,17 @@ impl Transport for Pages {
             let page = pages.as_ref().filter(|p| *p.target == call.peer)?;
             page.link.clone()
         };
+        // An unsupported header leaves the whole request on HTTPS. Never drop a precondition.
+        let headers = call
+            .headers
+            .iter()
+            .map(|(name, value)| {
+                let key = REQUEST_HEADERS
+                    .into_iter()
+                    .find(|k| k.eq_ignore_ascii_case(name))?;
+                Some((key, (*value).to_owned()))
+            })
+            .collect::<Option<Headers>>()?;
         let request = call.request;
         let budget = request.timeouts.read?;
         let deadline = Instant::now() + budget;
@@ -186,12 +197,14 @@ impl Transport for Pages {
             return Some(Err(Error::Cancelled));
         }
         if call.method == "GET"
+            && headers.is_empty()
             && let Some(reply) = live.push.get(request.target, request.body_limit)
         {
             return Some(Ok(reply));
         }
         let route = RouteRequest {
             verb: call.method.into(),
+            headers,
             target: format!("/{}", request.target),
             kind: call
                 .body

@@ -203,7 +203,6 @@ async fn handshake(
         } else {
             cipher::AES_128_GCM
         },
-        block_shards: wire::picture::WANTED_SHARDS,
         ..Default::default()
     };
     let mut buf = Vec::new();

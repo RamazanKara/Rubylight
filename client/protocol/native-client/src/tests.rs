@@ -637,3 +637,40 @@ async fn page_push_revisions_follow_the_run_and_bodies_never_cross_connections()
     .await
     .unwrap()
 }
+
+#[tokio::test]
+async fn page_keeps_conditional_reads_and_writes_on_the_same_native_connection() {
+    use nightjar_engine::http::{HubDeleteResult, HubSnapshotResult};
+    let _guard = installed().await;
+    timeout(Duration::from_secs(8), async {
+        let (server, pc) = pair();
+        GLOBAL.show(&pc);
+        let (conn, _urgent) = accept(&server).await;
+        let worker = tokio::task::spawn_blocking(move || {
+            assert_eq!(
+                pc.hub_snapshot(Some("\"rev:5\""), false).unwrap(),
+                HubSnapshotResult::NotModified
+            );
+            assert!(matches!(
+                pc.delete_hub_profile("couch", "6").unwrap(),
+                HubDeleteResult::Deleted(result) if result.deleted && result.snapshot_revision == 7
+            ));
+        });
+        let (s, read) = request(&conn).await;
+        let route = RouteRequest::decode(&read.json).unwrap();
+        assert_eq!(route.verb, "GET");
+        assert_eq!(read.operation, 0);
+        assert_eq!(route.headers, [("if-none-match", "\"rev:5\"".into())]);
+        answer_route(s, 304, b"").await;
+        let (s, delete) = request(&conn).await;
+        let route = RouteRequest::decode(&delete.json).unwrap();
+        assert_eq!(route.verb, "DELETE");
+        assert_ne!(delete.operation, 0);
+        assert_eq!(route.headers, [("if-match", "\"6\"".into())]);
+        answer_route(s, 200, br#"{"deleted":true,"snapshot_revision":7}"#).await;
+        worker.await.unwrap();
+        GLOBAL.hide();
+    })
+    .await
+    .unwrap()
+}

@@ -3,7 +3,7 @@
 
 use rubylight_protocol::native::datagram::{Header, Part, Side};
 use rubylight_protocol::native::hello::{BulkHello, ClientHello, HostHello};
-use rubylight_protocol::native::input::{Applies, Event, InputPart, InputReceiver, Pc};
+use rubylight_protocol::native::input::{Applies, Event, InputPart, InputReceiver, Pc, Place};
 use rubylight_protocol::native::picture::PictureHead;
 use rubylight_protocol::native::record::{
     Long, MAX_STATE, Record, State, Urgent, Usb, next, next_usb,
@@ -85,7 +85,7 @@ fn decode_all(bytes: &[u8]) {
 struct Ignores;
 
 impl Pc for Ignores {
-    fn may_focus(&mut self, surface: u16) -> bool {
+    fn focus(&mut self, _: u16, surface: u16, _: u8, _: Option<Place>) -> bool {
         surface.is_multiple_of(2)
     }
 

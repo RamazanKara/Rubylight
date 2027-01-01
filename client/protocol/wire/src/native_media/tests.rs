@@ -583,7 +583,7 @@ fn one_more_candidate_ends_the_oldest() {
 fn ten_failed_candidates_leave_the_current_address_alone() {
     for (seed, together) in (0..200).flat_map(|seed| [(seed, false), (seed, true)]) {
         let (sealer, mut opener) = host();
-        let mut random = (seed + 1) * 0x9E37_79B9_7F4A_7C15_u64;
+        let mut random = (seed + 1_u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
         let mut below = |n: u64| {
             random ^= random << 13;
             random ^= random >> 7;

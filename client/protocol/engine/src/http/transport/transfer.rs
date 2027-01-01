@@ -18,6 +18,34 @@ pub struct Upload<'a> {
     pub method: &'static str,
 }
 
+impl Upload<'_> {
+    /// Read one nonempty slice for either transport. A reader that runs out
+    /// early or is cancelled between short reads has the same outcome on both.
+    pub fn read_slice(
+        &mut self,
+        data: &mut [u8],
+        sent: u64,
+        cancel: &Cancel,
+    ) -> Result<usize, Error> {
+        loop {
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            match self.reader.read(data) {
+                Ok(0) => {
+                    return Err(Error::InvalidArgument(format!(
+                        "the upload ended after {sent} of {} bytes",
+                        self.length
+                    )));
+                }
+                Ok(read) => return Ok(read),
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e) => return Err(Error::Io(e)),
+            }
+        }
+    }
+}
+
 /// Bytes moved so far and the total: once at 0, then at most every `PROGRESS_BYTES` and
 /// `PROGRESS_INTERVAL`, whichever comes later, and once at the total.
 type Progress<'a> = dyn FnMut(u64, u64) + 'a;
@@ -233,30 +261,20 @@ pub(super) fn send_upload(
 
 fn write_upload<W: Write + ?Sized>(
     stream: &mut W,
-    upload: Upload<'_>,
+    mut upload: Upload<'_>,
     progress: &mut Progress<'_>,
     transfer: &Cancel,
 ) -> Result<(), Unsent> {
-    let Upload { reader, length, .. } = upload;
+    let length = upload.length;
     let mut chunk = vec![0; UPLOAD_CHUNK];
     let mut sent = 0;
     let mut throttle = Throttle::start(progress, length);
     while sent < length {
-        if transfer.is_cancelled() {
-            return Err(Unsent::Local(Error::Cancelled));
-        }
         let want =
             usize::try_from(length - sent).map_or(UPLOAD_CHUNK, |left| left.min(UPLOAD_CHUNK));
-        let read = match reader.read(&mut chunk[..want]) {
-            Ok(0) => {
-                return Err(Unsent::Local(Error::InvalidArgument(format!(
-                    "the upload ended after {sent} of {length} bytes"
-                ))));
-            }
-            Ok(read) => read,
-            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-            Err(e) => return Err(Unsent::Local(Error::Io(e))),
-        };
+        let read = upload
+            .read_slice(&mut chunk[..want], sent, transfer)
+            .map_err(Unsent::Local)?;
         stream.write_all(&chunk[..read]).map_err(Unsent::Write)?;
         sent += read as u64;
         throttle.update(progress, sent);

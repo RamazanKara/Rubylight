@@ -74,14 +74,23 @@ async fn bulk_real_router_refuses_before_reading_then_stores_and_returns_exact_b
             .insert("file_transfer_dir".into(), dir.display().to_string());
     }
     let (_page, client) = open(&f, h.endpoint.local_addr().unwrap().port()).await;
+    let second = client.clone();
     tokio::task::spawn_blocking(move || {
         for size in [0, 1, 1 << 20] {
             let data = (0..size).map(|i| (i % 251) as u8).collect::<Vec<_>>();
             let stop = TransferCancel::new();
+            let mut uploaded = None;
             let reply = client
-                .upload_file("a", &mut &data[..], size, &mut |_, _| {}, &stop)
+                .upload_file(
+                    "a",
+                    &mut &data[..],
+                    size,
+                    &mut |n, t| uploaded = Some((n, t)),
+                    &stop,
+                )
                 .unwrap();
             assert_eq!(reply.size, size);
+            assert_eq!(uploaded, Some((size, size)));
             let mut out = vec![];
             let mut reported = 0;
             let n = client
@@ -90,9 +99,51 @@ async fn bulk_real_router_refuses_before_reading_then_stores_and_returns_exact_b
             assert_eq!((n, reported), (size, size));
             assert!(Sha256::digest(&data) == Sha256::digest(&out));
         }
+        // The second allowance proves the host consumed a full credit and
+        // opened an actual part file. Cancellation must discard just that one.
+        let stop = TransferCancel::new();
+        let mut source = CancelAfterCredit(&stop, 0);
+        let result = client.upload_file("a", &mut source, 1 << 20, &mut |_, _| {}, &stop);
+        assert!(stop.is_cancelled() && result.is_err());
     })
     .await
     .unwrap();
+    until("partial upload discarded", WAIT, || {
+        std::fs::read_dir(&dir).unwrap().count() == 3
+    })
+    .await;
+    let result = tokio::task::spawn_blocking(move || {
+        second.upload_file(
+            "a",
+            &mut &[0; 1000][..],
+            4000,
+            &mut |_, _| {},
+            &TransferCancel::new(),
+        )
+    })
+    .await
+    .unwrap();
+    use nightjar_engine::http::{Error, FileError};
+    assert!(
+        matches!(result, Err(FileError::Host(Error::InvalidArgument(s)))
+            if s == "the upload ended after 1000 of 4000 bytes")
+    );
+    until("short upload discarded", WAIT, || {
+        std::fs::read_dir(&dir).unwrap().count() == 3
+    })
+    .await;
+}
+
+struct CancelAfterCredit<'a>(&'a TransferCancel, u64);
+impl io::Read for CancelAfterCredit<'_> {
+    fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
+        if self.1 >= rubylight_native::file::CREDIT {
+            self.0.cancel();
+        }
+        self.1 += data.len() as u64;
+        data.fill(0);
+        Ok(data.len())
+    }
 }
 
 struct Generated {

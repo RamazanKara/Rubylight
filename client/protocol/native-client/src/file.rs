@@ -289,7 +289,7 @@ fn copy(
         }
         let count = match event {
             Event::Read(n, mut data, send) => {
-                let reader = &mut call.upload.as_mut().unwrap().reader;
+                let upload = call.upload.as_mut().unwrap();
                 if throttle.is_none() {
                     throttle = Some(Throttle::start(
                         &mut |n, _| (call.progress)(n, total),
@@ -299,7 +299,13 @@ fn copy(
                 if data.len() < n {
                     data.resize(n, 0);
                 }
-                reader.read_exact(&mut data[..n])?;
+                let mut at = 0;
+                while at < n {
+                    at += upload.read_slice(&mut data[at..n], done + at as u64, call.transfer)?;
+                }
+                if call.transfer.is_cancelled() || call.cancel.is_cancelled() {
+                    return Err(Error::Cancelled);
+                }
                 send.send(data)
                     .map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))?;
                 n
@@ -308,6 +314,9 @@ fn copy(
                 let length = head.bytes;
                 let reply = response(status, head);
                 (call.check)(&reply, length)?;
+                if total == Some(0) && (200..300).contains(&status) {
+                    (call.progress)(0, total);
+                }
                 streaming = call.chunk.is_some() && (200..300).contains(&status);
                 if streaming {
                     total = length;

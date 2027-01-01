@@ -75,17 +75,21 @@ impl Lease {
         arrangement: Arrangement,
         _retained: &[String],
         _virtual_target: bool,
-        _original: Option<Snapshot>,
+        original: Option<Snapshot>,
         _device: &str,
     ) -> Result<Self> {
+        let main = original
+            .and_then(|before| before.nodes.into_iter().find(|node| node.primary))
+            .and_then(|node| crate::display::find_monitor(&node.device_id).ok())
+            .map_or(0, |monitor| monitor.core_graphics_id());
         // macOS shows the lock screen's password field and new windows only on the main display.
         if arrangement != Arrangement::Exclusive {
-            primary::part_from(output)?;
+            primary::part_from(output, main)?;
         }
         let primary = if arrangement.keeps_primary() {
             None
         } else {
-            Primary::acquire(output, arrangement == Arrangement::Exclusive)?
+            Primary::acquire(output, arrangement == Arrangement::Exclusive, main)?
         };
         Ok(Self {
             asked: arrangement,
@@ -112,7 +116,7 @@ impl Lease {
     pub fn resume(&self, output: &str) -> Result<()> {
         let mut primary = crate::lock(&self.primary);
         if self.exclusive() && primary.is_none() {
-            *primary = Primary::acquire(output, true)?;
+            *primary = Primary::acquire(output, true, 0)?;
         }
         Ok(())
     }

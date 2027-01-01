@@ -276,7 +276,7 @@ Report problems in [GitHub issues](https://github.com/RamazanKara/Rubylight/issu
 
 ## Project status
 
-- **A new version comes out every week.** The [release notes](rust/RELEASE_NOTES.md) list every change. Beta releases come out every day for experienced players who want the newest features first and don’t mind a rough edge: turn on **Settings → This PC → Updates → Beta releases** in Rubylight, and **Settings → App → Beta releases** in Nightjar.
+- **A new version comes out every week.** The [release notes](rust/RELEASE_NOTES.md) list every change. Beta releases come out in between, for experienced players who want the newest features first and don’t mind a rough edge: turn on **Settings → This PC → Updates → Beta releases** in Rubylight, and **Settings → App → Beta releases** in Nightjar.
 - Rubylight was called **Butterpollo** until October 2026. The executable (`butterpollo.exe`), the profile folder (`%ProgramData%\Butterpollo`), and the `BUTTERPOLLO_*` environment variables keep that name, so existing installations and scripts continue to work.
 
 ## Credits and license

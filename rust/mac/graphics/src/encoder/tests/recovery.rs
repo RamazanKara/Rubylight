@@ -81,7 +81,7 @@ fn a_session_that_macos_ends_is_an_error_and_a_new_encoder_goes_on() {
         };
         let image = upload(&bars(width, height));
         let plan = Plan::new(&config, &Config::default()).unwrap();
-        let session = session::Session::open(&plan).unwrap();
+        let session = session::Session::open(&plan, true).unwrap();
         let handle = session.handle();
         let mut encoder = start(plan, session, &image.gpu, false).unwrap();
         assert_eq!(encode(&mut encoder, &image, false).len(), 1);
@@ -101,6 +101,10 @@ fn a_session_that_macos_ends_is_an_error_and_a_new_encoder_goes_on() {
             "{error:#}"
         );
         assert_eq!(encoder.backlog(), 0);
+        assert!(
+            encoder.worker.ends(),
+            "queued pictures go to a session that is gone"
+        );
         // It stays refused, and is not taken for a lost graphics device.
         assert!(encoder.encode_gpu(&image, false, 0).is_err());
         assert!(encoder.device_removed().is_none());
@@ -275,20 +279,37 @@ fn hevc_rollover_prefers_repeats_and_restarts_the_sequence() {
     }
 }
 
-/// The next session that is told the high rate gets low-latency control, which refuses it.
+/// The next session that is told the high rate is a [`refusing`] one.
 static REFUSES: AtomicBool = AtomicBool::new(false);
 
-/// Refused, low-latency control gives the first picture and leaves every one after it out.
-pub fn refusing(plan: Plan) -> Plan {
-    if plan.hurries_most() && REFUSES.swap(false, Ordering::Relaxed) {
-        Plan {
-            control: Control::Bounded,
-            rate_millihz: 10_000_000,
-            ..plan
-        }
+/// `plan`, or if it is `told` the high rate and a test asks for it, one that macOS refuses.
+pub fn refusing(plan: Plan, told: bool) -> Plan {
+    if told && REFUSES.swap(false, Ordering::Relaxed) {
+        refused(plan)
     } else {
         plan
     }
+}
+
+/// Low-latency control gives the first picture at such a rate and leaves the later ones out.
+fn refused(plan: Plan) -> Plan {
+    Plan {
+        control: Control::Bounded,
+        rate_millihz: 10_000_000,
+        ..plan
+    }
+}
+
+/// An encoder whose first session refuses the high rate. None on a Mac without the faster mode that
+/// low-latency control needs for it, such as GitHub's.
+fn refusing_encoder(config: &Negotiated, image: &GpuImage) -> Option<Encoder> {
+    let plan = Plan::new(config, &Config::default()).unwrap();
+    if let Err(error) = session::Session::open(&refused(plan), false) {
+        println!("left out: {error:#}");
+        return None;
+    }
+    REFUSES.store(true, Ordering::Relaxed);
+    Some(Encoder::new_gpu(config, image).unwrap())
 }
 
 #[test]
@@ -300,11 +321,11 @@ fn a_mac_that_gives_no_picture_at_the_high_rate_goes_on_at_the_former_one() {
         ..stream(1, 2560, 1440)
     };
     let images = size::there_and_back(2560, 1440);
-    REFUSES.store(true, Ordering::Relaxed);
-    let mut encoder = Encoder::new_gpu(&config, &images[0]).unwrap();
+    let Some(mut encoder) = refusing_encoder(&config, &images[0]) else {
+        return;
+    };
     let out = size::paced(&mut encoder, &images, 120, 90, |_| false);
-    let next = encoder.plan.hurried_fps();
-    plan::expect_fast(true);
+    let remembered = !plan::TAKES_FAST.swap(true, Ordering::Relaxed);
     assert_eq!(out.len(), 90, "no picture is lost");
     let keyframes: Vec<usize> = (0..90).filter(|&at| out[at].idr).collect();
     assert_eq!(
@@ -312,7 +333,7 @@ fn a_mac_that_gives_no_picture_at_the_high_rate_goes_on_at_the_former_one() {
         [0, 1],
         "the second session starts with the second picture"
     );
-    assert_eq!(next, Some(240.), "remembered for the next session");
+    assert!(remembered, "the next encoder is told the high rate again");
     let mut decoder = Decoder::default();
     for made in &out {
         decoder.decode(1, false, &made.bytes);

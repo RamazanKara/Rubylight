@@ -2,7 +2,9 @@
 //! transfers using the native bulk budget when connected.
 use super::super::{Feature, HostCapabilities};
 use super::*;
-use rubylight_native_api::timing_report::{Action, FETCH_BYTES, Request as Call, Status, TRANSFER};
+use rubylight_native_api::timing_report::{
+    Action, CHUNK_BYTES, FETCH_BYTES, Request as Call, Status, TRANSFER,
+};
 
 pub enum TimingReply {
     State(Status),
@@ -32,7 +34,7 @@ impl<P> crate::http::Client<P> {
             return Err(Error::NotFound(String::new()));
         }
         let data = serde_json::to_vec(call).map_err(|e| Error::Malformed(e.to_string()))?;
-        if data.len() > 16384 {
+        if data.len() > CHUNK_BYTES {
             return Err(Error::Io(std::io::ErrorKind::InvalidInput.into()));
         }
         if !matches!(call.action, Action::Append(_) | Action::Fetch { .. }) {

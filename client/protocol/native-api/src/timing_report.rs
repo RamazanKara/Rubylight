@@ -28,6 +28,9 @@ macro_rules! row {
             pub $field:Option<i64>,)*
         }
         impl $name {
+            #[cfg(test)]
+            #[allow(dead_code)]
+            fn maximum()->Self { Self { $($required:$bound.1,)+ $($field:Some($range.1),)* } }
             pub fn valid(&self) -> bool {
                 true $(&& ($bound.0..=$bound.1).contains(&self.$required))+
                 $(&& self.$field.is_none_or(|v| ($range.0..=$range.1).contains(&v)))*
@@ -181,6 +184,74 @@ pub struct Status {
     pub next: u32,
     pub bytes: u32,
 }
+/// Maximum complete JSON request, including the private stream identifier.
+pub const CHUNK_BYTES: usize = 16 * 1024;
+
+impl Request {
+    /// Deterministic across retries. The response cursor indexes these chunks,
+    /// so never derive the split from transport state or a previous attempt.
+    pub fn chunks(
+        &self,
+        pictures: &[Device],
+        seconds: &[Second],
+        clocks: &[Clock],
+        lost: u32,
+    ) -> Option<Vec<Chunk>> {
+        if pictures.len() > MAX_PICTURES || seconds.len() > MAX_SECONDS || clocks.len() > MAX_CLOCKS
+        {
+            return None;
+        }
+        let envelope = Self {
+            action: Action::Append(Chunk {
+                index: u32::MAX,
+                finished: Some(u32::MAX),
+                ..Default::default()
+            }),
+            version: self.version,
+            stream: self.stream.clone(),
+            attachment: self.attachment,
+            handle: self.handle,
+        };
+        let budget = CHUNK_BYTES.checked_sub(serde_json::to_vec(&envelope).ok()?.len())?;
+        let mut chunks = Vec::new();
+        let mut chunk = Chunk::default();
+        let mut used = 0;
+        let mut count = 0;
+        let mut scratch = Vec::new();
+        macro_rules! extend {
+            ($rows:ident) => {
+                for row in $rows {
+                    scratch.clear();
+                    serde_json::to_writer(&mut scratch, row).ok()?;
+                    // Charge a comma even for the first row in each array.
+                    let bytes = scratch.len() + 1;
+                    if bytes > budget {
+                        return None;
+                    }
+                    if count == CHUNK_ROWS || used + bytes > budget {
+                        chunks.push(chunk);
+                        chunk = Chunk {
+                            index: chunks.len() as u32,
+                            ..Default::default()
+                        };
+                        used = 0;
+                        count = 0;
+                    }
+                    used += bytes;
+                    count += 1;
+                    chunk.$rows.push(*row);
+                }
+            };
+        }
+        extend!(pictures);
+        extend!(seconds);
+        extend!(clocks);
+        chunk.finished = Some(lost);
+        chunks.push(chunk);
+        Some(chunks)
+    }
+}
+
 pub const CONTROL: &str = "/api/native/v1/stream/timing";
 pub const TRANSFER: &str = "/api/native/v1/stream/timing/transfer";
 pub const FETCH_BYTES: usize = 16 * 1024;
@@ -210,5 +281,51 @@ mod tests {
     }
     fn serde_json_for_test() -> Result<Device, serde_json::Error> {
         serde_json::from_str(r#"{"segment":0,"picture":0,"outcome":1,"name":"MARKER"}"#)
+    }
+}
+
+#[test]
+fn timing_report_maximum_row_chunks_fit_complete_json_requests() {
+    let mut request = Request {
+        version: MAJOR,
+        stream: "x".repeat(128),
+        attachment: u64::MAX,
+        handle: u64::MAX,
+        action: Action::Status,
+    };
+    let stamp = Some(DEADLINE_US + 10_000_000);
+    let picture = Device {
+        segment: 65535,
+        picture: COUNT.1,
+        outcome: 1,
+        first_packet_us: stamp,
+        assembled_us: stamp,
+        decoder_in_us: stamp,
+        decoder_out_us: stamp,
+        target_us: stamp,
+        release_us: stamp,
+        handoff_us: stamp,
+        render_us: stamp,
+        queue: Some(65535),
+        repaired: Some(65535),
+        missing: Some(65535),
+        evidence: Some(255),
+        reason: Some(255),
+    };
+    let second = Second::maximum();
+    let clock = Clock::maximum();
+    assert!(picture.valid() && second.valid() && clock.valid());
+    let chunks = request
+        .chunks(&[picture; 128], &[second; 121], &[clock; 480], u32::MAX)
+        .unwrap();
+    assert_eq!(chunks.iter().map(|c| c.pictures.len()).sum::<usize>(), 128);
+    assert_eq!(chunks.iter().map(|c| c.seconds.len()).sum::<usize>(), 121);
+    assert_eq!(chunks.iter().map(|c| c.clocks.len()).sum::<usize>(), 480);
+    assert_eq!(chunks.last().unwrap().finished, Some(u32::MAX));
+    for (i, c) in chunks.into_iter().enumerate() {
+        assert_eq!(c.index, i as u32);
+        assert!(c.pictures.len() + c.seconds.len() + c.clocks.len() <= CHUNK_ROWS);
+        request.action = Action::Append(c);
+        assert!(serde_json::to_vec(&request).unwrap().len() <= 16384);
     }
 }

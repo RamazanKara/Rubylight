@@ -25,9 +25,6 @@ pub enum Transport {
     Udp,
 }
 
-/// Port flag for Rubylight's native protocol v1 Play UDP endpoint (`base - 5`, `47984` by default).
-pub const FLAG_UDP_NATIVE: u32 = 0x1000;
-
 /// The ports with a flag, in flag order: `(flag, transport, port)`.
 pub const PORTS: [(u32, Transport, u16); 7] = [
     (0x0001, Transport::Tcp, 47984),
@@ -39,53 +36,8 @@ pub const PORTS: [(u32, Transport, u16); 7] = [
     (0x0800, Transport::Udp, 48010),
 ];
 
-/// [`PORTS`] plus the native protocol v1 Play UDP port (`47984`).
-pub const NATIVE_PORTS: [(u32, Transport, u16); 8] = [
-    (0x0001, Transport::Tcp, 47984),
-    (0x0002, Transport::Tcp, 47989),
-    (0x0004, Transport::Tcp, 48010),
-    (0x0100, Transport::Udp, 47998),
-    (0x0200, Transport::Udp, 47999),
-    (0x0400, Transport::Udp, 48000),
-    (0x0800, Transport::Udp, 48010),
-    (
-        FLAG_UDP_NATIVE,
-        Transport::Udp,
-        rubylight_protocol::native_ports::DEFAULT_PLAY_UDP,
-    ),
-];
-
 /// Every flag in [`PORTS`].
 pub const VALID_FLAGS: u32 = 0x0001 | 0x0002 | 0x0004 | 0x0100 | 0x0200 | 0x0400 | 0x0800;
-
-/// The ports active for the connectivity test (`native == false` matches [`PORTS`];
-/// `native == true` adds [`FLAG_UDP_NATIVE`] on `UDP 47984`).
-pub const fn ports(native: bool) -> &'static [(u32, Transport, u16)] {
-    if native { &NATIVE_PORTS } else { &PORTS }
-}
-
-/// The valid port flags for `native` (`false` matches [`VALID_FLAGS`]; `true` adds
-/// [`FLAG_UDP_NATIVE`]).
-pub const fn valid_flags(native: bool) -> u32 {
-    if native {
-        VALID_FLAGS | FLAG_UDP_NATIVE
-    } else {
-        VALID_FLAGS
-    }
-}
-
-/// The active ports shifted to a host's `base_port` (`47989` by default).
-pub fn ports_for_base(base_port: u16, native: bool) -> Vec<(u32, Transport, u16)> {
-    let shift = i32::from(base_port) - i32::from(rubylight_protocol::native_ports::DEFAULT_BASE_PORT);
-    ports(native)
-        .iter()
-        .filter_map(|&(flag, transport, default_port)| {
-            u16::try_from(i32::from(default_port) + shift)
-                .ok()
-                .map(|port| (flag, transport, port))
-        })
-        .collect()
-}
 
 /// How long a resolved address gets to accept a connection on the reference port.
 const REFERENCE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -95,8 +47,7 @@ const REFERENCE_TIMEOUT: Duration = Duration::from_secs(2);
 /// address it resolved to (IPv6 and IPv4 alike, so a broken IPv6 route is not every port's fault)
 /// accepted a connection on `reference_port`.
 pub fn test_client_connectivity(test_server: &str, reference_port: u16, flags: u32) -> u32 {
-    let native = rubylight_protocol::native_ports::ENABLED;
-    let flags = flags & valid_flags(native);
+    let flags = flags & VALID_FLAGS;
     if flags == 0 {
         return 0;
     }
@@ -106,7 +57,7 @@ pub fn test_client_connectivity(test_server: &str, reference_port: u16, flags: u
     let Some(server) = first_reachable(&addresses.collect::<Vec<_>>(), REFERENCE_TIMEOUT) else {
         return INCONCLUSIVE;
     };
-    let ports: Vec<_> = ports(native)
+    let ports: Vec<_> = PORTS
         .iter()
         .copied()
         .filter(|(flag, ..)| flags & flag != 0)
@@ -259,31 +210,5 @@ mod tests {
         assert_eq!(flags, VALID_FLAGS);
         assert_eq!(PORTS[0], (0x0001, Transport::Tcp, 47984));
         assert_eq!(PORTS[6], (0x0800, Transport::Udp, 48010));
-    }
-
-    #[test]
-    fn native_udp_port_is_gated_and_shifts_with_base_port() {
-        assert_eq!(ports(false), &PORTS);
-        assert_eq!(valid_flags(false), VALID_FLAGS);
-        assert_eq!(
-            ports(rubylight_protocol::native_ports::ENABLED),
-            &PORTS,
-            "default gate stays off"
-        );
-
-        assert_eq!(ports(true), &NATIVE_PORTS);
-        assert_eq!(valid_flags(true), VALID_FLAGS | FLAG_UDP_NATIVE);
-        assert!(
-            ports(true).contains(&(FLAG_UDP_NATIVE, Transport::Udp, 47984)),
-            "default native UDP port is 47984"
-        );
-
-        let moved_off = ports_for_base(48989, false);
-        assert_eq!(moved_off.len(), 7);
-        assert!(!moved_off.iter().any(|&(flag, ..)| flag == FLAG_UDP_NATIVE));
-
-        let moved_on = ports_for_base(48989, true);
-        assert_eq!(moved_on.len(), 8);
-        assert!(moved_on.contains(&(FLAG_UDP_NATIVE, Transport::Udp, 48984)));
     }
 }

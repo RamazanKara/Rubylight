@@ -35,7 +35,7 @@ fn pcs_end(host: &FakeHost) -> HostService {
             audio: port(&host.audio),
             control: host.control_port,
             mic: port(&host.mic),
-            native: 0,
+            native: false,
         },
         service: "127.0.0.1".parse().unwrap(),
         per_device_source: false,
@@ -170,7 +170,7 @@ fn a_stream_runs_over_a_path_beside_a_program_that_holds_the_pcs_port_numbers() 
         audio: udp[1],
         control: udp[2],
         mic: udp[3],
-        native: 0,
+        native: false,
     };
     streams_over_a_path("path-beside-rubylight", named, true);
 }
@@ -187,7 +187,7 @@ fn a_stream_runs_over_a_path_with_the_usual_port_numbers() {
         audio: 48000,
         control: 47999,
         mic: 48002,
-        native: 0,
+        native: false,
     };
     // Asked at an address no path has: at the path's own, connections of a run just before this one
     // may linger, which stop no path.

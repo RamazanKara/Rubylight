@@ -946,7 +946,7 @@ mod peer_guard_tests {
                 video: 47998,
                 audio: 48000,
                 mic: 0,
-                native: 0,
+                native: false,
             },
             device: "peer-guard-test".into(),
         };
@@ -1007,7 +1007,7 @@ mod peer_guard_tests {
                 video: 47998,
                 audio: 48000,
                 mic: 0,
-                native: 0,
+                native: false,
             },
             device: "peer-migration-test".into(),
         };

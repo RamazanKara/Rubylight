@@ -9,12 +9,10 @@ pub(super) struct Mapping {
     pub(super) port: u16,
 }
 
-#[cfg(test)]
-pub(super) fn mappings(config: &Config, ports: Ports) -> Vec<Mapping> {
-    mappings_with(config, ports, rubylight_protocol::native_ports::ENABLED)
-}
-
-pub(super) fn mappings_with(config: &Config, ports: Ports, native: bool) -> Vec<Mapping> {
+/// Streaming ports to forward on the router. Includes the native protocol v1 Play UDP port
+/// (`ports.https`, i.e. `base - 5`) only when the caller passes a bound `native_play` matching
+/// `ports.https` (and never adds a duplicate `(UDP, port)` entry).
+pub(super) fn mappings(config: &Config, ports: Ports, native_play: Option<u16>) -> Vec<Mapping> {
     let mut mappings = vec![
         Mapping {
             protocol: Protocol::TCP,
@@ -41,11 +39,16 @@ pub(super) fn mappings_with(config: &Config, ports: Ports, native: bool) -> Vec<
             port: ports.audio,
         },
     ];
-    if native {
-        mappings.push(Mapping {
+    if let Some(port) = native_play
+        && port == ports.https
+    {
+        let native = Mapping {
             protocol: Protocol::UDP,
-            port: ports.native_play(),
-        });
+            port,
+        };
+        if !mappings.contains(&native) {
+            mappings.push(native);
+        }
     }
     if config.boolean("stream_mic", true) {
         mappings.push(Mapping {
@@ -67,9 +70,9 @@ pub(super) fn mappings_with(config: &Config, ports: Ports, native: bool) -> Vec<
 pub(super) const WEBRTC_DISCOVERY_PORT: u16 = 8000;
 
 /// Browser guests' ports (docs/browser-guests.md): the guest page on its own port, and one media
-/// port per guest seat (plus the Browser UDP port `base + 2` when `native` is enabled). Never the
-/// console's port, the WebRTC signalling port or the owner's own media port.
-pub(super) fn guest_ports_with(config: &Config, ports: Ports, native: bool) -> Vec<Mapping> {
+/// port per guest seat. Never the console's port, the WebRTC signalling port or the owner's own
+/// media port.
+pub(super) fn guest_ports(config: &Config, ports: Ports) -> Vec<Mapping> {
     let media = config.webrtc_media_port();
     // A media port moved next to one of these (`webrtc_media_port = 7999` would reach UDP 8000
     // and 8001) leaves that seat unforwarded rather than open what must stay closed.
@@ -84,12 +87,6 @@ pub(super) fn guest_ports_with(config: &Config, ports: Ports, native: bool) -> V
         protocol: Protocol::TCP,
         port: ports.guest,
     }];
-    if native {
-        list.push(Mapping {
-            protocol: Protocol::UDP,
-            port: ports.native_browser(),
-        });
-    }
     list.extend(
         (0..crate::webrtc_bridge::MAX_GUESTS)
             .filter_map(|slot| media.checked_add(1 + slot))
@@ -103,17 +100,13 @@ pub(super) fn guest_ports_with(config: &Config, ports: Ports, native: bool) -> V
         .collect()
 }
 
-/// [`guest_ports_with`] while the WebRTC server that serves them is on.
-#[cfg(test)]
+/// [`guest_ports`] while the WebRTC server that serves them is on. The cleanup at host start
+/// uses [`guest_ports`] itself: a stop can leave them behind after the setting was turned off.
 pub(super) fn guest_mappings(config: &Config, ports: Ports) -> Vec<Mapping> {
-    guest_mappings_with(config, ports, rubylight_protocol::native_ports::ENABLED)
-}
-
-pub(super) fn guest_mappings_with(config: &Config, ports: Ports, native: bool) -> Vec<Mapping> {
     if !config.webrtc_server() {
         return Vec::new();
     }
-    guest_ports_with(config, ports, native)
+    guest_ports(config, ports)
 }
 
 /// The guest leases written to the profile ([`LeaseRecord`]).
@@ -311,41 +304,25 @@ impl LeaseRecord {
     }
 }
 
-/// The ports to map now: the streaming ports while `upnp` is on, and the browser guests' only
-/// while a link needs them: a link made for the internet (whatever `upnp` says), or with `upnp`
-/// on any link that works or guest who watches (`guests_open`).
+/// The ports to map now: the streaming ports while `upnp` is on (including `native_play` only
+/// when the caller has actually bound that UDP socket), and the browser guests' only while a link
+/// needs them: a link made for the internet (whatever `upnp` says), or with `upnp` on any link
+/// that works or guest who watches (`guests_open`).
 pub(super) fn wanted_now(
     config: &Config,
     ports: Ports,
     upnp: bool,
     guests_open: bool,
     guests_internet: bool,
-) -> (Vec<Mapping>, Vec<Mapping>) {
-    wanted_now_with(
-        config,
-        ports,
-        upnp,
-        guests_open,
-        guests_internet,
-        rubylight_protocol::native_ports::ENABLED,
-    )
-}
-
-pub(super) fn wanted_now_with(
-    config: &Config,
-    ports: Ports,
-    upnp: bool,
-    guests_open: bool,
-    guests_internet: bool,
-    native: bool,
+    native_play: Option<u16>,
 ) -> (Vec<Mapping>, Vec<Mapping>) {
     let stream = if upnp {
-        mappings_with(config, ports, native)
+        mappings(config, ports, native_play)
     } else {
         Vec::new()
     };
     let guest = if guests_internet || (upnp && guests_open) {
-        guest_mappings_with(config, ports, native)
+        guest_mappings(config, ports)
     } else {
         Vec::new()
     };

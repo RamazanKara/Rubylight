@@ -236,6 +236,7 @@ pub fn port_forward(h: Shared, bind: IpAddr) -> Option<PortForward> {
                     upnp,
                     h.guest_net.open(),
                     h.guest_net.internet_wanted(),
+                    h.native_play_port(),
                 );
                 // The cleanup deletes guest ports this host held: a guest link's map requests
                 // wait for it, so its deletes never race them.

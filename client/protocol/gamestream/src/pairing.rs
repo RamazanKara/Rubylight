@@ -388,7 +388,7 @@ mod tests {
                 audio: 48000,
                 control: 47999,
                 mic: 48002,
-                native: 0,
+                native: false,
             };
             overlay::host_ports(bind.into(), ports, |_| true);
             overlay::init_host(&root.join("host")).unwrap();

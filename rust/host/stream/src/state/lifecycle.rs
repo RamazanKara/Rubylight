@@ -912,6 +912,7 @@ impl Host {
             config_version: Default::default(),
             config_save: Mutex::new(()),
             port_override: port,
+            native_play_port: std::sync::atomic::AtomicU16::new(0),
             identity,
             console,
             paired: RwLock::new(paired),

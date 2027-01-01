@@ -483,8 +483,6 @@ const reachFixture = (over = {}) => ({
 
 test('an internet invite names the guest ports and takes the address the host found', () => {
   assert.equal(guests.guestPorts(47991, [8005, 8002, 8003, 8004]), 'TCP 47991, UDP 8002-8005');
-  assert.equal(guests.guestPorts(47991, [8005, 8002, 8003, 8004, 47991]), 'TCP 47991, UDP 8002-8005, UDP 47991');
-  assert.equal(guests.guestPorts(48591, [8002, 8003, 8004, 8005, 48591]), 'TCP 48591, UDP 8002-8005, UDP 48591');
   assert.equal(guests.guestPorts(47991, [8002, 8009]), 'TCP 47991, UDP 8002, UDP 8009');
   assert.equal(guests.guestPorts(47991, []), 'TCP 47991');
   assert.deepEqual(guests.AUDIENCES.map((a) => a.value), ['local', 'internet']);

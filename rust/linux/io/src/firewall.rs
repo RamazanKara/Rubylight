@@ -49,7 +49,7 @@ fn lets_in_with(open: &[String], ports: &Ports, native: bool) -> bool {
         && [ports.video, ports.control, ports.audio]
             .into_iter()
             .all(|port| open("udp", port))
-        && (!native || open("udp", ports.native_play()))
+        && (!native || open("udp", ports.https))
 }
 
 /// The words after `key:` in what firewall-cmd says of a zone or a service.
@@ -122,20 +122,6 @@ enum Access {
 }
 
 /// Only unconditional openings count. A rich rule may apply to another address.
-#[cfg(test)]
-fn zone_lets_in(
-    zone: &str,
-    ports: &Ports,
-    service: impl Fn(&str) -> Result<String>,
-) -> Result<Access> {
-    zone_lets_in_with(
-        zone,
-        ports,
-        rubylight_protocol::native_ports::ENABLED,
-        service,
-    )
-}
-
 fn zone_lets_in_with(
     zone: &str,
     ports: &Ports,
@@ -257,11 +243,6 @@ fn firewalld_problem(ports: &Ports) -> Result<Option<String>> {
     check_zones(ports, &advertised_interfaces()?, firewalld)
 }
 
-#[cfg(test)]
-fn firewalld_message(zones: &[String], ports: &Ports) -> String {
-    firewalld_message_with(zones, ports, rubylight_protocol::native_ports::ENABLED)
-}
-
 fn firewalld_message_with(zones: &[String], ports: &Ports, native: bool) -> String {
     let commands: String = zones
         .iter()
@@ -277,12 +258,7 @@ fn firewalld_command_with(zone: &str, ports: &Ports, native: bool) -> String {
     if native {
         format!(
             "sudo firewall-cmd --permanent --zone={zone} --add-port={}/tcp --add-port={}/tcp --add-port={}/tcp --add-port={}/udp --add-port={}-{}/udp && ",
-            ports.https,
-            ports.http,
-            ports.rtsp,
-            ports.native_play(),
-            ports.video,
-            ports.audio
+            ports.https, ports.http, ports.rtsp, ports.https, ports.video, ports.audio
         )
     } else {
         format!(
@@ -294,11 +270,6 @@ fn firewalld_command_with(zone: &str, ports: &Ports, native: bool) -> String {
 
 /// ufw's user.rules stores one tuple per rule. Lists and ranges can span
 /// multiple lines, and the same base port can change every required port.
-#[cfg(test)]
-fn ufw_access(rules: &str, ports: &Ports) -> Access {
-    ufw_access_with(rules, ports, rubylight_protocol::native_ports::ENABLED)
-}
-
 fn ufw_access_with(rules: &str, ports: &Ports, native: bool) -> Access {
     let mut entries = Vec::new();
     for line in rules
@@ -373,7 +344,7 @@ fn ufw_problem_with(
     }
     let rules = read("/etc/ufw/user.rules").ok()?;
     let udp_start = if native {
-        format!("{},{}", ports.native_play(), ports.video)
+        format!("{},{}", ports.https, ports.video)
     } else {
         ports.video.to_string()
     };

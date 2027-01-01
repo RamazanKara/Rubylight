@@ -225,14 +225,36 @@ class LinuxPackaging(unittest.TestCase):
         repo = ROOT.parent.parent
         module = (ROOT.parent / 'nix/module.nix').read_text(encoding='utf-8')
         gate = (repo / 'client/protocol/core/src/native_ports.rs').read_text(encoding='utf-8')
-        self.assertIn('../../client/protocol/core/src/native_ports.rs', module)
-        self.assertIn('allowedUDPPorts = lib.optionals nativePortsEnabled [ 47984 ];', module)
-        # Regex in module.nix matches the exact constant declaration and stays off today.
-        pattern = re.search(r'builtins\.match "([^"]+)"', module)
-        self.assertIsNotNone(pattern)
-        self.assertIsNone(re.fullmatch(pattern[1], gate, re.DOTALL))
-        enabled = gate.replace('pub const ENABLED: bool = false;', 'pub const ENABLED: bool = true;', 1)
-        self.assertIsNotNone(re.fullmatch(pattern[1], enabled, re.DOTALL))
+        # Nix must not parse Rust source text directly; it keeps a local boolean checked here.
+        self.assertNotIn('builtins.readFile', module)
+        self.assertNotIn('builtins.match', module)
+        self.assertNotIn('native_ports.rs', module.split('nativePortsEnabled =', 1)[1])
+        rust_pattern = r'(?m)^pub const ENABLED: bool = (true|false);$'
+        nix_pattern = r'(?m)^\s*nativePortsEnabled = (true|false);$'
+        rust_matches = re.findall(rust_pattern, gate)
+        nix_matches = re.findall(nix_pattern, module)
+        self.assertEqual(len(rust_matches), 1, rust_matches)
+        self.assertEqual(len(nix_matches), 1, nix_matches)
+        self.assertEqual(nix_matches[0], rust_matches[0])
+        # Anchored regex ignores comments and catches any mismatch between Rust and Nix.
+        self.assertEqual(
+            re.findall(rust_pattern, f'// pub const ENABLED: bool = true;\n{gate}'),
+            rust_matches,
+        )
+        flipped = gate.replace(
+            f'pub const ENABLED: bool = {rust_matches[0]};',
+            f'pub const ENABLED: bool = {"true" if rust_matches[0] == "false" else "false"};',
+            1,
+        )
+        self.assertNotEqual(re.findall(rust_pattern, flipped)[0], nix_matches[0])
+        # While off, allowedUDPPorts is omitted via mkIf rather than assigned [],
+        # and the whole firewall block stays gated on cfg.openFirewall.
+        self.assertNotIn('lib.optionals nativePortsEnabled', module)
+        self.assertRegex(
+            module,
+            r'networking\.firewall = mkIf cfg\.openFirewall \([\s\S]*?'
+            r'mkIf nativePortsEnabled\s*\{\s*allowedUDPPorts\s*=\s*\[\s*47984\s*\];\s*\}',
+        )
 
 
 if __name__ == '__main__':

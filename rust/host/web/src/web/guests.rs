@@ -39,13 +39,11 @@ pub(super) fn handle(
         ("GET", "/api/guests") => {
             let (port, media) = {
                 let config = h.config.read().unwrap();
-                let ports = config.ports().ok();
-                let media = guest_media_ports(
-                    &config,
-                    ports,
-                    rubylight_protocol::native_ports::ENABLED,
-                );
-                (ports.map(|ports| ports.guest), media)
+                let media = config.webrtc_media_port();
+                let media: Vec<u16> = (1..=MAX_GUESTS)
+                    .filter_map(|seat| media.checked_add(seat))
+                    .collect();
+                (config.ports().map(|ports| ports.guest), media)
             };
             let svc = h.webrtc_service();
             let mut status = svc
@@ -60,7 +58,7 @@ pub(super) fn handle(
                         "room": Value::Null,
                     })
                 });
-            status["port"] = json!(port);
+            status["port"] = json!(port.ok());
             status["media_ports"] = json!(media);
             status["room_options"] = svc
                 .as_ref()
@@ -320,46 +318,4 @@ fn signed_in_username(h: &Shared, headers: &HeaderMap) -> Option<String> {
         .unwrap()
         .as_ref()
         .map(|creds| creds.username.clone())
-}
-
-/// UDP media ports advertised by `GET /api/guests`: WebRTC guest seats (`webrtc_media_port + 1..=4`),
-/// plus the browser WebTransport UDP port (`base + 2`) when native ports are enabled.
-fn guest_media_ports(
-    config: &butterpollo_config::config::Config,
-    ports: Option<butterpollo_config::config::Ports>,
-    native: bool,
-) -> Vec<u16> {
-    let media = config.webrtc_media_port();
-    let mut list: Vec<u16> = (1..=MAX_GUESTS)
-        .filter_map(|seat| media.checked_add(seat))
-        .collect();
-    if native
-        && let Some(ports) = ports
-        && !list.contains(&ports.native_browser())
-    {
-        list.push(ports.native_browser());
-    }
-    list
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use butterpollo_config::config::{Config, Ports};
-
-    #[test]
-    fn guest_media_ports_adds_browser_udp_only_when_native_is_enabled() {
-        let config = Config::default();
-        for (base, browser_udp) in [(47989u16, 47991u16), (48589, 48591)] {
-            let ports = Ports::from_base(base);
-            assert_eq!(
-                guest_media_ports(&config, Some(ports), false),
-                vec![8002, 8003, 8004, 8005]
-            );
-            assert_eq!(
-                guest_media_ports(&config, Some(ports), true),
-                vec![8002, 8003, 8004, 8005, browser_udp]
-            );
-        }
-    }
 }

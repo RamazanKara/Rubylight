@@ -614,7 +614,9 @@ impl ClientTunnel {
                     if let Some(reply) =
                         probes.as_mut().and_then(crate::overlay::Probes::next_reply)
                         && reply.session == path.target.session
-                        && reply.ports == Some(path.target.ports)
+                        && reply
+                            .ports
+                            .is_some_and(|ports| ports.same_tunnel(&path.target.ports))
                     {
                         path.tunnel.add_candidates(&reply.endpoints);
                     }

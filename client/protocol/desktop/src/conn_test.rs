@@ -20,34 +20,6 @@ const TIMEOUT: Duration = Duration::from_secs(3);
 /// over UDP.
 pub const TCP_PORTS: [u16; 3] = [47984, 47989, 48010];
 pub const UDP_PORTS: [u16; 4] = [47998, 47999, 48000, 48010];
-/// [`UDP_PORTS`] plus the native protocol v1 Play UDP port (`base - 5`, `47984`).
-pub const NATIVE_UDP_PORTS: [u16; 5] = [
-    rubylight_protocol::native_ports::DEFAULT_PLAY_UDP,
-    47998,
-    47999,
-    48000,
-    48010,
-];
-
-/// UDP ports probed by the network test (`native == false` matches [`UDP_PORTS`];
-/// `native == true` adds `UDP 47984`).
-pub const fn udp_ports(native: bool) -> &'static [u16] {
-    if native {
-        &NATIVE_UDP_PORTS
-    } else {
-        &UDP_PORTS
-    }
-}
-
-/// UDP ports shifted to a host's `base_port` (`47989` by default).
-#[cfg(test)]
-pub fn udp_ports_for_base(base_port: u16, native: bool) -> Vec<u16> {
-    let shift = i32::from(base_port) - i32::from(rubylight_protocol::native_ports::DEFAULT_BASE_PORT);
-    udp_ports(native)
-        .iter()
-        .filter_map(|&port| u16::try_from(i32::from(port) + shift).ok())
-        .collect()
-}
 /// A UDP probe is as large as a stream's packets, so a path that drops those fails here too.
 const PROBE_SIZE: usize = 1040;
 const PROBE_TEXT: &[u8] = b"moonlight-ctest";
@@ -79,11 +51,8 @@ pub fn run(server: &str) -> Outcome {
             TcpStream::connect_timeout(&SocketAddr::new(address, port), TIMEOUT).is_ok()
         })
     });
-    let udp: Vec<_> = udp_ports(rubylight_protocol::native_ports::ENABLED)
-        .iter()
-        .copied()
-        .map(|port| std::thread::spawn(move || udp_answers(SocketAddr::new(address, port))))
-        .collect();
+    let udp = UDP_PORTS
+        .map(|port| std::thread::spawn(move || udp_answers(SocketAddr::new(address, port))));
     let open: Vec<bool> = tcp
         .into_iter()
         .chain(udp)
@@ -174,20 +143,5 @@ mod tests {
     #[test]
     fn a_server_that_cannot_be_found_says_nothing_is_known() {
         assert_eq!(run("nightjar-conntest.invalid"), Outcome::Unknown);
-    }
-
-    #[test]
-    fn native_udp_port_is_gated_and_shifts_with_base_port() {
-        assert_eq!(udp_ports(false), &UDP_PORTS);
-        assert_eq!(
-            udp_ports(rubylight_protocol::native_ports::ENABLED),
-            &UDP_PORTS
-        );
-        assert_eq!(udp_ports(true), &[47984, 47998, 47999, 48000, 48010]);
-        assert_eq!(udp_ports_for_base(48989, false), [48998, 48999, 49000, 49010]);
-        assert_eq!(
-            udp_ports_for_base(48989, true),
-            [48984, 48998, 48999, 49000, 49010]
-        );
     }
 }

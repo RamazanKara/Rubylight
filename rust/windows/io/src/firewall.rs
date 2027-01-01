@@ -108,7 +108,7 @@ fn needed_with(base_port: u16, native: bool) -> Vec<(i32, u16)> {
         (udp, ports.audio),
     ];
     if native {
-        list.push((udp, ports.native_play()));
+        list.push((udp, ports.https));
     }
     list
 }

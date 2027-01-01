@@ -76,20 +76,9 @@ export const AUDIENCES: readonly { value: Audience; label: string }[] = [
 
 /** "TCP 47991, UDP 8002-8005" for the guest ports, as the dialog names them. */
 export function guestPorts(port: number | null, mediaPorts: readonly number[]): string {
-  const unique = [...new Set(mediaPorts)].sort((a, b) => a - b);
-  const runs: number[][] = [];
-  for (const p of unique) {
-    const last = runs[runs.length - 1];
-    if (last && p === last[last.length - 1]! + 1) last.push(p);
-    else runs.push([p]);
-  }
-  const udp = runs
-    .map((sorted) =>
-      sorted.length > 1
-        ? `UDP ${sorted[0]}-${sorted[sorted.length - 1]}`
-        : sorted.map((p) => `UDP ${p}`).join(', '),
-    )
-    .join(', ');
+  const sorted = [...mediaPorts].sort((a, b) => a - b);
+  const contiguous = sorted.every((p, i) => i === 0 || p === (sorted[i - 1] ?? NaN) + 1);
+  const udp = !sorted.length ? '' : contiguous && sorted.length > 1 ? `UDP ${sorted[0]}-${sorted[sorted.length - 1]}` : sorted.map((p) => `UDP ${p}`).join(', ');
   return [port === null ? '' : `TCP ${port}`, udp].filter(Boolean).join(', ');
 }
 

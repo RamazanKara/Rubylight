@@ -47,8 +47,8 @@ pub struct InvitePorts {
     pub control: u16,
     /// 0 when the host takes no microphone.
     pub mic: u16,
-    /// Native protocol v1 Play UDP port (`base - 5`, `47984` by default); 0 while off or omitted.
-    pub native: u16,
+    /// Whether the host advertises its native protocol v1 Play UDP endpoint (`http - 5`).
+    pub native: bool,
 }
 
 /// A friend's invitation.
@@ -134,6 +134,11 @@ fn list<T: core::str::FromStr>(text: &str, max: usize) -> Option<Vec<T>> {
 
 impl InviteUri {
     pub fn to_uri(&self) -> String {
+        self.to_uri_with(crate::native_ports::ENABLED)
+    }
+
+    /// [`Self::to_uri`] with the native-ports gate toggled explicitly.
+    pub fn to_uri_with(&self, native_enabled: bool) -> String {
         let mut out = String::from(PREFIX);
         let _ = write!(out, "v={VERSION}&k=");
         push_hex(&mut out, &self.secret);
@@ -151,8 +156,11 @@ impl InviteUri {
             "&ports={},{},{},{},{},{},{}",
             p.http, p.https, p.rtsp, p.video, p.audio, p.control, p.mic
         );
-        if p.native != 0 {
-            let _ = write!(out, "&np={}", p.native);
+        if native_enabled
+            && p.native
+            && let Some(port) = crate::native_ports::play_port(p.http)
+        {
+            let _ = write!(out, "&np={port}");
         }
         if let Some(session) = self.session {
             out.push_str("&s=");
@@ -253,6 +261,11 @@ impl InviteUri {
     /// percent escape or address, text that is not UTF-8 and a repeated key reject it. Unknown
     /// keys are ignored.
     pub fn parse(uri: &str) -> Option<Self> {
+        Self::parse_with(uri, crate::native_ports::ENABLED)
+    }
+
+    /// [`Self::parse`] with the native-ports gate toggled explicitly.
+    pub fn parse_with(uri: &str, native_enabled: bool) -> Option<Self> {
         let uri = uri.trim();
         if uri.len() > MAX_LEN {
             return None;
@@ -295,9 +308,12 @@ impl InviteUri {
         if http == 0 || https == 0 {
             return None;
         }
-        let native = match take("np") {
-            Some(text) => number::<u16>(&text)?,
-            None => 0,
+        let native = if native_enabled {
+            take("np")
+                .and_then(|text| number::<u16>(&text))
+                .is_some_and(|port| crate::native_ports::matches_play_port(http, port))
+        } else {
+            false
         };
         let session = match take("s") {
             Some(text) => Some(hex16(&text)?),
@@ -382,7 +398,7 @@ mod tests {
                 audio: 48000,
                 control: 47999,
                 mic: 0,
-                native: 0,
+                native: false,
             },
             session: Some([7; 16]),
             endpoints: vec![
@@ -511,20 +527,28 @@ mod tests {
     }
 
     #[test]
-    fn native_udp_port_is_omitted_when_zero_and_round_trips_via_np() {
+    fn native_udp_port_is_gated_and_validates_against_host_base_port() {
         let off = invite();
         let off_uri = off.to_uri();
         assert!(!off_uri.contains("&np="));
         assert_eq!(InviteUri::parse(&off_uri), Some(off.clone()));
 
-        let mut on = off;
-        on.ports.native = 47984;
-        let on_uri = on.to_uri();
-        assert!(on_uri.contains("&np=47984"), "{on_uri}");
-        assert_eq!(InviteUri::parse(&on_uri), Some(on));
+        // While off: encoding never emits &np= even if native is true, and incoming np values
+        // (valid, mismatched, bad, out-of-range) are ignored like any unknown key.
+        let mut flagged = off.clone();
+        flagged.ports.native = true;
+        assert_eq!(flagged.to_uri(), off_uri);
+        for suffix in ["&np=47984", "&np=12345", "&np=0", "&np=bad", "&np=70000"] {
+            let parsed = InviteUri::parse(&format!("{off_uri}{suffix}")).expect(suffix);
+            assert!(!parsed.ports.native, "{suffix}");
+        }
 
-        // Changed base port (48989 -> native UDP 48984).
-        let mut moved = invite();
+        // While on: exact matching np round-trips for default and changed base ports.
+        let on_uri = flagged.to_uri_with(true);
+        assert!(on_uri.contains("&np=47984"), "{on_uri}");
+        assert_eq!(InviteUri::parse_with(&on_uri, true), Some(flagged));
+
+        let mut moved = off;
         moved.ports = InvitePorts {
             http: 48989,
             https: 48984,
@@ -533,9 +557,23 @@ mod tests {
             audio: 49000,
             control: 48999,
             mic: 49002,
-            native: 48984,
+            native: true,
         };
-        assert_eq!(InviteUri::parse(&moved.to_uri()), Some(moved));
-        assert_eq!(InviteUri::parse(&format!("{off_uri}&np=bad")), None);
+        let moved_uri = moved.to_uri_with(true);
+        assert!(moved_uri.contains("&np=48984"), "{moved_uri}");
+        assert_eq!(InviteUri::parse_with(&moved_uri, true), Some(moved));
+
+        // While on: mismatched, zero, out-of-range, or malformed np clears native availability
+        // while preserving the legacy invite route.
+        for suffix in ["&np=12345", "&np=0", "&np=bad", "&np=70000", "&np="] {
+            let parsed = InviteUri::parse_with(&format!("{off_uri}{suffix}"), true).expect(suffix);
+            assert!(!parsed.ports.native, "{suffix}");
+            assert_eq!(parsed.ports.http, 47989);
+        }
+        // Duplicate keys are still rejected as before.
+        assert_eq!(
+            InviteUri::parse_with(&format!("{off_uri}&np=47984&np=47984"), true),
+            None
+        );
     }
 }

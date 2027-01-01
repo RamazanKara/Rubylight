@@ -515,7 +515,7 @@ async fn browser_guest_ports_are_forwarded_while_a_link_needs_them_and_removed_a
         let (record, directory) = guest_record();
         let config = Config::parse(config).unwrap();
         // An internet link works.
-        let (stream, guests) = wanted_now(&config, ports, upnp, true, true);
+        let (stream, guests) = wanted_now(&config, ports, upnp, true, true, None);
         let wanted: Vec<Mapping> = stream.iter().chain(&guests).copied().collect();
         let outcome = apply(
             &gateway,
@@ -534,7 +534,7 @@ async fn browser_guest_ports_are_forwarded_while_a_link_needs_them_and_removed_a
             assert_eq!(state.lock().unwrap().rows.len(), expected.len());
         }
         // The link is gone and nobody watches: the guest ports go, the streaming ports stay.
-        let (stream, guests) = wanted_now(&config, ports, upnp, false, false);
+        let (stream, guests) = wanted_now(&config, ports, upnp, false, false, None);
         assert!(guests.is_empty());
         let outcome = apply(
             &gateway,

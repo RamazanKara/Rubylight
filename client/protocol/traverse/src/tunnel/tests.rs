@@ -456,7 +456,7 @@ fn closing_a_device_tunnel_releases_media_ports_promptly_and_reconnect_retries()
         audio: probe_udp(),
         control: probe_udp(),
         mic: probe_udp(),
-        native: 0,
+        native: false,
     };
     let make_config = || ClientConfig {
         host_id: "net02-restart-host".into(),
@@ -946,7 +946,7 @@ fn host_bridge_skips_zero_ports_and_drops_unauthorized_udp_injections() {
         audio: 0,
         control: 0,
         mic: 0,
-        native: 0,
+        native: false,
     };
     let local = bindable_loopback("127.0.0.6".parse().unwrap());
     if local == IpAddr::from([127, 0, 0, 1]) {

@@ -8,11 +8,9 @@
 let
   cfg = config.services.rubylight;
   inherit (lib) mkOption mkEnableOption mkIf types;
-  # Follow the single native-ports gate in client/protocol/core/src/native_ports.rs.
-  nativePortsFile = ../../client/protocol/core/src/native_ports.rs;
-  nativePortsEnabled =
-    builtins.pathExists nativePortsFile
-    && builtins.match ".*pub const ENABLED: bool = true;.*" (builtins.readFile nativePortsFile) != null;
+  # Keep in sync with `pub const ENABLED: bool` in client/protocol/core/src/native_ports.rs
+  # (verified by tools/test_linux_packaging.py).
+  nativePortsEnabled = false;
 in
 {
   options.services.rubylight = {
@@ -74,20 +72,26 @@ in
         security.rtkit.enable = lib.mkDefault true;
         hardware.graphics.enable = lib.mkDefault true;
 
-        networking.firewall = mkIf cfg.openFirewall {
-          allowedTCPPorts = [
-            47984
-            47989
-            48010
-          ];
-          allowedUDPPorts = lib.optionals nativePortsEnabled [ 47984 ];
-          allowedUDPPortRanges = [
+        networking.firewall = mkIf cfg.openFirewall (
+          lib.mkMerge [
             {
-              from = 47998;
-              to = 48000;
+              allowedTCPPorts = [
+                47984
+                47989
+                48010
+              ];
+              allowedUDPPortRanges = [
+                {
+                  from = 47998;
+                  to = 48000;
+                }
+              ];
             }
-          ];
-        };
+            (mkIf nativePortsEnabled {
+              allowedUDPPorts = [ 47984 ];
+            })
+          ]
+        );
       }
       (mkIf (cfg.beforeSignIn != [ ]) {
         users.users = lib.genAttrs cfg.beforeSignIn (_: {

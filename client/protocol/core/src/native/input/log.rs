@@ -73,6 +73,9 @@ pub struct InputSender {
     body: Vec<u8>,
     /// The last focus: its lease, 0 before the first, and its surface.
     lease: u16,
+    // A round confirmation can arrive before the reliable FocusLost.
+    // Only an automatic resume inherits the previous lease's revocation.
+    resumed_from: Option<u16>,
     surface: Option<u16>,
     lost: bool,
     /// High-water mark, monotonic deadline and whether we already tried recovery.
@@ -97,6 +100,7 @@ impl Default for InputSender {
             message: Vec::new(),
             body: Vec::with_capacity(256),
             lease: 0,
+            resumed_from: None,
             surface: None,
             lost: false,
             applied: 0,
@@ -147,6 +151,7 @@ impl InputSender {
             self.surface = None;
         } else if let Some(surface) = self.surface {
             let previous = self.lease;
+            self.resumed_from = Some(previous);
             self.lease = after(previous);
             self.log_edge(MOUSE, self.lease, surface, What::Resume(previous));
         }
@@ -312,6 +317,7 @@ impl InputSender {
         let taken = self.log_edge(MOUSE, lease, surface, what);
         if taken == Taken::Logged {
             (self.lease, self.surface) = (lease, Some(surface));
+            self.resumed_from = None;
             self.lost = false;
             for device in KEYBOARD..CONTROLLER {
                 self.log.forget(device);
@@ -324,7 +330,7 @@ impl InputSender {
     /// focus. Only a deliberate [`Self::focus`] may ask again. `None` when a later focus has
     /// overtaken it. Still send releases in this round, but never try to restore this lease.
     pub fn lost(&mut self, lease: u16) -> Option<u16> {
-        if lease != self.lease || self.surface.is_none() {
+        if (lease != self.lease && self.resumed_from != Some(lease)) || self.surface.is_none() {
             return None;
         }
         self.lost = true;

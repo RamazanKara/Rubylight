@@ -423,6 +423,10 @@ fn native_input_round_feedback_before_focus_lost() {
     assert!(sender.log.write(2, &mut bytes));
     take(&mut rx, &mut devices, &mut pc, &bytes);
     assert!(pc.held[0], "round feedback displaced the first sign-in key");
+    assert!(
+        sender.log.lost(lease).is_none(),
+        "old loss crossed a deliberate change of focus"
+    );
 }
 
 #[test]

@@ -31,6 +31,7 @@ fn desktop_permission_rechecks_revision_before_asking_and_before_accepting() {
             4,
             &device.id,
             move || Ok(original.clone()),
+            || true,
             |_| panic!("stale revision reached the user")
         ),
         Err(AccessError::Conflict)
@@ -38,10 +39,15 @@ fn desktop_permission_rechecks_revision_before_asking_and_before_accepting() {
     for change in ["rename", "disable", "unpair", "revision", "unchanged"] {
         let current = Arc::new(Mutex::new(snapshot.clone()));
         let read = current.clone();
+        let reads = std::cell::Cell::new(0);
         let decision = ask_desktop(
             5,
             &device.id,
-            move || Ok(read.lock().unwrap().clone()),
+            || {
+                reads.set(reads.get() + 1);
+                Ok(read.lock().unwrap().clone())
+            },
+            || true,
             |prompt| {
                 assert!(prompt.body().contains("01234567"));
                 assert!(prompt.body().contains("same name"));
@@ -55,11 +61,15 @@ fn desktop_permission_rechecks_revision_before_asking_and_before_accepting() {
                         _ => {}
                     }
                 }
-                assert_eq!(prompt.current(), change == "unchanged");
+                for _ in 0..50 {
+                    assert!(prompt.current());
+                }
+                assert_eq!(reads.get(), 1);
                 prompt.allow_once();
                 true
             },
         );
+        assert_eq!(reads.get(), 2);
         assert_eq!(decision.is_ok(), change == "unchanged");
     }
 }

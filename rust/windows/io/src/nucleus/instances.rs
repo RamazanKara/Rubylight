@@ -186,6 +186,7 @@ struct Slot {
     window: Option<u64>,
     /// The last one there was: on a locked PC none is seen.
     last: Option<u64>,
+    requested_size: Option<(u32, u32)>,
     tries: u32,
     stuck: bool,
     gone: bool,
@@ -241,6 +242,7 @@ impl Keeper {
                     tree: BTreeSet::new(),
                     window: None,
                     last: None,
+                    requested_size: None,
                     tries: 0,
                     stuck: false,
                     gone: false,
@@ -492,6 +494,13 @@ impl Keeper {
             let Some(&(width, height)) = sizes.get(index).or(sizes.first()) else {
                 continue;
             };
+            // A game that resisted the PC's initial size may accept the
+            // player's. Give each new request its own placement attempts.
+            if slot.requested_size != Some((width, height)) {
+                slot.requested_size = Some((width, height));
+                slot.stuck = false;
+                slot.tries = 0;
+            }
             // Spaced for the widest stream so windows of different sizes
             // never overlap.
             let widest = sizes.iter().map(|s| s.0).max().unwrap_or(width);

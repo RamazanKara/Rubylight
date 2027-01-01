@@ -183,7 +183,7 @@ A second desktop on the same PC, for your editor, terminal and folders, from a l
 
 Claude, Codex or Cursor can use the PC once you approve it. You see every action, moving your own mouse ends the session, and `Ctrl+Alt+Esc` locks the assistant out until you allow it again.
 
-[Set it up](docs/mcp-computer-use.md#set-it-up) · [Let an assistant find out why a stream stutters](docs/ai-troubleshooting.md) · [`.mcp.json`](.mcp.json)
+[Set up an AI assistant](docs/ai-troubleshooting.md#set-it-up) · [Screen control and taking over](docs/ai-troubleshooting.md#use-a-screen)
 
 ## Mac
 

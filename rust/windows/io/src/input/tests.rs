@@ -70,15 +70,20 @@ fn calls() -> Vec<Vec<INPUT>> {
 }
 
 #[test]
-fn desktop_permission_blocks_a_pending_button_even_below_the_stream_queue() {
+fn desktop_permission_delivers_a_button_pair_after_the_dialog_closes() {
+    use crate::workstation::approval::*;
     let device = recording();
-    let input = [Injector::button(1, true)];
-    let dialog = crate::workstation::approval::try_local_approval().unwrap();
-    assert_eq!(device.deliver(&input, &[], None), 0);
-    assert!(calls().is_empty());
-    drop(dialog);
-    assert_eq!(device.deliver(&input, &[], None), 1);
-    assert_eq!(calls().len(), 1);
+    let dialog = try_local_approval().unwrap();
+    let closing = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        assert!(try_console_input().is_none());
+        drop(dialog);
+    });
+    for down in [true, false] {
+        assert_eq!(device.deliver(&[Injector::button(1, down)], &[], None), 1);
+    }
+    closing.join().unwrap();
+    assert_eq!(calls().len(), 2);
 }
 
 fn mouse_calls() -> Vec<Vec<(i32, i32, u32, MOUSE_EVENT_FLAGS)>> {

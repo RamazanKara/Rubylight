@@ -5,7 +5,14 @@ mod console;
 
 use butterpollo_session::workstation::provider::approval::ApprovalRequest;
 use console::Console;
-use std::cell::{Cell, RefCell};
+use std::{
+    cell::{Cell, RefCell},
+    sync::{
+        Mutex,
+        atomic::{AtomicIsize, Ordering},
+    },
+    time::{Duration, Instant},
+};
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, RECT, WPARAM},
@@ -21,7 +28,10 @@ use windows::{
                 WTSUnRegisterSessionNotification,
             },
         },
-        UI::{Input::KeyboardAndMouse::GetFocus, WindowsAndMessaging::*},
+        UI::{
+            Input::KeyboardAndMouse::{EnableWindow, GetFocus},
+            WindowsAndMessaging::*,
+        },
     },
     core::{PCWSTR, w},
 };
@@ -37,6 +47,7 @@ struct Dialog {
     window: Cell<Option<HWND>>,
     registered: Cell<bool>,
     allowed: Cell<bool>,
+    visible: Cell<Option<Instant>>,
 }
 
 thread_local! {
@@ -45,49 +56,123 @@ thread_local! {
     static DIALOG: RefCell<Option<Dialog>> = const { RefCell::new(None) };
 }
 
-// The dialog owns the console exclusively. Keep the read guard until
-// Windows has taken the entire injection, including any retries. Neither
-// side waits for the other. In particular a queued event must not follow
-// an open dialog past a check of the stream or assistant state.
-static CONSOLE: std::sync::RwLock<()> = std::sync::RwLock::new(());
+// Positive counts belong to injectors. Only an idle console can show a
+// question (-1). A new stream cancels it (-2) and keeps its first batch.
+#[derive(Default)]
+struct Gate(AtomicIsize);
 
-pub fn try_console_input() -> Option<std::sync::RwLockReadGuard<'static, ()>> {
-    CONSOLE.try_read().ok()
+pub struct Turn<'a>(&'a AtomicIsize, bool);
+
+impl Gate {
+    fn enter(&self) -> Option<Turn<'_>> {
+        self.0
+            .fetch_update(Ordering::Acquire, Ordering::Relaxed, |n| {
+                (n >= 0).then_some(n + 1)
+            })
+            .ok()?;
+        Some(Turn(&self.0, false))
+    }
+
+    fn reserve(&self) -> Option<Turn<'_>> {
+        self.0
+            .compare_exchange(0, -1, Ordering::Acquire, Ordering::Relaxed)
+            .ok()?;
+        Some(Turn(&self.0, true))
+    }
 }
 
-pub(crate) fn try_local_approval() -> Option<std::sync::RwLockWriteGuard<'static, ()>> {
-    CONSOLE.try_write().ok()
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        if self.1 {
+            self.0.store(0, Ordering::Release);
+        } else {
+            self.0.fetch_sub(1, Ordering::Release);
+        }
+    }
+}
+
+static CONSOLE: Gate = Gate(AtomicIsize::new(0));
+static QUESTION: Gate = Gate(AtomicIsize::new(0));
+static POPUP: Mutex<()> = Mutex::new(());
+
+// Only the two dedicated UI threads wait on each other. Pairing never
+// reserves the input gate. Both revalidate their request after waiting.
+pub(crate) fn popup_turn() -> std::sync::MutexGuard<'static, ()> {
+    POPUP.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 pub fn showing() -> bool {
-    try_console_input().is_none()
+    QUESTION.0.load(Ordering::Acquire) != 0
+}
+
+pub fn try_console_input() -> Option<Turn<'static>> {
+    CONSOLE.enter()
+}
+
+#[cfg(test)]
+pub(crate) fn try_local_approval() -> Option<Turn<'static>> {
+    CONSOLE.reserve()
+}
+
+pub(crate) fn stream_input() -> Turn<'static> {
+    loop {
+        if let Some(turn) = CONSOLE.enter() {
+            return turn;
+        }
+        let _ = CONSOLE
+            .0
+            .compare_exchange(-1, -2, Ordering::AcqRel, Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn armed(visible: Option<Instant>, now: Instant) -> bool {
+    visible.is_some_and(|start| now.duration_since(start) >= Duration::from_millis(700))
 }
 
 #[test]
 fn desktop_permission_excludes_program_input_and_never_queues_it() {
-    let injection = try_console_input().unwrap();
-    assert!(CONSOLE.try_write().is_err());
+    let gate = Gate::default();
+    let injection = gate.enter().unwrap();
+    assert!(gate.reserve().is_none());
     drop(injection);
-    let dialog = CONSOLE.try_write().unwrap();
-    assert!(showing());
-    assert!(try_console_input().is_none());
-    drop(dialog);
-    assert!(!showing());
+    let dialog = gate.reserve().unwrap();
+    assert!(gate.enter().is_none());
+    assert!(gate.reserve().is_none());
+    assert!(
+        std::panic::catch_unwind(move || {
+            let _dialog = dialog;
+            panic!("host changed while showing the question");
+        })
+        .is_err()
+    );
+    assert!(gate.enter().is_some());
+    assert!(gate.reserve().is_some());
+}
+
+#[test]
+fn desktop_permission_waits_for_the_pairing_popup_and_arms_after_visibility() {
+    let _turn = popup_turn();
+    assert!(POPUP.try_lock().is_err());
+    let visible = Instant::now();
+    assert!(!armed(None, visible));
+    assert!(!armed(Some(visible), visible + Duration::from_millis(699)));
+    assert!(armed(Some(visible), visible + Duration::from_millis(700)));
 }
 
 /// The caller retains PendingApproval. Dropping it dismisses this window.
 /// A missing resource, unavailable console or thread failure always denies.
 pub fn show(request: ApprovalRequest) -> std::io::Result<()> {
-    // Cancellation invalidates an answer immediately, but the previous
-    // window can remain visible until its next timer tick. Never put a
-    // replacement question over it or queue one for later presentation.
+    let question = QUESTION.reserve().ok_or(std::io::ErrorKind::WouldBlock)?;
     std::thread::Builder::new()
         .name("workstation-approval".into())
         .spawn(move || {
-            let Some(_window) = try_local_approval() else {
+            let _question = question;
+            let _popup = popup_turn();
+            let Some(_window) = CONSOLE.reserve() else {
                 return;
             };
-            if !request.current() {
+            if !request.current() || request.cooling_down() {
                 return;
             }
             let Ok(console) = Console::capture() else {
@@ -104,6 +189,7 @@ pub fn show(request: ApprovalRequest) -> std::io::Result<()> {
                     window: Cell::new(None),
                     registered: Cell::new(false),
                     allowed: Cell::new(false),
+                    visible: Cell::new(None),
                 };
                 if slot.replace(Some(dialog)).is_some() {
                     return;
@@ -133,7 +219,9 @@ pub fn show(request: ApprovalRequest) -> std::io::Result<()> {
 
 impl Dialog {
     fn current(&self) -> bool {
-        self.request.current() && self.console.recheck().is_ok() && self.request.current()
+        self.request.current()
+            && self.console.recheck().is_ok()
+            && CONSOLE.0.load(Ordering::Acquire) == -1
     }
 
     fn initialize(&self, hwnd: HWND) -> bool {
@@ -181,16 +269,32 @@ impl Dialog {
         }
         match message {
             WM_TIMER if w.0 == TICK => {
-                if !self.current() || !excluded(hwnd) {
+                // SAFETY: Both windows belong to the live modal dialog.
+                let visible = unsafe { IsWindowVisible(hwnd) }.as_bool();
+                if !self.current() || !excluded(hwnd) || !visible {
                     deny(hwnd);
+                } else if self.visible.get().is_none() {
+                    self.visible.set(Some(Instant::now()));
+                } else if armed(self.visible.get(), Instant::now()) {
+                    // SAFETY: The button belongs to this live dialog.
+                    unsafe {
+                        if let Ok(button) = GetDlgItem(Some(hwnd), ALLOW) {
+                            let _ = EnableWindow(button, true);
+                        }
+                    }
                 }
+            }
+            WM_CLOSE | WM_COMMAND if message == WM_CLOSE || w.0 == IDCANCEL.0 as usize => {
+                self.request.decline();
+                deny(hwnd);
             }
             WM_COMMAND => {
                 // A close/escape, menu command or default Enter never grants
                 // access. Require the exact focused Allow once button.
                 // SAFETY: All HWNDs come from this live modal dialog.
                 let explicit = unsafe {
-                    w.0 == ALLOW as usize
+                    armed(self.visible.get(), Instant::now())
+                        && w.0 == ALLOW as usize
                         && l.0 != 0
                         && GetForegroundWindow() == hwnd
                         && GetDlgItem(Some(hwnd), ALLOW)
@@ -207,7 +311,7 @@ impl Dialog {
                     deny(hwnd);
                 }
             }
-            WM_CLOSE | WM_WTSSESSION_CHANGE | WM_DISPLAYCHANGE | WM_DPICHANGED => deny(hwnd),
+            WM_WTSSESSION_CHANGE | WM_DISPLAYCHANGE | WM_DPICHANGED => deny(hwnd),
             WM_DESTROY => {
                 // SAFETY: Stop only our own timer and successful registration.
                 unsafe {

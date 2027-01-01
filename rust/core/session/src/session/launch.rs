@@ -161,6 +161,7 @@ pub struct LaunchExtensions {
     pub launch_curtain: bool,
     /// The client also draws how far Steam is with an update.
     pub launch_curtain_progress: bool,
+    pub access_notice: bool,
     pub guests_changed: bool,
     pub session_switch: bool,
     pub ltr_ack: bool,
@@ -280,6 +281,9 @@ impl<P, A> Launch<P, A> {
     /// [`LAUNCH_WAIT`] of that, or while a claimed handshake's lease runs,
     /// never past [`CLAIM_LIMIT`].
     pub(super) fn claimable(&self) -> Result<()> {
+        if self.client.access_ended() {
+            bail!("Access ended.");
+        }
         if self.preparing.load(Ordering::Acquire) {
             bail!("the launch is still being prepared; the device connects after its reply");
         }

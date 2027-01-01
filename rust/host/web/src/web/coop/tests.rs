@@ -1,5 +1,6 @@
 //! Co-op console API tests for sessions, player kicks, settings saves, and Nucleus Co-op folder management.
 mod folder_and_games;
+mod start;
 
 use crate::test_support::{request, value};
 use axum::http::StatusCode;

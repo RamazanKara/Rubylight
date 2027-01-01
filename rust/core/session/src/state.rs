@@ -10,6 +10,7 @@ use std::{
     sync::{Arc, RwLock},
 };
 
+pub mod access;
 mod client;
 pub mod crash;
 mod private;
@@ -434,6 +435,7 @@ impl PairedState {
         let mut unique = Vec::with_capacity(clients.len());
         let mut webrtc_ids = HashSet::new();
         for mut c in clients {
+            c.restore_access();
             // An imported or edited record whose UUID could name another device's second
             // screen gets one of its own: it must never act as that device.
             if c.uuid.contains(RESERVED_UUID_CHARACTER) {
@@ -616,7 +618,7 @@ impl PairedState {
         let mut found = None;
         for (c, (_, cached_der)) in self.clients.iter().zip(cache.iter()) {
             // An empty certificate (a WebRTC device) never matches a peer.
-            if c.enabled
+            if c.active()
                 && c.perm != 0
                 && cached_der.as_deref().is_some_and(|b| crypto::equal(b, der))
             {
@@ -632,7 +634,7 @@ impl PairedState {
     /// off, or without any permission. Only for telling that device why.
     pub fn refused_by_certificate(&self, der: &[u8]) -> Option<&Client> {
         self.clients.iter().find(|c| {
-            (!c.enabled || c.perm == 0)
+            (!c.active() || c.perm == 0)
                 && !c.cert.trim().is_empty()
                 && c.der().is_ok_and(|own| crypto::equal(&own, der))
         })
@@ -650,6 +652,14 @@ impl PairedState {
     pub fn save(&self, path: &Path) -> Result<()> {
         self.write_in_order(path, self.next_revision())
     }
+    /// An intervening save (including a rename undone before the next
+    /// timer tick) invalidates a local question about a paired device.
+    pub fn watch_pairing(&self) -> impl Fn() -> bool + use<> {
+        let saves = self.saves.clone();
+        let revision = saves.taken.load(std::sync::atomic::Ordering::Acquire);
+        move || saves.taken.load(std::sync::atomic::Ordering::Acquire) == revision
+    }
+
     fn next_revision(&self) -> u64 {
         self.saves
             .taken
@@ -687,7 +697,7 @@ impl PairedState {
         devices.extend(
             self.clients
                 .iter()
-                .map(serde_json::to_value)
+                .map(Client::for_disk)
                 .collect::<Result<Vec<_>, _>>()?,
         );
         d["root"]["named_devices"] = Value::Array(devices);
@@ -710,6 +720,15 @@ impl PairedState {
             .iter_mut()
             .find(|c| c.der().is_ok_and(|b| crypto::equal(&b, &der)))
         {
+            // Re-pairing the same certificate cannot discard a time limit,
+            // including the shorter one just chosen on the approval screen.
+            if let Some(end) = client.access_end()
+                && existing.access_end().is_none_or(|old| end < old)
+            {
+                existing
+                    .extra
+                    .insert(access::WINDOW.into(), client.extra[access::WINDOW].clone());
+            }
             existing.name = client.name;
             let marker = crate::invites::MARKER;
             if !client.extra.contains_key(marker) && existing.extra.remove(marker).is_some() {
@@ -776,6 +795,7 @@ impl PairedState {
     pub fn offer(&self, chosen: Option<u32>) -> Offer {
         let permission = self.paired_device_permission(chosen);
         Offer {
+            seconds: None,
             permission,
             approve: self
                 .paired_device_extra(permission, chosen)
@@ -798,6 +818,9 @@ impl PairedState {
         let mut extra = self.paired_device_extra(perm, chosen);
         if offer.is_some_and(|offer| !offer.approve) {
             extra.remove(PAIRING_APPROVE_KEY);
+        }
+        if let Some(seconds) = offer.and_then(|o| o.seconds) {
+            extra.insert(access::WINDOW.into(), access::owner_window(seconds));
         }
         (perm, extra)
     }

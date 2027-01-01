@@ -1,5 +1,6 @@
 //! Rubylight host stream runtime: paired HTTPS, ENet and media senders, session lifecycle,
 //! capture/encode/audio/input workers, and hardware/process orchestration.
+pub mod access;
 pub mod app_list;
 pub mod assist;
 pub mod auto_lock;

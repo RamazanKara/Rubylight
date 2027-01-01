@@ -328,7 +328,7 @@ fn install_devices(h: &Shared, service: &HostService) {
     for client in paired
         .clients
         .iter()
-        .filter(|client| client.enabled && (all || crate::invites::invited_live(client)))
+        .filter(|client| client.active() && (all || crate::invites::invited_live(client)))
     {
         let Some(secret) = client.extra.get(SECRET_FIELD).and_then(parse_secret) else {
             continue;

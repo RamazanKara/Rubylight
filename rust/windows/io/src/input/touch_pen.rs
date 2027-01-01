@@ -461,9 +461,7 @@ pub(super) unsafe fn inject_pointer(
     device: HSYNTHETICPOINTERDEVICE,
     info: &[POINTER_TYPE_INFO],
 ) -> Result<()> {
-    let Some(_turn) = crate::workstation::approval::try_console_input() else {
-        anyhow::bail!("local approval is open");
-    };
+    let _turn = crate::workstation::approval::stream_input();
     butterpollo_input_policy::local_use::sent();
     // SAFETY: The caller keeps the synthetic device alive and supplies initialized frames of its pointer type for both synchronous attempts.
     unsafe {

@@ -354,6 +354,10 @@ fn paired_caller(h: &Shared, connection: &Connection) -> Result<Client, Failure>
         return Ok(device_access::as_requested(client.clone(), connection));
     }
     Err(match state.refused_by_certificate(der) {
+        Some(known) if known.access_ended() => {
+            Failure::new(ErrorCode::NotPaired, device_access::CLIENT_ACCESS_ENDED)
+                .explained("Access ended", None)
+        }
         Some(known) if !known.enabled => {
             Failure::new(ErrorCode::NotPaired, device_access::CLIENT_DISABLED)
                 .explained("This device is switched off on the PC", None)

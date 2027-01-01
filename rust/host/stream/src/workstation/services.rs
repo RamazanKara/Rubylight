@@ -1881,15 +1881,11 @@ impl Services for DesktopServices {
         let Some(h) = self.host.upgrade() else {
             return false;
         };
-        let idle = h.sessions.try_lock().ok().and_then(|mut s| s.watch_idle());
-        let Some(idle) = idle else { return false };
         let mark = self.epoch.load(Ordering::Acquire);
         let epoch = self.epoch.clone();
         let local = super::approval::local_turn(&h);
         let allowed = butterpollo_session::workstation::provider::approval::confirm_browser(
-            move || {
-                idle.current() && live(&h) && local(&h) && epoch.load(Ordering::Acquire) == mark
-            },
+            move || live(&h) && local(&h) && epoch.load(Ordering::Acquire) == mark,
             |request| workstation::approval::show(request).is_ok(),
         );
         if !allowed || !self.valid(m) {

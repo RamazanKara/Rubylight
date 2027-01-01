@@ -43,25 +43,45 @@ def public_paths(target):
     return [(package.ROOT, "/rubylight"), (home, "/cargo"), (sysroot, "/rust"), (target, "/target")]
 
 
+def console(web, *, checked=False):
+    """Reuse only the install from this runner's preceding check with the same lock."""
+    stamp = web / "node_modules/.package-lock.sha256"
+    digest = hashlib.sha256((web / "package-lock.json").read_bytes()).hexdigest()
+    if not checked or not stamp.is_file() or stamp.read_text() != digest:
+        run("npm", "ci", cwd=web)
+        stamp.write_text(digest)
+
+
+def validation_flags():
+    # As in rust/build.ps1, leave dependencies and the shipping profile alone.
+    workspace = tomllib.loads((package.ROOT / "Cargo.toml").read_text())["workspace"]
+    for member in workspace["members"]:
+        name = tomllib.loads((package.ROOT / member / "Cargo.toml").read_text())["package"]["name"]
+        yield "--config"
+        yield f'profile.release.package."{name}".codegen-units=16'
+
+
 def check(target):
     run(sys.executable, "-m", "unittest", "discover", "-s", "packaging/macos")
     cargo(target, "test", "--locked", *CRATES)
     cargo(target, "clippy", "--locked", *CRATES, "--all-targets", "--", "-D", "warnings")
     cargo(target, "test", "--locked", "-p", "butterpollo-stream", "--lib", "updater::platform")
     web = package.ROOT / "rust/web"
-    run("npm", "ci", cwd=web)
+    console(web)
     run("node", "--test", "MacHost.test.mjs", cwd=web)
 
 
-def build(target, prefix):
+def build(target, prefix, *, checked=False, validation=False):
     web = package.ROOT / "rust/web"
-    run("npm", "ci", cwd=web)
+    console(web, checked=checked)
     run("npm", "run", "build", cwd=web)
-    run("bash", "packaging/macos/opus.sh", prefix)
+    if not validation or not all((prefix / file).is_file() and (prefix / file).stat().st_size
+                                 for file in ("lib/libopus.0.dylib", "COPYING")):
+        run("bash", "packaging/macos/opus.sh", prefix)
     paths = public_paths(target)
     flags = json.dumps([f"--remap-path-prefix={source}={public}" for source, public in paths])
     cargo(target, "--config", f"""target.'cfg(target_os = "macos")'.rustflags = {flags}""",
-          "build", "--locked", "--release", "-p", "butterpollo", "--bin", "butterpollo")
+          *(validation_flags() if validation else ()), "build", "--locked", "--release", "-p", "butterpollo", "--bin", "butterpollo")
 
 
 def read_secrets(stream):
@@ -125,19 +145,23 @@ def verify(out):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("step", choices=("check", "build", "sign", "verify"))
+    parser.add_argument("--checked", action="store_true", help="reuse the npm install from check on this runner")
+    parser.add_argument("--validation", action="store_true", help="faster unsigned check build only")
     parser.add_argument("--target", type=Path, default=package.ROOT / "target", help="Cargo target folder")
     parser.add_argument("--prefix", type=Path, help="folder for the Opus library")
     parser.add_argument("--out", type=Path, default=package.ROOT / "dist")
     parser.add_argument("--secrets-stdin", action="store_true",
                         help="read the certificate password and the base64 certificate from two lines of input")
     args = parser.parse_args()
+    if (args.checked or args.validation) and args.step != "build":
+        parser.error("--validation and --checked are only for build")
     target, out = args.target.resolve(), args.out.resolve()
     if args.step in ("build", "sign") and not args.prefix:
         parser.error(f"{args.step} needs --prefix")
     if args.step == "check":
         check(target)
     elif args.step == "build":
-        build(target, args.prefix.resolve())
+        build(target, args.prefix.resolve(), checked=args.checked, validation=args.validation)
     elif args.step == "sign":
         sign(target, args.prefix.resolve(), out, read_secrets(sys.stdin) if args.secrets_stdin else {})
     else:

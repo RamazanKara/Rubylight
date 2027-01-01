@@ -1,9 +1,10 @@
 <script lang="ts">
+  import AccessEnds from './AccessEnds.svelte';
   import FailureText from '../FailureText.svelte';
   import Button from '../Button.svelte';
   import Field from '../Field.svelte';
   import PasswordField from '../shell/PasswordField.svelte';
-  import { api, type PairingAccess } from '../../lib/api';
+  import { api, type AccessDuration, type PairingAccess } from '../../lib/api';
   import { errorMessage } from '../../lib/errors';
 
   // The host accepts a one-time PIN for three minutes.
@@ -19,18 +20,19 @@
   } = $props();
 
   const uid = $props.id();
+  let period = $state<AccessDuration>('never');
   let passphrase = $state('');
   let deviceName = $state('');
   let busy = $state(false);
   let issue = $state<string | null>(null);
   let edited = $state(false);
-  let otp = $state<{ pin: string; host: string; address: string; expires: number; access?: PairingAccess; first: boolean } | null>(null);
+  let otp = $state<{ pin: string; host: string; address: string; expires: number; period: AccessDuration; access?: PairingAccess; first: boolean } | null>(null);
   let now = $state(Date.now());
 
   const tooShort = $derived([...passphrase].length < 4);
   const left = $derived(otp ? Math.max(0, Math.ceil((otp.expires - now) / 1000)) : 0);
   const expired = $derived(left === 0);
-  const changed = $derived(edited || (otp && (otp.access !== access || (first && !otp.first))));
+  const changed = $derived(edited || (otp && (otp.access !== access || otp.period !== period || (first && !otp.first))));
   const countdown = $derived(`${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`);
 
   $effect(() => {
@@ -45,6 +47,7 @@
     busy = true;
     issue = null;
     const requested = access;
+    const duration = period;
     const wasFirst = first;
     const sentAt = Date.now();
     // A replacement may reach the PC even when its response is lost.
@@ -52,9 +55,9 @@
     otp = null;
     edited = false;
     try {
-      const result = await api.clients.otp(passphrase, deviceName.trim(), requested);
+      const result = await api.clients.otp(passphrase, deviceName.trim(), requested, duration);
       now = Date.now();
-      otp = { pin: result.otp, host: result.name, address: result.ip, expires: sentAt + LIFETIME_MS, access: requested, first: wasFirst };
+      otp = { pin: result.otp, host: result.name, address: result.ip, expires: sentAt + LIFETIME_MS, access: requested, period: duration, first: wasFirst };
     } catch (error) {
       issue = errorMessage(error);
     } finally {
@@ -75,6 +78,7 @@
     {#if issue !== null}
       <div class="notice danger" role="alert"><FailureText title="Creating a PIN failed." detail={issue} /></div>
     {/if}
+    <AccessEnds bind:value={period} />
     <div>
       <Button type="submit" variant="primary" {busy} disabled={tooShort}>{otp ? 'Create a new PIN' : 'Create PIN'}</Button>
     </div>

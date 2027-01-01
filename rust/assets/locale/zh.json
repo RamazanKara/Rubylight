@@ -1463,7 +1463,10 @@
     "curtain_warning": "未完全遮挡。电脑屏幕可能可见。",
     "curtain_unknown": "遮挡未确认",
     "curtain_dismiss": "移除遮罩",
-    "curtain_end": "结束串流即可移除遮罩。"
+    "curtain_end": "结束串流即可移除遮罩。",
+    "assistant_control": "正在控制屏幕",
+    "assistant_measurements": "正在读取测量数据",
+    "assistant_end": "结束"
   },
   "support": {
     "bundle_desc": "支持包包含用于排查问题的主机日志和诊断信息，其中的地址、用户名和设备名以及游戏名称已替换为标记。",

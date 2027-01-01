@@ -8,6 +8,7 @@
   import CopyButton from '../CopyButton.svelte';
   import Icon from '../Icon.svelte';
   import Panel from '../Panel.svelte';
+  import AccessEnds from './AccessEnds.svelte';
   import AccessChoice from './AccessChoice.svelte';
   import AppCode from './AppCode.svelte';
   import OtpPairing from './OtpPairing.svelte';
@@ -19,7 +20,7 @@
   import { APP_PAGE } from './app-qr';
   import { knownDevices, newlyPaired } from './paired';
   import { hasPairingAddress, pairLinkTarget, type PairTarget } from './pairLink';
-  import { api, PERM, type Client, type PendingPairing } from '../../lib/api';
+  import { api, PERM, type AccessDuration, type Client, type PendingPairing } from '../../lib/api';
   import { failed, notify } from '../../lib/feedback.svelte';
   import { poll } from '../../lib/format';
   import { query, route } from '../../lib/router.svelte';
@@ -56,6 +57,7 @@
   const firstDevice = $derived(session.metadata?.paired_devices === 0);
   // Pairing is approved here, by showing a code or typing a PIN, so the device may play.
   let access = $state<Access>('play');
+  let period = $state<AccessDuration>('never');
   // A choice that isn't offered isn't sent: the first device gets Everything, whatever was chosen.
   const granted = $derived<Access>(choosing ? access : 'play');
   let allowing = $state(false);
@@ -139,6 +141,7 @@
       return;
     }
     welcome = added;
+    period = 'never';
     receipt = null;
     const wasPairing = document.activeElement?.closest('.ways');
     if (wasPairing) void tick().then(() => welcomeHeading?.focus({ preventScroll: true }));
@@ -373,6 +376,7 @@
             </details>
           {/if}
           {#if selected === 'pin'}{@render pinWay()}{:else}
+            {#if selected === 'qr'}<AccessEnds bind:value={period} />{/if}
             <p class="muted">TV, computer or Moonlight? Choose this PC there and type its PIN here.</p>
           {/if}
           {#if hasAddress && !asking}
@@ -400,7 +404,7 @@
     {#if !welcome && !pairingOff && selected === 'qr'}
       <section class="way qr-way" id="qr-method" aria-labelledby="pair-qr">
         <h3 id="pair-qr" bind:this={qrHeading} tabindex="-1">Scan with Nightjar</h3>
-        <QrPairing access={granted} first={firstDevice} lock={qrOff ? unlock : undefined} lockNote="Pairing with a QR code is off." />
+        <QrPairing {period} access={granted} first={firstDevice} lock={qrOff ? unlock : undefined} lockNote="Pairing with a QR code is off." />
       </section>
     {/if}
     {#if !welcome && !pairingOff && selected === 'app'}
@@ -510,7 +514,9 @@
   /* What the next device may do holds for the code and the PIN alike, so it stands before both
      and looks like the menu it is. */
   .access summary {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 7em) minmax(0, 1fr) auto;
+    overflow-wrap: anywhere;
     align-items: center;
     gap: 0 var(--space-3);
     padding: var(--space-2) var(--space-4);
@@ -519,7 +525,7 @@
     color: var(--ink-2);
   }
   .access summary:hover { background: var(--control); }
-  .access summary::after { flex: none; margin-inline-start: auto; }
+  .access summary::after { margin-inline-start: 0; }
   .access summary strong { color: var(--ink); font-weight: var(--weight-semibold); }
   .alternatives[open] { padding-block-end: var(--space-4); }
   .access[open] summary { margin-block-end: var(--space-4); }

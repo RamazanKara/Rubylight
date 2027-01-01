@@ -528,6 +528,7 @@ fn settings_backup_a_staged_restore_applies_once_and_a_bad_one_is_set_aside() {
 #[test]
 fn settings_backup_restore_leaves_the_assistant_switches_off_and_says_so() {
     let switches = [
+        ("mcp_allow_requests", "true"),
         ("mcp_troubleshooting_enabled", "true"),
         ("mcp_computer_use_enabled", "true"),
         ("mcp_require_session_approval", "false"),
@@ -553,6 +554,12 @@ fn settings_backup_restore_leaves_the_assistant_switches_off_and_says_so() {
             .iter()
             .any(|change| change.item == "assistants")
     };
+    for old in ["mcp_troubleshooting_enabled", "mcp_computer_use_enabled"] {
+        let source = profile();
+        std::fs::write(source.path().join(CONFIG), format!("{old} = true\n")).unwrap();
+        let archive = read(Cursor::new(backup(source.path(), false))).unwrap();
+        assert!(says(&archive, profile().path()), "{old}");
+    }
     let source = with_switches();
     for secrets in [false, true] {
         let archive = read(Cursor::new(backup(source.path(), secrets))).unwrap();
@@ -663,7 +670,7 @@ fn non_secret_backup_does_not_leak_or_overwrite_device_grants_or_invites() {
     let source = profile();
     write(
         &source.path().join(PAIRED),
-        r#"{"root":{"named_devices":[{"name":"Phone","cert":"PEM","uuid":"d1","perm":7,"enabled":true,"host_control":true,"pairing_approve":true,"allow_sleep":true,"allow_restart_shutdown":true,"allow_usb":true,"usb_models":["046d:c24f"],"coop_join":true,"shared_folders":["s"],"allow_client_commands":true,"invited_guest":{"until":999,"permission":"view"},"display_mode":"1920x1080x60"}]}}"#,
+        r#"{"root":{"named_devices":[{"name":"Phone","cert":"PEM","uuid":"d1","perm":7,"enabled":false,"access_window":{"end":999},"host_control":true,"pairing_approve":true,"allow_sleep":true,"allow_restart_shutdown":true,"allow_usb":true,"usb_models":["046d:c24f"],"coop_join":true,"shared_folders":["s"],"allow_client_commands":true,"invited_guest":{"until":999,"permission":"view"},"display_mode":"1920x1080x60"}]}}"#,
     );
     let bytes = backup(source.path(), false);
     let archive = read(Cursor::new(&bytes)).unwrap();
@@ -673,6 +680,7 @@ fn non_secret_backup_does_not_leak_or_overwrite_device_grants_or_invites() {
     for restricted in [
         "host_control",
         "pairing_approve",
+        "access_window",
         "allow_sleep",
         "allow_restart_shutdown",
         "allow_usb",
@@ -688,7 +696,7 @@ fn non_secret_backup_does_not_leak_or_overwrite_device_grants_or_invites() {
     let target = profile();
     write(
         &target.path().join(PAIRED),
-        r#"{"root":{"named_devices":[{"name":"Old","cert":"TARGET","uuid":"d1","perm":3,"enabled":true,"host_control":false,"allow_usb":false,"invited_guest":{"until":12345,"permission":"view"},"display_mode":"1280x720x60"}]}}"#,
+        r#"{"root":{"named_devices":[{"name":"Old","cert":"TARGET","uuid":"d1","perm":3,"enabled":false,"access_window":{"end":1500},"host_control":false,"allow_usb":false,"invited_guest":{"until":12345,"permission":"view"},"display_mode":"1280x720x60"}]}}"#,
     );
     apply(&archive, target.path(), String::new).unwrap();
     let paired: Value =
@@ -697,6 +705,7 @@ fn non_secret_backup_does_not_leak_or_overwrite_device_grants_or_invites() {
     assert_eq!(device["display_mode"], "1920x1080x60");
     assert_eq!(device["host_control"], false);
     assert_eq!(device["allow_usb"], false);
+    assert_eq!(device["access_window"], json!({"end":1500}));
     assert!(device.get("pairing_approve").is_none());
     assert_eq!(
         device[crate::invites::MARKER],

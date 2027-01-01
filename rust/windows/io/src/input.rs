@@ -52,7 +52,7 @@ pub use butterpollo_session::gamepad_thread::PadReport;
 pub(crate) use desktop::on_players_desktop;
 pub use desktop::{
     desktop_refused, follow_input_desktop, input_desktop_name, keep_on_input_desktop,
-    on_default_desktop, on_input_desktop, secure_desktop_shown,
+    on_default_desktop, on_input_desktop, player_desktop_visible, secure_desktop_shown,
 };
 pub use device_removal::remove_virtual_devices_at_host_end;
 use display_rect::{Lookup, current_rect, rect_interval, reread_rect};
@@ -384,18 +384,12 @@ impl Injector {
             .map_or(Ok(()), Err)
     }
     pub fn apply_all(&mut self, events: &[Event]) -> Vec<anyhow::Error> {
-        let Some(_turn) = crate::workstation::approval::try_console_input() else {
-            return vec![anyhow::anyhow!("local approval is open")];
-        };
         self.dispatch_pass(events)
     }
     pub fn next_due(&self) -> Option<std::time::Instant> {
         self.input.next_due()
     }
     pub fn due(&mut self) -> Result<()> {
-        let Some(_turn) = crate::workstation::approval::try_console_input() else {
-            anyhow::bail!("local approval is open");
-        };
         Dispatch(self).due()
     }
     pub fn refresh(&mut self) -> Result<()> {

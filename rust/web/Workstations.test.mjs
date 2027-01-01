@@ -61,7 +61,14 @@ test('Work presets are exact local grants, with Custom for internet or unattende
   assert.equal(control.whole_desktop, false);
   const extended = setGrantField(control, 'whole_desktop', true);
   assert.equal(extended.whole_desktop, true);
-  assert.equal(requiresGrantConfirmation(diffGrants(control, extended)), true);
+  assert.equal(requiresGrantConfirmation(diffGrants(control, extended)), false);
+  assert.equal(requiresGrantConfirmation(diffGrants(control, { ...extended, wan: true })), true);
+  assert.equal(requiresGrantConfirmation(diffGrants(control, { ...extended, require_approval: false })), true);
+  const waiting = render(DeviceGrantCard, { props: {
+    device: { id: '01234567abcdef', name: 'Desk', enabled: true, grant: control },
+    draft: extended, open: true, saving: true, duplicate: true,
+  } }).body;
+  assert.match(waiting, /01234567.*Another device has the same name/s);
   assert.equal(setGrantField(extended, 'control', false).whole_desktop, false);
   const limited = presetGrant('full', key => !['usb', 'microphone', 'require_approval'].includes(key));
   assert.equal(presetGrant('view', () => false, true).require_approval, true);
@@ -218,11 +225,11 @@ test('diffGrants and confirmation detection flag newly added sensitive and inter
   assert.deepEqual(basicDiff.removed, []);
   assert.equal(requiresGrantConfirmation(basicDiff), false);
 
-  // Every sensitive/cross-internet right triggers confirmation when newly granted.
+  // The PC itself confirms whole-desktop control. Other sensitive rights still open the web dialog.
   for (const key of SENSITIVE_GRANT_KEYS) {
     const next = normalizeGrant({ ...baseControl, [key]: true });
     const diff = diffGrants(baseControl, next);
-    assert.equal(requiresGrantConfirmation(diff), true, `${key} should require confirmation`);
+    assert.equal(requiresGrantConfirmation(diff), key !== 'whole_desktop', key);
     assert.ok(diff.sensitiveAdded.includes(key));
   }
 
@@ -2116,7 +2123,9 @@ test('Workstations page renders standalone MCP agent fallback controls when Work
     props: { initialStatus: awaitingApprovalStatus },
   }).body;
   assert.match(approvalHtml, /AI Agent Requesting Approval/);
-  assert.match(approvalHtml, /Approve to allow autonomous control, or deny to block it\./);
+  assert.match(approvalHtml, /Use the separate display/);
+  assert.match(approvalHtml, /open files or send messages/);
+  assert.match(approvalHtml, /Pictures may go to its provider/);
   assert.match(approvalHtml, />Approve</);
   assert.match(approvalHtml, />Deny</);
   assert.doesNotMatch(approvalHtml, /Pause agent/);
@@ -2374,6 +2383,7 @@ test('Workstations and ActiveSessionPanel remount Approve button across pending_
   const agentPanelUrl = compileClientSvelte('./src/components/workstations/AgentControlPanel.svelte', {
     ...baseMap,
     '../Button.svelte': buttonUrl,
+    '../../lib/assistant': 'data:text/javascript,export const hotkey = chord => chord;',
     '../../lib/workstations': wsLibStubUrl,
   });
   const activePanelUrl = compileClientSvelte('./src/components/workstations/ActiveSessionPanel.svelte', {

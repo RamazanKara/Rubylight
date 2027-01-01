@@ -7,8 +7,9 @@ use axum::{
     response::Response,
 };
 use butterpollo_session::nucleus::mode::{self, Mode};
-use butterpollo_session::workstation::access::{AccessChange, AccessError, Update};
+use butterpollo_session::workstation::access::{AccessChange, AccessError, Grant, Update};
 use butterpollo_session::workstation::game::refusal::End;
+use butterpollo_session::workstation::provider::approval::recently_declined;
 use butterpollo_session::workstation::setup::{
     MAX_POLICY_BYTES, PresentationMode, SetupRepairAction, SetupRepairKind, WorkstationProvisioning,
 };
@@ -540,7 +541,7 @@ pub(super) fn overview(h: &Shared) -> Option<Value> {
     Some(value)
 }
 
-fn agent_hud_json(h: &Shared) -> Option<Value> {
+pub(super) fn agent_hud_json(h: &Shared) -> Option<Value> {
     use butterpollo_session::mcp_bridge::unix_time_ms;
     use rubylight_native_api::mcp_ipc::AgentState;
     let bridge = butterpollo_stream::mcp_bridge::active_bridge(h)?;
@@ -561,6 +562,9 @@ fn agent_hud_json(h: &Shared) -> Option<Value> {
         .collect();
     let mut payload = json!({
         "enabled": hud.enabled,
+        "reason": snap.control_reason,
+        "remaining_seconds": snap.remaining_seconds,
+        "signed_in": snap.signed_in || !snap.config.prefer_spectator_virtual_display,
         "active": hud.active,
         "paused": hud.paused,
         "awaiting_approval": hud.state == AgentState::AwaitingApproval,
@@ -981,6 +985,31 @@ pub(super) async fn store_apps(method: Method) -> Response {
 }
 
 /// A console login alone is insufficient, including one on loopback in a stream.
+async fn check_grant(h: &Shared, revision: u64, id: &str, grant: Grant) -> Result<(), Response> {
+    if !grant.has_dependencies_met() {
+        return Err(refused(AccessError::Invalid));
+    }
+    if !grant.whole_desktop {
+        return Ok(());
+    }
+    if recently_declined(id) {
+        return Err(error(
+            StatusCode::TOO_MANY_REQUESTS,
+            rubylight_native_api::workstation_refusals::APPROVAL_COOLDOWN,
+        ));
+    }
+    // A disconnected console drops its end even while the modal task is blocked.
+    let caller = std::sync::Arc::new(());
+    let pending = std::sync::Arc::downgrade(&caller);
+    let (h, id) = (h.clone(), id.to_owned());
+    match tokio::task::spawn_blocking(move || desktop_consent(&h, revision, &id, pending)).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(AccessError::Invalid)) => Err(error(StatusCode::FORBIDDEN, "Work access denied.")),
+        Ok(Err(reason)) => Err(refused(reason)),
+        Err(_) => Err(refused(AccessError::Unavailable)),
+    }
+}
+
 fn desktop_consent(
     host: &Shared,
     revision: u64,
@@ -1148,9 +1177,6 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
             Err(_) => return refused(AccessError::Unavailable),
         }
     }
-    // A disconnected console drops its end even while the modal task is blocked.
-    let caller = std::sync::Arc::new(());
-    let pending = std::sync::Arc::downgrade(&caller);
     if let Some(runtime) = h.work_runtime.get() {
         let op = match method {
             Method::GET if body.is_empty() => Management::Status,
@@ -1162,32 +1188,23 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
                 );
             }
             Method::POST => match serde_json::from_slice(&body) {
-                Ok(Management::Grant { grant, .. }) if !grant.has_dependencies_met() => {
-                    return refused(AccessError::Invalid);
-                }
                 Ok(op) => op,
                 Err(_) => return refused(AccessError::Invalid),
             },
             _ => return error(StatusCode::METHOD_NOT_ALLOWED, "Use GET or POST."),
         };
+        if let Management::Grant {
+            expected_revision,
+            id,
+            grant,
+        } = &op
+            && let Err(response) = check_grant(&h, *expected_revision, id, *grant).await
+        {
+            return response;
+        }
         let ending = runtime.clone();
         let status = matches!(op, Management::Status);
         let result = tokio::task::spawn_blocking(move || {
-            if let Management::Grant {
-                expected_revision,
-                id,
-                grant,
-            } = &op
-                && grant.whole_desktop
-            {
-                desktop_consent(&h, *expected_revision, id, pending).map_err(
-                    |reason| match reason {
-                        AccessError::Conflict => ErrorCode::RevisionConflict,
-                        AccessError::Invalid => ErrorCode::PermissionRequired,
-                        AccessError::Unavailable => ErrorCode::Internal,
-                    },
-                )?;
-            }
             let mut value = runtime.management(&h, op)?;
             if status {
                 let (discovery, checks) = discover(&h);
@@ -1242,14 +1259,20 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
             );
         }
         Method::POST => match serde_json::from_slice::<Update>(&body) {
-            Ok(Update::Grant { grant, .. }) if !grant.has_dependencies_met() => {
-                return refused(AccessError::Invalid);
-            }
             Ok(request) => Some(request),
             Err(_) => return error(StatusCode::BAD_REQUEST, "Invalid Work permissions request."),
         },
         _ => return error(StatusCode::METHOD_NOT_ALLOWED, "Use GET or POST."),
     };
+    if let Some(Update::Grant {
+        expected_revision,
+        id,
+        grant,
+    }) = &update
+        && let Err(response) = check_grant(&h, *expected_revision, id, *grant).await
+    {
+        return response;
+    }
     let result = tokio::task::spawn_blocking(move || -> Result<Value, AccessError> {
         let Some(request) = update else {
             let (discovery, mut checks) = discover(&h);
@@ -1274,15 +1297,6 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
             attach_agent_hud(&h, &mut value);
             return Ok(value);
         };
-        if let Update::Grant {
-            expected_revision,
-            id,
-            grant,
-        } = &request
-            && grant.whole_desktop
-        {
-            desktop_consent(&h, *expected_revision, id, pending)?;
-        }
         // Keep the pairing list stable through the compare-and-swap. Never
         // hold the pairing lock during provider teardown.
         let paired = h.paired.read().map_err(|_| AccessError::Unavailable)?;

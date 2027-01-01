@@ -1070,7 +1070,7 @@
 
     {#if linuxHost && !status.provisioning && !status.provisionable && !activeSession}
       {#if !activeAgent}<p class="muted">No pending request or active agent.</p>{/if}
-      <Button href="/settings/advanced?setting=mcp_computer_use_enabled" icon="settings">MCP settings</Button>
+      <Button href="/settings/assistant" icon="settings">AI assistant</Button>
     {:else}
     {#if status.access.emergency && !stale}
       <Banner tone="warn" title={status.access.emergency === 'disconnecting' ? 'Disconnecting everyone from Work' : 'Work disconnected at this PC'}>
@@ -1171,6 +1171,7 @@
           {#each devices as device (device.id)}
             <DeviceGrantCard
               {device}
+              duplicate={devices.some(d => d.id !== device.id && d.name.toLowerCase() === device.name.toLowerCase())}
               {provisionable}
               primary={suggestAccess && devices.length === 1 && grantedDevices.length === 0}
               temporaryApproval={Boolean(status.access.emergency)}
@@ -1261,7 +1262,7 @@
 
 <Dialog
   open={pendingGrant !== null}
-  title={pendingGrant?.grant.whole_desktop ? 'Save control of the whole second desktop?' : pendingGrant ? `Confirm sensitive access for ${deviceDisplayName(pendingGrant.device.name)}?` : ''}
+  title={pendingGrant ? `Confirm sensitive access for ${deviceDisplayName(pendingGrant.device.name)}?` : ''}
   description={linuxHost ? 'Work runs under your Linux account. Review the access this device will have.' : 'Work sessions run under your signed-in Windows account. Review the access this device will have.'}
   dismissible={savingDeviceId === null}
   onclose={() => {
@@ -1270,13 +1271,6 @@
 >
   {#if pendingGrant}
     <div class="confirm-body">
-      {#if pendingGrant.grant.whole_desktop}
-        {@const chosen = pendingGrant.device}
-        <p><bdi>{deviceDisplayName(chosen.name)}</bdi> · <bdi>{chosen.id.slice(0, 8)}</bdi></p>
-        {#if devices.some(d => d.id !== chosen.id && d.name.toLowerCase() === chosen.name.toLowerCase())}
-          <p>Another device has the same name. Check the ID.</p>
-        {/if}
-      {/if}
       <ul class="sensitive-list">
         {#if pendingGrant.diff.approval === 'unattended'}
           <li>

@@ -98,3 +98,21 @@ fn the_wheel_and_extra_buttons_do_not_share_a_data_field() {
     let flags = unsafe { right[1].Anonymous.mi.dwFlags };
     assert_eq!(flags, MOUSEEVENTF_RIGHTDOWN);
 }
+
+#[test]
+fn whole_desktop_rechecks_a_held_pen_without_another_packet() {
+    struct Pen(bool);
+    impl Endpoint for Pen {
+        fn recheck_input(&mut self) -> Result<bool, ProviderError> {
+            Ok(self.0)
+        }
+        fn deliver(&mut self, _: Event) -> Result<bool, ProviderError> {
+            panic!("an idle check must not move the pen")
+        }
+    }
+    let mut held = Pen(true);
+    assert!(recheck(Ok(()), Some(&mut held)).unwrap());
+    held.0 = false; // Its window lost focus. The child display itself is still valid.
+    assert!(!recheck(Ok(()), Some(&mut held)).unwrap());
+    assert!(recheck(Ok(()), None::<&mut Pen>).unwrap());
+}

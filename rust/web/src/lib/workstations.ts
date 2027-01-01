@@ -107,6 +107,9 @@ export interface WorkstationAgentAction {
 }
 
 export interface WorkstationAgentState {
+  reason?: string;
+  signed_in?: boolean;
+  remaining_seconds?: number;
   active: boolean;
   paused: boolean;
   awaiting_approval?: boolean;
@@ -1119,7 +1122,7 @@ export function presetGrant(preset: AccessPreset, available: (key: GrantKey) => 
 
 /** Whether saving this grant diff requires an explicit confirmation dialog. */
 export function requiresGrantConfirmation(diff: GrantDiff): boolean {
-  return diff.approval === 'unattended' || diff.sensitiveAdded.length > 0;
+  return diff.approval === 'unattended' || diff.sensitiveAdded.some(key => key !== 'whole_desktop');
 }
 
 /** Human-friendly display name for a device, never exposing its raw id. */
@@ -2497,6 +2500,9 @@ export function normalizeAgentState(entry: unknown): WorkstationAgentState | und
         }))
     : [];
   const state: WorkstationAgentState = { active, paused, hotkey, recent_actions };
+  if (typeof entry.reason === 'string') state.reason = entry.reason;
+  if (typeof entry.signed_in === 'boolean') state.signed_in = entry.signed_in;
+  if (typeof entry.remaining_seconds === 'number') state.remaining_seconds = entry.remaining_seconds;
   if (typeof entry.takeover_hotkey_registered === 'boolean') {
     state.takeover_hotkey_registered = entry.takeover_hotkey_registered;
   }

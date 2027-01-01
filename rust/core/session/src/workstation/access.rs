@@ -514,7 +514,7 @@ impl Journal {
     fn retain_active(&mut self, resolved: &[Resolved<'_>]) -> Vec<String> {
         let active: BTreeSet<&str> = resolved
             .iter()
-            .filter(|device| device.client.enabled)
+            .filter(|device| device.client.active())
             .map(|device| device.id.as_str())
             .collect();
         self.devices
@@ -562,6 +562,7 @@ impl JournalReader {
 /// The writer drops the previous lifetime before committing an access change.
 #[derive(Debug, Default)]
 struct LiveGrants {
+    unchanged: Arc<()>,
     grants: BTreeMap<String, (uuid::Uuid, Grant, Arc<()>)>,
 }
 
@@ -633,6 +634,14 @@ impl AccessStore {
         Self { path, state }
     }
 
+    /// Keep a question tied to the current journal without reading it on
+    /// each UI tick. The writer withdraws this notice before syncing.
+    pub fn watch_changes(&self) -> impl Fn() -> bool + use<> {
+        let unchanged = Arc::downgrade(&self.lock().unchanged);
+        let epoch = self.epoch();
+        move || unchanged.strong_count() != 0 && epoch.as_ref().is_some_and(Epoch::current)
+    }
+
     /// The current profile and grants projected against `clients` (the complete paired list).
     pub fn snapshot(&self, clients: &[Client]) -> Result<Snapshot, AccessError> {
         let mut live = self.lock();
@@ -655,6 +664,7 @@ impl AccessStore {
         let removed = journal.retain_active(&resolve_clients(clients)?);
         if !removed.is_empty() {
             journal.advance()?;
+            live.unchanged = Arc::new(());
             live.retain(&journal);
             journal.save(&self.path)?;
             for binding in removed {
@@ -819,7 +829,7 @@ impl AccessStore {
                 return None;
             }
             if layout_owners.is_some()
-                && other.enabled
+                && other.active()
                 && !other.is_webrtc()
                 && other.console().is_none()
             {
@@ -912,7 +922,7 @@ impl AccessStore {
                 // still requires a refresh, even on the first attempt to save.
                 let device = resolved
                     .iter()
-                    .find(|device| device.client.enabled && device.id == id)
+                    .find(|device| device.client.active() && device.id == id)
                     .ok_or(AccessError::Conflict)?;
                 let previous = journal.grant(&id);
                 if !grant.is_default() {
@@ -942,6 +952,7 @@ impl AccessStore {
             }
         };
         journal.advance()?;
+        live.unchanged = Arc::new(());
         live.retain(&journal);
         journal.save(&self.path)?;
         // A failed save or revision conflict must never look like a committed change.
@@ -961,7 +972,7 @@ impl AccessStore {
     /// denied default; this never creates, modifies or authorizes live access.
     pub fn grant(&self, client: &Client) -> Result<Grant, AccessError> {
         let journal = self.lock().load(&self.path)?;
-        if !client.enabled {
+        if !client.active() {
             return Ok(Grant::default());
         }
         let Some((_, id)) = device_identity(client) else {
@@ -1088,8 +1099,8 @@ fn build_snapshot(journal: &Journal, resolved: &[Resolved<'_>], state: &ProfileS
         .map(|device| Device {
             id: device.id.clone(),
             name: device.client.name.clone(),
-            enabled: device.client.enabled,
-            grant: if device.client.enabled {
+            enabled: device.client.active(),
+            grant: if device.client.active() {
                 journal.grant(&device.id)
             } else {
                 Grant::default()
@@ -1224,6 +1235,8 @@ mod tests {
         let store = AccessStore::new(dir.path());
         let device = client("laptop-uuid", "Laptop");
         let id = device_id_of(&store, &device);
+        let unchanged = store.watch_changes();
+        assert!(unchanged());
 
         let snapshot = store
             .update(
@@ -1231,6 +1244,7 @@ mod tests {
                 grant_update(0, &id, Grant::view_only()),
             )
             .unwrap();
+        assert!(!unchanged());
         assert_eq!(snapshot.revision, 1);
         assert_eq!(snapshot.devices.len(), 1);
         assert_eq!(snapshot.devices[0].grant, Grant::view_only());
@@ -1622,6 +1636,28 @@ mod tests {
         assert_eq!(saved.revision, 1);
         assert_eq!(saved.devices[0].grant, Grant::view_only());
         assert_eq!(saved.activity.len(), 1);
+    }
+
+    #[test]
+    fn access_ends_before_work_can_authorize_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = AccessStore::new(dir.path());
+        let mut device = client("device-uuid", "Device");
+        device.set_access_duration(Some(crate::state::access::DAY));
+        let id = device_id_of(&store, &device);
+        store
+            .update(
+                std::slice::from_ref(&device),
+                grant_update(0, &id, Grant::view_only()),
+            )
+            .unwrap();
+        assert_eq!(store.grant(&device).unwrap(), Grant::view_only());
+        let end = device.access_end().unwrap();
+        device.checkpoint_access(end);
+        assert_eq!(store.grant(&device).unwrap(), Grant::default());
+        store.reconcile(std::slice::from_ref(&device)).unwrap();
+        device.set_access_duration(Some(crate::state::access::DAY));
+        assert_eq!(store.grant(&device).unwrap(), Grant::default());
     }
 
     #[test]

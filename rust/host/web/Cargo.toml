@@ -15,7 +15,7 @@ butterpollo-config = { path = "../../core/config" }
 butterpollo-media-policy = { path = "../../core/media-policy" }
 butterpollo-input-policy = { path = "../../core/input-policy" }
 butterpollo-session = { path = "../../core/session" }
-rubylight-native-api = { path = "../../../client/protocol/native-api" }
+rubylight-native-api = { path = "../../../client/protocol/native-api", features = ["assistant-setup"] }
 rubylight-protocol = { path = "../../../client/protocol/core" }
 butterpollo-win-display = { path = "../../windows/display" }
 butterpollo-win-graphics = { path = "../../windows/graphics" }

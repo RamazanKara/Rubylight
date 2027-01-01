@@ -11,6 +11,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "../../../../client/protocol/windows/file_version.rs"]
+mod file_version;
 mod pipe;
 mod trust;
 use pipe::{HelperTimeout, PipeWait, RtssPipe, open_peer_sync};
@@ -757,12 +759,6 @@ pub(crate) fn is_local_path(path: &Path) -> bool {
 /// RTSS.exe's file version: major, minor, build, revision, cached by executable path and
 /// file stamp so status polls don't re-read binary resources unchanged on disk.
 pub fn version(root: &Path) -> Option<[u16; 4]> {
-    use windows::{
-        Win32::Storage::FileSystem::{
-            GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW,
-        },
-        core::{HSTRING, w},
-    };
     type CachedVersion = (
         PathBuf,
         Option<(u64, std::time::SystemTime)>,
@@ -780,37 +776,7 @@ pub fn version(root: &Path) -> Option<[u16; 4]> {
     {
         return *cached_version;
     }
-    let path = HSTRING::from(exe.as_os_str());
-    // SAFETY: `data` has the size Windows reported, VerQueryValueW returns a pointer into it
-    // with the length checked here, and the structure is read unaligned before `data` drops.
-    let version = unsafe {
-        let size = GetFileVersionInfoSizeW(&path, None);
-        if size == 0 {
-            None
-        } else {
-            let mut data = vec![0u8; size as usize];
-            if GetFileVersionInfoW(&path, None, size, data.as_mut_ptr().cast()).is_err() {
-                None
-            } else {
-                let mut info = std::ptr::null_mut();
-                let mut length = 0;
-                if !VerQueryValueW(data.as_ptr().cast(), w!("\\"), &mut info, &mut length).as_bool()
-                    || info.is_null()
-                    || (length as usize) < size_of::<VS_FIXEDFILEINFO>()
-                {
-                    None
-                } else {
-                    let info = std::ptr::read_unaligned(info.cast::<VS_FIXEDFILEINFO>());
-                    Some([
-                        (info.dwFileVersionMS >> 16) as u16,
-                        info.dwFileVersionMS as u16,
-                        (info.dwFileVersionLS >> 16) as u16,
-                        info.dwFileVersionLS as u16,
-                    ])
-                }
-            }
-        }
-    };
+    let version = file_version::read(&exe);
     if stamp.is_some() {
         *CACHE.lock().unwrap() = Some((exe, stamp, version));
     }

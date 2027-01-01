@@ -464,9 +464,6 @@ fn query_mouse_vanish_enabled() -> bool {
 }
 
 fn send_zero_drift_relative_wake() {
-    let Some(_turn) = crate::workstation::approval::try_console_input() else {
-        return;
-    };
     let inputs = [
         INPUT {
             r#type: INPUT_MOUSE,

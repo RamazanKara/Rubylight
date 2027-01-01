@@ -35,6 +35,7 @@
     open = false,
     primary = false,
     temporaryApproval = false,
+    duplicate = false,
     saving = false,
     disabled = false,
     ontoggleopen,
@@ -48,6 +49,7 @@
     open?: boolean;
     primary?: boolean;
     temporaryApproval?: boolean;
+    duplicate?: boolean;
     saving?: boolean;
     disabled?: boolean;
     ontoggleopen: () => void;
@@ -239,6 +241,9 @@
           {@render fields(['whole_desktop'])}
           {#if currentDraft.whole_desktop}
             <p class="trust-note">ID · <bdi>{device.id.slice(0, 8)}</bdi></p>
+            {#if duplicate}
+              <p class="trust-note">Another device has the same name. Check the ID.</p>
+            {/if}
           {/if}
         {/if}
         {#if selected === 'custom'}

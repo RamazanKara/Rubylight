@@ -1,34 +1,22 @@
-# AI troubleshooting
+# AI assistant
 
-[Rubylight docs](README.md) › [Troubleshooting](README.md#troubleshooting) · [MCP computer use](mcp-computer-use.md) · [Privacy](privacy.md)
+[Rubylight docs](README.md) › [Troubleshooting](README.md#troubleshooting) · [Privacy](privacy.md) · [Developer reference](mcp-computer-use.md)
 
-Tell your AI assistant "my stream stutters on the TV" and it can look at the measurements, name the cause and suggest a setting. It is off until you turn it on, and you allow each access yourself.
+Ask “Why does my stream stutter?” to check performance. To have an assistant fill in a form, ask for screen control instead. **Allow requests** is off by default. Turning it on lets the assistant ask. You decide what it can do each time, for up to one hour.
 
 ## Set it up
 
-1. In the console, open **All settings → Advanced → AI troubleshooting** and turn on **Let an AI assistant find stream problems**. In Nightjar on a computer it is under **Settings → Advanced**.
-2. Add it to your assistant's MCP settings. The console has the configuration to copy. On the PC with Rubylight it is:
+1. On the same computer as the assistant, open **All settings → AI assistant** in the Rubylight console, or **Settings → AI assistant** in Nightjar for Windows, Linux or Mac. Use Rubylight to check the host, or Nightjar to check the receiving computer or control its current stream.
+2. Turn on **Allow requests**. The change saves immediately. Both desktop installations include their own helper. If it is missing, repair the installation and choose **Retry**.
+3. Remove any older entries for this app in the assistant’s MCP settings. Pick **Cursor** or **VS Code** and confirm the installation there. For **Claude Code** or **Codex**, copy the command and run it on this computer. Use **Other** only for an assistant with a command field. Each command names one installation, even when both apps are running.
+4. Ask a question. **Connected · No access yet** means the assistant can ask. Choose **Review** if you are on a different page. Read the question and check the target. The quoted name and reason come from the assistant itself.
+5. Choose **Allow for one hour** or **Don’t allow**. Escape refuses. Unanswered requests expire after five minutes. A different task that needs the other kind of access requires ending the first session and answering a new question.
 
-   ```json
-   {
-     "mcpServers": {
-       "rubylight-troubleshoot": {
-         "command": "C:\\Program Files\\Rubylight\\rubylight-mcp.exe",
-         "args": ["--troubleshoot"]
-       }
-     }
-   }
-   ```
-
-3. Optional: give the assistant the [skill](skills/rubylight-troubleshoot/SKILL.md). It teaches how to find the cause of the ten most common problems. For Claude Code, copy the folder `rubylight-troubleshoot` to `.claude/skills/` in your home folder. Other assistants take the file as instructions.
-4. Describe the problem. The assistant asks for access, and the console shows who asks and why. Click **Allow for one hour** or **Don't allow**.
-5. If it needs the log, or you want it to suggest settings, turn that on under **Has access**: **Let it read the log**, **Let it suggest settings**. Both are off at the start of every access and end with it.
-
-`rubylight-mcp` comes with Rubylight's installer. Nightjar does not bring it: on a computer without Rubylight, build it from this repository with `python3 tools/mcp.py build --release` and use the path that command prints. For Nightjar the arguments are `"args": ["--troubleshoot", "--target", "nightjar"]`.
-
-The assistant must run on the same computer as the Rubylight or Nightjar it asks. `--target host` or `--target nightjar` picks one when both run there.
+The optional [troubleshooting skill](skills/rubylight-troubleshoot/SKILL.md) helps interpret measurements. You can remove the connection in your assistant’s MCP settings at any time.
 
 ## What it can and cannot do
+
+**Read stream measurements** gives the assistant the following access. Check **Activity** to see what it used. Select **End access** at any time.
 
 | It can, for one hour | It cannot |
 | --- | --- |
@@ -41,9 +29,22 @@ The assistant must run on the same computer as the Rubylight or Nightjar it asks
 - **Names stay here.** Devices and games are called `device-2` or `app-3`. Before an answer leaves, PINs, tokens, addresses, paths and the names Rubylight knows are taken out of every text, and window titles and program names out of the log. From the log, only lines about the picture, the sound and the connection keep their words; of the others the assistant sees the time and the part of Rubylight. Nightjar gives out only its own sentences about these, with their figures, and counts the other lines. The console shows you which device is which. A filter over free text such as a log cannot promise to know every name, so read what the assistant quotes before you share it.
 - **Your assistant's provider sees the answers.** Rubylight sends nothing to the internet for this. The assistant reads the answers on your computer and usually passes them to its own service.
 - **Nothing listens on the network.** The connection is a pipe on this computer that only your own user account and Windows itself can open. The access key is made for each assistant session, is kept in memory and ends after an hour, when you click **End access**, or when you turn the switch off. The switch also closes the pipe at once, unless computer use needs it. A restored backup leaves the switches for AI assistants off.
-- **You see it.** The console lists what was read and when, Nightjar what was read and how often. While an assistant waits or has access, every page of the console says so.
+- **You see it.** The console lists what was read and when, Nightjar what was read and how often. While an assistant waits or has access, every page of the console says so. Nightjar shows active access in its window title. You can switch apps or minimize Nightjar while the assistant reads measurements. Opening a PIN screen ends that access.
 
-It is separate from [MCP computer use](mcp-computer-use.md), where an assistant sees the screen and controls the PC. Turning on one does not turn on the other. While an assistant controls the PC's mouse through Rubylight, and for ten seconds after, **Allow** and **Apply** are refused. One that controls the mouse in another way, for example through a stream from another device, is not recognized: don't leave a signed-in console open for it.
+## Use a screen
+
+The assistant can see the approved screen, click and type. It could open files or send messages. Pictures may go to its provider. Close private windows before allowing control. The combined assistant has no clipboard tools.
+
+- **Rubylight** checks the separate display before using it. If you see **Use my signed-in desktop**, choosing it opens a second question about your own desktop. Confirm only if you intend to expose it for this session. A missing separate display never redirects control to your desktop. Earlier choices to require isolation or to use your own desktop are respected.
+- **Nightjar** asks in the current stream. The assistant sees only that stream. Leaving the stream, losing focus or changing the approved target ends control.
+- **Pause** or move the mouse to interrupt and release held keys and buttons. A new request is required. **Take over** or **Ctrl+Alt+Esc** stops control until you reset it. If the console shows a different shortcut, use that one. If it cannot be registered, restore the default or free the shortcut. Resetting never approves a request.
+- **Stop all requests** by turning off **Allow requests**. Disconnecting or reaching the time limit also ends the current access. After control ends, wait ten seconds before allowing more access, granting extra rights or applying a suggestion. Keep signed-in consoles out of reach of other programs or devices controlling the mouse.
+
+Rubylight shows a small notice on the PC with an **End** button. On Windows and Linux, another program running under your account can hide this notice. Access needs a desktop where that notice can stay visible. On Linux, the player can see the notice on the streamed desktop. A locked or headless desktop, an unsupported compositor or an ambiguous stream target may prevent access. See [Linux desktop requirements](linux-mcp.md).
+
+## After an update
+
+If both older switches were on, requests stay on. If only one was on, turn **Allow requests** on again when ready. Each session now requires a decision, even if you previously turned off approval. Stricter speed limits and longer pauses are retained. Restoring a backup never restores permission.
 
 ## What the answers mean
 
@@ -51,7 +52,7 @@ The PC measures everything from the game to its last packet, and the losses that
 
 ## Tools
 
-`rubylight-mcp --troubleshoot` serves only these, over stdio.
+The combined registration uses `rubylight-mcp --assistant --target host` or `--target nightjar` over standard input and output. It adds `request_control`, `control_status`, `release_control` and the approved screen tools to the tools below. Older `--troubleshoot` registrations keep only the tools below. See the [developer reference](mcp-computer-use.md) for the separate control profile.
 
 | Tool | Answer |
 | --- | --- |

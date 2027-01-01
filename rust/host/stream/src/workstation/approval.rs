@@ -28,7 +28,19 @@ pub(crate) fn local_turn(host: &Shared) -> impl Fn(&Shared) -> bool + use<> {
         Some((host.mcp_installations.load(Ordering::Acquire), turn))
     };
     let initial = current(host);
-    move |host| initial.is_some() && current(host) == initial
+    let idle = host
+        .sessions
+        .try_lock()
+        .ok()
+        .and_then(|mut s| s.watch_idle());
+    move |host| {
+        idle.as_ref().is_some_and(|watch| watch.current())
+            && !host.sessions.is_poisoned()
+            && !host.stop.load(Ordering::Acquire)
+            && !host.restart.load(Ordering::Acquire)
+            && initial.is_some()
+            && current(host) == initial
+    }
 }
 
 /// Call after reserving a paired start, resume, handoff or viewer. Return
@@ -40,29 +52,13 @@ pub fn prompt<P: WorkstationProvider>(
     coordinator: &mut Coordinator<P>,
     attempt: StartAttempt,
 ) -> Result<Option<PendingApproval>, CoordinatorError> {
-    // Neither a presentation in the isolated child nor the request itself
-    // is a console stream. A regular host stream can capture or control the
-    // console, so an intervening launch permanently invalidates the question.
-    let idle = host
-        .sessions
-        .try_lock()
-        .ok()
-        .and_then(|mut s| s.watch_idle());
     let local = local_turn(host);
     let host = Arc::downgrade(host);
-    let available = move || {
-        idle.as_ref().is_some_and(|watch| watch.current())
-            && host.upgrade().is_some_and(|host| {
-                !host.stop.load(Ordering::Acquire)
-                    && !host.restart.load(Ordering::Acquire)
-                    && !host.sessions.is_poisoned()
-                    && local(&host)
-            })
-    };
+    let available = move || host.upgrade().is_some_and(|host| local(&host));
     let Some((request, pending)) = coordinator.prepare_local_approval(attempt, available)? else {
         return Ok(None);
     };
-    if butterpollo_win_io::workstation::approval::show(request).is_err() {
+    if request.cooling_down() || butterpollo_win_io::workstation::approval::show(request).is_err() {
         coordinator.cancel_start(attempt)?;
         return Err(CoordinatorError::ConfirmationRequired);
     }
@@ -79,33 +75,16 @@ pub fn confirm_desktop(
     id: &str,
     caller: std::sync::Weak<()>,
 ) -> Result<(), AccessError> {
-    let idle = host
-        .sessions
-        .try_lock()
-        .ok()
-        .and_then(|mut s| s.watch_idle())
-        .ok_or(AccessError::Invalid)?;
     let local = local_turn(host);
-    let host = host.clone();
+    let pairs = || host.paired.try_read().map_err(|_| AccessError::Unavailable);
+    let paired = pairs()?.watch_pairing();
+    let access = host.work_access.watch_changes();
+    let h = host.clone();
     ask_desktop(
         revision,
         id,
-        move || {
-            if caller.strong_count() == 0
-                || !idle.current()
-                || !local(&host)
-                || host.sessions.is_poisoned()
-                || host.stop.load(Ordering::Acquire)
-                || host.restart.load(Ordering::Acquire)
-            {
-                return Err(AccessError::Invalid);
-            }
-            let paired = host
-                .paired
-                .try_read()
-                .map_err(|_| AccessError::Unavailable)?;
-            host.work_access.snapshot(&paired.clients)
-        },
+        || host.work_access.snapshot(&pairs()?.clients),
+        move || caller.strong_count() != 0 && paired() && access() && local(&h),
         |request| butterpollo_win_io::workstation::approval::show(request).is_ok(),
     )
 }
@@ -114,11 +93,11 @@ pub fn confirm_desktop(
 fn ask_desktop(
     revision: u64,
     id: &str,
-    read: impl Fn() -> Result<Snapshot, AccessError> + Send + Sync + 'static,
+    read: impl Fn() -> Result<Snapshot, AccessError>,
+    current: impl Fn() -> bool + Send + Sync + 'static,
     show: impl FnOnce(butterpollo_session::workstation::provider::approval::ApprovalRequest) -> bool,
 ) -> Result<(), AccessError> {
-    let key = id.to_owned();
-    let question = move || {
+    let question = || {
         let snapshot = read()?;
         if snapshot.revision != revision {
             return Err(AccessError::Conflict);
@@ -126,22 +105,20 @@ fn ask_desktop(
         let device = snapshot
             .devices
             .iter()
-            .find(|d| d.enabled && d.id == key)
+            .find(|d| d.enabled && d.id == id)
             .ok_or(AccessError::Conflict)?;
+        let label = device.name.to_lowercase();
         let duplicate = snapshot
             .devices
             .iter()
-            .any(|d| d.id != key && d.name.eq_ignore_ascii_case(&device.name));
+            .any(|d| d.id != id && d.name.to_lowercase() == label);
         Ok((device.name.clone(), duplicate))
     };
     let (name, duplicate) = question()?;
-    let expected = (name.clone(), duplicate);
     let allowed = butterpollo_session::workstation::provider::approval::confirm_desktop(
-        &name,
-        id.get(..8).ok_or(AccessError::Invalid)?,
-        duplicate,
-        move || question().is_ok_and(|current| current == expected),
-        show,
+        &name, id, duplicate, current, show,
     );
-    allowed.then_some(()).ok_or(AccessError::Invalid)
+    (allowed && question()? == (name, duplicate))
+        .then_some(())
+        .ok_or(AccessError::Invalid)
 }

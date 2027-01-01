@@ -112,7 +112,7 @@ impl History {
                 kind: row.kind,
                 path: row.path,
                 device: row.binding.as_deref().and_then(|id| {
-                    let current = clients.iter().find(|c| c.client.enabled && c.id == id)?;
+                    let current = clients.iter().find(|c| c.client.active() && c.id == id)?;
                     let name = &current.client.name;
                     butterpollo_crypto::pairing::validate_device_name(name).ok()?;
                     Some(name.clone())

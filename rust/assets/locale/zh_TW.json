@@ -1463,7 +1463,10 @@
     "curtain_warning": "未完全遮蔽。電腦螢幕可能仍可見。",
     "curtain_unknown": "尚未確認遮蔽",
     "curtain_dismiss": "移除遮罩",
-    "curtain_end": "結束串流即可移除遮罩。"
+    "curtain_end": "結束串流即可移除遮罩。",
+    "assistant_control": "正在控制螢幕",
+    "assistant_measurements": "正在讀取測量資料",
+    "assistant_end": "結束"
   },
   "support": {
     "bundle_desc": "支援套件包含用於疑難排解的主機記錄和診斷資訊，其中的位址、使用者與裝置名稱以及遊戲名稱已替換為標記。",

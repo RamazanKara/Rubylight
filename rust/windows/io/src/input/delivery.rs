@@ -254,9 +254,6 @@ impl Injector {
 /// prompt or the lock screen runs on the secure desktop. Returns how many
 /// inputs Windows took, which it takes in order.
 pub(super) fn inject(inputs: &[INPUT]) -> usize {
-    let Some(_turn) = crate::workstation::approval::try_console_input() else {
-        return 0;
-    };
     // SAFETY: The INPUT slice is initialized, remains live throughout SendInput, and uses the exact INPUT structure size.
     let send = |inputs: &[INPUT]| unsafe { SendInput(inputs, size_of::<INPUT>() as i32) };
     let mut sent = send(inputs) as usize;

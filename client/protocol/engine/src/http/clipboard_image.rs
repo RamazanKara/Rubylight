@@ -5,7 +5,10 @@
 //! checked against the host's limits, so an image the host would refuse fails here, by name,
 //! before a byte moves, and a body that is no PNG never reaches the device's clipboard. The
 //! route answers with the status alone; each one the host documents has its own error.
-
+//!
+//! On 2027-01-01 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight)
+//! added the native transport for Foundation Sunshine and moonlight-qt clipboard sync
+//! (GPL-3.0, AlkaidLab and qiin2333 contributors).
 use super::transport::{self, Request, Timeouts, Upload};
 use super::{Error, LONG_CONNECT_TIMEOUT, TransferCancel};
 use std::io::{Read, Write};

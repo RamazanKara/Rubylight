@@ -1,8 +1,8 @@
 //! Nightjar's paired native requests and private Work connection against the
 //! host runtime. Only the child desktop, its services and window pixels are synthetic.
-mod common;
 #[path = "workstation_interop/bulk.rs"]
 mod bulk;
+mod common;
 #[cfg(target_os = "linux")]
 #[path = "workstation_interop/linux.rs"]
 mod linux;

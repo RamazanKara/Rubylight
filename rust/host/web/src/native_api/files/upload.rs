@@ -89,9 +89,9 @@ fn refused_upload(c: &Connection, failure: &Failure) {
     };
     tracing::warn!(
         more,
-        "File transfer refused an upload from {}: {}",
+        "File transfer refused an upload from {}: {:?}",
         c.peer.ip(),
-        failure.message
+        failure.code
     );
 }
 

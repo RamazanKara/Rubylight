@@ -541,7 +541,7 @@ This brief may exceed 500 lines. If it does, run it as two sequential halves on 
 **Owns** (in `C:\src\rubylight-android`):
 - `protocol/client/Cargo.toml` (bump the `rubylight-native-api` rev to the Brief 1 commit)
 - `protocol/Cargo.lock`
-- `protocol/client/src/http/native.rs` (`couch_menu(open) -> Result<CouchMenu, Error>`)
+- `protocol/engine/src/http/native.rs` (`couch_menu(open) -> Result<CouchMenu, Error>`)
 - `protocol/android/src/native_api.rs` (`"couch_menu"` call)
 - `app/src/main/java/com/limelight/nativeapi/NativeApiClient.java`
 - `app/src/main/java/com/limelight/nativeapi/NativeCapabilities.java` (`COUCH_MENU = "session.couch_menu"`)
@@ -555,7 +555,7 @@ This brief may exceed 500 lines. If it does, run it as two sequential halves on 
 - `app/src/test/java/com/limelight/ui/StreamMenuTest.java`
 - `app/src/test/java/com/limelight/nativeapi/NativeApiClientTest.java`
 - `app/src/test/java/com/limelight/binding/input/ControllerHandlerTest.java`
-- the test modules in `protocol/desktop/src/gamepad.rs`, `protocol/desktop/src/stream/mod.rs` and `protocol/client/src/http/native.rs`
+- the test modules in `protocol/desktop/src/gamepad.rs`, `protocol/desktop/src/stream/mod.rs` and `protocol/engine/src/http/native.rs`
 
 No preference keys are renamed or added.
 

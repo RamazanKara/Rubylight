@@ -349,6 +349,6 @@ full rules for other hosts. Little-endian throughout.
 | Host history, motion, lens, calibration, gyro, confidence, tags, mask choice | `rust/core/media-policy/src/frame_warp/` |
 | Host GPU thumbnail and HUD passes | `rust/windows/graphics/src/compute_frame_warp.rs`, `rust/windows/abi/src/shaders/color.hlsl` |
 | Host wiring, setting and the per-game memory | `rust/host/stream/src/stream/frame_warp.rs`, `frame_warp_prior.rs`, `rust/core/config/settings.toml` (`frame_warp`) |
-| Client counting and shift | `client/protocol/client/src/frame_warp.rs`, `frame_warp_v2.rs`, `gamestream/input/encoder.rs`, `gamestream/control/session.rs` |
+| Client counting and shift | `client/protocol/engine/src/frame_warp.rs`, `frame_warp_v2.rs`, `gamestream/input/encoder.rs`, `gamestream/control/session.rs` |
 | Desktop presenters | `client/protocol/desktop-media/src/stream/` (`frame_warp.rs`, `frame_warp_v2.rs`) |
 | Android renderers | `client/app/src/main/jni/vulkan/`, `GlesUpscaler.java`, `pyrowave-renderer/` |

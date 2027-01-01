@@ -732,7 +732,7 @@ General rules for every brief:
   - The wake call sites: `app/src/main/java/com/limelight/computers/HostActions.java`, `ShortcutTrampoline.java`, `console/ConsoleHomeActivity.java`, `console/HostWaker.java` and `console/HomeWake.java`.
   - The wake hunk only (around line 441 to 460) of `preferences/HostStreamSettings.java`.
 - Rust:
-  - `protocol/client/src/http/native.rs` (`wake()`) and `protocol/client/Cargo.toml` (the pin).
+  - `protocol/engine/src/http/native.rs` (`wake()`) and `protocol/client/Cargo.toml` (the pin).
   - `protocol/android/src/native_api.rs` (op `wake`).
   - `protocol/desktop/src/wol.rs`, `hosts.rs` and `main.rs`.
   - `app/src/main/res/values/strings.xml`.
@@ -779,7 +779,7 @@ General rules for every brief:
   - `SettingsKeysTest`.
   - `strings.xml`.
 - Rust:
-  - `protocol/client/src/http/native.rs` (`audio`, `write_audio`) and `protocol/client/src/connect/request.rs` (`LaunchRequest` audio choices).
+  - `protocol/engine/src/http/native.rs` (`audio`, `write_audio`) and `protocol/gamestream/src/connect/request.rs` (`LaunchRequest` audio choices).
   - `protocol/android/src/native_api.rs` (ops `audio` and `audio_write`).
   - `protocol/desktop/src/session_ui.rs` and `protocol/desktop/src/audio_panel.rs` (new).
 

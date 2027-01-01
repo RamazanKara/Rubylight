@@ -190,6 +190,7 @@ pub(super) async fn open(
         .to_str()
         .into_owned();
     let route = Arc::new(super::roam::Route::default());
+    route.move_files(local, location);
     let mut files = config.clone();
     files.transport_config(route.transport(true));
     endpoint.set_default_client_config(files);

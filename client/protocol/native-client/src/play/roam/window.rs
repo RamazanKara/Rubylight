@@ -1,7 +1,11 @@
 //! Play and its optional file connection share one migration signal.
 //! Quinn owns RTT and MTU discovery. Never let a pre-move ACK restore the
 //! old congestion window, or start a new upload before both checks finish.
-use nightjar_engine::session::now_us;
+use nightjar_engine::{
+    priority::Qos,
+    session::{net, now_us},
+    stream_settings::StreamLocation,
+};
 use quinn_proto::{
     RttEstimator, TransportConfig,
     congestion::{Controller, ControllerFactory, Cubic, CubicConfig},
@@ -9,6 +13,7 @@ use quinn_proto::{
 use rubylight_native::{quinn::Endpoint, wire::stream::close};
 use std::{
     any::Any,
+    net::SocketAddr,
     sync::{
         Arc, Mutex, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -20,6 +25,17 @@ use std::{
 struct Files {
     punched: bool,
     endpoint: Weak<Endpoint>,
+    path: Option<(SocketAddr, StreamLocation)>,
+}
+
+fn rebind_files(
+    endpoint: &Endpoint,
+    local: SocketAddr,
+    location: StreamLocation,
+) -> std::io::Result<()> {
+    let (socket, _) =
+        net::bind_udp_sized(local, 4 << 20, Qos::BestEffort, location, false, |_| {})?;
+    rubylight_native::rebind(endpoint, socket, Arc::new(()))
 }
 
 /// One Play path, optionally shared with a separate file endpoint.
@@ -57,8 +73,33 @@ impl Route {
         if files.punched {
             return false;
         }
+        // The pool may have begun opening its socket just before a
+        // change. Never leave a new child behind on the old address.
+        if let Some((local, location)) = files.path
+            && endpoint
+                .local_addr()
+                .is_ok_and(|at| net::with_port(at, 0) != net::with_port(local, 0))
+            && rebind_files(endpoint, local, location).is_err()
+        {
+            return false;
+        }
         files.endpoint = Arc::downgrade(endpoint);
         true
+    }
+
+    /// Called once at startup and on the proven path, before releasing
+    /// queued writes. A port-only change also needs a fresh NAT mapping.
+    pub(in crate::play) fn move_files(&self, local: SocketAddr, location: StreamLocation) {
+        let mut files = self.files.lock().unwrap();
+        files.path = Some((local, location));
+        if let Some(child) = files.endpoint.upgrade()
+            && rebind_files(&child, local, location).is_err()
+        {
+            files.endpoint = Weak::new();
+            drop(files);
+            // The caller can retry the transfer. Never undo proven media.
+            child.close(close::CANCELLED.into(), &[]);
+        }
     }
 
     pub(crate) fn transport(self: &Arc<Self>, file: bool) -> Arc<TransportConfig> {
@@ -191,13 +232,21 @@ async fn roaming_files_only_register_on_an_unpunched_path() {
 
     let separate = new();
     assert!(route.files(&separate));
+    let before = separate.local_addr().unwrap();
+    route.move_files(before, StreamLocation::Local);
+    assert_ne!(before.port(), separate.local_addr().unwrap().port());
+    let other = SocketAddr::from(([127, 0, 0, 2], 0));
+    route.move_files(other, StreamLocation::Local);
+    assert_eq!(separate.local_addr().unwrap().ip(), other.ip());
     route.set_punched(true);
     assert!(route.files.lock().unwrap().endpoint.upgrade().is_none());
     let next = new();
     assert!(!route.files(&next));
+    assert_eq!(next.local_addr().unwrap().ip(), before.ip());
     assert!(route.files.lock().unwrap().endpoint.upgrade().is_none());
     route.set_punched(false);
     assert!(route.files(&next));
+    assert_eq!(next.local_addr().unwrap().ip(), other.ip());
     assert!(Arc::ptr_eq(
         &route.files.lock().unwrap().endpoint.upgrade().unwrap(),
         &next

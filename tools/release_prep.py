@@ -1110,7 +1110,7 @@ def build_review_packet(
 def static_gate_specs() -> list[tuple[str, list[str]]]:
     py = sys.executable
     return [
-        ("i18n", [py, "tools/i18n.py", "check"]),
+        ("i18n", [py, "tools/i18n.py", "check", "--cut"]),
         ("arch_check", [py, "tools/arch_check.py"]),
         ("code_map", [py, "tools/code_map.py", "check"]),
         ("generated_docs", [py, "tools/generated_docs.py", "--check"]),

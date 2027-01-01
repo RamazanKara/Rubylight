@@ -129,8 +129,7 @@ impl<P> crate::http::Client<P> {
             },
             body_limit,
         };
-        let response =
-            transport::send_request(method, &request, &self.cancel, extra_headers, body)?;
+        let response = self.paired_request(method, &request, extra_headers, body)?;
         Ok((path, response))
     }
 

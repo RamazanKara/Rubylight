@@ -1985,6 +1985,7 @@ dependencies = [
  "rubylight-native",
  "rubylight-wire",
  "rustls",
+ "serde_json",
  "tokio",
 ]
 

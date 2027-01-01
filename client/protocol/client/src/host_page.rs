@@ -10,6 +10,7 @@ static PAGES: nightjar_native::Pages = nightjar_native::Pages::new();
 pub fn visible(pc: &HostClient, caps: &HostCapabilities, listing: Option<&NativeCapabilities>) {
     #[cfg(feature = "native-connection")]
     if listing.is_some_and(|listing| caps.offers_native_connection(listing)) {
+        let _ = crate::http::page::TRANSPORT.set(&PAGES);
         PAGES.show(pc);
         return;
     }

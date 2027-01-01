@@ -571,7 +571,7 @@ impl<P> Client<P> {
                 "Clipboard text exceeds 1 MiB".into(),
             ));
         }
-        let response = transport::send(
+        let response = self.paired_send(
             &Request {
                 host: &self.host,
                 port: self.https_port(true)?,
@@ -583,7 +583,6 @@ impl<P> Client<P> {
                 },
                 body_limit: MAX_CLIPBOARD_BYTES,
             },
-            &self.cancel,
             text.map(|text| transport::Body::text(text.as_bytes())),
         )?;
         if !(200..=299).contains(&response.status) {

@@ -337,7 +337,12 @@ impl<P> crate::http::Client<P> {
             },
             body_limit: MAX_ABR_JSON_BYTES,
         };
-        let response = transport::send(&request, &self.cancel, body.map(Body::json))?;
+        // The network probe times fresh HTTPS connections, including these capability reads.
+        let response = if path == "api/network/capabilities" {
+            transport::send(&request, &self.cancel, None)?
+        } else {
+            self.paired_send(&request, body.map(Body::json))?
+        };
         match response.status {
             200..=299 => serde_json::from_slice(&response.body)
                 .map_err(|e| Error::Malformed(format!("/{path}: {e}"))),

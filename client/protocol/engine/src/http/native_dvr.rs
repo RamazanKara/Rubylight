@@ -347,7 +347,7 @@ impl<P> crate::http::Client<P> {
             },
             body_limit: MAX_JSON_BYTES,
         };
-        let response = transport::send_request("DELETE", &request, &self.cancel, &[], None)?;
+        let response = self.paired_request("DELETE", &request, &[], None)?;
         if (200..=299).contains(&response.status) {
             return Ok(());
         }

@@ -139,7 +139,8 @@ impl<P> crate::http::Client<P> {
     pub fn shared_folders(&self) -> Result<Vec<SharedFolder>, FileError> {
         let (path, target) = self.folders_target(None, "", None)?;
         let request = self.files_request(&target, MAX_JSON_BYTES, READ_TIMEOUT)?;
-        let list: FolderList = decode(transport::get(&request, &self.cancel)?, &path, 200)?;
+        let list: FolderList =
+            decode(self.paired_request("GET", &request, &[], None)?, &path, 200)?;
         Ok(list.folders)
     }
 
@@ -147,7 +148,11 @@ impl<P> crate::http::Client<P> {
     pub fn folder_entries(&self, id: &str, path: &str) -> Result<FolderEntries, FileError> {
         let (location, target) = self.folders_target(Some(id), "/entries", Some(path))?;
         let request = self.files_request(&target, MAX_LIST_BYTES, READ_TIMEOUT)?;
-        decode(transport::get(&request, &self.cancel)?, &location, 200)
+        decode(
+            self.paired_request("GET", &request, &[], None)?,
+            &location,
+            200,
+        )
     }
 
     /// Downloads the file `path` of the folder `id`, which its directory listed at `listed`

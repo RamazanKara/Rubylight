@@ -32,6 +32,8 @@ mod native_workstation;
 mod native_workstation_workspaces;
 mod network_path;
 pub mod pace;
+#[doc(hidden)]
+pub mod page;
 mod pc_power;
 mod power;
 mod probe;
@@ -265,6 +267,35 @@ pub enum Scheme {
     Https,
 }
 
+fn target(
+    path: &str,
+    query: Option<&str>,
+    unique_id: &str,
+    second_screen: bool,
+    device_name: &str,
+) -> String {
+    let mut target = format!("{path}?");
+    if let Some(query) = query {
+        target.push_str(query);
+        target.push('&');
+    }
+    target.push_str(&format!(
+        "uniqueid={}&uuid={}",
+        transport::encode_query(unique_id),
+        transport::random_uuid()
+    ));
+    if second_screen {
+        target.push_str(&format!("&{SECOND_SCREEN_PARAMETER}=1"));
+    }
+    if path == "pair" {
+        target.push_str(&format!(
+            "&devicename={}",
+            transport::encode_query(device_name)
+        ));
+    }
+    target
+}
+
 impl<P> Client<P> {
     /// `address` is an IP literal (IPv6 may carry a scope) or a host name.
     pub fn new(
@@ -424,26 +455,13 @@ impl<P> Client<P> {
 
     #[doc(hidden)]
     pub fn url_target(&self, path: &str, query: Option<&str>) -> String {
-        let mut target = format!("{path}?");
-        if let Some(query) = query {
-            target.push_str(query);
-            target.push('&');
-        }
-        target.push_str(&format!(
-            "uniqueid={}&uuid={}",
-            transport::encode_query(&self.unique_id),
-            transport::random_uuid()
-        ));
-        if self.second_screen {
-            target.push_str(&format!("&{SECOND_SCREEN_PARAMETER}=1"));
-        }
-        if path == "pair" {
-            target.push_str(&format!(
-                "&devicename={}",
-                transport::encode_query(&self.device_name)
-            ));
-        }
-        target
+        target(
+            path,
+            query,
+            &self.unique_id,
+            self.second_screen,
+            &self.device_name,
+        )
     }
 
     fn tls(&self) -> Result<Arc<rustls::ClientConfig>, Error> {

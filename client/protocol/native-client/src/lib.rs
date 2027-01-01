@@ -1,10 +1,12 @@
 //! One paired PC page per app. Its worker owns the socket, including during the handshake.
 //! Repeated UI frames do not restart a failed or expired connection. Returning to the page does.
 
-use nightjar_engine::http::{Client, ClientIdentity, transport::Host};
+mod route;
+use nightjar_engine::http::{Client, ClientIdentity, page::Peer};
+use route::{Link, Live};
 use rubylight_native::{
     Connection, Identity, Stream, client_config, endpoint,
-    quinn::Endpoint,
+    quinn::{ConnectionError, Endpoint},
     wire::{
         self,
         hello::{ClientHello, HostHello, cipher, role},
@@ -23,55 +25,20 @@ use tokio::{runtime::Builder, sync::oneshot, time::timeout};
 const CONNECT: Duration = Duration::from_secs(2);
 const PAGE_LIMIT: Duration = Duration::from_secs(5 * 60);
 
-/// Only a matching HTTP client can use the page. A changed pin, address, device or screen
-/// means a fresh handshake, even when the displayed PC name did not change.
-struct Target {
-    host: Host,
-    base: u16,
-    https: u16,
-    pin: Vec<u8>,
-    device: Vec<u8>,
-    second: bool,
-}
-
-impl Target {
-    fn from_client<P>(pc: &Client<P>) -> Option<Self> {
-        Some(Self {
-            host: pc.host.clone(),
-            base: pc.http_port,
-            https: pc.https_port_cached(),
-            pin: pc.server_certificate_der()?,
-            device: pc.identity()?.certificate_der().to_vec(),
-            second: pc.second_screen,
-        })
+async fn address(target: &Peer) -> io::Result<SocketAddr> {
+    let port = target
+        .base
+        .checked_sub(5)
+        .filter(|n| *n != 0)
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    let mut addr = tokio::net::lookup_host((target.host.name.as_str(), port))
+        .await?
+        .next()
+        .ok_or(io::ErrorKind::AddrNotAvailable)?;
+    if let SocketAddr::V6(v6) = &mut addr {
+        v6.set_scope_id(target.host.scope_id);
     }
-
-    fn matches<P>(&self, pc: &Client<P>) -> bool {
-        self.host == pc.host
-            && self.base == pc.http_port
-            && self.https == pc.https_port_cached()
-            && self.second == pc.second_screen
-            && pc
-                .identity()
-                .is_some_and(|id| id.certificate_der() == self.device)
-            && pc.server_certificate_der().as_deref() == Some(&self.pin)
-    }
-
-    async fn address(&self) -> io::Result<SocketAddr> {
-        let port = self
-            .base
-            .checked_sub(5)
-            .filter(|n| *n != 0)
-            .ok_or(io::ErrorKind::InvalidInput)?;
-        let mut addr = tokio::net::lookup_host((self.host.name.as_str(), port))
-            .await?
-            .next()
-            .ok_or(io::ErrorKind::AddrNotAvailable)?;
-        if let SocketAddr::V6(v6) = &mut addr {
-            v6.set_scope_id(self.host.scope_id);
-        }
-        Ok(addr)
-    }
+    Ok(addr)
 }
 
 fn identity(id: &ClientIdentity) -> Identity {
@@ -82,9 +49,16 @@ fn identity(id: &ClientIdentity) -> Identity {
 }
 
 struct Page {
-    target: Arc<Target>,
+    target: Arc<Peer>,
+    link: Arc<Link>,
     // Dropping the sender also cancels DNS, connect and the hello.
     _stop: oneshot::Sender<()>,
+}
+
+impl Drop for Page {
+    fn drop(&mut self) {
+        self.link.close();
+    }
 }
 
 #[derive(Default)]
@@ -101,59 +75,92 @@ impl Pages {
 
     pub fn show<P>(&self, pc: &Client<P>) {
         let mut page = self.0.lock().unwrap();
-        if page.as_ref().is_some_and(|p| p.target.matches(pc)) {
+        let peer = pc.page_peer();
+        if page
+            .as_ref()
+            .is_some_and(|p| Some(&*p.target) == peer.as_ref())
+        {
             return;
         }
         page.take();
-        let (Some(target), Some(device)) = (Target::from_client(pc), pc.identity()) else {
+        let (Some(target), Some(device)) = (peer, pc.identity()) else {
             return;
         };
         let target = Arc::new(target);
         let remote = target.clone();
+        let link = Arc::new(Link::default());
+        let worker = link.clone();
         let device = identity(device);
         let (stop, closed) = oneshot::channel();
         if std::thread::Builder::new()
             .name("host-page".into())
             .spawn(move || {
                 if let Ok(runtime) = Builder::new_current_thread().enable_all().build() {
-                    runtime.block_on(run(remote, device, closed));
+                    runtime.block_on(run(remote, device, closed, &worker));
                     runtime.shutdown_background();
                 }
+                worker.close();
             })
             .is_ok()
         {
             *page = Some(Page {
                 target,
+                link,
                 _stop: stop,
             });
         }
     }
 }
 
-async fn run(target: Arc<Target>, device: Identity, mut closed: oneshot::Receiver<()>) {
-    let (endpoint, connection, mut urgent) = tokio::select! {
-        _ = &mut closed => return,
-        result = timeout(CONNECT, handshake(&target, device)) => match result {
-            Ok(Ok(ready)) => ready,
-            _ => return,
+async fn run(target: Arc<Peer>, device: Identity, mut closed: oneshot::Receiver<()>, link: &Link) {
+    let until = tokio::time::Instant::now() + PAGE_LIMIT;
+    let mut retried = false;
+    loop {
+        let (endpoint, connection, mut urgent, run) = tokio::select! {
+            _ = &mut closed => return,
+            _ = tokio::time::sleep_until(until) => return,
+            result = timeout(CONNECT, handshake(&target, &device)) => match result {
+                Ok(Ok(ready)) => ready,
+                _ => return,
+            }
+        };
+        link.ready(Arc::new(Live {
+            connection: connection.clone(),
+            runtime: tokio::runtime::Handle::current(),
+            run,
+        }));
+        let retry = tokio::select! {
+            biased;
+            _ = &mut closed => false,
+            _ = tokio::time::sleep_until(until) => false,
+            error = connection.closed() => match error {
+                ConnectionError::ApplicationClosed(e) => e.error_code == close::AGAIN.into(),
+                _ => true,
+            },
+            _ = control(&mut urgent) => false,
+        };
+        // One new handshake on loss or AGAIN. Do not reconnect to a revoked device or
+        // keep waking a PC that has gone away. All state belongs to this connection.
+        if retry && !retried && link.reconnect() {
+            retried = true;
+            continue;
         }
-    };
-    tokio::select! {
-        _ = &mut closed => (),
-        _ = tokio::time::sleep(PAGE_LIMIT) => (),
-        _ = connection.closed() => (),
-        _ = control(&mut urgent) => (),
+        link.close();
+        connection.close(close::DONE);
+        let _ = timeout(Duration::from_millis(500), endpoint.wait_idle()).await;
+        return;
     }
-    connection.close(close::DONE);
-    // Let Quinn put the close on the wire before shutting the worker down.
-    let _ = timeout(Duration::from_millis(500), endpoint.wait_idle()).await;
 }
 
 async fn handshake(
-    target: &Target,
-    device: Identity,
-) -> io::Result<(Endpoint, Connection, Stream)> {
-    let addr = target.address().await?;
+    target: &Peer,
+    device: &Identity,
+) -> io::Result<(Endpoint, Connection, Stream, [u8; 16])> {
+    let device = Identity {
+        certificate: device.certificate.clone(),
+        key: device.key.clone_key(),
+    };
+    let addr = address(target).await?;
     let socket = if addr.ip().is_loopback() {
         UdpSocket::bind((addr.ip(), 0))?
     } else {
@@ -188,11 +195,11 @@ async fn handshake(
         return Err(io::ErrorKind::InvalidData.into());
     }
     urgent.write_record(&buf).await?;
-    HostHello::decode(urgent.read_record(&mut buf).await?)
-        .filter(|reply| reply.version == wire::VERSION)
+    let reply = HostHello::decode(urgent.read_record(&mut buf).await?)
+        .filter(|reply| reply.version == wire::VERSION && reply.run != [0; 16])
         .ok_or(io::ErrorKind::InvalidData)?;
     connection.paired();
-    Ok((endpoint, connection, urgent))
+    Ok((endpoint, connection, urgent, reply.run))
 }
 
 async fn control(stream: &mut Stream) -> io::Result<()> {

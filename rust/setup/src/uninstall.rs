@@ -132,6 +132,20 @@ fn put_back_session_rate(root: HKEY, key: &str, profile: &Path) {
         let _ = std::fs::remove_file(note);
     }
 }
+/// No watcher will remain after removal. Even a failed last attempt
+/// must not leave a stale choice for a future installation.
+fn put_back_audio(profile: &Path, restore: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+    let file = profile.join("audio-recovery.json");
+    if !file.try_exists()? {
+        return Ok(());
+    }
+    system::no_reparse_ancestors(&file)?;
+    system::no_reparse_points(&file)?;
+    let result = restore(profile);
+    std::fs::remove_file(file).context("removing the speaker recovery file")?;
+    result
+}
+
 /// Remove Rubylight; the notes are problems the user must see, though the
 /// removal itself went through.
 pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
@@ -163,6 +177,16 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
     system::delete_empty_keys(HKEY_LOCAL_MACHINE, LAYERS, "SOFTWARE\\Khronos");
     remove_earlier_folder(&install);
     let mut notes = Vec::new();
+    if let Err(error) = put_back_audio(&profile(), |dir| {
+        system::trusted_tree(dir, &[dir.to_path_buf()])?;
+        system::trusted_tree(&dir.join("audio-recovery.json"), &[])?;
+        butterpollo_win_io::audio_route::restore_for_uninstall(dir)
+    }) {
+        line(format!(
+            "warning: speaker recovery during removal: {error:#}"
+        ));
+        notes.push("Rubylight could not finish restoring sound. Check your output in Windows Sound settings.".into());
+    }
 
     let powershell = format!(
         "{}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",

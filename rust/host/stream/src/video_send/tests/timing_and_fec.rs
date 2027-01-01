@@ -341,6 +341,7 @@ fn the_sender_thread_records_where_a_new_pictures_time_went() {
     // The host-side record is on.
     let (sink, rows) = butterpollo_media_policy::timing_record::channel(8);
     *session.timing_record.write().unwrap() = Some(Arc::new(sink));
+    session.timing_report.begin(7);
     // A client that asked for host timing reports (0x5536).
     let asked = butterpollo_media_policy::host_timing::HostTimingRequest {
         enabled: true,
@@ -417,6 +418,8 @@ fn the_sender_thread_records_where_a_new_pictures_time_went() {
         (extra.presented_at_us, extra.capture_us, extra.convert_us),
         (494_000, 1_000, 1_000)
     );
+    let sample = session.timing_report.drain(7).next().unwrap();
+    assert!(sample.stamps.is_some());
     let row = rows.try_recv().unwrap();
     assert!(rows.try_recv().is_err(), "the static repeat has no row");
     assert_eq!(row.wire_frame, 1);

@@ -12,6 +12,7 @@ butterpollo-config = { path = "../config" }
 butterpollo-crypto = { path = "../crypto" }
 butterpollo-input-policy = { path = "../input-policy" }
 butterpollo-media-policy = { path = "../media-policy" }
+concurrent-queue = "2.5"
 crc32fast = "1.5"
 hex = "0.4"
 png = "0.18"

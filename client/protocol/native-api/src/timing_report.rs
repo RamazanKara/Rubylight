@@ -125,3 +125,15 @@ mod tests {
         serde_json::from_str(r#"{"segment":0,"picture":0,"outcome":1,"name":"MARKER"}"#)
     }
 }
+
+/// Private exchange only. Never a member of the archive.
+pub const MAX_ORIGINS: usize = 64;
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Origin {
+    pub segment: i64,
+    pub wire: u32,
+    pub epoch: u16,
+    pub path: u32,
+    pub base_us: i64,
+    pub at_us: i64,
+}

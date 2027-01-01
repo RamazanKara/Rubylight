@@ -151,6 +151,7 @@ const CLASSES: [Class; 7] = [
 pub(super) struct Output {
     pub peer: SocketAddr,
     pub start: Instant,
+    pub picture_path: AtomicUsize,
     socket: Arc<Socket>,
     sealer: Sealer,
     order: Mutex<Order>,
@@ -165,6 +166,7 @@ impl Output {
             socket,
             peer,
             start: Instant::now(),
+            picture_path: Default::default(),
             sealer,
             order: Mutex::new(Order {
                 #[cfg(test)]
@@ -365,6 +367,7 @@ impl Output {
                         .ok_or(io::Error::from(io::ErrorKind::NotConnected))?;
                     ensure!(p.peer == from && p.token == path.token);
                     p.confirmed = true;
+                    self.picture_path.store(1, Ordering::Release);
                 }
                 _ => anyhow::bail!("unexpected path step"),
             }

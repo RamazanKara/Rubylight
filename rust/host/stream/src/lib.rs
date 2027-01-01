@@ -88,6 +88,7 @@ pub mod telemetry;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_log;
 pub mod timing_record;
+pub mod timing_report;
 pub mod tls;
 pub mod updater;
 pub mod usb_doctor;

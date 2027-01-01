@@ -133,7 +133,12 @@ impl Sink for Active {
                 ));
         }
         let _ = self.session.set(Arc::downgrade(session));
-        if self.state.lock().unwrap().ending {
+        let state = self.state.lock().unwrap();
+        session.timing_report.attachment.store(
+            u64::from(state.answer.attachment.id),
+            std::sync::atomic::Ordering::Release,
+        );
+        if state.ending {
             session.stop();
         }
     }
@@ -389,7 +394,7 @@ impl Sink for Active {
         let kbps = s.paced_bitrate();
         let needed = u64::from(kbps) * 10 * (100 + u64::from(fec));
         let pace = network_pacing::rate_bps(0, kbps, 0, s.config.client_wireless, needed);
-        let result = video.packets.send(
+        let result = video.packets.send_timed(
             &link.output,
             Frame {
                 track,
@@ -401,7 +406,47 @@ impl Sink for Active {
                 period: s.stream_mode().period(),
             },
             || !s.stopping() && link.live() && self.state.lock().unwrap().sending(&link, track),
+            s.timing_report.enabled(),
         );
+        if let Some(t) = video.packets.timing.take() {
+            s.timing_report.record(|| {
+                let ok = matches!(result, Ok(true));
+                let stamps = claim.as_ref().filter(|_| ok).map(|c| {
+                    let mut stamps = c.sent(
+                        frame.ready_at.unwrap_or(t.packetized),
+                        t.packetized,
+                        t.first.unwrap_or(t.last),
+                        t.last,
+                    );
+                    stamps.prepared = t.prepared;
+                    stamps
+                });
+                butterpollo_session::session::timing_report::Sample {
+                    wire: number,
+                    epoch: track.epoch,
+                    path: link
+                        .output
+                        .picture_path
+                        .load(std::sync::atomic::Ordering::Acquire)
+                        as u32,
+                    clock: link.output.start,
+                    at: t.last,
+                    stamps,
+                    first: t.first,
+                    rtp: None,
+                    bytes: frame.wire_len(),
+                    kind: if frame.idr {
+                        1
+                    } else if frame.after_invalidation {
+                        3
+                    } else {
+                        2
+                    },
+                    abandoned: !ok,
+                    shards: Some(t.shards),
+                }
+            });
+        }
         // Ownership moves from the encoder pool for at most one picture.
         // A retry can read it without keeping a second plaintext slab.
         video.recent = result.as_ref().is_ok_and(|sent| *sent).then_some(frame);

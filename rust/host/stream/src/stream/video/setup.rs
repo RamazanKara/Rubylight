@@ -497,6 +497,10 @@ impl SessionThread<'_> {
         // Present times come from ETW only if the stamper really has a tracker.
         let mut present_stamper = (prepared.capture() == "wgc").then(butterpollo_win_graphics::present_timing::Stamper::default);
         let tracks_presents = present_stamper.as_ref().is_some_and(|stamper| stamper.tracks_presents());
+        s.timing_report.game_present.store(tracks_presents, Ordering::Relaxed);
+        s.timing_report.capture.store(match prepared.capture() {
+            "wgc"=>1,"dda"|"ddx"|"dxgi"=>2,"idd-push"=>3,_=>0,
+        }, Ordering::Relaxed);
         // The opt-in host-side record: off, and no thread or file, unless the
         // environment names a directory.
         *s.timing_record.write().unwrap() = crate::timing_record::attach(

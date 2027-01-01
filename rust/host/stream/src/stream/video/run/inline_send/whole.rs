@@ -408,7 +408,7 @@ impl InlineSender {
                 "send"
             );
         }
-        {
+        let stamps = {
             let mut performance = ctx.s.stats.performance.lock().unwrap();
             if unrecoverable {
                 performance.record_given_up(sent_bytes as u64);
@@ -435,8 +435,33 @@ impl InlineSender {
                 );
                 ctx.s
                     .record_sent(wire_frame, timestamp, &stamps, self.start);
+                Some(stamps)
+            } else {
+                None
             }
-        }
+        };
+        ctx.s
+            .timing_report
+            .record(|| butterpollo_session::session::timing_report::Sample {
+                wire: wire_frame,
+                epoch: 0,
+                path: ctx.s.roams(),
+                clock: self.start,
+                at: sent,
+                stamps,
+                first: first_sent,
+                rtp: Some(timestamp),
+                bytes: payload_bytes,
+                kind: if frame.idr {
+                    1
+                } else if frame.after_invalidation {
+                    3
+                } else {
+                    2
+                },
+                abandoned: unrecoverable,
+                shards: None,
+            });
         let record_time = sent.elapsed();
         let took = frame_started.elapsed();
         if took >= SLOW_SEND

@@ -23,6 +23,14 @@ struct Block {
     shard: Shard,
 }
 
+pub(super) struct BatchTiming {
+    pub packetized: Instant,
+    pub prepared: Instant,
+    pub first: Option<Instant>,
+    pub last: Instant,
+    pub shards: (usize, usize),
+}
+
 #[derive(Default)]
 pub(super) struct Pictures {
     bytes: Vec<u8>,
@@ -31,6 +39,7 @@ pub(super) struct Pictures {
     batch: Vec<u8>,
     pace: Option<Pacer>,
     retry: Option<Retry>,
+    pub timing: Option<BatchTiming>,
 }
 
 /// Only the original encoded frame is retained by the worker. A retry
@@ -172,14 +181,26 @@ impl Pictures {
         Ok((data, first / MTU))
     }
 
+    #[cfg(test)]
     pub fn send(
         &mut self,
         out: &Output,
         frame: Frame<'_>,
         running: impl Fn() -> bool,
     ) -> Result<bool> {
+        self.send_timed(out, frame, running, false)
+    }
+
+    pub fn send_timed(
+        &mut self,
+        out: &Output,
+        frame: Frame<'_>,
+        running: impl Fn() -> bool,
+        timing: bool,
+    ) -> Result<bool> {
         self.retry = None;
-        let deadline = Instant::now() + frame.period;
+        let packetized = Instant::now();
+        let deadline = packetized + frame.period;
         out.picture(frame.period);
         let flags = if frame.head.kind == PictureKind::Keyframe {
             picture::KEYFRAME
@@ -187,6 +208,13 @@ impl Pictures {
             0
         };
         let (data, all) = self.prepare(&frame, flags)?;
+        self.timing = timing.then(|| BatchTiming {
+            packetized,
+            prepared: Instant::now(),
+            first: None,
+            last: packetized,
+            shards: (data, all - data),
+        });
         let ipv6 = out.peer.is_ipv6();
         let rate = out.pace(frame.rate_bps).max(1_000_000);
         let limit = network_pacing::startup_batch_payload_limit_for_period(
@@ -233,7 +261,12 @@ impl Pictures {
                 return Ok(false);
             }
             out.send(class, frame.track.id, frame.number, batch)?;
-            pacer.sent(Instant::now(), batch.len(), n, ipv6, rate);
+            let sent_at = Instant::now();
+            pacer.sent(sent_at, batch.len(), n, ipv6, rate);
+            if let Some(t) = &mut self.timing {
+                t.first.get_or_insert(sent_at);
+                t.last = sent_at;
+            }
             sent += n;
         }
         self.retry = Some(Retry {

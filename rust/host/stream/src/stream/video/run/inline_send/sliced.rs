@@ -296,7 +296,7 @@ impl InlineSender {
                 lost: unrecoverable,
             },
         );
-        {
+        let stamps = {
             let mut performance = ctx.s.stats.performance.lock().unwrap();
             if unrecoverable {
                 performance.record_given_up(sent.bytes as u64);
@@ -328,8 +328,27 @@ impl InlineSender {
                 );
                 ctx.s
                     .record_sent(wire_frame, timestamp, &stamps, self.start);
+                Some(stamps)
+            } else {
+                None
             }
-        }
+        };
+        ctx.s
+            .timing_report
+            .record(|| butterpollo_session::session::timing_report::Sample {
+                wire: wire_frame,
+                epoch: 0,
+                path: ctx.s.roams(),
+                clock: self.start,
+                at: finished,
+                stamps,
+                first: sent.first_sent,
+                rtp: Some(timestamp),
+                bytes: payload_bytes,
+                kind: 2,
+                abandoned: unrecoverable,
+                shards: None,
+            });
         self.slice_spare = crate::stream::dvr::tap_streamed_pieces_or_recycle(
             ctx.s,
             streamed,

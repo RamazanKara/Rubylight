@@ -34,7 +34,6 @@ use rubylight_native::{
 use rubylight_native_api::stream::{
     Answer, Attachment, Launch, MAX_REQUEST, Plan, PlanRequest, Refusal,
 };
-pub use setup::video_format;
 use socket::{Open, Sockets};
 use std::{
     io,
@@ -457,31 +456,19 @@ impl Play {
             self.paused.send_replace(paused);
         }
     }
-    pub fn plan(&self, plan: Plan) -> Result<Answer, Failure> {
-        offer(&plan)?;
-        let (tx, rx) = mpsc::sync_channel(1);
-        self.plans
-            .try_send(Change::Plan(plan, tx))
-            .map_err(|_| Failure::Stale)?;
-        rx.recv().map_err(|_| Failure::Unknown)?
-    }
 }
 
-enum Change {
-    Plan(Plan, mpsc::SyncSender<Result<Answer, Failure>>),
-    Rate(
-        rubylight_protocol::rate_change::RateChangeRequest,
-        Arc<nightjar_engine::session::Shared>,
-    ),
-}
-type Plans = tokio::sync::mpsc::Receiver<Change>;
+type Change = (
+    rubylight_protocol::rate_change::RateChangeRequest,
+    Arc<nightjar_engine::session::Shared>,
+);
 
 async fn drive(
     dial: Dial,
     mut open: Open,
     live: &Live,
     mut pause: watch::Receiver<bool>,
-    mut plans: Plans,
+    mut plans: tokio::sync::mpsc::Receiver<Change>,
 ) -> i32 {
     loop {
         let Ok((mut reader, mut writer)) = open.urgent.split_urgent() else {
@@ -588,16 +575,8 @@ async fn drive(
             }
         };
         let planning = async {
-            while let Some(change) = plans.recv().await {
-                let active = live.current();
-                match change {
-                    Change::Plan(plan, reply) => {
-                        let _ = reply.send(apply(&active, plan).await);
-                    }
-                    Change::Rate(request, session) => {
-                        rate::change(&active, request, &session).await
-                    }
-                }
+            while let Some((request, session)) = plans.recv().await {
+                rate::change(&live.current(), request, &session).await;
             }
         };
         // A takeover, a refusal or a deliberate stop must also stop the
@@ -661,9 +640,6 @@ async fn drive(
 
 async fn apply(active: &Active, mut plan: Plan) -> Result<Answer, Failure> {
     let attachment = active.answer.attachment;
-    if plan.revision != active.snapshot().plan.revision || plan.pictures.is_empty() {
-        return Err(Failure::Stale);
-    }
     let json = serde_json::to_vec(&PlanRequest {
         attachment,
         plan: plan.clone(),

@@ -5,7 +5,6 @@ use nightjar_engine::{
     session::Shared,
     stream_settings::{MicrophoneState, NegotiatedStream, StreamConfig},
 };
-use rubylight_wire::native_budget::Class;
 use wire::datagram::{self as dg, PartHead, Sound};
 
 #[derive(Default)]
@@ -62,7 +61,7 @@ impl Play {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         packet.resize(packet.len() + dg::TAG_BYTES, 0);
-        active.sockets.send(packet, Class::Sound, track.id)?;
+        active.sockets.send(packet)?;
         voice.position = voice.position.wrapping_add(samples);
         Ok(())
     }

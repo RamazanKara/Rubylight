@@ -20,7 +20,6 @@ struct Slot {
 pub struct Audio {
     pub state: TrackState,
     pub stats: AudioStats,
-    pub last_capture: Option<u32>,
     format: u8,
     samples: u32,
     next: u32,
@@ -36,7 +35,6 @@ impl Audio {
                 ..Default::default()
             },
             stats: AudioStats::default(),
-            last_capture: None,
             format,
             samples,
             next: 0,
@@ -129,7 +127,6 @@ impl Audio {
                 && self.slots[i].packet.complete()
             {
                 let ready = &self.slots[i];
-                self.last_capture = ready.captured;
                 play(Some(ready.packet.data()));
             } else if self.slots.iter().any(|s| {
                 s.position.is_some_and(|p| {

@@ -19,7 +19,6 @@ use nightjar_engine::{
     video::{Frame, FrameBuffer, FrameType, VideoSink, VideoStats},
 };
 use rubylight_native::wire::datagram::{MAX_DATAGRAM, Part};
-use rubylight_wire::native_budget::Class as Traffic;
 use std::{
     io,
     sync::{
@@ -352,7 +351,7 @@ fn receive(
             );
             drop(source);
             if send {
-                let _ = sockets.send(&mut packet, Traffic::Feedback, 0);
+                let _ = sockets.send(&mut packet);
             }
             if let Some(decoder) = direct {
                 decoder.submit(video, &mut signals);

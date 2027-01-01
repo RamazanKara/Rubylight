@@ -1,4 +1,4 @@
-//! Two receive buffers, one pair of keys and one send lock. Quinn owns the
+//! Two receive buffers and one shared sealer. Quinn owns the
 //! control socket. Its hook only checks the source and posts into a bounded ring.
 
 use super::*;
@@ -11,7 +11,6 @@ use nightjar_engine::{
 };
 use rubylight_native::{
     Packets,
-    quinn::{AsyncUdpSocket, udp::Transmit},
     wire::{
         datagram::{
             self, Class, FIRST_DATAGRAM, HEADER_BYTES, Part, PartHead, Path, Step, TAG_BYTES, kind,
@@ -21,7 +20,6 @@ use rubylight_native::{
 };
 use rubylight_wire::{
     aead_media::{MediaSuite, StreamRole},
-    native_budget::{Budget, Class as Traffic},
     native_media::{self, Handshake, Sealer, Zeroizing},
 };
 use std::sync::mpsc;
@@ -35,7 +33,6 @@ pub(super) struct Datagram {
 struct Rest {
     host: SocketAddr,
     ring: mpsc::SyncSender<Datagram>,
-    send: Arc<Mutex<Budget>>,
 }
 
 impl std::fmt::Debug for Rest {
@@ -60,13 +57,6 @@ impl Packets for Rest {
         d.bytes[..bytes.len()].copy_from_slice(bytes);
         let _ = self.ring.try_send(d);
     }
-
-    fn try_send(&self, socket: &dyn AsyncUdpSocket, tx: &Transmit<'_>) -> io::Result<()> {
-        let mut order = self.send.lock().unwrap();
-        socket.try_send(tx)?;
-        order.quic_sent(now_us(), Traffic::Urgent, tx.contents.len() as u32);
-        Ok(())
-    }
 }
 
 pub(super) struct Sockets {
@@ -80,20 +70,16 @@ pub(super) struct Sockets {
     sound_wake: mpsc::SyncSender<Datagram>,
     pub receive: Mutex<Receiver>,
     socket: UdpSocket,
-    order: Arc<Mutex<Budget>>,
     seal: Sealer,
-    host: SocketAddr,
 }
 
 impl Sockets {
-    pub fn send(&self, packet: &mut [u8], class: Traffic, track: u16) -> io::Result<()> {
-        let mut order = self.order.lock().unwrap();
-        order
-            .media(now_us(), track, 0, class, packet.len() as u32, || {
-                self.seal.seal(packet).map(|p| p.0)
-            })
+    pub fn send(&self, packet: &mut [u8]) -> io::Result<()> {
+        let (_, destination) = self
+            .seal
+            .seal(packet)
             .map_err(|_| io::ErrorKind::NotConnected)?;
-        self.socket.send_to(packet, self.host)?;
+        self.socket.send_to(packet, destination)?;
         Ok(())
     }
 
@@ -121,7 +107,7 @@ impl Sockets {
         let (header, bytes) = packet[HEADER_BYTES..].split_at_mut(head.len());
         header.copy_from_slice(&head);
         bytes[..body.len()].copy_from_slice(&body);
-        self.send(&mut packet, Traffic::Feedback, 0)
+        self.send(&mut packet)
     }
 
     /// Only after publishing shutdown or replacing this attachment.
@@ -168,11 +154,9 @@ pub(super) async fn open(
     let (socket, audio) = bind(256 << 10, Qos::Audio)?;
     // At most 128 datagrams (150 KiB) and 50 ms, enforced again by the consumer.
     let (ring, rest) = mpsc::sync_channel(128);
-    let order = Arc::new(Mutex::new(Budget::new(2048)));
     let hook = Rest {
         host: addr,
         ring: ring.clone(),
-        send: order.clone(),
     };
     let endpoint = endpoint(socket.try_clone()?, None, Arc::new(hook))?;
     let name = transport::tls_server_name(&peer.host, addr)
@@ -232,9 +216,7 @@ pub(super) async fn open(
         sound_wake: ring,
         receive: Mutex::new(receive),
         socket,
-        order,
         seal,
-        host: addr,
     });
     Ok(Open {
         endpoint,

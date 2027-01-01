@@ -7,7 +7,6 @@ use rubylight_native::wire::{
     input::Confirmed,
     stream,
 };
-use rubylight_wire::native_budget::Class;
 use std::sync::atomic::AtomicBool;
 use std::{thread, time::Instant};
 
@@ -141,7 +140,7 @@ impl Play {
                     buf.resize(HEADER_BYTES, 0);
                     if sender.log.write(ms, &mut buf) {
                         buf.resize(buf.len() + TAG_BYTES, 0);
-                        let _ = sockets.send(&mut buf, Class::Input, 0);
+                        let _ = sockets.send(&mut buf);
                     }
                     retry = sender
                         .log

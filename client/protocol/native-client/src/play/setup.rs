@@ -7,7 +7,7 @@ use rubylight_native::wire::picture::{chroma, codec};
 use rubylight_native_api::stream::{Picture, Plan, Sound};
 use rubylight_protocol::audio_ext as audio;
 
-pub fn video_format(p: &Picture) -> Option<u32> {
+fn video_format(p: &Picture) -> Option<u32> {
     let full = match p.chroma {
         chroma::YUV444 => true,
         chroma::YUV420 | chroma::PACKED444 => false,
@@ -152,4 +152,17 @@ pub(super) fn setup(
         wifi_keepawake_ms: 0,
     };
     Some((outcome, video, audio))
+}
+
+#[test]
+fn hevc_ten_bit_uses_the_main10_decoder() {
+    assert_eq!(
+        video_format(&Picture {
+            codec: codec::HEVC,
+            bits: 10,
+            chroma: chroma::YUV420,
+            ..Default::default()
+        }),
+        Some(VIDEO_FORMAT_H265_MAIN10)
+    );
 }

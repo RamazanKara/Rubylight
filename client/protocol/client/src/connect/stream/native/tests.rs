@@ -172,8 +172,8 @@ fn plan_requires_a_common_decoder_and_keeps_the_exact_rate() {
     assert_eq!(p.fec_percent, Some(17));
     assert_eq!(p.hdr, hdr::PQ);
     assert_eq!(
-        nightjar_native::play::video_format(p),
-        Some(VIDEO_FORMAT_H265_MAIN10)
+        (p.codec, p.bits, p.chroma),
+        (codec::HEVC, 10, chroma::YUV420)
     );
     assert_eq!(launch.plan.sounds[0].codec, audio::CODEC_OPUS);
     assert!(launch.running.is_none());

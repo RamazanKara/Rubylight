@@ -1,6 +1,6 @@
 //! Present a PLAN result to the same rate controller that made the request.
 //! Run even a query on the control worker: the caller may hold the session lock.
-use super::{Active, Change, Play, apply};
+use super::{Active, Play, apply};
 use nightjar_engine::{
     control::{ControlEvent, SendError},
     session::Shared,
@@ -21,7 +21,7 @@ impl Play {
             return Err(SendError::Invalid);
         }
         self.plans
-            .try_send(Change::Rate(request, session))
+            .try_send((request, session))
             .map_err(|_| SendError::Stopped)
     }
 }

@@ -2857,8 +2857,6 @@ impl HostMcpDispatcher {
         mouse_req: MouseActionReq,
         now_ms: u64,
     ) -> Result<McpResult, McpIpcError> {
-        let (_, _, _, geom) = self.effective_backend_session_status();
-        validate_mouse_req(&mouse_req, &geom)?;
         let summary = format!("{:?}", mouse_req.kind);
         let button = mouse_req.button.unwrap_or(MouseButton::Left);
 
@@ -2873,25 +2871,41 @@ impl HostMcpDispatcher {
             Other,
         }
 
-        let precheck = {
-            let guard = self.lock_guard();
-            let leases = self.lock_leases();
+        // A validation error can describe the desktop. Authenticate the owner
+        // before even looking up geometry, then check again after that OS call.
+        let (prefer, lease, epoch) = {
+            let mut guard = self.lock_guard();
+            let mut leases = self.lock_leases();
+            let state = guard.state(now_ms);
+            ensure_control_owner(&mut leases, state, conn_id)?;
+            if state != AgentState::Active {
+                // Preserve the usual denial and audit record.
+                guard.authorize_action(now_ms, "mouse_action", &summary)?;
+            }
+            if !leases.supervised_owner(conn_id) {
+                return Err(McpIpcError::new(McpErrorCode::Preempted, "control ended"));
+            }
             (
-                guard.config().enabled && guard.state(now_ms) == AgentState::Active,
                 guard.config().prefer_spectator_virtual_display,
                 leases.spectator_lease.clone(),
                 self.human_epoch(),
             )
         };
-        if precheck.0 {
-            self.require_physical_input_monitor_healthy(now_ms)?;
-            let _ = self.build_execution_guard(precheck.1, precheck.2, precheck.3)?;
-        }
+        self.require_physical_input_monitor_healthy(now_ms)?;
+        let _ = self.build_execution_guard(prefer, lease, epoch)?;
+        let (_, _, _, geom) = self.effective_backend_session_status();
 
         let (button_op, prefer_spectator, active_lease, expected_human_epoch) = {
             let mut guard = self.lock_guard();
             let mut leases = self.lock_leases();
             ensure_control_owner(&mut leases, guard.state(now_ms), conn_id)?;
+            if self.human_epoch() != epoch
+                || !leases.supervised_owner(conn_id)
+                || guard.state(now_ms) != AgentState::Active
+            {
+                return Err(McpIpcError::new(McpErrorCode::Preempted, "control ended"));
+            }
+            validate_mouse_req(&mouse_req, &geom)?;
             guard.authorize_action(now_ms, "mouse_action", &summary)?;
             let op = match mouse_req.kind {
                 MouseActionKind::Down => {
@@ -5213,6 +5227,28 @@ mod tests {
             assert!(!in_flight.visible());
             assert!(!pulse.beat());
         }
+    }
+
+    #[test]
+    fn mouse_coordinates_are_checked_only_for_the_approved_owner() {
+        let backend = FakeBackend::new();
+        let disp = HostMcpDispatcher::new(enabled_cfg(true, 10), backend, false);
+        let refused = |conn, x| {
+            disp.handle_request_for_conn(Some(conn), mouse_move_req(2, x, 0.0), 5)
+                .error
+                .unwrap()
+        };
+        for granted in [false, true] {
+            if granted {
+                approved_for_display(&disp, Some(1), 2);
+            }
+            let inside = refused(2, 1.0);
+            let outside = refused(2, 100_000.0);
+            assert_eq!(inside.code, outside.code);
+            assert_eq!(inside.message, outside.message);
+            assert_ne!(inside.code, McpErrorCode::Invalid);
+        }
+        assert_eq!(refused(1, 100_000.0).code, McpErrorCode::Invalid);
     }
 
     #[test]

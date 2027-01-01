@@ -649,3 +649,39 @@ async fn the_session_history_route_lists_ended_streams_newest_first_and_requires
         .unwrap();
     assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
 }
+
+#[cfg(windows)]
+#[tokio::test]
+async fn voice_chat_selection_is_optional_and_only_the_console_lists_playback_apps() {
+    let f = Fixture::new();
+    let anonymous = router(f.host.clone())
+        .layer(Extension(f.connection(true)))
+        .oneshot(
+            Request::builder()
+                .uri("/api/config/audio-apps")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+    let read = || async {
+        value(
+            request(&f, "GET", "/api/config", Value::Null).await,
+            StatusCode::OK,
+        )
+        .await
+    };
+    assert_ne!(read().await["voice_chat_exclusion"], true);
+    for on in [true, false] {
+        let changes = json!({"voice_chat_exclusion": on, "voice_chat_apps": ["call.exe|key"]});
+        value(
+            request(&f, "PATCH", "/api/config", changes).await,
+            StatusCode::OK,
+        )
+        .await;
+        let saved = read().await;
+        assert_eq!(saved["voice_chat_exclusion"], on);
+        assert_eq!(saved["voice_chat_apps"], json!(["call.exe|key"]));
+    }
+}

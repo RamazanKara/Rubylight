@@ -104,7 +104,7 @@ Pure decisions in `rust/core/{crypto,config,media-policy,input-policy,session}/`
 | Vulkan HDR layer | `media-policy/src/hdr.rs` | `rust/drivers/rubylight-vkhdr-layer/` (own workspace) | `display_session.rs` (flag), setup installs | — |
 | UMDF2 peripherals | `input-policy/src/virtual_hid.rs`, `steam_deck.rs`, `switch2.rs` | `rust/drivers/rubylight-vhid/`, `rubylight-vgamepad-proto/src/profiles/{steam_deck,switch2}.rs`, `io/src/input/virtual_hid.rs` | `controller_sessions.rs` | — |
 | Pad audio | `media-policy/src/audio_dsp/pad_mix.rs` (new) | `io/src/pad_audio_endpoint.rs` | `stream/pad_audio.rs` | `client/protocol/core/src/pad_audio.rs`, `desktop-media/src/pad_audio/`, Android `binding/audio/` |
-| Voice route | `session/src/voice_route.rs` (new, pure: which apps, which endpoint) | `io/src/voice_route.rs` | `stream/audio.rs` | — |
+| Voice route | `io/src/audio_route/snapshot.rs` | `io/src/audio_app_route/voice.rs` | `stream/audio.rs` | — |
 | Co-pilot | `input-policy/src/copilot.rs` (merge rule) | `io/src/input/gamepads.rs` | `stream/control/copilot.rs`, `multiclient.rs` | `client/protocol/client/src/control/copilot.rs` |
 | Native decoders | `client/protocol/policy/src/video_codec.rs` | — | — | `desktop-media/src/native_decode/{d3d11va,vulkan,v4l2}.rs` |
 | Present timing, glass clock | `client/protocol/policy/src/vsync.rs`, `video_pacing.rs` | — | `stream/control/glass_clock.rs` | `desktop-media/src/stream/present/glass_clock.rs`, `glass_clock/{vk,dxgi,metal}.rs` |
@@ -147,7 +147,7 @@ Pure decisions in `rust/core/{crypto,config,media-policy,input-policy,session}/`
 
 **DualSense pad audio.** At host start, one 4-channel 48 kHz render endpoint per pad slot is provisioned and stamped with the virtual pad's container id and a name games match as the pad's speaker (needs the Steam Streaming Speakers driver, which Steam installs; without it pad audio stays on the USB/IP composite path, with a notice). Per pad, a thread loopback-captures it, splits speaker and voice-coil pairs, gates silence, encodes 4-channel Opus CBR and sends 0x5553; capture death reopens with backoff and a monotonic sequence. Nightjar desktop plays the speaker pair and haptic pair to the physical DualSense over USB (4-channel output) or Bluetooth (the existing report path in `dualsense_bt_audio.rs`); Android uses `libmoonlight-core`'s DualSense USB audio.
 
-**Voice route.** `voice_chat_exclusion` pins known voice apps (an editable list; Discord, TeamSpeak, Mumble by default) to another endpoint through `AudioPolicyConfig::SetPersistedDefaultAudioEndpoint`, run as the console user by the host binary (SYSTEM cannot write the per-user store). Undocumented API: opt-in, Windows build checked, every pin journaled with the previous value and restored.
+**Voice route.** The owner picks playing programs in the Windows console. The audio route worker keeps selected programs on the pre-stream communications device when it differs from capture. The existing per-app journal and watcher cover all three roles for these programs. Game routing still leaves communications alone. The Windows process-loopback alternative added about 46 ms in a stereo probe and could exclude only one process tree.
 
 **Co-pilot.** `copilot::merge` ORs buttons, takes the larger-magnitude stick per axis and the larger trigger, and mirrors rumble to both; the owner approves through the existing guest prompt; either side leaves with 0x5555.
 
@@ -324,7 +324,7 @@ Wave 1 lands policy and codecs; the wire opt-ins (serverinfo, DESCRIBE, ANNOUNCE
 | 2 | EDID size, AMF range, Instant Replay, Vulkan layer | `rust/core/media-policy/src/edid.rs`, `rust/windows/graphics/src/amf/range_probe.rs`, `rust/windows/io/src/nvidia_instant_replay.rs`, `rust/core/session/src/instant_replay.rs`, `rust/drivers/rubylight-vkhdr-layer/` |
 | 3 | UMDF2 peripherals | `rust/drivers/rubylight-vhid/`, `rust/drivers/rubylight-vgamepad-proto/src/profiles/{steam_deck,switch2}.rs`, `rust/windows/io/src/input/virtual_hid.rs` |
 | 3 | Pad audio | `rust/windows/io/src/pad_audio_endpoint.rs`, `rust/host/stream/src/stream/pad_audio.rs`, `rust/core/media-policy/src/audio_dsp/pad_mix.rs`, `client/protocol/core/src/pad_audio.rs`, `client/protocol/desktop-media/src/pad_audio/` |
-| 3 | Voice route, Linux pro audio | `rust/windows/io/src/voice_route.rs`, `rust/core/session/src/voice_route.rs`, `client/protocol/desktop-media/src/stream/pipewire_pro.rs` |
+| 3 | Voice route, Linux pro audio | `rust/windows/io/src/audio_app_route/voice.rs`, `client/protocol/desktop-media/src/stream/pipewire_pro.rs` |
 | 3 | Co-pilot | `rust/core/input-policy/src/copilot.rs`, `rust/host/stream/src/stream/control/copilot.rs`, `client/protocol/core/src/copilot.rs`, `client/protocol/client/src/control/copilot.rs` |
 | 4 | Native decoders | `client/protocol/desktop-media/src/native_decode/` |
 | 4 | Present timing, glass clock, statistics | `client/protocol/desktop-media/src/stream/present/glass_clock*`, `client/protocol/policy/src/stream_stats.rs`, `client/protocol/core/src/{stream_stats,glass_clock}.rs`, `rust/host/stream/src/stream/stream_stats.rs` |

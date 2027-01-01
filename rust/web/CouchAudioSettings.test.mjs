@@ -237,3 +237,18 @@ test('an app sets night mode, headphone surround and the couch menu for itself',
   draft.setTristate('audio-night-mode', '');
   assert.ok(!('audio-night-mode' in draft.record()));
 });
+
+test('voice chat is optional and its app list belongs to system sound', () => {
+  const toggle = shipped.get('voice_chat_exclusion');
+  const apps = shipped.get('voice_chat_apps');
+  assert.equal(toggle.default, false);
+  assert.equal(toggle.visibleWhen({}), true);
+  assert.equal(toggle.visibleWhen({ stream_audio: false }), false);
+  assert.equal(toggle.visibleWhen({ audio_capture_mode: 'game' }), false);
+  assert.equal(apps.visibleWhen({}), false);
+  assert.equal(apps.visibleWhen({ voice_chat_exclusion: true }), true);
+  assert.equal(apps.visibleWhen({ voice_chat_exclusion: true, audio_capture_mode: 'display' }), false);
+  assert.deepEqual(apps.default, []);
+  assert.deepEqual(patchValue(apps, ['Talk.exe|key']), ['Talk.exe|key']);
+  assert.equal(patchValue(apps, []), null);
+});

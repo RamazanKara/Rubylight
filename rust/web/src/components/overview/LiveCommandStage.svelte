@@ -45,6 +45,8 @@
   const health = $derived(worstHealth(streams));
   const measured = $derived(lead.performance.sample_frames > 0);
   const single = $derived(streams.length === 1 ? lead : null);
+  // Multiple streams already show each warning on their own card.
+  const chatWarning = $derived(single?.warnings?.find(w => w.code === 'voice_chat')?.message);
   const move = $derived(browserReady && !stale ? homeMove(single, status, game?.app) : null);
 
   function continueHere() {
@@ -182,6 +184,9 @@
         {health.cause} <a href="/help" use:link>Get help</a>
       </p>
     {/if}
+    {#if !stale && chatWarning}
+      <p class="old" role="status">{chatWarning}</p>
+    {/if}
     {#if single || status?.appRunning}
       <div class="deck" role="group" aria-label="Session actions">
         {#if single}
@@ -203,7 +208,7 @@
           {#if rest.length}<p class="format">{rest.join(' · ')}</p>{/if}
           <p>
             {#if lead.uptime_seconds}Connected for <span class="num">{duration(lead.uptime_seconds)}</span>.{/if}
-            {#if !stale && health && health.level !== 'action'}
+            {#if !stale && health && health.level !== 'action' && health.cause !== chatWarning}
               {health.cause}{#if health.level === 'attention'}{' '}<a href="/help" use:link>Get help</a>{/if}
             {/if}
           </p>

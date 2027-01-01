@@ -849,6 +849,18 @@ pub(crate) fn routes_pc_sound(config: &Config, launch: &Launch) -> bool {
     }
 }
 
+/// Only a full system mix can send chat to another output. Private and
+/// background games keep their own per-program routing.
+#[cfg(windows)]
+pub(super) fn voice_chat_apps(config: &Config, launch: &Launch) -> Option<Vec<String>> {
+    (config.boolean("voice_chat_exclusion", false)
+        && audio_stream_enabled(config)
+        && audio_capture_mode_setting(config) == "system"
+        && launch.plain_stream()
+        && launch.guest().is_none())
+    .then(|| config.list("voice_chat_apps"))
+}
+
 /// Whether the stream carries sound at all (`stream_audio`).
 pub(super) fn audio_stream_enabled(config: &Config) -> bool {
     config.boolean("stream_audio", true)
@@ -1166,6 +1178,34 @@ mod tests {
             policy.guide_button_chord,
             butterpollo_input_policy::input_policy::GuideButtonChord::parse("l3+r3").unwrap()
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn voice_chat_requires_opt_in_and_an_ordinary_system_stream() {
+        let f = crate::state::test_support::Fixture::new();
+        let mut launch = f.launch(f.client(u32::MAX), Role::Stream);
+        assert_eq!(voice_chat_apps(&Config::default(), &launch), None);
+        let mut config = Config::parse(
+            "voice_chat_exclusion = true\nvoice_chat_apps = [\"chat.exe|a\", \"call.exe|b\"]",
+        )
+        .unwrap();
+        assert_eq!(
+            voice_chat_apps(&config, &launch).unwrap(),
+            ["chat.exe|a", "call.exe|b"]
+        );
+        launch.background = Some(true);
+        assert_eq!(voice_chat_apps(&config, &launch), None);
+        launch.background = None;
+        launch.isolated = true;
+        assert_eq!(voice_chat_apps(&config, &launch), None);
+        launch.isolated = false;
+        for mode in ["game", "display"] {
+            config
+                .values
+                .insert("audio_capture_mode".into(), mode.into());
+            assert_eq!(voice_chat_apps(&config, &launch), None);
+        }
     }
 
     #[test]

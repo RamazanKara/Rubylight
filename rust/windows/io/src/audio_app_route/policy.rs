@@ -73,6 +73,18 @@ pub(super) fn refusal(
 
 /// The calls the routing needs, so the journal logic runs against a fake.
 pub(super) trait Apps {
+    /// Pin the PID during recovery. Another user on the PC may have opened
+    /// the same program while the original owner was signed out.
+    fn voice_process(
+        &self,
+        pid: u32,
+        exe: &str,
+        owner: &str,
+    ) -> Option<crate::process::AudioProcess> {
+        let (process, path) = super::voice::program(pid, owner)?;
+        same_program(&path, exe).then_some(process)
+    }
+
     /// The process's own playback device for `role`: "" when it follows
     /// the default.
     fn get(&self, pid: u32, role: ERole) -> Result<String>;
@@ -188,12 +200,23 @@ pub(super) struct App {
     pub(super) exe: String,
     /// Its own device for each of [`super::ROLES`] before the stream: "" for none.
     pub(super) before: [String; 2],
+    /// Present only on voice routes. Game routes never own communications.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) voice: Option<Voice>,
+
     pub(super) applied: String,
     /// Previous virtual sink applied by this host while switching `applied` to a
     /// new sink, so rollback or crash recovery still restores roles on the old sink.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) previous_applied: Option<String>,
 }
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(super) struct Voice {
+    pub(super) owner: String,
+    pub(super) communications: String,
+    pub(super) change: [bool; 3],
+}
+
 impl App {
     pub(super) fn matches_applied(&self, device: &str) -> bool {
         device.eq_ignore_ascii_case(&self.applied)

@@ -22,6 +22,21 @@ pub fn pre_stream_physical_endpoint(directory: &Path) -> Option<Endpoint> {
     select_physical_speaker(&available, &before).cloned()
 }
 
+pub(super) fn voice_output<'a>(
+    available: &'a [Endpoint],
+    before: &[Option<String>; 3],
+    sink: &str,
+) -> Option<&'a Endpoint> {
+    let output = before[2].as_ref().or(before[0].as_ref())?;
+    available.iter().find(|ep| {
+        !sink.is_empty()
+            && ep.id.eq_ignore_ascii_case(output)
+            && !ep.id.eq_ignore_ascii_case(sink)
+            && !ep.virtual_sink
+            && !host_owned(available, &ep.id)
+    })
+}
+
 pub(crate) fn select_physical_speaker<'a>(
     available: &'a [Endpoint],
     before: &[Option<String>; 3],

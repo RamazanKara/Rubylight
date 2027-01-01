@@ -447,6 +447,11 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
     if changed("play_audio_on_pc") && parse_boolean(&next.values["play_audio_on_pc"]).is_none() {
         bail!("play_audio_on_pc must be true or false");
     }
+    if changed("voice_chat_exclusion")
+        && parse_boolean(&next.values["voice_chat_exclusion"]).is_none()
+    {
+        bail!("voice_chat_exclusion must be true or false");
+    }
     if changed("audio_night_mode") && parse_boolean(&next.values["audio_night_mode"]).is_none() {
         bail!("audio_night_mode must be true or false");
     }

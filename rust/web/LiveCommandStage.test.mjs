@@ -285,3 +285,12 @@ test('Home offers a move only for one current foreground stream on a ready PC', 
   assert.deepEqual(movingGame(move, [match]), match);
   for (const changed of [{ id: '9' }, { title: 'Another' }, { running: false }]) assert.equal(movingGame(move, [{ ...match, ...changed }]), undefined);
 });
+
+test('voice chat fallback is visible once without opening stream details, alongside another warning', () => {
+  const voice = { code: 'voice_chat', message: 'Chat can be heard' };
+  const output = { code: 'audio_virtual_sink', message: 'No virtual speakers' };
+  for (const warnings of [[voice], [output, voice]]) {
+    const body = render(Stage, { props: { streams: [stream({ warnings })] } }).body;
+    assert.equal(body.split(voice.message).length, 2);
+  }
+});

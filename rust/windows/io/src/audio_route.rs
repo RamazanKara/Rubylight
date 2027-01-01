@@ -289,6 +289,25 @@ fn acquire_capture_only(
 }
 
 impl Route {
+    pub(crate) fn directory(&self) -> &Path {
+        &self.directory
+    }
+
+    /// The user's actual communications output before this stream. Never
+    /// guess another speaker when the headset is missing or also captured.
+    pub(crate) fn voice_output(&self, sink: &str) -> Result<Option<Endpoint>> {
+        let before = if self.capture_only {
+            defaults()?
+        } else {
+            let journal = read_journal(&self.directory)?;
+            if !journal.applied.eq_ignore_ascii_case(&self.sink) {
+                return Ok(None);
+            }
+            journal.before
+        };
+        Ok(snapshot::voice_output(&endpoints()?, &before, sink).cloned())
+    }
+
     /// A route that owns no device and restores nothing when dropped. Only
     /// for tests of how long the host keeps a route (the `test-route`
     /// feature).

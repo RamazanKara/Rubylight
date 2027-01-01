@@ -35,6 +35,7 @@ use windows::Win32::Media::Audio::*;
 
 mod policy;
 mod sessions;
+pub mod voice;
 mod watcher;
 
 use policy::{App, Apps, Journal, Windows, journal_generation, load, same_program, save};
@@ -129,6 +130,10 @@ fn route_attempt(
         .find(|app| same_program(&app.exe, exe))
     {
         Some(app) => {
+            anyhow::ensure!(
+                app.voice.is_none(),
+                "this program already has a voice route"
+            );
             // The program waits for its restore, or another stream plays it:
             // its journalled device stays the user's. One the user chose for
             // it meanwhile (neither the new sink, the previously applied sink,
@@ -161,6 +166,7 @@ fn route_attempt(
         }
         None => journal.apps.push(App {
             exe: exe.into(),
+            voice: None,
             // Already on the sink with no record of it (the record was
             // deleted): the game goes back to the default, never stays here.
             before: current.map(|device| {
@@ -424,7 +430,11 @@ fn restore_running(
             ROLES
                 .into_iter()
                 .zip(&app.before)
+                .chain(app.voice.iter().map(|voice| (eCommunications, &voice.communications)))
                 .try_for_each(|(role, before)| -> Result<()> {
+                    if app.voice.as_ref().is_some_and(|voice| !voice.change[role.0 as usize]) {
+                        return Ok(());
+                    }
                     // A device the user chose for the game meanwhile stays.
                     if !app.matches_applied(&apps.get(pid, role)?) {
                         return Ok(());
@@ -446,6 +456,14 @@ fn restore_running(
             .iter()
             .filter(|(_, exe)| same_program(&app.exe, exe))
         {
+            let _guard = if let Some(voice) = &app.voice {
+                let Some(process) = apps.voice_process(*pid, &app.exe, &voice.owner) else {
+                    continue;
+                };
+                Some(process)
+            } else {
+                None
+            };
             let tried = restore(*pid);
             let more = matches!(&tried, Err(error) if no_sound_yet(error));
             result = Some(tried);

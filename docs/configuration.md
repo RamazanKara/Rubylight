@@ -11,7 +11,7 @@ This guide covers each feature's settings by topic. [All settings](settings.md) 
 | Basics | [How configuration works](#how-configuration-works) · [Defaults and why](#defaults-and-why) · [Stream presets](#stream-presets) |
 | Picture and displays | [Capture and video](#capture-and-video) ([capture](#graphics-card-and-capture-method) · [codecs and HDR](#codecs-full-chroma-and-hdr) · [PyroWave](#pyrowave) · [packet pacing](#packet-pacing) · [AMD AMF](#amd-amf-encoder-settings) · [static area sharpening](#encoder-focus) · [NVIDIA NVENC](#nvidia-nvenc)) · [Displays and RTSS](#displays-and-rtss) |
 | Network | [Adaptive bitrate](#adaptive-bitrate) · [Error correction chosen by the device](#error-correction-chosen-by-the-device) · [Roaming](#roaming) |
-| Sound | [Game-only audio](#game-only-audio) · [PCM and Dolby Digital audio](#pcm-and-dolby-digital-audio) · [Surround, night mode and headphone surround](#surround-night-mode-and-headphone-surround) |
+| Sound | [Leave voice chat out](#leave-voice-chat-out) · [Game-only audio](#game-only-audio) · [PCM and Dolby Digital audio](#pcm-and-dolby-digital-audio) · [Surround, night mode and headphone surround](#surround-night-mode-and-headphone-surround) |
 | Input | [Keyboard, touch, pen and cursor](#keyboard-touch-pen-and-cursor) · [Controllers](#controllers) · [MoonDeck](#moondeck) · [Couch menu](#couch-menu) |
 | Games | [Close apps on disconnect](#close-apps-on-disconnect) · [When a Playnite game closes](#when-a-playnite-game-closes) · [ROM folders](#rom-folders) · [Launch focus](#launch-focus) · [Radeon settings per game](#radeon-settings-per-game) · [Managed game files](#managed-game-files) · [Game settings per device](#game-settings-per-device) · [Background streaming](#background-streaming) |
 | Apps and devices | [Settings for one app or device](#settings-for-one-app-or-device) · [Host control, session actions and Radeon settings](#host-control-session-actions-and-radeon-settings) |
@@ -112,6 +112,7 @@ Each default below is what a fresh install uses, checked against the host code. 
 | **Sound and input** | | |
 | Stream audio — `stream_audio` | `true` | The host's sound goes to the device. |
 | Audio source — `audio_capture_mode` | `system` | The selected playback device. [Game only and Display app](#game-only-audio) isolate application sound. |
+| [Leave voice chat out](#leave-voice-chat-out) — `voice_chat_exclusion` | `false` | Keep selected chat apps on the PC while streaming System audio on Windows. |
 | Device microphone — `stream_mic` | `true` | A device sends its microphone only when you turn it on there. |
 | Virtual microphone — `microphone_device` | `auto` | Windows uses Steam Streaming Microphone when available, otherwise Rubylight Microphone with USB audio and haptics support installed. Choose `steam` or `rubylight` to use only that input. |
 | Controller input — `controller` | `true` | Devices can use game controllers on the host. |
@@ -528,6 +529,31 @@ On the LAN, a change of port at the same address keeps the current bitrate, pack
 **Prioritize stream traffic (DSCP)** (`dscp_tagging`, under **Settings → Network → Streams**, default `true`) marks the stream's packets for devices on the local network, when the device asks for it as Moonlight does there: video as audio-video traffic (DSCP 40, 802.1p 5) and audio as voice (DSCP 56, 802.1p 7), through Windows' qWAVE service. Wi-Fi sends marked packets from its video and voice queues, ahead of other traffic, and switches that honour the marks do the same. Devices outside the local network ask for no marks and get none.
 
 Turn it off when sound crackles or the picture stutters with one router and not another: some consumer routers drop or delay marked packets. Off, the host marks neither video nor audio and asks Windows for no qWAVE flow, whatever the device asks for; the device's own marks on what it sends are its own setting. It applies from the next stream.
+
+## Leave voice chat out
+
+On Windows, choose **System audio** and use separate outputs for the stream and your calls.
+For example, use the PC's virtual speakers for the stream and your usual headset for calls.
+Leave the chat app's output on **Default**.
+
+1. Start a call or play a sound in the chat app.
+2. In the PC console, open **Settings → Sound & controls → Voice chat** and turn on
+   **Leave voice chat out**. Select the programs to keep on the PC. Choose **Refresh**
+   if an app has just started. A browser selection includes every tab.
+3. Save and reconnect. The game and desktop keep their usual sound, including surround.
+   If a program moves after an update, select it again.
+
+The choice applies to the whole program on that Windows account. The PC uses the
+communications device it had before streaming. If the stream captures that same device
+(for example with **Keep PC audio playing**), the stream keeps its full sound and shows
+a warning. An app that ignores Windows’ output choice may still be heard. Chat can
+also come through while an app starts. Don't rely on this setting for private calls.
+
+When the stream ends, Rubylight restores the per-app choices in Volume mixer and keeps
+any output you selected during the stream. If an app has closed, its setting goes back
+when it next plays sound. Recovery also runs after a host restart. To remove an app
+from the list, uncheck it even if it is closed. Game only, Display app, background
+games and co-op instances use their own audio routing.
 
 ## Game-only audio
 

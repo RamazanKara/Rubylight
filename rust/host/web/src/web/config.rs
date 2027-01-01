@@ -220,6 +220,10 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
             }
             response
         }
+        #[cfg(windows)]
+        ("GET", "/api/config/audio-apps") => {
+            json!({"apps": butterpollo_win_io::audio_app_route::voice::playing_apps()?})
+        }
         ("GET", "/api/configLocale") => {
             json!({"status":true,"locale":h.config.read().unwrap().get("locale","en")})
         }

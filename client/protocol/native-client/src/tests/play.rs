@@ -423,3 +423,78 @@ async fn both_sockets_reach_direct_and_queued_renderers_and_end() {
     .await
     .unwrap()
 }
+
+#[tokio::test]
+async fn rate_change_revises_the_holding_plan_without_restarting_play() {
+    use nightjar_engine::control::ControlEvent;
+    use rubylight_protocol::rate_change::{Outcome, RateChangeRequest, RateChangeResult, Reason};
+    struct Rates(mpsc::Sender<RateChangeResult>);
+    impl Listener for Rates {
+        fn control_event(&self, event: ControlEvent) {
+            if let ControlEvent::RateChange(result) = event {
+                self.0.try_send(result).unwrap();
+            }
+        }
+    }
+    timeout(Duration::from_secs(8), async {
+        let (tx, mut incoming) = mpsc::channel(8);
+        let (server, pc, socket) = pair_with(Arc::new(Hook(tx)));
+        let player = tokio::task::spawn_blocking(move || {
+            let mut request = launch();
+            request.options.rate_change = Some(true);
+            Play::start(&pc, request)
+        });
+        let (conn, _urgent) = admit(&server, &socket, &mut incoming).await;
+        let (s, q) = request(&conn).await;
+        let mut current = answer(1);
+        s.answer(
+            q.method,
+            &Answer {
+                status: 200,
+                json: serde_json::to_vec(&current).unwrap(),
+                body: vec![],
+            },
+        )
+        .await
+        .unwrap();
+        let play = player.await.unwrap().unwrap();
+        let (tx, mut rx) = mpsc::channel(2);
+        let session = Arc::new(Shared::new(Arc::new(Rates(tx)), false, false));
+        play.rate_change(RateChangeRequest::query(4), session.clone())
+            .unwrap();
+        assert_eq!(rx.recv().await.unwrap().own_kbps, 10_000);
+        play.rate_change(
+            RateChangeRequest {
+                serial: 5,
+                bitrate_kbps: 12_000,
+                fps_millihz: 30_000,
+            },
+            session,
+        )
+        .unwrap();
+        let (s, q) = request(&conn).await;
+        assert_eq!(q.method, method::PLAN);
+        let next: api::PlanRequest = serde_json::from_slice(&q.json).unwrap();
+        assert_eq!(next.attachment, current.attachment);
+        current.plan.pictures[0].bitrate_kbps = 12_000;
+        assert_eq!(next.plan, current.plan);
+        current.plan.revision += 1;
+        s.answer(
+            q.method,
+            &Answer {
+                status: 200,
+                json: serde_json::to_vec(&current).unwrap(),
+                body: vec![],
+            },
+        )
+        .await
+        .unwrap();
+        let reply = rx.recv().await.unwrap();
+        assert_eq!(reply.serial, 5);
+        assert_eq!(reply.fps, Outcome::refused(Reason::Disabled));
+        assert_eq!(reply.bitrate, Outcome::APPLIED);
+        assert_eq!(play.answer(), current);
+    })
+    .await
+    .unwrap()
+}

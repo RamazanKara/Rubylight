@@ -96,9 +96,14 @@ impl Play {
     ) -> Result<Started, StartError> {
         let active = self.live.current();
         let listener = &session.listener;
-        let (outcome, video_setup, sound) =
+        let (mut outcome, video_setup, sound) =
             setup::setup(&active.answer.plan, config.stream.clone())
                 .ok_or_else(|| failed(Stage::VideoStreamInit, error::UNUSABLE_ANSWER))?;
+        if self.live.rate_change {
+            outcome
+                .host_control_messages
+                .push(rubylight_protocol::rate_change::RATE_CHANGE_MESSAGE_TYPE);
+        }
         let track = active.answer.tracks.pictures[0].track;
         let source = Source {
             video: Video::new(track.id, track.epoch),

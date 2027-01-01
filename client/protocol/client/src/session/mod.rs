@@ -293,6 +293,18 @@ impl Session {
         InputHandle(Input::Control(self.control().clone()))
     }
 
+    /// Pause only the picture track. A legacy session keeps its existing
+    /// background behavior. A resumed native track begins with a fresh keyframe.
+    pub fn pause_pictures(&self, paused: bool) -> bool {
+        #[cfg(feature = "native-connection")]
+        if let Some(native) = &self.native {
+            native.playback.play.pause(paused);
+            return true;
+        }
+        let _ = paused;
+        false
+    }
+
     /// `LiRequestIdrFrame`: drops pending invalidations and asks for a key frame.
     pub fn request_idr_frame(&self) {
         #[cfg(feature = "native-connection")]
@@ -308,6 +320,14 @@ impl Session {
     /// display caps, reconfigure, host timing requests, cursor shape requests, controller
     /// audio).
     pub fn send(&self, message: ClientMessage) -> Result<(), SendError> {
+        #[cfg(feature = "native-connection")]
+        if let Some(native) = &self.native {
+            return match message {
+                ClientMessage::RateChange(rate) =>
+                    native.playback.play.rate_change(rate, self.parts.shared.clone()),
+                _ => Err(SendError::Unsupported),
+            };
+        }
         match self.control_opt() {
             Some(control) => control.send(message),
             None => Err(SendError::Stopped),
@@ -332,6 +352,10 @@ impl Session {
 
     /// The host display's HDR state and metadata (`LiGetHdrMetadata`).
     pub fn hdr(&self) -> (bool, Option<HdrMetadata>) {
+        #[cfg(feature = "native-connection")]
+        if let Some(native) = &self.native {
+            return native.playback.play.hdr();
+        }
         match self.control_opt() {
             Some(control) => control.hdr(),
             None => (false, None),

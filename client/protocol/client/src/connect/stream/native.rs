@@ -51,11 +51,11 @@ fn needs_classic(req: &LaunchRequest, caps: &HostCapabilities, o: Offer) -> Opti
         HostDisplay::ExtendedPrimary
             | HostDisplay::ExtendedPrimaryIsolated
             | HostDisplay::ExtendedIsolated
-    ) || req.virtual_display_dpi != 0
+    ) || (req.wants_virtual_display(caps) && req.virtual_display_scale != 100)
     {
         return Some(DISPLAY);
     }
-    if o.resume && caps.quit_target().is_none() {
+    if o.resume && !caps.runs_desktop() && caps.quit_target().is_none() {
         return Some(RESUME);
     }
     None
@@ -114,8 +114,8 @@ fn picture(req: &LaunchRequest, caps: &HostCapabilities, o: Offer) -> Option<Pic
     let source = PictureSource::Display {
         monitor: req.launch_monitor.clone(),
         display,
-        scale_percent: if req.virtual_display_scale != 100 {
-            Some(req.virtual_display_scale.try_into().ok()?)
+        scale_percent: if req.virtual_display_dpi != 0 {
+            Some(req.virtual_display_dpi.try_into().ok()?)
         } else {
             None
         },
@@ -184,7 +184,7 @@ fn build(req: &LaunchRequest, caps: &HostCapabilities, o: Offer) -> Option<Launc
     Some(Launch {
         app_id: u32::try_from(req.app_id).unwrap_or_default(),
         app_uuid: (!req.app_uuid.is_empty()).then(|| req.app_uuid.clone()),
-        running: if o.resume {
+        running: if o.resume && !caps.runs_desktop() {
             Some(caps.quit_target()?)
         } else {
             None

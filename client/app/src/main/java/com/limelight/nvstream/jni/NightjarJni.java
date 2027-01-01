@@ -260,6 +260,7 @@ public final class NightjarJni {
 
     /** Mute in background: the stream's sound plays as silence while {@code muted}. */
     public static native void setBackgroundAudioMuted(boolean muted);
+    public static native boolean pausePictures(boolean paused);
 
     public static native int getPendingVideoFrames();
 

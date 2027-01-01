@@ -3,6 +3,7 @@
 //! authorize the caller's automatic Moonlight fallback.
 
 mod pipeline;
+mod rate;
 mod setup;
 mod socket;
 use super::{CONNECT, addresses, greet, identity, retryable, route};
@@ -230,6 +231,7 @@ struct Active {
     pub video_epoch: AtomicU16,
     pub audio_epoch_format: AtomicU32,
     audio_report: Mutex<Option<wire::feedback::TrackState>>,
+    hdr: Mutex<(bool, Option<nightjar_engine::control::HdrMetadata>)>,
 }
 
 impl Active {
@@ -239,6 +241,7 @@ impl Active {
         Arc::new(Self {
             video_epoch: AtomicU16::new(video.track.epoch),
             audio_report: Mutex::new(None),
+            hdr: Mutex::new((false, None)),
             audio_epoch_format: AtomicU32::new(sound_id(audio.track.epoch, audio.format)),
             answer,
             sockets,
@@ -254,6 +257,7 @@ fn sound_id(epoch: u16, format: u8) -> u32 {
 struct Live {
     pub active: RwLock<Arc<Active>>,
     pub ended: AtomicBool,
+    rate_change: bool,
 }
 
 impl Live {
@@ -266,7 +270,7 @@ impl Live {
 pub struct Play {
     live: Arc<Live>,
     paused: watch::Sender<bool>,
-    plans: tokio::sync::mpsc::Sender<(Plan, mpsc::SyncSender<Result<Answer, Failure>>)>,
+    plans: tokio::sync::mpsc::Sender<Change>,
 }
 
 impl Play {
@@ -306,6 +310,7 @@ impl Play {
                                 answer,
                             )),
                             ended: AtomicBool::new(false),
+                            rate_change: launch.options.rate_change == Some(true),
                         });
                         Ok((open, live))
                     }
@@ -341,6 +346,9 @@ impl Play {
     pub fn remote_address(&self) -> SocketAddr {
         self.live.current().connection.remote_address()
     }
+    pub fn hdr(&self) -> (bool, Option<nightjar_engine::control::HdrMetadata>) {
+        *self.live.current().hdr.lock().unwrap()
+    }
     pub fn rtt(&self) -> Duration {
         self.live.current().connection.rtt()
     }
@@ -351,13 +359,20 @@ impl Play {
         offer(&plan)?;
         let (tx, rx) = mpsc::sync_channel(1);
         self.plans
-            .try_send((plan, tx))
+            .try_send(Change::Plan(plan, tx))
             .map_err(|_| Failure::Stale)?;
         rx.recv().map_err(|_| Failure::Unknown)?
     }
 }
 
-type Plans = tokio::sync::mpsc::Receiver<(Plan, mpsc::SyncSender<Result<Answer, Failure>>)>;
+enum Change {
+    Plan(Plan, mpsc::SyncSender<Result<Answer, Failure>>),
+    Rate(
+        rubylight_protocol::rate_change::RateChangeRequest,
+        Arc<nightjar_engine::session::Shared>,
+    ),
+}
+type Plans = tokio::sync::mpsc::Receiver<Change>;
 
 async fn drive(
     dial: Dial,
@@ -431,17 +446,16 @@ async fn drive(
             }
         };
         let planning = async {
-            while let Some((plan, reply)) = plans.recv().await {
+            while let Some(change) = plans.recv().await {
                 let active = live.current();
-                let result = revise(&active, plan).await;
-                if let Ok(answer) = &result {
-                    *live.active.write().unwrap() = Active::new(
-                        active.connection.clone(),
-                        active.sockets.clone(),
-                        answer.clone(),
-                    );
+                match change {
+                    Change::Plan(plan, reply) => {
+                        let _ = reply.send(apply(live, &active, plan).await);
+                    }
+                    Change::Rate(request, session) => {
+                        rate::change(live, &active, request, &session).await
+                    }
                 }
-                let _ = reply.send(result);
             }
         };
         let retry = tokio::select! {
@@ -493,7 +507,7 @@ async fn drive(
     }
 }
 
-async fn revise(active: &Active, plan: Plan) -> Result<Answer, Failure> {
+async fn apply(live: &Live, active: &Active, plan: Plan) -> Result<Answer, Failure> {
     let attachment = active.answer.attachment;
     if plan.revision != active.answer.plan.revision {
         return Err(Failure::Stale);
@@ -507,5 +521,12 @@ async fn revise(active: &Active, plan: Plan) -> Result<Answer, Failure> {
     if answer.attachment != attachment || answer.plan.revision <= plan.revision {
         return Err(Failure::Stale);
     }
+    let replacement = Active::new(
+        active.connection.clone(),
+        active.sockets.clone(),
+        answer.clone(),
+    );
+    *replacement.hdr.lock().unwrap() = *active.hdr.lock().unwrap();
+    *live.active.write().unwrap() = replacement;
     Ok(answer)
 }

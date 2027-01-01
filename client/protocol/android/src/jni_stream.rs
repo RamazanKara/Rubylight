@@ -33,6 +33,17 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_getPendingAud
     engine::pending_audio_ms() as jint
 }
 
+/// A short app switch need not keep the PC capturing an invisible picture.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_pausePictures(
+    _: JNIEnv,
+    _: JClass,
+    paused: jboolean,
+) -> jboolean {
+    jbool(nightjar_core::host_page::ENABLED &&
+        engine::with_session(false, |session| session.pause_pictures(paused != JNI_FALSE)))
+}
+
 /// "Mute in background": the stream's sound is silenced while `muted` (`renderers::set_background_muted`).
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_setBackgroundAudioMuted(

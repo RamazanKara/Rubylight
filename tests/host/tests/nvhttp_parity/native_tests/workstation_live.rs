@@ -91,6 +91,7 @@ struct Stub {
     allow_browser_control: bool,
     approvals: AtomicU64,
     refuse_browser: std::sync::atomic::AtomicBool,
+    during_question: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
     fail_next_prepare: Arc<std::sync::atomic::AtomicBool>,
     scope: std::sync::Mutex<String>,
     admitted: std::sync::Mutex<Vec<(u64, u64, host::Role)>>,
@@ -114,6 +115,7 @@ impl Stub {
             allow_browser_control,
             approvals: AtomicU64::default(),
             refuse_browser: Default::default(),
+            during_question: Default::default(),
             fail_next_prepare,
             scope: std::sync::Mutex::new("apps".into()),
             admitted: Default::default(),
@@ -132,6 +134,10 @@ impl worker::Services for Stub {
     fn interrupt(&self) {}
     fn approve_browser(&self, owner: &host::Attachment, visit: u64) -> bool {
         self.approvals.fetch_add(1, Ordering::Relaxed);
+        if let Some(action) = self.during_question.lock().unwrap().take() {
+            action();
+            return false;
+        }
         if !self.allow_browser_control || self.refuse_browser.load(Ordering::Relaxed) {
             return false;
         }
@@ -316,6 +322,9 @@ impl worker::Services for Stub {
     }
     fn browser_waiting(&self, member: &host::Attachment, app: u64) -> bool {
         self.browser_video_app() == Some(app) && self.peers.waiting(member)
+    }
+    fn browser_ready(&self, visit: u64) -> bool {
+        self.peers.ready(visit)
     }
     fn browser_alive(&self, visit: u64) -> bool {
         self.peers.alive(visit)
@@ -3182,3 +3191,6 @@ async fn browser_return_reopens_only_the_invited_view_and_never_survives_emergen
     ended.closed().await;
     server.abort();
 }
+
+#[path = "workstation_live/browser_return.rs"]
+mod browser_return;

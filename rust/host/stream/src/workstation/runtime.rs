@@ -455,6 +455,9 @@ impl Services for EpochServices {
     fn browser_waiting(&self, member: &Attachment, app: u64) -> bool {
         self.inner.browser_waiting(member, app)
     }
+    fn browser_ready(&self, visit: u64) -> bool {
+        self.inner.browser_ready(visit)
+    }
     fn browser_alive(&self, visit: u64) -> bool {
         self.inner.browser_alive(visit)
     }
@@ -1321,12 +1324,13 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                 .iter()
                 .filter(|v| !v.fenced)
                 .map(|v| MemberFacts {
+                    away: false,
                     role: role(&v.member),
                     device: v.client.name.clone(),
                     since_unix_ms: v.since,
                 })
                 .collect::<Vec<_>>();
-            members.extend(book.connected_browser_member_facts());
+            members.extend(book.browser_member_facts());
             let mut status = native::status(&grant, &facts, &members);
             // A listener alone cannot establish that a connected physical
             // key is isolated. Keep discovery off pending that hardware gate.
@@ -1337,12 +1341,17 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
         // A superseded paired controller can still withdraw its own invitation
         // briefly. That proof never counts as a live attachment for any other
         // operation, including replay of an old session receipt.
-        if let Some(issuer) = book.visits.iter().find(|v| {
-            v.fenced
-                && v.member.device == c.uuid
-                && v.member.path == path
-                && v.client.cert == c.cert
-        }) {
+        let continue_here = matches!(&r, Request::Session(req)
+            if matches!(req.action, wire::SessionAction::Handoff {})
+                && req.attachment.is_empty() && !book.online_browser_controller());
+        if !continue_here
+            && let Some(issuer) = book.visits.iter().find(|v| {
+                v.fenced
+                    && v.member.device == c.uuid
+                    && v.member.path == path
+                    && v.client.cert == c.cert
+            })
+        {
             let Request::Browser(req) = r else {
                 return Err(ErrorCode::SessionBusy);
             };
@@ -1414,7 +1423,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                         // Continue here reserves the same admission path as
                         // resume, with the current controller pinned for release.
                         let handoff = matches!(req.action, Handoff {});
-                        if handoff && book.browser_controls() {
+                        if handoff && book.online_browser_controller() {
                             return Err(ErrorCode::SessionBusy);
                         }
                         let watch = matches!(req.action, Watch {});
@@ -1536,7 +1545,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                                 && !h.stop.load(Ordering::Acquire)
                                 && !h.work_interrupted()
                         };
-                        if !current() || (handoff && book.browser_controls()) {
+                        if !current() || (handoff && book.online_browser_controller()) {
                             let _ = live.cancel_start(attempt);
                             return Err(Denied);
                         }
@@ -2214,13 +2223,14 @@ impl<D: ChildDesktop> Engine<D> {
                             && v.member.presentation == owner.presentation
                     })
                     .map(|v| wire::ViewerEntry {
+                        away: false,
                         visit: v.visit,
                         role: wire::WorkRole::Viewer,
                         device: v.client.name.clone(),
                         since_unix_ms: v.since,
                     })
                     .collect();
-                viewers.extend(book.connected_browser_viewer_entries(owner.presentation));
+                viewers.extend(book.browser_viewer_entries(owner.presentation));
                 let invitees = if owner.role == Role::Control {
                     let entries = book.viewer_invitees(h, &owner, &req.attachment)?;
                     if !allowed() {

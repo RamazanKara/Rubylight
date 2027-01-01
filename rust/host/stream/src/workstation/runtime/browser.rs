@@ -135,6 +135,7 @@ pub(super) struct Grant {
     connected: bool,
     awaiting_approval: bool,
     attached: bool,
+    online: bool,
 }
 fn digest(value: &str) -> [u8; 32] {
     Sha256::digest(value.as_bytes()).into()
@@ -205,6 +206,12 @@ impl Book {
                 && !g.presence.needs_approval(moment())
                 && active(g)
         })
+    }
+
+    pub(super) fn online_browser_controller(&self) -> bool {
+        self.grants
+            .iter()
+            .any(|g| g.owns_attachment && g.online && active(g))
     }
 
     pub(super) fn browser_publisher(&self, member: &Attachment) -> Option<&Attachment> {
@@ -365,11 +372,12 @@ impl Book {
             .map(|g| g.visit)
             .collect()
     }
-    pub(super) fn connected_browser_member_facts(&self) -> Vec<MemberFacts> {
+    pub(super) fn browser_member_facts(&self) -> Vec<MemberFacts> {
         self.grants
             .iter()
-            .filter(|g| g.connected && active(g))
+            .filter(|g| g.presence.connection().is_some() && active(g))
             .map(|g| MemberFacts {
+                away: !g.online,
                 role: if g.control {
                     wire::WorkRole::Control
                 } else {
@@ -390,16 +398,20 @@ impl Book {
             .map(|(_, member)| member.device.clone())
             .collect()
     }
-    pub(super) fn connected_browser_viewer_entries(
+    pub(super) fn browser_viewer_entries(
         &self,
         presentation: PresentationId,
     ) -> Vec<wire::ViewerEntry> {
         self.grants
             .iter()
             .filter(|g| {
-                g.connected && !g.control && active(g) && g.issuer.presentation == presentation
+                g.presence.connection().is_some()
+                    && !g.control
+                    && active(g)
+                    && g.issuer.presentation == presentation
             })
             .map(|g| wire::ViewerEntry {
+                away: !g.online,
                 visit: g.visit,
                 role: wire::WorkRole::Viewer,
                 device: g.name.clone(),
@@ -555,6 +567,7 @@ impl Book {
                     connected: false,
                     awaiting_approval: false,
                     attached: false,
+                    online: false,
                 });
                 Some(wire::BrowserGrant {
                     token: code,
@@ -616,11 +629,12 @@ impl Book {
         let browsers = self
             .grants
             .iter()
-            .filter(|g| g.connected && active(g))
+            .filter(|g| g.presence.connection().is_some() && active(g))
             .map(|g| {
                 json!({
                     "id": g.visit.to_string(),
                     "name": g.name,
+                    "away": !g.online,
                     "role": role(g.control),
                     "path": path(g.path),
                     "connected_at_ms": g.used,
@@ -635,6 +649,7 @@ impl Book {
         let next = self.number();
         let g = &mut self.grants[index];
         g.connected = false;
+        g.online = false;
         g.attached = false;
         runtime(h).resources.services.pause_browser(g.peer, next);
         g.peer = next;
@@ -816,6 +831,7 @@ impl<D: ChildDesktop> Engine<D> {
         if h.work_interrupted()
             || h.stop.load(Ordering::Acquire)
             || h.restart.load(Ordering::Acquire)
+            || self.ending().is_some()
         {
             return Err(Denied);
         }
@@ -1061,6 +1077,7 @@ impl<D: ChildDesktop> Engine<D> {
                 }
                 let mut snapshot = book.grants[index].clone();
                 let mut admitted_holder = None;
+                let mut approved_again = false;
                 if want
                     && snapshot.owns_attachment
                     && (snapshot.needs_consent || snapshot.presence.needs_approval(moment()))
@@ -1089,15 +1106,6 @@ impl<D: ChildDesktop> Engine<D> {
                     index = position;
                     let g = &mut book.grants[index];
                     g.awaiting_approval = false;
-                    if let Err(pause) = answer {
-                        services.close_browser(id);
-                        let left = pause.until.saturating_duration_since(Instant::now());
-                        return Ok(json!({
-                            "type":"approval-declined",
-                            "code":if pause.unanswered { "approval-expired" } else { "approval-declined" },
-                            "retry_after_ms":left.as_micros().div_ceil(1000) as u64
-                        }));
-                    }
                     if h.work_interrupted()
                         || h.stop.load(Ordering::Acquire)
                         || h.restart.load(Ordering::Acquire)
@@ -1109,12 +1117,25 @@ impl<D: ChildDesktop> Engine<D> {
                             ws.generation() == generation
                                 && ws.validate_attachment(&g.issuer).is_ok()
                         })
-                        || !services.browser_control(&g.issuer, id)
                     {
                         services.close_browser(id);
                         return Err(Denied);
                     }
+                    if let Err(pause) = answer {
+                        services.close_browser(id);
+                        let left = pause.until.saturating_duration_since(Instant::now());
+                        return Ok(json!({
+                            "type":"approval-declined",
+                            "code":if pause.unanswered { "approval-expired" } else { "approval-declined" },
+                            "retry_after_ms":left.as_micros().div_ceil(1000) as u64
+                        }));
+                    }
+                    if !services.browser_control(&g.issuer, id) {
+                        services.close_browser(id);
+                        return Err(Denied);
+                    }
                     g.needs_consent = false;
+                    approved_again = true;
                 }
                 if want
                     && (book.any_control_grant(Some(snapshot.visit))
@@ -1288,7 +1309,11 @@ impl<D: ChildDesktop> Engine<D> {
                         g.owns_attachment = true;
                         g.generation = holder_generation;
                     }
-                    connection = g.presence.enter(moment());
+                    connection = if !want || approved_again {
+                        g.presence.admit(moment())
+                    } else {
+                        g.presence.enter(moment())
+                    };
                     g.connected = true;
                     if connection == 1 {
                         *g.last_active.lock().map_err(|_| Unavailable)? = Instant::now();
@@ -1318,11 +1343,16 @@ impl<D: ChildDesktop> Engine<D> {
                         return Ok(json!({"type":"work-offline"}));
                     }
                     if matches!(cmd, Heartbeat(_)) {
-                        return g
-                            .presence
-                            .heartbeat(link.connection, moment())
-                            .then_some(Value::Null)
-                            .ok_or(Denied);
+                        // An SDP offer or socket alone proves no desktop is connected.
+                        let ready = g.attached && services.browser_ready(g.peer);
+                        if !g.presence.heartbeat(link.connection, moment(), ready) {
+                            return Ok(json!({"type":"work-offline"}));
+                        }
+                        if ready && !g.online {
+                            g.online = true;
+                            book.update(h);
+                        }
+                        return Ok(Value::Null);
                     }
                 }
                 let index = book
@@ -1673,7 +1703,7 @@ impl<D: ChildDesktop> Engine<D> {
                 for g in &mut book.grants {
                     if g.owns_attachment {
                         // Model sleep with no progress on the monotonic clock.
-                        g.presence.enter(Moment {
+                        g.presence.admit(Moment {
                             at: Instant::now(),
                             wall_ms: now().saturating_sub(30_000),
                         });

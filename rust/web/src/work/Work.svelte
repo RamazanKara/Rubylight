@@ -850,7 +850,7 @@
   function forgetVisit() {
     stopRetries();
     failures = 0;
-    visit.forget();
+    return visit.forget();
   }
 
   function replaced() {
@@ -884,7 +884,6 @@
       return true;
     }
     if (!grant || (!pause && reason && reason !== 'connection-lost' && reason !== 'network-unreachable' && reason !== 'approval-declined')) {
-      forgetVisit();
       return false;
     }
     phase = 'disconnected';
@@ -1222,12 +1221,13 @@
               say('Work couldn’t finish the request.', true, null, message);
             }
           },
-          onEnded: (why) => {
+          onEnded: async (why) => {
             if (myId !== activeAttachmentId) return;
             stream = null;
             teardownSession({ clearNotice: true, invalidateToken: true });
             if (interrupted(why.code)) return;
             grant = null;
+            await forgetVisit();
             ending = why;
             connectionState = 'disconnected';
             phase = why.workstationPreserved ? 'disconnected' : 'ended';
@@ -1274,6 +1274,7 @@
       const errMsg = error instanceof Error ? error.message : String(error);
       const resolvedEnding = describeWorkEnding(errCode, errMsg);
       grant = null;
+      await forgetVisit();
       if (wasApproving && (errCode === 'approval-expired' || errCode === 'expired-grant')) {
         ending = null;
         authError = `${resolvedEnding.message} ${resolvedEnding.recoveryStep}`;
@@ -1289,8 +1290,8 @@
     }
   }
 
-  function handleCancelConnect() {
-    forgetVisit();
+  async function handleCancelConnect() {
+    const forgotten = forgetVisit();
     invalidateAttachment('cancelled');
     connectController?.abort('cancelled');
     connectController = null;
@@ -1298,20 +1299,22 @@
     stream = null;
     teardownSession({ clearNotice: true, invalidateToken: false });
     grant = null;
+    await forgotten;
     ending = null;
     authError = '';
     phase = 'auth';
     connectionState = 'disconnected';
   }
 
-  function handleDisconnect() {
-    forgetVisit();
+  async function handleDisconnect() {
+    const forgotten = forgetVisit();
     invalidateAttachment('disconnected');
     const activeStream = stream;
     stream = null;
     activeStream?.disconnect();
     teardownSession({ clearNotice: true, invalidateToken: false });
     grant = null;
+    await forgotten;
     connectionState = 'disconnected';
     ending = describeWorkEnding('disconnected');
     phase = 'disconnected';
@@ -1382,10 +1385,11 @@
     }
     const activeStream = stream;
     invalidateAttachment('restart-requested');
-    forgetVisit();
+    const forgotten = forgetVisit();
     stream = null;
     teardownSession({ clearNotice: true, invalidateToken: false });
     grant = null;
+    await forgotten;
     connectionState = 'disconnected';
     ending = describeWorkEnding('restart-unconfirmed');
     phase = 'disconnected';
@@ -1414,10 +1418,11 @@
     }
     const activeStream = stream;
     invalidateAttachment('end-requested');
-    forgetVisit();
+    const forgotten = forgetVisit();
     stream = null;
     teardownSession({ clearNotice: true, invalidateToken: false });
     grant = null;
+    await forgotten;
     connectionState = 'disconnected';
     ending = describeWorkEnding('end-unconfirmed');
     phase = 'disconnected';
@@ -1866,10 +1871,11 @@
     const role = grant.role;
     if (role === 'controller') {
       invalidateAttachment('handoff-requested');
-      forgetVisit();
+      const forgotten = forgetVisit();
       stream = null;
       teardownSession({ clearNotice: true, invalidateToken: false });
       grant = null;
+      await forgotten;
       connectionState = 'disconnected';
       ending = describeWorkEnding('handoff-unconfirmed');
       phase = 'disconnected';
@@ -1972,13 +1978,13 @@
     }
   }
 
-  function enforceGrantExpiry(currentTime = Date.now()) {
+  async function enforceGrantExpiry(currentTime = Date.now()) {
     const expiryCode = checkWorkGrantExpiry(phase, grant, currentTime)
       ?? (returning && grant && currentTime >= grant.expiresAtMs ? 'expired-grant' : null);
     if (!expiryCode) return;
     const wasApproving = phase === 'approving';
     invalidateAttachment(expiryCode);
-    forgetVisit();
+    const forgotten = forgetVisit();
     connectController?.abort(expiryCode);
     connectController = null;
     if (stream) {
@@ -1987,6 +1993,7 @@
     }
     teardownSession({ clearNotice: true, invalidateToken: false });
     grant = null;
+    await forgotten;
     connectionState = 'disconnected';
     const expiryEnding = describeWorkEnding(expiryCode);
     if (wasApproving) {
@@ -2034,7 +2041,9 @@
     applyTheme(theme);
     let mounted = true;
     const onStorage = (event: StorageEvent) => {
-      if ((event.key === VISIT || !event.key) && grant && !visit.current()) replaced();
+      if (event.key !== VISIT && event.key !== null) return;
+      if (!event.newValue) void visit.clearOrphans();
+      if (grant && !visit.current()) replaced();
     };
     const offline = () => {
       if (!grant || phase !== 'streaming') return;
@@ -2138,9 +2147,9 @@
         busy={authBusy}
         onsubmit={handleAuthorize}
         oncancel={handleCancelConnect}
-        onretry={() => {
-          forgetVisit();
+        onretry={async () => {
           grant = null;
+          await forgetVisit();
           ending = null;
           authError = '';
           phase = 'auth';

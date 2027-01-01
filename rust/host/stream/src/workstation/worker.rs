@@ -356,6 +356,10 @@ pub trait Services: Recovery + Send + Sync {
     fn browser_waiting(&self, _member: &Attachment, _app: u64) -> bool {
         false
     }
+    /// True only after the WebRTC connection for this exact peer is established.
+    fn browser_ready(&self, _visit: u64) -> bool {
+        false
+    }
     fn browser_alive(&self, _visit: u64) -> bool {
         true
     }

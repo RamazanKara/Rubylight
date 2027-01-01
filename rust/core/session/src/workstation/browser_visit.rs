@@ -1,6 +1,7 @@
 //! Browser visit admission, independent of how the page carries messages.
 use super::LockPolicy;
 use std::{
+    net::IpAddr,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -64,16 +65,47 @@ impl BrowserApproval {
     }
 }
 
+/// A short proof phase has its own budget on the guest listener. The slot
+/// follows the challenge through verification, never into a local PC question.
+#[derive(Clone, Default)]
+pub struct PendingProofs(Arc<Mutex<Vec<IpAddr>>>);
+
+const PROOF_SECONDS: u64 = 3;
+
 pub struct Challenge {
     pub nonce: String,
     issued: Moment,
+    pending: PendingProofs,
+    address: IpAddr,
+}
+
+impl PendingProofs {
+    pub fn issue(&self, address: IpAddr, issued: Moment) -> Option<Challenge> {
+        let mut pending = self.0.lock().ok()?;
+        if pending.len() >= 16 || pending.iter().filter(|ip| **ip == address).count() >= 4 {
+            return None;
+        }
+        pending.push(address);
+        Some(Challenge {
+            issued,
+            nonce: hex::encode(butterpollo_crypto::crypto::random::<32>()),
+            pending: self.clone(),
+            address,
+        })
+    }
 }
 
 impl Challenge {
-    pub fn new(issued: Moment) -> Self {
-        Self {
-            issued,
-            nonce: hex::encode(butterpollo_crypto::crypto::random::<32>()),
+    pub fn deadline(&self) -> Instant {
+        self.issued.at + Duration::from_secs(PROOF_SECONDS)
+    }
+}
+
+impl Drop for Challenge {
+    fn drop(&mut self) {
+        let mut pending = self.pending.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = pending.iter().position(|ip| *ip == self.address) {
+            pending.swap_remove(i);
         }
     }
 }
@@ -93,7 +125,7 @@ impl Binding {
 
     pub fn verify(&self, challenge: Challenge, proof: Proof<'_>, now: Moment) -> bool {
         use ring::signature::{ECDSA_P256_SHA256_FIXED, UnparsedPublicKey};
-        if self.origin != proof.origin || !now.within(challenge.issued, 8) {
+        if self.origin != proof.origin || !now.within(challenge.issued, PROOF_SECONDS) {
             return false;
         }
         let mut signature = [0; 64];
@@ -138,6 +170,15 @@ impl Presence {
     pub fn enter(&mut self, now: Moment) -> u64 {
         let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let next = state.map_or(1, |(id, _)| id + 1);
+        // Signing in again rotates the connection, never its original grace.
+        let last = state.map_or(now, |(_, last)| last);
+        *state = Some((next, last));
+        next
+    }
+    /// Only a new local Yes or a viewer without control may start a new window.
+    pub fn admit(&mut self, now: Moment) -> u64 {
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let next = state.map_or(1, |(id, _)| id + 1);
         *state = Some((next, now));
         next
     }
@@ -152,14 +193,16 @@ impl Presence {
             state.is_some_and(|(id, last)| id == connection && now.within(last, 30))
         })
     }
-    pub fn heartbeat(&mut self, connection: u64, now: Moment) -> bool {
+    pub fn heartbeat(&mut self, connection: u64, now: Moment, desktop_ready: bool) -> bool {
         let Ok(mut state) = self.0.lock() else {
             return false;
         };
         if !state.is_some_and(|(id, last)| id == connection && now.within(last, 30)) {
             return false;
         }
-        *state = Some((connection, now));
+        if desktop_ready {
+            *state = Some((connection, now));
+        }
         true
     }
 }
@@ -205,7 +248,7 @@ mod tests {
             let id = visit.enter(start);
             assert!(!visit.needs_approval(later(start, 29, 29)));
             assert!(!visit.live(id, end));
-            assert!(!visit.heartbeat(id, end));
+            assert!(!visit.heartbeat(id, end, true));
             assert!(visit.needs_approval(end));
         }
     }
@@ -220,8 +263,8 @@ mod tests {
         assert!(!worker.live(first, later(start, 6, 6)));
         assert!(visit.current(second));
         assert!(!visit.current(first));
-        assert!(!visit.heartbeat(first, later(start, 20, 20)));
-        assert!(visit.needs_approval(later(start, 35, 35)));
+        assert!(!visit.heartbeat(first, later(start, 20, 20), true));
+        assert!(visit.needs_approval(later(start, 30, 30)));
     }
 
     #[test]
@@ -269,11 +312,64 @@ mod tests {
         assert_eq!(still.until, at(150));
     }
 
+    #[test]
+    fn authentication_without_a_desktop_does_not_restart_the_grace() {
+        let start = now();
+        let mut visit = Presence::default();
+        visit.enter(start);
+        let id = visit.enter(later(start, 29, 29));
+        assert!(visit.heartbeat(id, later(start, 29, 29), false));
+        assert!(visit.needs_approval(later(start, 30, 30)));
+        assert!(!visit.live(id, later(start, 30, 30)));
+    }
+
+    #[test]
+    fn only_a_ready_desktop_and_heartbeat_or_new_approval_renew_control() {
+        let start = now();
+        let mut visit = Presence::default();
+        let id = visit.enter(start);
+        assert!(visit.heartbeat(id, later(start, 20, 20), true));
+        let next = visit.enter(later(start, 49, 49));
+        assert!(!visit.needs_approval(later(start, 49, 49)));
+        assert!(!visit.heartbeat(next, later(start, 50, 50), true));
+        assert!(visit.needs_approval(later(start, 50, 50)));
+        let approved = visit.admit(later(start, 55, 55));
+        assert!(visit.live(approved, later(start, 84, 84)));
+        assert!(!visit.live(next, later(start, 55, 55)));
+    }
+
+    #[test]
+    fn an_uncompressed_point_off_the_curve_cannot_enroll() {
+        let off_curve = format!("04{}", "00".repeat(64));
+        assert!(Binding::new("https://pc".into(), &off_curve).is_none());
+    }
+
     fn key() -> signature::EcdsaKeyPair {
         let alg = &signature::ECDSA_P256_SHA256_FIXED_SIGNING;
         let rng = SystemRandom::new();
         let bytes = signature::EcdsaKeyPair::generate_pkcs8(alg, &rng).unwrap();
         signature::EcdsaKeyPair::from_pkcs8(alg, bytes.as_ref(), &rng).unwrap()
+    }
+
+    #[test]
+    fn pending_proofs_are_bounded_and_release_their_slots_on_drop() {
+        let pending = PendingProofs::default();
+        let start = now();
+        let issue = |i| pending.issue(IpAddr::from([192, 0, 2, i]), start);
+        let mut held = Vec::new();
+        for address in 1..=4 {
+            for _ in 0..4 {
+                held.push(issue(address).unwrap());
+            }
+            assert!(issue(address).is_none());
+        }
+        assert!(issue(5).is_none());
+        assert_eq!(held[0].deadline(), start.at + Duration::from_secs(3));
+        held.pop();
+        assert!(issue(5).is_some());
+        assert!(issue(4).is_some());
+        drop(held);
+        assert!(issue(1).is_some());
     }
 
     fn try_proof(change: &str) -> bool {
@@ -285,7 +381,9 @@ mod tests {
             signer.public_key().as_ref().to_vec()
         };
         let binding = Binding::new("https://pc".into(), &hex::encode(enrolled)).unwrap();
-        let challenge = Challenge::new(start);
+        let pending = PendingProofs::default();
+        let issue = || pending.issue(IpAddr::from([127, 0, 0, 1]), start).unwrap();
+        let challenge = issue();
         let message = format!(
             "rubylight/work/v1\n{}\ncert\nhttps://pc\nvisit\nviewer\n7",
             challenge.nonce
@@ -302,7 +400,7 @@ mod tests {
             control: false,
             signature: &signature,
         };
-        let mut at = later(start, 7, 7);
+        let mut at = later(start, 2, 2);
         let mut challenge = challenge;
         match change {
             "origin" => proof.origin = "https://other",
@@ -311,9 +409,9 @@ mod tests {
             "generation" => proof.generation += 1,
             "role" => proof.control = true,
             "unsigned" => proof.signature = "",
-            "replay" => challenge = Challenge::new(start),
-            "late" => at = later(start, 8, -9),
-            "sleep" => at = later(start, 1, 8),
+            "replay" => challenge = issue(),
+            "late" => at = later(start, 3, -9),
+            "sleep" => at = later(start, 1, 3),
             _ => {}
         }
         binding.verify(challenge, proof, at)

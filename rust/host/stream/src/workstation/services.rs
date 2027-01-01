@@ -77,6 +77,9 @@ pub trait BrowserPeers: Send + Sync {
         false
     }
     fn pending(&self, member: &Attachment) -> bool;
+    fn ready(&self, _visit: u64) -> bool {
+        false
+    }
     fn alive(&self, _visit: u64) -> bool {
         false
     }
@@ -2225,6 +2228,9 @@ impl Services for DesktopServices {
     }
     fn browser_waiting(&self, m: &Attachment, app: u64) -> bool {
         self.browser.waiting(m) && self.browser_target() == Some(app) && self.can_stream(m, app)
+    }
+    fn browser_ready(&self, visit: u64) -> bool {
+        self.browser.ready(visit)
     }
     fn browser_alive(&self, visit: u64) -> bool {
         self.browser.alive(visit)

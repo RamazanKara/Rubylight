@@ -2086,3 +2086,53 @@ test('browser return distinguishes timeout and disables Reconnect only for the r
   assert.ok(await retry.isEnabled());
   assert.equal(await page.evaluate(() => window.__workMock.wsSent.filter(m => m.type === 'work-authenticate').length), 2);
 });
+
+test('browser return obeys a host replacement even without a storage event', async (t) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  t.after(() => context.close());
+  const page = await visitPage(context);
+  await startVisit(page);
+  await page.clock.install();
+  await page.evaluate(() => window.__workMock.ws.close(4000, 'work-replaced'));
+  await page.getByText('Another tab took over the stream.').waitFor();
+  await page.clock.fastForward(120000);
+  assert.equal(await page.evaluate(() => window.__workMock.wsSent.filter(m => m.type === 'work-authenticate').length), 1);
+  await page.getByRole('button', { name: 'Reconnect', exact: true }).click();
+  await page.getByRole('toolbar').waitFor();
+});
+
+test('browser return erases an orphaned key and metadata on the next open', async (t) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  t.after(() => context.close());
+  const page = await visitPage(context);
+  await startVisit(page);
+  assert.ok(await savedKey(page));
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  await page.getByRole('heading', { name: 'Open Work' }).waitFor();
+  assert.equal(await savedKey(page), null);
+});
+
+test('browser return waits for deletion before showing the end of the visit', async (t) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  t.after(() => context.close());
+  const page = await visitPage(context);
+  await startVisit(page);
+  await page.evaluate(() => {
+    const remove = IDBObjectStore.prototype.delete;
+    IDBObjectStore.prototype.delete = function (id) {
+      const request = remove.call(this, id);
+      window.deleting = true;
+      const hold = () => { if (!window.finishDelete) this.count().onsuccess = hold; };
+      hold();
+      return request;
+    };
+    window.__workMock.ws.close(4000, 'visit-ended');
+  });
+  await page.waitForFunction(() => window.deleting);
+  const ended = page.getByRole('heading', { name: 'Access was removed' });
+  assert.equal(await ended.isVisible(), false);
+  await page.evaluate(() => { window.finishDelete = true; });
+  await ended.waitFor();
+  assert.equal(await savedKey(page), null);
+});

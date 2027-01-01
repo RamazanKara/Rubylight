@@ -18,7 +18,7 @@ function handle(): Handle | null {
   }
 }
 
-function database<T>(operate: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+function database<T>(operate: (store: IDBObjectStore) => IDBRequest<T> | undefined): Promise<T | undefined> {
   return new Promise((resolve, reject) => {
     const open = indexedDB.open('rubylight.work', 1);
     open.onupgradeneeded = () => open.result.createObjectStore(STORE);
@@ -29,7 +29,7 @@ function database<T>(operate: (store: IDBObjectStore) => IDBRequest<T>): Promise
       try {
         const tx = db.transaction(STORE, 'readwrite');
         const result = operate(tx.objectStore(STORE));
-        tx.oncomplete = () => resolve(result.result);
+        tx.oncomplete = () => resolve(result?.result);
         tx.onabort = () => reject(tx.error);
       } catch (error) {
         reject(error);
@@ -54,21 +54,34 @@ export class WorkVisit {
     const claim = { id: crypto.randomUUID(), token: grantToken, tab: crypto.randomUUID() };
     try {
       await database(store => {
+        // Publish the handle under the same store lock as orphan cleanup.
+        localStorage.setItem(VISIT, JSON.stringify(claim));
         store.clear();
         return store.put(saved, claim.id);
       });
-      localStorage.setItem(VISIT, JSON.stringify(claim));
       this.claim = claim;
     } catch {
       // Storage disabled. This page still has its key, but cannot leave a
       // reusable credential behind or fall back to a bearer token.
+      if (handle()?.id === claim.id) {
+        try { localStorage.removeItem(VISIT); } catch { /* storage unavailable */ }
+      }
       await database(store => store.delete(claim.id)).catch(() => {});
     }
   }
 
+  async clearOrphans() {
+    // Another tab may have saved a new visit while IndexedDB was opening.
+    await database(store => handle() ? undefined : store.clear()).catch(() => {});
+  }
+
   async restore(): Promise<WorkAuthGrant | null> {
     const saved = handle();
-    if (!saved || (this.claim && saved.id !== this.claim.id)) return null;
+    if (!saved) {
+      await this.clearOrphans();
+      return null;
+    }
+    if (this.claim && saved.id !== this.claim.id) return null;
     this.claim = { ...saved, tab: crypto.randomUUID() };
     try {
       localStorage.setItem(VISIT, JSON.stringify(this.claim));
@@ -82,15 +95,15 @@ export class WorkVisit {
     } catch {
       // Private or cleared storage starts at the code page.
     }
-    this.forget();
+    await this.forget();
     return null;
   }
 
-  forget() {
+  async forget() {
     const claim = this.claim;
     if (claim && this.current()) {
       try { localStorage.removeItem(VISIT); } catch { /* already inaccessible */ }
-      void database(store => store.delete(claim.id)).catch(() => {});
+      await database(store => store.delete(claim.id)).catch(() => {});
     }
     this.claim = null;
   }

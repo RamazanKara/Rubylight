@@ -12,14 +12,14 @@
 //! | Request | Type | Field |
 //! |---|---|---|
 //! | 0 | u16 | method ([`method`]) |
-//! | 2 | u16 | flags, 0; a reader passes over those it doesn't know |
+//! | 2 | u16 | flags, 0; other values are refused |
 //! | 4 | u32 | JSON bytes |
 //! | 8 | u64 | operation ([`operation`]), 0 for a request that may simply be repeated |
 //!
 //! | Answer | Type | Field |
 //! |---|---|---|
 //! | 0 | u16 | status, the number the same route answers over HTTPS |
-//! | 2 | u16 | flags, 0; a reader passes over those it doesn't know |
+//! | 2 | u16 | flags, 0; other values are refused |
 //! | 4 | u32 | JSON bytes |
 //!
 //! | File | Type | Field |

@@ -366,6 +366,7 @@ fn record<'a>(v: &Vector, bytes: &'a mut Vec<u8>) -> Any<'a> {
             resource: v.n("resource"),
             reason: v.n("reason"),
         }),
+        "heartbeat" => Any::State(State::Heartbeat),
         "battery" => Any::State(State::Battery {
             controller: v.n("controller"),
             generation: v.n("generation"),
@@ -512,6 +513,7 @@ fn every_kind_of_record_can_grow_at_its_end_and_not_shrink() {
         kind::CHANGED,
         kind::SUBSCRIPTION_ENDED,
         kind::BATTERY,
+        kind::HEARTBEAT,
         kind::LONG_EDGE,
         kind::MESSAGE,
         kind::USB_DATA,

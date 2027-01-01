@@ -17,6 +17,7 @@
 //! | 34 | [`State::Changed`] | resource u16, flags u8, revision u64, bytes u16, JSON |
 //! | 35 | [`State::SubscriptionEnded`] | resource u16, reason u16 |
 //! | 36 | [`State::Battery`] | controller u8, generation u16, state u8, percent u8 |
+//! | 37 | [`State::Heartbeat`] | empty |
 //! | 48 | [`Long`] | round u16, device u8, number u32, bytes u16, an event of [`super::input`] |
 //! | 64 | [`Message`] | scope u16, epoch u16, id u16, bytes u16, payload |
 //! | 80 | [`Usb::Data`] | bytes u32, a piece of the USB/IP stream |
@@ -70,6 +71,7 @@ pub mod kind {
     pub const CHANGED: u16 = 34;
     pub const SUBSCRIPTION_ENDED: u16 = 35;
     pub const BATTERY: u16 = 36;
+    pub const HEARTBEAT: u16 = 37;
     pub const LONG_EDGE: u16 = 48;
     pub const MESSAGE: u16 = 64;
     pub const USB_DATA: u16 = 80;
@@ -477,6 +479,7 @@ pub const FETCH: u8 = 1;
 /// A record on the state stream.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State<'a> {
+    Heartbeat,
     CursorShape {
         track: u16,
         cursor: Cursor,
@@ -519,6 +522,7 @@ impl<'a> State<'a> {
             Self::SubscriptionEnded { .. } => kind::SUBSCRIPTION_ENDED,
             Self::Battery { controller, .. } if *controller >= MAX_CONTROLLERS => return false,
             Self::Battery { .. } => kind::BATTERY,
+            Self::Heartbeat => kind::HEARTBEAT,
             Self::Message(message) => return message.encode_into(out, MAX_STATE),
         };
         append(out, kind, MAX_STATE, |out| match *self {
@@ -551,6 +555,7 @@ impl<'a> State<'a> {
                 out.extend_from_slice(&resource.to_le_bytes());
                 out.extend_from_slice(&reason.to_le_bytes());
             }
+            Self::Heartbeat => {}
             Self::Battery {
                 controller,
                 generation,
@@ -593,6 +598,7 @@ impl<'a> State<'a> {
                 resource: f.u16()?,
                 reason: f.u16()?,
             },
+            kind::HEARTBEAT => Self::Heartbeat,
             kind::BATTERY => Self::Battery {
                 controller: f.u8().filter(|id| *id < MAX_CONTROLLERS)?,
                 generation: f.u16()?,

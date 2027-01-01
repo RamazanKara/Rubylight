@@ -209,6 +209,7 @@ changed("changed-to-fetch", 4, 1, 42, b"")
 changed("changed-largest", 65535, 0, 2**64 - 1, b'"' + b"a" * ((16 << 10) - 13 - 2) + b'"')
 record("subscription-ended", 35, u16("resource", 3), u16("reason", 2))
 record("battery", 36, u8("controller", 15), u16("generation", 2), u8("state", 1), u8("percent", 87))
+record("heartbeat", 37)
 
 
 # Events, for the long edges here and for input.txt.

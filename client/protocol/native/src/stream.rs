@@ -116,7 +116,7 @@ impl Connection {
             .filter(|h| h.flags == 0)
             .ok_or_else(invalid)?;
         let json = s.bytes(head.json as usize).await?;
-        let len = answer_length(request.method, &json, max_body)?;
+        let len = answer_length(request.method, head.status, &json, max_body)?;
         let body = s.body(len).await?;
         Ok(Answer {
             status: head.status,
@@ -158,8 +158,8 @@ fn checked_length(n: u64, max_body: usize) -> io::Result<usize> {
     Ok(n as usize)
 }
 
-fn answer_length(method: u16, json: &[u8], max_body: usize) -> io::Result<usize> {
-    if method != method::ROUTE {
+fn answer_length(method: u16, status: u16, json: &[u8], max_body: usize) -> io::Result<usize> {
+    if method != method::ROUTE && !(method == method::OPERATION && status == 200) {
         return Ok(0);
     }
     checked_length(
@@ -351,7 +351,9 @@ impl Stream {
         if answer.json.len() > stream::json_limit(method) as usize {
             return Err(limit());
         }
-        if answer_length(method, &answer.json, MAX_BYTES as usize)? != answer.body.len() {
+        if answer_length(method, answer.status, &answer.json, MAX_BYTES as usize)?
+            != answer.body.len()
+        {
             return Err(invalid());
         }
         let head = AnswerHead {

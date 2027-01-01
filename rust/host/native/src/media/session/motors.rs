@@ -126,7 +126,7 @@ impl Motor {
         };
         if h.encode_into(out) {
             out.resize(out.len() + dg::TAG_BYTES, 0);
-            let _ = link.output.send(Class::Haptics, 0, 0, out);
+            let _ = link.enqueue_control(Class::Haptics, out);
         }
     }
 }

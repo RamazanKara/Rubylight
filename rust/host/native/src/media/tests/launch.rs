@@ -497,6 +497,12 @@ async fn native_stream_only_microphone_starts_no_display_app_or_speakers() {
     f.client(butterpollo_session::state::LAUNCH_APPS);
     f.host
         .set_reconnect_fixture(Arc::new(reconnect_harness::Fixture::default()));
+    f.host
+        .config
+        .write()
+        .unwrap()
+        .values
+        .insert("ping_timeout".into(), "1000".into());
     let listener = listen_on(
         f.host.clone(),
         socket(),
@@ -549,6 +555,8 @@ async fn native_stream_only_microphone_starts_no_display_app_or_speakers() {
         let live = registry.active.values().next().unwrap();
         assert!(live.launch.mic_only() && !live.config.mic);
     }
+    // The muted microphone has no media traffic. ACKs must keep it alive.
+    tokio::time::sleep(Duration::from_millis(2200)).await;
     assert_eq!(
         peer.call(method::END, 2, answer.attachment).await.status,
         200

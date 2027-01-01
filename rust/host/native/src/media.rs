@@ -27,10 +27,10 @@ use rubylight_wire::{
     native_media::{self, ConnectionId, Handshake, Opener, Zeroizing},
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     fmt, io,
     net::{SocketAddr, UdpSocket},
-    sync::{Arc, Mutex, Weak},
+    sync::{Arc, Condvar, Mutex, Weak},
 };
 
 #[derive(Default)]
@@ -104,9 +104,9 @@ impl Hub {
         let peer = device.connection.remote_address();
         let (sealer, opener) = native_media::connection(secret, suite, StreamRole::Host, peer);
         let ids = opener.ids().collect::<Vec<_>>();
-        let (incoming, mut packets) = tokio::sync::mpsc::channel::<Incoming>(32);
+        let packets = Arc::new(PacketQueue::default());
         let link = Arc::new(Link {
-            incoming,
+            work: packets.clone(),
             window: window::Window::of(&device.connection).context("missing Play controller")?,
             connection: device.connection.clone(),
             host: Arc::downgrade(&device.service),
@@ -138,10 +138,20 @@ impl Hub {
         // Path, clock and resend work can contend with a worker sealing a
         // batch. Keep it off Quinn's endpoint driver, in arrival order.
         let owner = Arc::downgrade(&link);
-        device.service.spawn(async move {
-            while let Some(mut packet) = packets.recv().await {
+        let stop = device.service.stopping.subscribe();
+        tokio::task::spawn_blocking(move || {
+            // The guard wakes us on disconnect. Keep the listener's drain
+            // open until this worker releases its last packet.
+            let _stop = stop;
+            while let Some(mut packet) = packets.take() {
                 let Some(link) = owner.upgrade() else { break };
-                link.receive(packet.from, packet.at, &mut packet.bytes[..packet.len]);
+                let data = &mut packet.bytes[..packet.len];
+                match packet.direction {
+                    Direction::Receive(from) => link.receive(from, packet.at, data),
+                    Direction::Send(class) => {
+                        let _ = link.output.send(class, 0, 0, data);
+                    }
+                }
             }
         });
         reply.cipher = suite.cipher_mask_bit();
@@ -194,16 +204,8 @@ impl Packets for Hub {
         if bytes.len() > dg::FIRST_DATAGRAM || from.ip() != link.output.peer.ip() {
             return;
         }
-        if let Ok(slot) = link.incoming.try_reserve() {
-            let mut packet = Incoming {
-                from,
-                at: link.output.now(),
-                len: bytes.len(),
-                bytes: [0; dg::FIRST_DATAGRAM],
-            };
-            packet.bytes[..bytes.len()].copy_from_slice(bytes);
-            slot.send(packet);
-        }
+        link.work
+            .push(Direction::Receive(from), link.output.now(), bytes);
     }
 
     fn try_send(&self, socket: &dyn AsyncUdpSocket, tx: &Transmit<'_>) -> io::Result<()> {
@@ -234,6 +236,7 @@ impl Drop for Guard {
             routes.ids.retain(|_, owner| !Weak::ptr_eq(&link, owner));
             routes.peers.remove(&self.link.output.peer);
         }
+        self.link.work.close();
         self.link.disconnect();
         self.link.input.lock().unwrap().opener.stop();
         self.link.output.stop();
@@ -245,15 +248,75 @@ struct Input {
     clock_at: Option<u64>,
 }
 
-struct Incoming {
-    from: SocketAddr,
+enum Direction {
+    Receive(SocketAddr),
+    Send(Class),
+}
+
+struct Work {
+    direction: Direction,
     at: u64,
     len: usize,
     bytes: [u8; dg::FIRST_DATAGRAM],
 }
 
+/// Neither the endpoint nor the shared input thread may wait on the media
+/// sender. Keep the newest window in order, even before a packet's kind is known.
+struct PacketQueue {
+    packets: Mutex<Option<VecDeque<Work>>>,
+    changed: Condvar,
+}
+
+const QUEUE_SIZE: usize = 32;
+
+impl Default for PacketQueue {
+    fn default() -> Self {
+        Self {
+            packets: Mutex::new(Some(VecDeque::with_capacity(QUEUE_SIZE))),
+            changed: Condvar::new(),
+        }
+    }
+}
+
+impl PacketQueue {
+    fn push(&self, direction: Direction, at: u64, bytes: &[u8]) -> bool {
+        let Ok(mut guard) = self.packets.try_lock() else {
+            return false;
+        };
+        let Some(queue) = guard.as_mut() else {
+            return false;
+        };
+        if queue.len() == QUEUE_SIZE {
+            queue.pop_front();
+        }
+        let mut packet = Work {
+            direction,
+            at,
+            len: bytes.len(),
+            bytes: [0; dg::FIRST_DATAGRAM],
+        };
+        packet.bytes[..bytes.len()].copy_from_slice(bytes);
+        queue.push_back(packet);
+        self.changed.notify_one();
+        true
+    }
+    fn take(&self) -> Option<Work> {
+        let mut guard = self
+            .changed
+            .wait_while(self.packets.lock().unwrap(), |q| {
+                q.as_ref().is_some_and(VecDeque::is_empty)
+            })
+            .unwrap();
+        guard.as_mut()?.pop_front()
+    }
+    fn close(&self) {
+        *self.packets.lock().unwrap() = None;
+        self.changed.notify_one();
+    }
+}
+
 pub(crate) struct Link {
-    incoming: tokio::sync::mpsc::Sender<Incoming>,
+    work: Arc<PacketQueue>,
     window: Arc<window::Window>,
     connection: Connection,
     host: Weak<crate::Service>,
@@ -272,6 +335,15 @@ pub(crate) struct Link {
 }
 
 impl Link {
+    /// Called by the shared input pass. Never take the send order or a socket here.
+    fn enqueue_control(&self, class: Class, bytes: &[u8]) -> bool {
+        matches!(class, Class::Feedback | Class::Haptics)
+            && (dg::MIN_DATAGRAM..=dg::FIRST_DATAGRAM).contains(&bytes.len())
+            && self
+                .work
+                .push(Direction::Send(class), self.output.now(), bytes)
+    }
+
     pub fn file_turn(
         &self,
         window: &window::Window,

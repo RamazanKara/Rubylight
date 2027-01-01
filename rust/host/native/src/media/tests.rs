@@ -516,3 +516,19 @@ fn native_stream_repeat_sound_only_after_loss_and_within_the_epoch_and_mtu() {
         ));
     }
 }
+
+#[test]
+fn native_stream_overloaded_receiver_keeps_the_latest_reports_in_order() {
+    let queue = super::PacketQueue::default();
+    let from = socket().local_addr().unwrap();
+    let count = super::QUEUE_SIZE as u64;
+    for at in 0..count + 4 {
+        assert!(queue.push(super::Direction::Receive(from), at, &[at as u8]));
+    }
+    for at in 4..count + 4 {
+        let packet = queue.take().unwrap();
+        assert_eq!((packet.at, packet.bytes[0]), (at, at as u8));
+    }
+    queue.close();
+    assert!(queue.take().is_none());
+}

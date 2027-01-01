@@ -292,7 +292,7 @@ impl Receiver {
         };
         if feedback.encode_into(out) {
             out.resize(out.len() + dg::TAG_BYTES, 0);
-            let _ = link.output.send(Class::Feedback, 0, 0, out);
+            let _ = link.enqueue_control(Class::Feedback, out);
         }
     }
 }

@@ -45,8 +45,15 @@ impl Socket {
         destination: SocketAddr,
         bytes: &[u8],
         stride: usize,
+        refused: &mut Option<(SocketAddr, Instant)>,
     ) -> io::Result<()> {
-        let segments = self.state.max_gso_segments().clamp(1, BATCH);
+        let segments = if refused.is_some_and(|(peer, at)| {
+            peer == destination && at.elapsed() < butterpollo_stream::network::UNSEGMENTED_FOR
+        }) {
+            1
+        } else {
+            self.state.max_gso_segments().clamp(1, BATCH)
+        };
         for contents in bytes.chunks(stride * segments) {
             let tx = Transmit {
                 destination,
@@ -55,41 +62,48 @@ impl Socket {
                 segment_size: (contents.len() > stride).then_some(stride),
                 src_ip: None,
             };
-            if let Err(error) = self.state.try_send((&self.udp).into(), &tx) {
-                fallback(error, contents, stride, |packet| {
+            if let Err(error) = self.state.try_send((&self.udp).into(), &tx)
+                && fallback(error, contents, stride, |packet| {
                     self.udp.send_to(packet, destination).map(|_| ())
-                })?;
+                })?
+            {
+                *refused = Some((destination, Instant::now()));
             }
         }
         Ok(())
     }
 }
 
-/// A route may reject offload even when the socket supports it. Local
-/// pressure or a temporary route failure just loses the rest of this batch.
+/// Return true when the route refused segmentation. Under local socket
+/// pressure, give each smaller datagram its own chance to get through.
 fn fallback(
     error: io::Error,
     contents: &[u8],
     stride: usize,
     mut send: impl FnMut(&[u8]) -> io::Result<()>,
-) -> io::Result<()> {
-    use butterpollo_stream::network::datagram_lost;
-    if datagram_lost(&error) {
-        return Ok(());
-    }
+) -> io::Result<bool> {
+    use butterpollo_stream::network::{SegmentedFailure, datagram_lost, segmented_failure};
     if contents.len() <= stride {
-        return Err(error);
+        return if datagram_lost(&error) {
+            Ok(false)
+        } else {
+            Err(error)
+        };
     }
+    let disable = match segmented_failure(&error) {
+        SegmentedFailure::DisableOffload => true,
+        SegmentedFailure::FallbackDatagrams => false,
+        SegmentedFailure::DropBatch => return Ok(false),
+        SegmentedFailure::Fatal => return Err(error),
+    };
     for packet in contents.chunks(stride) {
-        if let Err(error) = send(packet) {
-            return if datagram_lost(&error) {
-                Ok(())
-            } else {
-                Err(error)
-            };
+        if let Err(error) = send(packet)
+            && !datagram_lost(&error)
+        {
+            return Err(error);
         }
     }
-    Ok(())
+    Ok(disable)
 }
 
 struct Pictures {
@@ -103,6 +117,7 @@ struct Order {
     #[cfg(test)]
     batches: [usize; 2],
     winner: Option<Class>,
+    refused: Option<(SocketAddr, Instant)>,
     link: Option<std::sync::Weak<super::Link>>,
     budget: Budget,
     pictures: Option<Pictures>,
@@ -123,10 +138,11 @@ impl Order {
     }
 }
 
-const CLASSES: [Class; 5] = [
+const CLASSES: [Class; 6] = [
     Class::Sound,
     Class::Metadata,
     Class::Haptics,
+    Class::Resend,
     Class::Picture,
     Class::Parity,
 ];
@@ -153,6 +169,7 @@ impl Output {
                 #[cfg(test)]
                 batches: [0; 2],
                 winner: None,
+                refused: None,
                 link: None,
                 budget: Budget::default(),
                 pictures: None,
@@ -242,7 +259,7 @@ impl Output {
     }
 
     /// One grant stays with its producer, even if a waiting picture becomes
-    /// overdue before that producer runs. Only media workers wait here.
+    /// overdue before that producer runs. Only the media workers and the blocking receive worker wait here.
     fn turn<T>(&self, class: Class, send: impl FnOnce(&mut Order, u64) -> T) -> T {
         let head = CLASSES
             .iter()
@@ -430,7 +447,8 @@ impl Output {
                 .media(now, track, picture, class, wire, || batch.seal(packet))
                 .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
         }
-        self.socket.send(destination, bytes, stride)?;
+        self.socket
+            .send(destination, bytes, stride, &mut order.refused)?;
         #[cfg(test)]
         {
             order.batches[usize::from(destination != self.peer)] += 1;
@@ -509,6 +527,54 @@ mod tests {
     }
 
     #[test]
+    fn native_stream_recheck_emsgsize_gso_fallback_repro() {
+        let too_large = if cfg!(windows) {
+            10040
+        } else if cfg!(target_os = "macos") {
+            40
+        } else {
+            90
+        };
+        for error in [
+            io::Error::from_raw_os_error(too_large),
+            io::ErrorKind::WouldBlock.into(),
+        ] {
+            let mut sent = 0;
+            let rejected = error.raw_os_error().is_some();
+            let disable = fallback(error, &[0; 8], 4, |packet| {
+                assert_eq!(packet.len(), 4);
+                sent += 1;
+                if sent == 1 {
+                    Err(io::ErrorKind::WouldBlock.into())
+                } else {
+                    Ok(())
+                }
+            })
+            .unwrap();
+            assert_eq!(sent, 2);
+            assert_eq!(disable, rejected);
+        }
+    }
+
+    #[test]
+    fn native_stream_recheck_resend_bypasses_sound_winner_repro() {
+        let out = output();
+        out.order.lock().unwrap().winner = Some(Class::Sound);
+        let (done, rx) = mpsc::channel();
+        let worker = out.clone();
+        let resend = thread::spawn(move || {
+            worker.turn(Class::Resend, |_, _| done.send(()).unwrap());
+        });
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_millis(100)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+        out.turn(Class::Sound, |_, _| assert!(rx.try_recv().is_err()));
+        rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        resend.join().unwrap();
+    }
+
+    #[test]
     fn native_stream_datagram_loss_does_not_end_the_worker() {
         use io::ErrorKind::{Unsupported, WouldBlock};
         let offload = || io::Error::from(Unsupported);
@@ -528,7 +594,9 @@ mod tests {
                     io::Error::from_raw_os_error,
                 )
             };
-            fallback(same(), &[0; 8], 4, |_| panic!("do not retry lost packets")).unwrap();
+            if lost.kind() != WouldBlock {
+                fallback(same(), &[0; 8], 4, |_| panic!("do not retry a lost route")).unwrap();
+            }
             fallback(same(), &[0; 4], 4, |_| unreachable!()).unwrap();
             fallback(offload(), &[0; 8], 4, |_| Err(same())).unwrap();
         }

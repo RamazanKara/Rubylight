@@ -6,6 +6,8 @@
 //! rule somebody narrowed, to a port, an address or another network, was made
 //! on purpose and stays.
 
+mod desktop;
+
 use anyhow::{Result, anyhow, bail, ensure};
 use butterpollo_config::config::Ports;
 use std::path::Path;
@@ -126,7 +128,7 @@ enum Effect {
     LetsIn,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct RuleSummary<'a> {
     name: &'a str,
     direction: NET_FW_RULE_DIRECTION,
@@ -401,14 +403,15 @@ impl Policy {
             loop {
                 let mut item = [VARIANT::default()];
                 let mut fetched = 0;
-                if items.Next(&mut item, &mut fetched).is_err() || fetched == 0 {
+                let status = items.Next(&mut item, &mut fetched);
+                let rule = variant_rule(&item[0]);
+                VariantClear(&mut item[0])?;
+                status.ok()?;
+                if status == windows::Win32::Foundation::S_FALSE && fetched == 0 {
                     return Ok(());
                 }
-                let rule = variant_rule(&item[0]);
-                let _ = VariantClear(&mut item[0]);
-                if let Some(rule) = rule {
-                    visit(&rule)?;
-                }
+                ensure!(status == windows::Win32::Foundation::S_OK && fetched == 1);
+                visit(&rule.ok_or_else(|| anyhow!("unreadable firewall rule"))?)?;
             }
         }
     }
@@ -526,6 +529,11 @@ pub fn problems(program: &Path, base_port: u16) -> Result<Problems> {
     Policy::open()?.problems(program, base_port)
 }
 
+/// Whether Windows Firewall lets other PCs reach Remote Desktop on the networks this PC is on.
+pub fn remote_desktop_reachable() -> Result<bool> {
+    Policy::open()?.remote_desktop_reachable()
+}
+
 /// Lets `program` through, because somebody asked: the rules that shut out this program and nothing
 /// else are turned off, and where nothing allows it then, setup's rule does. Every other rule stays
 /// as it is, and where that would not be enough, so do these. Needs administrator rights. `off`
@@ -598,6 +606,94 @@ mod tests {
             tracker.record(rule, PROGRAM);
         }
         tracker.finish()
+    }
+
+    #[test]
+    fn remote_desktop_service_with_all_ports_cannot_prove_the_firewall_closed() {
+        for app_name in [None, Some(r"%SystemRoot%\system32\svchost.exe")] {
+            let service = RuleSummary {
+                protocol: TCP,
+                app_name,
+                local_ports: Some("*"),
+                for_others: true,
+                ..whole("Remote Desktop", NET_FW_ACTION_ALLOW)
+            };
+            assert!(service.admits_remote_desktop(PRIVATE, PRIVATE).is_err());
+        }
+    }
+
+    #[test]
+    fn only_an_open_rule_for_its_port_or_for_everything_lets_others_in_to_remote_desktop() {
+        // As Windows has it, off until somebody allows Remote Desktop from outside.
+        let windows = RuleSummary {
+            enabled: false,
+            protocol: TCP,
+            app_name: Some(r"%SystemRoot%\system32\svchost.exe"),
+            local_ports: Some("3389"),
+            for_others: true,
+            ..whole("Remote Desktop", NET_FW_ACTION_ALLOW)
+        };
+        let on = RuleSummary {
+            enabled: true,
+            ..windows
+        };
+        let everything = RuleSummary {
+            app_name: None,
+            ..whole("All", NET_FW_ACTION_ALLOW)
+        };
+        assert!(on.admits_remote_desktop(PUBLIC, PRIVATE).is_err());
+        assert!(on.admits_remote_desktop(PUBLIC, 0).is_err());
+        assert!(
+            RuleSummary {
+                for_others: true,
+                ..everything
+            }
+            .admits_remote_desktop(PRIVATE, PRIVATE)
+            .is_err()
+        );
+        for (rule, admits) in [
+            (windows, false),
+            (on, true),
+            (
+                RuleSummary {
+                    profiles: PUBLIC,
+                    ..on
+                },
+                false,
+            ),
+            (
+                RuleSummary {
+                    protocol: UDP,
+                    ..on
+                },
+                false,
+            ),
+            (
+                RuleSummary {
+                    action: NET_FW_ACTION_BLOCK,
+                    ..on
+                },
+                false,
+            ),
+            (
+                RuleSummary {
+                    local_ports: Some("3000-4000"),
+                    app_name: None,
+                    ..on
+                },
+                true,
+            ),
+            (everything, true),
+            (whole("Another program", NET_FW_ACTION_ALLOW), false),
+        ] {
+            assert_eq!(
+                rule.admits_remote_desktop(PRIVATE, PRIVATE).unwrap(),
+                admits,
+                "{} {:?}",
+                rule.name,
+                rule.local_ports
+            );
+        }
     }
 
     #[test]

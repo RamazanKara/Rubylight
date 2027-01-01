@@ -656,6 +656,27 @@ async fn wait_setup_idle(s: &Setup) {
     .unwrap();
 }
 #[tokio::test]
+async fn registered_idle_work_waits_for_the_password_without_starting_again() {
+    let s = Setup::with(VIEW_BIT);
+    grant_work(&s, true, false, false);
+    services::pretend_password(s.host(), true);
+    for id in 1..=2 {
+        let status = status_json(&s, &s.connection).await;
+        assert_eq!(status["ready"], false);
+        let reply = post_json(
+            &s,
+            &s.connection,
+            wire::SESSION_PATH,
+            session_body("", id, 0, 0, json!({"action":"start"})),
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::OK);
+        assert_eq!(reply.json()["code"], "password_needed");
+    }
+    assert!(!s.host().work_runtime.get().unwrap().is_busy());
+}
+
+#[tokio::test]
 async fn paired_tls_binds_microphone_refusal_and_detaches_on_close() {
     let s = Setup::with(VIEW_BIT);
     let ticket = start(&s).await;
@@ -856,44 +877,16 @@ async fn console_setup_has_a_stable_contract_before_and_after_registration() {
             for field in ["id", "label", "summary"] {
                 assert!(!repair[field].as_str().unwrap().is_empty());
             }
-            for field in [
-                "requires_elevation",
-                "requires_restart",
-                "requires_sign_out",
-                "automated",
-            ] {
+            for field in ["requires_elevation", "requires_restart", "automated"] {
                 assert!(repair[field].is_boolean());
             }
         };
-        // Work is off and nothing is approved, so only what Windows itself has to change can be
-        // repaired from here. What passed or waits for a start never offers anything.
-        // Away from the console session, Windows may not say whether a child session is free.
-        let at_console = checks
-            .iter()
-            .any(|row| row["id"] == "console" && row["state"] == "pass");
+        // A test executable is a portable copy, even with a provider registered.
+        // Its setup page must offer no Windows repair or one-press changes.
+        assert!(status["repair"].is_null());
+        assert!(status["one_press"].is_null());
         for row in checks {
-            let id = row["id"].as_str().unwrap();
-            let offered = row.get("repair");
-            if let Some(repair) = offered {
-                complete(repair);
-                let kind = repair["id"].as_str().unwrap();
-                let unanswered =
-                    !at_console && kind == "verify_rdp_listener" && row["state"] == "unknown";
-                assert!(row["state"] == "blocked" || unanswered, "{row}");
-                assert!(
-                    matches!(
-                        (id, kind),
-                        ("provider", "enable_child_sessions" | "verify_rdp_listener")
-                            | ("clipboard", "disable_clipboard_sync")
-                    ),
-                    "{row}"
-                );
-            } else {
-                assert!(id != "clipboard" || row["state"] != "blocked", "{row}");
-            }
-        }
-        if !status["repair"].is_null() {
-            complete(&status["repair"]);
+            assert!(row.get("repair").is_none(), "{row}");
         }
         let post = |body| web(&s, "/api/workstations", Some(body), Some(&auth));
         for id in [

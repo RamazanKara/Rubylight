@@ -3,24 +3,34 @@
 //! Every Windows capture and input operation runs in the limited child.
 #[cfg(target_os = "linux")]
 pub(super) mod card;
+mod changes;
 pub(super) mod child;
 mod displays;
 mod files;
 pub use files::browser::{BrowserAccess, BrowserChannel};
 mod startup;
 use butterpollo_session::workstation::setup::WorkstationProvisioning;
-pub(super) use startup::for_game;
+#[cfg(windows)]
+pub use changes::put_back_for_good;
+pub use changes::{
+    NOTE_ERROR, WindowsRequirement, changed_in_windows, windows_requirement, work_encoder,
+};
+#[cfg(windows)]
+pub(super) use startup::password_for_a_device;
 #[cfg(all(test, not(target_os = "macos")))]
 pub(crate) use startup::set_cleanup_pending_for_test;
 pub(super) use startup::settle_pause;
 pub use startup::{
-    STALE_SETUP, StartupBlocker, blocker, check_opens_child, checking, cleanup_pending, configure,
-    host_reserved_ports, left_out, provisioning, provisioning_revision, readiness, setup_state,
-    start,
+    STALE_SETUP, StartupBlocker, asking, blocker, change_windows, check_opens_child, checking,
+    cleanup_pending, configure, host_reserved_ports, left_out, missing_folders, named,
+    needs_password, provisioning, provisioning_revision, readiness, setup_state, start, without,
 };
 pub(crate) use startup::{Setup, cleanup_pending_at, still_closing};
+pub(super) use startup::{end_checked, for_game};
+#[cfg(windows)]
+pub use startup::{listener_starting, repair_sound};
 #[cfg(any(test, feature = "test-support"))]
-pub use startup::{pretend_checked, pretend_refused, pretend_sign_out};
+pub use startup::{pretend_checked, pretend_password, pretend_refused};
 
 use super::{
     recovery::{Mutation, Outcome, Recovery, Step},
@@ -648,6 +658,13 @@ impl DesktopServices {
             })
             .map_err(|_| Unavailable)
     }
+    /// Whether the newest session has sound: the setup wants it, and this PC could keep it apart.
+    pub(super) fn playback_on(&self) -> bool {
+        self.playback && self.worker.without().get().playback.is_none()
+    }
+    fn microphone_on(&self) -> bool {
+        self.microphone && self.worker.without().get().microphone.is_none()
+    }
     fn rpc_playback(
         &self,
         s: &ProviderSession,
@@ -844,7 +861,7 @@ impl Services for DesktopServices {
     fn capabilities(&self) -> wire::WorkstationCapabilities {
         worker_capabilities(
             self.desktop_verified.load(Ordering::Acquire),
-            self.microphone,
+            self.microphone_on(),
             self.policy.lock().is_ok_and(|p| {
                 p.1.picture
                     .is_some_and(butterpollo_media_policy::workstation::Picture::matches_device)
@@ -852,7 +869,7 @@ impl Services for DesktopServices {
         )
     }
     fn playback_available(&self) -> bool {
-        self.playback
+        self.playback_on()
     }
     fn provisioned(&self) -> Option<(u64, WorkstationProvisioning)> {
         self.policy.lock().ok().map(|p| p.clone())
@@ -1319,7 +1336,7 @@ impl Services for DesktopServices {
         drop(transfers);
         let observed = self.observed.lock().map_err(|_| Unavailable)?;
         let o = observed.as_ref().ok_or(Unavailable)?;
-        if self.playback {
+        if self.playback_on() {
             inv.peripherals.push(wire::PeripheralSummary {
                 id: o.audio.1,
                 class: wire::PeripheralClass::Playback,
@@ -1405,7 +1422,7 @@ impl Services for DesktopServices {
             ) => {
                 let route = self.playback_route.load(Ordering::Acquire);
                 require(
-                    self.playback
+                    self.playback_on()
                         && route != 0
                         && self
                             .observed
@@ -1569,8 +1586,8 @@ impl Services for DesktopServices {
     }
     fn audio(&self, route: &audio::Route) -> Result<Option<Box<dyn audio::AudioPort>>> {
         let direction = route.direction();
-        if (direction == audio::Direction::Playback && !self.playback)
-            || (direction == audio::Direction::Microphone && !self.microphone)
+        if (direction == audio::Direction::Playback && !self.playback_on())
+            || (direction == audio::Direction::Microphone && !self.microphone_on())
         {
             return Ok(None);
         }

@@ -12,6 +12,8 @@ pub mod services;
 pub mod worker;
 pub use runtime::WorkstationRuntime;
 pub(crate) mod local;
+#[cfg(windows)]
+mod password;
 
 use anyhow::{Context, Result, ensure};
 use butterpollo_config::config::Config;
@@ -288,6 +290,10 @@ impl LaunchBackend<WorkerIdentity> for WindowOffers {
 
 impl WindowFactory for WindowOffers {
     type Source = WindowVideo;
+    #[cfg(windows)]
+    fn password_words(language: &str) -> butterpollo_win_io::workstation::desktop::Words {
+        password::words(language)
+    }
     #[cfg(target_os = "linux")]
     fn damage_fd(source: &Self::Source) -> Option<std::os::fd::BorrowedFd<'_>> {
         source.capture.damage_fd()

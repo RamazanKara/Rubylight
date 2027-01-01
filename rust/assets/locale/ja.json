@@ -1537,5 +1537,10 @@
     "source": "デバイスからの報告をもとに、この PC が測定しました。どこにも送信されていません。",
     "promise": "次回のストリームから {device} のビットレートに上限を設定します。さらに数日プレイした後、効果があったかを Rubylight が確認します。"
   },
-  "mcp_troubleshooting_enabled": "AI アシスタントに配信の問題を調べさせる"
+  "mcp_troubleshooting_enabled": "AI アシスタントに配信の問題を調べさせる",
+  "work_password": {
+    "title": "Windows のパスワードが必要です",
+    "text": "Rubylight はこの PC で 2 つ目のデスクトップを開いています。Windows が専用のウィンドウでパスワードを尋ねます。",
+    "button": "パスワードを入力"
+  }
 }

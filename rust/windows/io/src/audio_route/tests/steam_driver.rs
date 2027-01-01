@@ -310,6 +310,174 @@ fn an_install_that_could_not_put_the_defaults_back_is_retried_by_the_next_route(
     Ok(())
 }
 
+fn steam_stream(dir: &Path) -> Active {
+    Active {
+        directory: dir.into(),
+        sink: "steam".into(),
+        virtual_sink: true,
+        host_audio: false,
+        requested_sink: String::new(),
+        owns_journal: true,
+        users: 1,
+        channels: BTreeMap::new(),
+    }
+}
+
+#[test]
+fn setup_switch_records_the_defaults_before_windows_moves_them_and_recovers_after_a_crash()
+-> Result<()> {
+    let _fixture = install_fixture();
+    let users = roles(["pc", "pc", "headset"]);
+    let all = [
+        steam_endpoint("steam"),
+        user_sink_endpoint("pc"),
+        user_sink_endpoint("headset"),
+    ];
+    for crash in [false, true] {
+        let dir = tempfile::tempdir()?;
+        let audio = FakeRestoreBackend {
+            outputs: None,
+            playback: Mutex::new(users.clone()),
+            capture: Default::default(),
+            unplugged: Default::default(),
+        };
+        let switched = std::panic::catch_unwind(|| {
+            switch_on_with(
+                dir.path(),
+                &all[0],
+                &all[1..],
+                |_| {
+                    assert!(PLAYBACK_SETUP.try_lock().is_err());
+                    assert!(ACTIVE.try_lock().is_err());
+                    audio.defaults_for(eRender)
+                },
+                |id, visible| {
+                    assert!(visible);
+                    assert_eq!(id, "steam");
+                    let saved = pending(dir.path()).expect("write before making visible");
+                    assert_eq!(saved.before, users);
+                    assert!(saved.install_until.is_some());
+                    *audio.playback.lock().unwrap() = roles(["steam"; 3]);
+                    Ok(())
+                },
+                || {
+                    if crash {
+                        panic!("host lost just after the switch");
+                    }
+                    Ok(all.to_vec())
+                },
+                Duration::ZERO,
+                |dir| restore_with(dir, &all, false, &audio),
+            )
+        });
+        if crash {
+            assert!(switched.is_err());
+            assert_eq!(audio.defaults_for(eRender)?, roles(["steam"; 3]));
+        } else {
+            switched.unwrap()?;
+            assert_eq!(audio.defaults_for(eRender)?, users);
+        }
+        assert!(STEAM_INSTALL.lock().unwrap().is_none());
+        // After the process exits only the file can identify the old outputs.
+        let mut saved = pending(dir.path()).context("watch for late promotion")?;
+        saved.install_until = Some(std::time::UNIX_EPOCH);
+        save(dir.path(), &saved)?;
+        restore_with(dir.path(), &all, false, &audio)?;
+        assert_eq!(audio.defaults_for(eRender)?, users);
+        assert!(!has_pending_playback(dir.path()));
+    }
+    Ok(())
+}
+
+#[test]
+fn setup_switch_leaves_a_stream_that_started_during_enumeration_in_charge() -> Result<()> {
+    let _fixture = install_fixture();
+    let users = roles(["pc", "pc", "headset"]);
+    let all = [
+        steam_endpoint("steam"),
+        user_sink_endpoint("pc"),
+        user_sink_endpoint("headset"),
+    ];
+    for appears in [true, false] {
+        let dir = tempfile::tempdir()?;
+        let result = switch_on_with(
+            dir.path(),
+            &all[0],
+            &all[1..],
+            |_| Ok(users.clone()),
+            |_, visible| {
+                assert!(visible, "must not roll back under a stream");
+                Ok(())
+            },
+            || {
+                let _setup = PLAYBACK_SETUP.try_lock().unwrap();
+                let mut active = ACTIVE.try_lock().unwrap();
+                let record = pending(dir.path()).unwrap();
+                assert_eq!(
+                    snapshot_defaults(
+                        roles(["steam"; 3]),
+                        Some(&record),
+                        &all,
+                        STEAM_INSTALL.lock().unwrap().as_ref()
+                    ),
+                    users
+                );
+                *active = Some(steam_stream(dir.path()));
+                Ok(if appears { all.to_vec() } else { vec![] })
+            },
+            Duration::ZERO,
+            |_| unreachable!("the stream has the sound"),
+        );
+        let blocked = switch_on_with(
+            dir.path(),
+            &all[0],
+            &all[1..],
+            |_| unreachable!("no snapshot while a stream has the sound"),
+            |_, _| unreachable!(),
+            || unreachable!(),
+            Duration::ZERO,
+            |_| unreachable!(),
+        );
+        let stream = ACTIVE.lock().unwrap().take();
+        assert!(stream.is_some());
+        assert_eq!(result.is_ok(), appears);
+        assert!(blocked.is_err());
+        assert_eq!(pending(dir.path()).unwrap().before, users);
+        assert!(STEAM_INSTALL.lock().unwrap().is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn setup_switch_rolls_back_a_missing_endpoint_but_keeps_watching_the_defaults() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let _fixture = install_fixture();
+    let mut visibility = Vec::new();
+    let mut replayed = false;
+    let switched = switch_on_with(
+        dir.path(),
+        &steam_endpoint("steam"),
+        &[],
+        |_| Ok(roles(["pc"; 3])),
+        |_, visible| {
+            visibility.push(visible);
+            Ok(())
+        },
+        || Ok(vec![]),
+        Duration::ZERO,
+        |_| {
+            replayed = true;
+            Ok(())
+        },
+    );
+    assert!(switched.is_err());
+    assert_eq!(visibility, [true, false]);
+    assert!(replayed);
+    assert!(has_pending_playback(dir.path()));
+    assert!(STEAM_INSTALL.lock().unwrap().is_none());
+    Ok(())
+}
+
 #[test]
 fn the_warm_up_skips_routes_that_never_install_speakers() -> Result<()> {
     // The default route streams system audio without playing it on the PC.
@@ -487,16 +655,7 @@ fn recovery_skips_when_stream_is_active_and_runs_when_idle() {
     })
     .unwrap();
     assert!(ran);
-    let active = Mutex::new(Some(Active {
-        directory: PathBuf::from("C:/profile"),
-        sink: "{steam}".into(),
-        virtual_sink: true,
-        host_audio: false,
-        requested_sink: String::new(),
-        owns_journal: true,
-        users: 1,
-        channels: BTreeMap::new(),
-    }));
+    let active = Mutex::new(Some(steam_stream(dir)));
     let blocked =
         |_: &Path| -> Result<()> { panic!("the warm-up must leave an active or busy route alone") };
     assert!(recover_inner_with(&setup, &active, dir, blocked).is_err());

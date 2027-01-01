@@ -117,11 +117,7 @@
   let repairing = $state(false);
   let liveAgent = $state<WorkstationAgentState | null | undefined>(undefined);
   let pendingRepair = $state<WorkstationRepairAction | null>(null);
-  let repairNotice = $state<{
-    message: string;
-    requiresSignOut: boolean;
-    requiresRestart: boolean;
-  } | null>(null);
+  let repairNotice = $state<string | null>(null);
 
   let pendingGrant = $state<{
     device: WorkstationDevice;
@@ -876,9 +872,8 @@
     }
   }
 
-  async function confirmRepair() {
-    if (!status || !pendingRepair || actionsLocked) return;
-    const action = pendingRepair;
+  async function confirmRepair(action = pendingRepair) {
+    if (!status || !action || actionsLocked) return;
     if (action.automated === false) {
       const guidance = manualRepairGuidance(action);
       pendingRepair = null;
@@ -891,30 +886,30 @@
     }
     repairing = true;
     try {
-      const reply = await api.workstations.runRepair(action.id);
+      const reply = await api.workstations.runRepair(action);
       pendingRepair = null;
       await applyActionReply(reply);
-      if (reply.requires_sign_out || reply.requires_restart) {
-        repairNotice = {
-          message:
-            reply.message ||
-            (reply.requires_sign_out
-              ? 'Save open work, sign out of Windows, and sign in again with your password to finish activating this change.'
-              : 'Restart Windows before this change takes effect.'),
-          requiresSignOut: Boolean(reply.requires_sign_out),
-          requiresRestart: Boolean(reply.requires_restart),
-        };
+      if (reply.requires_restart) {
+        repairNotice = reply.message || 'Restart Windows before this change takes effect.';
       }
+      // The page itself follows the question from here on.
+      if (action.id === 'ask_for_password') return;
       const nextState = reply.status?.setup_state ?? status?.setup_state;
       notify(
         reply.message ||
-          (isTransitionalSetupState(nextState)
-            ? `Repair "${action.label}" started — re-checking PC readiness…`
-            : `Completed repair: ${action.label}.`),
+          (action.id === 'change_windows'
+            ? 'Windows is changed for Work. Turning Work off puts it back.'
+            : isTransitionalSetupState(nextState)
+              ? `Repair "${action.label}" started — re-checking PC readiness…`
+              : `Completed repair: ${action.label}.`),
         'ok',
       );
     } catch (error) {
-      saveFailed(`Repair "${action.label}" failed`, error);
+      if (action.id === 'change_windows') {
+        saveFailed('Rubylight could not change all of it', error);
+        // Some of it can have worked.
+        void load(true, { preserveDirty: true });
+      } else saveFailed(`Repair "${action.label}" failed`, error);
     } finally {
       repairing = false;
     }
@@ -1042,12 +1037,10 @@
       <Banner
         tone="warn"
         live
-        title={repairNotice.requiresSignOut
-          ? 'Sign out and back in to finish'
-          : 'Windows restart required'}
+        title="Windows restart required"
         ondismiss={() => (repairNotice = null)}
       >
-        {repairNotice.message}
+        {repairNotice}
       </Banner>
     {/if}
 
@@ -1107,12 +1100,21 @@
         capabilities={workstationCapabilities}
         setupState={status.setup_state}
         setupMessage={status.setup_message}
+        asking={status.asking}
         {stale}
         repair={status.repair ?? null}
         {repairing}
         disabled={actionsLocked}
         listed={!setupOpen}
-        onrepair={(action) => (pendingRepair = action)}
+        obstacles={status.obstacles}
+        onePress={status.one_press}
+        onrepair={(action) => {
+          // A new look changes nothing, the list itself asked about the changes in Windows, and the
+          // password is confirmed at the PC itself.
+          if (['revalidate_policy', 'change_windows', 'ask_for_password'].includes(action.id)) void confirmRepair(action);
+          else pendingRepair = action;
+        }}
+        onsetup={() => void openAndScrollToSetup()}
       />
       <SetupPanel
         saved={savedProvisioning}
@@ -1125,6 +1127,8 @@
         setupMessage={status.setup_message}
         leftOut={status.left_out}
         repair={status.repair ?? null}
+        obstacles={status.obstacles}
+        changedInWindows={status.changed_in_windows}
         activeSessionRunning={Boolean(activeSession)}
         endingSession={sessionBusyAction === 'end_session'}
         bind:open={setupOpen}
@@ -1363,13 +1367,10 @@
 >
   {#if pendingRepair}
     <div class="confirm-body">
-      {#if pendingRepair.requires_elevation || pendingRepair.requires_sign_out || pendingRepair.requires_restart}
+      {#if pendingRepair.requires_elevation || pendingRepair.requires_restart}
         <div class="repair-impact-badges">
           {#if pendingRepair.requires_elevation}
             <Badge tone="warn">Administrator confirmation</Badge>
-          {/if}
-          {#if pendingRepair.requires_sign_out}
-            <Badge tone="warn">Windows sign-out required</Badge>
           {/if}
           {#if pendingRepair.requires_restart}
             <Badge tone="warn">Windows restart required</Badge>
@@ -1378,9 +1379,6 @@
       {/if}
       {#if pendingRepair.requires_elevation}
         <p class="confirm-note">Windows may show an administrator confirmation prompt before applying this change.</p>
-      {/if}
-      {#if pendingRepair.requires_sign_out}
-        <p class="confirm-note">After applying, save open work on this PC, sign out of Windows, and sign in again with your password, not a PIN, face or fingerprint.</p>
       {/if}
       {#if pendingRepair.requires_restart}
         <p class="confirm-note">A Windows restart is required after applying this change before it takes effect.</p>
@@ -1394,7 +1392,7 @@
     <Button variant="secondary" disabled={repairing} onclick={() => (pendingRepair = null)}>
       Cancel
     </Button>
-    <Button variant="primary" busy={repairing} onclick={confirmRepair}>
+    <Button variant="primary" busy={repairing} onclick={() => void confirmRepair()}>
       {pendingRepairGuidance ? pendingRepairGuidance.actionLabel : 'Apply repair'}
     </Button>
   {/snippet}

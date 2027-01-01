@@ -3,6 +3,7 @@
 use super::*;
 use crate::aead_media::MEDIA_REPLAY_WINDOW;
 use proptest::prelude::*;
+use rubylight_protocol::native::ALPN;
 use rubylight_protocol::native::datagram::{Part, Side};
 
 const SUITES: [MediaSuite; 2] = [MediaSuite::Aes128Gcm, MediaSuite::ChaCha20Poly1305];
@@ -41,13 +42,18 @@ fn skip_to(sealer: &Sealer, next: u64) {
 
 /// Gives `packet` the opener's id number `at` and the sequence `sequence`, without its key.
 fn claims(packet: &mut [u8], opener: &Opener, at: usize, sequence: u64) {
-    let name = opener.names[at];
+    let name = &opener.names[at];
     packet[2..8].copy_from_slice(&name.id);
     packet[8..16].copy_from_slice(&sequence.wrapping_add(name.offset).to_le_bytes());
 }
 
 fn id_of(packet: &[u8]) -> ConnectionId {
     packet[2..8].try_into().unwrap()
+}
+
+/// Everything moves to a new address.
+fn moves(sealer: &Sealer) {
+    sealer.commit(sealer.candidate().unwrap()).unwrap();
 }
 
 /// Lets `opener` have opened `highest`.
@@ -140,6 +146,7 @@ fn ciphers_derive_independent_keys_ivs_and_ids() {
 #[test]
 fn exporter_context_binds_every_field() {
     let good = Handshake {
+        alpn: ALPN,
         client_leaf: b"client",
         host_leaf: b"host",
         resumed: false,
@@ -178,17 +185,19 @@ fn exporter_context_binds_every_field() {
         assert!(!others[..i].contains(other), "{i}");
     }
     // Another protocol, and one whose name ends where the next field begins.
-    let context = |alpn: &[u8]| crate::spake2::exporter_context(alpn, &[b'b'; 32], &[1; 32]);
-    let alpns: [&[u8]; 5] = [ALPN, b"rubylight-work/2", b"", b"a", b"ab"];
-    for (i, alpn) in alpns.iter().enumerate() {
-        assert!(
-            alpns[..i]
-                .iter()
-                .all(|other| context(other) != context(alpn))
-        );
+    let long = [b'a'; 255];
+    let alpns: [&[u8]; 5] = [ALPN, b"rubylight-work/2", b"a", b"ab", &long];
+    let contexts = alpns.map(|alpn| Handshake { alpn, ..good }.exporter_context().unwrap());
+    for (i, context) in contexts.iter().enumerate() {
+        assert!(!contexts[..i].contains(context));
     }
     // Who proved nothing, or isn't known, gets no keys.
     for bad in [
+        Handshake { alpn: b"", ..good },
+        Handshake {
+            alpn: &[b'a'; 256],
+            ..good
+        },
         Handshake {
             client_leaf: b"",
             ..good
@@ -455,16 +464,19 @@ fn stop_wipes_secrets_and_drops_keys() {
     let (sealer, mut opener) = host();
     let key = sealer.state().key.clone().unwrap();
     let batch = sealer.claim(1).unwrap();
+    let candidate = sealer.candidate().unwrap();
     sealer.stop();
     {
         let state = sealer.state();
         assert_eq!(*state.direction.secret, [0; 32]);
         assert!(state.key.is_none());
-        assert_eq!(state.name, Name::default());
+        assert_eq!((state.name.id, state.name.offset), ([0; 6], 0));
     }
-    assert_eq!(sealer.commit(1), Err(SealError::Stopped));
-    assert_eq!(sealer.claim_ahead(1, 1).err(), Some(SealError::Stopped));
-    assert_eq!(sealer.state().name, Name::default());
+    assert_eq!(sealer.candidate().err(), Some(SealError::Stopped));
+    let claimed = sealer.claim_for(&candidate, 1);
+    assert_eq!(claimed.err(), Some(SealError::Stopped));
+    assert_eq!(sealer.commit(candidate), Err(SealError::Stopped));
+    assert_eq!(sealer.state().name.offset, 0);
     // The batch under way was the last that had the key.
     drop(batch);
     assert_eq!(Arc::strong_count(&key), 1);
@@ -474,6 +486,10 @@ fn stop_wipes_secrets_and_drops_keys() {
     // Dropped ones wipe by their types.
     let _: &Zeroizing<[u8; 12]> = &key.iv;
     let _: &Zeroizing<[u8; 32]> = &opener.direction.secret;
+    const { assert!(std::mem::needs_drop::<Name>()) };
+    let mut name = opener.direction.name(1);
+    name.wipe();
+    assert_eq!((name.id, name.offset), ([0; 6], 0));
 }
 
 #[test]
@@ -485,7 +501,7 @@ fn a_change_of_address_takes_the_next_id() {
     };
     assert!(opener.ids().eq(all[..9].iter().copied()));
     let old = (sealed(&sealer, 1), sealed(&sealer, 1));
-    sealer.commit(1).unwrap();
+    moves(&sealer);
     let (mut lost, mut new) = (sealed(&sealer, 2), sealed(&sealer, 2));
     assert!(opener.open(&mut new).unwrap().moved);
     assert!(!opener.open(&mut lost).unwrap().moved, "only the first");
@@ -495,51 +511,131 @@ fn a_change_of_address_takes_the_next_id() {
     let opened = opener.open(&mut first).unwrap();
     assert_eq!((opened.sequence, opened.moved), (0, false));
     // Eight changes of which nothing arrived.
-    (0..8).for_each(|_| sealer.commit(1).unwrap());
+    (0..8).for_each(|_| moves(&sealer));
     assert!(opener.open(&mut sealed(&sealer, 3)).unwrap().moved);
-    assert!(opener.ids().eq(all[6..18].iter().copied()));
+    assert!(opener.ids().eq(all[4..18].iter().copied()));
     assert_eq!(opener.open(&mut second), Err(OpenError::Connection));
-    (0..9).for_each(|_| sealer.commit(1).unwrap());
+    (0..9).for_each(|_| moves(&sealer));
     assert_eq!(
         opener.open(&mut sealed(&sealer, 4)),
         Err(OpenError::Connection)
     );
 }
 
+/// A packet for an address that is tried.
+fn tries(sealer: &Sealer, candidate: &Candidate) -> Vec<u8> {
+    let mut check = packet(7, 60);
+    let mut batch = sealer.claim_for(candidate, 1).unwrap();
+    batch.seal(&mut check).unwrap();
+    check
+}
+
 #[test]
 fn candidate_path_uses_next_id_while_old_path_continues() {
     let (sealer, mut opener) = host();
-    let (mut old, mut new) = (Vec::new(), vec![Vec::new(); CANDIDATES]);
-    // Three addresses are tried, media stays, and then it moves to the last.
-    for ahead in 1..=CANDIDATES as u8 {
-        for _ in 0..2 {
-            old.push(sealed(&sealer, 0));
-            let mut check = packet(ahead, 60);
-            let mut batch = sealer.claim_ahead(ahead, 1).unwrap();
-            batch.seal(&mut check).unwrap();
-            new[usize::from(ahead) - 1].push(check);
-        }
-    }
-    sealer.commit(3).unwrap();
-    new[2].push(sealed(&sealer, 3));
-    let ids: Vec<ConnectionId> = old.iter().map(|packet| id_of(packet)).collect();
-    assert!(ids.iter().all(|id| *id == ids[0]));
-    for (i, path) in new.iter().enumerate() {
-        let id = id_of(&path[0]);
-        assert!(path.iter().all(|packet| id_of(packet) == id));
-        assert!(!ids.contains(&id));
-        assert!(new[..i].iter().all(|other| id_of(&other[0]) != id));
+    // Two addresses are tried, media stays, and then it moves to the first.
+    let mut old = vec![sealed(&sealer, 0)];
+    let [first, second] = [0; 2].map(|_| sealer.candidate().unwrap());
+    let mut to_first = vec![tries(&sealer, &first)];
+    let mut to_second = vec![tries(&sealer, &second)];
+    old.push(sealed(&sealer, 0));
+    to_second.push(tries(&sealer, &second));
+    sealer.commit(first).unwrap();
+    to_first.push(sealed(&sealer, 3));
+    // The second one's id is spent, though it is the next after the current one.
+    let third = sealer.candidate().unwrap();
+    let mut to_third = vec![tries(&sealer, &third)];
+    sealer.commit(third).unwrap();
+    to_third.push(sealed(&sealer, 3));
+    assert_eq!(sealer.commit(second), Ok(()), "late, and still open");
+
+    let paths = [&old, &to_first, &to_second, &to_third];
+    let ids = paths.map(|path| id_of(&path[0]));
+    for (i, path) in paths.iter().enumerate() {
+        assert!(path.iter().all(|packet| id_of(packet) == ids[i]));
+        assert!(!ids[..i].contains(&ids[i]));
     }
     // All of it arrives, the last address first.
     let mut sequences = Vec::new();
-    for packet in new.iter_mut().rev().flatten().chain(&mut old) {
-        sequences.push(opener.open(packet).unwrap().sequence);
+    for mut packet in [to_third, to_second, to_first, old].concat() {
+        sequences.push(opener.open(&mut packet).unwrap().sequence);
     }
     sequences.sort_unstable();
-    assert!(sequences.into_iter().eq(0..13));
-    for ahead in [0, CANDIDATES as u8 + 1] {
-        assert_eq!(sealer.claim_ahead(ahead, 1).err(), Some(SealError::Ahead));
-        assert_eq!(sealer.commit(ahead), Err(SealError::Ahead));
+    assert!(sequences.into_iter().eq(0..8));
+}
+
+#[test]
+fn one_more_candidate_ends_the_oldest() {
+    let (sealer, _) = host();
+    let open: Vec<Candidate> = (0..6).map(|_| sealer.candidate().unwrap()).collect();
+    for (n, candidate) in open.iter().enumerate() {
+        let claimed = sealer.claim_for(candidate, 1).err();
+        assert_eq!(claimed, (n < 4).then_some(SealError::Ended), "{n}");
+    }
+    let mut open = open.into_iter();
+    assert_eq!(sealer.commit(open.next().unwrap()), Err(SealError::Ended));
+    assert_eq!(sealer.commit(open.next_back().unwrap()), Ok(()));
+}
+
+/// Each address fails by its time while the current one goes on, at 10 % loss and with packets up
+/// to 40 places late. No id is on two addresses, and nothing the current one sent is refused.
+#[test]
+fn ten_failed_candidates_leave_the_current_address_alone() {
+    for (seed, together) in (0..200).flat_map(|seed| [(seed, false), (seed, true)]) {
+        let (sealer, mut opener) = host();
+        let mut random = (seed + 1_u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let mut below = |n: u64| {
+            random ^= random << 13;
+            random ^= random >> 7;
+            random ^= random << 17;
+            random % n
+        };
+        // When it arrives, where it was sent, and the packet.
+        let mut under_way: Vec<(u64, usize, Vec<u8>)> = Vec::new();
+        let mut addresses = std::collections::HashMap::new();
+        let mut open: Vec<(usize, Candidate)> = Vec::new();
+        let (mut current, mut tried, mut arrived) = (0, 0, 0);
+        let (time, fresh) = if together { (200, 2) } else { (100, 1) };
+        for now in 0..1_300 {
+            if now % time == 0 && now <= 1_000 {
+                if now == 1_000 {
+                    // The last one was proven.
+                    let (address, candidate) = open.pop().unwrap();
+                    sealer.commit(candidate).unwrap();
+                    current = address;
+                }
+                open.clear();
+                for _ in 0..if now < 1_000 { fresh } else { 0 } {
+                    tried += 1;
+                    open.push((tried, sealer.candidate().unwrap()));
+                }
+            }
+            let mut sent = vec![(current, sealed(&sealer, 1))];
+            if now % 5 == 0 {
+                let checks = open
+                    .iter()
+                    .map(|(at, candidate)| (*at, tries(&sealer, candidate)));
+                sent.extend(checks);
+            }
+            for (address, packet) in sent {
+                let before = *addresses.entry(id_of(&packet)).or_insert(address);
+                assert_eq!(before, address, "one id on two addresses");
+                if below(10) != 0 {
+                    under_way.push((now + below(40), address, packet));
+                }
+            }
+            for (_, address, mut packet) in under_way.extract_if(.., |(at, ..)| *at <= now) {
+                let opened = opener.open(&mut packet);
+                assert!(
+                    opened.is_ok(),
+                    "{seed} {together} {now} {address}: {opened:?}"
+                );
+                arrived += 1;
+            }
+        }
+        assert_eq!(tried, 10);
+        assert_ne!(current, 0);
+        assert!(arrived > 1_200);
     }
 }
 
@@ -555,7 +651,7 @@ fn a_change_of_address_hides_the_count() {
             // On one address it still counts.
             assert_eq!(second.wrapping_sub(first), 1);
             all.push(first);
-            sealer.commit(1).unwrap();
+            moves(&sealer);
             let sequence = opener.open(&mut one).unwrap().sequence;
             assert_eq!(opener.open(&mut two).unwrap().sequence, sequence + 1);
         }
@@ -569,7 +665,7 @@ fn a_change_of_address_hides_the_count() {
 #[test]
 fn the_newest_of_two_equal_ids_counts() {
     let (sealer, mut opener) = host();
-    sealer.commit(1).unwrap();
+    moves(&sealer);
     let mut moved = sealed(&sealer, 1);
     opener.names[0].id = opener.names[1].id;
     assert!(opener.open(&mut moved).unwrap().moved);
@@ -620,6 +716,7 @@ fn the_vectors_hold() {
         };
         if name.starts_with("exporter-context") {
             let handshake = Handshake {
+                alpn: vector["alpn"].as_bytes(),
                 client_leaf: &hex(vector["client_leaf"]),
                 host_leaf: &hex(vector["host_leaf"]),
                 resumed: false,
@@ -629,7 +726,6 @@ fn the_vectors_hold() {
             };
             assert_eq!(handshake.exporter_context(), Some(expected), "{name}");
             assert_eq!(vector["label"].as_bytes(), EXPORTER_LABEL);
-            assert_eq!(vector["alpn"].as_bytes(), ALPN);
             continue;
         }
         let (from, to, side) = match vector["from"] {
@@ -649,10 +745,10 @@ fn the_vectors_hold() {
         }
         let sequence: u64 = vector["sequence"].parse().unwrap();
         skip_to(&sealer, sequence);
-        let moves: u64 = vector["moves"].parse().unwrap();
-        (0..moves).for_each(|_| sealer.commit(1).unwrap());
+        let changes: u64 = vector["moves"].parse().unwrap();
+        (0..changes).for_each(|_| moves(&sealer));
         // The others were heard of before: nine are more than a receiver looks ahead.
-        for _ in 1..moves {
+        for _ in 1..changes {
             assert!(opener.advance(opener.names.len() - IDS_AHEAD));
         }
         if let Some(before) = sequence.checked_sub(1) {
@@ -665,7 +761,7 @@ fn the_vectors_hold() {
         assert_eq!(sealer.seal(&mut packet), Ok(sequence), "{name}");
         assert_eq!(packet, expected, "{name}");
         let opened = opener.open(&mut packet).unwrap();
-        assert_eq!((opened.sequence, opened.moved), (sequence, moves != 0));
+        assert_eq!((opened.sequence, opened.moved), (sequence, changes != 0));
         assert_eq!(opened.part, part, "{name}");
         assert!(Part::decode(opened.part, side).is_some(), "{name}");
         sealed += 1;
@@ -680,7 +776,7 @@ proptest! {
     fn a_stranger_never_gets_in(
         mut bytes in proptest::collection::vec(any::<u8>(), 0..200),
         like_ours in any::<bool>(),
-        id in 0usize..12,
+        id in 0..=IDS_AHEAD,
         sequence in prop_oneof![0u64..4, any::<u64>()],
         part in proptest::collection::vec(any::<u8>(), 6..200),
     ) {
@@ -688,10 +784,7 @@ proptest! {
         opener.open(&mut sealed(&sealer, 1)).unwrap();
         if like_ours && bytes.len() >= HEADER_BYTES {
             bytes[0] = 0xA8;
-            if let Some(id) = opener.ids().nth(id) {
-                bytes[2..8].copy_from_slice(&id);
-            }
-            bytes[8..16].copy_from_slice(&sequence.to_le_bytes());
+            claims(&mut bytes, &opener, id, sequence);
         }
         prop_assert!(opener.open(&mut bytes).is_err());
         prop_assert_eq!((opener.window.highest(), opener.period, opener.counter), (Some(0), 0, 0));

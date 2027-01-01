@@ -22,13 +22,24 @@
 //! # Changes of address
 //!
 //! The header carries the sequence plus its id's offset, wrapping. So neither id nor number ties
-//! what a device sends from one address to what it sends from the next. It hides nothing else: on
-//! one address the numbers still count up by one, and who sees both can compare times and sizes,
-//! and the PC's address. Nonce, key period and window use the sequence itself.
+//! what a device sends from one address to what it sends from the next, once the first is silent.
+//! It hides nothing else: on one address the numbers count up by one. While two addresses send at
+//! the same time, what goes out on one leaves gaps of the same size in the other's numbers, so who
+//! sees both can match them, as by times and sizes, and by the PC's address. Nonce, key period and
+//! window use the sequence itself.
 //!
-//! A new address is tried with an id ahead ([`Sealer::claim_ahead`]) while media keeps its own. Once
-//! media moves there, [`Sealer::commit`] makes that id the current one. So no id is ever seen on
-//! two addresses, and the numbers still come from one counter.
+//! **No id is ever seen on two addresses.** An id is given out once, whatever became of it, and the
+//! numbers come from one counter:
+//!
+//! - A new address is tried with a [`Candidate`], which has the next fresh id, while media keeps its
+//!   own. Once media moves there, [`Sealer::commit`] makes the candidate's id the current one.
+//! - [`CANDIDATES`] are open at most; one more ends the oldest. No fresh id is further ahead than
+//!   that, so that the other side still knows it: when as many failed, the current address takes the
+//!   next fresh id itself, and its candidates count from there. So they never run out.
+//! - With `c` current and `c + 1`, `c + 2` failed, the current address goes on with `c + 3` and
+//!   tries `c + 4` and `c + 5`. Packets with `c` may still be under way then, so a receiver keeps
+//!   [`IDS_BEHIND`] ids before the newest. That holds if a candidate fails by its time and not at
+//!   once: one with which nothing was sent can serve for the next address.
 //!
 //! # Ends
 //!
@@ -46,7 +57,6 @@ use crate::aead_media::{
     current_target_prefers_chacha20, media_nonce,
 };
 use crate::spake2::hkdf_expand_sha256;
-use rubylight_protocol::native::ALPN;
 use rubylight_protocol::native::datagram::{
     CONNECTION_ID_BYTES, HEADER_BYTES, Header, MAX_DATAGRAM, MIN_DATAGRAM,
 };
@@ -61,9 +71,12 @@ pub const EXPORTER_LABEL: &[u8] = b"EXPORTER-Rubylight-Media-v1";
 /// Ids after the current one that a receiver takes. A change of address uses the next.
 pub const IDS_AHEAD: usize = 8;
 
-/// Addresses a side may try one after the other before media moves: how far ahead of the current
-/// id it may seal, and how many ids before the newest proven one a receiver still takes.
-pub const CANDIDATES: usize = 3;
+/// Addresses a side tries at the same time.
+pub const CANDIDATES: usize = 2;
+
+/// Ids before the newest proven one that a receiver takes: the current address's last one and all
+/// that were given out since.
+pub const IDS_BEHIND: usize = 2 * CANDIDATES + 1;
 
 /// Numbers end before this one.
 const END: u64 = u64::MAX;
@@ -75,6 +88,9 @@ pub type ConnectionId = [u8; CONNECTION_ID_BYTES];
 /// play port lets devices without one in to pair.
 #[derive(Clone, Copy)]
 pub struct Handshake<'a> {
+    /// The protocol's name that this connection agreed on, 1 to 255 bytes:
+    /// [`ALPN`](rubylight_protocol::native::ALPN), or the second desktop's.
+    pub alpn: &'a [u8],
     /// The client's own certificate as it was sent in this handshake, DER: on the PC the first that
     /// `peer_certificates` has after the signature was verified. Not a stored one.
     pub client_leaf: &'a [u8],
@@ -91,12 +107,12 @@ pub struct Handshake<'a> {
 }
 
 impl Handshake<'_> {
-    /// The exporter's context: [`ALPN`] with its length as u16, little-endian, SHA-256 of the
-    /// client's and of the host's certificate, the nonce, and the cipher u8. `None` when this
+    /// The exporter's context: the protocol's name with its length as u16, little-endian, SHA-256 of
+    /// the client's and of the host's certificate, the nonce, and the cipher u8. `None` when this
     /// connection gets no keys.
     pub fn exporter_context(&self) -> Option<Vec<u8>> {
-        const { assert!(ALPN.len() <= u8::MAX as usize) };
-        if self.resumed
+        if !(1..=usize::from(u8::MAX)).contains(&self.alpn.len())
+            || self.resumed
             || !self.admitted
             || self.client_leaf.is_empty()
             || self.host_leaf.is_empty()
@@ -105,7 +121,7 @@ impl Handshake<'_> {
         }
         let hash = |leaf: &[u8]| -> [u8; 32] { Sha256::digest(leaf).into() };
         let (client, host) = (hash(self.client_leaf), hash(self.host_leaf));
-        let mut context = crate::spake2::exporter_context(ALPN, &client, &host);
+        let mut context = crate::spake2::exporter_context(self.alpn, &client, &host);
         context.extend_from_slice(self.nonce);
         context.push(self.suite.cipher_mask_bit());
         Some(context)
@@ -148,10 +164,24 @@ pub fn bulk_binding(exported: &[u8; 32]) -> Zeroizing<[u8; 32]> {
 }
 
 /// What the header says for one address: the id, and what is added to the sequence.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default)]
 struct Name {
     id: ConnectionId,
+    /// Secret, and wiped with every copy.
     offset: u64,
+}
+
+impl Name {
+    fn wipe(&mut self) {
+        self.id.zeroize();
+        self.offset.zeroize();
+    }
+}
+
+impl Drop for Name {
+    fn drop(&mut self) {
+        self.wipe();
+    }
 }
 
 /// One direction of a connection.
@@ -167,12 +197,12 @@ impl Direction {
 
     fn name(&self, counter: u64) -> Name {
         let counter = counter.to_be_bytes();
-        let (mut id, mut offset) = ([0; CONNECTION_ID_BYTES], [0; 8]);
+        let (mut id, mut offset) = ([0; CONNECTION_ID_BYTES], Zeroizing::new([0; 8]));
         hkdf_expand_sha256(&self.secret, &[b"rl id", &counter], &mut id);
-        hkdf_expand_sha256(&self.secret, &[b"rl seq", &counter], &mut offset);
+        hkdf_expand_sha256(&self.secret, &[b"rl seq", &counter], &mut *offset);
         Name {
             id,
-            offset: u64::from_le_bytes(offset),
+            offset: u64::from_le_bytes(*offset),
         }
     }
 }
@@ -210,8 +240,8 @@ pub enum SealError {
     Used,
     /// The packet is shorter than [`MIN_DATAGRAM`] or longer than [`MAX_DATAGRAM`].
     Size,
-    /// Further ahead than [`CANDIDATES`].
-    Ahead,
+    /// The candidate ended: [`CANDIDATES`] newer ones were given out.
+    Ended,
 }
 
 /// Gives out a direction's numbers and seals with them.
@@ -225,6 +255,15 @@ struct Sealing {
     period: u64,
     /// None after the end.
     key: Option<Arc<PacketKey>>,
+    /// The current id's counter, at most [`CANDIDATES`] below `issued`.
+    counter: u64,
+    name: Name,
+    /// The newest id that was given out.
+    issued: u64,
+}
+
+/// An address that is tried: what goes there has an id that no other address ever has.
+pub struct Candidate {
     counter: u64,
     name: Name,
 }
@@ -238,6 +277,7 @@ impl Sealer {
                 key: Some(Arc::new(direction.key(0))),
                 counter: 0,
                 name: direction.name(0),
+                issued: 0,
                 direction,
             }),
         }
@@ -251,22 +291,34 @@ impl Sealer {
     /// sent looks lost to the other side.
     pub fn claim(&self, count: u16) -> Result<Batch, SealError> {
         let mut state = self.state();
-        let name = state.name;
+        let name = state.name.clone();
         state.claim(count, name)
     }
 
-    /// [`Self::claim`] for an address that isn't proven yet, or whose socket moves before the
-    /// connection's other one: with the id `ahead` after the current one, 1 to [`CANDIDATES`].
-    /// Each further address gets one further ahead.
-    pub fn claim_ahead(&self, ahead: u8, count: u16) -> Result<Batch, SealError> {
+    /// For one more address to try, or for a socket that moves before the connection's other one.
+    /// If [`CANDIDATES`] ids were given out since the current one, that moves on to a fresh one too.
+    pub fn candidate(&self) -> Result<Candidate, SealError> {
         let mut state = self.state();
-        let name = match ahead {
-            1.. if usize::from(ahead) <= CANDIDATES => {
-                state.direction.name(state.counter + u64::from(ahead))
-            }
-            _ => return Err(SealError::Ahead),
-        };
-        state.claim(count, name)
+        if state.key.is_none() {
+            return Err(SealError::Stopped);
+        }
+        if state.issued - state.counter == CANDIDATES as u64 {
+            state.counter = state.issued + 1;
+            state.name = state.direction.name(state.counter);
+            state.issued = state.counter;
+        }
+        state.issued += 1;
+        Ok(Candidate {
+            counter: state.issued,
+            name: state.direction.name(state.issued),
+        })
+    }
+
+    /// [`Self::claim`] for what goes to that address.
+    pub fn claim_for(&self, candidate: &Candidate, count: u16) -> Result<Batch, SealError> {
+        let mut state = self.state();
+        state.open(candidate)?;
+        state.claim(count, candidate.name.clone())
     }
 
     /// Claims a number and seals one packet with it; see [`Batch::seal`].
@@ -275,18 +327,13 @@ impl Sealer {
         self.claim(1)?.seal(packet)
     }
 
-    /// All media moves to the address that was tried `ahead` ids after the current one: that is the
-    /// current one from now on.
-    pub fn commit(&self, ahead: u8) -> Result<(), SealError> {
+    /// All media moves to that address: its id is the current one from now on. Another candidate
+    /// may stay open.
+    pub fn commit(&self, candidate: Candidate) -> Result<(), SealError> {
         let mut state = self.state();
-        if state.key.is_none() {
-            return Err(SealError::Stopped);
-        }
-        if ahead == 0 || usize::from(ahead) > CANDIDATES {
-            return Err(SealError::Ahead);
-        }
-        state.counter += u64::from(ahead);
-        state.name = state.direction.name(state.counter);
+        state.open(&candidate)?;
+        state.counter = candidate.counter;
+        state.name = candidate.name.clone();
         Ok(())
     }
 
@@ -302,6 +349,16 @@ impl Sealer {
 }
 
 impl Sealing {
+    fn open(&self, candidate: &Candidate) -> Result<(), SealError> {
+        if self.key.is_none() {
+            return Err(SealError::Stopped);
+        }
+        if self.issued - candidate.counter > CANDIDATES as u64 {
+            return Err(SealError::Ended);
+        }
+        Ok(())
+    }
+
     fn claim(&mut self, count: u16, name: Name) -> Result<Batch, SealError> {
         let first = self.next;
         let end = first
@@ -360,7 +417,7 @@ impl Batch {
         let first = self.next;
         self.next += count.min(self.left()) as u64;
         Self {
-            name: self.name,
+            name: self.name.clone(),
             next: first,
             end: self.next,
             period: self.period,
@@ -433,8 +490,8 @@ pub enum OpenError {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Opened<'a> {
     pub sequence: u64,
-    /// This is the first with an id newer than all before: its sender uses another address, and
-    /// [`Opener::ids`] moved on. Look at all of them again.
+    /// This is the first with an id newer than all before: its sender uses or tries another
+    /// address, or others failed. [`Opener::ids`] moved on. Look at all of them again.
     pub moved: bool,
     pub part: &'a mut [u8],
 }
@@ -447,7 +504,7 @@ pub struct Opener {
     /// They are derived when the period is proven, so no packet costs a derivation before that.
     period: u64,
     keys: [Option<PacketKey>; 3],
-    /// Up to [`CANDIDATES`] before the newest proven id, that one, and [`IDS_AHEAD`] after it.
+    /// Up to [`IDS_BEHIND`] before the newest proven id, that one, and [`IDS_AHEAD`] after it.
     names: VecDeque<Name>,
     /// The newest proven id's counter.
     counter: u64,
@@ -456,11 +513,14 @@ pub struct Opener {
 
 impl Opener {
     fn new(direction: Direction) -> Self {
+        // All it ever holds, so that no copy is left behind where it was before.
+        let mut names = VecDeque::with_capacity(IDS_BEHIND + 1 + IDS_AHEAD);
+        names.extend((0..=IDS_AHEAD as u64).map(|n| direction.name(n)));
         Self {
             window: SlidingReplayWindow::media(),
             period: 0,
             keys: [None, Some(direction.key(0)), Some(direction.key(1))],
-            names: (0..=IDS_AHEAD as u64).map(|n| direction.name(n)).collect(),
+            names,
             counter: 0,
             stopped: false,
             direction,
@@ -556,12 +616,14 @@ impl Opener {
             return false;
         }
         for _ in current..at {
+            if self.names.len() == IDS_BEHIND + 1 + IDS_AHEAD {
+                // Here, because taking it out leaves its bytes in the queue's memory.
+                self.names[0].wipe();
+                self.names.pop_front();
+            }
             self.counter += 1;
             let ahead = self.direction.name(self.counter + IDS_AHEAD as u64);
             self.names.push_back(ahead);
-        }
-        while self.names.len() > CANDIDATES + 1 + IDS_AHEAD {
-            self.names.pop_front();
         }
         true
     }

@@ -174,7 +174,7 @@ pub(super) struct Notice {
 }
 
 impl Notice {
-    pub(super) fn open(control: bool) -> Option<Self> {
+    pub(super) fn open(control: bool, locale: &str) -> Option<Self> {
         if !butterpollo_win_io::input::player_desktop_visible() {
             return None;
         }
@@ -184,7 +184,7 @@ impl Notice {
             .open(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
             .and_then(|key| key.get_u32("AppsUseLightTheme"))
             .is_ok_and(|v| v == 0);
-        let image = NoticeImage::draw(control, dark, monitor.dpi_scale_pct as f32 / 100.0);
+        let image = NoticeImage::draw(control, dark, monitor.dpi_scale_pct as f32 / 100.0, locale);
         let screen = monitor.rect;
         if screen.width < image.width + 24 || screen.height < image.height + 24 {
             return None;

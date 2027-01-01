@@ -1463,7 +1463,10 @@
     "curtain_warning": "Protección incompleta. La pantalla del PC podría estar visible.",
     "curtain_unknown": "Cobertura sin confirmar",
     "curtain_dismiss": "Quitar la cortina",
-    "curtain_end": "Finaliza la transmisión para quitar la cortina."
+    "curtain_end": "Finaliza la transmisión para quitar la cortina.",
+    "assistant_control": "Controla la pantalla",
+    "assistant_measurements": "Lee las mediciones",
+    "assistant_end": "Finalizar"
   },
   "support": {
     "bundle_desc": "El paquete de soporte incluye los registros y diagnósticos del host para resolver problemas, con las direcciones, los nombres de usuarios y dispositivos y los títulos de juegos sustituidos por marcas.",

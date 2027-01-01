@@ -1463,7 +1463,10 @@
     "curtain_warning": "Tüm monitörler örtülmedi. Bilgisayar ekranı görünebilir.",
     "curtain_unknown": "Örtü doğrulanamadı",
     "curtain_dismiss": "Perdeyi kaldır",
-    "curtain_end": "Perdeyi kaldırmak için yayını sonlandırın."
+    "curtain_end": "Perdeyi kaldırmak için yayını sonlandırın.",
+    "assistant_control": "Ekranı denetliyor",
+    "assistant_measurements": "Ölçümleri okuyor",
+    "assistant_end": "Bitir"
   },
   "support": {
     "bundle_desc": "Destek paketi, sorun giderme için ana bilgisayarın günlüklerini ve tanılama bilgilerini içerir; adresler, kullanıcı ve cihaz adları ve oyun adları işaretlerle değiştirilir.",

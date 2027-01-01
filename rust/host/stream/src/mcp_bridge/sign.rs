@@ -18,16 +18,17 @@ pub(super) fn show(_: &Arc<Host>, _: bool) -> Option<AccessSign> {
 #[cfg(not(target_os = "macos"))]
 pub(super) fn show(host: &Arc<Host>, control: bool) -> Option<AccessSign> {
     let (ready, receive) = std::sync::mpsc::sync_channel(1);
+    let locale = host.config.try_read().ok()?.get("locale", "en").to_owned();
     let host = Arc::downgrade(host);
     std::thread::Builder::new()
         .name("rubylight-access".into())
         .spawn(move || {
             #[cfg(windows)]
-            let Some(mut window) = windows::Notice::open(control) else {
+            let Some(mut window) = windows::Notice::open(control, &locale) else {
                 return;
             };
             #[cfg(target_os = "linux")]
-            let Some(mut window) = linux_notice(&host, control) else {
+            let Some(mut window) = linux_notice(&host, control, &locale) else {
                 return;
             };
             let (sign, pulse) = AccessSign::shown();
@@ -46,6 +47,7 @@ pub(super) fn show(host: &Arc<Host>, control: bool) -> Option<AccessSign> {
 fn linux_notice(
     host: &std::sync::Weak<Host>,
     control: bool,
+    locale: &str,
 ) -> Option<butterpollo_win_io::input::agent::notice::Notice> {
     use butterpollo_win_io::input::agent::{Target, notice::Notice};
     // Linux desktop capture can include other applications' windows. Only the
@@ -89,7 +91,7 @@ fn linux_notice(
     let scale = target.pixels.0 as f32 / target.monitor.width as f32;
     let dark =
         !std::env::var("GTK_THEME").is_ok_and(|theme| theme.to_ascii_lowercase().contains("light"));
-    let image = NoticeImage::draw(control, dark, scale);
+    let image = NoticeImage::draw(control, dark, scale, locale);
     Notice::open(
         target,
         image.width,
@@ -112,7 +114,7 @@ struct NoticeImage {
 
 #[cfg(any(test, not(target_os = "macos")))]
 impl NoticeImage {
-    fn draw(control: bool, dark: bool, scale: f32) -> Self {
+    fn draw(control: bool, dark: bool, scale: f32, locale: &str) -> Self {
         use butterpollo_input_policy::couch_menu::font::{Type, Weight};
         let scale = scale.clamp(1.0, 4.0);
         let unit = |n: f32| (scale * n).round() as u32;
@@ -135,15 +137,13 @@ impl NoticeImage {
         };
         let product = Type::new(Weight::Bold, 14.0 * scale);
         let text = Type::new(Weight::Semibold, 14.0 * scale);
-        let scope = if control {
-            "Controlling screen"
-        } else {
-            "Reading measurements"
-        };
+        let (scope, end) = crate::couch_menu::assistant_notice(locale, control);
+        let scope = scope.as_str();
+        let end = end.as_str();
         let x = unit(30.0);
         let middle = x + product.width("Rubylight").ceil() as u32 + unit(10.0);
         let button = middle + text.width(scope).ceil() as u32 + unit(15.0);
-        let width = button + unit(58.0);
+        let width = button + unit(58.0).max(product.width(end).ceil() as u32 + unit(24.0));
         let height = unit(44.0);
         let mut pixels = vec![0u8; (width * height * 4) as usize];
         let dot = if control {
@@ -172,8 +172,8 @@ impl NoticeImage {
             (text, scope, middle as f32, muted),
             (
                 product,
-                "End",
-                (width + button) as f32 / 2.0 - product.width("End") / 2.0,
+                end,
+                (width + button) as f32 / 2.0 - product.width(end) / 2.0,
                 button_ink,
             ),
         ] {
@@ -201,11 +201,27 @@ impl NoticeImage {
 mod tests {
     use super::*;
     #[test]
+    fn corner_sign_gives_every_translated_end_button_room() {
+        for locale in ["de", "es", "fr", "it", "pt", "pt_BR", "sv"] {
+            for control in [true, false] {
+                let (scope, end) = crate::couch_menu::assistant_notice(locale, control);
+                assert_ne!(end, "End");
+                assert_ne!(scope, crate::couch_menu::assistant_notice("en", control).0);
+                for scale in [1.0, 1.5] {
+                    let picture = NoticeImage::draw(control, true, scale, locale);
+                    assert!(picture.width as f32 <= 400.0 * scale, "{locale}: {scope}");
+                    assert!((picture.width - picture.button) as f32 >= 58.0 * scale);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn corner_sign_fits_and_only_end_is_a_target() {
         for (name, dark) in [("dark", true), ("light", false)] {
             for (pct, scale) in [(100, 1.0), (150, 1.5)] {
                 for (mode, control) in [("control", true), ("measurements", false)] {
-                    let picture = NoticeImage::draw(control, dark, scale);
+                    let picture = NoticeImage::draw(control, dark, scale, "en");
                     assert!(picture.width <= 400 * pct / 100);
                     assert!(picture.height >= 44 * pct / 100);
                     assert!(picture.width - picture.button >= 44 * pct / 100);

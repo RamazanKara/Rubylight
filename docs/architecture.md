@@ -418,6 +418,11 @@ within 512 bytes. After a second without progress it restarts the round and rest
 A second stall ends the connection. The socket mutex covers sealing and a single
 nonblocking send. The picture decoder and request handlers run independently.
 
+The [endpoint](../rust/host/native/src/media.rs) looks up a shared route, opens the packet
+in place and releases the opener lock. Input and microphone data go directly to their
+respective inboxes. Clock, path and feedback processing stay on the packet worker because
+they can send packets or request a resend.
+
 Each [host inbox](../rust/host/native/src/media/session/input.rs) holds up to 32 datagrams of
 1,200 bytes each. A full inbox refuses new packets and the control worker skips packets
 older than 32 ms. Reliable text and device state each have a separate stream writer with
@@ -431,12 +436,17 @@ order. A full ring replaces its oldest entry. Only level updates and urgent moto
 share a counter. Samples and controller reports each have their own.
 
 A lock, takeover, revocation, disconnect or a second of silence releases held input.
-A fresh press can take focus at sign-in under the usual input permissions. One lock
-watcher serves the host. On systems without notifications it queries the login every
-100 ms. An unknown lock state or secure Windows desktop suspends clipboard, cursor and
-microphone access. Cursor preferences and clipboard setup survive startup. Each side
-can fetch one body per kind while continuing to read STATE. A started record has ten
-seconds to finish. Each microphone source has its own sample clock and eight queued
+A fresh press can take focus at sign-in under the usual input permissions. An automatic
+resume inherits the previous lease's focus loss. After lock or revocation a controller
+remains neutral until a button, trigger or stick changes on that controller.
+
+One lock watcher serves the host. Windows desktop switches update a cached privacy flag
+on the WTS thread. If startup fails, the host keeps data private and retries registration
+every 100 ms. Systems without notifications poll the login state at the same interval.
+An unknown lock state or secure Windows desktop suspends clipboard, cursor and microphone
+access. Cursor preferences and clipboard setup survive startup. Each side can fetch cursor
+and clipboard bodies while continuing to read STATE. Clipboard formats are delivered in
+offer order. A started record has ten seconds to finish. Each microphone source has its own sample clock and eight queued
 packets. Playout rejects packets older than 60 ms and rechecks the owner and live rights.
 
 ## Stream extensions

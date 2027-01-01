@@ -10,7 +10,7 @@ mod tests;
 
 /// Keep a left player's last launch with the retained slot. A reconnect
 /// replaces it, so a delayed Quit cannot follow a player into the new stream.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PlayerLaunch {
     pub client: String,
     pub id: String,

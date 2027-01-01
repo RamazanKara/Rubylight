@@ -275,3 +275,80 @@ fn a_browser_quit_only_stops_the_stream_that_confirmed_it() {
     worker.join().unwrap();
     assert!(f.host.current_app.lock().unwrap().is_none());
 }
+
+/// Each action names the only object Cancel may touch. Busy and Ignore
+/// touch nothing. Ordinary delegates to the existing desktop and private
+/// game rules, including a foreign game left without a stream.
+#[test]
+fn cancel_table_for_both_screens_and_every_coop_seat() {
+    use super::{Cancel, QuitTarget};
+    use crate::nucleus::PlayerLaunch;
+    use butterpollo_session::state::second_screen_uuid;
+    use std::sync::Weak;
+
+    let client = "device";
+    let second = second_screen_uuid(client);
+    let playing = PlayerLaunch {
+        client: client.into(),
+        id: "original".into(),
+        session: 2,
+        app_id: 7,
+        background: false,
+        held: true,
+    };
+    let held = PlayerLaunch {
+        held: false,
+        ..playing.clone()
+    };
+    let other = PlayerLaunch {
+        client: "other".into(),
+        id: "other-seat".into(),
+        ..playing.clone()
+    };
+    let mut cases = 0;
+    for (opening, name, stop) in [
+        ("none", None, false),
+        ("main", Some(client), true),
+        ("second", Some(second.as_str()), true),
+        ("resume", Some(client), true),
+        ("other", Some("other"), false),
+    ] {
+        for busy in [false, true] {
+            use Cancel::{Busy, Desktop, Held, Ignore, Ordinary, Playing};
+            let release = if busy { Busy } else { Held(&held) };
+            let play = Playing(&playing);
+            // Columns are no desktop, ours, another player's, and abandoned.
+            for (seat, memory, expected) in [
+                (None, false, [Ordinary, Desktop, Ordinary, Ordinary]),
+                (None, true, [Ordinary, Desktop, Ignore, Ignore]),
+                (Some(&playing), false, [play, Desktop, play, play]),
+                (Some(&playing), true, [play, Desktop, play, play]),
+                (Some(&held), false, [release, Desktop, release, release]),
+                (Some(&held), true, [release, Desktop, release, release]),
+            ] {
+                for (owner, answer) in [None, Some(client), Some("other"), Some("")]
+                    .into_iter()
+                    .zip(expected)
+                {
+                    let target = QuitTarget {
+                        generation: owner.map(|_| "desktop".to_owned()),
+                        owner: owner.map(str::to_owned),
+                        returns: 0,
+                        stream: None,
+                        isolated: None,
+                        players: std::iter::once(&other).chain(seat).cloned().collect(),
+                        last_coop: memory.then(|| client.to_owned()).into_iter().collect(),
+                        preparing: name.map(|device| (device.to_owned(), Weak::new())),
+                    };
+                    assert_eq!(
+                        target.cancel_for(client, busy),
+                        if stop { Cancel::Opening } else { answer },
+                        "{opening}, desktop {owner:?}, seat {seat:?}, memory {memory}, busy {busy}"
+                    );
+                    cases += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(cases, 240);
+}

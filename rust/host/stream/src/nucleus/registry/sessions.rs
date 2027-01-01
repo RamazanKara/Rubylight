@@ -297,7 +297,8 @@ impl Registry {
         let mut last_coop = BTreeSet::new();
         for entry in self.lock().sessions.values() {
             entry.instance.session(|session| {
-                if !entry.last_coop.is_empty() && remembers_game(session, Instant::now()) {
+                let now = Instant::now();
+                if !entry.last_coop.is_empty() && remembers_game(session, now) {
                     last_coop.extend(entry.last_coop.iter().cloned());
                 }
                 if session.ended() {
@@ -306,6 +307,10 @@ impl Registry {
                 for (i, launch) in entry.holders.iter().enumerate() {
                     if let Some(launch) = launch
                         && session.slot_of(&launch.client) == Some(i)
+                        && (launch.background
+                            || session
+                                .rejoin_left(i, now)
+                                .is_none_or(|left| !left.is_zero()))
                     {
                         players.push(launch.clone());
                     }

@@ -29,6 +29,8 @@ use std::{
 };
 
 pub const APPLICATION_NOT_FOUND: &str = "application not found";
+const SPEAKERS_PERMISSION: u32 =
+    butterpollo_session::state::VIEW_STREAMS | butterpollo_session::state::LAUNCH_APPS;
 
 /// What a client wants to launch. Invalid individual choices are checked at the step
 /// that uses them, after authorization and in the same order as a successful launch.
@@ -352,7 +354,7 @@ pub fn start_stream<P: DeviceProtocol>(
     };
     // A guest streams the running game, also when it named the game in a `/launch`.
     let required_permission = Some(if request.speakers_only {
-        butterpollo_session::state::VIEW_STREAMS | butterpollo_session::state::LAUNCH_APPS
+        SPEAKERS_PERMISSION
     } else if resume
         || invited_view
         || guest.is_some()

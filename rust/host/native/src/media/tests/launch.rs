@@ -333,6 +333,11 @@ async fn native_stream_launch_plan_pause_return_and_takeover() {
             .reason,
         Reason::Stale
     );
+    harness.session_disconnected.store(true, Ordering::Release);
+    let disconnected = next.call(method::RESUME, 11, answer.attachment).await;
+    assert_ne!(disconnected.status, 200);
+    assert!(!session.stopping());
+    harness.session_disconnected.store(false, Ordering::Release);
     let returned = next.change(method::RESUME, 6, answer.attachment).await;
     assert_eq!(returned.plan, new.plan);
     assert_eq!(returned.tracks.microphone.unwrap().epoch, 2);
@@ -395,6 +400,60 @@ fn native_stream_check_pcm_layout_and_opus_duration_before_launch() {
         ..Default::default()
     };
     assert!(plan::check(&caps, &request.plan).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_stream_speakers_return_rechecks_live_permissions_and_system_audio() {
+    use butterpollo_session::state::{LAUNCH_APPS, VIEW_STREAMS};
+    let f = Fixture::new();
+    f.client(VIEW_STREAMS | LAUNCH_APPS);
+    f.host
+        .set_reconnect_fixture(Arc::new(reconnect_harness::Fixture::default()));
+    let (_, listener) = desktop(&f);
+    let address = listener.endpoint.local_addr().unwrap();
+    let first = Peer::new(&f, address).await;
+    let mut request = launch(0);
+    request.plan.pictures.clear();
+    let configure = |key: &str, value: &str| {
+        f.host
+            .config
+            .write()
+            .unwrap()
+            .values
+            .insert(key.into(), value.into());
+    };
+    configure("stream_audio", "true");
+    configure("audio_capture_mode", "system");
+    let id = first.change(method::LAUNCH, 1, request).await.attachment;
+    let next = Peer::new(&f, address).await;
+    for (op, perm) in [(2, VIEW_STREAMS), (3, LAUNCH_APPS)] {
+        f.host.paired.write().unwrap().clients[0].perm = perm;
+        let refusal = next.call(method::RESUME, op, id).await;
+        assert_eq!(
+            serde_json::from_slice::<Refusal>(&refusal.json)
+                .unwrap()
+                .reason,
+            Reason::Forbidden
+        );
+    }
+    f.host.paired.write().unwrap().clients[0].perm = VIEW_STREAMS | LAUNCH_APPS;
+    configure("stream_audio", "false");
+    assert_ne!(next.call(method::RESUME, 4, id).await.status, 200);
+    configure("stream_audio", "true");
+    configure("audio_capture_mode", "game");
+    assert_ne!(next.call(method::RESUME, 5, id).await.status, 200);
+    configure("audio_capture_mode", "system");
+    let returned = next.change(method::RESUME, 6, id).await;
+    assert_eq!(returned.attachment.session, id.session);
+    assert_eq!(
+        next.call(method::END, 7, returned.attachment).await.status,
+        200
+    );
+    until("speakers off", WAIT, || {
+        f.host.sessions.lock().unwrap().idle()
+    })
+    .await;
+    listener.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

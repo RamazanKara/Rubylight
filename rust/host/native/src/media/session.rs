@@ -136,8 +136,14 @@ impl Book {
         if active.owner != device_key(device).map_err(|_| stale())? || !device.viewer() {
             return Err(stale());
         }
-        let mut state = active.state.lock().unwrap();
         let session = active.session().ok_or_else(stale)?;
+        butterpollo_stream::launch::negotiate::check_attachment(
+            &service.h,
+            &session.launch,
+            "native_resume",
+        )
+        .map_err(crate::launch::failed)?;
+        let mut state = active.state.lock().unwrap();
         if state.ending
             || state.answer.attachment != old
             || state.on(link)

@@ -18,6 +18,7 @@ before(async () => {
   ({ server, base } = await startViteServer(__dirname));
   browser = await chromium.launch({
     headless: true,
+    args: ['--disable-gpu'],
     ...(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {}),
   });
   await warmUp(browser, base, ['/workstations']);
@@ -764,4 +765,39 @@ test('F3-6: Workstations allows emergency takeover_agent while stale and refresh
   await main.getByRole('heading', { name: 'AI Agent Stopped' }).waitFor();
   assert.equal(refreshCount, 1, 'api.workstations.agentAction must refresh expired 401 session automatically');
   assert.equal(takeoverAttempts, 2, 'takeover_agent must retry once after 401 refresh');
+});
+
+test('paused browser visits stay visible and removable in the console', async (t) => {
+  const status = baseStatus({
+    enabled: true, setup_state: 'ready', checks: [],
+    session: {
+      generation: 3, phase: 'active', presentation: 'apps',
+      controller: { id: '32', name: 'Studio laptop', role: 'controller', path: 'lan', away: true },
+      viewers: [{ id: '38', name: 'Tablet', role: 'viewer', path: 'lan', away: true }],
+    },
+  });
+  const commands = [];
+  const page = await openFixture(t, {
+    page: { locale: 'en-US' },
+    api: (method, path, _url, req) => {
+      if (path !== '/api/workstations') return null;
+      if (method === 'POST') {
+        const body = req.postDataJSON();
+        commands.push(body);
+        if (body.op === 'remove_viewer') status.session.viewers = [];
+        if (body.op === 'disconnect_controller') status.session.controller = null;
+      }
+      return { json: status };
+    },
+  });
+  await page.goto(`${base}/workstations`);
+  const people = page.locator('.session-panel .people');
+  await people.getByText('Studio laptop').waitFor();
+  assert.equal(await people.getByText(/Offline/).count(), 2);
+  await people.getByRole('button', { name: 'Remove Tablet' }).click();
+  await people.getByRole('heading', { name: 'Tablet', exact: true }).waitFor({ state: 'hidden' });
+  assert.equal(commands.find(c => c.op === 'remove_viewer').visit_id, '38');
+  await people.getByRole('button', { name: 'Remove device' }).click();
+  await people.getByText('Studio laptop').waitFor({ state: 'hidden' });
+  assert.ok(commands.some(c => c.op === 'disconnect_controller'));
 });

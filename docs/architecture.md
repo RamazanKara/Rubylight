@@ -79,10 +79,17 @@ With the exclusive layout the helper also makes the other displays mirror the st
 gamma table. One desktop is left, and nobody in the room sees it. Switching a display off takes a
 private call that macOS does not undo when the process dies. macOS drops the mirroring and the gamma
 table together when a display leaves or the screens sleep, and a display that arrives starts as its
-own screen, or mirrors already. The host looks four times a second and starts a new helper. A display
-that comes back a fourth time without ten quiet seconds in between stays on. When macOS gives a
-display its colour profile it drops only the gamma table: the helper looks 50 times a second and sets
-it again.
+own screen, or mirrors already. The host looks four times a second. A new mirror gets a helper
+that only keeps it black, leaving the layout alone. A monitor that returns with its own desktop
+stays on if it undoes three successful repairs in ten minutes. The stream card warns the player.
+The count follows the monitor’s device identity across CoreGraphics ID changes. Startup, refusals
+and changes during wake or host mode settling do not count. Login does not reset the count. The helper
+checks for a lost black gamma table 50 times a second and restores it after colour profile changes.
+
+After capture opens, a single outstanding background read checks the mode every half second.
+Capture polls for the result, even on a still desktop. Control also polls for new input bounds,
+keeping desktop events in order for up to 100 ms after the first absolute move needs new bounds. The sound
+reader takes samples from its own ScreenCaptureKit queue.
 
 Only a stream that somebody watches may keep the others black. A paused one gives them back after the
 restore delay (`display_session/pause.rs`), however long it keeps its own display, unless the user

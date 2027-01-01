@@ -49,7 +49,7 @@ mod browser;
 mod console;
 mod ending;
 mod viewers;
-pub use browser::BrowserCommand;
+pub use browser::{BrowserCommand, BrowserLink};
 pub use console::Management;
 
 pub(super) type Live<D> = Coordinator<ChildProvider<D, Worker>>;
@@ -455,6 +455,9 @@ impl Services for EpochServices {
     fn browser_waiting(&self, member: &Attachment, app: u64) -> bool {
         self.inner.browser_waiting(member, app)
     }
+    fn browser_ready(&self, visit: u64) -> bool {
+        self.inner.browser_ready(visit)
+    }
     fn browser_alive(&self, visit: u64) -> bool {
         self.inner.browser_alive(visit)
     }
@@ -513,6 +516,10 @@ impl Services for EpochServices {
         self.inner
             .clone()
             .signal(member, visit, control, current, message, activity)
+    }
+    fn pause_browser(&self, visit: u64, next: u64) {
+        self.bump();
+        self.inner.pause_browser(visit, next);
     }
     fn close_browser(&self, visit: u64) {
         self.bump();
@@ -1140,7 +1147,7 @@ impl Book {
     fn stay_awake(&mut self, power: &dyn crate::wake::PowerSystem) {
         let connected = self.visits.iter().filter(|v| !v.fenced && v.connected);
         let front = connected.filter_map(|v| v.in_front).max();
-        let used = awake::in_use(front, self.browser_activity().max(), Instant::now());
+        let used = awake::in_use(front, self.browser_activity(false).max(), Instant::now());
         self.awake.tick(used, power);
     }
 
@@ -1454,12 +1461,13 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                 .iter()
                 .filter(|v| !v.fenced)
                 .map(|v| MemberFacts {
+                    away: false,
                     role: role(&v.member),
                     device: v.client.name.clone(),
                     since_unix_ms: v.since,
                 })
                 .collect::<Vec<_>>();
-            members.extend(book.connected_browser_member_facts());
+            members.extend(book.browser_member_facts());
             let mut status = native::status(&grant, &facts, &members);
             // A listener alone cannot establish that a connected physical
             // key is isolated. Keep discovery off pending that hardware gate.
@@ -1470,12 +1478,17 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
         // A superseded paired controller can still withdraw its own invitation
         // briefly. That proof never counts as a live attachment for any other
         // operation, including replay of an old session receipt.
-        if let Some(issuer) = book.visits.iter().find(|v| {
-            v.fenced
-                && v.member.device == c.uuid
-                && v.member.path == path
-                && v.client.cert == c.cert
-        }) {
+        let continue_here = matches!(&r, Request::Session(req)
+            if matches!(req.action, wire::SessionAction::Handoff {})
+                && req.attachment.is_empty() && !book.online_browser_controller());
+        if !continue_here
+            && let Some(issuer) = book.visits.iter().find(|v| {
+                v.fenced
+                    && v.member.device == c.uuid
+                    && v.member.path == path
+                    && v.client.cert == c.cert
+            })
+        {
             let Request::Browser(req) = r else {
                 return Err(ErrorCode::SessionBusy);
             };
@@ -1547,7 +1560,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                         // Continue here reserves the same admission path as
                         // resume, with the current controller pinned for release.
                         let handoff = matches!(req.action, Handoff {});
-                        if handoff && book.browser_controls() {
+                        if handoff && book.online_browser_controller() {
                             return Err(ErrorCode::SessionBusy);
                         }
                         let watch = matches!(req.action, Watch {});
@@ -1610,7 +1623,16 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                                 && let Some(owner) = live.workstation().and_then(|s| {
                                     s.attachments().find(|a| a.role == Role::Control).cloned()
                                 }) {
-                                live.begin_paired_handoff(&owner, device(c), a, owner.presentation)
+                                if owner.device == c.uuid && book.offline_browser_holder(&owner) {
+                                    live.begin_reclaim_from_browser(&owner, device(c), a)
+                                } else {
+                                    live.begin_paired_handoff(
+                                        &owner,
+                                        device(c),
+                                        a,
+                                        owner.presentation,
+                                    )
+                                }
                             } else if fresh {
                                 live.begin_paired_start(
                                     device(c),
@@ -1669,7 +1691,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                                 && !h.stop.load(Ordering::Acquire)
                                 && !h.work_interrupted()
                         };
-                        if !current() || (handoff && book.browser_controls()) {
+                        if !current() || (handoff && book.online_browser_controller()) {
                             let _ = live.cancel_start(attempt);
                             return Err(Denied);
                         }
@@ -2140,9 +2162,12 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                 let result = live.on_local_lock();
                 self.bump_auth_epoch();
                 if let Ok(mut book) = self.book.lock()
-                    && book.preferences.lock_policy() == LockPolicy::DisconnectOnLock
+                    && butterpollo_session::workstation::browser_visit::ends_on_lock(
+                        book.preferences.lock_policy(),
+                        true,
+                    )
                 {
-                    book.drop_unauthenticated_controllers(h);
+                    book.end_browser_visits(h, &mut live);
                 }
                 // Disconnecting everybody begins a new generation.
                 let (generation, gone) = live.workstation().map_or((0, true), |s| {
@@ -2358,13 +2383,14 @@ impl<D: ChildDesktop> Engine<D> {
                             && v.member.presentation == owner.presentation
                     })
                     .map(|v| wire::ViewerEntry {
+                        away: false,
                         visit: v.visit,
                         role: wire::WorkRole::Viewer,
                         device: v.client.name.clone(),
                         since_unix_ms: v.since,
                     })
                     .collect();
-                viewers.extend(book.connected_browser_viewer_entries(owner.presentation));
+                viewers.extend(book.browser_viewer_entries(owner.presentation));
                 let invitees = if owner.role == Role::Control {
                     let entries = book.viewer_invitees(h, &owner, &req.attachment)?;
                     if !allowed() {

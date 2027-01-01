@@ -41,11 +41,15 @@ pub struct Offers(Mutex<Current>);
 #[derive(Default)]
 struct Current {
     next: u64,
+    token: u32,
     slots: [Option<(Fetch, Vec<u8>)>; 3],
 }
 impl Offers {
     pub fn clear(&self) {
         self.0.lock().unwrap().slots = Default::default();
+    }
+    pub fn forget_cursor(&self) {
+        self.0.lock().unwrap().slots[0] = None;
     }
     pub fn cursor(&self, id: u32, data: &[u8]) {
         self.0.lock().unwrap().slots[0] = Some((
@@ -61,6 +65,12 @@ impl Offers {
         let bytes = frame.encode()?;
         let size = bytes.len() as u64;
         let mut current = self.0.lock().unwrap();
+        // The text and image in a compound clipboard update share a
+        // non-zero token. A new copy supersedes both previous formats.
+        if frame.token == 0 || current.token != frame.token {
+            current.slots[1..].fill(None);
+            current.token = frame.token;
+        }
         current.next = current.next.checked_add(1)?;
         let revision = current.next;
         let key = item(formats, revision)?;
@@ -161,6 +171,16 @@ mod tests {
         ));
         assert_eq!(offers.answer(&request, |_| false).status, 403);
         assert_eq!(offers.answer(&request, |_| true).body.len(), 65500);
+        let mut image = Frame {
+            kind: clip::KIND_PNG,
+            token: 1,
+            payload: vec![0],
+        };
+        offers.clipboard(&image).unwrap();
+        assert_eq!(offers.answer(&request, |_| true).status, 200);
+        image.token = 2;
+        offers.clipboard(&image).unwrap();
+        assert_eq!(offers.answer(&request, |_| true).status, 410);
         frame.payload.push(1);
         assert!(offers.clipboard(&frame).is_none());
         frame.payload.truncate(1);

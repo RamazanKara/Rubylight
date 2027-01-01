@@ -58,13 +58,19 @@ impl Desktop {
         let (cursor, id) = match CursorShape::decode(payload) {
             Some(CursorShape::Hide) => (Cursor::Hidden, 0),
             Some(CursorShape::Default) => (Cursor::Default, 0),
-            Some(CursorShape::Show { .. }) => return self.publish(SHAPE, raw),
+            Some(CursorShape::Show { .. }) => {
+                self.offers.forget_cursor();
+                return self.publish(SHAPE, raw);
+            }
             Some(CursorShape::Image { id, .. }) => {
                 self.offers.cursor(id, payload);
                 (Cursor::Image, id)
             }
             None => return false,
         };
+        if cursor != Cursor::Image {
+            self.offers.forget_cursor();
+        }
         self.publish(SHAPE, State::CursorShape { track, cursor, id })
     }
     pub(super) fn clear(&self) {

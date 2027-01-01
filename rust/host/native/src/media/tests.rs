@@ -59,10 +59,13 @@ fn exercise(percent: u32) {
     let mut scratch = [0u8; dg::FIRST_DATAGRAM];
     let mut now = 0;
     let mut sample = 0;
-    for number in 1u32..=1000 {
-        let epoch = if number <= 500 { 1 } else { 2 };
+    for index in 1u32..=1000 {
+        let epoch = if index <= 500 { 1 } else { 2 };
         let track = Track { id: 1, epoch };
-        let key = number == 1 || number == 501;
+        // As in the host sink, the resumed keyframe races TrackChanged
+        // and restarts the picture sequence within the new epoch.
+        let number = (index - 1) % 500 + 1;
+        let key = number == 1;
         let head = PictureHead {
             kind: if key {
                 PictureKind::Keyframe
@@ -82,7 +85,7 @@ fn exercise(percent: u32) {
             }),
             ..Default::default()
         };
-        data[..4].copy_from_slice(&number.to_le_bytes());
+        data[..4].copy_from_slice(&index.to_le_bytes());
         let frame = Frame {
             track,
             number,
@@ -92,7 +95,7 @@ fn exercise(percent: u32) {
             rate_bps: 800_000_000,
             period,
         };
-        let sound_count = if number == 501 { 201 } else { 1 };
+        let sound_count = if index == 501 { 201 } else { 1 };
         for _ in 0..sound_count {
             now += 5000;
             let sound = [sample as u8; 127];
@@ -136,7 +139,7 @@ fn exercise(percent: u32) {
         // A four-packet reorder, a burst loss, a duplicate and a forgery.
         packets.swap(1, 4);
         for (i, packet) in packets.iter_mut().enumerate() {
-            if ((number - 1) * 24 + i as u32) % 100 < percent {
+            if ((index - 1) * 24 + i as u32) % 100 < percent {
                 dropped += 1;
                 continue;
             }

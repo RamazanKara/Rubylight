@@ -235,15 +235,16 @@ impl Drop for Watch {
 
 /// Wakes the PC's screens while they are off and the stream needs them ([`DarkScreens`]), and has
 /// Windows go on with the picture of slot `slot`'s window then. If they don't come on, the stream
-/// says so.
+/// says so. `pictures` is how many it got so far.
 fn keep_screens_on(
     instance: &dyn Instance,
     slot: usize,
     screens: &mut DarkScreens,
+    pictures: u64,
     warnings: &Warnings,
     now: Instant,
 ) {
-    match screens.look(instance.screens_off(), now) {
+    match screens.look(instance.screens(), pictures, now) {
         Some(Screens::Wake) => instance.wake_screens(),
         Some(Screens::CameOn) => instance.still(slot),
         None => {}
@@ -347,24 +348,31 @@ pub fn prepare(
         &launch.warnings,
     );
     let (warnings, mut screens) = (launch.warnings.clone(), DarkScreens::default());
+    let mut window = first.clone();
     crate::display_session::Ready::window(
         h,
         stream,
         config,
         first,
-        Box::new(move |still| {
+        Box::new(move |still, pictures| {
             if still {
                 instance.still(seat.slot);
-                screens.still();
             }
             keep_screens_on(
                 instance.as_ref(),
                 seat.slot,
                 &mut screens,
+                pictures,
                 &warnings,
                 Instant::now(),
             );
-            instance.capture_target(seat.slot, &display)
+            let target = instance.capture_target(seat.slot, &display)?;
+            if target != window {
+                // What the one before gave says nothing about this one.
+                window.clone_from(&target);
+                screens = DarkScreens::default();
+            }
+            Ok(target)
         }),
         launch.warnings.clone(),
     )
@@ -662,29 +670,34 @@ mod tests {
             stopped: Default::default(),
             sizes: Default::default(),
             still: Default::default(),
-            screens_off: Default::default(),
+            screens: Default::default(),
             woken: Default::default(),
             inputs: Default::default(),
             reports: Default::default(),
         });
         let (mut screens, warnings) = (DarkScreens::default(), Warnings::default());
-        screens.still();
         let start = Instant::now();
-        let mut look = |ms| {
+        let mut look = |ms, pictures| {
             let now = start + Duration::from_millis(ms);
-            keep_screens_on(&pc, 0, &mut screens, &warnings, now);
+            keep_screens_on(&pc, 0, &mut screens, pictures, &warnings, now);
             (pc.woken.load(SeqCst), !warnings.snapshot().is_empty())
         };
-        assert_eq!(look(0), (0, false));
-        pc.screens_off.store(true, SeqCst);
-        assert_eq!(look(100), (1, false));
-        assert_eq!(look(200), (1, false));
-        assert_eq!(look(1100), (2, false));
-        assert_eq!(look(9000), (3, true));
+        assert_eq!(look(0, 0), (0, false));
+        assert_eq!(look(900, 60), (0, false));
+        *pc.screens.lock().unwrap() = ScreensNow {
+            off: true,
+            went_off: 1,
+            locked: false,
+        };
+        assert_eq!(look(1000, 60), (0, false));
+        assert_eq!(look(1400, 60), (1, false));
+        assert_eq!(look(1500, 60), (1, false));
+        assert_eq!(look(2400, 60), (2, false));
+        assert_eq!(look(9400, 60), (3, true));
         assert!(pc.still.lock().unwrap().is_empty());
-        pc.screens_off.store(false, SeqCst);
-        assert_eq!(look(9100), (3, false));
-        assert_eq!(look(9200), (3, false));
+        pc.screens.lock().unwrap().off = false;
+        assert_eq!(look(9500, 60), (3, false));
+        assert_eq!(look(9600, 60), (3, false));
         assert_eq!(*pc.still.lock().unwrap(), [0], "drawn again, once");
     }
 
@@ -709,7 +722,7 @@ mod tests {
             stopped: Default::default(),
             sizes: Default::default(),
             still: Default::default(),
-            screens_off: Default::default(),
+            screens: Default::default(),
             woken: Default::default(),
             inputs: Default::default(),
             reports: Default::default(),

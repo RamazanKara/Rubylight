@@ -975,6 +975,9 @@ impl Media {
                         Ok(Some(image)) => {
                             last_frame = Instant::now();
                             still.picture(&target.0);
+                            if target.0.starts_with("window:") {
+                                worker_targets.picture();
+                            }
                             stall.on_frame();
                             capture_warnings.clear("capture_recovery");
                             let (captured, focus, desktop_updated) =

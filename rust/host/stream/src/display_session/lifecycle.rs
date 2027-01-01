@@ -222,6 +222,7 @@ pub struct Ready {
     game_window: bool,
     /// Its capture got no new picture of that window for a while.
     still: Arc<AtomicBool>,
+    pictures: Arc<AtomicU64>,
     /// Whether this `Ready` owns an active slot on its bound [`MonitorOverride`]
     /// (`is_owner = true` for primary/shared owners, `false` for joined non-owners/guests).
     override_membership: Mutex<OverrideMembership>,
@@ -236,6 +237,10 @@ pub struct Ready {
     retained: Option<Arc<Retained>>,
     worker: Option<std::thread::JoinHandle<()>>,
 }
+
+/// Names the window of [`Ready::window`]. It hears whether the capture got no new picture of it for
+/// a while ([`Ready::still`]), and how many it got so far.
+pub type FollowWindow = Box<dyn FnMut(bool, u64) -> Result<String> + Send>;
 
 impl Ready {
     pub fn prepare((prepared, limiter): (Prepared, limiter::Lease)) -> Result<StreamPreparation> {
@@ -392,6 +397,7 @@ impl Ready {
             launch_monitor,
             game_window: false,
             still: Default::default(),
+            pictures: Default::default(),
             override_membership,
             framegen: Mutex::new(framegen),
             mode_report,
@@ -411,14 +417,13 @@ impl Ready {
 
     /// A stream of one game window, a Nucleus Co-op player's: no display is
     /// prepared, changed or kept, and no frame limit is set. `follow` names
-    /// the window, and is told when the capture got no new picture of it for
-    /// a while ([`Self::still`]).
+    /// the window.
     pub fn window(
         h: &Shared,
         stream: &Negotiated,
         config: &Config,
         first: String,
-        follow: Box<dyn FnMut(bool) -> Result<String> + Send>,
+        follow: FollowWindow,
         warnings: Arc<Warnings>,
     ) -> Result<StreamPreparation> {
         Self::game_target(h, stream, config, first, Some(follow), warnings)
@@ -431,7 +436,7 @@ impl Ready {
         stream: &Negotiated,
         config: &Config,
         first: String,
-        follow: Option<Box<dyn FnMut(bool) -> Result<String> + Send>>,
+        follow: Option<FollowWindow>,
         warnings: Arc<Warnings>,
     ) -> Result<StreamPreparation> {
         let mut framegen =
@@ -455,14 +460,17 @@ impl Ready {
         );
         let stop = Arc::new(AtomicBool::new(false));
         let still = Arc::new(AtomicBool::new(false));
+        let pictures = Arc::new(AtomicU64::new(0));
         let worker = follow.map(|mut follow| std::thread::Builder::new()
             .name("game-window".into())
             .spawn({
-                let (target, stop, still) = (target.clone(), stop.clone(), still.clone());
+                let (target, stop) = (target.clone(), stop.clone());
+                let (still, pictures) = (still.clone(), pictures.clone());
                 move || {
                     let mut last = first;
                     while !stop.load(Ordering::Acquire) {
-                        match follow(still.swap(false, Ordering::AcqRel)) {
+                        let still = still.swap(false, Ordering::AcqRel);
+                        match follow(still, pictures.load(Ordering::Acquire)) {
                             Ok(next) => {
                                 if next != last {
                                     tracing::info!(from = %last, to = %next, "the stream's game window was replaced");
@@ -510,6 +518,7 @@ impl Ready {
             launch_monitor: Default::default(),
             game_window: true,
             still,
+            pictures,
             override_membership,
             framegen: Mutex::new(framegen),
             mode_report,
@@ -916,6 +925,11 @@ impl Ready {
     /// The capture of its game window got no new picture for a while.
     pub fn still(&self) {
         self.still.store(true, Ordering::Release);
+    }
+
+    /// The capture of its game window got a new picture.
+    pub fn picture(&self) {
+        self.pictures.fetch_add(1, Ordering::AcqRel);
     }
 
     pub fn capture_target(&self) -> (String, u64) {

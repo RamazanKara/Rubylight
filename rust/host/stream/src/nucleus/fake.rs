@@ -388,7 +388,7 @@ impl super::Pc for Pc {
             stopped: AtomicBool::new(false),
             sizes: Mutex::new(vec![start.size; start.players]),
             still: Default::default(),
-            screens_off: Default::default(),
+            screens: Default::default(),
             woken: Default::default(),
             inputs: Mutex::new(Vec::new()),
             reports: Mutex::new(Vec::new()),
@@ -456,8 +456,8 @@ pub struct Instance {
     pub sizes: Mutex<Vec<(u32, u32)>>,
     /// The slots whose streams got no new pictures, in order.
     pub still: Mutex<Vec<usize>>,
-    /// Whether the PC's screens are off, and how often they were woken.
-    pub screens_off: AtomicBool,
+    /// The PC's screens, and how often they were woken.
+    pub screens: Mutex<ScreensNow>,
     pub woken: AtomicUsize,
     /// What reached each slot's pad.
     pub inputs: Mutex<Vec<(usize, Input)>>,
@@ -508,8 +508,8 @@ impl super::Instance for Arc<Instance> {
     fn still(&self, slot: usize) {
         self.still.lock().unwrap().push(slot);
     }
-    fn screens_off(&self) -> bool {
-        self.screens_off.load(Ordering::SeqCst)
+    fn screens(&self) -> ScreensNow {
+        *self.screens.lock().unwrap()
     }
     fn wake_screens(&self) {
         self.woken.fetch_add(1, Ordering::SeqCst);

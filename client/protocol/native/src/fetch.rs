@@ -126,7 +126,12 @@ type Body = std::pin::Pin<Box<dyn Future<Output = (Fetch, Option<Vec<u8>>)> + Se
 /// Pump up to one fetch of each kind alongside a single STATE read. Dropping
 /// the slot cancels a superseded request, without abandoning a partial header.
 #[derive(Default)]
-pub struct Pending([Option<Body>; 3]);
+pub struct Pending {
+    cursor: Option<Body>,
+    // At most one text and one image. A compound copy must reach the
+    // existing clipboard worker in offer order, even if PNG is smaller.
+    copies: std::collections::VecDeque<(u16, Body)>,
+}
 
 impl Pending {
     pub fn start(&mut self, connection: &Connection, key: Fetch, size: Option<u64>) {
@@ -134,24 +139,31 @@ impl Pending {
             return;
         }
         let connection = connection.clone();
-        self.0[usize::from(key.kind - 1)] =
-            Some(Box::pin(
-                async move { (key, get(&connection, key, size).await) },
-            ));
+        let body: Body = Box::pin(async move { (key, get(&connection, key, size).await) });
+        if key.kind == fetch::CURSOR {
+            self.cursor = Some(body);
+        } else {
+            self.copies.retain(|(kind, _)| *kind != key.kind);
+            self.copies.push_back((key.kind, body));
+        }
     }
     pub fn forget_cursor(&mut self) {
-        self.0[0] = None;
+        self.cursor = None;
     }
     async fn next(&mut self) -> (Fetch, Option<Vec<u8>>) {
         use std::task::Poll;
         std::future::poll_fn(|cx| {
-            for slot in &mut self.0 {
-                if let Some(pending) = slot
-                    && let Poll::Ready(result) = pending.as_mut().poll(cx)
-                {
-                    *slot = None;
-                    return Poll::Ready(result);
-                }
+            if let Some(cursor) = &mut self.cursor
+                && let Poll::Ready(result) = cursor.as_mut().poll(cx)
+            {
+                self.cursor = None;
+                return Poll::Ready(result);
+            }
+            if let Some((_, body)) = self.copies.front_mut()
+                && let Poll::Ready(result) = body.as_mut().poll(cx)
+            {
+                self.copies.pop_front();
+                return Poll::Ready(result);
             }
             Poll::Pending
         })
@@ -203,6 +215,39 @@ pub async fn get(connection: &Connection, key: Fetch, size: Option<u64>) -> Opti
 mod tests {
     use super::*;
     #[tokio::test]
+    async fn native_input_compound_clipboard_preserves_offer_order() {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let text = Fetch {
+            kind: fetch::TEXT,
+            revision: 1,
+        };
+        let image = Fetch {
+            kind: fetch::IMAGE,
+            revision: 2,
+        };
+        let mut pending = Pending::default();
+        pending.copies.push_back((
+            text.kind,
+            Box::pin(async move {
+                let _ = rx.await;
+                (text, None)
+            }),
+        ));
+        pending
+            .copies
+            .push_back((image.kind, Box::pin(async move { (image, None) })));
+        // A ready image must not jump over the text sharing its token.
+        tokio::select! {
+            biased;
+            _=pending.next()=>panic!("image overtook text"),
+            ()=std::future::ready(())=>{}
+        }
+        tx.send(()).unwrap();
+        assert_eq!(pending.next().await.0, text);
+        assert_eq!(pending.next().await.0, image);
+    }
+
+    #[tokio::test]
     async fn native_input_fetch_does_not_stop_state_or_deliver_an_old_cursor() {
         use crate::tests::{connect, pair};
         use crate::wire::stream;
@@ -247,7 +292,7 @@ mod tests {
             Some(State::Battery { .. })
         ));
         pending.forget_cursor();
-        assert!(pending.0.iter().all(Option::is_none));
+        assert!(pending.cursor.is_none() && pending.copies.is_empty());
         drop(stalled);
     }
     #[test]

@@ -351,10 +351,20 @@ async fn while_held(stop: Stop) {
         assert_eq!(link.fetch(&request).status, 403);
     }
     if matches!(stop, Stop::Revoke | Stop::Lock) {
+        // Keep servicing confirmations and the next input round while
+        // FocusLost and MotorZero cross the two sockets. An 80 ms nap
+        // after sending would expire the entire 32 ms inbox.
+        let mut service = async |duration| {
+            let start = std::time::Instant::now();
+            while start.elapsed() < duration {
+                poll();
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        };
+        service(Duration::from_millis(80)).await;
+        recorder.forwarded_inputs.lock().unwrap().clear();
         send.store(true, Ordering::Release);
         driver.waker().unpark();
-        tokio::time::sleep(Duration::from_millis(80)).await;
-        poll();
         if stop == Stop::Lock {
             until("new input reaches sign-in", WAIT, || {
                 poll();
@@ -362,6 +372,7 @@ async fn while_held(stop: Stop) {
             })
             .await;
         } else {
+            service(Duration::from_millis(80)).await;
             assert!(recorder.forwarded_inputs.lock().unwrap().is_empty());
         }
     }

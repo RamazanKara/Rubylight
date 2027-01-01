@@ -125,9 +125,10 @@ pub(super) fn summarize_parts(
         .and_then(|text| Config::parse(text).ok())
         .unwrap_or_default();
     let on = |config: &Config| {
-        ASSISTANT_KEYS[..3]
-            .iter()
-            .any(|key| config.values.get(*key).is_some_and(|value| value == "true"))
+        config.integer("mcp_local_notice", 0) & 1 != 0
+            || ASSISTANT_KEYS[..3]
+                .iter()
+                .any(|key| config.values.get(*key).is_some_and(|value| value == "true"))
     };
     let assistants = on(&archive_config) || on(&current);
     let restored = merged_config_from(archive_config, secrets, &current);
@@ -143,7 +144,7 @@ pub(super) fn summarize_parts(
     if assistants {
         changes.push(Change {
             item: "assistants",
-            detail: "AI troubleshooting and MCP computer use are off after the restore. Turn them on again in the settings if you want them.".into(),
+            detail: "Allow requests is off after the restore. Turn it on again in Settings, AI assistant when you are ready.".into(),
         });
     }
     let keys: BTreeSet<&String> = restored

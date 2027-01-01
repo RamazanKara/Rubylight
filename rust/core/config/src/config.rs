@@ -892,7 +892,8 @@ impl Config {
                 .insert("mcp_local_notice".into(), notice.to_string());
         }
         let target = match isolated {
-            Some(false) => "desktop",
+            Some(false) if control => "desktop",
+            Some(false) => "ask",
             Some(true) => "isolated",
             None if control => "isolated",
             None => "ask",

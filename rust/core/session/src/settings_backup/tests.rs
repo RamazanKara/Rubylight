@@ -554,6 +554,12 @@ fn settings_backup_restore_leaves_the_assistant_switches_off_and_says_so() {
             .iter()
             .any(|change| change.item == "assistants")
     };
+    for old in ["mcp_troubleshooting_enabled", "mcp_computer_use_enabled"] {
+        let source = profile();
+        std::fs::write(source.path().join(CONFIG), format!("{old} = true\n")).unwrap();
+        let archive = read(Cursor::new(backup(source.path(), false))).unwrap();
+        assert!(says(&archive, profile().path()), "{old}");
+    }
     let source = with_switches();
     for secrets in [false, true] {
         let archive = read(Cursor::new(backup(source.path(), secrets))).unwrap();

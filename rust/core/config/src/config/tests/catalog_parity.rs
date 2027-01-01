@@ -232,3 +232,20 @@ fn assistant_upgrade_never_widens_access_or_relaxes_limits() {
         }
     }
 }
+
+#[test]
+fn an_unused_display_setting_does_not_opt_in_to_the_signed_in_desktop() {
+    for old in [
+        "",
+        "mcp_computer_use_enabled = false",
+        "mcp_troubleshooting_enabled = true",
+    ] {
+        let c = Config::parse(&format!("{old}\nmcp_spectator_virtual_display = false")).unwrap();
+        assert_eq!(c.get("mcp_local_target", ""), "ask");
+        assert!(!c.mcp_guard_settings().enabled);
+    }
+    let desktop =
+        Config::parse("mcp_computer_use_enabled = true\nmcp_spectator_virtual_display = false")
+            .unwrap();
+    assert_eq!(desktop.get("mcp_local_target", ""), "desktop");
+}

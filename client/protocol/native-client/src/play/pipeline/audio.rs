@@ -14,7 +14,7 @@ pub(super) fn receive(
     stop: &AtomicBool,
 ) {
     let mut stats = Default::default();
-    while !stop.load(Ordering::Acquire) && !live.ended.load(Ordering::Acquire) {
+    while !stop.load(Ordering::Acquire) && live.termination.get().is_none() {
         let active = live.current();
         let sockets = &active.sockets;
         let ring = sockets.rest.lock().unwrap();
@@ -28,7 +28,7 @@ pub(super) fn receive(
         audio.stats = stats;
         let mut revision = super::super::sound_id(sound.track.epoch, sound.format);
         while !stop.load(Ordering::Acquire)
-            && !live.ended.load(Ordering::Acquire)
+            && live.termination.get().is_none()
             && Arc::ptr_eq(&active, &live.current())
         {
             let id = active.audio_epoch_format.load(Ordering::Acquire);
@@ -80,7 +80,13 @@ pub(super) fn receive(
                         _ => {}
                     }
                 }
-                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    // A return replaces the endpoint and with it the ring's sender.
+                    if Arc::ptr_eq(&active, &live.current()) {
+                        return;
+                    }
+                    break;
+                }
                 _ => {}
             }
             audio.flush(now, |bytes| play(now, bytes));

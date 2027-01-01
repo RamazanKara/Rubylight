@@ -10,10 +10,8 @@ pub(super) fn connect(client: &HostClient) -> String {
     let Some(report) = engine::with_session(None, |s| Some(s.timing())) else {
         return ok(Ok(json!({})));
     };
-    ok(client.server_info_https().map(|info| {
-        report.connect(client, info.capabilities);
-        json!({})
-    }))
+    report.connect(client, None);
+    ok(Ok(json!({})))
 }
 
 #[unsafe(no_mangle)]

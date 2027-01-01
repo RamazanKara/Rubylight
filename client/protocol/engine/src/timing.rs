@@ -136,7 +136,8 @@ impl Drop for Report {
     }
 }
 impl Report {
-    pub fn connect<P: 'static>(&self, pc: &Client<P>, caps: HostCapabilities) {
+    pub fn connect<P: 'static>(&self, pc: &Client<P>, caps: impl Into<Option<HostCapabilities>>) {
+        let caps = caps.into();
         self.channel.get_or_init(|| {
             let (tx, rx) = mpsc::sync_channel(4);
             let host = pc.detached();
@@ -148,14 +149,27 @@ impl Report {
                 .name("timing-client".into())
                 .spawn(move || {
                     let _clear = OnExit(&shared);
+                    let mut delay = 1;
+                    let caps = if let Some(caps) = caps {
+                        caps
+                    } else {
+                        loop {
+                            if let Ok(info) = host.server_info_https() {
+                                break info.capabilities;
+                            }
+                            if !retry(&rx, &mut delay) {
+                                return;
+                            }
+                        }
+                    };
                     if !caps.has(Feature::NativeApi) {
                         return;
                     }
-                    let mut delay = 1;
+                    delay = 1;
                     loop {
                         match host.timing_capabilities() {
                             Ok(list) => {
-                                let caps = caps.clone().with_native(&list);
+                                let caps = caps.with_native(&list);
                                 if caps.has(Feature::TimingReport) {
                                     run(host, caps, &shared, &notifications, rx);
                                 }

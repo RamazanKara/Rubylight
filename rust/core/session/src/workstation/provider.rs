@@ -1470,11 +1470,18 @@ impl<P: WorkstationProvider> Coordinator<P> {
         })?;
         let mut policy = Workstation::start(verified, lock_policy);
         policy.generation = generation;
+        // This generation has never admitted a device. If the empty desktop
+        // can't detach, close it before publishing any authority over it.
+        let effects = policy.detach();
+        let detached = self.provider.get().apply_effects(generation, effects);
+        if let Err(error) = detached {
+            return Err(self.close_start(generation, CoordinatorError::CleanupFailed(error)));
+        }
         self.provider_session = Some(session);
         self.policy = Some(policy);
         self.last_evidence = Some(evidence);
-        self.phase = CoordinatorPhase::Active;
-        self.detach().map(drop)
+        self.phase = CoordinatorPhase::Detached;
+        Ok(())
     }
 
     /// The provider's session, once it has proven itself and its isolation.
@@ -2652,6 +2659,10 @@ impl<P: WorkstationProvider> Coordinator<P> {
             self.phase = CoordinatorPhase::Blocked;
             return CoordinatorError::CleanupFailed(cleanup_error);
         }
+        self.close_start(generation, error)
+    }
+
+    fn close_start(&mut self, generation: u64, error: CoordinatorError) -> CoordinatorError {
         let ended = self.provider.get().shutdown(generation);
         match ended {
             Ok(()) => {

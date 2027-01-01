@@ -597,6 +597,27 @@ async fn wait_setup_idle(s: &Setup) {
     .unwrap();
 }
 #[tokio::test]
+async fn registered_idle_work_waits_for_the_password_without_starting_again() {
+    let s = Setup::with(VIEW_BIT);
+    grant_work(&s, true, false, false);
+    services::pretend_password(s.host(), true);
+    for id in 1..=2 {
+        let status = status_json(&s, &s.connection).await;
+        assert_eq!(status["ready"], false);
+        let reply = post_json(
+            &s,
+            &s.connection,
+            wire::SESSION_PATH,
+            session_body("", id, 0, 0, json!({"action":"start"})),
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::OK);
+        assert_eq!(reply.json()["code"], "password_needed");
+    }
+    assert!(!s.host().work_runtime.get().unwrap().is_busy());
+}
+
+#[tokio::test]
 async fn paired_tls_binds_microphone_refusal_and_detaches_on_close() {
     let s = Setup::with(VIEW_BIT);
     let ticket = start(&s).await;

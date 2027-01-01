@@ -379,10 +379,10 @@ const work = process.env.SHOT_WORK || '';
 // The host's sentences while the Windows password is missing (services/startup.rs).
 const passwordStates = {
   'password': 'Windows needs your password before Work can open.',
-  'password-each-time': 'Windows needs your password each time Work opens, because Credential Guard is running on this PC.',
+  'password-each-time': 'Credential Guard is running. Windows may ask for your password each time Work opens.',
   'password-closed': 'The window for your Windows password was closed, so Work did not open.',
-  'password-late': 'Nobody typed the Windows password within two minutes, so Work did not open.',
-  'password-locked': 'This PC was locked, so Windows could not ask for your password. Unlock it first.',
+  'password-late': 'The sign-in window timed out. Try again.',
+  'password-locked': 'This PC was locked. Unlock it and try again.',
   'password-front': 'Another window came to the front, so Windows did not ask for your password.',
   'password-refused': 'Windows did not open Work with this password. Restart the PC, then try again.',
 };
@@ -440,7 +440,7 @@ if (work) {
     const change = (label, ...changes) => ({ label, repair: windows(...changes) });
     const blocks = [
       { id: 'child_sessions_off', detail: 'Windows doesn’t allow a second session beside yours yet.',
-        action: change('Rubylight allows it. Windows then asks for your password once.', 'child_sessions') },
+        action: change('Rubylight allows it. Windows may ask for your password.', 'child_sessions') },
       { id: 'remote_desktop_off', detail: 'Remote Desktop is switched off in Windows, and Work runs on it.',
         action: change('Rubylight switches it on. The Windows firewall stays as it is, so other PCs still can’t connect.', 'remote_desktop') },
       { id: 'clipboard',

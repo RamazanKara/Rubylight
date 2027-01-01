@@ -1540,7 +1540,7 @@
   "mcp_troubleshooting_enabled": "AI アシスタントに配信の問題を調べさせる",
   "work_password": {
     "title": "Windows のパスワードが必要です",
-    "text": "Rubylight はこの PC で 2 つ目のデスクトップを開いています。Windows が専用のウィンドウでパスワードを尋ねます。入力した内容は Windows だけが受け取ります。",
+    "text": "Rubylight はこの PC で 2 つ目のデスクトップを開いています。Windows が専用のウィンドウでパスワードを尋ねます。",
     "button": "パスワードを入力"
   }
 }

@@ -387,6 +387,22 @@ fn serve<F: WindowFactory>(args: HelperArgs, factory: F) -> Result<()> {
         args.host != std::process::id() && !process::is_system() && !process::elevated()?,
         "workstation helper needs a limited user"
     );
+    if args.role == butterpollo_session::workstation::supervisor::Role::Owner {
+        use windows::Win32::System::{Diagnostics::Debug::*, ErrorReporting::*};
+        // This helper hosts Windows' sign-in control. Never initialize our crash
+        // reporter here, and keep WER UI, heap collection and snapshots off.
+        // SAFETY: these flags affect only this process, before loading the control.
+        unsafe {
+            SetErrorMode(THREAD_ERROR_MODE(GetErrorMode()) | SEM_NOGPFAULTERRORBOX);
+            WerSetFlags(WER_FAULT_REPORTING(
+                WER_FAULT_REPORTING_NO_UI
+                    | WER_FAULT_REPORTING_FLAG_NOHEAP.0
+                    | WER_FAULT_REPORTING_FLAG_NO_HEAP_ON_QUEUE
+                    | WER_FAULT_REPORTING_DISABLE_SNAPSHOT_CRASH
+                    | WER_FAULT_REPORTING_DISABLE_SNAPSHOT_HANG,
+            ))?;
+        }
+    }
     let pipe = Arc::new(Pipe::workstation_client(&args.pipe, args.host)?);
     let served = attend(&pipe, args, factory);
     if let Err(error) = &served {

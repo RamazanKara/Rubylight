@@ -1540,7 +1540,7 @@
   "mcp_troubleshooting_enabled": "MI-asszisztens keresheti a streamelési hibákat",
   "work_password": {
     "title": "A Windowsnak szüksége van a jelszavára",
-    "text": "A Rubylight egy második asztalt nyit meg ezen a gépen. A Windows a saját ablakában kéri a jelszót, és csak a Windows látja, mit ír be.",
+    "text": "A Rubylight egy második asztalt nyit meg ezen a gépen. A Windows a saját ablakában kéri a jelszót.",
     "button": "Jelszó megadása"
   }
 }

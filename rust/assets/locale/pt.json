@@ -1540,7 +1540,7 @@
   "mcp_troubleshooting_enabled": "Permitir que um assistente de IA procure problemas de transmissão",
   "work_password": {
     "title": "O Windows precisa da sua palavra-passe",
-    "text": "O Rubylight está a abrir um segundo ambiente de trabalho neste PC. O Windows pede a sua palavra-passe numa janela própria, e só o Windows vê o que escreve.",
+    "text": "O Rubylight está a abrir um segundo ambiente de trabalho neste PC. O Windows pede a sua palavra-passe numa janela própria.",
     "button": "Introduzir a palavra-passe"
   }
 }

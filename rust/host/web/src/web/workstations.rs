@@ -638,7 +638,7 @@ pub(super) fn overview(h: &Shared) -> Option<Value> {
         let phase = state.phase.console_name();
         value["phase"] = json!(phase);
         value["viewer_count"] = json!(state.viewers);
-        value["readiness"] = if phase == "blocked" {
+        value["readiness"] = if phase == "blocked" || services::needs_password(h) {
             json!("blocked")
         } else {
             json!("ready")
@@ -759,7 +759,7 @@ fn repair(kind: SetupRepairKind, blocker: Option<StartupBlocker>) -> Value {
         action.detail = "Work can't start with the saved setup. Check the approved applications, the shared folders and the port, then save it.".to_owned();
     }
     let summary = match kind {
-        EnableChildSessions => "Enable Windows child sessions. Windows then asks for your password once, in its own window on this PC.".to_owned(),
+        EnableChildSessions => "Enable Windows child sessions.".to_owned(),
         DisableClipboardSync => "Turn off clipboard history and cloud sync for the signed-in Windows account. Confirm to change both settings.".to_owned(),
         VerifyRdpListener => "Ask the PC administrator to verify Remote Desktop Services, Network Level Authentication and the local RDP listener on port 3389. Keep firewall protections in place.".to_owned(),
         ConfigureVirtualAudio => "Work plays its sound through Steam Streaming Speakers. Enable it in the Windows sound settings without making it a default device, or turn off playback. The microphone needs no virtual device.".to_owned(),
@@ -791,8 +791,11 @@ fn next_step(
 }
 
 /// Put the reason of the last refused start on the row it belongs to.
-fn name_refusal(h: &Shared, checks: &mut [Check]) {
+fn name_refusal(h: &Shared, local: bool, checks: &mut [Check]) {
     let readiness_msg = services::readiness(&h.directory);
+    if !local && services::named(readiness_msg) == Some("password") {
+        return;
+    }
     let clipboard_already_blocked = checks
         .iter()
         .any(|c| c.id == "clipboard" && c.state == State::Blocked);
@@ -840,6 +843,7 @@ fn name_refusal(h: &Shared, checks: &mut [Check]) {
 
 fn enrich(
     h: &Shared,
+    local: bool,
     value: &mut Value,
     discovery: ProviderHints,
     guidance: Option<SetupRepairKind>,
@@ -852,6 +856,20 @@ fn enrich(
     value["provisioning_revision"] = json!(services::provisioning_revision(h));
     let configured = services::provisioning(h);
     let (mut state, mut message) = services::setup_state(h);
+    // A successful check may have registered a kept desktop during discovery.
+    // Read the actual phase, cleanup and access together before interpreting its journal.
+    let runtime = h.work_runtime.get();
+    if value["session"].is_null()
+        && let Some(runtime) = &runtime
+    {
+        let status = runtime
+            .management(h, Management::Status)
+            .map_err(|_| AccessError::Unavailable)?;
+        value
+            .as_object_mut()
+            .ok_or(AccessError::Unavailable)?
+            .extend(status.as_object().ok_or(AccessError::Unavailable)?.clone());
+    }
     // A new check says nothing new while one runs.
     let answers = state != "checking";
     if let Err(reason) = configured.as_ref() {
@@ -862,8 +880,6 @@ fn enrich(
         value["session"]["phase"].as_str(),
         Some("starting" | "active" | "detached" | "ending")
     );
-    // A check can pass and keep its session while this view is made, which then has none to show.
-    let open = open || value["session"].is_null() && matches!(state, "checking" | "ready");
     let recovery = services::cleanup_pending(h, open) || value["repair"]["id"] == "retry_cleanup";
     let isolation_lost = !recovery && value["session"]["phase"] == "blocked";
     if recovery {
@@ -881,7 +897,6 @@ fn enrich(
         .flatten();
     let unreadable = configured.as_ref().err().copied();
     let policy = configured.unwrap_or_default();
-    let runtime = h.work_runtime.get();
     if runtime.is_some() && state == "unconfigured" {
         state = "ready";
         message = "Work is ready.".into();
@@ -921,7 +936,8 @@ fn enrich(
         .collect();
     value["setup_state"] = json!(state);
     // Where the question for the Windows password stands, while a check asks for it.
-    if state == "checking"
+    if local
+        && state == "checking"
         && let Some(asking) = services::asking(h)
     {
         value["asking"] = json!(asking.code());
@@ -936,6 +952,9 @@ fn enrich(
             .or_else(|| Some(services::readiness(&h.directory)))
             .and_then(services::named)
     };
+    if !local && refusal == Some("password") {
+        value["setup_message"] = json!(obstacles::AT_THE_PC);
+    }
     use services::WindowsRequirement;
     if matches!(
         discovery.missing,
@@ -981,6 +1000,9 @@ fn enrich(
     );
     if discovery.missing.is_some() {
         obstacles::without_windows_changes(&mut list);
+    }
+    if !local {
+        obstacles::at_the_pc_only(&mut list);
     }
     value["one_press"] = json!(obstacles::one_press(&list));
     value["obstacles"] = json!(list);
@@ -1200,7 +1222,12 @@ pub(super) async fn store_apps(method: Method) -> Response {
     }
 }
 
-pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Response {
+pub(super) async fn handle(
+    h: Shared,
+    local: bool,
+    mut method: Method,
+    mut body: Bytes,
+) -> Response {
     if cfg!(target_os = "macos") {
         if method != Method::GET || !body.is_empty() {
             return error(
@@ -1302,6 +1329,17 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
         && let Ok(command) = serde_json::from_slice::<SetupCommand>(&body)
     {
         use SetupRepairKind::*;
+        if !local
+            && matches!(
+                command,
+                SetupCommand::Repair {
+                    repair_id: AskForPassword,
+                    ..
+                }
+            )
+        {
+            return error(StatusCode::FORBIDDEN, obstacles::AT_THE_PC);
+        }
         #[cfg(target_os = "linux")]
         if matches!(
             command,
@@ -1390,7 +1428,7 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
             if status {
                 let (discovery, checks) = discover(&h);
                 value["checks"] = json!(checks);
-                enrich(&h, &mut value, discovery, guidance)
+                enrich(&h, local, &mut value, discovery, guidance)
                     .map_err(|_| rubylight_native_api::error::ErrorCode::Internal)?;
                 let config = h
                     .config
@@ -1451,7 +1489,7 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
     let result = tokio::task::spawn_blocking(move || -> Result<Value, AccessError> {
         let Some(request) = update else {
             let (discovery, mut checks) = discover(&h);
-            name_refusal(&h, &mut checks);
+            name_refusal(&h, local, &mut checks);
             let background_mode = {
                 let config = h.config.read().map_err(|_| AccessError::Unavailable)?;
                 match mode::parse(config.get(mode::KEY, "")) {
@@ -1468,7 +1506,7 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
                 "enabled": false, "checks": checks, "access": access,
                 "background_mode": background_mode, "background_start": background_start(&h),
             });
-            enrich(&h, &mut value, discovery, guidance)?;
+            enrich(&h, local, &mut value, discovery, guidance)?;
             attach_agent_hud(&h, &mut value);
             return Ok(value);
         };
@@ -1955,8 +1993,7 @@ mod tests {
     }
 
     #[cfg(any(windows, target_os = "linux"))]
-    #[test]
-    fn an_open_session_is_no_leftover_and_its_missing_application_is_named() {
+    fn with_journal() -> butterpollo_stream::state::test_support::Fixture {
         use butterpollo_stream::state::test_support::Fixture;
         use butterpollo_stream::workstation::recovery::{Mutation, RecoveryJournalV2, Step};
         // By its real name: Work takes no short one ("RUNNER~1") for its settings.
@@ -1972,9 +2009,27 @@ mod tests {
         RecoveryJournalV2::open(&f.host.directory)
             .and_then(|mut journal| journal.prepare(1, vec![note]))
             .unwrap();
+        f
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn unregistered_journal_not_masked_as_ready() {
+        let f = with_journal();
+        services::pretend_checked(&f.host, &[]);
+        let page = setup_page(&f.host, &unavailable(), Value::Null);
+        assert_eq!(page["setup_state"], "blocked");
+        assert_eq!(page["repair"]["id"], "retry_cleanup");
+        assert!(!page["obstacles"].as_array().unwrap().is_empty());
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn an_open_session_is_no_leftover_and_its_missing_application_is_named() {
+        let f = with_journal();
         let said = |phase: &str, repair: Value| {
             let mut value = json!({"session": {"phase": phase}, "repair": repair});
-            enrich(&f.host, &mut value, unavailable().hints(), None).unwrap();
+            enrich(&f.host, true, &mut value, unavailable().hints(), None).unwrap();
             let message = value["setup_message"].as_str().unwrap().to_owned();
             let offered = value["repair"]["id"] == "retry_cleanup";
             assert_eq!(message.starts_with("Work cleanup is pending"), offered);
@@ -1996,11 +2051,6 @@ mod tests {
                 assert!(message.starts_with(expected), "{phase}: {message}");
                 assert_eq!(said(phase, left_over()), None, "{phase}");
             }
-            let page = setup_page(&f.host, &unavailable(), Value::Null);
-            assert_eq!(
-                page["setup_state"], "ready",
-                "a view begun during the check"
-            );
             // Without a session the same note is what one left behind.
             for phase in ["idle", "blocked"] {
                 assert_eq!(said(phase, Value::Null), None, "{phase}");
@@ -2052,9 +2102,9 @@ mod tests {
 
     fn setup_page(host: &Shared, discovery: &Discovery, session: Value) -> Value {
         let mut checks = discovery.checks();
-        name_refusal(host, &mut checks);
+        name_refusal(host, true, &mut checks);
         let mut value = json!({ "checks": checks, "session": session });
-        enrich(host, &mut value, discovery.hints(), None).unwrap();
+        enrich(host, true, &mut value, discovery.hints(), None).unwrap();
         value
     }
 
@@ -2261,6 +2311,16 @@ mod tests {
             let detail = obstacles[0]["detail"].as_str().unwrap();
             assert_eq!(detail.contains("each time"), each_time, "{detail}");
             assert_eq!(page.get("asking"), None, "nothing is asked right now");
+            let mut checks = prepared().checks();
+            name_refusal(&f.host, false, &mut checks);
+            let mut remote = json!({"checks": checks});
+            enrich(&f.host, false, &mut remote, prepared().hints(), None).unwrap();
+            assert_eq!(remote["setup_message"], obstacles::AT_THE_PC);
+            assert!(!remote.to_string().contains("Credential Guard"));
+            let action = &remote["obstacles"][0]["action"];
+            assert!(action["repair"].is_null());
+            assert_eq!(action["label"], obstacles::AT_THE_PC);
+            assert!(!remote.to_string().contains("ask_for_password"));
         }
     }
 
@@ -2493,7 +2553,7 @@ mod tests {
         //    with a unique monotonic pending_request_id.
         request_control(1);
         let initial = crate::test_support::value(
-            handle(Arc::clone(&f.host), Method::GET, Bytes::new()).await,
+            handle(Arc::clone(&f.host), true, Method::GET, Bytes::new()).await,
             StatusCode::OK,
         )
         .await;
@@ -2512,7 +2572,7 @@ mod tests {
             Bytes::from_static(br#"{"action":"approve_agent"}"#),
             Bytes::from_static(br#"{"action":"approve_agent","request_id":"req-999"}"#),
         ] {
-            let resp = handle(Arc::clone(&f.host), Method::POST, bad_approve).await;
+            let resp = handle(Arc::clone(&f.host), true, Method::POST, bad_approve).await;
             assert_eq!(resp.status(), StatusCode::CONFLICT);
         }
 
@@ -2521,6 +2581,7 @@ mod tests {
         let approved = crate::test_support::value(
             handle(
                 Arc::clone(&f.host),
+                true,
                 Method::POST,
                 Bytes::from(
                     serde_json::to_vec(&json!({
@@ -2541,6 +2602,7 @@ mod tests {
         let paused = crate::test_support::value(
             handle(
                 Arc::clone(&f.host),
+                true,
                 Method::POST,
                 Bytes::from_static(br#"{"action":"pause_agent"}"#),
             )
@@ -2553,6 +2615,7 @@ mod tests {
         let killed = crate::test_support::value(
             handle(
                 Arc::clone(&f.host),
+                true,
                 Method::POST,
                 Bytes::from_static(br#"{"action":"takeover_agent"}"#),
             )
@@ -2566,6 +2629,7 @@ mod tests {
         let reset = crate::test_support::value(
             handle(
                 Arc::clone(&f.host),
+                true,
                 Method::POST,
                 Bytes::from_static(br#"{"action":"reset_agent"}"#),
             )
@@ -2580,6 +2644,7 @@ mod tests {
         let denied = crate::test_support::value(
             handle(
                 Arc::clone(&f.host),
+                true,
                 Method::POST,
                 Bytes::from_static(br#"{"action":"deny_agent"}"#),
             )

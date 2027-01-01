@@ -1540,7 +1540,7 @@
   "mcp_troubleshooting_enabled": "Bir yapay zekâ asistanının yayın sorunlarını bulmasına izin ver",
   "work_password": {
     "title": "Windows parolanıza ihtiyaç duyuyor",
-    "text": "Rubylight bu bilgisayarda ikinci bir masaüstü açıyor. Windows parolanızı kendi penceresinde sorar ve yazdıklarınızı yalnızca Windows görür.",
+    "text": "Rubylight bu bilgisayarda ikinci bir masaüstü açıyor. Windows parolanızı kendi penceresinde sorar.",
     "button": "Parolayı gir"
   }
 }

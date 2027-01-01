@@ -668,7 +668,6 @@ impl<L: Launcher> SupervisedDesktop<L> {
     /// later session opens without a question, and without the applications in `unopened`.
     pub fn keep(&mut self, unopened: &[u64]) {
         self.kept = true;
-        self.prompt = false;
         for &id in unopened {
             self.launcher.forget_application(id);
         }
@@ -709,7 +708,9 @@ impl<L: Launcher> SupervisedDesktop<L> {
         let opening = self.launcher.opening();
         let Status::Connected { child } = owner.call(Command::Open {
             parent,
-            prompt: self.prompt,
+            // The local press authorizes one question, including when a later
+            // sound failure causes an automatic retry with fewer extras.
+            prompt: std::mem::take(&mut self.prompt),
         })?
         else {
             return Err(ProviderError::Unavailable);
@@ -1003,10 +1004,12 @@ impl<L: Launcher> ChildDesktop for SupervisedDesktop<L> {
                 // confirmed and only the helper itself does not leave.
                 owner.handle.stop();
             }
-            // The helper may refuse for good a session that Windows closes a little later, and
-            // its answer may be lost. Then Windows' own answer decides, now or at a later try.
-            // Until then the generation stays, so that nothing opens beside its session.
-            let patient = ended.is_ok() || !self.end_failed;
+            // An unnamed refusal from a live helper can mean WTS has yet
+            // to disconnect. Give that helper time to continue the verified
+            // close. A final refusal (e.g. audio failure) or lost reply
+            // still gets one full wait for Windows to finish on its own.
+            let final_answer = owner.lost || owner.acknowledged || self.last_word.is_some();
+            let patient = ended.is_ok() || (!self.end_failed && final_answer);
             if let Err(open) = self.launcher.verify_closed(&owner.handle, patient) {
                 self.end_failed = true;
                 return Err(ended.err().unwrap_or(open));

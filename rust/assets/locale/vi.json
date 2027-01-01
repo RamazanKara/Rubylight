@@ -1540,7 +1540,7 @@
   "mcp_troubleshooting_enabled": "Cho phép trợ lý AI tìm sự cố stream",
   "work_password": {
     "title": "Windows cần mật khẩu của bạn",
-    "text": "Rubylight đang mở một màn hình nền thứ hai trên PC này. Windows sẽ hỏi mật khẩu trong cửa sổ riêng và chỉ Windows thấy những gì bạn nhập.",
+    "text": "Rubylight đang mở một màn hình nền thứ hai trên PC này. Windows sẽ hỏi mật khẩu trong cửa sổ riêng.",
     "button": "Nhập mật khẩu"
   }
 }

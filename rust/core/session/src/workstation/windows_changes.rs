@@ -384,7 +384,7 @@ impl<W: Windows> Changes<W> {
             failed.push("settings from a newer version");
         }
         for change in note.known().cloned().collect::<Vec<_>>() {
-            let result = match self.put_one_back(&change) {
+            let result = match self.put_one_back(&change, uninstall, &mut failed) {
                 Ok(false) => {
                     away = true;
                     if uninstall && !failed.contains(&change.switch.name()) {
@@ -406,6 +406,12 @@ impl<W: Windows> Changes<W> {
             }
         }
         if !failed.is_empty() {
+            if uninstall
+                && self.firewall_unknown()
+                && !failed.contains(&Switch::RemoteDesktop.name())
+            {
+                failed.push(Switch::RemoteDesktop.name());
+            }
             let mut reason = failed.join(", ");
             if uninstall && away {
                 reason.push_str(". The clipboard settings belong to another Windows account. Ask that person to sign in first");
@@ -416,7 +422,12 @@ impl<W: Windows> Changes<W> {
     }
 
     /// Whether `change` is over, one way or the other.
-    fn put_one_back(&self, change: &Change) -> io::Result<bool> {
+    fn put_one_back(
+        &self,
+        change: &Change,
+        uninstall: bool,
+        failed: &mut Vec<&'static str>,
+    ) -> io::Result<bool> {
         let &Change {
             switch,
             before,
@@ -449,6 +460,16 @@ impl<W: Windows> Changes<W> {
                 opened,
                 "somebody needs what Work changed, so it stays"
             );
+            // Off hands the setting over. Uninstall must name every switch it
+            // leaves enabled, even when the owner process is already gone.
+            if uninstall {
+                if !opened {
+                    return Err(io::Error::other("still in use"));
+                }
+                // A new firewall exception is a permanent handover, even
+                // if the uninstaller is run again after other users leave.
+                failed.push(switch.name());
+            }
             return Ok(true);
         }
         self.windows.set(switch, account, before)?;
@@ -646,6 +667,42 @@ mod tests {
         pc.put((ClipboardSync, Some("ann".into())), Some(1));
         assert!(pc.turn_off().unwrap());
         assert_eq!(pc.all(), [Some(0), Some(0), Some(1), Some(1)]);
+    }
+
+    #[test]
+    fn uninstall_does_not_silently_leave_rdp_enabled_when_in_use() {
+        let pc = Pc::new();
+        pc.work().make(&ALL).unwrap();
+        pc.in_use
+            .borrow_mut()
+            .extend([ChildSessions, RemoteDesktop]);
+        let left = pc.work().uninstall().unwrap_err().to_string();
+        for switch in [ChildSessions, RemoteDesktop] {
+            assert!(left.contains(switch.name()), "{left}");
+        }
+        assert!(pc.noted());
+        assert_eq!(pc.all(), [Some(1), Some(0), Some(1), None]);
+        pc.in_use.borrow_mut().clear();
+        pc.work().uninstall().unwrap();
+        assert!(!pc.noted());
+        assert_eq!(pc.all(), [Some(0), Some(1), Some(1), None]);
+    }
+
+    #[test]
+    fn uninstall_names_a_firewall_handover_even_beside_a_busy_child() {
+        for now in [Some(true), None] {
+            let pc = Pc::new();
+            pc.work().make(&[RemoteDesktop, ChildSessions]).unwrap();
+            pc.in_use.borrow_mut().push(ChildSessions);
+            pc.reachable.set(now);
+            let left = pc.work().uninstall().unwrap_err().to_string();
+            assert!(left.contains(ChildSessions.name()) && left.contains(RemoteDesktop.name()));
+            pc.in_use.borrow_mut().clear();
+            pc.reachable.set(Some(false));
+            pc.work().uninstall().unwrap();
+            assert_eq!(pc.at(RemoteDesktop), Some(0));
+            assert!(!pc.noted());
+        }
     }
 
     #[test]

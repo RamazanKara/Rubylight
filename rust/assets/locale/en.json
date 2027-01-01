@@ -1589,7 +1589,7 @@
   "mcp_troubleshooting_enabled": "Let an AI assistant find stream problems",
   "work_password": {
     "title": "Windows needs your password",
-    "text": "Rubylight is opening a second desktop on this PC. Windows asks for your password in its own window, and only Windows sees what you type.",
+    "text": "Rubylight is opening a second desktop on this PC. Windows asks for your password in its own window.",
     "button": "Enter the password"
   }
 }

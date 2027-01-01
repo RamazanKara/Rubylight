@@ -6,16 +6,12 @@ use axum::{
     extract::{Request, State},
     http::StatusCode,
 };
-use butterpollo_session::{
-    native::VIEW,
-    state::Client,
-    workstation::native::{self, CallerGrant, Facts},
-};
+use butterpollo_session::native::VIEW;
 use butterpollo_stream::{
     state::Shared,
     tls::Connection,
     workstation::{
-        runtime::{Request as Operation, access_path},
+        runtime::{Request as Operation, access_path, before_the_password},
         services,
     },
 };
@@ -46,51 +42,6 @@ pub(super) fn offered(h: &Shared, c: &Connection) -> bool {
 /// then too, and its start is answered with that.
 fn there(h: &Shared) -> bool {
     h.work_runtime.get().is_some() || services::needs_password(h)
-}
-
-/// What a device hears while Work waits for the password: nothing runs, and a start needs
-/// somebody at the PC.
-fn before_the_password(
-    h: &Shared,
-    c: &Connection,
-    client: &Client,
-    r: &Operation,
-) -> Result<serde_json::Value, ErrorCode> {
-    if !services::needs_password(h) {
-        return Err(ErrorCode::PermissionRequired);
-    }
-    let path = access_path(c.peer);
-    let paired = h.paired.read().map_err(|_| ErrorCode::Internal)?;
-    let grant = match h
-        .work_access
-        .control_evidence(&paired.clients, client, path)
-    {
-        Some(access) => CallerGrant::control(&access),
-        None => h
-            .work_access
-            .viewer_evidence(&paired.clients, client, path)
-            .map(|access| CallerGrant::viewer(&access))
-            .ok_or(ErrorCode::PermissionRequired)?,
-    };
-    drop(paired);
-    let answer = match r {
-        Operation::Status => serde_json::to_value(native::status(&grant, &Facts::absent(), &[])),
-        Operation::Session(wire::SessionRequest {
-            request_id,
-            action: wire::SessionAction::Start {},
-            ..
-        }) if grant.can_control() => {
-            let message = services::password_at_the_pc(h);
-            serde_json::to_value(wire::SessionReply::Refused {
-                request_id: *request_id,
-                reason: wire::RefusalReason::RevisionConflict,
-                message: message.into(),
-                code: rubylight_native_api::workstation_refusals::code_for(message).map(Into::into),
-            })
-        }
-        _ => return Err(ErrorCode::NoSession),
-    };
-    answer.map_err(|_| ErrorCode::Internal)
 }
 
 fn failure(code: ErrorCode) -> Failure {
@@ -165,7 +116,7 @@ async fn dispatch(h: Shared, c: Connection, r: Operation) -> Reply {
             return Err(failure(ErrorCode::PermissionRequired));
         }
         let Some(runtime) = h.work_runtime.get() else {
-            return before_the_password(&h, &c, &client, &r).map_err(failure);
+            return before_the_password(&h, &client, access_path(c.peer), &r).map_err(failure);
         };
         runtime
             .request(&h, &client, access_path(c.peer), r, &flag)

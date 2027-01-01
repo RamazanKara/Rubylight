@@ -166,7 +166,6 @@
 "A device stopped answering": "Устройство перестало отвечать",
 "A device that is not paired": "Устройство без сопряжения",
 "A device that still has a remote monitor can resume or disconnect it.": "Устройство, у которого ещё есть удалённый монитор, может возобновить или отключить его.",
-"A device wants to start Work. Open the Work page in the Rubylight console on this PC and enter the password.": "Устройство хочет запустить «Работу». Откройте страницу «Работа» в консоли Rubylight на этом ПК и введите пароль.",
 "A device was removed": "Устройство удалено",
 "A device’s display layout": "Расположение дисплеев устройства",
 "A finished hardware encoder probe is unavailable. Check again after startup.": "Законченной проверки аппаратного кодировщика нет. Проверьте снова после запуска.",
@@ -215,7 +214,7 @@
 "A shared folder named \"{name}\" is already listed.": "Общая папка «{name}» уже есть в списке.",
 "A shared folder named \"{trimmedName}\" is already listed.": "Общая папка «{trimmedName}» уже есть в списке.",
 "A small Rubylight window is on top there. Press its button, and Windows asks for your password.": "Там поверх всех окон открыто небольшое окно Rubylight. Нажмите в нём кнопку, и Windows запросит пароль.",
-"A small window opens on the PC’s screen, and from there Windows asks for your password. Rubylight doesn’t see or save it.": "На экране ПК откроется небольшое окно, и из него Windows запросит пароль. Rubylight его не видит и не сохраняет.",
+"A small window opens on the PC’s screen, and from there Windows asks for your password.": "На экране ПК откроется небольшое окно, и из него Windows запросит пароль.",
 "A stream did not stop in time": "Трансляция не остановилась вовремя",
 "A stream ended": "Трансляция закончилась",
 "A stream ended on an encoder error": "Трансляция завершилась из-за ошибки кодировщика",
@@ -277,12 +276,7 @@
 "Access revoked": "Доступ отозван",
 "Access saved": "Доступ сохранён",
 "Access was removed": "Доступ отозван",
-"Access will be removed from {grantedDevices} device: || Access will be removed from {grantedDevices} devices:": {
-"few": "Доступ потеряют {grantedDevices} устройства:",
-"many": "Доступ потеряют {grantedDevices} устройств:",
-"one": "Доступ потеряет {grantedDevices} устройство:",
-"other": "Доступ потеряет {grantedDevices} устройства:"
-},
+"Access will be removed from {grantedDevices} device: || Access will be removed from {grantedDevices} devices:": {"few":"Доступ потеряют {grantedDevices} устройства:","many":"Доступ потеряют {grantedDevices} устройств:","one":"Доступ потеряет {grantedDevices} устройство:","other":"Доступ потеряет {grantedDevices} устройства:"},
 "Account created": "Учётная запись создана",
 "Action needed": "Требуется действие",
 "Action to take if no matching window reopens within 5 seconds.": "Что делать, если подходящее окно не открылось снова в течение 5 секунд.",
@@ -521,12 +515,7 @@
 "Applications that will be closed:": "Закроются приложения:",
 "Applied": "Применено",
 "Applied Work changes require a Windows restart before isolated sessions can start.": "После изменения настроек функции «Работа» перезагрузите Windows, чтобы запускать изолированные сеансы.",
-"Applied {changes} change {at}. || Applied {changes} changes {at}.": {
-"few": "Применено {changes} изменения {at}.",
-"many": "Применено {changes} изменений {at}.",
-"one": "Применено {changes} изменение {at}.",
-"other": "Применено {changes} изменения {at}."
-},
+"Applied {changes} change {at}. || Applied {changes} changes {at}.": {"few":"Применено {changes} изменения {at}.","many":"Применено {changes} изменений {at}.","one":"Применено {changes} изменение {at}.","other":"Применено {changes} изменения {at}."},
 "Applied. It counts from the next stream.": "Применено. Действует со следующей трансляции.",
 "Applies ITU-R BT.2446-1 Method B based on the display peak brightness (400-2000 nits, default 1000). Affects SDR streams of HDR desktops only. Takes effect on the next stream.": "Использует ITU-R BT.2446-1, метод B, по пиковой яркости дисплея (400–2000 нит, по умолчанию 1000). Действует только для трансляций SDR с рабочего стола HDR. Применяется со следующей трансляции.",
 "Applies after a restart": "Действует после перезапуска",
@@ -1398,12 +1387,7 @@
 "Covers from IGDB, found through LizardByte’s GameDB.": "Обложки из IGDB, найденные через GameDB от LizardByte.",
 "Covers from SteamGridDB": "Обложки из SteamGridDB",
 "Covers from SteamGridDB, made by its community.": "Обложки из SteamGridDB, созданные его сообществом.",
-"Covers {monitorsCovered} physical display ({mode}). || Covers {monitorsCovered} physical displays ({mode}).": {
-"few": "Закрыто {monitorsCovered} физических дисплея ({mode}).",
-"many": "Закрыто {monitorsCovered} физических дисплеев ({mode}).",
-"one": "Закрыт {monitorsCovered} физический дисплей ({mode}).",
-"other": "Закрыто {monitorsCovered} физического дисплея ({mode})."
-},
+"Covers {monitorsCovered} physical display ({mode}). || Covers {monitorsCovered} physical displays ({mode}).": {"few":"Закрыто {monitorsCovered} физических дисплея ({mode}).","many":"Закрыто {monitorsCovered} физических дисплеев ({mode}).","one":"Закрыт {monitorsCovered} физический дисплей ({mode}).","other":"Закрыто {monitorsCovered} физического дисплея ({mode})."},
 "Crash reports": "Отчёты о сбоях",
 "Crashed in": "Сбой в",
 "Create PIN": "Создать PIN-код",
@@ -1421,6 +1405,7 @@
 "Creating or editing shared profiles requires Host control.": "Чтобы создавать и менять общие профили, нужно разрешение «Управление хостом».",
 "Creating the link failed": "Не удалось создать ссылку",
 "Creating the token failed": "Не удалось создать токен",
+"Credential Guard is running. Windows may ask for your password each time Work opens.": "Запущен Credential Guard. Windows может запрашивать пароль при каждом открытии раздела «Работа».",
 "Crops the Windows title bar and borders. Custom in-game title bars remain visible.": "Обрезает заголовок и рамку окна Windows. Собственные заголовки игры остаются видны.",
 "Ctrl": "Ctrl",
 "Ctrl + Alt + Backspace": "Ctrl + Alt + Backspace",
@@ -1827,7 +1812,7 @@
 "Enable Ubisoft Connect library to use this setting.": "Чтобы использовать эту настройку, включите «Библиотека Ubisoft Connect».",
 "Enable WebRTC server to use this setting.": "Чтобы использовать эту настройку, включите «Сервер WebRTC».",
 "Enable Windows child sessions": "Включить дочерние сеансы Windows",
-"Enable Windows child sessions. Windows then asks for your password once, in its own window on this PC.": "Включить дочерние сеансы Windows. После этого Windows один раз запросит пароль в собственном окне на этом ПК.",
+"Enable Windows child sessions.": "Включить дочерние сеансы Windows.",
 "Enable native Windows child-session support so Work runs in an isolated session beside the local desktop.": "Включить встроенную в Windows поддержку дочерних сеансов, чтобы «Работа» шла в изолированном сеансе рядом с локальным рабочим столом.",
 "Enable playback on Steam Streaming Microphone.": "Включите воспроизведение на Steam Streaming Microphone.",
 "Enable this device in Devices to grant Work access.": "Чтобы выдать доступ к «Работа», включите это устройство на странице «Устройства».",
@@ -1978,12 +1963,7 @@
 "Every 2 seconds": "Каждые 2 секунды",
 "Every 5 seconds": "Каждые 5 секунд",
 "Every 6 hours": "Каждые 6 часов",
-"Every connection from this device ends. The running app stays open, and a device can connect again. || {names}: every connection from them ends. The running app stays open, and a device can connect again.": {
-"few": "{names}: все их подключения завершатся. Запущенное приложение останется открытым, и устройства смогут подключиться снова.",
-"many": "{names}: все их подключения завершатся. Запущенное приложение останется открытым, и устройства смогут подключиться снова.",
-"one": "{names}: все подключения завершатся. Запущенное приложение останется открытым. Подключиться снова можно в любое время.",
-"other": "{names}: все их подключения завершатся. Запущенное приложение останется открытым, и устройства смогут подключиться снова."
-},
+"Every connection from this device ends. The running app stays open, and a device can connect again. || {names}: every connection from them ends. The running app stays open, and a device can connect again.": {"few":"{names}: все их подключения завершатся. Запущенное приложение останется открытым, и устройства смогут подключиться снова.","many":"{names}: все их подключения завершатся. Запущенное приложение останется открытым, и устройства смогут подключиться снова.","one":"{names}: все подключения завершатся. Запущенное приложение останется открытым. Подключиться снова можно в любое время.","other":"{names}: все их подключения завершатся. Запущенное приложение останется открытым, и устройства смогут подключиться снова."},
 "Every connection from this device ends. The running app stays open, and the device can connect again.": "Все подключения этого устройства завершатся. Запущенное приложение останется открытым, и устройство сможет подключиться снова.",
 "Every installed game is added by itself and removed when you uninstall it.": "Каждая установленная игра добавляется сама и убирается, когда вы её удаляете.",
 "Every installed game is in your library": "Все установленные игры уже в библиотеке",
@@ -2417,6 +2397,7 @@
 "If 4K HDR feels slower, try D3D11.": "Если 4K HDR работает медленнее, попробуйте D3D11.",
 "If <device/> rejected the PIN, start pairing on that device again and enter the new PIN here.": "Если <device/> отклоняет PIN-код, начните сопряжение на нём заново и введите здесь новый.",
 "If Steam was already open, games may start without the limit. Put this into the game’s launch options in Steam:": "Если Steam уже был открыт, игры могут запускаться без ограничения. Добавьте это в параметры запуска игры в Steam:",
+"If Windows offers to remember your password, you decide. Rubylight does not save it.": "Если Windows предложит запомнить пароль, решать вам. Rubylight не сохраняет пароль.",
 "If a USB device does not appear, restart this PC once.": "Если USB-устройство не появляется, перезагрузите этот ПК один раз.",
 "If a game drifts the camera or cursor with no input, switch to DualSense with waveform haptics (USB/IP) or Xbox Series.": "Если в игре камера или курсор движутся сами, выберите DualSense с волновой отдачей (USB/IP) или Xbox Series.",
 "If a physical monitor lacks the requested resolution, Rubylight keeps its native mode and scales the video. Virtual displays always match the client unless Fixed resolution is chosen.": "Если физический монитор не поддерживает запрошенное разрешение, Rubylight оставляет его собственный режим и масштабирует видео. Виртуальные дисплеи всегда соответствуют клиенту, если не выбрано «Фиксированное разрешение».",
@@ -2594,12 +2575,7 @@
 "It is disconnected and removed. The device must pair again before it can stream.": "Устройство отключится и будет удалено. Чтобы снова получать трансляцию, ему понадобится новое сопряжение.",
 "It is not installed on this PC. If you install it again, bring it back with Restore removed games under Where your games come from.": "Она не установлена на этом ПК. Если установите её снова, верните её через «Вернуть убранные игры» в разделе «Откуда берутся ваши игры».",
 "It is removed from the library and devices can no longer start it. This can’t be undone.": "Она удаляется из библиотеки, и устройства больше не смогут её запускать. Отменить это нельзя.",
-"It leaves the library, and no sync adds it back. A removed game can be restored under Where your games come from. || They leave the library, and no sync adds them back. A removed game can be restored under Where your games come from.": {
-"few": "Игры исчезнут из библиотеки, и синхронизация их не вернёт. Убранную игру можно вернуть в разделе «Откуда берутся ваши игры».",
-"many": "Игры исчезнут из библиотеки, и синхронизация их не вернёт. Убранную игру можно вернуть в разделе «Откуда берутся ваши игры».",
-"one": "Выбранное исчезнет из библиотеки, и синхронизация его не вернёт. Убранную игру можно вернуть в разделе «Откуда берутся ваши игры».",
-"other": "Игры исчезнут из библиотеки, и синхронизация их не вернёт. Убранную игру можно вернуть в разделе «Откуда берутся ваши игры»."
-},
+"It leaves the library, and no sync adds it back. A removed game can be restored under Where your games come from. || They leave the library, and no sync adds them back. A removed game can be restored under Where your games come from.": {"few":"Игры исчезнут из библиотеки, и синхронизация их не вернёт. Убранную игру можно вернуть в разделе «Откуда берутся ваши игры».","many":"Игры исчезнут из библиотеки, и синхронизация их не вернёт. Убранную игру можно вернуть в разделе «Откуда берутся ваши игры».","one":"Выбранное исчезнет из библиотеки, и синхронизация его не вернёт. Убранную игру можно вернуть в разделе «Откуда берутся ваши игры».","other":"Игры исчезнут из библиотеки, и синхронизация их не вернёт. Убранную игру можно вернуть в разделе «Откуда берутся ваши игры»."},
 "It may have been deleted.": "Возможно, оно удалено.",
 "It was ended from this console or by the host.": "завершено из этой консоли или хостом",
 "It was signed out and its apps are closed.": "Выполнен выход, её приложения закрыты.",
@@ -3268,7 +3244,6 @@
 "Nobody is here right now.": "Сейчас здесь никого нет.",
 "Nobody is signed in at the PC itself.": "За самим ПК никто не вошёл в систему.",
 "Nobody joined or returned in time.": "Никто не успел войти или вернуться.",
-"Nobody typed the Windows password within two minutes, so Work did not open.": "За две минуты никто не ввёл пароль Windows, поэтому «Работа» не открылась.",
 "None": "Нет",
 "None of the package's applications starts any of: {value}.": "Ни одно приложение пакета не запускает ничего из списка: {value}.",
 "None of the package's applications starts {value}.": "Ни одно приложение пакета не запускает {value}.",
@@ -3413,12 +3388,7 @@
 "On-screen overlay menu rendered by this PC so any client can change audio and stream options mid-game.": "Меню поверх изображения, которое рисует этот ПК: с любого клиента можно менять настройки звука и трансляции, не выходя из игры.",
 "Once Nightjar is on the device, choose Scan QR code here.": "Когда Nightjar будет на устройстве, выберите здесь «По QR-коду».",
 "Once ready, the game closes after 2 minutes if nobody joins.": "После запуска игра закроется через 2 минуты, если никто не войдёт.",
-"Once, last {lastSeen} || {count} times, last {lastSeen}": {
-"few": "{count} раза, последний {lastSeen}",
-"many": "{count} раз, последний {lastSeen}",
-"one": "{count} раз, последний {lastSeen}",
-"other": "{count} раза, последний {lastSeen}"
-},
+"Once, last {lastSeen} || {count} times, last {lastSeen}": {"few":"{count} раза, последний {lastSeen}","many":"{count} раз, последний {lastSeen}","one":"{count} раз, последний {lastSeen}","other":"{count} раза, последний {lastSeen}"},
 "One always-on computer at home is enough to wake this PC from anywhere.": "Чтобы разбудить этот ПК откуда угодно, достаточно одного постоянно включённого компьютера дома.",
 "One device at a time, with one controller and stereo sound, and not while Work is in use. The game stays closed while a controller is connected to this PC or used in another stream. Connecting one later ends the game. So does a change of this PC’s speakers, which an ordinary stream to another device usually makes when it starts and ends. Progress the game has not saved is lost.": "Играть может одно устройство за раз, с одним геймпадом и стереозвуком, пока сеанс «Работа» не используется. Игра не запустится, пока к этому ПК подключён геймпад или он используется в другой трансляции. Если подключить его позже, игра завершится. Она также завершится при смене динамиков этого ПК. Обычная трансляция на другое устройство обычно меняет их при запуске и завершении. Несохранённый прогресс будет потерян.",
 "One device is streaming": "Идёт трансляция на одно устройство",
@@ -3485,6 +3455,7 @@
 "Open Windows Settings → System → Remote Desktop (or Services → Remote Desktop Services) to make sure the local RDP listener is enabled, then re-check PC readiness.": "Откройте «Параметры» Windows → «Система» → «Удалённый рабочий стол» (или «Службы» → «Службы удалённых рабочих столов») и убедитесь, что локальный приём RDP включён, затем снова проверьте готовность ПК.",
 "Open Windows Settings, System, Clipboard. Turn off history and sync for the signed-in account.": "Откройте «Параметры» Windows, «Система», «Буфер обмена». Выключите журнал и синхронизацию для вошедшей учётной записи.",
 "Open Work": "Открыть «Работа»",
+"Open Work in the Rubylight console on this PC.": "Откройте раздел «Работа» в консоли Rubylight на этом компьютере.",
 "Open a device and choose Settings. A game’s own settings come first.": "Откройте устройство и выберите «Настройки». Собственные настройки игры имеют приоритет.",
 "Open a game and choose Edit. The other games keep these settings.": "Откройте игру и нажмите «Изменить». Остальные игры сохраняют эти настройки.",
 "Open a report": "Создать сообщение",
@@ -4036,12 +4007,7 @@
 "Remove the trailing backslash.": "Уберите обратную косую черту в конце.",
 "Remove uninstalled games": "Убирать удалённые игры",
 "Remove unplayed after (days)": "Удалять, если не играли (дней)",
-"Remove {chosen} game || Remove {chosen} games": {
-"few": "Убрать {chosen} игры",
-"many": "Убрать {chosen} игр",
-"one": "Убрать {chosen} игру",
-"other": "Убрать {chosen} игры"
-},
+"Remove {chosen} game || Remove {chosen} games": {"few":"Убрать {chosen} игры","many":"Убрать {chosen} игр","one":"Убрать {chosen} игру","other":"Убрать {chosen} игры"},
 "Remove {label} command {index}": "Удалить команду {index} ({label})",
 "Remove {name}": "Убрать {name}",
 "Remove {name}?": "Убрать {name}?",
@@ -4055,18 +4021,8 @@
 "Removed stale legacy service {legacy}": "Удалена устаревшая служба {legacy}",
 "Removed viewer {name}.": "Зритель удалён: {name}.",
 "Removed when saved": "Удалится при сохранении",
-"Removed {deleted} of {total} game. Kept {names}: {error} || Removed {deleted} of {total} games. Kept {names}: {error}": {
-"few": "Убрано {deleted} из {total} игр. Не убрано: {names}. {error}",
-"many": "Убрано {deleted} из {total} игр. Не убрано: {names}. {error}",
-"one": "Убрано {deleted} из {total} игры. Не убрано: {names}. {error}",
-"other": "Убрано {deleted} из {total} игр. Не убрано: {names}. {error}"
-},
-"Removed {deleted} of {total} game; the others were already gone. || Removed {deleted} of {total} games; the others were already gone.": {
-"few": "Убрано {deleted} из {total} игр; остальных уже не было.",
-"many": "Убрано {deleted} из {total} игр; остальных уже не было.",
-"one": "Убрано {deleted} из {total} игры; остальных уже не было.",
-"other": "Убрано {deleted} из {total} игр; остальных уже не было."
-},
+"Removed {deleted} of {total} game. Kept {names}: {error} || Removed {deleted} of {total} games. Kept {names}: {error}": {"few":"Убрано {deleted} из {total} игр. Не убрано: {names}. {error}","many":"Убрано {deleted} из {total} игр. Не убрано: {names}. {error}","one":"Убрано {deleted} из {total} игры. Не убрано: {names}. {error}","other":"Убрано {deleted} из {total} игр. Не убрано: {names}. {error}"},
+"Removed {deleted} of {total} game; the others were already gone. || Removed {deleted} of {total} games; the others were already gone.": {"few":"Убрано {deleted} из {total} игр; остальных уже не было.","many":"Убрано {deleted} из {total} игр; остальных уже не было.","one":"Убрано {deleted} из {total} игры; остальных уже не было.","other":"Убрано {deleted} из {total} игр; остальных уже не было."},
 "Removed {what}.": "Убрано: {what}.",
 "Removes all devices, viewers and forwarded peripherals immediately. Running Work apps stay open and saved permissions remain on disk, but new attachments will require local approval until Rubylight restarts.": "Немедленно отключает все устройства, зрителей и перенаправленные периферийные устройства. Приложения в режиме «Работа» остаются открытыми, а сохранённые разрешения остаются на диске. До перезапуска Rubylight все новые подключения нужно будет подтверждать на этом ПК.",
 "Removes the saved layout so it can no longer be restored manually from here. Automatic display restore after streams is unchanged.": "Сохранённое расположение удаляется, и вернуть его отсюда вручную будет нельзя. Автоматическое восстановление после трансляций не меняется.",
@@ -4206,12 +4162,7 @@
 "Restore removed games": "Вернуть убранные игры",
 "Restore the saved display layout": "Восстановить сохранённое расположение дисплеев",
 "Restore these settings?": "Восстановить эти настройки?",
-"Restore {restoreKeys} game || Restore {restoreKeys} games": {
-"few": "Вернуть {restoreKeys} игры",
-"many": "Вернуть {restoreKeys} игр",
-"one": "Вернуть {restoreKeys} игру",
-"other": "Вернуть {restoreKeys} игры"
-},
+"Restore {restoreKeys} game || Restore {restoreKeys} games": {"few":"Вернуть {restoreKeys} игры","many":"Вернуть {restoreKeys} игр","one":"Вернуть {restoreKeys} игру","other":"Вернуть {restoreKeys} игры"},
 "Restore<span> saved layout</span>": "Восстановить<span> сохранённое расположение</span>",
 "Restored after streaming. Per-device calibration profiles take priority when configured.": "После трансляции восстанавливается прежнее состояние. Профили калибровки отдельных устройств, если они заданы, имеют приоритет.",
 "Restored {games}: the installed ones are back in your library.": "Возвращено: {games}. Установленные снова в вашей библиотеке.",
@@ -4308,7 +4259,7 @@
 "Rubylight Microphone is already connected.": "Rubylight Microphone уже подключён.",
 "Rubylight Virtual Gamepad is switched off in Windows, so controllers don't work in games. Enable it in Device Manager under System devices.": "Rubylight Virtual Gamepad отключён в Windows, поэтому контроллеры не работают в играх. Включите его в диспетчере устройств в разделе «Системные устройства».",
 "Rubylight adds the virtual speakers that come with Steam. Windows keeps playing through the speakers it uses now.": "Rubylight добавляет виртуальные динамики из комплекта Steam. Windows продолжает выводить звук на те же динамики, что и сейчас.",
-"Rubylight allows it. Windows then asks for your password once.": "Rubylight разрешит его. После этого Windows один раз запросит пароль.",
+"Rubylight allows it. Windows may ask for your password.": "Rubylight разрешит его. Windows может запросить пароль.",
 "Rubylight automatically uses a faster preset if frames would miss the frame rate.": "Rubylight автоматически берёт более быстрый пресет, если кадры не успевали бы за частотой кадров.",
 "Rubylight can change this in Windows": "Это Rubylight может изменить в Windows",
 "Rubylight can't keep a folder with # in its path: rename the folder, or unpack the release into another one": "Rubylight не может использовать папку с символом # в пути: переименуйте папку или распакуйте выпуск в другую",
@@ -4734,12 +4685,7 @@
 "Show fewer<span> of the token created {createdAt}</span>": "Показать меньше<span> для токена, созданного {createdAt}</span>",
 "Show how": "Как это",
 "Show it without them": "Показать без зрителей",
-"Show it || Show them": {
-"few": "Показать их",
-"many": "Показать их",
-"one": "Показать",
-"other": "Показать их"
-},
+"Show it || Show them": {"few":"Показать их","many":"Показать их","one":"Показать","other":"Показать их"},
 "Show its QR code": "Показать QR-код",
 "Show more covers": "Показать ещё обложки",
 "Show older clips": "Показать старые клипы",
@@ -4833,18 +4779,8 @@
 "Someone at this PC must approve each connection.": "Каждое подключение должен подтвердить кто-то за этим ПК.",
 "Someone is using Steam on the PC right now.": "Сейчас кто-то пользуется Steam на ПК.",
 "Someone is using Steam on the PC right now. Try again when they are done.": "Сейчас кто-то пользуется Steam на ПК. Повторите попытку, когда он освободится.",
-"Someone is watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident. || {viewerCount} people are watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident.": {
-"few": "Общие приложения смотрят {viewerCount} зрителя. Сначала они будут отключены, чтобы никто случайно не увидел остальной рабочий стол.",
-"many": "Общие приложения смотрят {viewerCount} зрителей. Сначала они будут отключены, чтобы никто случайно не увидел остальной рабочий стол.",
-"one": "Общие приложения смотрит {viewerCount} зритель. Сначала все зрители будут отключены, чтобы никто случайно не увидел остальной рабочий стол.",
-"other": "Общие приложения смотрят {viewerCount} зрителя. Сначала они будут отключены, чтобы никто случайно не увидел остальной рабочий стол."
-},
-"Someone sees the whole desktop. Password prompts stay hidden from them. || {viewers} people see the whole desktop. Password prompts stay hidden from them.": {
-"few": "Весь рабочий стол видят {viewers} зрителя. Запросы пароля от них скрыты.",
-"many": "Весь рабочий стол видят {viewers} зрителей. Запросы пароля от них скрыты.",
-"one": "Весь рабочий стол видит {viewers} зритель. Запросы пароля скрыты от зрителей.",
-"other": "Весь рабочий стол видят {viewers} зрителя. Запросы пароля от них скрыты."
-},
+"Someone is watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident. || {viewerCount} people are watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident.": {"few":"Общие приложения смотрят {viewerCount} зрителя. Сначала они будут отключены, чтобы никто случайно не увидел остальной рабочий стол.","many":"Общие приложения смотрят {viewerCount} зрителей. Сначала они будут отключены, чтобы никто случайно не увидел остальной рабочий стол.","one":"Общие приложения смотрит {viewerCount} зритель. Сначала все зрители будут отключены, чтобы никто случайно не увидел остальной рабочий стол.","other":"Общие приложения смотрят {viewerCount} зрителя. Сначала они будут отключены, чтобы никто случайно не увидел остальной рабочий стол."},
+"Someone sees the whole desktop. Password prompts stay hidden from them. || {viewers} people see the whole desktop. Password prompts stay hidden from them.": {"few":"Весь рабочий стол видят {viewers} зрителя. Запросы пароля от них скрыты.","many":"Весь рабочий стол видят {viewers} зрителей. Запросы пароля от них скрыты.","one":"Весь рабочий стол видит {viewers} зритель. Запросы пароля скрыты от зрителей.","other":"Весь рабочий стол видят {viewers} зрителя. Запросы пароля от них скрыты."},
 "Something needs a look": "Кое-что требует внимания",
 "Something on the PC keeps switching the streamed display off, so Rubylight left your monitors on until the stream ends. Try the monitor layout “Extend (make stream primary)”, and close other programs that change the displays.": "Что-то на ПК снова и снова отключает транслируемый экран, поэтому Rubylight оставил мониторы включёнными до окончания трансляции. Попробуйте расположение «Расширить (трансляция основная)» и закройте другие программы, которые меняют настройки экранов.",
 "Something on the PC keeps switching the streamed display off. Rubylight switches it on again after a short wait. Close other programs that change the displays.": "Что-то на ПК снова и снова отключает транслируемый экран. Rubylight включает его снова после короткой паузы. Закройте другие программы, которые меняют настройки экранов.",
@@ -4900,12 +4836,7 @@
 "Starting or closing": "Запускается или закрывается",
 "Starting the app…": "Запуск приложения…",
 "Starting the check": "Проверка начинается",
-"Starting the game for {players} player… || Starting the game for {players} players…": {
-"few": "Запуск игры для {players} игроков…",
-"many": "Запуск игры для {players} игроков…",
-"one": "Запуск игры для {players} игрока…",
-"other": "Запуск игры для {players} игроков…"
-},
+"Starting the game for {players} player… || Starting the game for {players} players…": {"few":"Запуск игры для {players} игроков…","many":"Запуск игры для {players} игроков…","one":"Запуск игры для {players} игрока…","other":"Запуск игры для {players} игроков…"},
 "Starting…": "Запуск…",
 "Starts on this PC (does not start a stream)": "Запускается на этом ПК (без трансляции)",
 "Starts on this PC with the saved settings": "Запускается на этом ПК с сохранёнными настройками",
@@ -4958,12 +4889,7 @@
 "Steam profile for Gamescope": "Профиль Steam для Gamescope",
 "Steam restarts with this account before a Steam game starts, which can take a minute. Usually set for one device under Devices, or for one game.": "Перед запуском игры Steam перезапускается с этим аккаунтом, это может занять минуту. Обычно задаётся для одного устройства в разделе «Устройства» или для одной игры.",
 "Steam status": "Состояние Steam",
-"Steam still marks a game as running, but names none that runs. A crash can leave that behind. || Steam still marks {games} games as running, but names none that runs. A crash can leave that behind.": {
-"few": "Steam всё ещё отмечает {games} игры как запущенные, но не называет ни одной работающей. Такое может остаться после сбоя.",
-"many": "Steam всё ещё отмечает {games} игр как запущенные, но не называет ни одной работающей. Такое может остаться после сбоя.",
-"one": "Steam всё ещё отмечает {games} игру как запущенную, но не называет ни одной работающей. Такое может остаться после сбоя.",
-"other": "Steam всё ещё отмечает {games} игры как запущенные, но не называет ни одной работающей. Такое может остаться после сбоя."
-},
+"Steam still marks a game as running, but names none that runs. A crash can leave that behind. || Steam still marks {games} games as running, but names none that runs. A crash can leave that behind.": {"few":"Steam всё ещё отмечает {games} игры как запущенные, но не называет ни одной работающей. Такое может остаться после сбоя.","many":"Steam всё ещё отмечает {games} игр как запущенные, но не называет ни одной работающей. Такое может остаться после сбоя.","one":"Steam всё ещё отмечает {games} игру как запущенную, но не называет ни одной работающей. Такое может остаться после сбоя.","other":"Steam всё ещё отмечает {games} игры как запущенные, но не называет ни одной работающей. Такое может остаться после сбоя."},
 "Steam was not found on the PC.": "Steam не найден на ПК.",
 "Steam was not found on this PC.": "Steam не найден на этом ПК.",
 "Steam would ask for the password of the account that is signed in now, so it stays. Sign in to that account once more in Steam on the PC, with Remember me on.": "Steam запросил бы пароль аккаунта, в который сейчас выполнен вход, поэтому он не меняется. Войдите в этот аккаунт ещё раз в Steam на ПК, включив «Запомнить меня».",
@@ -5577,17 +5503,11 @@
 "The package family name {family} has characters a package name cannot have.": "В имени семейства пакетов {family} есть символы, недопустимые в имени пакета.",
 "The page did not answer the offer in time.": "Страница не ответила на предложение соединения вовремя.",
 "The page did not send its invite in time.": "Страница не отправила приглашение вовремя.",
-"The paired device is disconnected and removed. Each must pair again before it can stream. || All {count} paired devices are disconnected and removed. Each must pair again before it can stream.": {
-"few": "Все {count} сопряжённых устройства отключатся и будут удалены. Чтобы снова получать трансляцию, каждому понадобится новое сопряжение.",
-"many": "Все {count} сопряжённых устройств отключатся и будут удалены. Чтобы снова получать трансляцию, каждому понадобится новое сопряжение.",
-"one": "{count} сопряжённое устройство отключится и будет удалено. Чтобы снова получать трансляцию, потребуется новое сопряжение.",
-"other": "Все {count} сопряжённого устройства отключатся и будут удалены. Чтобы снова получать трансляцию, каждому понадобится новое сопряжение."
-},
+"The paired device is disconnected and removed. Each must pair again before it can stream. || All {count} paired devices are disconnected and removed. Each must pair again before it can stream.": {"few":"Все {count} сопряжённых устройства отключатся и будут удалены. Чтобы снова получать трансляцию, каждому понадобится новое сопряжение.","many":"Все {count} сопряжённых устройств отключатся и будут удалены. Чтобы снова получать трансляцию, каждому понадобится новое сопряжение.","one":"{count} сопряжённое устройство отключится и будет удалено. Чтобы снова получать трансляцию, потребуется новое сопряжение.","other":"Все {count} сопряжённого устройства отключатся и будут удалены. Чтобы снова получать трансляцию, каждому понадобится новое сопряжение."},
 "The paired devices could not be read: {readError}": "Не удалось прочитать сопряжённые устройства: {readError}",
 "The pairing request expired": "Срок запроса сопряжения истёк",
 "The pairing request was cancelled": "Запрос сопряжения отменён",
 "The part after <code/> is missing or cut short. Ask the host to send the link again.": "Часть после <code/> отсутствует или обрезана. Попросите отправить ссылку ещё раз.",
-"The password goes only to Windows. Rubylight doesn’t see or save it.": "Пароль получает только Windows. Rubylight его не видит и не сохраняет.",
 "The passwords do not match.": "Пароли не совпадают.",
 "The path is too long.": "Путь слишком длинный.",
 "The peer connection": "Одноранговое соединение",
@@ -5653,6 +5573,7 @@
 "The settings were saved, but the SteamGridDB API key was not stored ({error}). Enter it again.": "Настройки сохранены, но ключ API SteamGridDB не сохранён ({error}). Введите его снова.",
 "The shared display is unavailable. Waiting for it to return.": "Общий экран недоступен. Ожидание его возвращения.",
 "The shortest delay. Uses the fastest encoder settings and keeps every frame small, so the picture is slightly less sharp.": "Минимальная задержка. Самые быстрые параметры кодировщика и небольшие кадры, поэтому изображение чуть менее чёткое.",
+"The sign-in window timed out. Try again.": "Время входа истекло. Попробуйте снова.",
 "The size Work opens with, on your device and in a browser. A larger picture needs a faster network and more of this PC’s processor or graphics card.": "Размер, с которым открывается Work на вашем устройстве и в браузере. Чем больше изображение, тем быстрее нужна сеть и тем выше нагрузка на процессор или видеокарту этого ПК.",
 "The standard log file": "Стандартный файл журнала",
 "The start was cancelled.": "Запуск отменён.",
@@ -5791,7 +5712,7 @@
 "This PC streams without an NVIDIA GPU, so NVIDIA Reflex limits with front edge sync instead.": "Этот ПК ведёт трансляцию без GPU NVIDIA, поэтому вместо NVIDIA Reflex используется «Синхр. по переднему фронту».",
 "This PC takes no USB devices from other devices.": "Этот ПК не принимает USB-устройства с других устройств.",
 "This PC uses Modern Standby, so Rubylight cannot put it to sleep.": "Этот ПК использует Modern Standby, поэтому Rubylight не может перевести его в спящий режим.",
-"This PC was locked, so Windows could not ask for your password. Unlock it first.": "Этот ПК был заблокирован, поэтому Windows не смог запросить пароль. Сначала разблокируйте его.",
+"This PC was locked. Unlock it and try again.": "Этот компьютер был заблокирован. Разблокируйте его и повторите попытку.",
 "This PC's copies do not reach the device: it lacks the permission to read the clipboard here.": "Скопированное на этом ПК не попадает на устройство: у него нет здесь разрешения «Чтение буфера обмена».",
 "This PC's default route could not be read{value}": "Не удалось прочитать маршрут этого ПК по умолчанию{value}",
 "This PC's details": "Сведения об этом ПК",
@@ -5963,12 +5884,7 @@
 "This tab is no longer signed in.": "Вход в этой вкладке больше не действует.",
 "This tab is not signed in, or the console is open at an address missing from <a>Trusted web origins</a>.": "В этой вкладке нет входа или адреса консоли нет в <a>«Доверенные веб-источники»</a>.",
 "This tip no longer applies. Nothing was changed.": "Этот совет уже неактуален. Ничего не изменено.",
-"This token includes {dangerCount} permission that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway? || This token includes {dangerCount} permissions that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway?": {
-"few": "В этот токен входят {dangerCount} разрешения, которые позволяют остановить или перезапустить Rubylight, менять настройки или удалять устройства и игры. Любой, у кого есть токен, сможет делать это без вашего пароля. Всё равно создать?",
-"many": "В этот токен входят {dangerCount} разрешений, которые позволяют остановить или перезапустить Rubylight, менять настройки или удалять устройства и игры. Любой, у кого есть токен, сможет делать это без вашего пароля. Всё равно создать?",
-"one": "В этот токен входит {dangerCount} разрешение, которое позволяет остановить или перезапустить Rubylight, менять настройки или удалять устройства и игры. Любой, у кого есть токен, сможет делать это без вашего пароля. Всё равно создать?",
-"other": "В этот токен входят {dangerCount} разрешения, которые позволяют остановить или перезапустить Rubylight, менять настройки или удалять устройства и игры. Любой, у кого есть токен, сможет делать это без вашего пароля. Всё равно создать?"
-},
+"This token includes {dangerCount} permission that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway? || This token includes {dangerCount} permissions that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway?": {"few":"В этот токен входят {dangerCount} разрешения, которые позволяют остановить или перезапустить Rubylight, менять настройки или удалять устройства и игры. Любой, у кого есть токен, сможет делать это без вашего пароля. Всё равно создать?","many":"В этот токен входят {dangerCount} разрешений, которые позволяют остановить или перезапустить Rubylight, менять настройки или удалять устройства и игры. Любой, у кого есть токен, сможет делать это без вашего пароля. Всё равно создать?","one":"В этот токен входит {dangerCount} разрешение, которое позволяет остановить или перезапустить Rubylight, менять настройки или удалять устройства и игры. Любой, у кого есть токен, сможет делать это без вашего пароля. Всё равно создать?","other":"В этот токен входят {dangerCount} разрешения, которые позволяют остановить или перезапустить Rubylight, менять настройки или удалять устройства и игры. Любой, у кого есть токен, сможет делать это без вашего пароля. Всё равно создать?"},
 "This version is already installed": "Эта версия уже установлена",
 "This version of Rubylight can’t keep your controller apart from the PC’s own, so the game stayed closed.": "Эта версия Rubylight не может отделить ваш контроллер от контроллеров ПК, поэтому игра осталась закрытой.",
 "This version of the app has a known problem: {problem}. It can still connect.": "У этой версии приложения есть известная проблема: {problem}. Подключаться она всё же может.",
@@ -6186,12 +6102,7 @@
 "Up one folder": "На папку выше",
 "Up to date": "Обновлений нет",
 "Up to eight networks can run together. ZeroTier networks share a node. Removing a network disconnects its streams.": "Одновременно могут работать до восьми сетей. Сети ZeroTier используют общий узел. При удалении сети её трансляции прерываются.",
-"Up to {players} player. || Up to {players} players.": {
-"few": "До {players} игроков.",
-"many": "До {players} игроков.",
-"one": "До {players} игрока.",
-"other": "До {players} игрока."
-},
+"Up to {players} player. || Up to {players} players.": {"few":"До {players} игроков.","many":"До {players} игроков.","one":"До {players} игрока.","other":"До {players} игрока."},
 "Update a device": "Обновить устройство",
 "Update available": "Доступно обновление",
 "Update check frequency": "Частота проверки обновлений",
@@ -6331,12 +6242,7 @@
 "View-only devices can also use internet access and local approval without taking control.": "Доступ через интернет и подтверждение на ПК действуют и для устройств, которые только смотрят.",
 "Viewer": "Зритель",
 "Viewer joined": "Новый зритель",
-"Viewer: {viewers} || Viewers: {viewers}": {
-"few": "Зрители: {viewers}",
-"many": "Зрители: {viewers}",
-"one": "Зритель: {viewers}",
-"other": "Зрители: {viewers}"
-},
+"Viewer: {viewers} || Viewers: {viewers}": {"few":"Зрители: {viewers}","many":"Зрители: {viewers}","one":"Зритель: {viewers}","other":"Зрители: {viewers}"},
 "Viewers see the entire private desktop, including prompts.": "Зрители видят весь отдельный рабочий стол, включая диалоговые окна.",
 "Virtual": "Виртуальный",
 "Virtual audio device": "Виртуальное аудиоустройство",
@@ -6370,6 +6276,7 @@
 "Vulkan layer registered.": "Слой Vulkan зарегистрирован.",
 "WGC needs a signed-in, unlocked Windows desktop. The host captured with Desktop Duplication instead, where timing and HDR can differ.": "WGC нужен разблокированный рабочий стол Windows с выполненным входом. Хост использовал Desktop Duplication; время кадров и HDR могут отличаться.",
 "Wait a moment, then re-authorize to attach to the new Work generation.": "Немного подождите, затем авторизуйтесь снова, чтобы подключиться к новому поколению сеанса «Работа».",
+"Wait five seconds before asking Windows again.": "Подождите пять секунд перед повторным запросом к Windows.",
 "Wait for all app processes": "Ждать все процессы приложения",
 "Wait time after disconnect before restoring your monitors, allowing quick reconnects without screen flicker.": "Сколько ждать после отключения, прежде чем вернуть мониторы: при быстром переподключении экран не будет мигать.",
 "Waiting for PC": "Ожидание ПК",
@@ -6562,7 +6469,7 @@
 "Windows had no route to the device (for example, Wi-Fi or a mobile hotspot disconnected or changed subnet), so the host dropped packets until the connection returned.": "У Windows не было маршрута к устройству (например, отключилась сеть Wi-Fi или мобильная точка доступа либо сменилась подсеть), поэтому хост отбрасывал пакеты до восстановления связи.",
 "Windows injection": "Инъекция Windows",
 "Windows is changed for Work. Turning Work off puts it back.": "Windows настроена для «Работы». Если выключить «Работу», всё вернётся как было.",
-"Windows is signing in. This can take up to a minute.": "Windows выполняет вход. Это может занять до минуты.",
+"Windows is signing in.": "Выполняется вход в Windows.",
 "Windows keeps a history of what you copy or sends it to your other devices, and what is copied in Work could go along.": "Windows хранит журнал того, что вы копируете, или отправляет это на другие ваши устройства, и скопированное в «Работе» может попасть туда же.",
 "Windows keeps the controllers of this PC to your own session. Rubylight checks this again for each background game.": "Windows ограничивает контроллеры этого ПК вашим сеансом. Rubylight проверяет это заново для каждой фоновой игры.",
 "Windows kept switching a monitor back on during the stream, so it stays on until the stream ends. A monitor that loses its signal in standby or scans its inputs (Auto Scan) reconnects like this; turn that off on the monitor, or use the Extended layout.": "Во время трансляции Windows снова и снова включала монитор, поэтому он останется включённым до её окончания. Так переподключается монитор, который теряет сигнал в режиме ожидания или перебирает входы (Auto Scan); отключите это на мониторе или используйте расположение «Расширить».",
@@ -6573,7 +6480,6 @@
 "Windows may show an administrator confirmation prompt before applying this change.": "Перед этим изменением Windows может запросить подтверждение администратора.",
 "Windows needs your password": "Windows нужен ваш пароль",
 "Windows needs your password before Work can open.": "Чтобы открыть «Работу», Windows нужен ваш пароль.",
-"Windows needs your password each time Work opens, because Credential Guard is running on this PC.": "Windows нужен ваш пароль при каждом открытии «Работы», потому что на этом ПК работает Credential Guard.",
 "Windows playback device to capture for this device when PC audio stays active or no virtual speakers are used.": "Устройство воспроизведения Windows, с которого захватывается звук для этого устройства, если звук остаётся на ПК или виртуальные динамики не используются.",
 "Windows playback device to capture when PC audio stays active or no virtual speakers are used. System default follows Windows.": "Устройство воспроизведения Windows, с которого захватывается звук, когда он остаётся на ПК или виртуальные динамики не используются. «Как в системе» следует выбору Windows.",
 "Windows plays through the virtual speakers that Work needs, so Work has no sound.": "Windows выводит звук на виртуальные динамики, которые нужны «Работе», поэтому у неё нет звука.",
@@ -6741,7 +6647,6 @@
 "Work needs Windows 10 or 11.": "«Работе» нужна Windows 10 или 11.",
 "Work needs Windows Pro, Education or Enterprise, and this PC has another edition.": "«Работе» нужна Windows Pro, Education или Enterprise, а на этом ПК другая редакция.",
 "Work needs a supported desktop.": "Для режима «Работа» нужен поддерживаемый рабочий стол.",
-"Work needs your Windows password": "«Работе» нужен ваш пароль Windows",
 "Work negotiation unavailable": "Работа: согласование недоступно",
 "Work opened and closed a private Linux desktop.": "«Работа» открыла и закрыла отдельный рабочий стол Linux.",
 "Work opens without sound, because this PC could not keep it apart from its own.": "«Работа» открывается без звука, потому что этот ПК не смог отделить его от своего.",
@@ -7085,31 +6990,11 @@
 "{SYSTEM} kept taking the main screen back": "{SYSTEM} снова и снова возвращала прежний основной дисплей",
 "{SYSTEM} refused to make the virtual display the main screen again": "{SYSTEM} отказалась снова сделать виртуальный дисплей основным",
 "{adapter} is not an AMD, NVIDIA or Intel graphics card, and Rubylight encodes only on those. This PC also has {supported}: connect the monitor to it, choose it under Graphics card in the console's settings, or use WGC capture, then reconnect.": "{adapter} — не видеокарта AMD, NVIDIA или Intel, а Rubylight кодирует только на них. На этом ПК есть также {supported}: подключите монитор к ней, выберите её для «Видеокарта» в настройках консоли или используйте захват WGC, затем подключитесь снова.",
-"{added} game added. {existing} already in your library. || {added} games added. {existing} already in your library.": {
-"few": "Добавлено {added} игры. Уже в библиотеке: {existing}.",
-"many": "Добавлено {added} игр. Уже в библиотеке: {existing}.",
-"one": "Добавлена {added} игра. Уже в библиотеке: {existing}.",
-"other": "Добавлено {added} игры. Уже в библиотеке: {existing}."
-},
-"{added} game added. || {added} games added.": {
-"few": "Добавлено {added} игры.",
-"many": "Добавлено {added} игр.",
-"one": "Добавлена {added} игра.",
-"other": "Добавлено {added} игры."
-},
-"{added} of {mine} game in your library || {added} of {mine} games in your library": {
-"few": "В библиотеке {added} из {mine} игр",
-"many": "В библиотеке {added} из {mine} игр",
-"one": "В библиотеке {added} из {mine} игры",
-"other": "В библиотеке {added} из {mine} игры"
-},
+"{added} game added. {existing} already in your library. || {added} games added. {existing} already in your library.": {"few":"Добавлено {added} игры. Уже в библиотеке: {existing}.","many":"Добавлено {added} игр. Уже в библиотеке: {existing}.","one":"Добавлена {added} игра. Уже в библиотеке: {existing}.","other":"Добавлено {added} игры. Уже в библиотеке: {existing}."},
+"{added} game added. || {added} games added.": {"few":"Добавлено {added} игры.","many":"Добавлено {added} игр.","one":"Добавлена {added} игра.","other":"Добавлено {added} игры."},
+"{added} of {mine} game in your library || {added} of {mine} games in your library": {"few":"В библиотеке {added} из {mine} игр","many":"В библиотеке {added} из {mine} игр","one":"В библиотеке {added} из {mine} игры","other":"В библиотеке {added} из {mine} игры"},
 "{address}, UDP port {port}": "{address}, UDP-порт {port}",
-"{applications} app || {applications} apps": {
-"few": "{applications} приложения",
-"many": "{applications} приложений",
-"one": "{applications} приложение",
-"other": "{applications} приложения"
-},
+"{applications} app || {applications} apps": {"few":"{applications} приложения","many":"{applications} приложений","one":"{applications} приложение","other":"{applications} приложения"},
 "{applications} of {maxWorkstationApplications}": "{applications} из {maxWorkstationApplications}",
 "{app} is running": "Запущено: {app}",
 "{app} is running on this PC.": "На этом ПК запущено приложение {app}.",
@@ -7137,12 +7022,7 @@
 "{chosen} selected": "Выбрано: {chosen}",
 "{chroma} {bitDepth}-bit": "{chroma} {bitDepth} бит",
 "{client} could not get it back": "Не удалось вернуть на {client}",
-"{clips}{value} clip, {used} || {clips}{value} clips, {used}": {
-"few": "{clips}{value} клипа, {used}",
-"many": "{clips}{value} клипов, {used}",
-"one": "{clips}{value} клип, {used}",
-"other": "{clips}{value} клипа, {used}"
-},
+"{clips}{value} clip, {used} || {clips}{value} clips, {used}": {"few":"{clips}{value} клипа, {used}","many":"{clips}{value} клипов, {used}","one":"{clips}{value} клип, {used}","other":"{clips}{value} клипа, {used}"},
 "{codec} isn't offered to devices: its check crashed {crashes} times ({reason}). Rubylight tries it again after a restart.": "{codec} не предлагается устройствам: проверка аварийно завершилась {crashes} раза ({reason}). Rubylight повторит попытку после перезапуска.",
 "{codec} isn't offered to devices: its check failed ({reason}). Rubylight checks it again after a graphics driver update or a restart.": "{codec} не предлагается устройствам: проверка не удалась ({reason}). Rubylight проверит снова после обновления графического драйвера или перезапуска.",
 "{codec} isn't offered to devices: its check failed ({reason}). Rubylight tries it again while no stream runs.": "{codec} не предлагается устройствам: проверка не удалась ({reason}). Rubylight повторит попытку, когда нет активных трансляций.",
@@ -7153,55 +7033,20 @@
 "{couchMenuOpenWith} (not a choice)": "{couchMenuOpenWith} (нет такого варианта)",
 "{count} USB/IP issues found.": "Найдено проблем USB/IP: {count}.",
 "{count} allowed": "Разрешено: {count}",
-"{count} custom setting || {count} custom settings": {
-"few": "{count} свои настройки",
-"many": "{count} своих настроек",
-"one": "{count} своя настройка",
-"other": "{count} своей настройки"
-},
+"{count} custom setting || {count} custom settings": {"few":"{count} свои настройки","many":"{count} своих настроек","one":"{count} своя настройка","other":"{count} своей настройки"},
 "{count} customized": "Изменено настроек: {count}",
-"{count} event || {count} events": {
-"few": "{count} события",
-"many": "{count} событий",
-"one": "{count} событие",
-"other": "{count} события"
-},
+"{count} event || {count} events": {"few":"{count} события","many":"{count} событий","one":"{count} событие","other":"{count} события"},
 "{count} installed": "Установлено: {count}",
-"{count} process || {count} processes": {
-"few": "{count} процесса",
-"many": "{count} процессов",
-"one": "{count} процесс",
-"other": "{count} процесса"
-},
-"{count} setting || {count} settings": {
-"few": "{count} настройки",
-"many": "{count} настроек",
-"one": "{count} настройка",
-"other": "{count} настройки"
-},
-"{count} unsaved change is lost. Rubylight keeps its current settings. || {count} unsaved changes are lost. Rubylight keeps its current settings.": {
-"few": "Пропадут {count} несохранённых изменения. Rubylight сохранит текущие настройки.",
-"many": "Пропадут {count} несохранённых изменений. Rubylight сохранит текущие настройки.",
-"one": "Пропадёт {count} несохранённое изменение. Rubylight сохранит текущие настройки.",
-"other": "Пропадёт {count} несохранённого изменения. Rubylight сохранит текущие настройки."
-},
-"{count} unsaved change is lost. || {count} unsaved changes are lost.": {
-"few": "Пропадут {count} несохранённых изменения.",
-"many": "Пропадут {count} несохранённых изменений.",
-"one": "Пропадёт {count} несохранённое изменение.",
-"other": "Пропадёт {count} несохранённого изменения."
-},
+"{count} process || {count} processes": {"few":"{count} процесса","many":"{count} процессов","one":"{count} процесс","other":"{count} процесса"},
+"{count} setting || {count} settings": {"few":"{count} настройки","many":"{count} настроек","one":"{count} настройка","other":"{count} настройки"},
+"{count} unsaved change is lost. Rubylight keeps its current settings. || {count} unsaved changes are lost. Rubylight keeps its current settings.": {"few":"Пропадут {count} несохранённых изменения. Rubylight сохранит текущие настройки.","many":"Пропадут {count} несохранённых изменений. Rubylight сохранит текущие настройки.","one":"Пропадёт {count} несохранённое изменение. Rubylight сохранит текущие настройки.","other":"Пропадёт {count} несохранённого изменения. Rubylight сохранит текущие настройки."},
+"{count} unsaved change is lost. || {count} unsaved changes are lost.": {"few":"Пропадут {count} несохранённых изменения.","many":"Пропадут {count} несохранённых изменений.","one":"Пропадёт {count} несохранённое изменение.","other":"Пропадёт {count} несохранённого изменения."},
 "{count}. Open Home for the live stage.": "{count}. Откройте «Главная», чтобы увидеть её сейчас.",
 "{covers} covers written; covers only on this PC stay.": "Записано обложек: {covers}; обложки, которые есть только на этом ПК, остаются.",
 "{createdUnixMs} · {durationMs} · {codec} HDR · {clip}": "{createdUnixMs} · {durationMs} · {codec} HDR · {clip}",
 "{current} (not found)": "{current} (не найдено)",
 "{customized} customized": "Изменено: {customized}",
-"{days} day ago || {days} days ago": {
-"few": "{days} дня назад",
-"many": "{days} дней назад",
-"one": "{days} день назад",
-"other": "{days} дня назад"
-},
+"{days} day ago || {days} days ago": {"few":"{days} дня назад","many":"{days} дней назад","one":"{days} день назад","other":"{days} дня назад"},
 "{days} days ago": "{days} дн. назад",
 "{ddManualRotation} (not an angle)": "{ddManualRotation} (нет такого угла)",
 "{ddManualRotation} is not an angle the host takes. Choose one.": "Хост не принимает угол {ddManualRotation}. Выберите другой.",
@@ -7209,20 +7054,10 @@
 "{ddVirtualDisplayScale} (not a scale)": "{ddVirtualDisplayScale} (нет такого масштаба)",
 "{ddVirtualDisplayScale} is not a scale the host takes. Choose one.": "Хост не принимает масштаб {ddVirtualDisplayScale}. Выберите другой.",
 "{decodeMs} ms": "{decodeMs} мс",
-"{devices} device profile || {devices} device profiles": {
-"few": "{devices} профиля устройств",
-"many": "{devices} профилей устройств",
-"one": "{devices} профиль устройства",
-"other": "{devices} профиля устройств"
-},
+"{devices} device profile || {devices} device profiles": {"few":"{devices} профиля устройств","many":"{devices} профилей устройств","one":"{devices} профиль устройства","other":"{devices} профиля устройств"},
 "{device} left {title}. The game stays open for a few minutes so that the device can come back.": "{device} больше не в игре: {title}. Игра останется открытой несколько минут, чтобы устройство могло вернуться.",
 "{device} plays {title} in its own Windows session. You don’t see or hear it on this PC.": "{device} играет в отдельном сеансе Windows: {title}. На этом ПК игру не видно и не слышно.",
-"{displays} display || {displays} displays": {
-"few": "{displays} дисплея",
-"many": "{displays} дисплеев",
-"one": "{displays} дисплей",
-"other": "{displays} дисплея"
-},
+"{displays} display || {displays} displays": {"few":"{displays} дисплея","many":"{displays} дисплеев","one":"{displays} дисплей","other":"{displays} дисплея"},
 "{done} This changes the saved display setting for this PC.": "{done} Меняется сохранённая настройка дисплея этого ПК.",
 "{duration} played": "Время в игре {duration}",
 "{duration} streamed recently": "Недавние трансляции · {duration}",
@@ -7240,31 +7075,16 @@
 "{framesDropped} dropped": "Пропущено: {framesDropped}",
 "{free} free slots": "свободных мест: {free}",
 "{friendlyName} (Primary)": "{friendlyName} (основной)",
-"{friends} invited device || {friends} invited devices": {
-"few": "{friends} приглашённых устройства",
-"many": "{friends} приглашённых устройств",
-"one": "{friends} приглашённое устройство",
-"other": "{friends} приглашённого устройства"
-},
+"{friends} invited device || {friends} invited devices": {"few":"{friends} приглашённых устройства","many":"{friends} приглашённых устройств","one":"{friends} приглашённое устройство","other":"{friends} приглашённого устройства"},
 "{from} did not bring what was expected on {device}. Go back to {toKbps}?": "{from} не дало ожидаемого результата на {device}. Вернуть {toKbps}?",
 "{f} fps": "{f} FPS",
 "{gameCheckCount} checked when a background game starts": "При запуске фоновой игры: {gameCheckCount}",
-"{gameCount} game, kept in step while Playnite runs{plugin} || {gameCount} games, kept in step while Playnite runs{plugin}": {
-"few": "{gameCount} игры, синхронизируются, пока работает Playnite{plugin}",
-"many": "{gameCount} игр, синхронизируются, пока работает Playnite{plugin}",
-"one": "{gameCount} игра, синхронизируется, пока работает Playnite{plugin}",
-"other": "{gameCount} игры, синхронизируются, пока работает Playnite{plugin}"
-},
+"{gameCount} game, kept in step while Playnite runs{plugin} || {gameCount} games, kept in step while Playnite runs{plugin}": {"few":"{gameCount} игры, синхронизируются, пока работает Playnite{plugin}","many":"{gameCount} игр, синхронизируются, пока работает Playnite{plugin}","one":"{gameCount} игра, синхронизируется, пока работает Playnite{plugin}","other":"{gameCount} игры, синхронизируются, пока работает Playnite{plugin}"},
 "{gamepad} (not a choice)": "{gamepad} (нет такого варианта)",
 "{game} on {device}{more}": "{game} на {device}{more}",
 "{gb} GB": "{gb} ГБ",
 "{grantedDevices} of {count} devices with saved Work access. Game permissions are separate.": "Устройств с сохранённым доступом к «Работа»: {grantedDevices} из {count}. Разрешения для игр выдаются отдельно.",
-"{history} session, newest first || {history} sessions, newest first": {
-"few": "{history} сеанса, сначала новые",
-"many": "{history} сеансов, сначала новые",
-"one": "{history} сеанс, сначала новые",
-"other": "{history} сеанса, сначала новые"
-},
+"{history} session, newest first || {history} sessions, newest first": {"few":"{history} сеанса, сначала новые","many":"{history} сеансов, сначала новые","one":"{history} сеанс, сначала новые","other":"{history} сеанса, сначала новые"},
 "{hours} h {minutes} min": "{hours} ч {minutes} мин",
 "{hours}h {remMins}m left": "осталось {hours} ч {remMins} мин",
 "{id} (no longer shared)": "{id} (больше не общая)",
@@ -7272,18 +7092,8 @@
 "{index} of {count} in the library": "{index} из {count} в библиотеке",
 "{inputReleaseShortcutLabel} gives the keyboard back to this page": "{inputReleaseShortcutLabel} возвращает клавиатуру этой странице",
 "{installedVersion} (expected {expectedVersion})": "{installedVersion} (ожидается {expectedVersion})",
-"{invalid} needs correction || {invalid} need correction": {
-"few": "{invalid} требуют исправления",
-"many": "{invalid} требуют исправления",
-"one": "{invalid} требует исправления",
-"other": "{invalid} требуют исправления"
-},
-"{invalid} problem || {invalid} problems": {
-"few": "{invalid} ошибки",
-"many": "{invalid} ошибок",
-"one": "{invalid} ошибка",
-"other": "{invalid} ошибки"
-},
+"{invalid} needs correction || {invalid} need correction": {"few":"{invalid} требуют исправления","many":"{invalid} требуют исправления","one":"{invalid} требует исправления","other":"{invalid} требуют исправления"},
+"{invalid} problem || {invalid} problems": {"few":"{invalid} ошибки","many":"{invalid} ошибок","one":"{invalid} ошибка","other":"{invalid} ошибки"},
 "{ipv6Pinholes} ports open with {ipv6Method}": "Открыто портов через {ipv6Method}: {ipv6Pinholes}",
 "{jitterMs} ms jitter": "джиттер {jitterMs} мс",
 "{kbps} Mbps": "{kbps} Мбит/с",
@@ -7316,37 +7126,17 @@
 "{label}, time of day": "{label}, время суток",
 "{label}: {ms} ms ({share})": "{label}: {ms} мс ({share})",
 "{leftovers} found": "Найдено: {leftovers}",
-"{links} unused link || {links} unused links": {
-"few": "{links} неиспользованные ссылки",
-"many": "{links} неиспользованных ссылок",
-"one": "{links} неиспользованная ссылка",
-"other": "{links} неиспользованной ссылки"
-},
-"{list} game || {list} games": {
-"few": "{list} игры",
-"many": "{list} игр",
-"one": "{list} игра",
-"other": "{list} игры"
-},
+"{links} unused link || {links} unused links": {"few":"{links} неиспользованные ссылки","many":"{links} неиспользованных ссылок","one":"{links} неиспользованная ссылка","other":"{links} неиспользованной ссылки"},
+"{list} game || {list} games": {"few":"{list} игры","many":"{list} игр","one":"{list} игра","other":"{list} игры"},
 "{ltrFrames} (not a choice)": "{ltrFrames} (нет такого варианта)",
 "{mbps} Mbps": "{mbps} Мбит/с",
 "{meanFps} of {fps} fps": "{meanFps} из {fps} FPS",
 "{message} Your edits are not saved yet, and saving them undoes that change. To see it first, cancel and discard your edits.": "{message} Ваши изменения ещё не сохранены, и их сохранение отменит то изменение. Чтобы сначала посмотреть его, нажмите «Отмена» и откажитесь от своих изменений.",
 "{message} Your edits are not saved yet.": "{message} Ваши изменения ещё не сохранены.",
 "{method} No monitor is on; streams use the virtual display.": "{method} Ни один монитор не включён; трансляции используют виртуальный дисплей.",
-"{method} {displays} display found. || {method} {displays} displays found.": {
-"few": "{method} Найдено {displays} дисплея.",
-"many": "{method} Найдено {displays} дисплеев.",
-"one": "{method} Найден {displays} дисплей.",
-"other": "{method} Найдено {displays} дисплея."
-},
+"{method} {displays} display found. || {method} {displays} displays found.": {"few":"{method} Найдено {displays} дисплея.","many":"{method} Найдено {displays} дисплеев.","one":"{method} Найден {displays} дисплей.","other":"{method} Найдено {displays} дисплея."},
 "{method} {path} (host sign-in only)": "{method} {path} (только со входом на хосте)",
-"{mine} game, all in your library || {mine} games, all in your library": {
-"few": "{mine} игры, всё уже в библиотеке",
-"many": "{mine} игр, всё уже в библиотеке",
-"one": "{mine} игра, всё уже в библиотеке",
-"other": "{mine} игры, всё уже в библиотеке"
-},
+"{mine} game, all in your library || {mine} games, all in your library": {"few":"{mine} игры, всё уже в библиотеке","many":"{mine} игр, всё уже в библиотеке","one":"{mine} игра, всё уже в библиотеке","other":"{mine} игры, всё уже в библиотеке"},
 "{mins}m {padStart}s left": "осталось {mins} мин {padStart} с",
 "{minutes} min": "{minutes} мин",
 "{minutes} min {seconds} s": "{minutes} мин {seconds} с",
@@ -7354,12 +7144,7 @@
 "{min}–{max} fps Work capture cap": "Ограничение частоты захвата в сеансе «Работа» — {min}–{max} fps",
 "{min}–{max}% of Work CPU allocation": "{min}–{max}% выделенных функции «Работа» ресурсов процессора",
 "{min}–{max}% provider-enforced Work GPU cap": "Лимит GPU для функции «Работа» от поставщика — {min}–{max}%",
-"{monitorsCovered} display || {monitorsCovered} displays": {
-"few": "{monitorsCovered} дисплея",
-"many": "{monitorsCovered} дисплеев",
-"one": "{monitorsCovered} дисплей",
-"other": "{monitorsCovered} дисплея"
-},
+"{monitorsCovered} display || {monitorsCovered} displays": {"few":"{monitorsCovered} дисплея","many":"{monitorsCovered} дисплеев","one":"{monitorsCovered} дисплей","other":"{monitorsCovered} дисплея"},
 "{ms} ms": "{ms} мс",
 "{name} (Split screen)": "{name} (разделённый экран)",
 "{name} failed ({error}) and is off until the capture restarts; the stream continues without it. Update the NVIDIA driver, or turn {name} off for this app.": "{name}: сбой ({error}), функция отключена до перезапуска захвата; трансляция продолжается без неё. Обновите драйвер NVIDIA или отключите {name} для этого приложения.",
@@ -7402,42 +7187,22 @@
 "{pass} passed": "Пройдено: {pass}",
 "{path} is listed twice.": "{path} указан дважды.",
 "{pending} devices are waiting. Enter a PIN only for a device you recognize.": "Ожидают устройств: {pending}. Вводите PIN-код только для знакомого устройства.",
-"{pending} unsaved change || {pending} unsaved changes": {
-"few": "{pending} несохранённых изменения",
-"many": "{pending} несохранённых изменений",
-"one": "{pending} несохранённое изменение",
-"other": "{pending} несохранённого изменения"
-},
+"{pending} unsaved change || {pending} unsaved changes": {"few":"{pending} несохранённых изменения","many":"{pending} несохранённых изменений","one":"{pending} несохранённое изменение","other":"{pending} несохранённого изменения"},
 "{percent}% in {stageWords}": "{percent}% на этапе «{stageWords}»",
-"{peripherals} peripheral || {peripherals} peripherals": {
-"few": "{peripherals} периферийных устройства",
-"many": "{peripherals} периферийных устройств",
-"one": "{peripherals} периферийное устройство",
-"other": "{peripherals} периферийного устройства"
-},
+"{peripherals} peripheral || {peripherals} peripherals": {"few":"{peripherals} периферийных устройства","many":"{peripherals} периферийных устройств","one":"{peripherals} периферийное устройство","other":"{peripherals} периферийного устройства"},
 "{permissions} on {paths}": "{permissions}, {paths}",
 "{permission} · expires {expires}": "{permission} · истекает {expires}",
 "{picked} chosen": "Выбрано: {picked}",
 "{position} of {total}": "{position} из {total}",
 "{preset} (not a preset)": "{preset} (нет такого пресета)",
-"{problems} problem — <button>Review</button> || {problems} problems — <button>Review</button>": {
-"few": "{problems} ошибки — <button>Проверить</button>",
-"many": "{problems} ошибок — <button>Проверить</button>",
-"one": "{problems} ошибка — <button>Проверить</button>",
-"other": "{problems} ошибки — <button>Проверить</button>"
-},
+"{problems} problem — <button>Review</button> || {problems} problems — <button>Review</button>": {"few":"{problems} ошибки — <button>Проверить</button>","many":"{problems} ошибок — <button>Проверить</button>","one":"{problems} ошибка — <button>Проверить</button>","other":"{problems} ошибки — <button>Проверить</button>"},
 "{published} of {devices} can find this PC": "Могут найти этот ПК: {published} из {devices}",
 "{queuedVersion} installs when that stream ends: {waitingFor} Install now doesn’t wait and ends it.": "Версия {queuedVersion} установится, когда закончится эта трансляция: {waitingFor} «Установить сейчас» не ждёт и завершает её.",
 "{queuedVersion} is queued. Waiting for the PC to be idle. Disconnect devices and close the running app to continue, or choose Install now.": "Версия {queuedVersion} ожидает простоя ПК. Чтобы продолжить, отключите устройства и закройте запущенное приложение или выберите «Установить сейчас».",
 "{ramMiB} MiB fits the full {ringSeconds} s up to ~{fullDurationMaxMbps} Mbps (holds ~{secs50} s at 50 Mbps, ~{secs100} s at 100 Mbps).": "{ramMiB} МиБ вмещают полные {ringSeconds} с до ~{fullDurationMaxMbps} Мбит/с (~{secs50} с при 50 Мбит/с, ~{secs100} с при 100 Мбит/с).",
 "{ramMiB} MiB fits the full {ringSeconds} s up to ~{fullDurationMaxMbps} Mbps (uses ~{ram50} MiB at 50 Mbps, ~{ram100} MiB at 100 Mbps).": "{ramMiB} МиБ вмещают полные {ringSeconds} с до ~{fullDurationMaxMbps} Мбит/с (требуется ~{ram50} МиБ при 50 Мбит/с и ~{ram100} МиБ при 100 Мбит/с).",
 "{ramMiB} MiB fits the full {ringSeconds} s up to ~{fullDurationMaxMbps} Mbps (uses ~{ram50} MiB at 50 Mbps; holds ~{secs100} s at 100 Mbps, ~{secs150} s at 150 Mbps).": "{ramMiB} МиБ вмещают полные {ringSeconds} с до ~{fullDurationMaxMbps} Мбит/с (~{ram50} МиБ при 50 Мбит/с; ~{secs100} с при 100 Мбит/с, ~{secs150} с при 150 Мбит/с).",
-"{ready} check ready{value} || {ready} checks ready{value}": {
-"few": "{ready} проверки пройдены{value}",
-"many": "{ready} проверок пройдено{value}",
-"one": "{ready} проверка пройдена{value}",
-"other": "{ready} проверки пройдено{value}"
-},
+"{ready} check ready{value} || {ready} checks ready{value}": {"few":"{ready} проверки пройдены{value}","many":"{ready} проверок пройдено{value}","one":"{ready} проверка пройдена{value}","other":"{ready} проверки пройдено{value}"},
 "{reason} The presets and raw settings still work.": "{reason} Пресеты и прямые настройки по-прежнему работают.",
 "{reason} To stream as usual, turn off Stream in the background for this device or game in Rubylight’s console.": "{reason} Чтобы транслировать как обычно, выключите «Трансляция в фоне» для этого устройства или игры в консоли Rubylight.",
 "{receivedText} characters": "Символов: {receivedText}",
@@ -7447,34 +7212,14 @@
 "{remainingSeconds} left · Filtered logs · Suggestions": "Осталось {remainingSeconds} · Журналы с фильтрацией · Предложения",
 "{remainingSeconds} left · Press <hotkey/> to take over.": "Осталось {remainingSeconds} · Нажмите <hotkey/>, чтобы вернуть управление.",
 "{remainingSeconds} left · Suggestions": "Осталось {remainingSeconds} · Предложения",
-"{removed} game you removed stays out of your library. || {removed} games you removed stay out of your library.": {
-"few": "{removed} убранные вами игры не вернутся в библиотеку.",
-"many": "{removed} убранных вами игр не вернутся в библиотеку.",
-"one": "{removed} убранная вами игра не вернётся в библиотеку.",
-"other": "{removed} убранной вами игры не вернётся в библиотеку."
-},
+"{removed} game you removed stays out of your library. || {removed} games you removed stay out of your library.": {"few":"{removed} убранные вами игры не вернутся в библиотеку.","many":"{removed} убранных вами игр не вернутся в библиотеку.","one":"{removed} убранная вами игра не вернётся в библиотеку.","other":"{removed} убранной вами игры не вернётся в библиотеку."},
 "{requests} more waiting.": "Ожидают ещё: {requests}.",
 "{requiredPendingCount} being checked": "Проверяются: {requiredPendingCount}",
 "{requiredPendingCount} checked when you turn on Work": "При включении раздела «Работа»: {requiredPendingCount}",
 "{requiredPendingCount} not confirmed yet": "Пока не подтверждены: {requiredPendingCount}",
-"{restored} game || {restored} games": {
-"few": "{restored} игры",
-"many": "{restored} игр",
-"one": "{restored} игра",
-"other": "{restored} игры"
-},
-"{resultCount} setting across all tabs || {resultCount} settings across all tabs": {
-"few": "{resultCount} настройки на всех вкладках",
-"many": "{resultCount} настроек на всех вкладках",
-"one": "{resultCount} настройка на всех вкладках",
-"other": "{resultCount} настройки на всех вкладках"
-},
-"{resultCount} setting matching “{query}” || {resultCount} settings matching “{query}”": {
-"few": "{resultCount} настройки по запросу «{query}»",
-"many": "{resultCount} настроек по запросу «{query}»",
-"one": "{resultCount} настройка по запросу «{query}»",
-"other": "{resultCount} настройки по запросу «{query}»"
-},
+"{restored} game || {restored} games": {"few":"{restored} игры","many":"{restored} игр","one":"{restored} игра","other":"{restored} игры"},
+"{resultCount} setting across all tabs || {resultCount} settings across all tabs": {"few":"{resultCount} настройки на всех вкладках","many":"{resultCount} настроек на всех вкладках","one":"{resultCount} настройка на всех вкладках","other":"{resultCount} настройки на всех вкладках"},
+"{resultCount} setting matching “{query}” || {resultCount} settings matching “{query}”": {"few":"{resultCount} настройки по запросу «{query}»","many":"{resultCount} настроек по запросу «{query}»","one":"{resultCount} настройка по запросу «{query}»","other":"{resultCount} настройки по запросу «{query}»"},
 "{ringBufferedSecs} s of {ringCapacitySecs} s": "{ringBufferedSecs} с из {ringCapacitySecs} с",
 "{round} KB": "{round} КБ",
 "{round} MB": "{round} МБ",
@@ -7486,18 +7231,8 @@
 "{savedFiles} of {files} files": "файлов: {savedFiles} из {files}",
 "{savedReg} of {reg} registry keys": "ключей реестра: {savedReg} из {reg}",
 "{scale} scale": "масштаб {scale}",
-"{scopes} path || {scopes} paths": {
-"few": "{scopes} пути",
-"many": "{scopes} путей",
-"one": "{scopes} путь",
-"other": "{scopes} пути"
-},
-"{seated} of {players} player · {slots} || {seated} of {players} players · {slots}": {
-"few": "{seated} из {players} игроков · {slots}",
-"many": "{seated} из {players} игроков · {slots}",
-"one": "{seated} из {players} игрока · {slots}",
-"other": "{seated} из {players} игрока · {slots}"
-},
+"{scopes} path || {scopes} paths": {"few":"{scopes} пути","many":"{scopes} путей","one":"{scopes} путь","other":"{scopes} пути"},
+"{seated} of {players} player · {slots} || {seated} of {players} players · {slots}": {"few":"{seated} из {players} игроков · {slots}","many":"{seated} из {players} игроков · {slots}","one":"{seated} из {players} игрока · {slots}","other":"{seated} из {players} игрока · {slots}"},
 "{secondsLeft} s left": "осталось {secondsLeft} с",
 "{seconds} ago": "{seconds} назад",
 "{seconds} s": "{seconds} с",
@@ -7505,50 +7240,15 @@
 "{selected} selected <span>Names and covers can be changed later.</span>": "Выбрано: {selected} <span>Названия и обложки можно изменить позже.</span>",
 "{session} at {remoteAddress} must sign in again to use the console.": "{session} ({remoteAddress}): чтобы пользоваться консолью, там нужно будет войти снова.",
 "{session} must sign in again to use the console.": "{session}: чтобы пользоваться консолью, там нужно будет войти снова.",
-"{settings} setting || {settings} settings": {
-"few": "{settings} настройки",
-"many": "{settings} настроек",
-"one": "{settings} настройка",
-"other": "{settings} настройки"
-},
-"{settings} setting, {own} set here || {settings} settings, {own} set here": {
-"few": "{settings} настройки, задано здесь: {own}",
-"many": "{settings} настроек, задано здесь: {own}",
-"one": "{settings} настройка, задано здесь: {own}",
-"other": "{settings} настройки, задано здесь: {own}"
-},
+"{settings} setting || {settings} settings": {"few":"{settings} настройки","many":"{settings} настроек","one":"{settings} настройка","other":"{settings} настройки"},
+"{settings} setting, {own} set here || {settings} settings, {own} set here": {"few":"{settings} настройки, задано здесь: {own}","many":"{settings} настроек, задано здесь: {own}","one":"{settings} настройка, задано здесь: {own}","other":"{settings} настройки, задано здесь: {own}"},
 "{sharedFolders} of {maxWorkstationSharedFolders}": "{sharedFolders} из {maxWorkstationSharedFolders}",
-"{sharedFolders} shared folder || {sharedFolders} shared folders": {
-"few": "{sharedFolders} общие папки",
-"many": "{sharedFolders} общих папок",
-"one": "{sharedFolders} общая папка",
-"other": "{sharedFolders} общей папки"
-},
+"{sharedFolders} shared folder || {sharedFolders} shared folders": {"few":"{sharedFolders} общие папки","many":"{sharedFolders} общих папок","one":"{sharedFolders} общая папка","other":"{sharedFolders} общей папки"},
 "{shown} Mbps": "{shown} Mbps",
-"{shown} of {apps} game || {shown} of {apps} games": {
-"few": "{shown} из {apps} игр",
-"many": "{shown} из {apps} игр",
-"one": "{shown} из {apps} игры",
-"other": "{shown} из {apps} игр"
-},
-"{sinks} output found. Default is {name}. || {sinks} outputs found. Default is {name}.": {
-"few": "Найдено {sinks} выхода. По умолчанию: {name}.",
-"many": "Найдено {sinks} выходов. По умолчанию: {name}.",
-"one": "Найден {sinks} выход. По умолчанию: {name}.",
-"other": "Найдено {sinks} выхода. По умолчанию: {name}."
-},
-"{sinks} output found. || {sinks} outputs found.": {
-"few": "Найдено {sinks} выхода.",
-"many": "Найдено {sinks} выходов.",
-"one": "Найден {sinks} выход.",
-"other": "Найдено {sinks} выхода."
-},
-"{size} permission || {size} permissions": {
-"few": "{size} разрешения",
-"many": "{size} разрешений",
-"one": "{size} разрешение",
-"other": "{size} разрешения"
-},
+"{shown} of {apps} game || {shown} of {apps} games": {"few":"{shown} из {apps} игр","many":"{shown} из {apps} игр","one":"{shown} из {apps} игры","other":"{shown} из {apps} игр"},
+"{sinks} output found. Default is {name}. || {sinks} outputs found. Default is {name}.": {"few":"Найдено {sinks} выхода. По умолчанию: {name}.","many":"Найдено {sinks} выходов. По умолчанию: {name}.","one":"Найден {sinks} выход. По умолчанию: {name}.","other":"Найдено {sinks} выхода. По умолчанию: {name}."},
+"{sinks} output found. || {sinks} outputs found.": {"few":"Найдено {sinks} выхода.","many":"Найдено {sinks} выходов.","one":"Найден {sinks} выход.","other":"Найдено {sinks} выхода."},
+"{size} permission || {size} permissions": {"few":"{size} разрешения","many":"{size} разрешений","one":"{size} разрешение","other":"{size} разрешения"},
 "{size} · {refresh} Hz": "{size} · {refresh} Гц",
 "{sourceMhz} → {captureMhz} → {submitMhz} → {outputMhz} fps": "{sourceMhz} → {captureMhz} → {submitMhz} → {outputMhz} FPS",
 "{streamPreset} (not a preset)": "{streamPreset} (нет такого пресета)",
@@ -7562,12 +7262,7 @@
 "{title} is paused on this PC{value}{by}. It stays paused until you resume it here or from the device that paused it, a device with Host control resumes it, or a stream of it starts.": "{title} на паузе на этом ПК{value}{by}. Игра останется на паузе, пока её не продолжат здесь, с приостановившего устройства или с устройства с разрешением «Управление хостом» либо пока не начнётся её трансляция.",
 "{title}, running": "{title}, запущено",
 "{tokens} tokens": "Токенов: {tokens}",
-"{total} match || {total} matches": {
-"few": "{total} совпадения",
-"many": "{total} совпадений",
-"one": "{total} совпадение",
-"other": "{total} совпадения"
-},
+"{total} match || {total} matches": {"few":"{total} совпадения","many":"{total} совпадений","one":"{total} совпадение","other":"{total} совпадения"},
 "{unknownKeys} stored": "Сохранено: {unknownKeys}",
 "{unknown} unknown": "Неизвестно: {unknown}",
 "{unsaved} unsaved": "Не сохранено: {unsaved}",
@@ -7596,18 +7291,8 @@
 "{value}: restarts, so the network drops for a few seconds": "{value}: перезапускается, поэтому сеть пропадёт на несколько секунд",
 "{value}: wake from Modern Standby": "{value}: пробуждение из Modern Standby",
 "{value}: wake on magic packet": "{value}: пробуждение по магическому пакету",
-"{viewerCount} viewer || {viewerCount} viewers": {
-"few": "{viewerCount} зрителя",
-"many": "{viewerCount} зрителей",
-"one": "{viewerCount} зритель",
-"other": "{viewerCount} зрителя"
-},
-"{watching} guest is watching through this link right now. Revoking it disconnects them from the stream. || {watching} guests are watching through this link right now. Revoking it disconnects them all from the stream.": {
-"few": "Сейчас по этой ссылке смотрят {watching} гостя. При отзыве все они будут отключены от трансляции.",
-"many": "Сейчас по этой ссылке смотрят {watching} гостей. При отзыве все они будут отключены от трансляции.",
-"one": "Сейчас по этой ссылке смотрит {watching} гость. При отзыве он будет отключён от трансляции.",
-"other": "Сейчас по этой ссылке смотрят {watching} гостя. При отзыве все они будут отключены от трансляции."
-},
+"{viewerCount} viewer || {viewerCount} viewers": {"few":"{viewerCount} зрителя","many":"{viewerCount} зрителей","one":"{viewerCount} зритель","other":"{viewerCount} зрителя"},
+"{watching} guest is watching through this link right now. Revoking it disconnects them from the stream. || {watching} guests are watching through this link right now. Revoking it disconnects them all from the stream.": {"few":"Сейчас по этой ссылке смотрят {watching} гостя. При отзыве все они будут отключены от трансляции.","many":"Сейчас по этой ссылке смотрят {watching} гостей. При отзыве все они будут отключены от трансляции.","one":"Сейчас по этой ссылке смотрит {watching} гость. При отзыве он будет отключён от трансляции.","other":"Сейчас по этой ссылке смотрят {watching} гостя. При отзыве все они будут отключены от трансляции."},
 "{watching} watching": "Смотрят: {watching}",
 "{welcome} is paired.": "Сопряжение выполнено: {welcome}.",
 "{what} did not happen within {ms} s.": "{what}: не выполнено за {ms} с.",

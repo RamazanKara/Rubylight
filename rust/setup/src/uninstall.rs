@@ -135,6 +135,45 @@ fn put_back_session_rate(root: HKEY, key: &str, profile: &Path) {
 /// What Work changed in Windows, as the host noted it
 /// (`butterpollo_session::workstation::windows_changes`).
 const WINDOWS_CHANGES: &str = "work-windows-changes.json";
+const WORK_RECOVERY: &str = "workstation-recovery-v2.json";
+
+/// Inspect from the root down. Never probe through a junction, even for absence.
+fn work_note(profile: &Path, name: &str) -> Result<Option<PathBuf>> {
+    for folder in profile.ancestors().collect::<Vec<_>>().into_iter().rev() {
+        system::real_folder(folder)?;
+    }
+    let note = profile.join(name);
+    let metadata = match std::fs::symlink_metadata(&note) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        other => other?,
+    };
+    system::real_folder(&note)?;
+    anyhow::ensure!(metadata.is_file(), "invalid Work note");
+    Ok(Some(note))
+}
+
+/// A desktop can outlive its helper even when all Windows settings predate
+/// Work. The journal is grounds for a warning only, never for a sign-out.
+fn check_work_closed(profile: &Path) -> Result<()> {
+    use std::{io::Read, os::windows::fs::OpenOptionsExt};
+    use windows::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+
+    let Some(path) = work_note(profile, WORK_RECOVERY)? else {
+        return Ok(());
+    };
+    let file = std::fs::File::options()
+        .read(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
+        .open(path)?;
+    // An empty journal fits in a few dozen bytes. Never read or log a large record.
+    let mut bytes = vec![];
+    file.take(1025).read_to_end(&mut bytes)?;
+    anyhow::ensure!(bytes.len() <= 1024);
+    let record: serde_json::Value = serde_json::from_slice(&bytes)?;
+    anyhow::ensure!(record == serde_json::json!({"version": 2, "pending": []}));
+    Ok(())
+}
+
 /// Lets the host, which knows each of these settings, put them back while it is still there. `run`
 /// starts it with the arguments. Without the host's note there is nothing to do.
 fn put_windows_back(
@@ -142,19 +181,9 @@ fn put_windows_back(
     run: impl FnOnce(&[&str]) -> Result<(i32, String)>,
 ) -> Option<String> {
     let restore = || -> Result<(i32, String)> {
-        let note = profile.join(WINDOWS_CHANGES);
-        // Inspect from the root down. Never probe through a junction, even for absence.
-        for folder in profile.ancestors().collect::<Vec<_>>().into_iter().rev() {
-            system::real_folder(folder)?;
+        if work_note(profile, WINDOWS_CHANGES)?.is_none() {
+            return Ok((0, String::new()));
         }
-        let metadata = match std::fs::symlink_metadata(&note) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok((0, String::new()));
-            }
-            other => other?,
-        };
-        system::real_folder(&note)?;
-        anyhow::ensure!(metadata.is_file(), "invalid Windows settings note");
         run(&[
             "--put-windows-back",
             "--config-dir",
@@ -177,7 +206,7 @@ fn put_windows_back(
         "warning: putting Windows back as it was before Work: {reason}"
     ));
     Some(format!(
-        "Not everything that Rubylight changed in Windows for Work could be put back: {}. You can change it in the Windows settings under System, Clipboard and Remote Desktop.",
+        "Not everything that Rubylight changed in Windows for Work could be put back: {}. Check Clipboard and Remote Desktop in Windows Settings. If child sessions are listed, ask your Windows administrator to review them.",
         reason.trim_end_matches('.')
     ))
 }
@@ -224,6 +253,11 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
         Some(error) => Err(error),
         None => crate::install::lock_down(&install),
     };
+    if check_work_closed(&profile()).is_err() {
+        let note = "Rubylight could not confirm that the second desktop closed. Check Task Manager > Users for a disconnected session. Save your work before signing it out.";
+        line(format!("warning: {note}"));
+        notes.push(note.to_owned());
+    }
     notes.extend(put_windows_back(&profile(), |args| {
         system::trusted_dir_only(&profile())?;
         system::trusted_tree(&profile().join(WINDOWS_CHANGES), &[])?;

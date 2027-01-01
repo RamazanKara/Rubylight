@@ -166,7 +166,6 @@
 "A device stopped answering": "某台设备停止响应",
 "A device that is not paired": "未配对的设备",
 "A device that still has a remote monitor can resume or disconnect it.": "仍有远程监视器的设备可以恢复或断开它。",
-"A device wants to start Work. Open the Work page in the Rubylight console on this PC and enter the password.": "有设备想启动“工作”。请在这台电脑的 Rubylight 控制台中打开“工作”页面并输入密码。",
 "A device was removed": "设备已移除",
 "A device’s display layout": "设备的显示器布局",
 "A finished hardware encoder probe is unavailable. Check again after startup.": "没有已完成的硬件编码器探测结果。请在启动完成后重新检查。",
@@ -215,7 +214,7 @@
 "A shared folder named \"{name}\" is already listed.": "名为“{name}”的共享文件夹已在列表中。",
 "A shared folder named \"{trimmedName}\" is already listed.": "名为“{trimmedName}”的共享文件夹已在列表中。",
 "A small Rubylight window is on top there. Press its button, and Windows asks for your password.": "电脑屏幕最前面有一个 Rubylight 小窗口。按下其中的按钮，Windows 就会询问密码。",
-"A small window opens on the PC’s screen, and from there Windows asks for your password. Rubylight doesn’t see or save it.": "电脑屏幕上会打开一个小窗口，Windows 会从那里询问密码。Rubylight 看不到，也不会保存。",
+"A small window opens on the PC’s screen, and from there Windows asks for your password.": "电脑屏幕上会打开一个小窗口，Windows 会从那里询问密码。",
 "A stream did not stop in time": "有串流没有及时停止",
 "A stream ended": "串流已结束",
 "A stream ended on an encoder error": "串流因编码器错误而结束",
@@ -277,9 +276,7 @@
 "Access revoked": "已撤销权限",
 "Access saved": "已保存权限",
 "Access was removed": "访问权限已被移除",
-"Access will be removed from {grantedDevices} device: || Access will be removed from {grantedDevices} devices:": {
-"other": "将从 {grantedDevices} 台设备移除访问权限："
-},
+"Access will be removed from {grantedDevices} device: || Access will be removed from {grantedDevices} devices:": {"other":"将从 {grantedDevices} 台设备移除访问权限："},
 "Account created": "账号已创建",
 "Action needed": "需要处理",
 "Action to take if no matching window reopens within 5 seconds.": "如果 5 秒内没有匹配的窗口重新打开，要执行的操作。",
@@ -518,9 +515,7 @@
 "Applications that will be closed:": "将要关闭的应用程序：",
 "Applied": "已应用",
 "Applied Work changes require a Windows restart before isolated sessions can start.": "已应用的工作更改需要重启 Windows，之后才能启动隔离的会话。",
-"Applied {changes} change {at}. || Applied {changes} changes {at}.": {
-"other": "已应用 {changes} 项更改（{at}）。"
-},
+"Applied {changes} change {at}. || Applied {changes} changes {at}.": {"other":"已应用 {changes} 项更改（{at}）。"},
 "Applied. It counts from the next stream.": "已应用。从下次串流起生效。",
 "Applies ITU-R BT.2446-1 Method B based on the display peak brightness (400-2000 nits, default 1000). Affects SDR streams of HDR desktops only. Takes effect on the next stream.": "根据显示器峰值亮度（400-2000 尼特，默认 1000）应用 ITU-R BT.2446-1 Method B。仅影响 HDR 桌面的 SDR 串流。下次串流时生效。",
 "Applies after a restart": "重启后生效",
@@ -1392,9 +1387,7 @@
 "Covers from IGDB, found through LizardByte’s GameDB.": "封面来自 IGDB，通过 LizardByte 的 GameDB 查找。",
 "Covers from SteamGridDB": "来自 SteamGridDB 的封面",
 "Covers from SteamGridDB, made by its community.": "来自 SteamGridDB 的封面，由其社区制作。",
-"Covers {monitorsCovered} physical display ({mode}). || Covers {monitorsCovered} physical displays ({mode}).": {
-"other": "遮住 {monitorsCovered} 台物理显示器（{mode}）。"
-},
+"Covers {monitorsCovered} physical display ({mode}). || Covers {monitorsCovered} physical displays ({mode}).": {"other":"遮住 {monitorsCovered} 台物理显示器（{mode}）。"},
 "Crash reports": "崩溃报告",
 "Crashed in": "崩溃位置",
 "Create PIN": "创建 PIN 码",
@@ -1412,6 +1405,7 @@
 "Creating or editing shared profiles requires Host control.": "创建或编辑共享配置需要“主机控制”权限。",
 "Creating the link failed": "创建链接失败",
 "Creating the token failed": "创建令牌失败",
+"Credential Guard is running. Windows may ask for your password each time Work opens.": "Credential Guard 正在运行。每次打开“工作”时，Windows 都可能要求输入密码。",
 "Crops the Windows title bar and borders. Custom in-game title bars remain visible.": "裁掉 Windows 标题栏和边框。游戏内自绘的标题栏仍会显示。",
 "Ctrl": "Ctrl",
 "Ctrl + Alt + Backspace": "Ctrl + Alt + 退格键",
@@ -1818,7 +1812,7 @@
 "Enable Ubisoft Connect library to use this setting.": "启用“Ubisoft Connect 游戏库”后才能使用此设置。",
 "Enable WebRTC server to use this setting.": "启用“WebRTC 服务器”后才能使用此设置。",
 "Enable Windows child sessions": "启用 Windows 子会话",
-"Enable Windows child sessions. Windows then asks for your password once, in its own window on this PC.": "启用 Windows 子会话。之后，Windows 会在这台电脑上用自己的窗口询问一次密码。",
+"Enable Windows child sessions.": "启用 Windows 子会话。",
 "Enable native Windows child-session support so Work runs in an isolated session beside the local desktop.": "启用 Windows 原生子会话支持，让“工作”在本地桌面旁的隔离会话中运行。",
 "Enable playback on Steam Streaming Microphone.": "请启用 Steam Streaming Microphone 的播放功能。",
 "Enable this device in Devices to grant Work access.": "请在“设备”中启用此设备，以授予工作访问权限。",
@@ -1969,9 +1963,7 @@
 "Every 2 seconds": "每 2 秒",
 "Every 5 seconds": "每 5 秒",
 "Every 6 hours": "每 6 小时",
-"Every connection from this device ends. The running app stays open, and a device can connect again. || {names}: every connection from them ends. The running app stays open, and a device can connect again.": {
-"other": "{names}：来自它们的所有连接都会结束。正在运行的应用会保持打开，设备可以重新连接。"
-},
+"Every connection from this device ends. The running app stays open, and a device can connect again. || {names}: every connection from them ends. The running app stays open, and a device can connect again.": {"other":"{names}：来自它们的所有连接都会结束。正在运行的应用会保持打开，设备可以重新连接。"},
 "Every connection from this device ends. The running app stays open, and the device can connect again.": "来自此设备的所有连接都会结束。正在运行的应用保持打开，设备可以重新连接。",
 "Every installed game is added by itself and removed when you uninstall it.": "每款已安装的游戏都会自动添加，并在你卸载后移除。",
 "Every installed game is in your library": "所有已安装的游戏都已在你的游戏库中",
@@ -2405,6 +2397,7 @@
 "If 4K HDR feels slower, try D3D11.": "如果 4K HDR 感觉更慢，请试试 D3D11。",
 "If <device/> rejected the PIN, start pairing on that device again and enter the new PIN here.": "如果 <device/> 拒绝了 PIN 码，请在该设备上重新开始配对，并在这里输入新的 PIN 码。",
 "If Steam was already open, games may start without the limit. Put this into the game’s launch options in Steam:": "如果 Steam 已经打开，游戏启动时可能没有帧率限制。请在 Steam 中将以下内容填入该游戏的启动选项：",
+"If Windows offers to remember your password, you decide. Rubylight does not save it.": "如果 Windows 询问是否记住密码，由你决定。Rubylight 不会保存你的密码。",
 "If a USB device does not appear, restart this PC once.": "如果 USB 设备没有出现，请将此电脑重启一次。",
 "If a game drifts the camera or cursor with no input, switch to DualSense with waveform haptics (USB/IP) or Xbox Series.": "如果游戏在没有输入时出现视角或光标漂移，请改用 DualSense 波形触觉（USB/IP）或 Xbox Series。",
 "If a physical monitor lacks the requested resolution, Rubylight keeps its native mode and scales the video. Virtual displays always match the client unless Fixed resolution is chosen.": "如果物理显示器不支持请求的分辨率，Rubylight 会保持其原生模式并缩放视频。除非选择“固定分辨率”，否则虚拟显示器始终与客户端匹配。",
@@ -2582,9 +2575,7 @@
 "It is disconnected and removed. The device must pair again before it can stream.": "它会被断开并移除。该设备必须重新配对才能串流。",
 "It is not installed on this PC. If you install it again, bring it back with Restore removed games under Where your games come from.": "它未安装在此电脑上。如果你重新安装了它，可以用“你的游戏来源”下的“恢复已移除的游戏”找回。",
 "It is removed from the library and devices can no longer start it. This can’t be undone.": "它会从游戏库中移除，设备将无法再启动它。此操作无法撤销。",
-"It leaves the library, and no sync adds it back. A removed game can be restored under Where your games come from. || They leave the library, and no sync adds them back. A removed game can be restored under Where your games come from.": {
-"other": "它们会从游戏库中移除，并且不会再被同步添加。已移除的游戏可以在“你的游戏来源”下恢复。"
-},
+"It leaves the library, and no sync adds it back. A removed game can be restored under Where your games come from. || They leave the library, and no sync adds them back. A removed game can be restored under Where your games come from.": {"other":"它们会从游戏库中移除，并且不会再被同步添加。已移除的游戏可以在“你的游戏来源”下恢复。"},
 "It may have been deleted.": "它可能已被删除。",
 "It was ended from this console or by the host.": "它已从此网页界面或由主机结束。",
 "It was signed out and its apps are closed.": "它已注销，其中的应用已关闭。",
@@ -3253,7 +3244,6 @@
 "Nobody is here right now.": "目前没有人。",
 "Nobody is signed in at the PC itself.": "没有人在电脑本机上登录。",
 "Nobody joined or returned in time.": "无人及时加入或返回。",
-"Nobody typed the Windows password within two minutes, so Work did not open.": "两分钟内没有人输入 Windows 密码，因此“工作”没有打开。",
 "None": "无",
 "None of the package's applications starts any of: {value}.": "该包中没有任何应用程序会启动以下任一项：{value}。",
 "None of the package's applications starts {value}.": "该包中没有任何应用程序会启动 {value}。",
@@ -3398,9 +3388,7 @@
 "On-screen overlay menu rendered by this PC so any client can change audio and stream options mid-game.": "由此电脑绘制的屏幕叠加菜单，让任何客户端都能在游戏中途更改音频和串流选项。",
 "Once Nightjar is on the device, choose Scan QR code here.": "设备装好 Nightjar 后，请在这里选择“扫描二维码”。",
 "Once ready, the game closes after 2 minutes if nobody joins.": "游戏就绪后，如果 2 分钟内无人加入，游戏将自动关闭。",
-"Once, last {lastSeen} || {count} times, last {lastSeen}": {
-"other": "{count} 次，最近一次：{lastSeen}"
-},
+"Once, last {lastSeen} || {count} times, last {lastSeen}": {"other":"{count} 次，最近一次：{lastSeen}"},
 "One always-on computer at home is enough to wake this PC from anywhere.": "家里有一台始终开机的电脑，就足以从任何地方唤醒此电脑。",
 "One device at a time, with one controller and stereo sound, and not while Work is in use. The game stays closed while a controller is connected to this PC or used in another stream. Connecting one later ends the game. So does a change of this PC’s speakers, which an ordinary stream to another device usually makes when it starts and ends. Progress the game has not saved is lost.": "一次仅限一台设备，使用一个手柄和立体声，且不能在使用“工作”时进行。此电脑连接了手柄或其他串流正在使用手柄时，游戏不会启动。之后如果连接手柄，游戏会结束。此电脑的扬声器发生切换时，游戏也会结束，而向其他设备的普通串流通常会在开始和结束时切换扬声器。未保存的进度将会丢失。",
 "One device is streaming": "一台设备正在串流",
@@ -3467,6 +3455,7 @@
 "Open Windows Settings → System → Remote Desktop (or Services → Remote Desktop Services) to make sure the local RDP listener is enabled, then re-check PC readiness.": "请打开 Windows 设置 → 系统 → 远程桌面（或 服务 → Remote Desktop Services），确保已启用本地 RDP 监听程序，然后重新检查电脑是否就绪。",
 "Open Windows Settings, System, Clipboard. Turn off history and sync for the signed-in account.": "请打开 Windows 设置、系统、剪贴板，为已登录的账户关闭历史记录和同步。",
 "Open Work": "打开“工作”",
+"Open Work in the Rubylight console on this PC.": "请在这台电脑的 Rubylight 控制台中打开“工作”。",
 "Open a device and choose Settings. A game’s own settings come first.": "打开一台设备并选择“设置”。游戏自身的设置优先。",
 "Open a game and choose Edit. The other games keep these settings.": "打开一个游戏并选择“编辑”。其他游戏仍使用这些设置。",
 "Open a report": "新建报告",
@@ -4018,9 +4007,7 @@
 "Remove the trailing backslash.": "请移除末尾的反斜杠。",
 "Remove uninstalled games": "移除已卸载的游戏",
 "Remove unplayed after (days)": "多少天未玩后移除",
-"Remove {chosen} game || Remove {chosen} games": {
-"other": "移除 {chosen} 款游戏"
-},
+"Remove {chosen} game || Remove {chosen} games": {"other":"移除 {chosen} 款游戏"},
 "Remove {label} command {index}": "移除{label}命令 {index}",
 "Remove {name}": "移除 {name}",
 "Remove {name}?": "要移除 {name} 吗？",
@@ -4034,12 +4021,8 @@
 "Removed stale legacy service {legacy}": "已删除过时的服务 {legacy}",
 "Removed viewer {name}.": "已移除观看者 {name}。",
 "Removed when saved": "保存时移除",
-"Removed {deleted} of {total} game. Kept {names}: {error} || Removed {deleted} of {total} games. Kept {names}: {error}": {
-"other": "已移除 {total} 款游戏中的 {deleted} 款。保留了 {names}：{error}"
-},
-"Removed {deleted} of {total} game; the others were already gone. || Removed {deleted} of {total} games; the others were already gone.": {
-"other": "已移除 {total} 款游戏中的 {deleted} 款；其他游戏之前已不存在。"
-},
+"Removed {deleted} of {total} game. Kept {names}: {error} || Removed {deleted} of {total} games. Kept {names}: {error}": {"other":"已移除 {total} 款游戏中的 {deleted} 款。保留了 {names}：{error}"},
+"Removed {deleted} of {total} game; the others were already gone. || Removed {deleted} of {total} games; the others were already gone.": {"other":"已移除 {total} 款游戏中的 {deleted} 款；其他游戏之前已不存在。"},
 "Removed {what}.": "已移除 {what}。",
 "Removes all devices, viewers and forwarded peripherals immediately. Running Work apps stay open and saved permissions remain on disk, but new attachments will require local approval until Rubylight restarts.": "立即断开所有设备、观看者和转发的外设。“工作”中运行的应用仍会保持打开，已保存的权限会保留在磁盘上。重启 Rubylight 前，所有新连接都需要在这台电脑上批准。",
 "Removes the saved layout so it can no longer be restored manually from here. Automatic display restore after streams is unchanged.": "删除已保存的布局，之后无法再从这里手动恢复。串流结束后自动恢复显示器的功能不变。",
@@ -4179,9 +4162,7 @@
 "Restore removed games": "恢复已移除的游戏",
 "Restore the saved display layout": "恢复已保存的显示器布局",
 "Restore these settings?": "要还原这些设置吗？",
-"Restore {restoreKeys} game || Restore {restoreKeys} games": {
-"other": "恢复 {restoreKeys} 款游戏"
-},
+"Restore {restoreKeys} game || Restore {restoreKeys} games": {"other":"恢复 {restoreKeys} 款游戏"},
 "Restore<span> saved layout</span>": "恢复<span>已保存的布局</span>",
 "Restored after streaming. Per-device calibration profiles take priority when configured.": "串流结束后恢复。如果已配置，设备的校准配置文件优先。",
 "Restored {games}: the installed ones are back in your library.": "已恢复 {games}：已安装的游戏已回到你的游戏库。",
@@ -4278,7 +4259,7 @@
 "Rubylight Microphone is already connected.": "Rubylight Microphone 已连接。",
 "Rubylight Virtual Gamepad is switched off in Windows, so controllers don't work in games. Enable it in Device Manager under System devices.": "Rubylight Virtual Gamepad 在 Windows 中已禁用，因此手柄在游戏中无法使用。请在设备管理器的“系统设备”下启用它。",
 "Rubylight adds the virtual speakers that come with Steam. Windows keeps playing through the speakers it uses now.": "Rubylight 会添加 Steam 自带的虚拟扬声器。Windows 仍通过现在使用的扬声器播放。",
-"Rubylight allows it. Windows then asks for your password once.": "Rubylight 会允许它。之后，Windows 会询问一次密码。",
+"Rubylight allows it. Windows may ask for your password.": "Rubylight 会允许它。Windows 可能会要求输入密码。",
 "Rubylight automatically uses a faster preset if frames would miss the frame rate.": "如果帧会赶不上帧率，Rubylight 会自动使用更快的预设。",
 "Rubylight can change this in Windows": "Rubylight 可以在 Windows 中更改这些",
 "Rubylight can't keep a folder with # in its path: rename the folder, or unpack the release into another one": "Rubylight 无法使用路径中带有 # 的文件夹：请重命名该文件夹，或将发布包解压到其他文件夹",
@@ -4704,9 +4685,7 @@
 "Show fewer<span> of the token created {createdAt}</span>": "收起<span>（{createdAt} 创建的令牌）</span>",
 "Show how": "查看方法",
 "Show it without them": "不让他们看到",
-"Show it || Show them": {
-"other": "显示它们"
-},
+"Show it || Show them": {"other":"显示它们"},
 "Show its QR code": "显示二维码",
 "Show more covers": "显示更多封面",
 "Show older clips": "显示更早的片段",
@@ -4800,12 +4779,8 @@
 "Someone at this PC must approve each connection.": "每次连接都必须由此电脑旁的人批准。",
 "Someone is using Steam on the PC right now.": "现在有人正在电脑上使用 Steam。",
 "Someone is using Steam on the PC right now. Try again when they are done.": "现在有人正在电脑上使用 Steam。请等对方用完后重试。",
-"Someone is watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident. || {viewerCount} people are watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident.": {
-"other": "有 {viewerCount} 人正在观看共享的应用。会先断开他们，以免有人意外看到桌面的其余内容。"
-},
-"Someone sees the whole desktop. Password prompts stay hidden from them. || {viewers} people see the whole desktop. Password prompts stay hidden from them.": {
-"other": "有 {viewers} 人可以看到整个桌面。密码提示不会对他们显示。"
-},
+"Someone is watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident. || {viewerCount} people are watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident.": {"other":"有 {viewerCount} 人正在观看共享的应用。会先断开他们，以免有人意外看到桌面的其余内容。"},
+"Someone sees the whole desktop. Password prompts stay hidden from them. || {viewers} people see the whole desktop. Password prompts stay hidden from them.": {"other":"有 {viewers} 人可以看到整个桌面。密码提示不会对他们显示。"},
 "Something needs a look": "有项目需要查看",
 "Something on the PC keeps switching the streamed display off, so Rubylight left your monitors on until the stream ends. Try the monitor layout “Extend (make stream primary)”, and close other programs that change the displays.": "电脑上有程序不断关闭正在串流的显示器，因此 Rubylight 让您的显示器保持开启直到串流结束。请尝试“扩展（串流为主显示器）”布局，并关闭其他会更改显示器设置的程序。",
 "Something on the PC keeps switching the streamed display off. Rubylight switches it on again after a short wait. Close other programs that change the displays.": "电脑上有程序不断关闭正在串流的显示器。Rubylight 会在短暂等待后重新开启它。请关闭其他会更改显示器设置的程序。",
@@ -4861,9 +4836,7 @@
 "Starting or closing": "正在启动或关闭",
 "Starting the app…": "正在启动应用…",
 "Starting the check": "正在开始测试",
-"Starting the game for {players} player… || Starting the game for {players} players…": {
-"other": "正在为 {players} 位玩家启动游戏…"
-},
+"Starting the game for {players} player… || Starting the game for {players} players…": {"other":"正在为 {players} 位玩家启动游戏…"},
 "Starting…": "正在启动…",
 "Starts on this PC (does not start a stream)": "在此电脑上启动（不会开始串流）",
 "Starts on this PC with the saved settings": "使用已保存的设置在此电脑上启动",
@@ -4916,9 +4889,7 @@
 "Steam profile for Gamescope": "Gamescope 的 Steam 配置文件",
 "Steam restarts with this account before a Steam game starts, which can take a minute. Usually set for one device under Devices, or for one game.": "启动 Steam 游戏前，Steam 会用此账户重新启动，可能需要一分钟。通常在“设备”中为某台设备设置，或为某个游戏设置。",
 "Steam status": "Steam 状态",
-"Steam still marks a game as running, but names none that runs. A crash can leave that behind. || Steam still marks {games} games as running, but names none that runs. A crash can leave that behind.": {
-"other": "Steam 仍将 {games} 个游戏标记为正在运行，但没有指出任何正在运行的游戏。崩溃后可能会留下这种标记。"
-},
+"Steam still marks a game as running, but names none that runs. A crash can leave that behind. || Steam still marks {games} games as running, but names none that runs. A crash can leave that behind.": {"other":"Steam 仍将 {games} 个游戏标记为正在运行，但没有指出任何正在运行的游戏。崩溃后可能会留下这种标记。"},
 "Steam was not found on the PC.": "在电脑上未找到 Steam。",
 "Steam was not found on this PC.": "在此电脑上未找到 Steam。",
 "Steam would ask for the password of the account that is signed in now, so it stays. Sign in to that account once more in Steam on the PC, with Remember me on.": "切换后 Steam 会要求输入当前登录账户的密码，因此保持不变。请在电脑上的 Steam 中重新登录该账户，并勾选“记住我”。",
@@ -5532,14 +5503,11 @@
 "The package family name {family} has characters a package name cannot have.": "包系列名称 {family} 包含不允许使用的字符。",
 "The page did not answer the offer in time.": "页面没有及时应答该提议。",
 "The page did not send its invite in time.": "页面没有及时发送其邀请。",
-"The paired device is disconnected and removed. Each must pair again before it can stream. || All {count} paired devices are disconnected and removed. Each must pair again before it can stream.": {
-"other": "全部 {count} 台已配对设备都会被断开并移除。每台设备都必须重新配对才能串流。"
-},
+"The paired device is disconnected and removed. Each must pair again before it can stream. || All {count} paired devices are disconnected and removed. Each must pair again before it can stream.": {"other":"全部 {count} 台已配对设备都会被断开并移除。每台设备都必须重新配对才能串流。"},
 "The paired devices could not be read: {readError}": "无法读取已配对设备：{readError}",
 "The pairing request expired": "配对请求已过期",
 "The pairing request was cancelled": "配对请求已取消",
 "The part after <code/> is missing or cut short. Ask the host to send the link again.": "<code/> 之后的部分缺失或被截断。请让邀请你的人重新发送链接。",
-"The password goes only to Windows. Rubylight doesn’t see or save it.": "密码只会交给 Windows。Rubylight 看不到，也不会保存。",
 "The passwords do not match.": "两次输入的密码不一致。",
 "The path is too long.": "路径过长。",
 "The peer connection": "对等连接",
@@ -5605,6 +5573,7 @@
 "The settings were saved, but the SteamGridDB API key was not stored ({error}). Enter it again.": "设置已保存，但未能存储 SteamGridDB API 密钥（{error}）。请重新输入。",
 "The shared display is unavailable. Waiting for it to return.": "共享显示器当前不可用。正在等待其恢复。",
 "The shortest delay. Uses the fastest encoder settings and keeps every frame small, so the picture is slightly less sharp.": "延迟最短。使用最快的编码器设置，并使每一帧保持较小，因此画面清晰度略低。",
+"The sign-in window timed out. Try again.": "登录超时。请重试。",
 "The size Work opens with, on your device and in a browser. A larger picture needs a faster network and more of this PC’s processor or graphics card.": "Work 打开时的大小，适用于你的设备和浏览器。画面越大，需要的网络越快，占用此电脑的处理器或显卡也越多。",
 "The standard log file": "标准日志文件",
 "The start was cancelled.": "启动已取消。",
@@ -5743,7 +5712,7 @@
 "This PC streams without an NVIDIA GPU, so NVIDIA Reflex limits with front edge sync instead.": "此电脑串流时没有使用 NVIDIA GPU，因此“NVIDIA Reflex”会改用“前沿同步”进行限制。",
 "This PC takes no USB devices from other devices.": "此电脑不接受来自其他设备的 USB 设备。",
 "This PC uses Modern Standby, so Rubylight cannot put it to sleep.": "此电脑使用 Modern Standby，因此 Rubylight 无法让它睡眠。",
-"This PC was locked, so Windows could not ask for your password. Unlock it first.": "这台电脑已锁定，因此 Windows 无法询问密码。请先解锁。",
+"This PC was locked. Unlock it and try again.": "这台电脑已锁定。请解锁后重试。",
 "This PC's copies do not reach the device: it lacks the permission to read the clipboard here.": "在此电脑上复制的内容不会到达设备：该设备在此没有“读取剪贴板”权限。",
 "This PC's default route could not be read{value}": "无法读取此电脑的默认路由{value}",
 "This PC's details": "此电脑的详细信息",
@@ -5915,9 +5884,7 @@
 "This tab is no longer signed in.": "此标签页已不再处于登录状态。",
 "This tab is not signed in, or the console is open at an address missing from <a>Trusted web origins</a>.": "此标签页未登录，或打开网页界面的地址不在<a>受信任的网页来源</a>中。",
 "This tip no longer applies. Nothing was changed.": "此提示已不再适用。未做任何更改。",
-"This token includes {dangerCount} permission that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway? || This token includes {dangerCount} permissions that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway?": {
-"other": "此令牌包含 {dangerCount} 项可以退出或重启 Rubylight、更改设置、移除设备和游戏的权限。任何持有该令牌的人无需你的密码就能执行这些操作。仍要创建吗？"
-},
+"This token includes {dangerCount} permission that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway? || This token includes {dangerCount} permissions that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway?": {"other":"此令牌包含 {dangerCount} 项可以退出或重启 Rubylight、更改设置、移除设备和游戏的权限。任何持有该令牌的人无需你的密码就能执行这些操作。仍要创建吗？"},
 "This version is already installed": "此版本已安装",
 "This version of Rubylight can’t keep your controller apart from the PC’s own, so the game stayed closed.": "此版本的 Rubylight 无法将你的手柄与电脑的手柄分开，因此没有打开游戏。",
 "This version of the app has a known problem: {problem}. It can still connect.": "此版本的应用有一个已知问题：{problem}。它仍可连接。",
@@ -6135,9 +6102,7 @@
 "Up one folder": "上一级文件夹",
 "Up to date": "已是最新版本",
 "Up to eight networks can run together. ZeroTier networks share a node. Removing a network disconnects its streams.": "最多可同时使用八个网络。ZeroTier 网络共用一个节点。移除网络会断开该网络上的串流。",
-"Up to {players} player. || Up to {players} players.": {
-"other": "最多 {players} 名玩家。"
-},
+"Up to {players} player. || Up to {players} players.": {"other":"最多 {players} 名玩家。"},
 "Update a device": "更新设备",
 "Update available": "有可用更新",
 "Update check frequency": "更新检查频率",
@@ -6277,9 +6242,7 @@
 "View-only devices can also use internet access and local approval without taking control.": "仅观看的设备无需取得控制权，也可以使用互联网访问和本地批准。",
 "Viewer": "观看者",
 "Viewer joined": "观看者已加入",
-"Viewer: {viewers} || Viewers: {viewers}": {
-"other": "观看者：{viewers}"
-},
+"Viewer: {viewers} || Viewers: {viewers}": {"other":"观看者：{viewers}"},
 "Viewers see the entire private desktop, including prompts.": "观看者可以看到整个私有桌面，包括提示窗口。",
 "Virtual": "虚拟",
 "Virtual audio device": "虚拟音频设备",
@@ -6313,6 +6276,7 @@
 "Vulkan layer registered.": "已注册 Vulkan 层。",
 "WGC needs a signed-in, unlocked Windows desktop. The host captured with Desktop Duplication instead, where timing and HDR can differ.": "WGC 需要已登录且已解锁的 Windows 桌面。主机改用了 Desktop Duplication 捕获，时间特性和 HDR 可能有所不同。",
 "Wait a moment, then re-authorize to attach to the new Work generation.": "请稍候，然后重新授权以连接到新的工作代次。",
+"Wait five seconds before asking Windows again.": "请等五秒再请求 Windows 显示登录窗口。",
 "Wait for all app processes": "等待应用的所有进程",
 "Wait time after disconnect before restoring your monitors, allowing quick reconnects without screen flicker.": "断开后恢复显示器之前的等待时间，便于快速重新连接而不会闪屏。",
 "Waiting for PC": "正在等待电脑",
@@ -6505,7 +6469,7 @@
 "Windows had no route to the device (for example, Wi-Fi or a mobile hotspot disconnected or changed subnet), so the host dropped packets until the connection returned.": "Windows 没有到设备的路由（例如 Wi-Fi 或移动热点断开或更换了子网），因此在连接恢复之前主机丢弃了数据包。",
 "Windows injection": "Windows 注入",
 "Windows is changed for Work. Turning Work off puts it back.": "Windows 已为“工作”调整好。关闭“工作”后会还原。",
-"Windows is signing in. This can take up to a minute.": "Windows 正在登录。最多可能需要一分钟。",
+"Windows is signing in.": "Windows 正在登录。",
 "Windows keeps a history of what you copy or sends it to your other devices, and what is copied in Work could go along.": "Windows 会保留你复制内容的历史记录，或把它发送到你的其他设备，在“工作”中复制的内容可能会被一起带走。",
 "Windows keeps the controllers of this PC to your own session. Rubylight checks this again for each background game.": "Windows 将此电脑的手柄限制在你自己的会话中。Rubylight 会在每次启动后台游戏时再次检查。",
 "Windows kept switching a monitor back on during the stream, so it stays on until the stream ends. A monitor that loses its signal in standby or scans its inputs (Auto Scan) reconnects like this; turn that off on the monitor, or use the Extended layout.": "串流期间 Windows 不断重新开启某台显示器，因此它会保持开启直到串流结束。在待机时失去信号或扫描输入（Auto Scan）的显示器会这样重新连接；请在显示器上关闭该功能，或使用“扩展”布局。",
@@ -6516,7 +6480,6 @@
 "Windows may show an administrator confirmation prompt before applying this change.": "应用此更改前，Windows 可能会显示管理员确认提示。",
 "Windows needs your password": "Windows 需要你的密码",
 "Windows needs your password before Work can open.": "需要先输入 Windows 密码，“工作”才能打开。",
-"Windows needs your password each time Work opens, because Credential Guard is running on this PC.": "这台电脑上正在运行 Credential Guard，因此每次打开“工作”时 Windows 都需要你的密码。",
 "Windows playback device to capture for this device when PC audio stays active or no virtual speakers are used.": "电脑音频保持开启或不使用虚拟扬声器时，为此设备采集的 Windows 播放设备。",
 "Windows playback device to capture when PC audio stays active or no virtual speakers are used. System default follows Windows.": "电脑音频保持开启或不使用虚拟扬声器时要采集的 Windows 播放设备。“系统默认”会跟随 Windows。",
 "Windows plays through the virtual speakers that Work needs, so Work has no sound.": "Windows 正在通过“工作”需要的虚拟扬声器播放，所以“工作”没有声音。",
@@ -6684,7 +6647,6 @@
 "Work needs Windows 10 or 11.": "“工作”需要 Windows 10 或 11。",
 "Work needs Windows Pro, Education or Enterprise, and this PC has another edition.": "“工作”需要 Windows 专业版、教育版或企业版，而这台电脑是其他版本。",
 "Work needs a supported desktop.": "“工作”需要受支持的桌面。",
-"Work needs your Windows password": "“工作”需要你的 Windows 密码",
 "Work negotiation unavailable": "工作协商不可用",
 "Work opened and closed a private Linux desktop.": "“工作”已打开并关闭一个私有 Linux 桌面。",
 "Work opens without sound, because this PC could not keep it apart from its own.": "这台电脑无法把“工作”的声音与自己的声音分开，所以“工作”打开时没有声音。",
@@ -7028,19 +6990,11 @@
 "{SYSTEM} kept taking the main screen back": "{SYSTEM} 不断收回主屏幕",
 "{SYSTEM} refused to make the virtual display the main screen again": "{SYSTEM} 拒绝重新将虚拟显示器设为主屏幕",
 "{adapter} is not an AMD, NVIDIA or Intel graphics card, and Rubylight encodes only on those. This PC also has {supported}: connect the monitor to it, choose it under Graphics card in the console's settings, or use WGC capture, then reconnect.": "{adapter} 不是 AMD、NVIDIA 或 Intel 显卡，而 Rubylight 只能在这些显卡上编码。此电脑还有 {supported}：请将显示器连接到它，在网页界面设置的“显卡”中选择它，或使用 WGC 捕获，然后重新连接。",
-"{added} game added. {existing} already in your library. || {added} games added. {existing} already in your library.": {
-"other": "已添加 {added} 款游戏。{existing} 款已在你的游戏库中。"
-},
-"{added} game added. || {added} games added.": {
-"other": "已添加 {added} 款游戏。"
-},
-"{added} of {mine} game in your library || {added} of {mine} games in your library": {
-"other": "{mine} 款游戏，其中 {added} 款在你的游戏库中"
-},
+"{added} game added. {existing} already in your library. || {added} games added. {existing} already in your library.": {"other":"已添加 {added} 款游戏。{existing} 款已在你的游戏库中。"},
+"{added} game added. || {added} games added.": {"other":"已添加 {added} 款游戏。"},
+"{added} of {mine} game in your library || {added} of {mine} games in your library": {"other":"{mine} 款游戏，其中 {added} 款在你的游戏库中"},
 "{address}, UDP port {port}": "{address}，UDP 端口 {port}",
-"{applications} app || {applications} apps": {
-"other": "{applications} 个应用"
-},
+"{applications} app || {applications} apps": {"other":"{applications} 个应用"},
 "{applications} of {maxWorkstationApplications}": "{applications}/{maxWorkstationApplications}",
 "{app} is running": "{app} 正在运行",
 "{app} is running on this PC.": "{app} 正在此电脑上运行。",
@@ -7068,9 +7022,7 @@
 "{chosen} selected": "已选择 {chosen} 款",
 "{chroma} {bitDepth}-bit": "{chroma} {bitDepth} 位",
 "{client} could not get it back": "{client} 未能取回",
-"{clips}{value} clip, {used} || {clips}{value} clips, {used}": {
-"other": "{clips}{value} 个片段，{used}"
-},
+"{clips}{value} clip, {used} || {clips}{value} clips, {used}": {"other":"{clips}{value} 个片段，{used}"},
 "{codec} isn't offered to devices: its check crashed {crashes} times ({reason}). Rubylight tries it again after a restart.": "{codec} 未提供给设备：其检查已崩溃 {crashes} 次（{reason}）。Rubylight 重启后会再试。",
 "{codec} isn't offered to devices: its check failed ({reason}). Rubylight checks it again after a graphics driver update or a restart.": "{codec} 未提供给设备：其检查失败（{reason}）。Rubylight 会在显卡驱动更新或重启后再次检查。",
 "{codec} isn't offered to devices: its check failed ({reason}). Rubylight tries it again while no stream runs.": "{codec} 未提供给设备：其检查失败（{reason}）。没有串流运行时，Rubylight 会再试。",
@@ -7081,34 +7033,20 @@
 "{couchMenuOpenWith} (not a choice)": "{couchMenuOpenWith}（不是可用选项）",
 "{count} USB/IP issues found.": "发现 {count} 个 USB/IP 问题。",
 "{count} allowed": "已允许 {count} 项",
-"{count} custom setting || {count} custom settings": {
-"other": "{count} 项自定义设置"
-},
+"{count} custom setting || {count} custom settings": {"other":"{count} 项自定义设置"},
 "{count} customized": "{count} 项已自定义",
-"{count} event || {count} events": {
-"other": "{count} 个事件"
-},
+"{count} event || {count} events": {"other":"{count} 个事件"},
 "{count} installed": "已安装 {count} 款",
-"{count} process || {count} processes": {
-"other": "{count} 个进程"
-},
-"{count} setting || {count} settings": {
-"other": "{count} 项设置"
-},
-"{count} unsaved change is lost. Rubylight keeps its current settings. || {count} unsaved changes are lost. Rubylight keeps its current settings.": {
-"other": "{count} 项未保存的更改将会丢失。Rubylight 会保留当前设置。"
-},
-"{count} unsaved change is lost. || {count} unsaved changes are lost.": {
-"other": "{count} 项未保存的更改将会丢失。"
-},
+"{count} process || {count} processes": {"other":"{count} 个进程"},
+"{count} setting || {count} settings": {"other":"{count} 项设置"},
+"{count} unsaved change is lost. Rubylight keeps its current settings. || {count} unsaved changes are lost. Rubylight keeps its current settings.": {"other":"{count} 项未保存的更改将会丢失。Rubylight 会保留当前设置。"},
+"{count} unsaved change is lost. || {count} unsaved changes are lost.": {"other":"{count} 项未保存的更改将会丢失。"},
 "{count}. Open Home for the live stage.": "{count}。打开“主页”查看实时画面。",
 "{covers} covers written; covers only on this PC stay.": "写入 {covers} 个封面；仅在此电脑上的封面会保留。",
 "{createdUnixMs} · {durationMs} · {codec} HDR · {clip}": "{createdUnixMs} · {durationMs} · {codec} HDR · {clip}",
 "{current} (not found)": "{current}（未找到）",
 "{customized} customized": "{customized} 项已自定义",
-"{days} day ago || {days} days ago": {
-"other": "{days} 天前"
-},
+"{days} day ago || {days} days ago": {"other":"{days} 天前"},
 "{days} days ago": "{days} 天前",
 "{ddManualRotation} (not an angle)": "{ddManualRotation}（不是可用角度）",
 "{ddManualRotation} is not an angle the host takes. Choose one.": "{ddManualRotation} 不是主机接受的角度。请选择一个。",
@@ -7116,14 +7054,10 @@
 "{ddVirtualDisplayScale} (not a scale)": "{ddVirtualDisplayScale}（不是可用比例）",
 "{ddVirtualDisplayScale} is not a scale the host takes. Choose one.": "{ddVirtualDisplayScale} 不是主机接受的缩放比例。请选择一个。",
 "{decodeMs} ms": "{decodeMs} ms",
-"{devices} device profile || {devices} device profiles": {
-"other": "{devices} 个设备配置"
-},
+"{devices} device profile || {devices} device profiles": {"other":"{devices} 个设备配置"},
 "{device} left {title}. The game stays open for a few minutes so that the device can come back.": "{device} 已离开 {title}。游戏会继续打开几分钟，以便设备返回。",
 "{device} plays {title} in its own Windows session. You don’t see or hear it on this PC.": "{device} 正在单独的 Windows 会话中玩 {title}。你在此电脑上看不到也听不到。",
-"{displays} display || {displays} displays": {
-"other": "{displays} 台显示器"
-},
+"{displays} display || {displays} displays": {"other":"{displays} 台显示器"},
 "{done} This changes the saved display setting for this PC.": "{done}这会更改此电脑已保存的显示设置。",
 "{duration} played": "已游玩 {duration}",
 "{duration} streamed recently": "近期已串流 {duration}",
@@ -7141,22 +7075,16 @@
 "{framesDropped} dropped": "丢弃 {framesDropped}",
 "{free} free slots": "{free} 个空位",
 "{friendlyName} (Primary)": "{friendlyName}（主显示器）",
-"{friends} invited device || {friends} invited devices": {
-"other": "{friends} 台受邀设备"
-},
+"{friends} invited device || {friends} invited devices": {"other":"{friends} 台受邀设备"},
 "{from} did not bring what was expected on {device}. Go back to {toKbps}?": "{from} 在 {device} 上未达到预期效果。要恢复为 {toKbps} 吗？",
 "{f} fps": "{f} 帧/秒",
 "{gameCheckCount} checked when a background game starts": "{gameCheckCount} 项在后台游戏启动时检查",
-"{gameCount} game, kept in step while Playnite runs{plugin} || {gameCount} games, kept in step while Playnite runs{plugin}": {
-"other": "{gameCount} 款游戏，Playnite 运行时保持同步{plugin}"
-},
+"{gameCount} game, kept in step while Playnite runs{plugin} || {gameCount} games, kept in step while Playnite runs{plugin}": {"other":"{gameCount} 款游戏，Playnite 运行时保持同步{plugin}"},
 "{gamepad} (not a choice)": "{gamepad}（不是可用选项）",
 "{game} on {device}{more}": "{device}上的 {game}{more}",
 "{gb} GB": "{gb} GB",
 "{grantedDevices} of {count} devices with saved Work access. Game permissions are separate.": "{count} 台设备中有 {grantedDevices} 台已保存工作访问权限。游戏权限是单独的。",
-"{history} session, newest first || {history} sessions, newest first": {
-"other": "{history} 个会话，最新的在前"
-},
+"{history} session, newest first || {history} sessions, newest first": {"other":"{history} 个会话，最新的在前"},
 "{hours} h {minutes} min": "{hours} 小时 {minutes} 分钟",
 "{hours}h {remMins}m left": "剩余 {hours} 小时 {remMins} 分",
 "{id} (no longer shared)": "{id}（已不再共享）",
@@ -7164,12 +7092,8 @@
 "{index} of {count} in the library": "游戏库中第 {index} 个，共 {count} 个",
 "{inputReleaseShortcutLabel} gives the keyboard back to this page": "按 {inputReleaseShortcutLabel} 将键盘交还给此页面",
 "{installedVersion} (expected {expectedVersion})": "{installedVersion}（应为 {expectedVersion}）",
-"{invalid} needs correction || {invalid} need correction": {
-"other": "{invalid} 项需要修正"
-},
-"{invalid} problem || {invalid} problems": {
-"other": "{invalid} 个问题"
-},
+"{invalid} needs correction || {invalid} need correction": {"other":"{invalid} 项需要修正"},
+"{invalid} problem || {invalid} problems": {"other":"{invalid} 个问题"},
 "{ipv6Pinholes} ports open with {ipv6Method}": "已通过 {ipv6Method} 开放 {ipv6Pinholes} 个端口",
 "{jitterMs} ms jitter": "抖动 {jitterMs} ms",
 "{kbps} Mbps": "{kbps} Mbps",
@@ -7202,25 +7126,17 @@
 "{label}, time of day": "{label}，时间",
 "{label}: {ms} ms ({share})": "{label}：{ms} ms（{share}）",
 "{leftovers} found": "发现 {leftovers} 项",
-"{links} unused link || {links} unused links": {
-"other": "{links} 个未使用的链接"
-},
-"{list} game || {list} games": {
-"other": "{list} 款游戏"
-},
+"{links} unused link || {links} unused links": {"other":"{links} 个未使用的链接"},
+"{list} game || {list} games": {"other":"{list} 款游戏"},
 "{ltrFrames} (not a choice)": "{ltrFrames}（不是可用选项）",
 "{mbps} Mbps": "{mbps} Mbps",
 "{meanFps} of {fps} fps": "{meanFps}/{fps} fps",
 "{message} Your edits are not saved yet, and saving them undoes that change. To see it first, cancel and discard your edits.": "{message}你的编辑尚未保存，保存后会撤销那项更改。要先查看那项更改，请取消并舍弃你的编辑。",
 "{message} Your edits are not saved yet.": "{message}你的编辑尚未保存。",
 "{method} No monitor is on; streams use the virtual display.": "{method}没有开启的显示器；串流使用虚拟显示器。",
-"{method} {displays} display found. || {method} {displays} displays found.": {
-"other": "{method}找到 {displays} 台显示器。"
-},
+"{method} {displays} display found. || {method} {displays} displays found.": {"other":"{method}找到 {displays} 台显示器。"},
 "{method} {path} (host sign-in only)": "{method} {path}（仅限主机登录）",
-"{mine} game, all in your library || {mine} games, all in your library": {
-"other": "{mine} 款游戏，全部在你的游戏库中"
-},
+"{mine} game, all in your library || {mine} games, all in your library": {"other":"{mine} 款游戏，全部在你的游戏库中"},
 "{mins}m {padStart}s left": "剩余 {mins} 分 {padStart} 秒",
 "{minutes} min": "{minutes} 分钟",
 "{minutes} min {seconds} s": "{minutes} 分 {seconds} 秒",
@@ -7228,9 +7144,7 @@
 "{min}–{max} fps Work capture cap": "工作捕获上限 {min}–{max} fps",
 "{min}–{max}% of Work CPU allocation": "工作 CPU 分配的 {min}–{max}%",
 "{min}–{max}% provider-enforced Work GPU cap": "由提供方强制执行的工作 GPU 上限 {min}–{max}%",
-"{monitorsCovered} display || {monitorsCovered} displays": {
-"other": "{monitorsCovered} 台显示器"
-},
+"{monitorsCovered} display || {monitorsCovered} displays": {"other":"{monitorsCovered} 台显示器"},
 "{ms} ms": "{ms} ms",
 "{name} (Split screen)": "{name}（分屏）",
 "{name} failed ({error}) and is off until the capture restarts; the stream continues without it. Update the NVIDIA driver, or turn {name} off for this app.": "{name} 出错（{error}），在捕获重新开始前将保持关闭；串流会继续。请更新 NVIDIA 驱动程序，或为此应用关闭 {name}。",
@@ -7273,30 +7187,22 @@
 "{pass} passed": "{pass} 项通过",
 "{path} is listed twice.": "{path} 重复列出。",
 "{pending} devices are waiting. Enter a PIN only for a device you recognize.": "有 {pending} 台设备在等待。仅为你认识的设备输入 PIN 码。",
-"{pending} unsaved change || {pending} unsaved changes": {
-"other": "{pending} 项未保存的更改"
-},
+"{pending} unsaved change || {pending} unsaved changes": {"other":"{pending} 项未保存的更改"},
 "{percent}% in {stageWords}": "{percent}% 耗在{stageWords}",
-"{peripherals} peripheral || {peripherals} peripherals": {
-"other": "{peripherals} 个外设"
-},
+"{peripherals} peripheral || {peripherals} peripherals": {"other":"{peripherals} 个外设"},
 "{permissions} on {paths}": "{permissions}，涉及 {paths}",
 "{permission} · expires {expires}": "{permission} · {expires}过期",
 "{picked} chosen": "已选择 {picked} 项",
 "{position} of {total}": "{position}/{total}",
 "{preset} (not a preset)": "{preset}（不是预设）",
-"{problems} problem — <button>Review</button> || {problems} problems — <button>Review</button>": {
-"other": "{problems} 个问题 — <button>查看</button>"
-},
+"{problems} problem — <button>Review</button> || {problems} problems — <button>Review</button>": {"other":"{problems} 个问题 — <button>查看</button>"},
 "{published} of {devices} can find this PC": "{devices} 台中有 {published} 台能找到此电脑",
 "{queuedVersion} installs when that stream ends: {waitingFor} Install now doesn’t wait and ends it.": "{queuedVersion} 会在该串流结束后安装：{waitingFor}“立即安装”不会等待，会结束该串流。",
 "{queuedVersion} is queued. Waiting for the PC to be idle. Disconnect devices and close the running app to continue, or choose Install now.": "{queuedVersion} 已排队，正在等待电脑空闲。请断开设备并关闭正在运行的应用以继续，或选择“立即安装”。",
 "{ramMiB} MiB fits the full {ringSeconds} s up to ~{fullDurationMaxMbps} Mbps (holds ~{secs50} s at 50 Mbps, ~{secs100} s at 100 Mbps).": "{ramMiB} MiB 在 ~{fullDurationMaxMbps} Mbps 以下可完整容纳 {ringSeconds} 秒（50 Mbps 约保存 {secs50} 秒，100 Mbps 约保存 {secs100} 秒）。",
 "{ramMiB} MiB fits the full {ringSeconds} s up to ~{fullDurationMaxMbps} Mbps (uses ~{ram50} MiB at 50 Mbps, ~{ram100} MiB at 100 Mbps).": "{ramMiB} MiB 在 ~{fullDurationMaxMbps} Mbps 以下可完整容纳 {ringSeconds} 秒（50 Mbps 约占 {ram50} MiB，100 Mbps 约占 {ram100} MiB）。",
 "{ramMiB} MiB fits the full {ringSeconds} s up to ~{fullDurationMaxMbps} Mbps (uses ~{ram50} MiB at 50 Mbps; holds ~{secs100} s at 100 Mbps, ~{secs150} s at 150 Mbps).": "{ramMiB} MiB 在 ~{fullDurationMaxMbps} Mbps 以下可完整容纳 {ringSeconds} 秒（50 Mbps 约占 {ram50} MiB；100 Mbps 约保存 {secs100} 秒，150 Mbps 约保存 {secs150} 秒）。",
-"{ready} check ready{value} || {ready} checks ready{value}": {
-"other": "{ready} 项检查就绪{value}"
-},
+"{ready} check ready{value} || {ready} checks ready{value}": {"other":"{ready} 项检查就绪{value}"},
 "{reason} The presets and raw settings still work.": "{reason}预设和原始设置仍然可用。",
 "{reason} To stream as usual, turn off Stream in the background for this device or game in Rubylight’s console.": "{reason}如需照常串流，请在 Rubylight 网页界面中为此设备或游戏关闭“在后台串流”。",
 "{receivedText} characters": "{receivedText} 个字符",
@@ -7306,22 +7212,14 @@
 "{remainingSeconds} left · Filtered logs · Suggestions": "剩余 {remainingSeconds} · 已筛选的日志 · 建议",
 "{remainingSeconds} left · Press <hotkey/> to take over.": "剩余 {remainingSeconds} · 按 <hotkey/> 取回控制权。",
 "{remainingSeconds} left · Suggestions": "剩余 {remainingSeconds} · 建议",
-"{removed} game you removed stays out of your library. || {removed} games you removed stay out of your library.": {
-"other": "你移除的 {removed} 款游戏不会再进入你的游戏库。"
-},
+"{removed} game you removed stays out of your library. || {removed} games you removed stay out of your library.": {"other":"你移除的 {removed} 款游戏不会再进入你的游戏库。"},
 "{requests} more waiting.": "还有 {requests} 个请求在等待。",
 "{requiredPendingCount} being checked": "{requiredPendingCount} 项正在检查",
 "{requiredPendingCount} checked when you turn on Work": "{requiredPendingCount} 项在开启“工作”时检查",
 "{requiredPendingCount} not confirmed yet": "{requiredPendingCount} 项尚未确认",
-"{restored} game || {restored} games": {
-"other": "{restored} 款游戏"
-},
-"{resultCount} setting across all tabs || {resultCount} settings across all tabs": {
-"other": "所有标签页中共 {resultCount} 项设置"
-},
-"{resultCount} setting matching “{query}” || {resultCount} settings matching “{query}”": {
-"other": "{resultCount} 项设置与“{query}”匹配"
-},
+"{restored} game || {restored} games": {"other":"{restored} 款游戏"},
+"{resultCount} setting across all tabs || {resultCount} settings across all tabs": {"other":"所有标签页中共 {resultCount} 项设置"},
+"{resultCount} setting matching “{query}” || {resultCount} settings matching “{query}”": {"other":"{resultCount} 项设置与“{query}”匹配"},
 "{ringBufferedSecs} s of {ringCapacitySecs} s": "{ringBufferedSecs} 秒，共 {ringCapacitySecs} 秒",
 "{round} KB": "{round} KB",
 "{round} MB": "{round} MB",
@@ -7333,12 +7231,8 @@
 "{savedFiles} of {files} files": "{savedFiles}/{files} 个文件",
 "{savedReg} of {reg} registry keys": "{savedReg}/{reg} 个注册表项",
 "{scale} scale": "缩放 {scale}",
-"{scopes} path || {scopes} paths": {
-"other": "{scopes} 个路径"
-},
-"{seated} of {players} player · {slots} || {seated} of {players} players · {slots}": {
-"other": "{seated}/{players} 名玩家 · {slots}"
-},
+"{scopes} path || {scopes} paths": {"other":"{scopes} 个路径"},
+"{seated} of {players} player · {slots} || {seated} of {players} players · {slots}": {"other":"{seated}/{players} 名玩家 · {slots}"},
 "{secondsLeft} s left": "剩余 {secondsLeft} 秒",
 "{seconds} ago": "{seconds}前",
 "{seconds} s": "{seconds} 秒",
@@ -7346,29 +7240,15 @@
 "{selected} selected <span>Names and covers can be changed later.</span>": "已选择 {selected} 款 <span>名称和封面可以稍后更改。</span>",
 "{session} at {remoteAddress} must sign in again to use the console.": "{remoteAddress} 上的 {session} 必须重新登录才能使用网页界面。",
 "{session} must sign in again to use the console.": "{session} 必须重新登录才能使用网页界面。",
-"{settings} setting || {settings} settings": {
-"other": "{settings} 项设置"
-},
-"{settings} setting, {own} set here || {settings} settings, {own} set here": {
-"other": "{settings} 项设置，此处已设置 {own} 项"
-},
+"{settings} setting || {settings} settings": {"other":"{settings} 项设置"},
+"{settings} setting, {own} set here || {settings} settings, {own} set here": {"other":"{settings} 项设置，此处已设置 {own} 项"},
 "{sharedFolders} of {maxWorkstationSharedFolders}": "{sharedFolders}/{maxWorkstationSharedFolders}",
-"{sharedFolders} shared folder || {sharedFolders} shared folders": {
-"other": "{sharedFolders} 个共享文件夹"
-},
+"{sharedFolders} shared folder || {sharedFolders} shared folders": {"other":"{sharedFolders} 个共享文件夹"},
 "{shown} Mbps": "{shown} Mbps",
-"{shown} of {apps} game || {shown} of {apps} games": {
-"other": "{shown}/{apps} 款游戏"
-},
-"{sinks} output found. Default is {name}. || {sinks} outputs found. Default is {name}.": {
-"other": "找到 {sinks} 个输出。默认为 {name}。"
-},
-"{sinks} output found. || {sinks} outputs found.": {
-"other": "找到 {sinks} 个输出。"
-},
-"{size} permission || {size} permissions": {
-"other": "{size} 项权限"
-},
+"{shown} of {apps} game || {shown} of {apps} games": {"other":"{shown}/{apps} 款游戏"},
+"{sinks} output found. Default is {name}. || {sinks} outputs found. Default is {name}.": {"other":"找到 {sinks} 个输出。默认为 {name}。"},
+"{sinks} output found. || {sinks} outputs found.": {"other":"找到 {sinks} 个输出。"},
+"{size} permission || {size} permissions": {"other":"{size} 项权限"},
 "{size} · {refresh} Hz": "{size} · {refresh} Hz",
 "{sourceMhz} → {captureMhz} → {submitMhz} → {outputMhz} fps": "{sourceMhz} → {captureMhz} → {submitMhz} → {outputMhz} 帧/秒",
 "{streamPreset} (not a preset)": "{streamPreset}（不是预设）",
@@ -7382,9 +7262,7 @@
 "{title} is paused on this PC{value}{by}. It stays paused until you resume it here or from the device that paused it, a device with Host control resumes it, or a stream of it starts.": "{title} 已在此电脑上暂停{value}{by}。在你从这里或从暂停它的设备继续、拥有“主机控制”的设备继续它，或开始它的串流之前，它会一直暂停。",
 "{title}, running": "{title}，正在运行",
 "{tokens} tokens": "{tokens} 个令牌",
-"{total} match || {total} matches": {
-"other": "{total} 个匹配项"
-},
+"{total} match || {total} matches": {"other":"{total} 个匹配项"},
 "{unknownKeys} stored": "已存储 {unknownKeys} 个",
 "{unknown} unknown": "{unknown} 项未知",
 "{unsaved} unsaved": "{unsaved} 项未保存",
@@ -7413,12 +7291,8 @@
 "{value}: restarts, so the network drops for a few seconds": "{value}：会重启，因此网络会中断几秒钟",
 "{value}: wake from Modern Standby": "{value}：从 Modern Standby 唤醒",
 "{value}: wake on magic packet": "{value}：幻数据包唤醒",
-"{viewerCount} viewer || {viewerCount} viewers": {
-"other": "{viewerCount} 位观看者"
-},
-"{watching} guest is watching through this link right now. Revoking it disconnects them from the stream. || {watching} guests are watching through this link right now. Revoking it disconnects them all from the stream.": {
-"other": "目前有 {watching} 位访客正在通过此链接观看。撤销后会断开他们的串流连接。"
-},
+"{viewerCount} viewer || {viewerCount} viewers": {"other":"{viewerCount} 位观看者"},
+"{watching} guest is watching through this link right now. Revoking it disconnects them from the stream. || {watching} guests are watching through this link right now. Revoking it disconnects them all from the stream.": {"other":"目前有 {watching} 位访客正在通过此链接观看。撤销后会断开他们的串流连接。"},
 "{watching} watching": "{watching} 人正在观看",
 "{welcome} is paired.": "{welcome} 已配对。",
 "{what} did not happen within {ms} s.": "{what}未在 {ms} 秒内完成。",

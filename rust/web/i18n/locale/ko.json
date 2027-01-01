@@ -166,7 +166,6 @@
 "A device stopped answering": "기기가 응답을 멈췄습니다",
 "A device that is not paired": "페어링되지 않은 기기",
 "A device that still has a remote monitor can resume or disconnect it.": "원격 모니터가 아직 남아 있는 기기는 이를 재개하거나 연결을 끊을 수 있습니다.",
-"A device wants to start Work. Open the Work page in the Rubylight console on this PC and enter the password.": "기기에서 업무를 시작하려고 합니다. 이 PC의 Rubylight 콘솔에서 업무 페이지를 열고 암호를 입력하세요.",
 "A device was removed": "기기 삭제됨",
 "A device’s display layout": "기기의 디스플레이 배치",
 "A finished hardware encoder probe is unavailable. Check again after startup.": "하드웨어 인코더 탐지가 아직 끝나지 않았습니다. 시작이 끝난 후 다시 확인하세요.",
@@ -215,7 +214,7 @@
 "A shared folder named \"{name}\" is already listed.": "이름이 “{name}”인 공유 폴더가 이미 있습니다.",
 "A shared folder named \"{trimmedName}\" is already listed.": "이름이 “{trimmedName}”인 공유 폴더가 이미 있습니다.",
 "A small Rubylight window is on top there. Press its button, and Windows asks for your password.": "PC 화면 맨 앞에 작은 Rubylight 창이 있습니다. 그 창의 버튼을 누르면 Windows가 암호를 묻습니다.",
-"A small window opens on the PC’s screen, and from there Windows asks for your password. Rubylight doesn’t see or save it.": "PC 화면에 작은 창이 열리고, 거기서 Windows가 암호를 묻습니다. Rubylight는 암호를 보거나 저장하지 않습니다.",
+"A small window opens on the PC’s screen, and from there Windows asks for your password.": "PC 화면에 작은 창이 열리고, 거기서 Windows가 암호를 묻습니다.",
 "A stream did not stop in time": "스트림이 제때 중지되지 않았습니다",
 "A stream ended": "스트림 종료됨",
 "A stream ended on an encoder error": "인코더 오류로 스트림이 종료되었습니다",
@@ -277,9 +276,7 @@
 "Access revoked": "권한 회수됨",
 "Access saved": "권한 저장됨",
 "Access was removed": "접근 권한이 회수되었습니다",
-"Access will be removed from {grantedDevices} device: || Access will be removed from {grantedDevices} devices:": {
-"other": "기기 {grantedDevices}대에서 권한이 삭제됩니다:"
-},
+"Access will be removed from {grantedDevices} device: || Access will be removed from {grantedDevices} devices:": {"other":"기기 {grantedDevices}대에서 권한이 삭제됩니다:"},
 "Account created": "계정을 만들었습니다",
 "Action needed": "조치 필요",
 "Action to take if no matching window reopens within 5 seconds.": "일치하는 창이 5초 안에 다시 열리지 않을 때의 동작입니다.",
@@ -518,9 +515,7 @@
 "Applications that will be closed:": "종료되는 앱:",
 "Applied": "적용됨",
 "Applied Work changes require a Windows restart before isolated sessions can start.": "격리된 세션을 시작하려면 적용된 업무 변경 사항에 Windows 다시 시작이 필요합니다.",
-"Applied {changes} change {at}. || Applied {changes} changes {at}.": {
-"other": "변경 사항 {changes}개를 적용했습니다({at})."
-},
+"Applied {changes} change {at}. || Applied {changes} changes {at}.": {"other":"변경 사항 {changes}개를 적용했습니다({at})."},
 "Applied. It counts from the next stream.": "적용했습니다. 다음 스트림부터 반영됩니다.",
 "Applies ITU-R BT.2446-1 Method B based on the display peak brightness (400-2000 nits, default 1000). Affects SDR streams of HDR desktops only. Takes effect on the next stream.": "디스플레이 최대 밝기(400~2000니트, 기본값 1000)를 기준으로 ITU-R BT.2446-1 Method B를 적용합니다. HDR 데스크톱의 SDR 스트림에만 영향을 줍니다. 다음 스트림부터 적용됩니다.",
 "Applies after a restart": "다시 시작한 후 적용",
@@ -1392,9 +1387,7 @@
 "Covers from IGDB, found through LizardByte’s GameDB.": "LizardByte의 GameDB에서 찾은 IGDB의 표지입니다.",
 "Covers from SteamGridDB": "SteamGridDB 표지",
 "Covers from SteamGridDB, made by its community.": "SteamGridDB 커뮤니티가 만든 표지입니다.",
-"Covers {monitorsCovered} physical display ({mode}). || Covers {monitorsCovered} physical displays ({mode}).": {
-"other": "물리 디스플레이 {monitorsCovered}개를 가립니다({mode})."
-},
+"Covers {monitorsCovered} physical display ({mode}). || Covers {monitorsCovered} physical displays ({mode}).": {"other":"물리 디스플레이 {monitorsCovered}개를 가립니다({mode})."},
 "Crash reports": "비정상 종료 보고서",
 "Crashed in": "비정상 종료 위치",
 "Create PIN": "PIN 만들기",
@@ -1412,6 +1405,7 @@
 "Creating or editing shared profiles requires Host control.": "공유 프로필을 만들거나 편집하려면 ‘호스트 제어’ 권한이 필요합니다.",
 "Creating the link failed": "링크를 만들지 못했습니다",
 "Creating the token failed": "토큰을 만들지 못했습니다",
+"Credential Guard is running. Windows may ask for your password each time Work opens.": "Credential Guard가 실행 중입니다. 작업을 열 때마다 Windows에서 암호를 요청할 수 있습니다.",
 "Crops the Windows title bar and borders. Custom in-game title bars remain visible.": "Windows 제목 표시줄과 테두리를 잘라냅니다. 게임이 직접 그리는 제목 표시줄은 계속 보입니다.",
 "Ctrl": "Ctrl",
 "Ctrl + Alt + Backspace": "Ctrl + Alt + Backspace",
@@ -1818,7 +1812,7 @@
 "Enable Ubisoft Connect library to use this setting.": "이 설정을 사용하려면 ‘Ubisoft Connect 라이브러리’를 켜세요.",
 "Enable WebRTC server to use this setting.": "이 설정을 사용하려면 ‘WebRTC 서버’를 켜세요.",
 "Enable Windows child sessions": "Windows 하위 세션 켜기",
-"Enable Windows child sessions. Windows then asks for your password once, in its own window on this PC.": "Windows 자식 세션을 켭니다. 그러면 Windows가 이 PC의 자체 창에서 암호를 한 번 묻습니다.",
+"Enable Windows child sessions.": "Windows 자식 세션을 켭니다.",
 "Enable native Windows child-session support so Work runs in an isolated session beside the local desktop.": "업무가 로컬 데스크톱과 별개인 격리된 세션에서 실행되도록 Windows의 하위 세션 지원을 켭니다.",
 "Enable playback on Steam Streaming Microphone.": "Steam Streaming Microphone에서 재생을 켜세요.",
 "Enable this device in Devices to grant Work access.": "업무 접근 권한을 주려면 ‘기기’에서 이 기기를 켜세요.",
@@ -1969,9 +1963,7 @@
 "Every 2 seconds": "2초마다",
 "Every 5 seconds": "5초마다",
 "Every 6 hours": "6시간마다",
-"Every connection from this device ends. The running app stays open, and a device can connect again. || {names}: every connection from them ends. The running app stays open, and a device can connect again.": {
-"other": "{names}의 모든 연결이 끊깁니다. 실행 중인 앱은 계속 열려 있으며 기기에서 다시 연결할 수 있습니다."
-},
+"Every connection from this device ends. The running app stays open, and a device can connect again. || {names}: every connection from them ends. The running app stays open, and a device can connect again.": {"other":"{names}의 모든 연결이 끊깁니다. 실행 중인 앱은 계속 열려 있으며 기기에서 다시 연결할 수 있습니다."},
 "Every connection from this device ends. The running app stays open, and the device can connect again.": "이 기기의 모든 연결이 끊깁니다. 실행 중인 앱은 계속 열려 있으며 기기에서 다시 연결할 수 있습니다.",
 "Every installed game is added by itself and removed when you uninstall it.": "설치된 모든 게임이 자동으로 추가되고 제거하면 삭제됩니다.",
 "Every installed game is in your library": "설치된 게임이 모두 라이브러리에 있습니다",
@@ -2405,6 +2397,7 @@
 "If 4K HDR feels slower, try D3D11.": "4K HDR이 더 느리게 느껴지면 D3D11을 사용해 보세요.",
 "If <device/> rejected the PIN, start pairing on that device again and enter the new PIN here.": "<device/>에서 PIN이 거부되었다면 그 기기에서 페어링을 다시 시작하고 새 PIN을 여기에 입력하세요.",
 "If Steam was already open, games may start without the limit. Put this into the game’s launch options in Steam:": "Steam이 이미 열려 있었다면 게임이 제한 없이 시작될 수 있습니다. Steam에서 게임의 실행 옵션에 다음을 입력하세요:",
+"If Windows offers to remember your password, you decide. Rubylight does not save it.": "Windows에서 암호를 저장할지 물으면 직접 선택하세요. Rubylight는 암호를 저장하지 않습니다.",
 "If a USB device does not appear, restart this PC once.": "USB 장치가 나타나지 않으면 이 PC를 한 번 다시 시작하세요.",
 "If a game drifts the camera or cursor with no input, switch to DualSense with waveform haptics (USB/IP) or Xbox Series.": "입력이 없는데 게임의 카메라나 커서가 저절로 움직이면 파형 햅틱 지원 DualSense(USB/IP)나 Xbox Series로 바꾸세요.",
 "If a physical monitor lacks the requested resolution, Rubylight keeps its native mode and scales the video. Virtual displays always match the client unless Fixed resolution is chosen.": "물리 모니터가 요청받은 해상도를 지원하지 않으면 Rubylight가 기본 모드를 유지하고 영상 크기를 조절합니다. ‘고정 해상도’를 선택하지 않으면 가상 디스플레이는 항상 클라이언트에 맞춥니다.",
@@ -2582,9 +2575,7 @@
 "It is disconnected and removed. The device must pair again before it can stream.": "연결이 끊기고 목록에서 삭제됩니다. 스트리밍하려면 다시 페어링해야 합니다.",
 "It is not installed on this PC. If you install it again, bring it back with Restore removed games under Where your games come from.": "이 PC에 설치되어 있지 않은 게임입니다. 다시 설치하면 ‘게임을 가져오는 곳’의 ‘삭제한 게임 복원’으로 되돌릴 수 있습니다.",
 "It is removed from the library and devices can no longer start it. This can’t be undone.": "라이브러리에서 삭제되며 더 이상 기기에서 시작할 수 없습니다. 이 작업은 되돌릴 수 없습니다.",
-"It leaves the library, and no sync adds it back. A removed game can be restored under Where your games come from. || They leave the library, and no sync adds them back. A removed game can be restored under Where your games come from.": {
-"other": "라이브러리에서 삭제되며 동기화해도 다시 추가되지 않습니다. 삭제한 게임은 ‘게임을 가져오는 곳’에서 복원할 수 있습니다."
-},
+"It leaves the library, and no sync adds it back. A removed game can be restored under Where your games come from. || They leave the library, and no sync adds them back. A removed game can be restored under Where your games come from.": {"other":"라이브러리에서 삭제되며 동기화해도 다시 추가되지 않습니다. 삭제한 게임은 ‘게임을 가져오는 곳’에서 복원할 수 있습니다."},
 "It may have been deleted.": "삭제되었을 수 있습니다.",
 "It was ended from this console or by the host.": "이 웹 UI나 호스트에서 종료함",
 "It was signed out and its apps are closed.": "로그아웃되어 앱이 종료되었습니다.",
@@ -3253,7 +3244,6 @@
 "Nobody is here right now.": "지금은 아무도 없습니다.",
 "Nobody is signed in at the PC itself.": "PC 자체에 로그인한 사람이 없습니다.",
 "Nobody joined or returned in time.": "시간 안에 참가하거나 돌아온 사람이 없습니다.",
-"Nobody typed the Windows password within two minutes, so Work did not open.": "2분 안에 Windows 암호가 입력되지 않아 업무가 열리지 않았습니다.",
 "None": "없음",
 "None of the package's applications starts any of: {value}.": "패키지의 애플리케이션 중 다음을 시작하는 것이 없습니다: {value}.",
 "None of the package's applications starts {value}.": "패키지의 애플리케이션 중 {value}을(를) 시작하는 것이 없습니다.",
@@ -3398,9 +3388,7 @@
 "On-screen overlay menu rendered by this PC so any client can change audio and stream options mid-game.": "이 PC가 스트림 위에 그리는 화면 메뉴입니다. 어떤 클라이언트에서든 게임 중에 오디오와 스트림 옵션을 변경할 수 있습니다.",
 "Once Nightjar is on the device, choose Scan QR code here.": "기기에 Nightjar를 설치했으면 여기에서 ‘QR 코드 스캔’을 선택하세요.",
 "Once ready, the game closes after 2 minutes if nobody joins.": "게임이 준비된 후 2분 안에 아무도 참가하지 않으면 게임이 종료됩니다.",
-"Once, last {lastSeen} || {count} times, last {lastSeen}": {
-"other": "{count}번, 마지막 {lastSeen}"
-},
+"Once, last {lastSeen} || {count} times, last {lastSeen}": {"other":"{count}번, 마지막 {lastSeen}"},
 "One always-on computer at home is enough to wake this PC from anywhere.": "집에 항상 켜 두는 컴퓨터가 한 대만 있으면 어디서나 이 PC를 깨울 수 있습니다.",
 "One device at a time, with one controller and stereo sound, and not while Work is in use. The game stays closed while a controller is connected to this PC or used in another stream. Connecting one later ends the game. So does a change of this PC’s speakers, which an ordinary stream to another device usually makes when it starts and ends. Progress the game has not saved is lost.": "한 번에 한 기기만, 컨트롤러 하나와 스테레오 사운드로 사용할 수 있으며 업무를 사용하는 동안에는 사용할 수 없습니다. 이 PC에 컨트롤러가 연결되어 있거나 다른 스트림에서 사용 중이면 게임이 시작되지 않습니다. 나중에 컨트롤러가 연결되면 게임이 종료됩니다. 이 PC의 스피커가 바뀌어도 종료되며, 다른 기기로의 일반 스트림은 대개 시작할 때와 끝날 때 스피커를 바꿉니다. 저장하지 않은 진행 상황은 사라집니다.",
 "One device is streaming": "기기 1대가 스트리밍 중",
@@ -3467,6 +3455,7 @@
 "Open Windows Settings → System → Remote Desktop (or Services → Remote Desktop Services) to make sure the local RDP listener is enabled, then re-check PC readiness.": "Windows 설정 → 시스템 → 원격 데스크톱(또는 서비스 → Remote Desktop Services)에서 로컬 RDP 연결을 받도록 켜져 있는지 확인한 다음 PC 준비 상태를 다시 확인하세요.",
 "Open Windows Settings, System, Clipboard. Turn off history and sync for the signed-in account.": "Windows 설정, 시스템, 클립보드를 여세요. 로그인한 계정의 검색 기록과 동기화를 끄세요.",
 "Open Work": "업무 열기",
+"Open Work in the Rubylight console on this PC.": "이 PC의 Rubylight 콘솔에서 작업을 여세요.",
 "Open a device and choose Settings. A game’s own settings come first.": "기기를 열고 ‘설정’을 선택하세요. 게임의 자체 설정이 우선합니다.",
 "Open a game and choose Edit. The other games keep these settings.": "게임을 열고 ‘편집’을 선택하세요. 다른 게임은 이 설정을 그대로 사용합니다.",
 "Open a report": "신고 작성",
@@ -4018,9 +4007,7 @@
 "Remove the trailing backslash.": "끝의 백슬래시를 지우세요.",
 "Remove uninstalled games": "제거된 게임 삭제",
 "Remove unplayed after (days)": "플레이하지 않은 게임 삭제(일)",
-"Remove {chosen} game || Remove {chosen} games": {
-"other": "게임 {chosen}개 삭제"
-},
+"Remove {chosen} game || Remove {chosen} games": {"other":"게임 {chosen}개 삭제"},
 "Remove {label} command {index}": "‘{label}’ 명령 {index} 삭제",
 "Remove {name}": "{name} 삭제",
 "Remove {name}?": "{name}을(를) 삭제할까요?",
@@ -4034,12 +4021,8 @@
 "Removed stale legacy service {legacy}": "오래된 서비스 {legacy}을(를) 제거했습니다",
 "Removed viewer {name}.": "시청자 {name}을(를) 내보냈습니다.",
 "Removed when saved": "저장하면 삭제됨",
-"Removed {deleted} of {total} game. Kept {names}: {error} || Removed {deleted} of {total} games. Kept {names}: {error}": {
-"other": "게임 {total}개 중 {deleted}개를 삭제했습니다. {names}은(는) 유지됨: {error}"
-},
-"Removed {deleted} of {total} game; the others were already gone. || Removed {deleted} of {total} games; the others were already gone.": {
-"other": "게임 {total}개 중 {deleted}개를 삭제했습니다. 나머지는 이미 없었습니다."
-},
+"Removed {deleted} of {total} game. Kept {names}: {error} || Removed {deleted} of {total} games. Kept {names}: {error}": {"other":"게임 {total}개 중 {deleted}개를 삭제했습니다. {names}은(는) 유지됨: {error}"},
+"Removed {deleted} of {total} game; the others were already gone. || Removed {deleted} of {total} games; the others were already gone.": {"other":"게임 {total}개 중 {deleted}개를 삭제했습니다. 나머지는 이미 없었습니다."},
 "Removed {what}.": "{what}을(를) 삭제했습니다.",
 "Removes all devices, viewers and forwarded peripherals immediately. Running Work apps stay open and saved permissions remain on disk, but new attachments will require local approval until Rubylight restarts.": "모든 기기와 시청자, 전달 중인 주변 기기의 연결을 즉시 끊습니다. ‘업무’ 앱은 열린 상태로 유지되고 저장된 권한은 디스크에 남습니다. Rubylight를 다시 시작할 때까지 새 연결은 이 PC에서 승인해야 합니다.",
 "Removes the saved layout so it can no longer be restored manually from here. Automatic display restore after streams is unchanged.": "저장된 배치를 삭제하면 더 이상 여기서 직접 복원할 수 없습니다. 스트림이 끝난 후의 자동 디스플레이 복원에는 영향이 없습니다.",
@@ -4179,9 +4162,7 @@
 "Restore removed games": "삭제한 게임 복원",
 "Restore the saved display layout": "저장된 디스플레이 배치 복원",
 "Restore these settings?": "이 설정을 복원할까요?",
-"Restore {restoreKeys} game || Restore {restoreKeys} games": {
-"other": "게임 {restoreKeys}개 복원"
-},
+"Restore {restoreKeys} game || Restore {restoreKeys} games": {"other":"게임 {restoreKeys}개 복원"},
 "Restore<span> saved layout</span>": "복원<span>: 저장된 배치</span>",
 "Restored after streaming. Per-device calibration profiles take priority when configured.": "스트리밍이 끝나면 되돌립니다. 기기별 보정 프로필을 설정했다면 그 프로필이 우선합니다.",
 "Restored {games}: the installed ones are back in your library.": "{games}을(를) 복원했습니다. 설치된 게임이 라이브러리에 다시 추가되었습니다.",
@@ -4278,7 +4259,7 @@
 "Rubylight Microphone is already connected.": "Rubylight Microphone이 이미 연결되어 있습니다.",
 "Rubylight Virtual Gamepad is switched off in Windows, so controllers don't work in games. Enable it in Device Manager under System devices.": "Rubylight Virtual Gamepad가 Windows에서 사용 안 함으로 되어 있어 게임에서 컨트롤러가 작동하지 않습니다. 장치 관리자의 ‘시스템 장치’에서 사용하도록 설정하세요.",
 "Rubylight adds the virtual speakers that come with Steam. Windows keeps playing through the speakers it uses now.": "Rubylight가 Steam에 포함된 가상 스피커를 추가합니다. Windows는 지금 쓰는 스피커로 계속 소리를 냅니다.",
-"Rubylight allows it. Windows then asks for your password once.": "Rubylight가 허용합니다. 그러면 Windows가 암호를 한 번 묻습니다.",
+"Rubylight allows it. Windows may ask for your password.": "Rubylight가 허용합니다. Windows에서 암호를 요청할 수 있습니다.",
 "Rubylight automatically uses a faster preset if frames would miss the frame rate.": "프레임 속도를 맞추지 못할 것 같으면 Rubylight가 자동으로 더 빠른 프리셋을 사용합니다.",
 "Rubylight can change this in Windows": "Rubylight가 Windows에서 바꿀 수 있는 것",
 "Rubylight can't keep a folder with # in its path: rename the folder, or unpack the release into another one": "경로에 #이 있는 폴더는 Rubylight가 사용할 수 없습니다. 폴더 이름을 바꾸거나 다른 폴더에 압축을 푸세요",
@@ -4704,9 +4685,7 @@
 "Show fewer<span> of the token created {createdAt}</span>": "간단히 보기<span>({createdAt}에 만든 토큰)</span>",
 "Show how": "방법 보기",
 "Show it without them": "시청자 없이 표시",
-"Show it || Show them": {
-"other": "표시"
-},
+"Show it || Show them": {"other":"표시"},
 "Show its QR code": "QR 코드 표시",
 "Show more covers": "표지 더 보기",
 "Show older clips": "이전 클립 표시",
@@ -4800,12 +4779,8 @@
 "Someone at this PC must approve each connection.": "연결할 때마다 이 PC에서 누군가 승인해야 합니다.",
 "Someone is using Steam on the PC right now.": "지금 누군가 PC에서 Steam을 사용하고 있습니다.",
 "Someone is using Steam on the PC right now. Try again when they are done.": "지금 누군가 PC에서 Steam을 사용하고 있습니다. 사용이 끝나면 다시 시도하세요.",
-"Someone is watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident. || {viewerCount} people are watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident.": {
-"other": "{viewerCount}명이 공유된 앱을 보고 있습니다. 데스크톱의 나머지 부분이 실수로 보이지 않도록 먼저 연결을 끊습니다."
-},
-"Someone sees the whole desktop. Password prompts stay hidden from them. || {viewers} people see the whole desktop. Password prompts stay hidden from them.": {
-"other": "{viewers}명이 전체 데스크톱을 보고 있습니다. 비밀번호 입력 창은 보이지 않습니다."
-},
+"Someone is watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident. || {viewerCount} people are watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident.": {"other":"{viewerCount}명이 공유된 앱을 보고 있습니다. 데스크톱의 나머지 부분이 실수로 보이지 않도록 먼저 연결을 끊습니다."},
+"Someone sees the whole desktop. Password prompts stay hidden from them. || {viewers} people see the whole desktop. Password prompts stay hidden from them.": {"other":"{viewers}명이 전체 데스크톱을 보고 있습니다. 비밀번호 입력 창은 보이지 않습니다."},
 "Something needs a look": "확인이 필요한 항목이 있습니다",
 "Something on the PC keeps switching the streamed display off, so Rubylight left your monitors on until the stream ends. Try the monitor layout “Extend (make stream primary)”, and close other programs that change the displays.": "PC의 무언가가 스트리밍 중인 디스플레이를 계속 꺼서 Rubylight가 스트림이 끝날 때까지 모니터를 켜진 상태로 둡니다. ‘확장(스트림을 주 디스플레이로)’ 배치를 사용해 보고, 디스플레이 설정을 바꾸는 다른 프로그램을 종료하세요.",
 "Something on the PC keeps switching the streamed display off. Rubylight switches it on again after a short wait. Close other programs that change the displays.": "PC의 무언가가 스트리밍 중인 디스플레이를 계속 끄고 있습니다. Rubylight가 잠시 기다린 뒤 다시 켭니다. 디스플레이 설정을 바꾸는 다른 프로그램을 종료하세요.",
@@ -4861,9 +4836,7 @@
 "Starting or closing": "시작 또는 종료 중",
 "Starting the app…": "앱 시작 중…",
 "Starting the check": "테스트를 시작하는 중",
-"Starting the game for {players} player… || Starting the game for {players} players…": {
-"other": "{players}명이 플레이할 게임 시작 중…"
-},
+"Starting the game for {players} player… || Starting the game for {players} players…": {"other":"{players}명이 플레이할 게임 시작 중…"},
 "Starting…": "시작 중…",
 "Starts on this PC (does not start a stream)": "이 PC에서 시작합니다(스트림은 시작하지 않음)",
 "Starts on this PC with the saved settings": "저장된 설정으로 이 PC에서 시작합니다",
@@ -4916,9 +4889,7 @@
 "Steam profile for Gamescope": "Gamescope용 Steam 프로필",
 "Steam restarts with this account before a Steam game starts, which can take a minute. Usually set for one device under Devices, or for one game.": "Steam 게임을 시작하기 전에 Steam이 이 계정으로 다시 시작되며, 1분 정도 걸릴 수 있습니다. 보통 ‘기기’에서 한 기기에 설정하거나 한 게임에 설정합니다.",
 "Steam status": "Steam 상태",
-"Steam still marks a game as running, but names none that runs. A crash can leave that behind. || Steam still marks {games} games as running, but names none that runs. A crash can leave that behind.": {
-"other": "Steam에는 아직 게임 {games}개가 실행 중으로 표시되지만, 실제로 실행 중인 게임은 없습니다. 충돌 후에 이렇게 남을 수 있습니다."
-},
+"Steam still marks a game as running, but names none that runs. A crash can leave that behind. || Steam still marks {games} games as running, but names none that runs. A crash can leave that behind.": {"other":"Steam에는 아직 게임 {games}개가 실행 중으로 표시되지만, 실제로 실행 중인 게임은 없습니다. 충돌 후에 이렇게 남을 수 있습니다."},
 "Steam was not found on the PC.": "PC에서 Steam을 찾을 수 없습니다.",
 "Steam was not found on this PC.": "이 PC에서 Steam을 찾을 수 없습니다.",
 "Steam would ask for the password of the account that is signed in now, so it stays. Sign in to that account once more in Steam on the PC, with Remember me on.": "계정을 바꾸면 Steam이 지금 로그인된 계정의 비밀번호를 요구하게 되므로 그대로 두었습니다. PC의 Steam에서 로그인 정보를 저장하도록 설정하고 그 계정으로 다시 로그인하세요.",
@@ -5532,14 +5503,11 @@
 "The package family name {family} has characters a package name cannot have.": "패키지 패밀리 이름 {family}에 사용할 수 없는 문자가 있습니다.",
 "The page did not answer the offer in time.": "페이지가 제때 제안에 응답하지 않았습니다.",
 "The page did not send its invite in time.": "페이지가 제때 초대를 보내지 않았습니다.",
-"The paired device is disconnected and removed. Each must pair again before it can stream. || All {count} paired devices are disconnected and removed. Each must pair again before it can stream.": {
-"other": "페어링된 기기 {count}대의 연결이 모두 끊기고 목록에서 삭제됩니다. 스트리밍하려면 각 기기를 다시 페어링해야 합니다."
-},
+"The paired device is disconnected and removed. Each must pair again before it can stream. || All {count} paired devices are disconnected and removed. Each must pair again before it can stream.": {"other":"페어링된 기기 {count}대의 연결이 모두 끊기고 목록에서 삭제됩니다. 스트리밍하려면 각 기기를 다시 페어링해야 합니다."},
 "The paired devices could not be read: {readError}": "페어링된 기기를 읽을 수 없습니다: {readError}",
 "The pairing request expired": "페어링 요청이 만료되었습니다",
 "The pairing request was cancelled": "페어링 요청이 취소되었습니다",
 "The part after <code/> is missing or cut short. Ask the host to send the link again.": "<code/> 뒤의 부분이 없거나 잘렸습니다. 호스트에게 링크를 다시 보내 달라고 하세요.",
-"The password goes only to Windows. Rubylight doesn’t see or save it.": "암호는 Windows에만 전달됩니다. Rubylight는 암호를 보거나 저장하지 않습니다.",
 "The passwords do not match.": "비밀번호가 일치하지 않습니다.",
 "The path is too long.": "경로가 너무 깁니다.",
 "The peer connection": "피어 연결",
@@ -5605,6 +5573,7 @@
 "The settings were saved, but the SteamGridDB API key was not stored ({error}). Enter it again.": "설정을 저장했지만 SteamGridDB API 키를 저장하지 못했습니다({error}). 다시 입력하세요.",
 "The shared display is unavailable. Waiting for it to return.": "공유 디스플레이를 사용할 수 없습니다. 다시 연결되기를 기다리는 중입니다.",
 "The shortest delay. Uses the fastest encoder settings and keeps every frame small, so the picture is slightly less sharp.": "지연이 가장 짧습니다. 가장 빠른 인코더 설정을 사용하고 모든 프레임을 작게 유지하므로 화면의 선명도가 조금 떨어집니다.",
+"The sign-in window timed out. Try again.": "로그인 시간이 초과되었습니다. 다시 시도하세요.",
 "The size Work opens with, on your device and in a browser. A larger picture needs a faster network and more of this PC’s processor or graphics card.": "Work가 열릴 때의 크기로, 사용 중인 기기와 브라우저에 모두 적용됩니다. 화면이 클수록 더 빠른 네트워크가 필요하고 이 PC의 프로세서나 그래픽 카드를 더 많이 사용합니다.",
 "The standard log file": "표준 로그 파일",
 "The start was cancelled.": "시작이 취소되었습니다.",
@@ -5743,7 +5712,7 @@
 "This PC streams without an NVIDIA GPU, so NVIDIA Reflex limits with front edge sync instead.": "이 PC는 NVIDIA GPU 없이 스트리밍하므로 NVIDIA Reflex 대신 시작 지점 동기화로 제한합니다.",
 "This PC takes no USB devices from other devices.": "이 PC는 다른 기기의 USB 장치를 받지 않습니다.",
 "This PC uses Modern Standby, so Rubylight cannot put it to sleep.": "이 PC는 모던 대기 모드를 사용하므로 Rubylight가 절전 모드로 전환할 수 없습니다.",
-"This PC was locked, so Windows could not ask for your password. Unlock it first.": "이 PC가 잠겨 있어 Windows가 암호를 물을 수 없었습니다. 먼저 잠금을 해제하세요.",
+"This PC was locked. Unlock it and try again.": "이 PC가 잠겨 있었습니다. 잠금을 해제하고 다시 시도하세요.",
 "This PC's copies do not reach the device: it lacks the permission to read the clipboard here.": "이 PC에서 복사한 내용이 기기에 전달되지 않습니다. 이 기기에 ‘클립보드 읽기’ 권한이 없습니다.",
 "This PC's default route could not be read{value}": "이 PC의 기본 경로를 읽을 수 없습니다{value}",
 "This PC's details": "이 PC의 세부정보",
@@ -5915,9 +5884,7 @@
 "This tab is no longer signed in.": "이 탭은 로그아웃되었습니다.",
 "This tab is not signed in, or the console is open at an address missing from <a>Trusted web origins</a>.": "이 탭이 로그인되어 있지 않거나, <a>신뢰하는 웹 출처</a>에 없는 주소로 웹 UI를 열었습니다.",
 "This tip no longer applies. Nothing was changed.": "이 팁은 더 이상 적용되지 않습니다. 아무것도 변경되지 않았습니다.",
-"This token includes {dangerCount} permission that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway? || This token includes {dangerCount} permissions that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway?": {
-"other": "이 토큰에는 Rubylight를 종료하거나 다시 시작하고, 설정을 변경하고, 기기나 게임을 삭제할 수 있는 권한 {dangerCount}개가 포함됩니다. 토큰을 가진 사람은 누구나 비밀번호 없이 이 작업을 할 수 있습니다. 그래도 만들까요?"
-},
+"This token includes {dangerCount} permission that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway? || This token includes {dangerCount} permissions that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway?": {"other":"이 토큰에는 Rubylight를 종료하거나 다시 시작하고, 설정을 변경하고, 기기나 게임을 삭제할 수 있는 권한 {dangerCount}개가 포함됩니다. 토큰을 가진 사람은 누구나 비밀번호 없이 이 작업을 할 수 있습니다. 그래도 만들까요?"},
 "This version is already installed": "이 버전은 이미 설치되어 있습니다",
 "This version of Rubylight can’t keep your controller apart from the PC’s own, so the game stayed closed.": "이 버전의 Rubylight는 내 컨트롤러를 PC의 컨트롤러와 분리할 수 없어 게임을 열지 않았습니다.",
 "This version of the app has a known problem: {problem}. It can still connect.": "이 앱 버전에는 알려진 문제가 있습니다: {problem}. 연결은 계속할 수 있습니다.",
@@ -6135,9 +6102,7 @@
 "Up one folder": "상위 폴더로",
 "Up to date": "최신 버전",
 "Up to eight networks can run together. ZeroTier networks share a node. Removing a network disconnects its streams.": "최대 8개 네트워크를 동시에 사용할 수 있습니다. ZeroTier 네트워크는 노드를 공유합니다. 네트워크를 삭제하면 해당 스트림 연결이 끊깁니다.",
-"Up to {players} player. || Up to {players} players.": {
-"other": "최대 플레이어 {players}명."
-},
+"Up to {players} player. || Up to {players} players.": {"other":"최대 플레이어 {players}명."},
 "Update a device": "기기 업데이트",
 "Update available": "업데이트 있음",
 "Update check frequency": "업데이트 확인 주기",
@@ -6277,9 +6242,7 @@
 "View-only devices can also use internet access and local approval without taking control.": "보기만 하는 기기도 제어하지 않고 인터넷 접근과 PC 승인을 사용할 수 있습니다.",
 "Viewer": "시청자",
 "Viewer joined": "시청자 참가",
-"Viewer: {viewers} || Viewers: {viewers}": {
-"other": "시청자: {viewers}"
-},
+"Viewer: {viewers} || Viewers: {viewers}": {"other":"시청자: {viewers}"},
 "Viewers see the entire private desktop, including prompts.": "시청자는 확인 메시지를 포함해 비공개 데스크톱 전체를 볼 수 있습니다.",
 "Virtual": "가상",
 "Virtual audio device": "가상 오디오 장치",
@@ -6313,6 +6276,7 @@
 "Vulkan layer registered.": "Vulkan 레이어를 등록했습니다.",
 "WGC needs a signed-in, unlocked Windows desktop. The host captured with Desktop Duplication instead, where timing and HDR can differ.": "WGC를 사용하려면 로그인하고 잠금을 해제한 Windows 데스크톱이 필요합니다. 호스트가 대신 Desktop Duplication으로 캡처했으며, 타이밍과 HDR이 다를 수 있습니다.",
 "Wait a moment, then re-authorize to attach to the new Work generation.": "잠시 기다린 다음 다시 인증해 새 업무 세대에 연결하세요.",
+"Wait five seconds before asking Windows again.": "5초 후 Windows에 다시 요청하세요.",
 "Wait for all app processes": "모든 앱 프로세스 대기",
 "Wait time after disconnect before restoring your monitors, allowing quick reconnects without screen flicker.": "연결이 끊긴 후 모니터를 복원하기까지 기다리는 시간입니다. 그동안에는 화면 깜빡임 없이 빠르게 다시 연결할 수 있습니다.",
 "Waiting for PC": "PC 대기 중",
@@ -6505,7 +6469,7 @@
 "Windows had no route to the device (for example, Wi-Fi or a mobile hotspot disconnected or changed subnet), so the host dropped packets until the connection returned.": "Windows에 기기로 가는 경로가 없어(예: Wi-Fi나 모바일 핫스팟의 연결이 끊기거나 서브넷이 바뀜) 연결이 돌아올 때까지 호스트가 패킷을 버렸습니다.",
 "Windows injection": "Windows 주입",
 "Windows is changed for Work. Turning Work off puts it back.": "Windows를 업무에 맞게 바꿨습니다. 업무를 끄면 되돌립니다.",
-"Windows is signing in. This can take up to a minute.": "Windows가 로그인하는 중입니다. 최대 1분 정도 걸릴 수 있습니다.",
+"Windows is signing in.": "Windows에 로그인하는 중입니다.",
 "Windows keeps a history of what you copy or sends it to your other devices, and what is copied in Work could go along.": "Windows가 복사한 내용의 기록을 보관하거나 다른 기기로 보냅니다. 업무에서 복사한 내용도 함께 갈 수 있습니다.",
 "Windows keeps the controllers of this PC to your own session. Rubylight checks this again for each background game.": "Windows가 이 PC의 컨트롤러를 내 세션으로 제한합니다. Rubylight는 백그라운드 게임마다 이를 다시 확인합니다.",
 "Windows kept switching a monitor back on during the stream, so it stays on until the stream ends. A monitor that loses its signal in standby or scans its inputs (Auto Scan) reconnects like this; turn that off on the monitor, or use the Extended layout.": "스트리밍 중 Windows가 모니터를 계속 다시 켜서 스트림이 끝날 때까지 켜진 상태로 둡니다. 대기 모드에서 신호가 끊기거나 입력을 검색하는(Auto Scan) 모니터는 이렇게 다시 연결됩니다. 모니터에서 이 기능을 끄거나 ‘확장’ 배치를 사용하세요.",
@@ -6516,7 +6480,6 @@
 "Windows may show an administrator confirmation prompt before applying this change.": "이 변경 사항을 적용하기 전에 Windows에서 관리자 확인 창이 표시될 수 있습니다.",
 "Windows needs your password": "Windows 암호가 필요합니다",
 "Windows needs your password before Work can open.": "업무를 열려면 먼저 Windows 암호가 필요합니다.",
-"Windows needs your password each time Work opens, because Credential Guard is running on this PC.": "이 PC에서 Credential Guard가 실행 중이므로 업무를 열 때마다 Windows 암호가 필요합니다.",
 "Windows playback device to capture for this device when PC audio stays active or no virtual speakers are used.": "PC 오디오를 계속 재생하거나 가상 스피커를 사용하지 않을 때 이 기기를 위해 캡처할 Windows 재생 장치입니다.",
 "Windows playback device to capture when PC audio stays active or no virtual speakers are used. System default follows Windows.": "PC 오디오를 계속 재생하거나 가상 스피커를 사용하지 않을 때 캡처할 Windows 재생 장치입니다. ‘시스템 기본값’은 Windows를 따릅니다.",
 "Windows plays through the virtual speakers that Work needs, so Work has no sound.": "Windows가 업무에 필요한 가상 스피커로 소리를 내고 있어서 업무에 소리가 없습니다.",
@@ -6684,7 +6647,6 @@
 "Work needs Windows 10 or 11.": "업무에는 Windows 10 또는 11이 필요합니다.",
 "Work needs Windows Pro, Education or Enterprise, and this PC has another edition.": "업무에는 Windows Pro, Education 또는 Enterprise가 필요하지만 이 PC는 다른 에디션입니다.",
 "Work needs a supported desktop.": "업무에는 지원되는 데스크톱이 필요합니다.",
-"Work needs your Windows password": "업무에 Windows 암호가 필요합니다",
 "Work negotiation unavailable": "업무 협상을 사용할 수 없음",
 "Work opened and closed a private Linux desktop.": "업무에서 비공개 Linux 데스크톱을 열었다가 닫았습니다.",
 "Work opens without sound, because this PC could not keep it apart from its own.": "이 PC의 소리와 분리할 수 없어서 업무가 소리 없이 열립니다.",
@@ -7028,19 +6990,11 @@
 "{SYSTEM} kept taking the main screen back": "{SYSTEM}가 계속 주 화면을 되돌렸습니다",
 "{SYSTEM} refused to make the virtual display the main screen again": "{SYSTEM}가 가상 디스플레이를 다시 주 화면으로 만드는 것을 거부했습니다",
 "{adapter} is not an AMD, NVIDIA or Intel graphics card, and Rubylight encodes only on those. This PC also has {supported}: connect the monitor to it, choose it under Graphics card in the console's settings, or use WGC capture, then reconnect.": "{adapter}은(는) AMD, NVIDIA, Intel 그래픽 카드가 아니며, Rubylight는 이들 그래픽 카드에서만 인코딩합니다. 이 PC에는 {supported}도 있습니다. 모니터를 그 그래픽 카드에 연결하거나, 웹 UI 설정의 ‘그래픽 카드’에서 선택하거나, WGC 캡처를 사용한 다음 다시 연결하세요.",
-"{added} game added. {existing} already in your library. || {added} games added. {existing} already in your library.": {
-"other": "게임 {added}개를 추가했습니다. {existing}개는 이미 라이브러리에 있습니다."
-},
-"{added} game added. || {added} games added.": {
-"other": "게임 {added}개를 추가했습니다."
-},
-"{added} of {mine} game in your library || {added} of {mine} games in your library": {
-"other": "게임 {mine}개 중 {added}개가 라이브러리에 있음"
-},
+"{added} game added. {existing} already in your library. || {added} games added. {existing} already in your library.": {"other":"게임 {added}개를 추가했습니다. {existing}개는 이미 라이브러리에 있습니다."},
+"{added} game added. || {added} games added.": {"other":"게임 {added}개를 추가했습니다."},
+"{added} of {mine} game in your library || {added} of {mine} games in your library": {"other":"게임 {mine}개 중 {added}개가 라이브러리에 있음"},
 "{address}, UDP port {port}": "{address}, UDP 포트 {port}",
-"{applications} app || {applications} apps": {
-"other": "앱 {applications}개"
-},
+"{applications} app || {applications} apps": {"other":"앱 {applications}개"},
 "{applications} of {maxWorkstationApplications}": "{maxWorkstationApplications}개 중 {applications}개",
 "{app} is running": "{app} 실행 중",
 "{app} is running on this PC.": "{app}이(가) 이 PC에서 실행 중입니다.",
@@ -7068,9 +7022,7 @@
 "{chosen} selected": "{chosen}개 선택됨",
 "{chroma} {bitDepth}-bit": "{chroma} {bitDepth}비트",
 "{client} could not get it back": "{client}에서 돌려받지 못했습니다",
-"{clips}{value} clip, {used} || {clips}{value} clips, {used}": {
-"other": "클립 {clips}{value}개, {used}"
-},
+"{clips}{value} clip, {used} || {clips}{value} clips, {used}": {"other":"클립 {clips}{value}개, {used}"},
 "{codec} isn't offered to devices: its check crashed {crashes} times ({reason}). Rubylight tries it again after a restart.": "{codec}은(는) 기기에 제공되지 않습니다: 확인이 {crashes}번 비정상 종료되었습니다({reason}). Rubylight가 다시 시작한 뒤 다시 시도합니다.",
 "{codec} isn't offered to devices: its check failed ({reason}). Rubylight checks it again after a graphics driver update or a restart.": "{codec}은(는) 기기에 제공되지 않습니다: 확인에 실패했습니다({reason}). Rubylight는 그래픽 드라이버를 업데이트하거나 다시 시작한 뒤에 다시 확인합니다.",
 "{codec} isn't offered to devices: its check failed ({reason}). Rubylight tries it again while no stream runs.": "{codec}은(는) 기기에 제공되지 않습니다: 확인에 실패했습니다({reason}). 스트림이 없을 때 Rubylight가 다시 시도합니다.",
@@ -7081,34 +7033,20 @@
 "{couchMenuOpenWith} (not a choice)": "{couchMenuOpenWith}(선택할 수 없는 값)",
 "{count} USB/IP issues found.": "USB/IP 문제 {count}개를 찾았습니다.",
 "{count} allowed": "{count}개 허용됨",
-"{count} custom setting || {count} custom settings": {
-"other": "사용자 지정 설정 {count}개"
-},
+"{count} custom setting || {count} custom settings": {"other":"사용자 지정 설정 {count}개"},
 "{count} customized": "{count}개 사용자 지정됨",
-"{count} event || {count} events": {
-"other": "이벤트 {count}개"
-},
+"{count} event || {count} events": {"other":"이벤트 {count}개"},
 "{count} installed": "{count}개 설치됨",
-"{count} process || {count} processes": {
-"other": "프로세스 {count}개"
-},
-"{count} setting || {count} settings": {
-"other": "설정 {count}개"
-},
-"{count} unsaved change is lost. Rubylight keeps its current settings. || {count} unsaved changes are lost. Rubylight keeps its current settings.": {
-"other": "저장되지 않은 변경 사항 {count}개가 사라집니다. Rubylight는 현재 설정을 유지합니다."
-},
-"{count} unsaved change is lost. || {count} unsaved changes are lost.": {
-"other": "저장되지 않은 변경 사항 {count}개가 사라집니다."
-},
+"{count} process || {count} processes": {"other":"프로세스 {count}개"},
+"{count} setting || {count} settings": {"other":"설정 {count}개"},
+"{count} unsaved change is lost. Rubylight keeps its current settings. || {count} unsaved changes are lost. Rubylight keeps its current settings.": {"other":"저장되지 않은 변경 사항 {count}개가 사라집니다. Rubylight는 현재 설정을 유지합니다."},
+"{count} unsaved change is lost. || {count} unsaved changes are lost.": {"other":"저장되지 않은 변경 사항 {count}개가 사라집니다."},
 "{count}. Open Home for the live stage.": "{count}. 실시간 화면을 보려면 ‘홈’을 여세요.",
 "{covers} covers written; covers only on this PC stay.": "표지 {covers}개를 저장했습니다. 이 PC에만 있는 표지는 유지됩니다.",
 "{createdUnixMs} · {durationMs} · {codec} HDR · {clip}": "{createdUnixMs} · {durationMs} · {codec} HDR · {clip}",
 "{current} (not found)": "{current}(찾을 수 없음)",
 "{customized} customized": "{customized}개 사용자 지정됨",
-"{days} day ago || {days} days ago": {
-"other": "{days}일 전"
-},
+"{days} day ago || {days} days ago": {"other":"{days}일 전"},
 "{days} days ago": "{days}일 전",
 "{ddManualRotation} (not an angle)": "{ddManualRotation}(각도 아님)",
 "{ddManualRotation} is not an angle the host takes. Choose one.": "{ddManualRotation}은(는) 호스트가 지원하는 각도가 아닙니다. 하나를 선택하세요.",
@@ -7116,14 +7054,10 @@
 "{ddVirtualDisplayScale} (not a scale)": "{ddVirtualDisplayScale}(배율 아님)",
 "{ddVirtualDisplayScale} is not a scale the host takes. Choose one.": "{ddVirtualDisplayScale}은(는) 호스트가 지원하는 배율이 아닙니다. 하나를 선택하세요.",
 "{decodeMs} ms": "{decodeMs} ms",
-"{devices} device profile || {devices} device profiles": {
-"other": "기기 프로필 {devices}개"
-},
+"{devices} device profile || {devices} device profiles": {"other":"기기 프로필 {devices}개"},
 "{device} left {title}. The game stays open for a few minutes so that the device can come back.": "{device}이(가) {title}에서 나갔습니다. 기기가 돌아올 수 있도록 게임은 몇 분 동안 열려 있습니다.",
 "{device} plays {title} in its own Windows session. You don’t see or hear it on this PC.": "{device}이(가) 별도의 Windows 세션에서 {title}을(를) 플레이하고 있습니다. 이 PC에서는 보이거나 들리지 않습니다.",
-"{displays} display || {displays} displays": {
-"other": "디스플레이 {displays}개"
-},
+"{displays} display || {displays} displays": {"other":"디스플레이 {displays}개"},
 "{done} This changes the saved display setting for this PC.": "{done} 이 PC에 저장된 디스플레이 설정이 변경됩니다.",
 "{duration} played": "플레이 시간 {duration}",
 "{duration} streamed recently": "최근 스트리밍 시간 {duration}",
@@ -7141,22 +7075,16 @@
 "{framesDropped} dropped": "{framesDropped}개 누락",
 "{free} free slots": "빈자리 {free}개",
 "{friendlyName} (Primary)": "{friendlyName}(주 디스플레이)",
-"{friends} invited device || {friends} invited devices": {
-"other": "초대한 기기 {friends}대"
-},
+"{friends} invited device || {friends} invited devices": {"other":"초대한 기기 {friends}대"},
 "{from} did not bring what was expected on {device}. Go back to {toKbps}?": "{device}에서 {from}(으)로 기대한 효과가 없었습니다. {toKbps}(으)로 돌아갈까요?",
 "{f} fps": "{f} FPS",
 "{gameCheckCount} checked when a background game starts": "백그라운드 게임을 시작하면 확인 {gameCheckCount}개",
-"{gameCount} game, kept in step while Playnite runs{plugin} || {gameCount} games, kept in step while Playnite runs{plugin}": {
-"other": "게임 {gameCount}개, Playnite가 실행되는 동안 동기화{plugin}"
-},
+"{gameCount} game, kept in step while Playnite runs{plugin} || {gameCount} games, kept in step while Playnite runs{plugin}": {"other":"게임 {gameCount}개, Playnite가 실행되는 동안 동기화{plugin}"},
 "{gamepad} (not a choice)": "{gamepad}(선택할 수 없는 값)",
 "{game} on {device}{more}": "{device}{more}에서 {game}",
 "{gb} GB": "{gb} GB",
 "{grantedDevices} of {count} devices with saved Work access. Game permissions are separate.": "기기 {count}대 중 {grantedDevices}대에 저장된 업무 접근 권한이 있습니다. 게임 권한은 별개입니다.",
-"{history} session, newest first || {history} sessions, newest first": {
-"other": "세션 {history}개, 최신순"
-},
+"{history} session, newest first || {history} sessions, newest first": {"other":"세션 {history}개, 최신순"},
 "{hours} h {minutes} min": "{hours}시간 {minutes}분",
 "{hours}h {remMins}m left": "{hours}시간 {remMins}분 남음",
 "{id} (no longer shared)": "{id}(더 이상 공유 안 함)",
@@ -7164,12 +7092,8 @@
 "{index} of {count} in the library": "라이브러리 {count}개 중 {index}번째",
 "{inputReleaseShortcutLabel} gives the keyboard back to this page": "{inputReleaseShortcutLabel}을(를) 누르면 이 페이지에서 키보드를 사용할 수 있습니다",
 "{installedVersion} (expected {expectedVersion})": "{installedVersion}(필요한 버전: {expectedVersion})",
-"{invalid} needs correction || {invalid} need correction": {
-"other": "수정이 필요한 항목 {invalid}개"
-},
-"{invalid} problem || {invalid} problems": {
-"other": "문제 {invalid}개"
-},
+"{invalid} needs correction || {invalid} need correction": {"other":"수정이 필요한 항목 {invalid}개"},
+"{invalid} problem || {invalid} problems": {"other":"문제 {invalid}개"},
 "{ipv6Pinholes} ports open with {ipv6Method}": "{ipv6Method}(으)로 포트 {ipv6Pinholes}개 열림",
 "{jitterMs} ms jitter": "지터 {jitterMs} ms",
 "{kbps} Mbps": "{kbps} Mbps",
@@ -7202,25 +7126,17 @@
 "{label}, time of day": "{label}, 시각",
 "{label}: {ms} ms ({share})": "{label}: {ms} ms({share})",
 "{leftovers} found": "{leftovers}개 찾음",
-"{links} unused link || {links} unused links": {
-"other": "사용하지 않은 링크 {links}개"
-},
-"{list} game || {list} games": {
-"other": "게임 {list}개"
-},
+"{links} unused link || {links} unused links": {"other":"사용하지 않은 링크 {links}개"},
+"{list} game || {list} games": {"other":"게임 {list}개"},
 "{ltrFrames} (not a choice)": "{ltrFrames}(선택할 수 없는 값)",
 "{mbps} Mbps": "{mbps} Mbps",
 "{meanFps} of {fps} fps": "{fps} FPS 중 {meanFps}",
 "{message} Your edits are not saved yet, and saving them undoes that change. To see it first, cancel and discard your edits.": "{message} 편집한 내용은 아직 저장되지 않았으며, 저장하면 그 변경이 취소됩니다. 먼저 확인하려면 취소하고 편집한 내용을 버리세요.",
 "{message} Your edits are not saved yet.": "{message} 편집한 내용은 아직 저장되지 않았습니다.",
 "{method} No monitor is on; streams use the virtual display.": "{method} 켜져 있는 모니터가 없어 스트림에 가상 디스플레이를 사용합니다.",
-"{method} {displays} display found. || {method} {displays} displays found.": {
-"other": "{method} 디스플레이 {displays}개를 찾았습니다."
-},
+"{method} {displays} display found. || {method} {displays} displays found.": {"other":"{method} 디스플레이 {displays}개를 찾았습니다."},
 "{method} {path} (host sign-in only)": "{method} {path}(호스트 로그인만 가능)",
-"{mine} game, all in your library || {mine} games, all in your library": {
-"other": "게임 {mine}개, 모두 라이브러리에 있음"
-},
+"{mine} game, all in your library || {mine} games, all in your library": {"other":"게임 {mine}개, 모두 라이브러리에 있음"},
 "{mins}m {padStart}s left": "{mins}분 {padStart}초 남음",
 "{minutes} min": "{minutes}분",
 "{minutes} min {seconds} s": "{minutes}분 {seconds}초",
@@ -7228,9 +7144,7 @@
 "{min}–{max} fps Work capture cap": "업무 캡처 상한 {min}~{max} fps",
 "{min}–{max}% of Work CPU allocation": "업무 CPU 할당량 {min}~{max}%",
 "{min}–{max}% provider-enforced Work GPU cap": "공급자가 적용하는 업무 GPU 상한 {min}~{max}%",
-"{monitorsCovered} display || {monitorsCovered} displays": {
-"other": "디스플레이 {monitorsCovered}개"
-},
+"{monitorsCovered} display || {monitorsCovered} displays": {"other":"디스플레이 {monitorsCovered}개"},
 "{ms} ms": "{ms} ms",
 "{name} (Split screen)": "{name} (화면 분할)",
 "{name} failed ({error}) and is off until the capture restarts; the stream continues without it. Update the NVIDIA driver, or turn {name} off for this app.": "{name} 실패({error}): 캡처가 다시 시작될 때까지 꺼져 있으며 스트림은 그대로 계속됩니다. NVIDIA 드라이버를 업데이트하거나 이 앱에서 {name} 기능을 끄세요.",
@@ -7273,30 +7187,22 @@
 "{pass} passed": "{pass}개 통과",
 "{path} is listed twice.": "{path}이(가) 두 번 추가되었습니다.",
 "{pending} devices are waiting. Enter a PIN only for a device you recognize.": "기기 {pending}대가 대기 중입니다. 아는 기기의 PIN만 입력하세요.",
-"{pending} unsaved change || {pending} unsaved changes": {
-"other": "저장되지 않은 변경 사항 {pending}개"
-},
+"{pending} unsaved change || {pending} unsaved changes": {"other":"저장되지 않은 변경 사항 {pending}개"},
 "{percent}% in {stageWords}": "{stageWords}에서 {percent}%",
-"{peripherals} peripheral || {peripherals} peripherals": {
-"other": "주변 장치 {peripherals}개"
-},
+"{peripherals} peripheral || {peripherals} peripherals": {"other":"주변 장치 {peripherals}개"},
 "{permissions} on {paths}": "{permissions}, {paths}",
 "{permission} · expires {expires}": "{permission} · 만료: {expires}",
 "{picked} chosen": "{picked}개 선택됨",
 "{position} of {total}": "{total}개 중 {position}번째",
 "{preset} (not a preset)": "{preset}(프리셋 아님)",
-"{problems} problem — <button>Review</button> || {problems} problems — <button>Review</button>": {
-"other": "문제 {problems}개 — <button>검토</button>"
-},
+"{problems} problem — <button>Review</button> || {problems} problems — <button>Review</button>": {"other":"문제 {problems}개 — <button>검토</button>"},
 "{published} of {devices} can find this PC": "{devices}대 중 {published}대가 이 PC를 찾을 수 있음",
 "{queuedVersion} installs when that stream ends: {waitingFor} Install now doesn’t wait and ends it.": "해당 스트림이 끝나면 {queuedVersion} 버전을 설치합니다: {waitingFor} ‘지금 설치’는 기다리지 않고 스트림을 끝냅니다.",
 "{queuedVersion} is queued. Waiting for the PC to be idle. Disconnect devices and close the running app to continue, or choose Install now.": "{queuedVersion} 버전이 대기 중입니다. PC가 유휴 상태가 되기를 기다립니다. 계속하려면 기기의 연결을 끊고 실행 중인 앱을 종료하거나 ‘지금 설치’를 선택하세요.",
 "{ramMiB} MiB fits the full {ringSeconds} s up to ~{fullDurationMaxMbps} Mbps (holds ~{secs50} s at 50 Mbps, ~{secs100} s at 100 Mbps).": "{ramMiB} MiB는 최대 ~{fullDurationMaxMbps} Mbps까지 {ringSeconds}초 전체를 저장합니다(50 Mbps에서 ~{secs50}초, 100 Mbps에서 ~{secs100}초 유지).",
 "{ramMiB} MiB fits the full {ringSeconds} s up to ~{fullDurationMaxMbps} Mbps (uses ~{ram50} MiB at 50 Mbps, ~{ram100} MiB at 100 Mbps).": "{ramMiB} MiB는 최대 ~{fullDurationMaxMbps} Mbps까지 {ringSeconds}초 전체를 저장합니다(50 Mbps에서 ~{ram50} MiB, 100 Mbps에서 ~{ram100} MiB 사용).",
 "{ramMiB} MiB fits the full {ringSeconds} s up to ~{fullDurationMaxMbps} Mbps (uses ~{ram50} MiB at 50 Mbps; holds ~{secs100} s at 100 Mbps, ~{secs150} s at 150 Mbps).": "{ramMiB} MiB는 최대 ~{fullDurationMaxMbps} Mbps까지 {ringSeconds}초 전체를 저장합니다(50 Mbps에서 ~{ram50} MiB 사용, 100 Mbps에서 ~{secs100}초, 150 Mbps에서 ~{secs150}초 유지).",
-"{ready} check ready{value} || {ready} checks ready{value}": {
-"other": "확인 항목 {ready}개 정상{value}"
-},
+"{ready} check ready{value} || {ready} checks ready{value}": {"other":"확인 항목 {ready}개 정상{value}"},
 "{reason} The presets and raw settings still work.": "{reason} 프리셋과 원시 설정은 계속 사용할 수 있습니다.",
 "{reason} To stream as usual, turn off Stream in the background for this device or game in Rubylight’s console.": "{reason} 평소처럼 스트리밍하려면 Rubylight 웹 UI에서 이 기기나 게임의 ‘백그라운드에서 스트리밍’을 끄세요.",
 "{receivedText} characters": "{receivedText}자",
@@ -7306,22 +7212,14 @@
 "{remainingSeconds} left · Filtered logs · Suggestions": "{remainingSeconds} 남음 · 필터링된 로그 · 제안",
 "{remainingSeconds} left · Press <hotkey/> to take over.": "{remainingSeconds} 남음 · <hotkey/> 키를 눌러 제어권을 되찾으세요.",
 "{remainingSeconds} left · Suggestions": "{remainingSeconds} 남음 · 제안",
-"{removed} game you removed stays out of your library. || {removed} games you removed stay out of your library.": {
-"other": "삭제한 게임 {removed}개는 라이브러리에 다시 추가되지 않습니다."
-},
+"{removed} game you removed stays out of your library. || {removed} games you removed stay out of your library.": {"other":"삭제한 게임 {removed}개는 라이브러리에 다시 추가되지 않습니다."},
 "{requests} more waiting.": "{requests}개 더 대기 중입니다.",
 "{requiredPendingCount} being checked": "{requiredPendingCount}개 확인 중",
 "{requiredPendingCount} checked when you turn on Work": "업무를 켜면 확인 {requiredPendingCount}개",
 "{requiredPendingCount} not confirmed yet": "{requiredPendingCount}개 아직 확인 안 됨",
-"{restored} game || {restored} games": {
-"other": "게임 {restored}개"
-},
-"{resultCount} setting across all tabs || {resultCount} settings across all tabs": {
-"other": "모든 탭에서 설정 {resultCount}개"
-},
-"{resultCount} setting matching “{query}” || {resultCount} settings matching “{query}”": {
-"other": "“{query}”에 맞는 설정 {resultCount}개"
-},
+"{restored} game || {restored} games": {"other":"게임 {restored}개"},
+"{resultCount} setting across all tabs || {resultCount} settings across all tabs": {"other":"모든 탭에서 설정 {resultCount}개"},
+"{resultCount} setting matching “{query}” || {resultCount} settings matching “{query}”": {"other":"“{query}”에 맞는 설정 {resultCount}개"},
 "{ringBufferedSecs} s of {ringCapacitySecs} s": "{ringCapacitySecs}초 중 {ringBufferedSecs}초",
 "{round} KB": "{round} KB",
 "{round} MB": "{round} MB",
@@ -7333,12 +7231,8 @@
 "{savedFiles} of {files} files": "파일 {files}개 중 {savedFiles}개",
 "{savedReg} of {reg} registry keys": "레지스트리 키 {reg}개 중 {savedReg}개",
 "{scale} scale": "배율 {scale}",
-"{scopes} path || {scopes} paths": {
-"other": "경로 {scopes}개"
-},
-"{seated} of {players} player · {slots} || {seated} of {players} players · {slots}": {
-"other": "플레이어 {seated}/{players}명 · {slots}"
-},
+"{scopes} path || {scopes} paths": {"other":"경로 {scopes}개"},
+"{seated} of {players} player · {slots} || {seated} of {players} players · {slots}": {"other":"플레이어 {seated}/{players}명 · {slots}"},
 "{secondsLeft} s left": "{secondsLeft}초 남음",
 "{seconds} ago": "{seconds} 전",
 "{seconds} s": "{seconds}초",
@@ -7346,29 +7240,15 @@
 "{selected} selected <span>Names and covers can be changed later.</span>": "{selected}개 선택됨 <span>이름과 표지는 나중에 변경할 수 있습니다.</span>",
 "{session} at {remoteAddress} must sign in again to use the console.": "{session}({remoteAddress})에서 웹 UI를 사용하려면 다시 로그인해야 합니다.",
 "{session} must sign in again to use the console.": "{session}에서 웹 UI를 사용하려면 다시 로그인해야 합니다.",
-"{settings} setting || {settings} settings": {
-"other": "설정 {settings}개"
-},
-"{settings} setting, {own} set here || {settings} settings, {own} set here": {
-"other": "설정 {settings}개, 여기서 지정 {own}개"
-},
+"{settings} setting || {settings} settings": {"other":"설정 {settings}개"},
+"{settings} setting, {own} set here || {settings} settings, {own} set here": {"other":"설정 {settings}개, 여기서 지정 {own}개"},
 "{sharedFolders} of {maxWorkstationSharedFolders}": "{maxWorkstationSharedFolders}개 중 {sharedFolders}개",
-"{sharedFolders} shared folder || {sharedFolders} shared folders": {
-"other": "공유 폴더 {sharedFolders}개"
-},
+"{sharedFolders} shared folder || {sharedFolders} shared folders": {"other":"공유 폴더 {sharedFolders}개"},
 "{shown} Mbps": "{shown} Mbps",
-"{shown} of {apps} game || {shown} of {apps} games": {
-"other": "게임 {apps}개 중 {shown}개"
-},
-"{sinks} output found. Default is {name}. || {sinks} outputs found. Default is {name}.": {
-"other": "출력 {sinks}개를 찾았습니다. 기본 출력은 {name}입니다."
-},
-"{sinks} output found. || {sinks} outputs found.": {
-"other": "출력 {sinks}개를 찾았습니다."
-},
-"{size} permission || {size} permissions": {
-"other": "권한 {size}개"
-},
+"{shown} of {apps} game || {shown} of {apps} games": {"other":"게임 {apps}개 중 {shown}개"},
+"{sinks} output found. Default is {name}. || {sinks} outputs found. Default is {name}.": {"other":"출력 {sinks}개를 찾았습니다. 기본 출력은 {name}입니다."},
+"{sinks} output found. || {sinks} outputs found.": {"other":"출력 {sinks}개를 찾았습니다."},
+"{size} permission || {size} permissions": {"other":"권한 {size}개"},
 "{size} · {refresh} Hz": "{size} · {refresh} Hz",
 "{sourceMhz} → {captureMhz} → {submitMhz} → {outputMhz} fps": "{sourceMhz} → {captureMhz} → {submitMhz} → {outputMhz} FPS",
 "{streamPreset} (not a preset)": "{streamPreset}(프리셋 아님)",
@@ -7382,9 +7262,7 @@
 "{title} is paused on this PC{value}{by}. It stays paused until you resume it here or from the device that paused it, a device with Host control resumes it, or a stream of it starts.": "{title}이(가) 이 PC에서 일시 중지되었습니다{value}{by}. 여기나 일시 중지한 기기에서 재개하거나, ‘호스트 제어’ 권한이 있는 기기에서 재개하거나, 이 게임의 스트림을 시작할 때까지 일시 중지됩니다.",
 "{title}, running": "{title}, 실행 중",
 "{tokens} tokens": "토큰 {tokens}개",
-"{total} match || {total} matches": {
-"other": "일치 항목 {total}개"
-},
+"{total} match || {total} matches": {"other":"일치 항목 {total}개"},
 "{unknownKeys} stored": "{unknownKeys}개 저장됨",
 "{unknown} unknown": "{unknown}개 알 수 없음",
 "{unsaved} unsaved": "{unsaved}개 저장 안 됨",
@@ -7413,12 +7291,8 @@
 "{value}: restarts, so the network drops for a few seconds": "{value}: 다시 시작되므로 몇 초 동안 네트워크가 끊깁니다",
 "{value}: wake from Modern Standby": "{value}: 모던 대기 모드에서 깨우기",
 "{value}: wake on magic packet": "{value}: 매직 패킷으로 깨우기",
-"{viewerCount} viewer || {viewerCount} viewers": {
-"other": "시청자 {viewerCount}명"
-},
-"{watching} guest is watching through this link right now. Revoking it disconnects them from the stream. || {watching} guests are watching through this link right now. Revoking it disconnects them all from the stream.": {
-"other": "지금 게스트 {watching}명이 이 링크로 시청 중입니다. 폐기하면 스트림 연결이 끊깁니다."
-},
+"{viewerCount} viewer || {viewerCount} viewers": {"other":"시청자 {viewerCount}명"},
+"{watching} guest is watching through this link right now. Revoking it disconnects them from the stream. || {watching} guests are watching through this link right now. Revoking it disconnects them all from the stream.": {"other":"지금 게스트 {watching}명이 이 링크로 시청 중입니다. 폐기하면 스트림 연결이 끊깁니다."},
 "{watching} watching": "{watching}명 시청 중",
 "{welcome} is paired.": "{welcome}을(를) 페어링했습니다.",
 "{what} did not happen within {ms} s.": "{ms}초 안에 완료되지 않았습니다: {what}.",

@@ -82,7 +82,7 @@ thread_local! {
 /// front now, and that a person at this PC wanted it so.
 pub(super) fn ask(words: &Words, control: HWND, limit: Duration) -> Result<()> {
     let until = Instant::now() + limit;
-    let locked = || crate::process::session_locked().unwrap_or(false);
+    let locked = || crate::process::session_locked().unwrap_or(true);
     let window = Window::open(words, locked)?;
     press(|| window.wait(until), || window.hand_over(control))
         .map_err(|step| at(step, "nobody let Windows ask for the password"))
@@ -388,7 +388,7 @@ impl Window {
             }
             let _ = ShowWindow(self.hwnd, SW_HIDE);
             super::pump_messages();
-            if is_in_front(control) {
+            if ENDED.get().is_none() && is_in_front(control) {
                 return true;
             }
             let _ = ShowWindow(control, SW_HIDE);
@@ -599,7 +599,7 @@ mod tests {
     fn the_window_comes_without_the_front_and_goes_when_nobody_answers() {
         let words = Words {
             title: "Windows needs your password".into(),
-            text: "It asks in its own window, and only Windows sees what you type.".into(),
+            text: "Windows asks for your password in its own window.".into(),
             button: "Enter the password".into(),
         };
         // SAFETY: this only reads which window is in front.

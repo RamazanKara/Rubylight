@@ -434,7 +434,15 @@ pub(crate) async fn api(
         None
     };
     if path == workstations::PATH {
-        return workstations::handle(h, method, body).await;
+        // Only a signed-in browser on this PC can ask Windows to open a sign-in window.
+        // The guard has verified both the browser session and its CSRF token for a POST.
+        let local = access(&headers).is_some()
+            && butterpollo_stream::network::browser_on_this_pc(
+                connection.peer,
+                connection.local,
+                &headers,
+            );
+        return workstations::handle(h, local, method, body).await;
     }
     if path == workstations::STORE_APPS {
         return workstations::store_apps(method).await;

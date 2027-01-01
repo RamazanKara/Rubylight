@@ -1540,7 +1540,7 @@
   "mcp_troubleshooting_enabled": "Permitir que um assistente de IA encontre problemas de transmissão",
   "work_password": {
     "title": "O Windows precisa da sua senha",
-    "text": "O Rubylight está abrindo uma segunda área de trabalho neste PC. O Windows pede sua senha em uma janela própria, e só o Windows vê o que você digita.",
+    "text": "O Rubylight está abrindo uma segunda área de trabalho neste PC. O Windows pede sua senha em uma janela própria.",
     "button": "Digitar a senha"
   }
 }

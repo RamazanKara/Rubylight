@@ -290,6 +290,7 @@ fn envelopes_are_strict_and_bounded() {
 
 #[derive(Default)]
 struct State {
+    prompts: RefCell<Vec<bool>>,
     apps: RefCell<Vec<u64>>,
     left_out: RefCell<Vec<u64>>,
     events: RefCell<Vec<&'static str>>,
@@ -374,10 +375,10 @@ impl Channel for Handle {
         let mut reply = self.1.answer(request, |generation, command| {
             assert_eq!(generation, state.generation.get());
             let (step, status) = match command {
-                Command::Open {
-                    parent: 1,
-                    prompt: true,
-                } => ("open", Status::Connected { child: 7 }),
+                Command::Open { parent: 1, prompt } => {
+                    state.prompts.borrow_mut().push(prompt);
+                    ("open", Status::Connected { child: 7 })
+                }
                 Command::Enter {
                     parent: 1,
                     child: 7,
@@ -979,6 +980,14 @@ fn with_extras(trouble: &[Refusal]) -> (SupervisedDesktop<Fake>, Rc<State>, extr
     (d, s, without)
 }
 
+#[test]
+fn one_press_allows_only_one_prompt_even_after_an_audio_failure() {
+    let (mut d, s, _) = with_extras(&[RefusalReason::ChildMicrophone.into()]);
+    d.connect(4).unwrap();
+    assert_eq!(s.prompts.borrow().as_slice(), [true, false]);
+    d.end(4).unwrap();
+}
+
 /// RL#332: one setting of the PC's own speakers kept everything shut.
 #[test]
 fn a_session_opens_without_the_extras_this_pc_cant_keep_private() {
@@ -1220,20 +1229,23 @@ fn only_explicit_cleanup_sends_end_and_lost_acknowledgement_is_never_replayed() 
 #[test]
 fn a_sign_out_that_windows_finishes_late_still_ends_work() {
     for fail in ["end", "lost_end", "reap_owner"] {
+        // An explicit refusal leaves the helper available to continue. Only
+        // a lost reply or failed reap needs a wait here.
+        let first = if fail == "end" { "look" } else { "closed" };
         // Closed by the time the host looks itself.
         let (mut d, s) = fixture();
         d.connect(4).unwrap();
         s.fail.set(fail);
         d.end(4).unwrap();
-        assert_eq!(s.events.borrow().last(), Some(&"closed"), "{fail}");
+        assert_eq!(s.events.borrow().last(), Some(&first), "{fail}");
         assert!(d.owner.is_none() && d.recheck(4).is_err());
-        // Closed only at a later try. Only the first one waits for it.
+        // Closed only at a later try. Later checks never wait.
         let (mut d, s) = fixture();
         d.connect(4).unwrap();
         s.fail.set(fail);
         s.open.set(true);
         assert!(d.end(4).is_err());
-        assert_eq!(s.events.borrow().last(), Some(&"closed"), "{fail}");
+        assert_eq!(s.events.borrow().last(), Some(&first), "{fail}");
         assert!(d.end(4).is_err());
         assert_eq!(s.events.borrow().last(), Some(&"look"), "{fail}");
         s.open.set(false);

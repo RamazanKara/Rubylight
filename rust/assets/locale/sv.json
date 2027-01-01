@@ -1540,7 +1540,7 @@
   "mcp_troubleshooting_enabled": "Låt en AI-assistent söka efter strömningsproblem",
   "work_password": {
     "title": "Windows behöver ditt lösenord",
-    "text": "Rubylight öppnar ett andra skrivbord på den här datorn. Windows frågar efter ditt lösenord i ett eget fönster, och bara Windows ser vad du skriver.",
+    "text": "Rubylight öppnar ett andra skrivbord på den här datorn. Windows frågar efter ditt lösenord i ett eget fönster.",
     "button": "Ange lösenordet"
   }
 }

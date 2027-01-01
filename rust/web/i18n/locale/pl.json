@@ -166,7 +166,6 @@
 "A device stopped answering": "Urządzenie przestało odpowiadać",
 "A device that is not paired": "Urządzenie, które nie jest sparowane",
 "A device that still has a remote monitor can resume or disconnect it.": "Urządzenie, które nadal ma monitor zdalny, może go wznowić lub rozłączyć.",
-"A device wants to start Work. Open the Work page in the Rubylight console on this PC and enter the password.": "Urządzenie chce uruchomić funkcję „Praca”. Otwórz stronę „Praca” w konsoli Rubylight na tym komputerze i wpisz hasło.",
 "A device was removed": "Usunięto urządzenie",
 "A device’s display layout": "Układ ekranów urządzenia",
 "A finished hardware encoder probe is unavailable. Check again after startup.": "Brak zakończonego testu kodera sprzętowego. Po uruchomieniu sprawdź ponownie.",
@@ -215,7 +214,7 @@
 "A shared folder named \"{name}\" is already listed.": "Udostępniony folder „{name}” jest już na liście.",
 "A shared folder named \"{trimmedName}\" is already listed.": "Udostępniony folder „{trimmedName}” jest już na liście.",
 "A small Rubylight window is on top there. Press its button, and Windows asks for your password.": "Na wierzchu jest tam małe okno Rubylight. Naciśnij jego przycisk, a Windows zapyta o hasło.",
-"A small window opens on the PC’s screen, and from there Windows asks for your password. Rubylight doesn’t see or save it.": "Na ekranie komputera otwiera się małe okno, a z niego Windows pyta o hasło. Rubylight go nie widzi ani nie zapisuje.",
+"A small window opens on the PC’s screen, and from there Windows asks for your password.": "Na ekranie komputera otwiera się małe okno, a z niego Windows pyta o hasło.",
 "A stream did not stop in time": "Strumień nie zatrzymał się na czas",
 "A stream ended": "Zakończono strumień",
 "A stream ended on an encoder error": "Strumień zakończył się błędem kodera",
@@ -277,12 +276,7 @@
 "Access revoked": "Odebrano dostęp",
 "Access saved": "Zapisano dostęp",
 "Access was removed": "Odebrano dostęp",
-"Access will be removed from {grantedDevices} device: || Access will be removed from {grantedDevices} devices:": {
-"few": "Dostęp stracą {grantedDevices} urządzenia:",
-"many": "Dostęp straci {grantedDevices} urządzeń:",
-"one": "Dostęp straci {grantedDevices} urządzenie:",
-"other": "Dostęp straci {grantedDevices} urządzenia:"
-},
+"Access will be removed from {grantedDevices} device: || Access will be removed from {grantedDevices} devices:": {"few":"Dostęp stracą {grantedDevices} urządzenia:","many":"Dostęp straci {grantedDevices} urządzeń:","one":"Dostęp straci {grantedDevices} urządzenie:","other":"Dostęp straci {grantedDevices} urządzenia:"},
 "Account created": "Utworzono konto",
 "Action needed": "Wymagana akcja",
 "Action to take if no matching window reopens within 5 seconds.": "Co zrobić, jeśli w ciągu 5 sekund nie otworzy się ponownie pasujące okno.",
@@ -521,12 +515,7 @@
 "Applications that will be closed:": "Aplikacje, które zostaną zamknięte:",
 "Applied": "Zastosowano",
 "Applied Work changes require a Windows restart before isolated sessions can start.": "Aby uruchomić izolowane sesje po wprowadzeniu zmian w funkcji „Praca”, uruchom ponownie system Windows.",
-"Applied {changes} change {at}. || Applied {changes} changes {at}.": {
-"few": "Zastosowano {changes} zmiany {at}.",
-"many": "Zastosowano {changes} zmian {at}.",
-"one": "Zastosowano {changes} zmianę {at}.",
-"other": "Zastosowano {changes} zmiany {at}."
-},
+"Applied {changes} change {at}. || Applied {changes} changes {at}.": {"few":"Zastosowano {changes} zmiany {at}.","many":"Zastosowano {changes} zmian {at}.","one":"Zastosowano {changes} zmianę {at}.","other":"Zastosowano {changes} zmiany {at}."},
 "Applied. It counts from the next stream.": "Zastosowano. Obowiązuje od następnego strumienia.",
 "Applies ITU-R BT.2446-1 Method B based on the display peak brightness (400-2000 nits, default 1000). Affects SDR streams of HDR desktops only. Takes effect on the next stream.": "Stosuje ITU-R BT.2446-1 Method B na podstawie jasności szczytowej ekranu (400–2000 nitów, domyślnie 1000). Dotyczy tylko strumieni SDR z pulpitu HDR. Działa od następnego strumienia.",
 "Applies after a restart": "Działa po ponownym uruchomieniu",
@@ -1398,12 +1387,7 @@
 "Covers from IGDB, found through LizardByte’s GameDB.": "Okładki z IGDB, wyszukiwane w GameDB od LizardByte.",
 "Covers from SteamGridDB": "Okładki ze SteamGridDB",
 "Covers from SteamGridDB, made by its community.": "Okładki ze SteamGridDB, tworzone przez jego społeczność.",
-"Covers {monitorsCovered} physical display ({mode}). || Covers {monitorsCovered} physical displays ({mode}).": {
-"few": "Zasłania {monitorsCovered} ekrany fizyczne ({mode}).",
-"many": "Zasłania {monitorsCovered} ekranów fizycznych ({mode}).",
-"one": "Zasłania {monitorsCovered} ekran fizyczny ({mode}).",
-"other": "Zasłania {monitorsCovered} ekranu fizycznego ({mode})."
-},
+"Covers {monitorsCovered} physical display ({mode}). || Covers {monitorsCovered} physical displays ({mode}).": {"few":"Zasłania {monitorsCovered} ekrany fizyczne ({mode}).","many":"Zasłania {monitorsCovered} ekranów fizycznych ({mode}).","one":"Zasłania {monitorsCovered} ekran fizyczny ({mode}).","other":"Zasłania {monitorsCovered} ekranu fizycznego ({mode})."},
 "Crash reports": "Raporty o awariach",
 "Crashed in": "Awaria w",
 "Create PIN": "Utwórz PIN",
@@ -1421,6 +1405,7 @@
 "Creating or editing shared profiles requires Host control.": "Tworzenie i edycja wspólnych profili wymaga uprawnienia Zarządzanie komputerem.",
 "Creating the link failed": "Nie udało się utworzyć linku",
 "Creating the token failed": "Nie udało się utworzyć tokena",
+"Credential Guard is running. Windows may ask for your password each time Work opens.": "Credential Guard jest aktywny. Windows może prosić o hasło przy każdym otwarciu Pracy.",
 "Crops the Windows title bar and borders. Custom in-game title bars remain visible.": "Przycina pasek tytułu i ramki Windows. Własne paski tytułu gry pozostają widoczne.",
 "Ctrl": "Ctrl",
 "Ctrl + Alt + Backspace": "Ctrl + Alt + Backspace",
@@ -1827,7 +1812,7 @@
 "Enable Ubisoft Connect library to use this setting.": "Aby użyć tego ustawienia, włącz „Biblioteka Ubisoft Connect”.",
 "Enable WebRTC server to use this setting.": "Aby użyć tego ustawienia, włącz „Serwer WebRTC”.",
 "Enable Windows child sessions": "Włącz podrzędne sesje Windows",
-"Enable Windows child sessions. Windows then asks for your password once, in its own window on this PC.": "Włącz sesje podrzędne Windows. Windows zapyta potem raz o hasło we własnym oknie na tym komputerze.",
+"Enable Windows child sessions.": "Włącz sesje podrzędne Windows.",
 "Enable native Windows child-session support so Work runs in an isolated session beside the local desktop.": "Włącz wbudowaną obsługę sesji podrzędnych Windows, aby funkcja „Praca” działała w izolowanej sesji obok lokalnego pulpitu.",
 "Enable playback on Steam Streaming Microphone.": "Włącz odtwarzanie na Steam Streaming Microphone.",
 "Enable this device in Devices to grant Work access.": "Aby przyznać dostęp do funkcji „Praca”, włącz to urządzenie w sekcji „Urządzenia”.",
@@ -1978,12 +1963,7 @@
 "Every 2 seconds": "Co 2 sekundy",
 "Every 5 seconds": "Co 5 sekund",
 "Every 6 hours": "Co 6 godzin",
-"Every connection from this device ends. The running app stays open, and a device can connect again. || {names}: every connection from them ends. The running app stays open, and a device can connect again.": {
-"few": "{names}: wszystkie połączenia tych urządzeń zostaną zakończone. Uruchomiona aplikacja pozostanie otwarta, a urządzenie może połączyć się ponownie.",
-"many": "{names}: wszystkie połączenia tych urządzeń zostaną zakończone. Uruchomiona aplikacja pozostanie otwarta, a urządzenie może połączyć się ponownie.",
-"one": "Wszystkie połączenia tego urządzenia zostaną zakończone. Uruchomiona aplikacja pozostanie otwarta, a urządzenie może połączyć się ponownie.",
-"other": "{names}: wszystkie połączenia tych urządzeń zostaną zakończone. Uruchomiona aplikacja pozostanie otwarta, a urządzenie może połączyć się ponownie."
-},
+"Every connection from this device ends. The running app stays open, and a device can connect again. || {names}: every connection from them ends. The running app stays open, and a device can connect again.": {"few":"{names}: wszystkie połączenia tych urządzeń zostaną zakończone. Uruchomiona aplikacja pozostanie otwarta, a urządzenie może połączyć się ponownie.","many":"{names}: wszystkie połączenia tych urządzeń zostaną zakończone. Uruchomiona aplikacja pozostanie otwarta, a urządzenie może połączyć się ponownie.","one":"Wszystkie połączenia tego urządzenia zostaną zakończone. Uruchomiona aplikacja pozostanie otwarta, a urządzenie może połączyć się ponownie.","other":"{names}: wszystkie połączenia tych urządzeń zostaną zakończone. Uruchomiona aplikacja pozostanie otwarta, a urządzenie może połączyć się ponownie."},
 "Every connection from this device ends. The running app stays open, and the device can connect again.": "Wszystkie połączenia tego urządzenia zostaną zakończone. Uruchomiona aplikacja pozostanie otwarta, a urządzenie może połączyć się ponownie.",
 "Every installed game is added by itself and removed when you uninstall it.": "Każda zainstalowana gra jest dodawana automatycznie i usuwana po odinstalowaniu.",
 "Every installed game is in your library": "Wszystkie zainstalowane gry są w bibliotece",
@@ -2417,6 +2397,7 @@
 "If 4K HDR feels slower, try D3D11.": "Jeśli 4K HDR działa wolniej, wypróbuj D3D11.",
 "If <device/> rejected the PIN, start pairing on that device again and enter the new PIN here.": "Jeśli urządzenie <device/> odrzuciło PIN, rozpocznij na nim parowanie ponownie i wpisz tutaj nowy PIN.",
 "If Steam was already open, games may start without the limit. Put this into the game’s launch options in Steam:": "Jeśli Steam był już otwarty, gry mogą uruchamiać się bez limitu. Wpisz to w opcjach uruchamiania gry w Steam:",
+"If Windows offers to remember your password, you decide. Rubylight does not save it.": "Jeśli Windows zaproponuje zapamiętanie hasła, decyzja należy do Ciebie. Rubylight nie zapisuje hasła.",
 "If a USB device does not appear, restart this PC once.": "Jeśli urządzenie USB się nie pojawia, uruchom ten komputer ponownie.",
 "If a game drifts the camera or cursor with no input, switch to DualSense with waveform haptics (USB/IP) or Xbox Series.": "Jeśli w grze kamera lub kursor porusza się bez sterowania, przełącz na DualSense z haptyką falową (USB/IP) lub Xbox Series.",
 "If a physical monitor lacks the requested resolution, Rubylight keeps its native mode and scales the video. Virtual displays always match the client unless Fixed resolution is chosen.": "Jeśli monitor fizyczny nie ma żądanej rozdzielczości, Rubylight zachowuje jego tryb natywny i skaluje obraz. Ekrany wirtualne zawsze dopasowują się do urządzenia, chyba że wybrano „Stała rozdzielczość”.",
@@ -2594,12 +2575,7 @@
 "It is disconnected and removed. The device must pair again before it can stream.": "Urządzenie zostanie rozłączone i usunięte. Aby strumieniować, musi sparować się ponownie.",
 "It is not installed on this PC. If you install it again, bring it back with Restore removed games under Where your games come from.": "Gra nie jest zainstalowana na tym komputerze. Po ponownej instalacji przywrócisz ją opcją „Przywróć usunięte gry” w sekcji „Skąd pochodzą twoje gry”.",
 "It is removed from the library and devices can no longer start it. This can’t be undone.": "Zniknie z biblioteki, a urządzenia nie będą mogły jej uruchomić. Tej operacji nie można cofnąć.",
-"It leaves the library, and no sync adds it back. A removed game can be restored under Where your games come from. || They leave the library, and no sync adds them back. A removed game can be restored under Where your games come from.": {
-"few": "Znikają z biblioteki i żadna synchronizacja ich nie doda. Usuniętą grę można przywrócić w sekcji „Skąd pochodzą twoje gry”.",
-"many": "Znikają z biblioteki i żadna synchronizacja ich nie doda. Usuniętą grę można przywrócić w sekcji „Skąd pochodzą twoje gry”.",
-"one": "Znika z biblioteki i żadna synchronizacja jej nie doda. Usuniętą grę można przywrócić w sekcji „Skąd pochodzą twoje gry”.",
-"other": "Znikają z biblioteki i żadna synchronizacja ich nie doda. Usuniętą grę można przywrócić w sekcji „Skąd pochodzą twoje gry”."
-},
+"It leaves the library, and no sync adds it back. A removed game can be restored under Where your games come from. || They leave the library, and no sync adds them back. A removed game can be restored under Where your games come from.": {"few":"Znikają z biblioteki i żadna synchronizacja ich nie doda. Usuniętą grę można przywrócić w sekcji „Skąd pochodzą twoje gry”.","many":"Znikają z biblioteki i żadna synchronizacja ich nie doda. Usuniętą grę można przywrócić w sekcji „Skąd pochodzą twoje gry”.","one":"Znika z biblioteki i żadna synchronizacja jej nie doda. Usuniętą grę można przywrócić w sekcji „Skąd pochodzą twoje gry”.","other":"Znikają z biblioteki i żadna synchronizacja ich nie doda. Usuniętą grę można przywrócić w sekcji „Skąd pochodzą twoje gry”."},
 "It may have been deleted.": "Mogła zostać usunięta.",
 "It was ended from this console or by the host.": "Zakończono w tym interfejsie WWW lub przez gospodarza.",
 "It was signed out and its apps are closed.": "Została wylogowana, a jej aplikacje są zamknięte.",
@@ -3268,7 +3244,6 @@
 "Nobody is here right now.": "Nikogo tu teraz nie ma.",
 "Nobody is signed in at the PC itself.": "Nikt nie jest zalogowany przy samym komputerze.",
 "Nobody joined or returned in time.": "Nikt nie dołączył ani nie wrócił na czas.",
-"Nobody typed the Windows password within two minutes, so Work did not open.": "Nikt nie wpisał hasła Windows w ciągu dwóch minut, więc funkcja „Praca” się nie otworzyła.",
 "None": "Brak",
 "None of the package's applications starts any of: {value}.": "Żadna aplikacja pakietu nie uruchamia żadnego z: {value}.",
 "None of the package's applications starts {value}.": "Żadna aplikacja pakietu nie uruchamia {value}.",
@@ -3413,12 +3388,7 @@
 "On-screen overlay menu rendered by this PC so any client can change audio and stream options mid-game.": "Menu ekranowe rysowane przez ten komputer, w którym każde urządzenie może podczas gry zmieniać opcje dźwięku i strumienia.",
 "Once Nightjar is on the device, choose Scan QR code here.": "Gdy Nightjar jest już na urządzeniu, wybierz tutaj „Zeskanuj kod QR”.",
 "Once ready, the game closes after 2 minutes if nobody joins.": "Gdy gra będzie gotowa, zamknie się po 2 minutach, jeśli nikt nie dołączy.",
-"Once, last {lastSeen} || {count} times, last {lastSeen}": {
-"few": "{count} razy, ostatnio {lastSeen}",
-"many": "{count} razy, ostatnio {lastSeen}",
-"one": "Raz, ostatnio {lastSeen}",
-"other": "{count} raza, ostatnio {lastSeen}"
-},
+"Once, last {lastSeen} || {count} times, last {lastSeen}": {"few":"{count} razy, ostatnio {lastSeen}","many":"{count} razy, ostatnio {lastSeen}","one":"Raz, ostatnio {lastSeen}","other":"{count} raza, ostatnio {lastSeen}"},
 "One always-on computer at home is enough to wake this PC from anywhere.": "Wystarczy jeden stale włączony komputer w domu, aby wybudzać ten komputer z dowolnego miejsca.",
 "One device at a time, with one controller and stereo sound, and not while Work is in use. The game stays closed while a controller is connected to this PC or used in another stream. Connecting one later ends the game. So does a change of this PC’s speakers, which an ordinary stream to another device usually makes when it starts and ends. Progress the game has not saved is lost.": "Grać może jedno urządzenie naraz, z jednym kontrolerem i dźwiękiem stereo, o ile nie trwa sesja „Praca”. Gra się nie uruchomi, gdy do tego komputera jest podłączony kontroler lub używa go inny strumień. Podłączenie kontrolera później kończy grę. Kończy ją też zmiana głośników komputera. Zwykła transmisja na inne urządzenie zazwyczaj zmienia je na początku i na końcu. Niezapisane postępy przepadają.",
 "One device is streaming": "Jedno urządzenie strumieniuje",
@@ -3485,6 +3455,7 @@
 "Open Windows Settings → System → Remote Desktop (or Services → Remote Desktop Services) to make sure the local RDP listener is enabled, then re-check PC readiness.": "Otwórz Ustawienia Windows → System → Pulpit zdalny (lub Usługi → Usługi pulpitu zdalnego), upewnij się, że lokalne nasłuchiwanie RDP jest włączone, a potem sprawdź komputer ponownie.",
 "Open Windows Settings, System, Clipboard. Turn off history and sync for the signed-in account.": "Otwórz Ustawienia Windows, System, Schowek. Wyłącz historię i synchronizację dla zalogowanego konta.",
 "Open Work": "Otwórz sekcję „Praca”",
+"Open Work in the Rubylight console on this PC.": "Otwórz Pracę w konsoli Rubylight na tym komputerze.",
 "Open a device and choose Settings. A game’s own settings come first.": "Otwórz urządzenie i wybierz „Ustawienia”. Ustawienia samej gry mają pierwszeństwo.",
 "Open a game and choose Edit. The other games keep these settings.": "Otwórz grę i wybierz „Edytuj”. Pozostałe gry zachowają te ustawienia.",
 "Open a report": "Otwórz zgłoszenie",
@@ -4036,12 +4007,7 @@
 "Remove the trailing backslash.": "Usuń ukośnik odwrotny na końcu.",
 "Remove uninstalled games": "Usuwaj odinstalowane gry",
 "Remove unplayed after (days)": "Usuwaj niegrane po (dniach)",
-"Remove {chosen} game || Remove {chosen} games": {
-"few": "Usuń {chosen} gry",
-"many": "Usuń {chosen} gier",
-"one": "Usuń {chosen} grę",
-"other": "Usuń {chosen} gry"
-},
+"Remove {chosen} game || Remove {chosen} games": {"few":"Usuń {chosen} gry","many":"Usuń {chosen} gier","one":"Usuń {chosen} grę","other":"Usuń {chosen} gry"},
 "Remove {label} command {index}": "Usuń polecenie {index} ({label})",
 "Remove {name}": "Usuń {name}",
 "Remove {name}?": "Usunąć {name}?",
@@ -4055,18 +4021,8 @@
 "Removed stale legacy service {legacy}": "Usunięto starą usługę {legacy}",
 "Removed viewer {name}.": "Usunięto widza {name}.",
 "Removed when saved": "Zostanie usunięte przy zapisie",
-"Removed {deleted} of {total} game. Kept {names}: {error} || Removed {deleted} of {total} games. Kept {names}: {error}": {
-"few": "Usunięto {deleted} z {total} gier. Pozostały: {names}: {error}",
-"many": "Usunięto {deleted} z {total} gier. Pozostały: {names}: {error}",
-"one": "Usunięto {deleted} z {total} gry. Pozostały: {names}: {error}",
-"other": "Usunięto {deleted} z {total} gry. Pozostały: {names}: {error}"
-},
-"Removed {deleted} of {total} game; the others were already gone. || Removed {deleted} of {total} games; the others were already gone.": {
-"few": "Usunięto {deleted} z {total} gier; pozostałych już nie było.",
-"many": "Usunięto {deleted} z {total} gier; pozostałych już nie było.",
-"one": "Usunięto {deleted} z {total} gry; pozostałych już nie było.",
-"other": "Usunięto {deleted} z {total} gry; pozostałych już nie było."
-},
+"Removed {deleted} of {total} game. Kept {names}: {error} || Removed {deleted} of {total} games. Kept {names}: {error}": {"few":"Usunięto {deleted} z {total} gier. Pozostały: {names}: {error}","many":"Usunięto {deleted} z {total} gier. Pozostały: {names}: {error}","one":"Usunięto {deleted} z {total} gry. Pozostały: {names}: {error}","other":"Usunięto {deleted} z {total} gry. Pozostały: {names}: {error}"},
+"Removed {deleted} of {total} game; the others were already gone. || Removed {deleted} of {total} games; the others were already gone.": {"few":"Usunięto {deleted} z {total} gier; pozostałych już nie było.","many":"Usunięto {deleted} z {total} gier; pozostałych już nie było.","one":"Usunięto {deleted} z {total} gry; pozostałych już nie było.","other":"Usunięto {deleted} z {total} gry; pozostałych już nie było."},
 "Removed {what}.": "Usunięto: {what}.",
 "Removes all devices, viewers and forwarded peripherals immediately. Running Work apps stay open and saved permissions remain on disk, but new attachments will require local approval until Rubylight restarts.": "Natychmiast odłącza wszystkie urządzenia, widzów i przekierowane urządzenia peryferyjne. Aplikacje w trybie „Praca” pozostają otwarte, a zapisane uprawnienia pozostają na dysku. Do ponownego uruchomienia Rubylight nowe połączenia trzeba zatwierdzać na tym komputerze.",
 "Removes the saved layout so it can no longer be restored manually from here. Automatic display restore after streams is unchanged.": "Usuwa zapisany układ, więc nie będzie można przywrócić go stąd ręcznie. Automatyczne przywracanie ekranów po strumieniach się nie zmienia.",
@@ -4206,12 +4162,7 @@
 "Restore removed games": "Przywróć usunięte gry",
 "Restore the saved display layout": "Przywracanie zapisanego układu ekranów",
 "Restore these settings?": "Przywrócić te ustawienia?",
-"Restore {restoreKeys} game || Restore {restoreKeys} games": {
-"few": "Przywróć {restoreKeys} gry",
-"many": "Przywróć {restoreKeys} gier",
-"one": "Przywróć {restoreKeys} grę",
-"other": "Przywróć {restoreKeys} gry"
-},
+"Restore {restoreKeys} game || Restore {restoreKeys} games": {"few":"Przywróć {restoreKeys} gry","many":"Przywróć {restoreKeys} gier","one":"Przywróć {restoreKeys} grę","other":"Przywróć {restoreKeys} gry"},
 "Restore<span> saved layout</span>": "Przywróć<span> zapisany układ</span>",
 "Restored after streaming. Per-device calibration profiles take priority when configured.": "Przywracane po strumieniu. Profile kalibracji ustawione dla urządzeń mają pierwszeństwo.",
 "Restored {games}: the installed ones are back in your library.": "Przywrócono: {games}. Zainstalowane są znów w bibliotece.",
@@ -4308,7 +4259,7 @@
 "Rubylight Microphone is already connected.": "Rubylight Microphone jest już podłączony.",
 "Rubylight Virtual Gamepad is switched off in Windows, so controllers don't work in games. Enable it in Device Manager under System devices.": "Rubylight Virtual Gamepad jest wyłączony w Windows, dlatego kontrolery nie działają w grach. Włącz go w Menedżerze urządzeń w sekcji „Urządzenia systemowe”.",
 "Rubylight adds the virtual speakers that come with Steam. Windows keeps playing through the speakers it uses now.": "Rubylight dodaje wirtualne głośniki dostarczane ze Steam. Windows nadal odtwarza dźwięk przez głośniki, których używa teraz.",
-"Rubylight allows it. Windows then asks for your password once.": "Rubylight na nią zezwoli. Potem Windows raz zapyta o hasło.",
+"Rubylight allows it. Windows may ask for your password.": "Rubylight na nią zezwoli. Windows może poprosić o hasło.",
 "Rubylight automatically uses a faster preset if frames would miss the frame rate.": "Rubylight automatycznie używa szybszego szablonu, jeśli klatki nie nadążałyby za liczbą klatek.",
 "Rubylight can change this in Windows": "Rubylight może to zmienić w Windows",
 "Rubylight can't keep a folder with # in its path: rename the folder, or unpack the release into another one": "Rubylight nie może zachować folderu ze znakiem # w ścieżce: zmień nazwę folderu lub rozpakuj wydanie do innego",
@@ -4734,12 +4685,7 @@
 "Show fewer<span> of the token created {createdAt}</span>": "Pokaż mniej<span> dla tokena utworzonego {createdAt}</span>",
 "Show how": "Pokaż jak",
 "Show it without them": "Pokaż bez nich",
-"Show it || Show them": {
-"few": "Pokaż je",
-"many": "Pokaż je",
-"one": "Pokaż ją",
-"other": "Pokaż je"
-},
+"Show it || Show them": {"few":"Pokaż je","many":"Pokaż je","one":"Pokaż ją","other":"Pokaż je"},
 "Show its QR code": "Pokaż kod QR",
 "Show more covers": "Pokaż więcej okładek",
 "Show older clips": "Pokaż starsze klipy",
@@ -4833,18 +4779,8 @@
 "Someone at this PC must approve each connection.": "Każde połączenie musi zatwierdzić ktoś przy tym komputerze.",
 "Someone is using Steam on the PC right now.": "Ktoś właśnie używa Steam na komputerze.",
 "Someone is using Steam on the PC right now. Try again when they are done.": "Ktoś właśnie używa Steam na komputerze. Spróbuj ponownie, gdy skończy.",
-"Someone is watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident. || {viewerCount} people are watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident.": {
-"few": "{viewerCount} osoby oglądają udostępnione aplikacje. Najpierw zostaną rozłączone, aby nikt przypadkiem nie zobaczył reszty pulpitu.",
-"many": "{viewerCount} osób ogląda udostępnione aplikacje. Najpierw zostaną rozłączone, aby nikt przypadkiem nie zobaczył reszty pulpitu.",
-"one": "Ktoś ogląda udostępnione aplikacje. Najpierw zostanie rozłączony, aby nikt przypadkiem nie zobaczył reszty pulpitu.",
-"other": "{viewerCount} osoby ogląda udostępnione aplikacje. Najpierw zostaną rozłączone, aby nikt przypadkiem nie zobaczył reszty pulpitu."
-},
-"Someone sees the whole desktop. Password prompts stay hidden from them. || {viewers} people see the whole desktop. Password prompts stay hidden from them.": {
-"few": "{viewers} osoby widzą cały pulpit. Pytania o hasło pozostają dla nich ukryte.",
-"many": "{viewers} osób widzi cały pulpit. Pytania o hasło pozostają dla nich ukryte.",
-"one": "Ktoś widzi cały pulpit. Pytania o hasło pozostają dla tej osoby ukryte.",
-"other": "{viewers} osoby widzi cały pulpit. Pytania o hasło pozostają dla nich ukryte."
-},
+"Someone is watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident. || {viewerCount} people are watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident.": {"few":"{viewerCount} osoby oglądają udostępnione aplikacje. Najpierw zostaną rozłączone, aby nikt przypadkiem nie zobaczył reszty pulpitu.","many":"{viewerCount} osób ogląda udostępnione aplikacje. Najpierw zostaną rozłączone, aby nikt przypadkiem nie zobaczył reszty pulpitu.","one":"Ktoś ogląda udostępnione aplikacje. Najpierw zostanie rozłączony, aby nikt przypadkiem nie zobaczył reszty pulpitu.","other":"{viewerCount} osoby ogląda udostępnione aplikacje. Najpierw zostaną rozłączone, aby nikt przypadkiem nie zobaczył reszty pulpitu."},
+"Someone sees the whole desktop. Password prompts stay hidden from them. || {viewers} people see the whole desktop. Password prompts stay hidden from them.": {"few":"{viewers} osoby widzą cały pulpit. Pytania o hasło pozostają dla nich ukryte.","many":"{viewers} osób widzi cały pulpit. Pytania o hasło pozostają dla nich ukryte.","one":"Ktoś widzi cały pulpit. Pytania o hasło pozostają dla tej osoby ukryte.","other":"{viewers} osoby widzi cały pulpit. Pytania o hasło pozostają dla nich ukryte."},
 "Something needs a look": "Coś wymaga uwagi",
 "Something on the PC keeps switching the streamed display off, so Rubylight left your monitors on until the stream ends. Try the monitor layout “Extend (make stream primary)”, and close other programs that change the displays.": "Coś na komputerze ciągle wyłącza strumieniowany ekran, więc Rubylight pozostawił monitory włączone do końca strumienia. Wypróbuj układ „Rozszerz (główny ekran strumienia)” i zamknij inne programy, które zmieniają ustawienia ekranów.",
 "Something on the PC keeps switching the streamed display off. Rubylight switches it on again after a short wait. Close other programs that change the displays.": "Coś na komputerze ciągle wyłącza strumieniowany ekran. Rubylight włącza go ponownie po krótkiej chwili. Zamknij inne programy, które zmieniają ustawienia ekranów.",
@@ -4900,12 +4836,7 @@
 "Starting or closing": "Uruchamia się lub zamyka",
 "Starting the app…": "Uruchamianie aplikacji…",
 "Starting the check": "Rozpoczynanie testu",
-"Starting the game for {players} player… || Starting the game for {players} players…": {
-"few": "Uruchamianie gry dla {players} graczy…",
-"many": "Uruchamianie gry dla {players} graczy…",
-"one": "Uruchamianie gry dla {players} gracza…",
-"other": "Uruchamianie gry dla {players} graczy…"
-},
+"Starting the game for {players} player… || Starting the game for {players} players…": {"few":"Uruchamianie gry dla {players} graczy…","many":"Uruchamianie gry dla {players} graczy…","one":"Uruchamianie gry dla {players} gracza…","other":"Uruchamianie gry dla {players} graczy…"},
 "Starting…": "Uruchamianie…",
 "Starts on this PC (does not start a stream)": "Uruchamia się na tym komputerze (nie rozpoczyna strumienia)",
 "Starts on this PC with the saved settings": "Uruchamia się na tym komputerze z zapisanymi ustawieniami",
@@ -4958,12 +4889,7 @@
 "Steam profile for Gamescope": "Profil Steam dla Gamescope",
 "Steam restarts with this account before a Steam game starts, which can take a minute. Usually set for one device under Devices, or for one game.": "Przed uruchomieniem gry Steam program Steam uruchamia się ponownie z tym kontem, co może potrwać minutę. Zwykle ustawia się je dla jednego urządzenia w sekcji Urządzenia albo dla jednej gry.",
 "Steam status": "Stan Steam",
-"Steam still marks a game as running, but names none that runs. A crash can leave that behind. || Steam still marks {games} games as running, but names none that runs. A crash can leave that behind.": {
-"few": "Steam nadal oznacza {games} gry jako działające, ale nie podaje żadnej, która działa. Może to zostać po awarii.",
-"many": "Steam nadal oznacza {games} gier jako działające, ale nie podaje żadnej, która działa. Może to zostać po awarii.",
-"one": "Steam nadal oznacza {games} grę jako działającą, ale nie podaje żadnej, która działa. Może to zostać po awarii.",
-"other": "Steam nadal oznacza {games} gry jako działające, ale nie podaje żadnej, która działa. Może to zostać po awarii."
-},
+"Steam still marks a game as running, but names none that runs. A crash can leave that behind. || Steam still marks {games} games as running, but names none that runs. A crash can leave that behind.": {"few":"Steam nadal oznacza {games} gry jako działające, ale nie podaje żadnej, która działa. Może to zostać po awarii.","many":"Steam nadal oznacza {games} gier jako działające, ale nie podaje żadnej, która działa. Może to zostać po awarii.","one":"Steam nadal oznacza {games} grę jako działającą, ale nie podaje żadnej, która działa. Może to zostać po awarii.","other":"Steam nadal oznacza {games} gry jako działające, ale nie podaje żadnej, która działa. Może to zostać po awarii."},
 "Steam was not found on the PC.": "Nie znaleziono Steam na komputerze.",
 "Steam was not found on this PC.": "Nie znaleziono Steam na tym komputerze.",
 "Steam would ask for the password of the account that is signed in now, so it stays. Sign in to that account once more in Steam on the PC, with Remember me on.": "Steam poprosiłby o hasło do konta, które jest teraz zalogowane, więc zostaje ono bez zmian. Zaloguj się na to konto jeszcze raz w Steam na komputerze, z włączoną opcją „Zapamiętaj mnie”.",
@@ -5577,17 +5503,11 @@
 "The package family name {family} has characters a package name cannot have.": "Nazwa rodziny pakietu {family} zawiera znaki, których nazwa pakietu nie może mieć.",
 "The page did not answer the offer in time.": "Strona nie odpowiedziała na ofertę na czas.",
 "The page did not send its invite in time.": "Strona nie wysłała zaproszenia na czas.",
-"The paired device is disconnected and removed. Each must pair again before it can stream. || All {count} paired devices are disconnected and removed. Each must pair again before it can stream.": {
-"few": "Wszystkie {count} sparowane urządzenia zostaną rozłączone i usunięte. Aby strumieniować, każde musi sparować się ponownie.",
-"many": "Wszystkie {count} sparowanych urządzeń zostanie rozłączone i usunięte. Aby strumieniować, każde musi sparować się ponownie.",
-"one": "Sparowane urządzenie zostanie rozłączone i usunięte. Aby strumieniować, musi sparować się ponownie.",
-"other": "Wszystkie {count} sparowanego urządzenia zostaną rozłączone i usunięte. Aby strumieniować, każde musi sparować się ponownie."
-},
+"The paired device is disconnected and removed. Each must pair again before it can stream. || All {count} paired devices are disconnected and removed. Each must pair again before it can stream.": {"few":"Wszystkie {count} sparowane urządzenia zostaną rozłączone i usunięte. Aby strumieniować, każde musi sparować się ponownie.","many":"Wszystkie {count} sparowanych urządzeń zostanie rozłączone i usunięte. Aby strumieniować, każde musi sparować się ponownie.","one":"Sparowane urządzenie zostanie rozłączone i usunięte. Aby strumieniować, musi sparować się ponownie.","other":"Wszystkie {count} sparowanego urządzenia zostaną rozłączone i usunięte. Aby strumieniować, każde musi sparować się ponownie."},
 "The paired devices could not be read: {readError}": "Nie udało się odczytać sparowanych urządzeń: {readError}",
 "The pairing request expired": "Prośba o parowanie wygasła",
 "The pairing request was cancelled": "Prośbę o parowanie anulowano",
 "The part after <code/> is missing or cut short. Ask the host to send the link again.": "Brakuje części po <code/> lub jest ona ucięta. Poproś gospodarza o ponowne wysłanie linku.",
-"The password goes only to Windows. Rubylight doesn’t see or save it.": "Hasło trafia tylko do Windows. Rubylight go nie widzi ani nie zapisuje.",
 "The passwords do not match.": "Hasła nie są zgodne.",
 "The path is too long.": "Ścieżka jest za długa.",
 "The peer connection": "Połączenie bezpośrednie (peer)",
@@ -5653,6 +5573,7 @@
 "The settings were saved, but the SteamGridDB API key was not stored ({error}). Enter it again.": "Zapisano ustawienia, ale nie zapisano klucza API SteamGridDB ({error}). Wpisz go ponownie.",
 "The shared display is unavailable. Waiting for it to return.": "Współdzielony ekran jest niedostępny. Oczekiwanie na jego powrót.",
 "The shortest delay. Uses the fastest encoder settings and keeps every frame small, so the picture is slightly less sharp.": "Najkrótsze opóźnienie. Używa najszybszych ustawień kodera i utrzymuje małe klatki, więc obraz jest nieco mniej ostry.",
+"The sign-in window timed out. Try again.": "Upłynął czas logowania. Spróbuj ponownie.",
 "The size Work opens with, on your device and in a browser. A larger picture needs a faster network and more of this PC’s processor or graphics card.": "Rozmiar, w jakim otwiera się Work, na Twoim urządzeniu i w przeglądarce. Większy obraz wymaga szybszej sieci i bardziej obciąża procesor lub kartę graficzną tego komputera.",
 "The standard log file": "Standardowy plik logu",
 "The start was cancelled.": "Uruchamianie zostało anulowane.",
@@ -5791,7 +5712,7 @@
 "This PC streams without an NVIDIA GPU, so NVIDIA Reflex limits with front edge sync instead.": "Ten komputer strumieniuje bez GPU NVIDIA, więc zamiast NVIDIA Reflex używana jest synchronizacja do początku klatki.",
 "This PC takes no USB devices from other devices.": "Ten komputer nie przyjmuje urządzeń USB od innych urządzeń.",
 "This PC uses Modern Standby, so Rubylight cannot put it to sleep.": "Ten komputer używa Modern Standby, więc Rubylight nie może go uśpić.",
-"This PC was locked, so Windows could not ask for your password. Unlock it first.": "Ten komputer był zablokowany, więc Windows nie mógł zapytać o hasło. Najpierw go odblokuj.",
+"This PC was locked. Unlock it and try again.": "Ten komputer był zablokowany. Odblokuj go i spróbuj ponownie.",
 "This PC's copies do not reach the device: it lacks the permission to read the clipboard here.": "To, co kopiujesz na tym komputerze, nie trafia do urządzenia: brakuje mu tu uprawnienia „Odczyt schowka”.",
 "This PC's default route could not be read{value}": "Nie udało się odczytać trasy domyślnej tego komputera{value}",
 "This PC's details": "Szczegóły tego komputera",
@@ -5963,12 +5884,7 @@
 "This tab is no longer signed in.": "Ta karta nie jest już zalogowana.",
 "This tab is not signed in, or the console is open at an address missing from <a>Trusted web origins</a>.": "Ta karta nie jest zalogowana albo interfejs WWW otwarto pod adresem, którego brakuje w <a>Zaufane źródła WWW</a>.",
 "This tip no longer applies. Nothing was changed.": "Ta wskazówka jest już nieaktualna. Nic nie zmieniono.",
-"This token includes {dangerCount} permission that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway? || This token includes {dangerCount} permissions that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway?": {
-"few": "Ten token ma {dangerCount} uprawnienia, które pozwalają zakończyć lub ponownie uruchomić Rubylight, zmieniać ustawienia albo usuwać urządzenia i gry. Każdy, kto ma token, może to zrobić bez twojego hasła. Utworzyć mimo to?",
-"many": "Ten token ma {dangerCount} uprawnień, które pozwalają zakończyć lub ponownie uruchomić Rubylight, zmieniać ustawienia albo usuwać urządzenia i gry. Każdy, kto ma token, może to zrobić bez twojego hasła. Utworzyć mimo to?",
-"one": "Ten token ma {dangerCount} uprawnienie, które pozwala zakończyć lub ponownie uruchomić Rubylight, zmieniać ustawienia albo usuwać urządzenia i gry. Każdy, kto ma token, może to zrobić bez twojego hasła. Utworzyć mimo to?",
-"other": "Ten token ma {dangerCount} uprawnienia, które pozwalają zakończyć lub ponownie uruchomić Rubylight, zmieniać ustawienia albo usuwać urządzenia i gry. Każdy, kto ma token, może to zrobić bez twojego hasła. Utworzyć mimo to?"
-},
+"This token includes {dangerCount} permission that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway? || This token includes {dangerCount} permissions that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway?": {"few":"Ten token ma {dangerCount} uprawnienia, które pozwalają zakończyć lub ponownie uruchomić Rubylight, zmieniać ustawienia albo usuwać urządzenia i gry. Każdy, kto ma token, może to zrobić bez twojego hasła. Utworzyć mimo to?","many":"Ten token ma {dangerCount} uprawnień, które pozwalają zakończyć lub ponownie uruchomić Rubylight, zmieniać ustawienia albo usuwać urządzenia i gry. Każdy, kto ma token, może to zrobić bez twojego hasła. Utworzyć mimo to?","one":"Ten token ma {dangerCount} uprawnienie, które pozwala zakończyć lub ponownie uruchomić Rubylight, zmieniać ustawienia albo usuwać urządzenia i gry. Każdy, kto ma token, może to zrobić bez twojego hasła. Utworzyć mimo to?","other":"Ten token ma {dangerCount} uprawnienia, które pozwalają zakończyć lub ponownie uruchomić Rubylight, zmieniać ustawienia albo usuwać urządzenia i gry. Każdy, kto ma token, może to zrobić bez twojego hasła. Utworzyć mimo to?"},
 "This version is already installed": "Ta wersja jest już zainstalowana",
 "This version of Rubylight can’t keep your controller apart from the PC’s own, so the game stayed closed.": "Ta wersja Rubylight nie potrafi oddzielić twojego kontrolera od kontrolerów komputera, więc gra pozostała zamknięta.",
 "This version of the app has a known problem: {problem}. It can still connect.": "Ta wersja aplikacji ma znany problem: {problem}. Nadal może się łączyć.",
@@ -6186,12 +6102,7 @@
 "Up one folder": "Folder wyżej",
 "Up to date": "Aktualny",
 "Up to eight networks can run together. ZeroTier networks share a node. Removing a network disconnects its streams.": "Jednocześnie może działać do ośmiu sieci. Sieci ZeroTier współdzielą węzeł. Usunięcie sieci przerywa jej transmisje.",
-"Up to {players} player. || Up to {players} players.": {
-"few": "Najwyżej {players} graczy.",
-"many": "Najwyżej {players} graczy.",
-"one": "Najwyżej {players} gracz.",
-"other": "Najwyżej {players} gracza."
-},
+"Up to {players} player. || Up to {players} players.": {"few":"Najwyżej {players} graczy.","many":"Najwyżej {players} graczy.","one":"Najwyżej {players} gracz.","other":"Najwyżej {players} gracza."},
 "Update a device": "Aktualizowanie urządzenia",
 "Update available": "Dostępna aktualizacja",
 "Update check frequency": "Częstotliwość sprawdzania aktualizacji",
@@ -6331,12 +6242,7 @@
 "View-only devices can also use internet access and local approval without taking control.": "Urządzenia, które tylko oglądają, też mogą używać dostępu przez internet i lokalnej zgody, bez przejmowania kontroli.",
 "Viewer": "Widz",
 "Viewer joined": "Dołączył widz",
-"Viewer: {viewers} || Viewers: {viewers}": {
-"few": "Widzowie: {viewers}",
-"many": "Widzowie: {viewers}",
-"one": "Widz: {viewers}",
-"other": "Widzowie: {viewers}"
-},
+"Viewer: {viewers} || Viewers: {viewers}": {"few":"Widzowie: {viewers}","many":"Widzowie: {viewers}","one":"Widz: {viewers}","other":"Widzowie: {viewers}"},
 "Viewers see the entire private desktop, including prompts.": "Widzowie widzą cały prywatny pulpit, w tym okna z pytaniami.",
 "Virtual": "Wirtualny",
 "Virtual audio device": "Wirtualne urządzenie audio",
@@ -6370,6 +6276,7 @@
 "Vulkan layer registered.": "Zarejestrowano warstwę Vulkan.",
 "WGC needs a signed-in, unlocked Windows desktop. The host captured with Desktop Duplication instead, where timing and HDR can differ.": "WGC wymaga zalogowanego i odblokowanego pulpitu Windows. Użyto zamiast niego Desktop Duplication, gdzie tempo klatek i HDR mogą się różnić.",
 "Wait a moment, then re-authorize to attach to the new Work generation.": "Poczekaj chwilę, a potem ponownie potwierdź dostęp, aby połączyć się z nową generacją sesji „Praca”.",
+"Wait five seconds before asking Windows again.": "Odczekaj pięć sekund przed ponownym wyświetleniem okna Windows.",
 "Wait for all app processes": "Czekaj na wszystkie procesy aplikacji",
 "Wait time after disconnect before restoring your monitors, allowing quick reconnects without screen flicker.": "Ile czekać po rozłączeniu, zanim monitory zostaną przywrócone; pozwala szybko połączyć się ponownie bez migotania ekranu.",
 "Waiting for PC": "Oczekiwanie na komputer",
@@ -6562,7 +6469,7 @@
 "Windows had no route to the device (for example, Wi-Fi or a mobile hotspot disconnected or changed subnet), so the host dropped packets until the connection returned.": "Windows nie miał trasy do urządzenia (na przykład Wi-Fi lub hotspot się rozłączył albo zmienił podsieć), więc pakiety były odrzucane do powrotu połączenia.",
 "Windows injection": "Wstrzykiwanie Windows",
 "Windows is changed for Work. Turning Work off puts it back.": "Windows jest przygotowany dla funkcji „Praca”. Po jej wyłączeniu wszystko wróci do poprzedniego stanu.",
-"Windows is signing in. This can take up to a minute.": "Windows się loguje. Może to potrwać do minuty.",
+"Windows is signing in.": "Trwa logowanie do Windows.",
 "Windows keeps a history of what you copy or sends it to your other devices, and what is copied in Work could go along.": "Windows zapamiętuje to, co kopiujesz, albo wysyła to na inne twoje urządzenia, a to, co skopiujesz w funkcji „Praca”, mogłoby tam trafić.",
 "Windows keeps the controllers of this PC to your own session. Rubylight checks this again for each background game.": "Windows ogranicza kontrolery tego komputera do Twojej sesji. Rubylight sprawdza to ponownie przy każdej grze w tle.",
 "Windows kept switching a monitor back on during the stream, so it stays on until the stream ends. A monitor that loses its signal in standby or scans its inputs (Auto Scan) reconnects like this; turn that off on the monitor, or use the Extended layout.": "Podczas strumienia Windows ciągle włączał monitor z powrotem, więc pozostanie on włączony do końca strumienia. Tak łączy się ponownie monitor, który traci sygnał w trybie czuwania lub przeszukuje swoje wejścia (Auto Scan); wyłącz to w monitorze lub użyj układu „Rozszerz”.",
@@ -6573,7 +6480,6 @@
 "Windows may show an administrator confirmation prompt before applying this change.": "Przed wprowadzeniem tej zmiany Windows może poprosić o potwierdzenie administratora.",
 "Windows needs your password": "Windows potrzebuje Twojego hasła",
 "Windows needs your password before Work can open.": "Windows potrzebuje Twojego hasła, zanim funkcja „Praca” będzie mogła się otworzyć.",
-"Windows needs your password each time Work opens, because Credential Guard is running on this PC.": "Windows potrzebuje Twojego hasła przy każdym otwarciu funkcji „Praca”, bo na tym komputerze działa Credential Guard.",
 "Windows playback device to capture for this device when PC audio stays active or no virtual speakers are used.": "Urządzenie odtwarzające Windows, z którego przechwytywany jest dźwięk dla tego urządzenia, gdy dźwięk komputera pozostaje włączony lub nie są używane wirtualne głośniki.",
 "Windows playback device to capture when PC audio stays active or no virtual speakers are used. System default follows Windows.": "Urządzenie odtwarzające Windows, z którego przechwytywany jest dźwięk, gdy dźwięk komputera pozostaje włączony lub nie są używane wirtualne głośniki. „Domyślne systemowe” podąża za Windows.",
 "Windows plays through the virtual speakers that Work needs, so Work has no sound.": "Windows odtwarza dźwięk przez wirtualne głośniki, których potrzebuje funkcja „Praca”, więc nie ma ona dźwięku.",
@@ -6741,7 +6647,6 @@
 "Work needs Windows 10 or 11.": "Funkcja „Praca” wymaga Windows 10 lub 11.",
 "Work needs Windows Pro, Education or Enterprise, and this PC has another edition.": "Funkcja „Praca” wymaga Windows Pro, Education lub Enterprise, a ten komputer ma inną edycję.",
 "Work needs a supported desktop.": "Stacja robocza wymaga obsługiwanego pulpitu.",
-"Work needs your Windows password": "Funkcja „Praca” potrzebuje hasła Windows",
 "Work negotiation unavailable": "Nie można uzgodnić parametrów połączenia z sesją „Praca”",
 "Work opened and closed a private Linux desktop.": "Funkcja „Praca” otworzyła i zamknęła prywatny pulpit systemu Linux.",
 "Work opens without sound, because this PC could not keep it apart from its own.": "Funkcja „Praca” otwiera się bez dźwięku, bo ten komputer nie mógł oddzielić go od własnego.",
@@ -7085,31 +6990,11 @@
 "{SYSTEM} kept taking the main screen back": "{SYSTEM} ciągle przywracał poprzedni ekran główny",
 "{SYSTEM} refused to make the virtual display the main screen again": "{SYSTEM} nie pozwolił znów ustawić ekranu wirtualnego jako głównego",
 "{adapter} is not an AMD, NVIDIA or Intel graphics card, and Rubylight encodes only on those. This PC also has {supported}: connect the monitor to it, choose it under Graphics card in the console's settings, or use WGC capture, then reconnect.": "{adapter} nie jest kartą graficzną AMD, NVIDIA ani Intel, a Rubylight koduje tylko na takich. Ten komputer ma też {supported}: podłącz do niej monitor, wybierz ją w „Karta graficzna” w ustawieniach interfejsu WWW lub użyj przechwytywania WGC, a potem połącz się ponownie.",
-"{added} game added. {existing} already in your library. || {added} games added. {existing} already in your library.": {
-"few": "Dodano {added} gry. Już w bibliotece: {existing}.",
-"many": "Dodano {added} gier. Już w bibliotece: {existing}.",
-"one": "Dodano {added} grę. Już w bibliotece: {existing}.",
-"other": "Dodano {added} gry. Już w bibliotece: {existing}."
-},
-"{added} game added. || {added} games added.": {
-"few": "Dodano {added} gry.",
-"many": "Dodano {added} gier.",
-"one": "Dodano {added} grę.",
-"other": "Dodano {added} gry."
-},
-"{added} of {mine} game in your library || {added} of {mine} games in your library": {
-"few": "{added} z {mine} gier w twojej bibliotece",
-"many": "{added} z {mine} gier w twojej bibliotece",
-"one": "{added} z {mine} gry w twojej bibliotece",
-"other": "{added} z {mine} gry w twojej bibliotece"
-},
+"{added} game added. {existing} already in your library. || {added} games added. {existing} already in your library.": {"few":"Dodano {added} gry. Już w bibliotece: {existing}.","many":"Dodano {added} gier. Już w bibliotece: {existing}.","one":"Dodano {added} grę. Już w bibliotece: {existing}.","other":"Dodano {added} gry. Już w bibliotece: {existing}."},
+"{added} game added. || {added} games added.": {"few":"Dodano {added} gry.","many":"Dodano {added} gier.","one":"Dodano {added} grę.","other":"Dodano {added} gry."},
+"{added} of {mine} game in your library || {added} of {mine} games in your library": {"few":"{added} z {mine} gier w twojej bibliotece","many":"{added} z {mine} gier w twojej bibliotece","one":"{added} z {mine} gry w twojej bibliotece","other":"{added} z {mine} gry w twojej bibliotece"},
 "{address}, UDP port {port}": "{address}, port UDP {port}",
-"{applications} app || {applications} apps": {
-"few": "{applications} aplikacje",
-"many": "{applications} aplikacji",
-"one": "{applications} aplikacja",
-"other": "{applications} aplikacji"
-},
+"{applications} app || {applications} apps": {"few":"{applications} aplikacje","many":"{applications} aplikacji","one":"{applications} aplikacja","other":"{applications} aplikacji"},
 "{applications} of {maxWorkstationApplications}": "{applications} z {maxWorkstationApplications}",
 "{app} is running": "Działa: {app}",
 "{app} is running on this PC.": "Na tym komputerze działa {app}.",
@@ -7137,12 +7022,7 @@
 "{chosen} selected": "Zaznaczono: {chosen}",
 "{chroma} {bitDepth}-bit": "{chroma}, {bitDepth} bitów",
 "{client} could not get it back": "{client} nie odzyskuje urządzenia",
-"{clips}{value} clip, {used} || {clips}{value} clips, {used}": {
-"few": "{clips}{value} klipy, {used}",
-"many": "{clips}{value} klipów, {used}",
-"one": "{clips}{value} klip, {used}",
-"other": "{clips}{value} klipu, {used}"
-},
+"{clips}{value} clip, {used} || {clips}{value} clips, {used}": {"few":"{clips}{value} klipy, {used}","many":"{clips}{value} klipów, {used}","one":"{clips}{value} klip, {used}","other":"{clips}{value} klipu, {used}"},
 "{codec} isn't offered to devices: its check crashed {crashes} times ({reason}). Rubylight tries it again after a restart.": "{codec} nie jest oferowany urządzeniom: jego sprawdzenie uległo awarii {crashes} razy ({reason}). Rubylight spróbuje ponownie po ponownym uruchomieniu.",
 "{codec} isn't offered to devices: its check failed ({reason}). Rubylight checks it again after a graphics driver update or a restart.": "{codec} nie jest oferowany urządzeniom: jego sprawdzenie się nie powiodło ({reason}). Rubylight sprawdzi ponownie po aktualizacji sterownika graficznego lub ponownym uruchomieniu.",
 "{codec} isn't offered to devices: its check failed ({reason}). Rubylight tries it again while no stream runs.": "{codec} nie jest oferowany urządzeniom: jego sprawdzenie się nie powiodło ({reason}). Rubylight próbuje ponownie, gdy nie działa żaden strumień.",
@@ -7153,55 +7033,20 @@
 "{couchMenuOpenWith} (not a choice)": "{couchMenuOpenWith} (nie ma takiej opcji)",
 "{count} USB/IP issues found.": "Znalezione problemy z USB/IP: {count}.",
 "{count} allowed": "Dozwolone: {count}",
-"{count} custom setting || {count} custom settings": {
-"few": "{count} ustawienia niestandardowe",
-"many": "{count} ustawień niestandardowych",
-"one": "{count} ustawienie niestandardowe",
-"other": "{count} ustawienia niestandardowego"
-},
+"{count} custom setting || {count} custom settings": {"few":"{count} ustawienia niestandardowe","many":"{count} ustawień niestandardowych","one":"{count} ustawienie niestandardowe","other":"{count} ustawienia niestandardowego"},
 "{count} customized": "Zmienione: {count}",
-"{count} event || {count} events": {
-"few": "{count} zdarzenia",
-"many": "{count} zdarzeń",
-"one": "{count} zdarzenie",
-"other": "{count} zdarzenia"
-},
+"{count} event || {count} events": {"few":"{count} zdarzenia","many":"{count} zdarzeń","one":"{count} zdarzenie","other":"{count} zdarzenia"},
 "{count} installed": "Zainstalowane: {count}",
-"{count} process || {count} processes": {
-"few": "{count} procesy",
-"many": "{count} procesów",
-"one": "{count} proces",
-"other": "{count} procesu"
-},
-"{count} setting || {count} settings": {
-"few": "{count} ustawienia",
-"many": "{count} ustawień",
-"one": "{count} ustawienie",
-"other": "{count} ustawienia"
-},
-"{count} unsaved change is lost. Rubylight keeps its current settings. || {count} unsaved changes are lost. Rubylight keeps its current settings.": {
-"few": "{count} niezapisane zmiany przepadną. Rubylight zachowa obecne ustawienia.",
-"many": "{count} niezapisanych zmian przepadnie. Rubylight zachowa obecne ustawienia.",
-"one": "{count} niezapisana zmiana przepadnie. Rubylight zachowa obecne ustawienia.",
-"other": "{count} niezapisanej zmiany przepadnie. Rubylight zachowa obecne ustawienia."
-},
-"{count} unsaved change is lost. || {count} unsaved changes are lost.": {
-"few": "{count} niezapisane zmiany przepadną.",
-"many": "{count} niezapisanych zmian przepadnie.",
-"one": "{count} niezapisana zmiana przepadnie.",
-"other": "{count} niezapisanej zmiany przepadnie."
-},
+"{count} process || {count} processes": {"few":"{count} procesy","many":"{count} procesów","one":"{count} proces","other":"{count} procesu"},
+"{count} setting || {count} settings": {"few":"{count} ustawienia","many":"{count} ustawień","one":"{count} ustawienie","other":"{count} ustawienia"},
+"{count} unsaved change is lost. Rubylight keeps its current settings. || {count} unsaved changes are lost. Rubylight keeps its current settings.": {"few":"{count} niezapisane zmiany przepadną. Rubylight zachowa obecne ustawienia.","many":"{count} niezapisanych zmian przepadnie. Rubylight zachowa obecne ustawienia.","one":"{count} niezapisana zmiana przepadnie. Rubylight zachowa obecne ustawienia.","other":"{count} niezapisanej zmiany przepadnie. Rubylight zachowa obecne ustawienia."},
+"{count} unsaved change is lost. || {count} unsaved changes are lost.": {"few":"{count} niezapisane zmiany przepadną.","many":"{count} niezapisanych zmian przepadnie.","one":"{count} niezapisana zmiana przepadnie.","other":"{count} niezapisanej zmiany przepadnie."},
 "{count}. Open Home for the live stage.": "{count}. Otwórz Start, aby zobaczyć podgląd na żywo.",
 "{covers} covers written; covers only on this PC stay.": "Zapisane okładki: {covers}; okładki, które są tylko na tym komputerze, pozostają.",
 "{createdUnixMs} · {durationMs} · {codec} HDR · {clip}": "{createdUnixMs} · {durationMs} · {codec} HDR · {clip}",
 "{current} (not found)": "{current} (nie znaleziono)",
 "{customized} customized": "Zmienione: {customized}",
-"{days} day ago || {days} days ago": {
-"few": "{days} dni temu",
-"many": "{days} dni temu",
-"one": "{days} dzień temu",
-"other": "{days} dnia temu"
-},
+"{days} day ago || {days} days ago": {"few":"{days} dni temu","many":"{days} dni temu","one":"{days} dzień temu","other":"{days} dnia temu"},
 "{days} days ago": "{days} dni temu",
 "{ddManualRotation} (not an angle)": "{ddManualRotation} (nieobsługiwany kąt)",
 "{ddManualRotation} is not an angle the host takes. Choose one.": "Komputer nie obsługuje kąta {ddManualRotation}. Wybierz jeden z listy.",
@@ -7209,20 +7054,10 @@
 "{ddVirtualDisplayScale} (not a scale)": "{ddVirtualDisplayScale} (nieobsługiwana skala)",
 "{ddVirtualDisplayScale} is not a scale the host takes. Choose one.": "Komputer nie obsługuje skali {ddVirtualDisplayScale}. Wybierz jedną z listy.",
 "{decodeMs} ms": "{decodeMs} ms",
-"{devices} device profile || {devices} device profiles": {
-"few": "{devices} profile urządzeń",
-"many": "{devices} profili urządzeń",
-"one": "{devices} profil urządzenia",
-"other": "{devices} profilu urządzenia"
-},
+"{devices} device profile || {devices} device profiles": {"few":"{devices} profile urządzeń","many":"{devices} profili urządzeń","one":"{devices} profil urządzenia","other":"{devices} profilu urządzenia"},
 "{device} left {title}. The game stays open for a few minutes so that the device can come back.": "{device} nie jest już w grze: {title}. Gra pozostanie otwarta przez kilka minut, aby urządzenie mogło wrócić.",
 "{device} plays {title} in its own Windows session. You don’t see or hear it on this PC.": "{device} gra we własnej sesji Windows: {title}. Na tym komputerze tego nie widać ani nie słychać.",
-"{displays} display || {displays} displays": {
-"few": "{displays} ekrany",
-"many": "{displays} ekranów",
-"one": "{displays} ekran",
-"other": "{displays} ekranu"
-},
+"{displays} display || {displays} displays": {"few":"{displays} ekrany","many":"{displays} ekranów","one":"{displays} ekran","other":"{displays} ekranu"},
 "{done} This changes the saved display setting for this PC.": "{done} Zmienia to zapisane ustawienie ekranu tego komputera.",
 "{duration} played": "Czas gry {duration}",
 "{duration} streamed recently": "Ostatnie transmisje łącznie {duration}",
@@ -7240,31 +7075,16 @@
 "{framesDropped} dropped": "Pominięte: {framesDropped}",
 "{free} free slots": "wolne miejsca: {free}",
 "{friendlyName} (Primary)": "{friendlyName} (główny)",
-"{friends} invited device || {friends} invited devices": {
-"few": "{friends} zaproszone urządzenia",
-"many": "{friends} zaproszonych urządzeń",
-"one": "{friends} zaproszone urządzenie",
-"other": "{friends} zaproszonego urządzenia"
-},
+"{friends} invited device || {friends} invited devices": {"few":"{friends} zaproszone urządzenia","many":"{friends} zaproszonych urządzeń","one":"{friends} zaproszone urządzenie","other":"{friends} zaproszonego urządzenia"},
 "{from} did not bring what was expected on {device}. Go back to {toKbps}?": "{from} nie dało oczekiwanego efektu na {device}. Wrócić do {toKbps}?",
 "{f} fps": "{f} FPS",
 "{gameCheckCount} checked when a background game starts": "Przy uruchamianiu gry w tle: {gameCheckCount}",
-"{gameCount} game, kept in step while Playnite runs{plugin} || {gameCount} games, kept in step while Playnite runs{plugin}": {
-"few": "{gameCount} gry, synchronizowane, gdy działa Playnite{plugin}",
-"many": "{gameCount} gier, synchronizowanych, gdy działa Playnite{plugin}",
-"one": "{gameCount} gra, synchronizowana, gdy działa Playnite{plugin}",
-"other": "{gameCount} gry, synchronizowane, gdy działa Playnite{plugin}"
-},
+"{gameCount} game, kept in step while Playnite runs{plugin} || {gameCount} games, kept in step while Playnite runs{plugin}": {"few":"{gameCount} gry, synchronizowane, gdy działa Playnite{plugin}","many":"{gameCount} gier, synchronizowanych, gdy działa Playnite{plugin}","one":"{gameCount} gra, synchronizowana, gdy działa Playnite{plugin}","other":"{gameCount} gry, synchronizowane, gdy działa Playnite{plugin}"},
 "{gamepad} (not a choice)": "{gamepad} (nie ma takiej opcji)",
 "{game} on {device}{more}": "{game} na {device}{more}",
 "{gb} GB": "{gb} GB",
 "{grantedDevices} of {count} devices with saved Work access. Game permissions are separate.": "Zapisany dostęp do funkcji „Praca” ma {grantedDevices} z {count} urządzeń. Uprawnienia do gier są osobne.",
-"{history} session, newest first || {history} sessions, newest first": {
-"few": "{history} sesje, od najnowszej",
-"many": "{history} sesji, od najnowszej",
-"one": "{history} sesja, od najnowszej",
-"other": "{history} sesji, od najnowszej"
-},
+"{history} session, newest first || {history} sessions, newest first": {"few":"{history} sesje, od najnowszej","many":"{history} sesji, od najnowszej","one":"{history} sesja, od najnowszej","other":"{history} sesji, od najnowszej"},
 "{hours} h {minutes} min": "{hours} godz. {minutes} min",
 "{hours}h {remMins}m left": "pozostało {hours} godz. {remMins} min",
 "{id} (no longer shared)": "{id} (już nieudostępniany)",
@@ -7272,18 +7092,8 @@
 "{index} of {count} in the library": "{index} z {count} w bibliotece",
 "{inputReleaseShortcutLabel} gives the keyboard back to this page": "{inputReleaseShortcutLabel} oddaje klawiaturę tej stronie",
 "{installedVersion} (expected {expectedVersion})": "{installedVersion} (oczekiwano {expectedVersion})",
-"{invalid} needs correction || {invalid} need correction": {
-"few": "{invalid} wymagają poprawki",
-"many": "{invalid} wymaga poprawki",
-"one": "{invalid} wymaga poprawki",
-"other": "{invalid} wymaga poprawki"
-},
-"{invalid} problem || {invalid} problems": {
-"few": "{invalid} problemy",
-"many": "{invalid} problemów",
-"one": "{invalid} problem",
-"other": "{invalid} problemu"
-},
+"{invalid} needs correction || {invalid} need correction": {"few":"{invalid} wymagają poprawki","many":"{invalid} wymaga poprawki","one":"{invalid} wymaga poprawki","other":"{invalid} wymaga poprawki"},
+"{invalid} problem || {invalid} problems": {"few":"{invalid} problemy","many":"{invalid} problemów","one":"{invalid} problem","other":"{invalid} problemu"},
 "{ipv6Pinholes} ports open with {ipv6Method}": "Porty otwarte przez {ipv6Method}: {ipv6Pinholes}",
 "{jitterMs} ms jitter": "jitter {jitterMs} ms",
 "{kbps} Mbps": "{kbps} Mb/s",
@@ -7316,37 +7126,17 @@
 "{label}, time of day": "{label}, godzina",
 "{label}: {ms} ms ({share})": "{label}: {ms} ms ({share})",
 "{leftovers} found": "Znaleziono: {leftovers}",
-"{links} unused link || {links} unused links": {
-"few": "{links} nieużyte linki",
-"many": "{links} nieużytych linków",
-"one": "{links} nieużyty link",
-"other": "{links} nieużytego linku"
-},
-"{list} game || {list} games": {
-"few": "{list} gry",
-"many": "{list} gier",
-"one": "{list} gra",
-"other": "{list} gry"
-},
+"{links} unused link || {links} unused links": {"few":"{links} nieużyte linki","many":"{links} nieużytych linków","one":"{links} nieużyty link","other":"{links} nieużytego linku"},
+"{list} game || {list} games": {"few":"{list} gry","many":"{list} gier","one":"{list} gra","other":"{list} gry"},
 "{ltrFrames} (not a choice)": "{ltrFrames} (nie ma takiej opcji)",
 "{mbps} Mbps": "{mbps} Mb/s",
 "{meanFps} of {fps} fps": "{meanFps} z {fps} FPS",
 "{message} Your edits are not saved yet, and saving them undoes that change. To see it first, cancel and discard your edits.": "{message} Twoje zmiany nie są jeszcze zapisane, a ich zapisanie cofnie tamtą zmianę. Aby najpierw ją zobaczyć, anuluj i odrzuć swoje zmiany.",
 "{message} Your edits are not saved yet.": "{message} Twoje zmiany nie są jeszcze zapisane.",
 "{method} No monitor is on; streams use the virtual display.": "{method} Żaden monitor nie jest włączony; strumienie używają ekranu wirtualnego.",
-"{method} {displays} display found. || {method} {displays} displays found.": {
-"few": "{method} Znaleziono {displays} ekrany.",
-"many": "{method} Znaleziono {displays} ekranów.",
-"one": "{method} Znaleziono {displays} ekran.",
-"other": "{method} Znaleziono {displays} ekranu."
-},
+"{method} {displays} display found. || {method} {displays} displays found.": {"few":"{method} Znaleziono {displays} ekrany.","many":"{method} Znaleziono {displays} ekranów.","one":"{method} Znaleziono {displays} ekran.","other":"{method} Znaleziono {displays} ekranu."},
 "{method} {path} (host sign-in only)": "{method} {path} (tylko z logowaniem na komputerze)",
-"{mine} game, all in your library || {mine} games, all in your library": {
-"few": "{mine} gry, wszystkie w twojej bibliotece",
-"many": "{mine} gier, wszystkie w twojej bibliotece",
-"one": "{mine} gra, w twojej bibliotece",
-"other": "{mine} gry, wszystkie w twojej bibliotece"
-},
+"{mine} game, all in your library || {mine} games, all in your library": {"few":"{mine} gry, wszystkie w twojej bibliotece","many":"{mine} gier, wszystkie w twojej bibliotece","one":"{mine} gra, w twojej bibliotece","other":"{mine} gry, wszystkie w twojej bibliotece"},
 "{mins}m {padStart}s left": "pozostało {mins} min {padStart} s",
 "{minutes} min": "{minutes} min",
 "{minutes} min {seconds} s": "{minutes} min {seconds} s",
@@ -7354,12 +7144,7 @@
 "{min}–{max} fps Work capture cap": "Limit przechwytywania w sesji „Praca” wynosi {min}–{max} fps",
 "{min}–{max}% of Work CPU allocation": "{min}–{max}% zasobów procesora przydzielonych funkcji „Praca”",
 "{min}–{max}% provider-enforced Work GPU cap": "Limit GPU narzucony przez dostawcę dla funkcji „Praca” wynosi {min}–{max}%",
-"{monitorsCovered} display || {monitorsCovered} displays": {
-"few": "{monitorsCovered} ekrany",
-"many": "{monitorsCovered} ekranów",
-"one": "{monitorsCovered} ekran",
-"other": "{monitorsCovered} ekranu"
-},
+"{monitorsCovered} display || {monitorsCovered} displays": {"few":"{monitorsCovered} ekrany","many":"{monitorsCovered} ekranów","one":"{monitorsCovered} ekran","other":"{monitorsCovered} ekranu"},
 "{ms} ms": "{ms} ms",
 "{name} (Split screen)": "{name} (podzielony ekran)",
 "{name} failed ({error}) and is off until the capture restarts; the stream continues without it. Update the NVIDIA driver, or turn {name} off for this app.": "{name}: błąd ({error}), funkcja pozostaje wyłączona do ponownego uruchomienia przechwytywania; strumień działa dalej bez niej. Zaktualizuj sterownik NVIDIA albo wyłącz {name} dla tej aplikacji.",
@@ -7402,42 +7187,22 @@
 "{pass} passed": "Zaliczone: {pass}",
 "{path} is listed twice.": "Ścieżkę {path} podano dwa razy.",
 "{pending} devices are waiting. Enter a PIN only for a device you recognize.": "Oczekujące urządzenia: {pending}. Wpisz PIN tylko dla urządzenia, które rozpoznajesz.",
-"{pending} unsaved change || {pending} unsaved changes": {
-"few": "{pending} niezapisane zmiany",
-"many": "{pending} niezapisanych zmian",
-"one": "{pending} niezapisana zmiana",
-"other": "{pending} niezapisanej zmiany"
-},
+"{pending} unsaved change || {pending} unsaved changes": {"few":"{pending} niezapisane zmiany","many":"{pending} niezapisanych zmian","one":"{pending} niezapisana zmiana","other":"{pending} niezapisanej zmiany"},
 "{percent}% in {stageWords}": "{percent}%: {stageWords}",
-"{peripherals} peripheral || {peripherals} peripherals": {
-"few": "{peripherals} urządzenia peryferyjne",
-"many": "{peripherals} urządzeń peryferyjnych",
-"one": "{peripherals} urządzenie peryferyjne",
-"other": "{peripherals} urządzenia peryferyjnego"
-},
+"{peripherals} peripheral || {peripherals} peripherals": {"few":"{peripherals} urządzenia peryferyjne","many":"{peripherals} urządzeń peryferyjnych","one":"{peripherals} urządzenie peryferyjne","other":"{peripherals} urządzenia peryferyjnego"},
 "{permissions} on {paths}": "{permissions} · {paths}",
 "{permission} · expires {expires}": "{permission} · wygasa {expires}",
 "{picked} chosen": "Wybrano: {picked}",
 "{position} of {total}": "{position} z {total}",
 "{preset} (not a preset)": "{preset} (nie ma takiego szablonu)",
-"{problems} problem — <button>Review</button> || {problems} problems — <button>Review</button>": {
-"few": "{problems} problemy — <button>Sprawdź</button>",
-"many": "{problems} problemów — <button>Sprawdź</button>",
-"one": "{problems} problem — <button>Sprawdź</button>",
-"other": "{problems} problemu — <button>Sprawdź</button>"
-},
+"{problems} problem — <button>Review</button> || {problems} problems — <button>Review</button>": {"few":"{problems} problemy — <button>Sprawdź</button>","many":"{problems} problemów — <button>Sprawdź</button>","one":"{problems} problem — <button>Sprawdź</button>","other":"{problems} problemu — <button>Sprawdź</button>"},
 "{published} of {devices} can find this PC": "{published} z {devices} może znaleźć ten komputer",
 "{queuedVersion} installs when that stream ends: {waitingFor} Install now doesn’t wait and ends it.": "{queuedVersion} zainstaluje się po zakończeniu tego strumienia: {waitingFor} „Zainstaluj teraz” nie czeka i go kończy.",
 "{queuedVersion} is queued. Waiting for the PC to be idle. Disconnect devices and close the running app to continue, or choose Install now.": "{queuedVersion} jest w kolejce. Oczekiwanie na bezczynność komputera. Aby kontynuować, rozłącz urządzenia i zamknij uruchomioną aplikację albo wybierz „Zainstaluj teraz”.",
 "{ramMiB} MiB fits the full {ringSeconds} s up to ~{fullDurationMaxMbps} Mbps (holds ~{secs50} s at 50 Mbps, ~{secs100} s at 100 Mbps).": "{ramMiB} MiB mieści pełne {ringSeconds} s do ~{fullDurationMaxMbps} Mb/s (utrzymuje ~{secs50} s przy 50 Mb/s i ~{secs100} s przy 100 Mb/s).",
 "{ramMiB} MiB fits the full {ringSeconds} s up to ~{fullDurationMaxMbps} Mbps (uses ~{ram50} MiB at 50 Mbps, ~{ram100} MiB at 100 Mbps).": "{ramMiB} MiB mieści pełne {ringSeconds} s do ~{fullDurationMaxMbps} Mb/s (zajmuje ~{ram50} MiB przy 50 Mb/s i ~{ram100} MiB przy 100 Mb/s).",
 "{ramMiB} MiB fits the full {ringSeconds} s up to ~{fullDurationMaxMbps} Mbps (uses ~{ram50} MiB at 50 Mbps; holds ~{secs100} s at 100 Mbps, ~{secs150} s at 150 Mbps).": "{ramMiB} MiB mieści pełne {ringSeconds} s do ~{fullDurationMaxMbps} Mb/s (zajmuje ~{ram50} MiB przy 50 Mb/s; utrzymuje ~{secs100} s przy 100 Mb/s i ~{secs150} s przy 150 Mb/s).",
-"{ready} check ready{value} || {ready} checks ready{value}": {
-"few": "{ready} testy w porządku{value}",
-"many": "{ready} testów w porządku{value}",
-"one": "{ready} test w porządku{value}",
-"other": "{ready} testu w porządku{value}"
-},
+"{ready} check ready{value} || {ready} checks ready{value}": {"few":"{ready} testy w porządku{value}","many":"{ready} testów w porządku{value}","one":"{ready} test w porządku{value}","other":"{ready} testu w porządku{value}"},
 "{reason} The presets and raw settings still work.": "{reason} Szablony i surowe ustawienia nadal działają.",
 "{reason} To stream as usual, turn off Stream in the background for this device or game in Rubylight’s console.": "{reason} Aby strumieniować jak zwykle, wyłącz „Strumieniowanie w tle” dla tego urządzenia lub gry w interfejsie WWW Rubylight.",
 "{receivedText} characters": "Znaki: {receivedText}",
@@ -7447,34 +7212,14 @@
 "{remainingSeconds} left · Filtered logs · Suggestions": "Pozostało {remainingSeconds} · Przefiltrowane dzienniki · Sugestie",
 "{remainingSeconds} left · Press <hotkey/> to take over.": "Pozostało {remainingSeconds} · Naciśnij <hotkey/>, aby przejąć kontrolę.",
 "{remainingSeconds} left · Suggestions": "Pozostało {remainingSeconds} · Sugestie",
-"{removed} game you removed stays out of your library. || {removed} games you removed stay out of your library.": {
-"few": "{removed} usunięte gry pozostają poza biblioteką.",
-"many": "{removed} usuniętych gier pozostaje poza biblioteką.",
-"one": "{removed} usunięta gra pozostaje poza biblioteką.",
-"other": "{removed} usuniętej gry pozostaje poza biblioteką."
-},
+"{removed} game you removed stays out of your library. || {removed} games you removed stay out of your library.": {"few":"{removed} usunięte gry pozostają poza biblioteką.","many":"{removed} usuniętych gier pozostaje poza biblioteką.","one":"{removed} usunięta gra pozostaje poza biblioteką.","other":"{removed} usuniętej gry pozostaje poza biblioteką."},
 "{requests} more waiting.": "Oczekujących: {requests}.",
 "{requiredPendingCount} being checked": "W trakcie sprawdzania: {requiredPendingCount}",
 "{requiredPendingCount} checked when you turn on Work": "Do sprawdzenia po włączeniu funkcji „Praca” — {requiredPendingCount}",
 "{requiredPendingCount} not confirmed yet": "Jeszcze niepotwierdzone: {requiredPendingCount}",
-"{restored} game || {restored} games": {
-"few": "{restored} gry",
-"many": "{restored} gier",
-"one": "{restored} gra",
-"other": "{restored} gry"
-},
-"{resultCount} setting across all tabs || {resultCount} settings across all tabs": {
-"few": "{resultCount} ustawienia na wszystkich kartach",
-"many": "{resultCount} ustawień na wszystkich kartach",
-"one": "{resultCount} ustawienie na wszystkich kartach",
-"other": "{resultCount} ustawienia na wszystkich kartach"
-},
-"{resultCount} setting matching “{query}” || {resultCount} settings matching “{query}”": {
-"few": "{resultCount} ustawienia pasujące do „{query}”",
-"many": "{resultCount} ustawień pasujących do „{query}”",
-"one": "{resultCount} ustawienie pasujące do „{query}”",
-"other": "{resultCount} ustawienia pasującego do „{query}”"
-},
+"{restored} game || {restored} games": {"few":"{restored} gry","many":"{restored} gier","one":"{restored} gra","other":"{restored} gry"},
+"{resultCount} setting across all tabs || {resultCount} settings across all tabs": {"few":"{resultCount} ustawienia na wszystkich kartach","many":"{resultCount} ustawień na wszystkich kartach","one":"{resultCount} ustawienie na wszystkich kartach","other":"{resultCount} ustawienia na wszystkich kartach"},
+"{resultCount} setting matching “{query}” || {resultCount} settings matching “{query}”": {"few":"{resultCount} ustawienia pasujące do „{query}”","many":"{resultCount} ustawień pasujących do „{query}”","one":"{resultCount} ustawienie pasujące do „{query}”","other":"{resultCount} ustawienia pasującego do „{query}”"},
 "{ringBufferedSecs} s of {ringCapacitySecs} s": "{ringBufferedSecs} s z {ringCapacitySecs} s",
 "{round} KB": "{round} KB",
 "{round} MB": "{round} MB",
@@ -7486,18 +7231,8 @@
 "{savedFiles} of {files} files": "pliki: {savedFiles} z {files}",
 "{savedReg} of {reg} registry keys": "klucze rejestru: {savedReg} z {reg}",
 "{scale} scale": "skala {scale}",
-"{scopes} path || {scopes} paths": {
-"few": "{scopes} ścieżki",
-"many": "{scopes} ścieżek",
-"one": "{scopes} ścieżka",
-"other": "{scopes} ścieżki"
-},
-"{seated} of {players} player · {slots} || {seated} of {players} players · {slots}": {
-"few": "{seated} z {players} graczy · {slots}",
-"many": "{seated} z {players} graczy · {slots}",
-"one": "{seated} z {players} gracza · {slots}",
-"other": "{seated} z {players} gracza · {slots}"
-},
+"{scopes} path || {scopes} paths": {"few":"{scopes} ścieżki","many":"{scopes} ścieżek","one":"{scopes} ścieżka","other":"{scopes} ścieżki"},
+"{seated} of {players} player · {slots} || {seated} of {players} players · {slots}": {"few":"{seated} z {players} graczy · {slots}","many":"{seated} z {players} graczy · {slots}","one":"{seated} z {players} gracza · {slots}","other":"{seated} z {players} gracza · {slots}"},
 "{secondsLeft} s left": "Pozostało {secondsLeft} s",
 "{seconds} ago": "{seconds} temu",
 "{seconds} s": "{seconds} s",
@@ -7505,50 +7240,15 @@
 "{selected} selected <span>Names and covers can be changed later.</span>": "Zaznaczono: {selected} <span>Nazwy i okładki można później zmienić.</span>",
 "{session} at {remoteAddress} must sign in again to use the console.": "{session} z {remoteAddress} będzie wymagać ponownego logowania do interfejsu WWW.",
 "{session} must sign in again to use the console.": "{session} będzie wymagać ponownego logowania do interfejsu WWW.",
-"{settings} setting || {settings} settings": {
-"few": "{settings} ustawienia",
-"many": "{settings} ustawień",
-"one": "{settings} ustawienie",
-"other": "{settings} ustawienia"
-},
-"{settings} setting, {own} set here || {settings} settings, {own} set here": {
-"few": "{settings} ustawienia, ustawione tutaj: {own}",
-"many": "{settings} ustawień, ustawione tutaj: {own}",
-"one": "{settings} ustawienie, ustawione tutaj: {own}",
-"other": "{settings} ustawienia, ustawione tutaj: {own}"
-},
+"{settings} setting || {settings} settings": {"few":"{settings} ustawienia","many":"{settings} ustawień","one":"{settings} ustawienie","other":"{settings} ustawienia"},
+"{settings} setting, {own} set here || {settings} settings, {own} set here": {"few":"{settings} ustawienia, ustawione tutaj: {own}","many":"{settings} ustawień, ustawione tutaj: {own}","one":"{settings} ustawienie, ustawione tutaj: {own}","other":"{settings} ustawienia, ustawione tutaj: {own}"},
 "{sharedFolders} of {maxWorkstationSharedFolders}": "{sharedFolders} z {maxWorkstationSharedFolders}",
-"{sharedFolders} shared folder || {sharedFolders} shared folders": {
-"few": "{sharedFolders} udostępnione foldery",
-"many": "{sharedFolders} udostępnionych folderów",
-"one": "{sharedFolders} udostępniony folder",
-"other": "{sharedFolders} udostępnionego folderu"
-},
+"{sharedFolders} shared folder || {sharedFolders} shared folders": {"few":"{sharedFolders} udostępnione foldery","many":"{sharedFolders} udostępnionych folderów","one":"{sharedFolders} udostępniony folder","other":"{sharedFolders} udostępnionego folderu"},
 "{shown} Mbps": "{shown} Mbps",
-"{shown} of {apps} game || {shown} of {apps} games": {
-"few": "{shown} z {apps} gier",
-"many": "{shown} z {apps} gier",
-"one": "{shown} z {apps} gry",
-"other": "{shown} z {apps} gry"
-},
-"{sinks} output found. Default is {name}. || {sinks} outputs found. Default is {name}.": {
-"few": "Znaleziono {sinks} wyjścia. Domyślne: {name}.",
-"many": "Znaleziono {sinks} wyjść. Domyślne: {name}.",
-"one": "Znaleziono {sinks} wyjście. Domyślne: {name}.",
-"other": "Znaleziono {sinks} wyjścia. Domyślne: {name}."
-},
-"{sinks} output found. || {sinks} outputs found.": {
-"few": "Znaleziono {sinks} wyjścia.",
-"many": "Znaleziono {sinks} wyjść.",
-"one": "Znaleziono {sinks} wyjście.",
-"other": "Znaleziono {sinks} wyjścia."
-},
-"{size} permission || {size} permissions": {
-"few": "{size} uprawnienia",
-"many": "{size} uprawnień",
-"one": "{size} uprawnienie",
-"other": "{size} uprawnienia"
-},
+"{shown} of {apps} game || {shown} of {apps} games": {"few":"{shown} z {apps} gier","many":"{shown} z {apps} gier","one":"{shown} z {apps} gry","other":"{shown} z {apps} gry"},
+"{sinks} output found. Default is {name}. || {sinks} outputs found. Default is {name}.": {"few":"Znaleziono {sinks} wyjścia. Domyślne: {name}.","many":"Znaleziono {sinks} wyjść. Domyślne: {name}.","one":"Znaleziono {sinks} wyjście. Domyślne: {name}.","other":"Znaleziono {sinks} wyjścia. Domyślne: {name}."},
+"{sinks} output found. || {sinks} outputs found.": {"few":"Znaleziono {sinks} wyjścia.","many":"Znaleziono {sinks} wyjść.","one":"Znaleziono {sinks} wyjście.","other":"Znaleziono {sinks} wyjścia."},
+"{size} permission || {size} permissions": {"few":"{size} uprawnienia","many":"{size} uprawnień","one":"{size} uprawnienie","other":"{size} uprawnienia"},
 "{size} · {refresh} Hz": "{size} · {refresh} Hz",
 "{sourceMhz} → {captureMhz} → {submitMhz} → {outputMhz} fps": "{sourceMhz} → {captureMhz} → {submitMhz} → {outputMhz} FPS",
 "{streamPreset} (not a preset)": "{streamPreset} (nie ma takiego szablonu)",
@@ -7562,12 +7262,7 @@
 "{title} is paused on this PC{value}{by}. It stays paused until you resume it here or from the device that paused it, a device with Host control resumes it, or a stream of it starts.": "{title}: wstrzymano na tym komputerze{value}{by}. Pozostanie wstrzymana, dopóki nie wznowisz jej tutaj lub na urządzeniu, które ją wstrzymało, nie wznowi jej urządzenie z uprawnieniem Zarządzanie komputerem albo nie rozpocznie się jej strumień.",
 "{title}, running": "{title}, uruchomiona",
 "{tokens} tokens": "Tokeny: {tokens}",
-"{total} match || {total} matches": {
-"few": "{total} wyniki",
-"many": "{total} wyników",
-"one": "{total} wynik",
-"other": "{total} wyniku"
-},
+"{total} match || {total} matches": {"few":"{total} wyniki","many":"{total} wyników","one":"{total} wynik","other":"{total} wyniku"},
 "{unknownKeys} stored": "Zapisane: {unknownKeys}",
 "{unknown} unknown": "Nieznane: {unknown}",
 "{unsaved} unsaved": "Niezapisane: {unsaved}",
@@ -7596,18 +7291,8 @@
 "{value}: restarts, so the network drops for a few seconds": "{value}: uruchamia się ponownie, więc sieć zniknie na kilka sekund",
 "{value}: wake from Modern Standby": "{value}: wybudzanie z Modern Standby",
 "{value}: wake on magic packet": "{value}: wybudzanie pakietem magicznym",
-"{viewerCount} viewer || {viewerCount} viewers": {
-"few": "{viewerCount} widzów",
-"many": "{viewerCount} widzów",
-"one": "{viewerCount} widz",
-"other": "{viewerCount} widza"
-},
-"{watching} guest is watching through this link right now. Revoking it disconnects them from the stream. || {watching} guests are watching through this link right now. Revoking it disconnects them all from the stream.": {
-"few": "{watching} goście oglądają teraz przez ten link. Unieważnienie rozłączy ich wszystkich ze strumieniem.",
-"many": "{watching} gości ogląda teraz przez ten link. Unieważnienie rozłączy ich wszystkich ze strumieniem.",
-"one": "{watching} gość ogląda teraz przez ten link. Unieważnienie rozłączy go ze strumieniem.",
-"other": "{watching} gościa ogląda teraz przez ten link. Unieważnienie rozłączy ich wszystkich ze strumieniem."
-},
+"{viewerCount} viewer || {viewerCount} viewers": {"few":"{viewerCount} widzów","many":"{viewerCount} widzów","one":"{viewerCount} widz","other":"{viewerCount} widza"},
+"{watching} guest is watching through this link right now. Revoking it disconnects them from the stream. || {watching} guests are watching through this link right now. Revoking it disconnects them all from the stream.": {"few":"{watching} goście oglądają teraz przez ten link. Unieważnienie rozłączy ich wszystkich ze strumieniem.","many":"{watching} gości ogląda teraz przez ten link. Unieważnienie rozłączy ich wszystkich ze strumieniem.","one":"{watching} gość ogląda teraz przez ten link. Unieważnienie rozłączy go ze strumieniem.","other":"{watching} gościa ogląda teraz przez ten link. Unieważnienie rozłączy ich wszystkich ze strumieniem."},
 "{watching} watching": "Ogląda: {watching}",
 "{welcome} is paired.": "Sparowano: {welcome}.",
 "{what} did not happen within {ms} s.": "{what}: nie nastąpiło w ciągu {ms} s.",

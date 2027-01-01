@@ -18,7 +18,7 @@ use butterpollo_session::workstation::{
     presentation::bridge::Port,
     provider::ProviderError,
     supervisor::{
-        AccountKey, Channel, Command, LaunchRequest, Launcher, MAX_APPLICATIONS, Progress,
+        AccountKey, Asking, Channel, Command, LaunchRequest, Launcher, MAX_APPLICATIONS, Progress,
         Provision, Refusal, RefusalReason, RefusalStep, Reply, Request, SupervisedDesktop,
         VideoLauncher, WorkerStamp, extras::Extras,
     },
@@ -506,17 +506,20 @@ impl Helper {
         };
         let asks = matches!(command, Command::Open { prompt: true, .. });
         let start = Awake::now();
-        // When the helper last said where the question for the password stands.
-        let mut heard = start;
+        let mut deadline = start + if asks { QUESTION_LIMIT } else { timeout };
+        let mut signing_in = false;
+        let mut next_lock_check = start;
         let generation = request.generation();
         self.pipe.send(&request)?;
-        while start.elapsed() < timeout && (!asks || heard.elapsed() < QUESTION_LIMIT) {
+        // Read a queued dismissal before deciding whether a visible question expired.
+        loop {
             // The very last response can be buffered after a clean exit.
             if let Some(bytes) = self.pipe.receive_bytes()? {
                 // The control can say a last word about its window after the answer.
                 if let Ok(Progress { asking }) = serde_json::from_slice(&bytes) {
                     if asks {
-                        heard = Awake::now();
+                        signing_in = asking == Asking::SigningIn;
+                        deadline = prompt_deadline(start, Awake::now(), asking);
                         self.link.ask(Some(asking));
                     }
                     continue;
@@ -548,13 +551,25 @@ impl Helper {
                 }
                 return Ok(reply);
             }
+            let now = Awake::now();
+            if asks && !signing_in && now >= next_lock_check {
+                next_lock_check = now + Duration::from_millis(200);
+                if process::session_locked().unwrap_or(true) {
+                    self.process.stop()?;
+                    return Err(anyhow::anyhow!("the PC is locked")
+                        .context(RefusalReason::OwnerSignIn.at(RefusalStep::PasswordLocked)));
+                }
+            }
+            if now >= deadline {
+                break;
+            }
             wait_for_pipe(if asks {
                 POLL
             } else {
                 Duration::from_micros(500)
             });
         }
-        if asks {
+        if asks && !signing_in {
             // The window of Windows stays open, and its control does not listen, until this
             // helper is gone.
             self.process.stop()?;
@@ -592,6 +607,16 @@ fn open_answer_limit(prompt: bool) -> Duration {
     Duration::from_secs(if prompt { 360 } else { 100 })
 }
 
+/// Once Windows has dismissed its dialog, leave the helper time to finish
+/// identifying the child and to roll it back, even at the last possible click.
+fn prompt_deadline(start: Awake, heard: Awake, asking: Asking) -> Awake {
+    if asking == Asking::SigningIn {
+        heard + super::desktop::SignIn::Automatic.open_limit() + Duration::from_secs(5)
+    } else {
+        (start + open_answer_limit(true)).min(heard + QUESTION_LIMIT)
+    }
+}
+
 /// How long each window may stay without an answer. Ours closes itself a moment before.
 const QUESTION_LIMIT: Duration =
     super::desktop::PROMPT_CONNECT_TIMEOUT.saturating_add(Duration::from_secs(5));
@@ -619,8 +644,10 @@ impl Drop for Helper {
 }
 impl Channel for Helper {
     fn exchange(&mut self, request: Request) -> ProviderResult<Reply> {
-        let stage = command_stage(&request.command());
-        let started = Instant::now();
+        let command = request.command();
+        let stage = command_stage(&command);
+        // Keep time spent answering Windows out of diagnostics.
+        let started = (!matches!(command, Command::Open { prompt: true, .. })).then(Instant::now);
         let reply = self.request(request);
         self.link.ask(None);
         let reply = reply.map_err(|error| {
@@ -632,7 +659,7 @@ impl Channel for Helper {
                 helper_step = last.map(|last| tracing::field::debug(last.step)),
                 helper_status = last.and_then(|last| last.status),
                 status = super::refusal::status(&error),
-                elapsed_ms = started.elapsed().as_millis() as u64,
+                elapsed_ms = started.map(|start| start.elapsed().as_millis() as u64),
                 exit_code = self.process.wait(Duration::from_millis(20)).ok(),
                 "Workstation helper gave no answer"
             );
@@ -666,7 +693,7 @@ impl Channel for Helper {
                 status = refusal.and_then(|r| r.status),
                 extended_reason,
                 credentials_status = credentials_status.map(|status| format!("{status:#010x}")),
-                elapsed_ms = started.elapsed().as_millis() as u64,
+                elapsed_ms = started.map(|start| start.elapsed().as_millis() as u64),
                 "Workstation helper refused command"
             );
         }
@@ -956,6 +983,21 @@ mod tests {
         // Both windows answered at the last moment, and then a PC this slow.
         let asked = 2 * QUESTION_LIMIT + SignIn::Automatic.open_limit();
         assert!(asked <= open_answer_limit(true));
+    }
+
+    #[test]
+    fn signing_in_at_the_question_deadline_keeps_its_own_time() {
+        let start = Awake::now();
+        let latest = start + open_answer_limit(true);
+        assert!(
+            prompt_deadline(start, latest, Asking::SigningIn)
+                > latest + SignIn::Automatic.open_limit()
+        );
+        assert_eq!(prompt_deadline(start, latest, Asking::Again), latest);
+        assert_eq!(
+            prompt_deadline(start, start, Asking::Windows),
+            start + QUESTION_LIMIT
+        );
     }
 
     /// The control does not hear its own timer while Windows' window is open.

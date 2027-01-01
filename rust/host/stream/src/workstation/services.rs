@@ -15,8 +15,6 @@ pub use changes::put_back_for_good;
 pub use changes::{
     NOTE_ERROR, WindowsRequirement, changed_in_windows, windows_requirement, work_encoder,
 };
-pub(super) use startup::for_game;
-pub(super) use startup::opened_for_a_device;
 #[cfg(windows)]
 pub(super) use startup::password_for_a_device;
 #[cfg(all(test, not(target_os = "macos")))]
@@ -25,10 +23,10 @@ pub(super) use startup::settle_pause;
 pub use startup::{
     STALE_SETUP, StartupBlocker, asking, blocker, change_windows, check_opens_child, checking,
     cleanup_pending, configure, host_reserved_ports, left_out, missing_folders, named,
-    needs_password, password_at_the_pc, provisioning, provisioning_revision, readiness,
-    setup_state, start, without,
+    needs_password, provisioning, provisioning_revision, readiness, setup_state, start, without,
 };
 pub(crate) use startup::{Setup, cleanup_pending_at, still_closing};
+pub(super) use startup::{end_checked, for_game};
 #[cfg(windows)]
 pub use startup::{listener_starting, repair_sound};
 #[cfg(any(test, feature = "test-support"))]

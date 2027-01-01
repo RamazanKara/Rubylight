@@ -136,11 +136,11 @@
   const leadBody = $derived.by(() => {
     if (stale) return 'Check again to confirm this PC’s status and saved permissions.';
     if (asking === 'button') return 'A small Rubylight window is on top there. Press its button, and Windows asks for your password.';
-    if (asking === 'windows') return 'The password goes only to Windows. Rubylight doesn’t see or save it.';
+    if (asking === 'windows') return 'If Windows offers to remember your password, you decide. Rubylight does not save it.';
     if (asking === 'again') return 'Its window asks once more. Type the password of your Windows account, not a PIN.';
-    if (asking === 'signing_in') return 'Windows is signing in. This can take up to a minute.';
-    if (onlyPassword) {
-      return 'A small window opens on the PC’s screen, and from there Windows asks for your password. Rubylight doesn’t see or save it.';
+    if (asking === 'signing_in') return 'Windows is signing in.';
+    if (onlyPassword && obstacles?.some((one) => one.id === 'password' && one.action.repair)) {
+      return 'A small window opens on the PC’s screen, and from there Windows asks for your password.';
     }
     // The list says it in full.
     if ((setupState === 'blocked' || setupState === 'ready') && inTheWay) {

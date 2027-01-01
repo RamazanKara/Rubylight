@@ -1540,7 +1540,7 @@
   "mcp_troubleshooting_enabled": "Pozwól asystentowi AI szukać problemów ze strumieniem",
   "work_password": {
     "title": "Windows potrzebuje Twojego hasła",
-    "text": "Rubylight otwiera drugi pulpit na tym komputerze. Windows pyta o hasło we własnym oknie i tylko Windows widzi, co wpisujesz.",
+    "text": "Rubylight otwiera drugi pulpit na tym komputerze. Windows pyta o hasło we własnym oknie.",
     "button": "Wpisz hasło"
   }
 }

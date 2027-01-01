@@ -1540,7 +1540,7 @@
   "mcp_troubleshooting_enabled": "允許 AI 助理找出串流問題",
   "work_password": {
     "title": "Windows 需要你的密碼",
-    "text": "Rubylight 正在這台電腦上開啟第二個桌面。Windows 會在自己的視窗中詢問密碼，只有 Windows 看得到你輸入的內容。",
+    "text": "Rubylight 正在這台電腦上開啟第二個桌面。Windows 會在自己的視窗中詢問密碼。",
     "button": "輸入密碼"
   }
 }

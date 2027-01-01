@@ -851,6 +851,16 @@ mod tests {
     }
 
     #[test]
+    fn failed_detach_during_takeover_ends_the_checked_desktop() {
+        let harness = Harness::new();
+        let mut coordinator = harness.coordinator();
+        harness.state().apply_failures = 10;
+        assert!(coordinator.take_over(4, LockPolicy::default()).is_err());
+        assert_eq!(harness.state().end_calls, [4]);
+        assert_eq!(coordinator.phase(), CoordinatorPhase::Idle);
+    }
+
+    #[test]
     fn a_session_that_proves_nothing_is_not_taken_over() {
         let harness = Harness::new();
         let mut coordinator = harness.coordinator();

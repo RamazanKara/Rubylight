@@ -166,7 +166,6 @@
 "A device stopped answering": "Bir cihaz yanıt vermeyi bıraktı",
 "A device that is not paired": "Eşleştirilmemiş bir cihaz",
 "A device that still has a remote monitor can resume or disconnect it.": "Hâlâ uzak monitörü olan bir cihaz onu sürdürebilir veya bağlantısını kesebilir.",
-"A device wants to start Work. Open the Work page in the Rubylight console on this PC and enter the password.": "Bir cihaz İş özelliğini başlatmak istiyor. Bu bilgisayarda Rubylight konsolunda İş sayfasını açın ve parolayı girin.",
 "A device was removed": "Bir cihaz kaldırıldı",
 "A device’s display layout": "Cihazın ekran düzeni",
 "A finished hardware encoder probe is unavailable. Check again after startup.": "Tamamlanmış bir donanım kodlayıcısı yoklaması yok. Başlatmadan sonra yeniden denetleyin.",
@@ -215,7 +214,7 @@
 "A shared folder named \"{name}\" is already listed.": "\"{name}\" adlı paylaşılan klasör zaten listede.",
 "A shared folder named \"{trimmedName}\" is already listed.": "\"{trimmedName}\" adlı paylaşılan klasör zaten listede.",
 "A small Rubylight window is on top there. Press its button, and Windows asks for your password.": "Orada en önde küçük bir Rubylight penceresi var. Düğmesine basın, ardından Windows parolanızı sorar.",
-"A small window opens on the PC’s screen, and from there Windows asks for your password. Rubylight doesn’t see or save it.": "Bilgisayarın ekranında küçük bir pencere açılır ve Windows parolanızı oradan sorar. Rubylight onu görmez ve kaydetmez.",
+"A small window opens on the PC’s screen, and from there Windows asks for your password.": "Bilgisayarın ekranında küçük bir pencere açılır ve Windows parolanızı oradan sorar.",
 "A stream did not stop in time": "Bir yayın zamanında durmadı",
 "A stream ended": "Bir yayın bitti",
 "A stream ended on an encoder error": "Bir yayın kodlayıcı hatasıyla sona erdi",
@@ -277,10 +276,7 @@
 "Access revoked": "Erişim iptal edildi",
 "Access saved": "Erişim kaydedildi",
 "Access was removed": "Erişim kaldırıldı",
-"Access will be removed from {grantedDevices} device: || Access will be removed from {grantedDevices} devices:": {
-"one": "Erişimi kaldırılacak {grantedDevices} cihaz:",
-"other": "Erişimi kaldırılacak {grantedDevices} cihaz:"
-},
+"Access will be removed from {grantedDevices} device: || Access will be removed from {grantedDevices} devices:": {"one":"Erişimi kaldırılacak {grantedDevices} cihaz:","other":"Erişimi kaldırılacak {grantedDevices} cihaz:"},
 "Account created": "Hesap oluşturuldu",
 "Action needed": "İşlem gerekli",
 "Action to take if no matching window reopens within 5 seconds.": "5 saniye içinde eşleşen bir pencere yeniden açılmazsa yapılacak eylem.",
@@ -519,10 +515,7 @@
 "Applications that will be closed:": "Kapatılacak uygulamalar:",
 "Applied": "Uygulandı",
 "Applied Work changes require a Windows restart before isolated sessions can start.": "İş ayarlarındaki değişikliklerden sonra yalıtılmış oturumların başlatılabilmesi için Windows’u yeniden başlatmanız gerekir.",
-"Applied {changes} change {at}. || Applied {changes} changes {at}.": {
-"one": "{changes} değişiklik uygulandı ({at}).",
-"other": "{changes} değişiklik uygulandı ({at})."
-},
+"Applied {changes} change {at}. || Applied {changes} changes {at}.": {"one":"{changes} değişiklik uygulandı ({at}).","other":"{changes} değişiklik uygulandı ({at})."},
 "Applied. It counts from the next stream.": "Uygulandı. Bir sonraki yayından itibaren geçerli.",
 "Applies ITU-R BT.2446-1 Method B based on the display peak brightness (400-2000 nits, default 1000). Affects SDR streams of HDR desktops only. Takes effect on the next stream.": "Ekranın en yüksek parlaklığına göre (400-2000 nit, varsayılan 1000) ITU-R BT.2446-1 Method B uygular. Yalnızca HDR masaüstlerinin SDR yayınlarını etkiler. Bir sonraki yayında geçerli olur.",
 "Applies after a restart": "Yeniden başlatınca uygulanır",
@@ -1394,10 +1387,7 @@
 "Covers from IGDB, found through LizardByte’s GameDB.": "Kapaklar IGDB’den, LizardByte’ın GameDB’si aracılığıyla bulunur.",
 "Covers from SteamGridDB": "SteamGridDB kapakları",
 "Covers from SteamGridDB, made by its community.": "SteamGridDB topluluğunun hazırladığı kapaklar.",
-"Covers {monitorsCovered} physical display ({mode}). || Covers {monitorsCovered} physical displays ({mode}).": {
-"one": "{monitorsCovered} fiziksel ekranı kaplıyor ({mode}).",
-"other": "{monitorsCovered} fiziksel ekranı kaplıyor ({mode})."
-},
+"Covers {monitorsCovered} physical display ({mode}). || Covers {monitorsCovered} physical displays ({mode}).": {"one":"{monitorsCovered} fiziksel ekranı kaplıyor ({mode}).","other":"{monitorsCovered} fiziksel ekranı kaplıyor ({mode})."},
 "Crash reports": "Çökme raporları",
 "Crashed in": "Çöktüğü yer",
 "Create PIN": "PIN oluştur",
@@ -1415,6 +1405,7 @@
 "Creating or editing shared profiles requires Host control.": "Paylaşılan profil oluşturmak veya düzenlemek “Ana bilgisayar denetimi” izni gerektirir.",
 "Creating the link failed": "Bağlantı oluşturulamadı",
 "Creating the token failed": "Belirteç oluşturulamadı",
+"Credential Guard is running. Windows may ask for your password each time Work opens.": "Credential Guard çalışıyor. İş her açıldığında Windows parolanızı isteyebilir.",
 "Crops the Windows title bar and borders. Custom in-game title bars remain visible.": "Windows başlık çubuğunu ve kenarlıkları kırpar. Oyunun kendi başlık çubuğu görünür kalır.",
 "Ctrl": "Ctrl",
 "Ctrl + Alt + Backspace": "Ctrl + Alt + Backspace",
@@ -1821,7 +1812,7 @@
 "Enable Ubisoft Connect library to use this setting.": "Bu ayarı kullanmak için “Ubisoft Connect kitaplığı” ayarını açın.",
 "Enable WebRTC server to use this setting.": "Bu ayarı kullanmak için “WebRTC sunucusu” ayarını açın.",
 "Enable Windows child sessions": "Windows alt oturumlarını etkinleştir",
-"Enable Windows child sessions. Windows then asks for your password once, in its own window on this PC.": "Windows alt oturumlarını etkinleştirin. Ardından Windows, bu bilgisayarda kendi penceresinde parolanızı bir kez sorar.",
+"Enable Windows child sessions.": "Windows alt oturumlarını etkinleştirin.",
 "Enable native Windows child-session support so Work runs in an isolated session beside the local desktop.": "İş özelliğinin yerel masaüstünün yanında yalıtılmış bir oturumda çalışması için Windows’un yerleşik alt oturum desteğini etkinleştirin.",
 "Enable playback on Steam Streaming Microphone.": "Steam Streaming Microphone için oynatmayı etkinleştirin.",
 "Enable this device in Devices to grant Work access.": "İş erişimi vermek için bu cihazı “Cihazlar” bölümünde etkinleştirin.",
@@ -1972,10 +1963,7 @@
 "Every 2 seconds": "2 saniyede bir",
 "Every 5 seconds": "5 saniyede bir",
 "Every 6 hours": "6 saatte bir",
-"Every connection from this device ends. The running app stays open, and a device can connect again. || {names}: every connection from them ends. The running app stays open, and a device can connect again.": {
-"one": "Bu cihazdan gelen tüm bağlantılar kesilir. Çalışan uygulama açık kalır ve cihaz yeniden bağlanabilir.",
-"other": "{names}: bu cihazlardan gelen tüm bağlantılar kesilir. Çalışan uygulama açık kalır ve cihazlar yeniden bağlanabilir."
-},
+"Every connection from this device ends. The running app stays open, and a device can connect again. || {names}: every connection from them ends. The running app stays open, and a device can connect again.": {"one":"Bu cihazdan gelen tüm bağlantılar kesilir. Çalışan uygulama açık kalır ve cihaz yeniden bağlanabilir.","other":"{names}: bu cihazlardan gelen tüm bağlantılar kesilir. Çalışan uygulama açık kalır ve cihazlar yeniden bağlanabilir."},
 "Every connection from this device ends. The running app stays open, and the device can connect again.": "Bu cihazdan gelen tüm bağlantılar kesilir. Çalışan uygulama açık kalır ve cihaz yeniden bağlanabilir.",
 "Every installed game is added by itself and removed when you uninstall it.": "Yüklenen her oyun kendiliğinden eklenir, bilgisayardan kaldırdığınızda silinir.",
 "Every installed game is in your library": "Yüklü tüm oyunlar kitaplığınızda",
@@ -2409,6 +2397,7 @@
 "If 4K HDR feels slower, try D3D11.": "4K HDR daha yavaş geliyorsa D3D11’i deneyin.",
 "If <device/> rejected the PIN, start pairing on that device again and enter the new PIN here.": "<device/> PIN’i kabul etmediyse o cihazda eşleştirmeyi yeniden başlatıp yeni PIN’i buraya girin.",
 "If Steam was already open, games may start without the limit. Put this into the game’s launch options in Steam:": "Steam zaten açıksa oyunlar sınır olmadan başlayabilir. Bunu Steam’de oyunun başlatma seçeneklerine ekleyin:",
+"If Windows offers to remember your password, you decide. Rubylight does not save it.": "Windows parolanızı hatırlamayı önerirse karar sizin. Rubylight parolanızı kaydetmez.",
 "If a USB device does not appear, restart this PC once.": "Bir USB aygıtı görünmezse bu PC’yi bir kez yeniden başlatın.",
 "If a game drifts the camera or cursor with no input, switch to DualSense with waveform haptics (USB/IP) or Xbox Series.": "Bir oyun, siz dokunmadan kamerayı veya imleci kaydırıyorsa dalga biçimli dokunsal geri bildirimli DualSense’e (USB/IP) veya Xbox Series’e geçin.",
 "If a physical monitor lacks the requested resolution, Rubylight keeps its native mode and scales the video. Virtual displays always match the client unless Fixed resolution is chosen.": "Bir fiziksel monitör istenen çözünürlüğü desteklemiyorsa Rubylight monitörün yerel modunu korur ve videoyu ölçeklendirir. “Sabit çözünürlük” seçilmedikçe sanal ekranlar her zaman istemciye uyar.",
@@ -2586,10 +2575,7 @@
 "It is disconnected and removed. The device must pair again before it can stream.": "Bağlantısı kesilir ve kaldırılır. Cihazın yayın alabilmesi için yeniden eşleştirilmesi gerekir.",
 "It is not installed on this PC. If you install it again, bring it back with Restore removed games under Where your games come from.": "Bu bilgisayarda yüklü değil. Yeniden yüklerseniz “Oyunlarınızın kaynakları” altındaki “Kaldırılan oyunları geri yükle” ile geri getirin.",
 "It is removed from the library and devices can no longer start it. This can’t be undone.": "Kitaplıktan kaldırılır ve cihazlar artık onu başlatamaz. Bu geri alınamaz.",
-"It leaves the library, and no sync adds it back. A removed game can be restored under Where your games come from. || They leave the library, and no sync adds them back. A removed game can be restored under Where your games come from.": {
-"one": "Kitaplıktan çıkar ve hiçbir eşitleme onu geri eklemez. Kaldırılan bir oyun “Oyunlarınızın kaynakları” altından geri yüklenebilir.",
-"other": "Kitaplıktan çıkarlar ve hiçbir eşitleme onları geri eklemez. Kaldırılan bir oyun “Oyunlarınızın kaynakları” altından geri yüklenebilir."
-},
+"It leaves the library, and no sync adds it back. A removed game can be restored under Where your games come from. || They leave the library, and no sync adds them back. A removed game can be restored under Where your games come from.": {"one":"Kitaplıktan çıkar ve hiçbir eşitleme onu geri eklemez. Kaldırılan bir oyun “Oyunlarınızın kaynakları” altından geri yüklenebilir.","other":"Kitaplıktan çıkarlar ve hiçbir eşitleme onları geri eklemez. Kaldırılan bir oyun “Oyunlarınızın kaynakları” altından geri yüklenebilir."},
 "It may have been deleted.": "Silinmiş olabilir.",
 "It was ended from this console or by the host.": "Bu web arayüzünden veya ana bilgisayar tarafından bitirildi.",
 "It was signed out and its apps are closed.": "Oturumu kapatıldı ve uygulamaları kapandı.",
@@ -3258,7 +3244,6 @@
 "Nobody is here right now.": "Şu anda burada kimse yok.",
 "Nobody is signed in at the PC itself.": "Bilgisayarın başında kimse oturum açmamış.",
 "Nobody joined or returned in time.": "Kimse zamanında katılmadı veya geri dönmedi.",
-"Nobody typed the Windows password within two minutes, so Work did not open.": "İki dakika içinde kimse Windows parolasını yazmadığı için İş açılmadı.",
 "None": "Yok",
 "None of the package's applications starts any of: {value}.": "Paketteki uygulamaların hiçbiri şunlardan birini başlatmıyor: {value}.",
 "None of the package's applications starts {value}.": "Paketteki uygulamaların hiçbiri şunu başlatmıyor: {value}.",
@@ -3403,10 +3388,7 @@
 "On-screen overlay menu rendered by this PC so any client can change audio and stream options mid-game.": "Her istemciden oyun sırasında ses ve yayın seçenekleri değiştirilebilsin diye bu bilgisayarın yayın üzerine çizdiği menü.",
 "Once Nightjar is on the device, choose Scan QR code here.": "Nightjar cihaza yüklendikten sonra burada “QR kodunu tara”yı seçin.",
 "Once ready, the game closes after 2 minutes if nobody joins.": "Oyun hazır olduktan sonra 2 dakika içinde kimse katılmazsa kapanır.",
-"Once, last {lastSeen} || {count} times, last {lastSeen}": {
-"one": "Bir kez, son: {lastSeen}",
-"other": "{count} kez, son: {lastSeen}"
-},
+"Once, last {lastSeen} || {count} times, last {lastSeen}": {"one":"Bir kez, son: {lastSeen}","other":"{count} kez, son: {lastSeen}"},
 "One always-on computer at home is enough to wake this PC from anywhere.": "Bu bilgisayarı her yerden uyandırmak için evde sürekli açık tek bir bilgisayar yeter.",
 "One device at a time, with one controller and stereo sound, and not while Work is in use. The game stays closed while a controller is connected to this PC or used in another stream. Connecting one later ends the game. So does a change of this PC’s speakers, which an ordinary stream to another device usually makes when it starts and ends. Progress the game has not saved is lost.": "İş oturumu kullanılmıyorken aynı anda tek bir cihaz, bir oyun kumandası ve stereo sesle oynayabilir. Bu bilgisayara bir kumanda bağlıysa veya başka bir yayında kumanda kullanılıyorsa oyun açılmaz. Sonradan bir kumanda bağlanırsa oyun sona erer. Bilgisayarın hoparlörleri değişince de oyun sona erer. Başka bir cihaza yapılan normal yayınlar genellikle başlarken ve biterken bu değişikliğe yol açar. Kaydedilmemiş ilerleme kaybolur.",
 "One device is streaming": "Bir cihaz yayın alıyor",
@@ -3473,6 +3455,7 @@
 "Open Windows Settings → System → Remote Desktop (or Services → Remote Desktop Services) to make sure the local RDP listener is enabled, then re-check PC readiness.": "Yerel RDP dinleyicisinin açık olduğundan emin olmak için Windows Ayarları → Sistem → Uzak Masaüstü’nü (veya Hizmetler → Uzak Masaüstü Hizmetleri) açın, sonra bilgisayarı yeniden denetleyin.",
 "Open Windows Settings, System, Clipboard. Turn off history and sync for the signed-in account.": "Windows Ayarları, Sistem, Pano’yu açın. Oturum açmış hesapta geçmişi ve eşitlemeyi kapatın.",
 "Open Work": "İş bölümünü aç",
+"Open Work in the Rubylight console on this PC.": "Bu bilgisayarda Rubylight konsolundan İş’i açın.",
 "Open a device and choose Settings. A game’s own settings come first.": "Bir cihazı açıp “Ayarlar”ı seçin. Oyunun kendi ayarları önceliklidir.",
 "Open a game and choose Edit. The other games keep these settings.": "Bir oyunu açıp “Düzenle”yi seçin. Diğer oyunlarda bu ayarlar geçerli kalır.",
 "Open a report": "Bildirim aç",
@@ -4024,10 +4007,7 @@
 "Remove the trailing backslash.": "Sondaki ters eğik çizgiyi kaldırın.",
 "Remove uninstalled games": "Yüklü olmayan oyunları sil",
 "Remove unplayed after (days)": "Oynanmayanları kaldırma süresi (gün)",
-"Remove {chosen} game || Remove {chosen} games": {
-"one": "{chosen} oyunu kaldır",
-"other": "{chosen} oyunu kaldır"
-},
+"Remove {chosen} game || Remove {chosen} games": {"one":"{chosen} oyunu kaldır","other":"{chosen} oyunu kaldır"},
 "Remove {label} command {index}": "{index}. komutu kaldır ({label})",
 "Remove {name}": "Kaldır: {name}",
 "Remove {name}?": "Kaldırılsın mı: {name}?",
@@ -4041,14 +4021,8 @@
 "Removed stale legacy service {legacy}": "Eski {legacy} hizmeti kaldırıldı",
 "Removed viewer {name}.": "İzleyici çıkarıldı: {name}.",
 "Removed when saved": "Kaydedilince kaldırılır",
-"Removed {deleted} of {total} game. Kept {names}: {error} || Removed {deleted} of {total} games. Kept {names}: {error}": {
-"one": "{deleted}/{total} oyun kaldırıldı. Kalanlar: {names}. {error}",
-"other": "{deleted}/{total} oyun kaldırıldı. Kalanlar: {names}. {error}"
-},
-"Removed {deleted} of {total} game; the others were already gone. || Removed {deleted} of {total} games; the others were already gone.": {
-"one": "{deleted}/{total} oyun kaldırıldı; diğerleri zaten yoktu.",
-"other": "{deleted}/{total} oyun kaldırıldı; diğerleri zaten yoktu."
-},
+"Removed {deleted} of {total} game. Kept {names}: {error} || Removed {deleted} of {total} games. Kept {names}: {error}": {"one":"{deleted}/{total} oyun kaldırıldı. Kalanlar: {names}. {error}","other":"{deleted}/{total} oyun kaldırıldı. Kalanlar: {names}. {error}"},
+"Removed {deleted} of {total} game; the others were already gone. || Removed {deleted} of {total} games; the others were already gone.": {"one":"{deleted}/{total} oyun kaldırıldı; diğerleri zaten yoktu.","other":"{deleted}/{total} oyun kaldırıldı; diğerleri zaten yoktu."},
 "Removed {what}.": "Kaldırıldı: {what}.",
 "Removes all devices, viewers and forwarded peripherals immediately. Running Work apps stay open and saved permissions remain on disk, but new attachments will require local approval until Rubylight restarts.": "Tüm cihazların, izleyicilerin ve yönlendirilen çevre birimlerinin bağlantısını hemen keser. İş’teki uygulamalar açık kalır ve kayıtlı izinler diskte korunur. Rubylight yeniden başlatılana kadar yeni bağlantılar bu bilgisayarda onaylanmalıdır.",
 "Removes the saved layout so it can no longer be restored manually from here. Automatic display restore after streams is unchanged.": "Kayıtlı düzeni siler; artık buradan elle geri yüklenemez. Yayınlardan sonraki otomatik geri yükleme değişmez.",
@@ -4188,10 +4162,7 @@
 "Restore removed games": "Kaldırılan oyunları geri yükle",
 "Restore the saved display layout": "Kayıtlı ekran düzenini geri yükleme",
 "Restore these settings?": "Bu ayarlar geri yüklensin mi?",
-"Restore {restoreKeys} game || Restore {restoreKeys} games": {
-"one": "{restoreKeys} oyunu geri yükle",
-"other": "{restoreKeys} oyunu geri yükle"
-},
+"Restore {restoreKeys} game || Restore {restoreKeys} games": {"one":"{restoreKeys} oyunu geri yükle","other":"{restoreKeys} oyunu geri yükle"},
 "Restore<span> saved layout</span>": "Geri yükle<span>: kayıtlı düzen</span>",
 "Restored after streaming. Per-device calibration profiles take priority when configured.": "Yayından sonra geri yüklenir. Ayarlanmışsa cihaza özel kalibrasyon profilleri önceliklidir.",
 "Restored {games}: the installed ones are back in your library.": "Geri yüklendi: {games}. Yüklü olanlar yeniden kitaplığınızda.",
@@ -4288,7 +4259,7 @@
 "Rubylight Microphone is already connected.": "Rubylight Microphone zaten bağlı.",
 "Rubylight Virtual Gamepad is switched off in Windows, so controllers don't work in games. Enable it in Device Manager under System devices.": "Rubylight Virtual Gamepad Windows’ta devre dışı, bu yüzden kumandalar oyunlarda çalışmıyor. Aygıt Yöneticisi’nde “Sistem aygıtları” altında etkinleştirin.",
 "Rubylight adds the virtual speakers that come with Steam. Windows keeps playing through the speakers it uses now.": "Rubylight, Steam ile gelen sanal hoparlörleri ekler. Windows sesi şu anda kullandığı hoparlörlerden çalmaya devam eder.",
-"Rubylight allows it. Windows then asks for your password once.": "Rubylight buna izin verir. Ardından Windows parolanızı bir kez sorar.",
+"Rubylight allows it. Windows may ask for your password.": "Rubylight buna izin verir. Windows parolanızı isteyebilir.",
 "Rubylight automatically uses a faster preset if frames would miss the frame rate.": "Kareler kare hızına yetişemeyecekse Rubylight otomatik olarak daha hızlı bir hazır ayar kullanır.",
 "Rubylight can change this in Windows": "Rubylight bunları Windows’ta değiştirebilir",
 "Rubylight can't keep a folder with # in its path: rename the folder, or unpack the release into another one": "Rubylight, yolunda # bulunan bir klasörü kullanamaz: klasörün adını değiştirin veya sürümü başka bir klasöre çıkarın",
@@ -4714,10 +4685,7 @@
 "Show fewer<span> of the token created {createdAt}</span>": "Daha az göster<span>, şu tarihte oluşturulan belirteç: {createdAt}</span>",
 "Show how": "Nasıl?",
 "Show it without them": "Onlar olmadan göster",
-"Show it || Show them": {
-"one": "Göster",
-"other": "Göster"
-},
+"Show it || Show them": {"one":"Göster","other":"Göster"},
 "Show its QR code": "QR kodunu göster",
 "Show more covers": "Daha fazla kapak göster",
 "Show older clips": "Daha eski klipleri göster",
@@ -4811,14 +4779,8 @@
 "Someone at this PC must approve each connection.": "Her bağlantıyı bu bilgisayarın başındaki biri onaylamalıdır.",
 "Someone is using Steam on the PC right now.": "Şu anda biri bilgisayarda Steam’i kullanıyor.",
 "Someone is using Steam on the PC right now. Try again when they are done.": "Şu anda biri bilgisayarda Steam’i kullanıyor. İşi bitince tekrar deneyin.",
-"Someone is watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident. || {viewerCount} people are watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident.": {
-"one": "Biri paylaşılan uygulamaları izliyor. Masaüstünün geri kalanı yanlışlıkla görülmesin diye önce onun bağlantısı kesilir.",
-"other": "{viewerCount} kişi paylaşılan uygulamaları izliyor. Masaüstünün geri kalanı yanlışlıkla görülmesin diye önce onların bağlantısı kesilir."
-},
-"Someone sees the whole desktop. Password prompts stay hidden from them. || {viewers} people see the whole desktop. Password prompts stay hidden from them.": {
-"one": "Biri tüm masaüstünü görüyor. Parola istemleri ondan gizli kalır.",
-"other": "{viewers} kişi tüm masaüstünü görüyor. Parola istemleri onlardan gizli kalır."
-},
+"Someone is watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident. || {viewerCount} people are watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident.": {"one":"Biri paylaşılan uygulamaları izliyor. Masaüstünün geri kalanı yanlışlıkla görülmesin diye önce onun bağlantısı kesilir.","other":"{viewerCount} kişi paylaşılan uygulamaları izliyor. Masaüstünün geri kalanı yanlışlıkla görülmesin diye önce onların bağlantısı kesilir."},
+"Someone sees the whole desktop. Password prompts stay hidden from them. || {viewers} people see the whole desktop. Password prompts stay hidden from them.": {"one":"Biri tüm masaüstünü görüyor. Parola istemleri ondan gizli kalır.","other":"{viewers} kişi tüm masaüstünü görüyor. Parola istemleri onlardan gizli kalır."},
 "Something needs a look": "Bir şeye bakmanız gerekiyor",
 "Something on the PC keeps switching the streamed display off, so Rubylight left your monitors on until the stream ends. Try the monitor layout “Extend (make stream primary)”, and close other programs that change the displays.": "PC’deki bir şey yayınlanan ekranı sürekli kapatıyor, bu yüzden Rubylight monitörlerinizi yayın bitene kadar açık bıraktı. “Genişlet (yayın birincil olsun)” düzenini deneyin ve ekranları değiştiren diğer programları kapatın.",
 "Something on the PC keeps switching the streamed display off. Rubylight switches it on again after a short wait. Close other programs that change the displays.": "PC’deki bir şey yayınlanan ekranı sürekli kapatıyor. Rubylight kısa bir süre bekleyip onu yeniden açar. Ekranları değiştiren diğer programları kapatın.",
@@ -4874,10 +4836,7 @@
 "Starting or closing": "Başlıyor veya kapanıyor",
 "Starting the app…": "Uygulama başlatılıyor…",
 "Starting the check": "Test başlatılıyor",
-"Starting the game for {players} player… || Starting the game for {players} players…": {
-"one": "Oyun {players} oyuncu için başlatılıyor…",
-"other": "Oyun {players} oyuncu için başlatılıyor…"
-},
+"Starting the game for {players} player… || Starting the game for {players} players…": {"one":"Oyun {players} oyuncu için başlatılıyor…","other":"Oyun {players} oyuncu için başlatılıyor…"},
 "Starting…": "Başlatılıyor…",
 "Starts on this PC (does not start a stream)": "Bu bilgisayarda başlar (yayın başlatmaz)",
 "Starts on this PC with the saved settings": "Kayıtlı ayarlarla bu bilgisayarda başlar",
@@ -4930,10 +4889,7 @@
 "Steam profile for Gamescope": "Gamescope için Steam profili",
 "Steam restarts with this account before a Steam game starts, which can take a minute. Usually set for one device under Devices, or for one game.": "Bir Steam oyunu başlamadan önce Steam bu hesapla yeniden başlar; bu bir dakika sürebilir. Genellikle “Cihazlar”da tek bir cihaz için veya tek bir oyun için ayarlanır.",
 "Steam status": "Steam durumu",
-"Steam still marks a game as running, but names none that runs. A crash can leave that behind. || Steam still marks {games} games as running, but names none that runs. A crash can leave that behind.": {
-"one": "Steam hâlâ {games} oyunu çalışıyor olarak gösteriyor ama çalışan bir oyun bildirmiyor. Bu, bir çökmeden sonra kalabilir.",
-"other": "Steam hâlâ {games} oyunu çalışıyor olarak gösteriyor ama çalışan bir oyun bildirmiyor. Bu, bir çökmeden sonra kalabilir."
-},
+"Steam still marks a game as running, but names none that runs. A crash can leave that behind. || Steam still marks {games} games as running, but names none that runs. A crash can leave that behind.": {"one":"Steam hâlâ {games} oyunu çalışıyor olarak gösteriyor ama çalışan bir oyun bildirmiyor. Bu, bir çökmeden sonra kalabilir.","other":"Steam hâlâ {games} oyunu çalışıyor olarak gösteriyor ama çalışan bir oyun bildirmiyor. Bu, bir çökmeden sonra kalabilir."},
 "Steam was not found on the PC.": "Bilgisayarda Steam bulunamadı.",
 "Steam was not found on this PC.": "Bu bilgisayarda Steam bulunamadı.",
 "Steam would ask for the password of the account that is signed in now, so it stays. Sign in to that account once more in Steam on the PC, with Remember me on.": "Steam şu anda giriş yapılmış hesabın parolasını isteyecekti, bu yüzden o hesap kalıyor. Bilgisayardaki Steam’de “Beni hatırla” açıkken o hesaba bir kez daha giriş yapın.",
@@ -5547,15 +5503,11 @@
 "The package family name {family} has characters a package name cannot have.": "{family} paket ailesi adında, bir paket adında olamayacak karakterler var.",
 "The page did not answer the offer in time.": "Sayfa teklifi zamanında yanıtlamadı.",
 "The page did not send its invite in time.": "Sayfa davetini zamanında göndermedi.",
-"The paired device is disconnected and removed. Each must pair again before it can stream. || All {count} paired devices are disconnected and removed. Each must pair again before it can stream.": {
-"one": "Eşleştirilmiş cihazın bağlantısı kesilir ve cihaz kaldırılır. Yayın alabilmesi için yeniden eşleştirilmesi gerekir.",
-"other": "Eşleştirilmiş {count} cihazın tümünün bağlantısı kesilir ve cihazlar kaldırılır. Yayın alabilmeleri için her birinin yeniden eşleştirilmesi gerekir."
-},
+"The paired device is disconnected and removed. Each must pair again before it can stream. || All {count} paired devices are disconnected and removed. Each must pair again before it can stream.": {"one":"Eşleştirilmiş cihazın bağlantısı kesilir ve cihaz kaldırılır. Yayın alabilmesi için yeniden eşleştirilmesi gerekir.","other":"Eşleştirilmiş {count} cihazın tümünün bağlantısı kesilir ve cihazlar kaldırılır. Yayın alabilmeleri için her birinin yeniden eşleştirilmesi gerekir."},
 "The paired devices could not be read: {readError}": "Eşleştirilmiş cihazlar okunamadı: {readError}",
 "The pairing request expired": "Eşleştirme isteğinin süresi doldu",
 "The pairing request was cancelled": "Eşleştirme isteği iptal edildi",
 "The part after <code/> is missing or cut short. Ask the host to send the link again.": "<code/> işaretinden sonraki bölüm yok veya yarım kalmış. Ev sahibinden bağlantıyı yeniden göndermesini isteyin.",
-"The password goes only to Windows. Rubylight doesn’t see or save it.": "Parola yalnızca Windows’a gider. Rubylight onu görmez ve kaydetmez.",
 "The passwords do not match.": "Parolalar eşleşmiyor.",
 "The path is too long.": "Yol çok uzun.",
 "The peer connection": "Eş bağlantısı",
@@ -5621,6 +5573,7 @@
 "The settings were saved, but the SteamGridDB API key was not stored ({error}). Enter it again.": "Ayarlar kaydedildi ama SteamGridDB API anahtarı saklanmadı ({error}). Yeniden girin.",
 "The shared display is unavailable. Waiting for it to return.": "Paylaşılan ekran kullanılamıyor. Geri gelmesi bekleniyor.",
 "The shortest delay. Uses the fastest encoder settings and keeps every frame small, so the picture is slightly less sharp.": "En kısa gecikme. En hızlı kodlayıcı ayarlarını kullanır ve her kareyi küçük tutar, bu yüzden görüntü biraz daha az keskindir.",
+"The sign-in window timed out. Try again.": "Oturum açma süresi doldu. Tekrar deneyin.",
 "The size Work opens with, on your device and in a browser. A larger picture needs a faster network and more of this PC’s processor or graphics card.": "Work’ün cihazınızda ve tarayıcıda açıldığı boyut. Daha büyük bir görüntü daha hızlı bir ağ ister ve bu bilgisayarın işlemcisini veya ekran kartını daha çok kullanır.",
 "The standard log file": "Standart günlük dosyası",
 "The start was cancelled.": "Başlatma iptal edildi.",
@@ -5759,7 +5712,7 @@
 "This PC streams without an NVIDIA GPU, so NVIDIA Reflex limits with front edge sync instead.": "Bu bilgisayar NVIDIA GPU olmadan yayın yapıyor, bu yüzden NVIDIA Reflex yerine ön kenar eşitleme ile sınırlanıyor.",
 "This PC takes no USB devices from other devices.": "Bu bilgisayar başka cihazlardan USB aygıtı kabul etmiyor.",
 "This PC uses Modern Standby, so Rubylight cannot put it to sleep.": "Bu bilgisayar Modern Bekleme kullanıyor, bu yüzden Rubylight onu uyutamaz.",
-"This PC was locked, so Windows could not ask for your password. Unlock it first.": "Bu bilgisayar kilitliydi, bu yüzden Windows parolanızı soramadı. Önce kilidini açın.",
+"This PC was locked. Unlock it and try again.": "Bu bilgisayar kilitliydi. Kilidi açıp tekrar deneyin.",
 "This PC's copies do not reach the device: it lacks the permission to read the clipboard here.": "Bu bilgisayarda kopyaladıklarınız cihaza ulaşmıyor: cihazın burada “Pano okuma” izni yok.",
 "This PC's default route could not be read{value}": "Bu bilgisayarın varsayılan yolu okunamadı{value}",
 "This PC's details": "Bu bilgisayarın ayrıntıları",
@@ -5931,10 +5884,7 @@
 "This tab is no longer signed in.": "Bu sekmenin oturumu artık açık değil.",
 "This tab is not signed in, or the console is open at an address missing from <a>Trusted web origins</a>.": "Bu sekmede oturum açık değil veya web arayüzü, <a>Güvenilen web kaynakları</a> ayarında bulunmayan bir adreste açık.",
 "This tip no longer applies. Nothing was changed.": "Bu ipucu artık geçerli değil. Hiçbir şey değiştirilmedi.",
-"This token includes {dangerCount} permission that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway? || This token includes {dangerCount} permissions that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway?": {
-"one": "Bu belirteç, Rubylight’tan çıkabilen veya onu yeniden başlatabilen, ayarları değiştirebilen ya da cihazları ve oyunları kaldırabilen {dangerCount} izin içeriyor. Belirteci elinde tutan herkes bunları parolanız olmadan yapabilir. Yine de oluşturulsun mu?",
-"other": "Bu belirteç, Rubylight’tan çıkabilen veya onu yeniden başlatabilen, ayarları değiştirebilen ya da cihazları ve oyunları kaldırabilen {dangerCount} izin içeriyor. Belirteci elinde tutan herkes bunları parolanız olmadan yapabilir. Yine de oluşturulsun mu?"
-},
+"This token includes {dangerCount} permission that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway? || This token includes {dangerCount} permissions that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway?": {"one":"Bu belirteç, Rubylight’tan çıkabilen veya onu yeniden başlatabilen, ayarları değiştirebilen ya da cihazları ve oyunları kaldırabilen {dangerCount} izin içeriyor. Belirteci elinde tutan herkes bunları parolanız olmadan yapabilir. Yine de oluşturulsun mu?","other":"Bu belirteç, Rubylight’tan çıkabilen veya onu yeniden başlatabilen, ayarları değiştirebilen ya da cihazları ve oyunları kaldırabilen {dangerCount} izin içeriyor. Belirteci elinde tutan herkes bunları parolanız olmadan yapabilir. Yine de oluşturulsun mu?"},
 "This version is already installed": "Bu sürüm zaten yüklü",
 "This version of Rubylight can’t keep your controller apart from the PC’s own, so the game stayed closed.": "Bu Rubylight sürümü kumandanızı bilgisayarınkilerden ayrı tutamadığı için oyun açılmadı.",
 "This version of the app has a known problem: {problem}. It can still connect.": "Uygulamanın bu sürümünde bilinen bir sorun var: {problem}. Yine de bağlanabilir.",
@@ -6152,10 +6102,7 @@
 "Up one folder": "Bir klasör yukarı",
 "Up to date": "Güncel",
 "Up to eight networks can run together. ZeroTier networks share a node. Removing a network disconnects its streams.": "Aynı anda en fazla sekiz ağ kullanılabilir. ZeroTier ağları ortak bir düğüm kullanır. Bir ağı kaldırdığınızda o ağdaki yayınlar kesilir.",
-"Up to {players} player. || Up to {players} players.": {
-"one": "En fazla {players} oyuncu.",
-"other": "En fazla {players} oyuncu."
-},
+"Up to {players} player. || Up to {players} players.": {"one":"En fazla {players} oyuncu.","other":"En fazla {players} oyuncu."},
 "Update a device": "Cihazı güncelleme",
 "Update available": "Güncelleme var",
 "Update check frequency": "Güncelleme denetleme sıklığı",
@@ -6295,10 +6242,7 @@
 "View-only devices can also use internet access and local approval without taking control.": "Yalnızca izleyen cihazlar da denetimi almadan internet erişimini ve yerel onayı kullanabilir.",
 "Viewer": "İzleyici",
 "Viewer joined": "İzleyici katıldı",
-"Viewer: {viewers} || Viewers: {viewers}": {
-"one": "İzleyici: {viewers}",
-"other": "İzleyiciler: {viewers}"
-},
+"Viewer: {viewers} || Viewers: {viewers}": {"one":"İzleyici: {viewers}","other":"İzleyiciler: {viewers}"},
 "Viewers see the entire private desktop, including prompts.": "İzleyiciler, onay istemleri dahil özel masaüstünün tamamını görür.",
 "Virtual": "Sanal",
 "Virtual audio device": "Sanal ses cihazı",
@@ -6332,6 +6276,7 @@
 "Vulkan layer registered.": "Vulkan katmanı kaydedildi.",
 "WGC needs a signed-in, unlocked Windows desktop. The host captured with Desktop Duplication instead, where timing and HDR can differ.": "WGC, oturumu ve kilidi açık bir Windows masaüstü gerektirir. Ana bilgisayar bunun yerine Desktop Duplication ile yakaladı; zamanlama ve HDR farklı olabilir.",
 "Wait a moment, then re-authorize to attach to the new Work generation.": "Biraz bekleyin ve İş oturumunun yeni nesline bağlanmak için yeniden yetki alın.",
+"Wait five seconds before asking Windows again.": "Windows’a tekrar sormadan önce beş saniye bekleyin.",
 "Wait for all app processes": "Tüm uygulama işlemlerini bekle",
 "Wait time after disconnect before restoring your monitors, allowing quick reconnects without screen flicker.": "Bağlantı kesildikten sonra monitörleriniz geri yüklenene kadar beklenen süre; ekran titremeden hızlıca yeniden bağlanabilirsiniz.",
 "Waiting for PC": "Bilgisayar bekleniyor",
@@ -6524,7 +6469,7 @@
 "Windows had no route to the device (for example, Wi-Fi or a mobile hotspot disconnected or changed subnet), so the host dropped packets until the connection returned.": "Windows’un cihaza giden bir yolu yoktu (örneğin Wi-Fi veya mobil erişim noktası koptu ya da alt ağ değişti), bu yüzden ana bilgisayar bağlantı geri gelene kadar paketleri attı.",
 "Windows injection": "Windows giriş ekleme",
 "Windows is changed for Work. Turning Work off puts it back.": "Windows, İş özelliği için ayarlandı. İş özelliği kapatılınca geri alınır.",
-"Windows is signing in. This can take up to a minute.": "Windows oturum açıyor. Bu bir dakika kadar sürebilir.",
+"Windows is signing in.": "Windows oturum açıyor.",
 "Windows keeps a history of what you copy or sends it to your other devices, and what is copied in Work could go along.": "Windows kopyaladıklarınızın geçmişini tutuyor veya bunları diğer cihazlarınıza gönderiyor, İş özelliğinde kopyalananlar da gidebilir.",
 "Windows keeps the controllers of this PC to your own session. Rubylight checks this again for each background game.": "Windows bu bilgisayarın kumandalarını sizin oturumunuzla sınırlıyor. Rubylight bunu her arka plan oyununda yeniden denetler.",
 "Windows kept switching a monitor back on during the stream, so it stays on until the stream ends. A monitor that loses its signal in standby or scans its inputs (Auto Scan) reconnects like this; turn that off on the monitor, or use the Extended layout.": "Windows yayın sırasında bir monitörü sürekli yeniden açtı, bu yüzden yayın bitene kadar açık kalır. Bekleme modunda sinyalini kaybeden veya girişlerini tarayan (Auto Scan) monitörler böyle yeniden bağlanır; bunu monitörde kapatın veya “Genişlet” düzenini kullanın.",
@@ -6535,7 +6480,6 @@
 "Windows may show an administrator confirmation prompt before applying this change.": "Windows, bu değişikliği uygulamadan önce bir yönetici onayı istemi gösterebilir.",
 "Windows needs your password": "Windows parolanıza ihtiyaç duyuyor",
 "Windows needs your password before Work can open.": "İş açılmadan önce Windows parolanıza ihtiyaç duyuyor.",
-"Windows needs your password each time Work opens, because Credential Guard is running on this PC.": "Bu bilgisayarda Credential Guard çalıştığı için Windows, İş her açıldığında parolanıza ihtiyaç duyar.",
 "Windows playback device to capture for this device when PC audio stays active or no virtual speakers are used.": "Ses bilgisayarda çalmaya devam ederken veya sanal hoparlör kullanılmadığında, bu cihaz için sesi yakalanacak Windows çalma cihazı.",
 "Windows playback device to capture when PC audio stays active or no virtual speakers are used. System default follows Windows.": "Ses bilgisayarda çalmaya devam ederken veya sanal hoparlör kullanılmadığında sesi yakalanacak Windows çalma cihazı. Sistem varsayılanı Windows’u izler.",
 "Windows plays through the virtual speakers that Work needs, so Work has no sound.": "Windows, İş özelliğinin ihtiyaç duyduğu sanal hoparlörlerden ses çalıyor, bu yüzden İş özelliğinin sesi yok.",
@@ -6703,7 +6647,6 @@
 "Work needs Windows 10 or 11.": "İş özelliği için Windows 10 veya 11 gerekiyor.",
 "Work needs Windows Pro, Education or Enterprise, and this PC has another edition.": "İş özelliği için Windows Pro, Education veya Enterprise gerekiyor ve bu bilgisayarda başka bir sürüm var.",
 "Work needs a supported desktop.": "İş istasyonu desteklenen bir masaüstü gerektirir.",
-"Work needs your Windows password": "İş için Windows parolanız gerekiyor",
 "Work negotiation unavailable": "İş oturumu için bağlantı ayarları belirlenemiyor",
 "Work opened and closed a private Linux desktop.": "İş özelliği özel bir Linux masaüstü açıp kapattı.",
 "Work opens without sound, because this PC could not keep it apart from its own.": "İş özelliği sessiz açılır, çünkü bu bilgisayar sesi kendi sesinden ayıramadı.",
@@ -7047,23 +6990,11 @@
 "{SYSTEM} kept taking the main screen back": "{SYSTEM} ana ekranı sürekli geri aldı",
 "{SYSTEM} refused to make the virtual display the main screen again": "{SYSTEM} sanal ekranı yeniden ana ekran yapmayı reddetti",
 "{adapter} is not an AMD, NVIDIA or Intel graphics card, and Rubylight encodes only on those. This PC also has {supported}: connect the monitor to it, choose it under Graphics card in the console's settings, or use WGC capture, then reconnect.": "{adapter} bir AMD, NVIDIA veya Intel ekran kartı değil ve Rubylight yalnızca bunlarda kodlama yapar. Bu bilgisayarda ayrıca şu var: {supported}. Monitörü ona bağlayın, web arayüzü ayarlarında “Ekran kartı” altından onu seçin veya WGC yakalamayı kullanın, sonra yeniden bağlanın.",
-"{added} game added. {existing} already in your library. || {added} games added. {existing} already in your library.": {
-"one": "{added} oyun eklendi. {existing} tanesi zaten kitaplığınızda.",
-"other": "{added} oyun eklendi. {existing} tanesi zaten kitaplığınızda."
-},
-"{added} game added. || {added} games added.": {
-"one": "{added} oyun eklendi.",
-"other": "{added} oyun eklendi."
-},
-"{added} of {mine} game in your library || {added} of {mine} games in your library": {
-"one": "{mine} oyundan {added} tanesi kitaplığınızda",
-"other": "{mine} oyundan {added} tanesi kitaplığınızda"
-},
+"{added} game added. {existing} already in your library. || {added} games added. {existing} already in your library.": {"one":"{added} oyun eklendi. {existing} tanesi zaten kitaplığınızda.","other":"{added} oyun eklendi. {existing} tanesi zaten kitaplığınızda."},
+"{added} game added. || {added} games added.": {"one":"{added} oyun eklendi.","other":"{added} oyun eklendi."},
+"{added} of {mine} game in your library || {added} of {mine} games in your library": {"one":"{mine} oyundan {added} tanesi kitaplığınızda","other":"{mine} oyundan {added} tanesi kitaplığınızda"},
 "{address}, UDP port {port}": "{address}, UDP portu {port}",
-"{applications} app || {applications} apps": {
-"one": "{applications} uygulama",
-"other": "{applications} uygulama"
-},
+"{applications} app || {applications} apps": {"one":"{applications} uygulama","other":"{applications} uygulama"},
 "{applications} of {maxWorkstationApplications}": "{applications}/{maxWorkstationApplications}",
 "{app} is running": "Çalışıyor: {app}",
 "{app} is running on this PC.": "Bu bilgisayarda çalışıyor: {app}.",
@@ -7091,10 +7022,7 @@
 "{chosen} selected": "{chosen} seçildi",
 "{chroma} {bitDepth}-bit": "{chroma} {bitDepth} bit",
 "{client} could not get it back": "{client} aygıtı geri alamadı",
-"{clips}{value} clip, {used} || {clips}{value} clips, {used}": {
-"one": "{clips}{value} klip, {used}",
-"other": "{clips}{value} klip, {used}"
-},
+"{clips}{value} clip, {used} || {clips}{value} clips, {used}": {"one":"{clips}{value} klip, {used}","other":"{clips}{value} klip, {used}"},
 "{codec} isn't offered to devices: its check crashed {crashes} times ({reason}). Rubylight tries it again after a restart.": "{codec} cihazlara sunulmuyor: denetimi {crashes} kez çöktü ({reason}). Rubylight yeniden başlatıldıktan sonra tekrar dener.",
 "{codec} isn't offered to devices: its check failed ({reason}). Rubylight checks it again after a graphics driver update or a restart.": "{codec} cihazlara sunulmuyor: denetimi başarısız oldu ({reason}). Rubylight, ekran sürücüsü güncellemesinden veya yeniden başlatmadan sonra yeniden denetler.",
 "{codec} isn't offered to devices: its check failed ({reason}). Rubylight tries it again while no stream runs.": "{codec} cihazlara sunulmuyor: denetimi başarısız oldu ({reason}). Rubylight yayın yokken tekrar dener.",
@@ -7105,41 +7033,20 @@
 "{couchMenuOpenWith} (not a choice)": "{couchMenuOpenWith} (geçerli seçenek değil)",
 "{count} USB/IP issues found.": "{count} USB/IP sorunu bulundu.",
 "{count} allowed": "{count} izin verildi",
-"{count} custom setting || {count} custom settings": {
-"one": "{count} özel ayar",
-"other": "{count} özel ayar"
-},
+"{count} custom setting || {count} custom settings": {"one":"{count} özel ayar","other":"{count} özel ayar"},
 "{count} customized": "{count} özelleştirildi",
-"{count} event || {count} events": {
-"one": "{count} olay",
-"other": "{count} olay"
-},
+"{count} event || {count} events": {"one":"{count} olay","other":"{count} olay"},
 "{count} installed": "{count} yüklü",
-"{count} process || {count} processes": {
-"one": "{count} işlem",
-"other": "{count} işlem"
-},
-"{count} setting || {count} settings": {
-"one": "{count} ayar",
-"other": "{count} ayar"
-},
-"{count} unsaved change is lost. Rubylight keeps its current settings. || {count} unsaved changes are lost. Rubylight keeps its current settings.": {
-"one": "{count} kaydedilmemiş değişiklik kaybolur. Rubylight geçerli ayarlarını korur.",
-"other": "{count} kaydedilmemiş değişiklik kaybolur. Rubylight geçerli ayarlarını korur."
-},
-"{count} unsaved change is lost. || {count} unsaved changes are lost.": {
-"one": "{count} kaydedilmemiş değişiklik kaybolur.",
-"other": "{count} kaydedilmemiş değişiklik kaybolur."
-},
+"{count} process || {count} processes": {"one":"{count} işlem","other":"{count} işlem"},
+"{count} setting || {count} settings": {"one":"{count} ayar","other":"{count} ayar"},
+"{count} unsaved change is lost. Rubylight keeps its current settings. || {count} unsaved changes are lost. Rubylight keeps its current settings.": {"one":"{count} kaydedilmemiş değişiklik kaybolur. Rubylight geçerli ayarlarını korur.","other":"{count} kaydedilmemiş değişiklik kaybolur. Rubylight geçerli ayarlarını korur."},
+"{count} unsaved change is lost. || {count} unsaved changes are lost.": {"one":"{count} kaydedilmemiş değişiklik kaybolur.","other":"{count} kaydedilmemiş değişiklik kaybolur."},
 "{count}. Open Home for the live stage.": "{count}. Canlı yayını görmek için “Ana sayfa”yı açın.",
 "{covers} covers written; covers only on this PC stay.": "{covers} kapak yazıldı; yalnızca bu bilgisayarda olan kapaklar kalır.",
 "{createdUnixMs} · {durationMs} · {codec} HDR · {clip}": "{createdUnixMs} · {durationMs} · {codec} HDR · {clip}",
 "{current} (not found)": "{current} (bulunamadı)",
 "{customized} customized": "{customized} özelleştirildi",
-"{days} day ago || {days} days ago": {
-"one": "{days} gün önce",
-"other": "{days} gün önce"
-},
+"{days} day ago || {days} days ago": {"one":"{days} gün önce","other":"{days} gün önce"},
 "{days} days ago": "{days} gün önce",
 "{ddManualRotation} (not an angle)": "{ddManualRotation} (geçerli açı değil)",
 "{ddManualRotation} is not an angle the host takes. Choose one.": "{ddManualRotation}, ana bilgisayarın kabul ettiği bir açı değil. Birini seçin.",
@@ -7147,16 +7054,10 @@
 "{ddVirtualDisplayScale} (not a scale)": "{ddVirtualDisplayScale} (geçerli ölçek değil)",
 "{ddVirtualDisplayScale} is not a scale the host takes. Choose one.": "{ddVirtualDisplayScale}, ana bilgisayarın kabul ettiği bir ölçek değil. Birini seçin.",
 "{decodeMs} ms": "{decodeMs} ms",
-"{devices} device profile || {devices} device profiles": {
-"one": "{devices} cihaz profili",
-"other": "{devices} cihaz profili"
-},
+"{devices} device profile || {devices} device profiles": {"one":"{devices} cihaz profili","other":"{devices} cihaz profili"},
 "{device} left {title}. The game stays open for a few minutes so that the device can come back.": "{device} oyundan ayrıldı: {title}. Cihaz geri dönebilsin diye oyun birkaç dakika açık kalır.",
 "{device} plays {title} in its own Windows session. You don’t see or hear it on this PC.": "{device} kendi Windows oturumunda oynuyor: {title}. Bu bilgisayarda onu görmez ve duymazsınız.",
-"{displays} display || {displays} displays": {
-"one": "{displays} ekran",
-"other": "{displays} ekran"
-},
+"{displays} display || {displays} displays": {"one":"{displays} ekran","other":"{displays} ekran"},
 "{done} This changes the saved display setting for this PC.": "{done} Bu, bu bilgisayarın kayıtlı ekran ayarını değiştirir.",
 "{duration} played": "{duration} oynandı",
 "{duration} streamed recently": "Son yayınların süresi {duration}",
@@ -7174,25 +7075,16 @@
 "{framesDropped} dropped": "{framesDropped} atıldı",
 "{free} free slots": "{free} boş yer",
 "{friendlyName} (Primary)": "{friendlyName} (Birincil)",
-"{friends} invited device || {friends} invited devices": {
-"one": "{friends} davetli cihaz",
-"other": "{friends} davetli cihaz"
-},
+"{friends} invited device || {friends} invited devices": {"one":"{friends} davetli cihaz","other":"{friends} davetli cihaz"},
 "{from} did not bring what was expected on {device}. Go back to {toKbps}?": "{from}, {device} cihazında bekleneni vermedi. {toKbps} ayarına dönülsün mü?",
 "{f} fps": "{f} fps",
 "{gameCheckCount} checked when a background game starts": "{gameCheckCount} arka plan oyunu başlarken denetlenir",
-"{gameCount} game, kept in step while Playnite runs{plugin} || {gameCount} games, kept in step while Playnite runs{plugin}": {
-"one": "{gameCount} oyun, Playnite çalıştıkça güncel tutulur{plugin}",
-"other": "{gameCount} oyun, Playnite çalıştıkça güncel tutulur{plugin}"
-},
+"{gameCount} game, kept in step while Playnite runs{plugin} || {gameCount} games, kept in step while Playnite runs{plugin}": {"one":"{gameCount} oyun, Playnite çalıştıkça güncel tutulur{plugin}","other":"{gameCount} oyun, Playnite çalıştıkça güncel tutulur{plugin}"},
 "{gamepad} (not a choice)": "{gamepad} (geçerli seçenek değil)",
 "{game} on {device}{more}": "{game} · {device}{more}",
 "{gb} GB": "{gb} GB",
 "{grantedDevices} of {count} devices with saved Work access. Game permissions are separate.": "{count} cihazdan {grantedDevices} tanesinin kayıtlı İş erişimi var. Oyun izinleri ayrıdır.",
-"{history} session, newest first || {history} sessions, newest first": {
-"one": "{history} oturum, en yeniler önce",
-"other": "{history} oturum, en yeniler önce"
-},
+"{history} session, newest first || {history} sessions, newest first": {"one":"{history} oturum, en yeniler önce","other":"{history} oturum, en yeniler önce"},
 "{hours} h {minutes} min": "{hours} sa {minutes} dk",
 "{hours}h {remMins}m left": "{hours} sa {remMins} dk kaldı",
 "{id} (no longer shared)": "{id} (artık paylaşılmıyor)",
@@ -7200,14 +7092,8 @@
 "{index} of {count} in the library": "Kitaplıkta {index}/{count}",
 "{inputReleaseShortcutLabel} gives the keyboard back to this page": "{inputReleaseShortcutLabel} klavyeyi bu sayfaya geri verir",
 "{installedVersion} (expected {expectedVersion})": "{installedVersion} (beklenen {expectedVersion})",
-"{invalid} needs correction || {invalid} need correction": {
-"one": "{invalid} değer düzeltilmeli",
-"other": "{invalid} değer düzeltilmeli"
-},
-"{invalid} problem || {invalid} problems": {
-"one": "{invalid} sorun",
-"other": "{invalid} sorun"
-},
+"{invalid} needs correction || {invalid} need correction": {"one":"{invalid} değer düzeltilmeli","other":"{invalid} değer düzeltilmeli"},
+"{invalid} problem || {invalid} problems": {"one":"{invalid} sorun","other":"{invalid} sorun"},
 "{ipv6Pinholes} ports open with {ipv6Method}": "{ipv6Method} ile {ipv6Pinholes} port açık",
 "{jitterMs} ms jitter": "{jitterMs} ms jitter",
 "{kbps} Mbps": "{kbps} Mbps",
@@ -7240,29 +7126,17 @@
 "{label}, time of day": "{label}, saat",
 "{label}: {ms} ms ({share})": "{label}: {ms} ms ({share})",
 "{leftovers} found": "{leftovers} bulundu",
-"{links} unused link || {links} unused links": {
-"one": "{links} kullanılmamış bağlantı",
-"other": "{links} kullanılmamış bağlantı"
-},
-"{list} game || {list} games": {
-"one": "{list} oyun",
-"other": "{list} oyun"
-},
+"{links} unused link || {links} unused links": {"one":"{links} kullanılmamış bağlantı","other":"{links} kullanılmamış bağlantı"},
+"{list} game || {list} games": {"one":"{list} oyun","other":"{list} oyun"},
 "{ltrFrames} (not a choice)": "{ltrFrames} (geçerli seçenek değil)",
 "{mbps} Mbps": "{mbps} Mbps",
 "{meanFps} of {fps} fps": "{meanFps}/{fps} fps",
 "{message} Your edits are not saved yet, and saving them undoes that change. To see it first, cancel and discard your edits.": "{message} Düzenlemeleriniz henüz kaydedilmedi; kaydederseniz o değişiklik geri alınır. Önce onu görmek için iptal edin ve düzenlemelerinizi geri alın.",
 "{message} Your edits are not saved yet.": "{message} Düzenlemeleriniz henüz kaydedilmedi.",
 "{method} No monitor is on; streams use the virtual display.": "{method} Açık monitör yok; yayınlar sanal ekranı kullanır.",
-"{method} {displays} display found. || {method} {displays} displays found.": {
-"one": "{method} {displays} ekran bulundu.",
-"other": "{method} {displays} ekran bulundu."
-},
+"{method} {displays} display found. || {method} {displays} displays found.": {"one":"{method} {displays} ekran bulundu.","other":"{method} {displays} ekran bulundu."},
 "{method} {path} (host sign-in only)": "{method} {path} (yalnızca ana bilgisayar oturumu)",
-"{mine} game, all in your library || {mine} games, all in your library": {
-"one": "{mine} oyun, kitaplığınızda",
-"other": "{mine} oyun, tümü kitaplığınızda"
-},
+"{mine} game, all in your library || {mine} games, all in your library": {"one":"{mine} oyun, kitaplığınızda","other":"{mine} oyun, tümü kitaplığınızda"},
 "{mins}m {padStart}s left": "{mins} dk {padStart} sn kaldı",
 "{minutes} min": "{minutes} dk",
 "{minutes} min {seconds} s": "{minutes} dk {seconds} sn",
@@ -7270,10 +7144,7 @@
 "{min}–{max} fps Work capture cap": "İş oturumunda görüntü yakalama sınırı {min}–{max} fps",
 "{min}–{max}% of Work CPU allocation": "İş için ayrılan işlemci kaynaklarının %{min}–%{max} kadarı",
 "{min}–{max}% provider-enforced Work GPU cap": "Sağlayıcının İş için uyguladığı GPU sınırı %{min}–%{max}",
-"{monitorsCovered} display || {monitorsCovered} displays": {
-"one": "{monitorsCovered} ekran",
-"other": "{monitorsCovered} ekran"
-},
+"{monitorsCovered} display || {monitorsCovered} displays": {"one":"{monitorsCovered} ekran","other":"{monitorsCovered} ekran"},
 "{ms} ms": "{ms} ms",
 "{name} (Split screen)": "{name} (Bölünmüş ekran)",
 "{name} failed ({error}) and is off until the capture restarts; the stream continues without it. Update the NVIDIA driver, or turn {name} off for this app.": "{name} başarısız oldu ({error}) ve yakalama yeniden başlayana kadar kapalı; yayın onsuz sürüyor. NVIDIA sürücüsünü güncelleyin veya bu uygulama için {name} özelliğini kapatın.",
@@ -7316,34 +7187,22 @@
 "{pass} passed": "{pass} geçti",
 "{path} is listed twice.": "İki kez listelenmiş: {path}.",
 "{pending} devices are waiting. Enter a PIN only for a device you recognize.": "{pending} cihaz bekliyor. PIN’i yalnızca tanıdığınız bir cihaz için girin.",
-"{pending} unsaved change || {pending} unsaved changes": {
-"one": "{pending} kaydedilmemiş değişiklik",
-"other": "{pending} kaydedilmemiş değişiklik"
-},
+"{pending} unsaved change || {pending} unsaved changes": {"one":"{pending} kaydedilmemiş değişiklik","other":"{pending} kaydedilmemiş değişiklik"},
 "{percent}% in {stageWords}": "{stageWords}: %{percent}",
-"{peripherals} peripheral || {peripherals} peripherals": {
-"one": "{peripherals} çevre birimi",
-"other": "{peripherals} çevre birimi"
-},
+"{peripherals} peripheral || {peripherals} peripherals": {"one":"{peripherals} çevre birimi","other":"{peripherals} çevre birimi"},
 "{permissions} on {paths}": "{paths} için {permissions}",
 "{permission} · expires {expires}": "{permission} · bitiş: {expires}",
 "{picked} chosen": "{picked} seçildi",
 "{position} of {total}": "{position}/{total}",
 "{preset} (not a preset)": "{preset} (geçerli hazır ayar değil)",
-"{problems} problem — <button>Review</button> || {problems} problems — <button>Review</button>": {
-"one": "{problems} sorun — <button>İncele</button>",
-"other": "{problems} sorun — <button>İncele</button>"
-},
+"{problems} problem — <button>Review</button> || {problems} problems — <button>Review</button>": {"one":"{problems} sorun — <button>İncele</button>","other":"{problems} sorun — <button>İncele</button>"},
 "{published} of {devices} can find this PC": "{published}/{devices} cihaz bu bilgisayarı bulabilir",
 "{queuedVersion} installs when that stream ends: {waitingFor} Install now doesn’t wait and ends it.": "{queuedVersion}, şu yayın bitince yüklenir: {waitingFor} “Şimdi yükle” beklemez ve yayını bitirir.",
 "{queuedVersion} is queued. Waiting for the PC to be idle. Disconnect devices and close the running app to continue, or choose Install now.": "{queuedVersion} sırada. Bilgisayarın boşta kalması bekleniyor. Devam etmek için cihazların bağlantısını kesip çalışan uygulamayı kapatın veya “Şimdi yükle”yi seçin.",
 "{ramMiB} MiB fits the full {ringSeconds} s up to ~{fullDurationMaxMbps} Mbps (holds ~{secs50} s at 50 Mbps, ~{secs100} s at 100 Mbps).": "{ramMiB} MiB, ~{fullDurationMaxMbps} Mbps'ye kadar tam {ringSeconds} sn sığdırır (50 Mbps'de ~{secs50} sn, 100 Mbps'de ~{secs100} sn tutar).",
 "{ramMiB} MiB fits the full {ringSeconds} s up to ~{fullDurationMaxMbps} Mbps (uses ~{ram50} MiB at 50 Mbps, ~{ram100} MiB at 100 Mbps).": "{ramMiB} MiB, ~{fullDurationMaxMbps} Mbps'ye kadar tam {ringSeconds} sn sığdırır (50 Mbps'de ~{ram50} MiB, 100 Mbps'de ~{ram100} MiB kullanır).",
 "{ramMiB} MiB fits the full {ringSeconds} s up to ~{fullDurationMaxMbps} Mbps (uses ~{ram50} MiB at 50 Mbps; holds ~{secs100} s at 100 Mbps, ~{secs150} s at 150 Mbps).": "{ramMiB} MiB, ~{fullDurationMaxMbps} Mbps'ye kadar tam {ringSeconds} sn sığdırır (50 Mbps'de ~{ram50} MiB kullanır; 100 Mbps'de ~{secs100} sn, 150 Mbps'de ~{secs150} sn tutar).",
-"{ready} check ready{value} || {ready} checks ready{value}": {
-"one": "{ready} denetim hazır{value}",
-"other": "{ready} denetim hazır{value}"
-},
+"{ready} check ready{value} || {ready} checks ready{value}": {"one":"{ready} denetim hazır{value}","other":"{ready} denetim hazır{value}"},
 "{reason} The presets and raw settings still work.": "{reason} Hazır ayarlar ve ham ayarlar yine de çalışır.",
 "{reason} To stream as usual, turn off Stream in the background for this device or game in Rubylight’s console.": "{reason} Her zamanki gibi yayın almak için Rubylight web arayüzünde bu cihazın veya oyunun “Arka planda yayın” ayarını kapatın.",
 "{receivedText} characters": "{receivedText} karakter",
@@ -7353,26 +7212,14 @@
 "{remainingSeconds} left · Filtered logs · Suggestions": "{remainingSeconds} kaldı · Filtrelenmiş günlükler · Öneriler",
 "{remainingSeconds} left · Press <hotkey/> to take over.": "{remainingSeconds} kaldı · Denetimi almak için <hotkey/> tuşlarına basın.",
 "{remainingSeconds} left · Suggestions": "{remainingSeconds} kaldı · Öneriler",
-"{removed} game you removed stays out of your library. || {removed} games you removed stay out of your library.": {
-"one": "Kaldırdığınız {removed} oyun kitaplığınıza alınmaz.",
-"other": "Kaldırdığınız {removed} oyun kitaplığınıza alınmaz."
-},
+"{removed} game you removed stays out of your library. || {removed} games you removed stay out of your library.": {"one":"Kaldırdığınız {removed} oyun kitaplığınıza alınmaz.","other":"Kaldırdığınız {removed} oyun kitaplığınıza alınmaz."},
 "{requests} more waiting.": "{requests} istek daha bekliyor.",
 "{requiredPendingCount} being checked": "{requiredPendingCount} denetleniyor",
 "{requiredPendingCount} checked when you turn on Work": "İş özelliğini açtığınızda {requiredPendingCount} öğe denetlenir",
 "{requiredPendingCount} not confirmed yet": "{requiredPendingCount} henüz doğrulanmadı",
-"{restored} game || {restored} games": {
-"one": "{restored} oyun",
-"other": "{restored} oyun"
-},
-"{resultCount} setting across all tabs || {resultCount} settings across all tabs": {
-"one": "Tüm sekmelerde {resultCount} ayar",
-"other": "Tüm sekmelerde {resultCount} ayar"
-},
-"{resultCount} setting matching “{query}” || {resultCount} settings matching “{query}”": {
-"one": "“{query}” ile eşleşen {resultCount} ayar",
-"other": "“{query}” ile eşleşen {resultCount} ayar"
-},
+"{restored} game || {restored} games": {"one":"{restored} oyun","other":"{restored} oyun"},
+"{resultCount} setting across all tabs || {resultCount} settings across all tabs": {"one":"Tüm sekmelerde {resultCount} ayar","other":"Tüm sekmelerde {resultCount} ayar"},
+"{resultCount} setting matching “{query}” || {resultCount} settings matching “{query}”": {"one":"“{query}” ile eşleşen {resultCount} ayar","other":"“{query}” ile eşleşen {resultCount} ayar"},
 "{ringBufferedSecs} s of {ringCapacitySecs} s": "{ringBufferedSecs}/{ringCapacitySecs} sn",
 "{round} KB": "{round} KB",
 "{round} MB": "{round} MB",
@@ -7384,14 +7231,8 @@
 "{savedFiles} of {files} files": "{savedFiles}/{files} dosya",
 "{savedReg} of {reg} registry keys": "{savedReg}/{reg} kayıt defteri anahtarı",
 "{scale} scale": "{scale} ölçek",
-"{scopes} path || {scopes} paths": {
-"one": "{scopes} yol",
-"other": "{scopes} yol"
-},
-"{seated} of {players} player · {slots} || {seated} of {players} players · {slots}": {
-"one": "{seated}/{players} oyuncu · {slots}",
-"other": "{seated}/{players} oyuncu · {slots}"
-},
+"{scopes} path || {scopes} paths": {"one":"{scopes} yol","other":"{scopes} yol"},
+"{seated} of {players} player · {slots} || {seated} of {players} players · {slots}": {"one":"{seated}/{players} oyuncu · {slots}","other":"{seated}/{players} oyuncu · {slots}"},
 "{secondsLeft} s left": "{secondsLeft} sn kaldı",
 "{seconds} ago": "{seconds} önce",
 "{seconds} s": "{seconds} sn",
@@ -7399,36 +7240,15 @@
 "{selected} selected <span>Names and covers can be changed later.</span>": "{selected} seçildi <span>Adlar ve kapaklar sonra değiştirilebilir.</span>",
 "{session} at {remoteAddress} must sign in again to use the console.": "{session} ({remoteAddress}), web arayüzünü kullanmak için yeniden oturum açmalıdır.",
 "{session} must sign in again to use the console.": "{session}, web arayüzünü kullanmak için yeniden oturum açmalıdır.",
-"{settings} setting || {settings} settings": {
-"one": "{settings} ayar",
-"other": "{settings} ayar"
-},
-"{settings} setting, {own} set here || {settings} settings, {own} set here": {
-"one": "{settings} ayar, {own} tanesi burada yapıldı",
-"other": "{settings} ayar, {own} tanesi burada yapıldı"
-},
+"{settings} setting || {settings} settings": {"one":"{settings} ayar","other":"{settings} ayar"},
+"{settings} setting, {own} set here || {settings} settings, {own} set here": {"one":"{settings} ayar, {own} tanesi burada yapıldı","other":"{settings} ayar, {own} tanesi burada yapıldı"},
 "{sharedFolders} of {maxWorkstationSharedFolders}": "{sharedFolders}/{maxWorkstationSharedFolders}",
-"{sharedFolders} shared folder || {sharedFolders} shared folders": {
-"one": "{sharedFolders} paylaşılan klasör",
-"other": "{sharedFolders} paylaşılan klasör"
-},
+"{sharedFolders} shared folder || {sharedFolders} shared folders": {"one":"{sharedFolders} paylaşılan klasör","other":"{sharedFolders} paylaşılan klasör"},
 "{shown} Mbps": "{shown} Mbps",
-"{shown} of {apps} game || {shown} of {apps} games": {
-"one": "{shown}/{apps} oyun",
-"other": "{shown}/{apps} oyun"
-},
-"{sinks} output found. Default is {name}. || {sinks} outputs found. Default is {name}.": {
-"one": "{sinks} çıkış bulundu. Varsayılan: {name}.",
-"other": "{sinks} çıkış bulundu. Varsayılan: {name}."
-},
-"{sinks} output found. || {sinks} outputs found.": {
-"one": "{sinks} çıkış bulundu.",
-"other": "{sinks} çıkış bulundu."
-},
-"{size} permission || {size} permissions": {
-"one": "{size} izin",
-"other": "{size} izin"
-},
+"{shown} of {apps} game || {shown} of {apps} games": {"one":"{shown}/{apps} oyun","other":"{shown}/{apps} oyun"},
+"{sinks} output found. Default is {name}. || {sinks} outputs found. Default is {name}.": {"one":"{sinks} çıkış bulundu. Varsayılan: {name}.","other":"{sinks} çıkış bulundu. Varsayılan: {name}."},
+"{sinks} output found. || {sinks} outputs found.": {"one":"{sinks} çıkış bulundu.","other":"{sinks} çıkış bulundu."},
+"{size} permission || {size} permissions": {"one":"{size} izin","other":"{size} izin"},
 "{size} · {refresh} Hz": "{size} · {refresh} Hz",
 "{sourceMhz} → {captureMhz} → {submitMhz} → {outputMhz} fps": "{sourceMhz} → {captureMhz} → {submitMhz} → {outputMhz} fps",
 "{streamPreset} (not a preset)": "{streamPreset} (geçerli hazır ayar değil)",
@@ -7442,10 +7262,7 @@
 "{title} is paused on this PC{value}{by}. It stays paused until you resume it here or from the device that paused it, a device with Host control resumes it, or a stream of it starts.": "{title} bu bilgisayarda{value}{by} duraklatıldı. Siz buradan ya da duraklatan cihazdan sürdürene, “Ana bilgisayar denetimi” izni olan bir cihaz sürdürene veya oyunun yayını başlayana kadar duraklatılmış kalır.",
 "{title}, running": "{title}, çalışıyor",
 "{tokens} tokens": "{tokens} belirteç",
-"{total} match || {total} matches": {
-"one": "{total} eşleşme",
-"other": "{total} eşleşme"
-},
+"{total} match || {total} matches": {"one":"{total} eşleşme","other":"{total} eşleşme"},
 "{unknownKeys} stored": "{unknownKeys} kayıtlı",
 "{unknown} unknown": "{unknown} bilinmiyor",
 "{unsaved} unsaved": "{unsaved} kaydedilmedi",
@@ -7474,14 +7291,8 @@
 "{value}: restarts, so the network drops for a few seconds": "{value}: yeniden başlar, bu yüzden ağ birkaç saniye kesilir",
 "{value}: wake from Modern Standby": "{value}: Modern Bekleme’den uyandır",
 "{value}: wake on magic packet": "{value}: sihirli paketle uyandır",
-"{viewerCount} viewer || {viewerCount} viewers": {
-"one": "{viewerCount} izleyici",
-"other": "{viewerCount} izleyici"
-},
-"{watching} guest is watching through this link right now. Revoking it disconnects them from the stream. || {watching} guests are watching through this link right now. Revoking it disconnects them all from the stream.": {
-"one": "Şu anda {watching} konuk bu bağlantıyla izliyor. İptal etmek onun yayın bağlantısını keser.",
-"other": "Şu anda {watching} konuk bu bağlantıyla izliyor. İptal etmek hepsinin yayın bağlantısını keser."
-},
+"{viewerCount} viewer || {viewerCount} viewers": {"one":"{viewerCount} izleyici","other":"{viewerCount} izleyici"},
+"{watching} guest is watching through this link right now. Revoking it disconnects them from the stream. || {watching} guests are watching through this link right now. Revoking it disconnects them all from the stream.": {"one":"Şu anda {watching} konuk bu bağlantıyla izliyor. İptal etmek onun yayın bağlantısını keser.","other":"Şu anda {watching} konuk bu bağlantıyla izliyor. İptal etmek hepsinin yayın bağlantısını keser."},
 "{watching} watching": "{watching} izliyor",
 "{welcome} is paired.": "{welcome} eşleştirildi.",
 "{what} did not happen within {ms} s.": "{what} {ms} saniye içinde gerçekleşmedi.",

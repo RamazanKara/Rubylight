@@ -1558,6 +1558,12 @@ test('a missing Windows password is one press, and the page follows the question
     assert.equal(body.match(/<button/g).length, 1);
     assert.doesNotMatch(body, /needs attention|Blocked|sign out/i);
   }
+  const elsewhere = panel({ setup_state: 'blocked', obstacles: [{
+    id: 'password', blocks: true, solver: 'person', detail: 'Windows needs your password before Work can open.',
+    action: { label: 'Open Work in the Rubylight console on this PC.' },
+  }] });
+  assert.match(elsewhere, /Open Work in the Rubylight console on this PC/);
+  assert.doesNotMatch(elsewhere, /<button|A small window opens/);
   // With more in the way the list leads, and the password is one of its rows.
   const encoder = { id: 'encoder', blocks: true, detail: 'No encoder.', action: { label: 'Open the encoder settings', open: 'encoder' } };
   assert.match(panel({ setup_state: 'blocked', obstacles: [password('Windows needs it.'), encoder] }), /Work setup needs attention/);
@@ -1567,6 +1573,7 @@ test('a missing Windows password is one press, and the page follows the question
   for (const [asking, heading] of Object.entries(said)) {
     const body = panel({ setup_state: 'checking', setup_message: 'Checks.', asking, obstacles: [] });
     assert.match(body, heading);
+    if (asking === 'windows') assert.match(body, /If Windows offers to remember your password, you decide/);
     assert.doesNotMatch(body, /Checking|Checks\.|<button/, asking);
   }
   assert.match(panel({ setup_state: 'checking', setup_message: 'Checks.', asking: 'from_a_newer_host' }), /Checks\./);

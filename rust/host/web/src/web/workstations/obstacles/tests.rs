@@ -125,7 +125,7 @@ fn one_yes_changes_exactly_what_the_list_names() {
     }
     d.children = Some(false);
     let all = list(on_windows(&d), &work(&policy));
-    assert!(all[0].action.label.contains("asks for your password once"));
+    assert!(all[0].action.label.contains("may ask for your password"));
     assert!(
         one_press(&all).unwrap()["changes"]
             .as_array()

@@ -1540,7 +1540,7 @@
   "mcp_troubleshooting_enabled": "Permitir que un asistente de IA busque problemas de transmisión",
   "work_password": {
     "title": "Windows necesita tu contraseña",
-    "text": "Rubylight está abriendo un segundo escritorio en este PC. Windows pide tu contraseña en su propia ventana, y solo Windows ve lo que escribes.",
+    "text": "Rubylight está abriendo un segundo escritorio en este PC. Windows pide tu contraseña en su propia ventana.",
     "button": "Introducir la contraseña"
   }
 }

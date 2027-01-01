@@ -1543,7 +1543,7 @@
   "mcp_troubleshooting_enabled": "KI-Assistent darf Streamprobleme suchen",
   "work_password": {
     "title": "Windows braucht dein Passwort",
-    "text": "Rubylight öffnet auf diesem PC einen zweiten Desktop. Windows fragt in einem eigenen Fenster nach deinem Passwort, und nur Windows sieht, was du eingibst.",
+    "text": "Rubylight öffnet auf diesem PC einen zweiten Desktop. Windows fragt in einem eigenen Fenster nach deinem Passwort.",
     "button": "Passwort eingeben"
   }
 }

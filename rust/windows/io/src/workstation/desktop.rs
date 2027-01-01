@@ -21,6 +21,7 @@
 //! The 2026-12-21 update reports fixed refusal codes for supervised startup.
 //! The 2026-12-22 update names the failing step and its Windows status number.
 //! The 2027-01-01 update lets Windows ask for the password itself, after a press in our own window.
+//! 2027-01-01: require server authentication and recheck the local route after the press.
 //! The child-session API is documented by Microsoft at
 //! <https://learn.microsoft.com/windows/win32/termserv/child-sessions>.
 
@@ -58,7 +59,6 @@ use windows::{
             COLORREF, ERROR_CLASS_ALREADY_EXISTS, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT,
             VARIANT_BOOL, VARIANT_FALSE, VARIANT_TRUE, WPARAM,
         },
-        Security::Authentication::Identity::{GetUserNameExW, NameSamCompatible},
         System::{
             Com::{
                 DISPATCH_FLAGS, DISPATCH_METHOD, DISPATCH_PROPERTYGET, DISPATCH_PROPERTYPUT,
@@ -86,7 +86,7 @@ use windows::{
             SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_SHOW, SetLayeredWindowAttributes, SetTimer,
             ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_CLOSE, WM_DESTROY, WM_QUIT, WM_TIMER,
             WNDCLASSW, WS_CHILD, WS_DISABLED, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-            WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+            WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
         },
     },
     core::{
@@ -191,10 +191,17 @@ pub struct ClientOptionsVtable {
 }
 
 impl ClientOptions {
-    fn configure(&self, prompt: bool) -> Result<()> {
+    fn configure(&self, prompt: bool, setup: bool) -> Result<()> {
         let v = self.vtable();
         for (name, put, get, enabled) in [
-            ("AllowCredentialSaving", v.save, v.saving_enabled, false),
+            // This only lets Windows show its own optional checkbox. Never
+            // select it, access a credential, or offer it during diagnostics.
+            (
+                "AllowCredentialSaving",
+                v.save,
+                v.saving_enabled,
+                prompt && setup,
+            ),
             ("PromptForCredentials", v.prompt, v.prompt_enabled, prompt),
             ("AllowPromptingForCredentials", v.allow, v.allowed, prompt),
         ] {
@@ -268,6 +275,22 @@ impl Variant {
                 VT_UINT => Ok(i32::try_from(value.Anonymous.uintVal)?),
                 _ => bail!("expected an integer from the RDP control"),
             }
+        }
+    }
+
+    fn is_text(&self, expected: &str) -> bool {
+        // SAFETY: only a tagged BSTR is read, and only while this variant lives.
+        unsafe {
+            let value = &*self.0.Anonymous.Anonymous;
+            value.vt == VT_BSTR && *value.Anonymous.bstrVal == expected
+        }
+    }
+
+    fn enabled(&self) -> bool {
+        // SAFETY: the tag guards the boolean union member.
+        unsafe {
+            let value = &*self.0.Anonymous.Anonymous;
+            value.vt == VT_BOOL && value.Anonymous.boolVal == VARIANT_TRUE
         }
     }
 
@@ -509,6 +532,31 @@ impl Rdp {
             .ok()
             .with_context(|| format!("setting {name}"))
     }
+    fn extended_value(&self, property: &str) -> Result<Variant> {
+        let name = BSTR::from(property);
+        let mut returned = Variant(VARIANT::default());
+        // SAFETY: name is live and returned owns the initialized output.
+        unsafe {
+            self.extended
+                .get_property(name.as_ptr(), &mut returned.0)
+                .ok()?
+        };
+        Ok(returned)
+    }
+
+    fn check_destination(&self) -> Result<()> {
+        let advanced = get(&self.control, "AdvancedSettings9")?.into_dispatch()?;
+        ensure!(
+            get(&self.control, "Server")?.is_text("127.0.0.1")
+                && get(&advanced, "RDPPort")?.as_i32()? == i32::from(RDP_PORT)
+                && get(&advanced, "AuthenticationLevel")?.as_i32()? == 1
+                && get(&advanced, "EnableCredSspSupport")?.enabled()
+                && self.extended_value("ConnectToChildSession")?.enabled(),
+            "the control did not retain the authenticated local child route"
+        );
+        Ok(())
+    }
+
     fn check_routes(&self, silent_probe: bool, microphone: bool) -> Result<()> {
         self.check_audio(silent_probe.then_some(NO_AUDIO_DEVICE), microphone)
     }
@@ -538,20 +586,10 @@ impl Rdp {
             expected.push(("AudioPlaybackDevice", playback));
         }
         for (property, expected) in expected {
-            let name = BSTR::from(property);
-            let mut returned = Variant(VARIANT::default());
-            // SAFETY: name is live and returned owns the initialized output.
-            // Only access the string when COM has supplied a VT_BSTR.
-            unsafe {
-                self.extended
-                    .get_property(name.as_ptr(), &mut returned.0)
-                    .ok()?;
-                let value = &*returned.0.Anonymous.Anonymous;
-                ensure!(
-                    value.vt == VT_BSTR && *value.Anonymous.bstrVal == expected,
-                    "the RDP control did not retain the requested audio route"
-                );
-            }
+            ensure!(
+                self.extended_value(property)?.is_text(expected),
+                "the RDP control did not retain the requested audio route"
+            );
         }
         Ok(())
     }
@@ -602,13 +640,10 @@ impl Rdp {
         })
     }
     /// Configure the connection without credentials or weakened authentication.
-    fn configure(&self, allow_prompt: bool, size: Size) -> Result<()> {
+    fn configure(&self, allow_prompt: bool, setup: bool, size: Size) -> Result<()> {
         let control = &self.control;
         put(control, "Server", &Variant::text("127.0.0.1"))?;
-        if allow_prompt && let Some(name) = account_name() {
-            // Else Windows asks for the name too. It goes nowhere but into that window.
-            put(control, "UserName", &Variant::text(&name))?;
-        }
+        // Supplying UserName would leave a persistent hint in the user's RDP settings.
         put(control, "DesktopWidth", &Variant::int(size.0.cast_signed()))?;
         put(
             control,
@@ -623,6 +658,7 @@ impl Rdp {
         let advanced = get(control, "AdvancedSettings9")?.into_dispatch()?;
         put(&advanced, "RDPPort", &Variant::int(i32::from(RDP_PORT)))?;
         put(&advanced, "EnableCredSspSupport", &Variant::yes())?;
+        put(&advanced, "AuthenticationLevel", &Variant::uint(1))?;
         for flag in DISABLED_FEATURES {
             put(&advanced, flag, &Variant::no())?;
         }
@@ -632,10 +668,11 @@ impl Rdp {
         put(&advanced, "AudioRedirectionMode", &Variant::int(2))?;
         let secured = get(control, "SecuredSettings2")?.into_dispatch()?;
         put(&secured, "KeyboardHookMode", &Variant::int(0))?;
-        self.options.configure(allow_prompt)?;
+        self.options.configure(allow_prompt, setup)?;
         // This is the only permitted connection mode. Keep the system's
         // certificate and authentication policy intact.
         self.extended("ConnectToChildSession", &Variant::yes())?;
+        self.check_destination()?;
         self.check_routes(false, false)
             .context(RefusalReason::OwnerRedirection)
     }
@@ -669,24 +706,6 @@ fn disconnect_step(
             .context(RefusalStep::ExtendedDisconnect),
         (None, None) => detail.context(step),
     }
-}
-
-/// This account as `PC\name`.
-fn account_name() -> Option<String> {
-    let mut name = [0u16; 512];
-    let mut length = name.len() as u32;
-    // SAFETY: the buffer and its length are live, and Windows writes at most that much.
-    let known = unsafe {
-        GetUserNameExW(
-            NameSamCompatible,
-            Some(windows::core::PWSTR(name.as_mut_ptr())),
-            &mut length,
-        )
-    };
-    known
-        .then(|| String::from_utf16(name.get(..length as usize)?).ok())
-        .flatten()
-        .filter(|name| !name.is_empty())
 }
 
 struct OleGuard;
@@ -731,7 +750,7 @@ impl ControlWindow {
             // the keyboard only if this one has it. Nobody sees it all the same.
             let (extended, style, (x, y)) = if allow_prompt {
                 (
-                    WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED,
+                    WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT,
                     WS_POPUP,
                     (
                         (GetSystemMetrics(SM_CXSCREEN) - DESKTOP_WIDTH) / 2,
@@ -987,7 +1006,7 @@ fn check_disconnected_audio(id: String) -> Result<()> {
             let window = ControlWindow::create(false, Duration::from_secs(10))
                 .context(RefusalStep::ControlWindow)?;
             let rdp = Rdp::create(window.hwnd).context(RefusalStep::ControlCreate)?;
-            rdp.configure(false, DESKTOP_SIZE)
+            rdp.configure(false, false, DESKTOP_SIZE)
                 .context(RefusalStep::ControlSettings)?;
             rdp.configure_audio(Some(&id), false)?;
             ensure!(rdp.state()? == 0, "expected a disconnected control");
@@ -1630,7 +1649,7 @@ impl Owner {
                 .context(OwnerMicrophone)?;
             super::microphone::reset();
         }
-        rdp.configure(prompt, self.size)
+        rdp.configure(prompt, self.question.is_some(), self.size)
             .context(RefusalStep::ControlSettings)?;
         let keys = self
             .display
@@ -1657,13 +1676,6 @@ impl Owner {
             rdp.configure_audio(Some(NO_AUDIO_DEVICE), false)?;
         } else if self.microphone() {
             rdp.configure_audio(None, true)?;
-        }
-        if preflight().context(OwnerConsole)? != parent {
-            return Err(at(
-                RefusalStep::ConsoleChanged,
-                "console changed while configuring the control",
-            )
-            .context(OwnerConsole));
         }
         // Even a failed Connect may have changed Windows state. Keep the
         // control for rollback, never infer ownership from a later inventory.
@@ -1697,6 +1709,31 @@ impl Owner {
         } else if prompt {
             connection.window.show();
         }
+        // The person may have taken two minutes to press. Check the actual control,
+        // service, listener and original console again after the last message pump.
+        connection
+            .rdp
+            .check_destination()
+            .context(RefusalStep::ControlSettings)?;
+        if preflight().context(OwnerConsole)? != parent {
+            return Err(at(
+                RefusalStep::ConsoleChanged,
+                "console changed before connection",
+            )
+            .context(OwnerConsole));
+        }
+        if let Some(window) = front {
+            if process::session_locked().unwrap_or(true) {
+                return Err(
+                    at(RefusalStep::PasswordLocked, "the PC is locked").context(OwnerSignIn)
+                );
+            }
+            if !ask::is_in_front(window) {
+                return Err(
+                    at(RefusalStep::PasswordFront, "the console lost focus").context(OwnerSignIn)
+                );
+            }
+        }
         let before = process::now();
         ensure!(before != 0, "missing connection timestamp");
         let timeout = timeout.min(deadline.saturating_duration_since(Instant::now()));
@@ -1713,7 +1750,7 @@ impl Owner {
             attempt?;
         } else {
             attempt.context(
-                "Automatic child connection failed. Windows passes a sign-in on only if child sessions were enabled before it, and never with Credential Guard.",
+                "Automatic child connection failed. Windows may require a new sign-in after child sessions are enabled or when Credential Guard is running.",
             )?;
         }
         let child = connected_child(&connection.rdp, parent, before).context(OwnerIdentity)?;
@@ -2112,6 +2149,15 @@ mod tests {
     }
 
     #[test]
+    fn the_destination_requires_the_exact_address_and_boolean_flags() {
+        assert!(Variant::text("127.0.0.1").is_text("127.0.0.1"));
+        assert!(!Variant::text("localhost").is_text("127.0.0.1"));
+        assert!(!Variant::int(1).enabled());
+        assert!(!Variant::no().enabled());
+        assert!(Variant::yes().enabled());
+    }
+
+    #[test]
     fn disabled_means_explicit_false_or_integer_zero() {
         assert!(Variant(VARIANT::default()).disabled().is_err());
         assert!(Variant::text("0").disabled().is_err());
@@ -2320,7 +2366,7 @@ mod tests {
         let _ole = OleGuard::init()?;
         let window = ControlWindow::create(false, Duration::from_secs(10))?;
         let rdp = Rdp::create(window.hwnd)?;
-        rdp.configure(false, DESKTOP_SIZE)?;
+        rdp.configure(false, false, DESKTOP_SIZE)?;
         assert_eq!(rdp.state()?, 0);
         for (property, id) in [
             (

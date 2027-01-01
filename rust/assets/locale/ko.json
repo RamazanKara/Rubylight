@@ -1540,7 +1540,7 @@
   "mcp_troubleshooting_enabled": "AI 비서가 스트리밍 문제를 찾도록 허용",
   "work_password": {
     "title": "Windows 암호가 필요합니다",
-    "text": "Rubylight가 이 PC에서 두 번째 데스크톱을 여는 중입니다. Windows가 자체 창에서 암호를 묻고, 입력한 내용은 Windows만 볼 수 있습니다.",
+    "text": "Rubylight가 이 PC에서 두 번째 데스크톱을 여는 중입니다. Windows가 자체 창에서 암호를 묻습니다.",
     "button": "암호 입력"
   }
 }

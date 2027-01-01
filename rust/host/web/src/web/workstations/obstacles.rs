@@ -148,6 +148,18 @@ fn tell(label: &str) -> Action {
     }
 }
 
+pub(super) const AT_THE_PC: &str = "Open Work in the Rubylight console on this PC.";
+
+pub(super) fn at_the_pc_only(list: &mut [Obstacle]) {
+    if let Some(password) = list.iter_mut().find(|item| item.id == "password") {
+        *password = Obstacle::person(
+            "password",
+            "Windows needs your password before Work can open.",
+            AT_THE_PC,
+        );
+    }
+}
+
 /// No Windows repair can help before the encoder is usable. Keep the explanation
 /// and the link to the encoder page.
 pub(super) fn without_windows_changes(list: &mut Vec<Obstacle>) {
@@ -421,7 +433,7 @@ pub(super) fn on_windows(d: &Discovery) -> Vec<Obstacle> {
         found.push(Obstacle::rubylight(
             "child_sessions_off",
             "Windows doesn’t allow a second session beside yours yet.",
-            "Rubylight allows it. Windows then asks for your password once.",
+            "Rubylight allows it. Windows may ask for your password.",
             &[Switch::ChildSessions],
         ));
     }

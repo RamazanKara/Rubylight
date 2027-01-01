@@ -79,6 +79,25 @@ fn put_back_warns_without_running_the_host_for_a_note_that_is_a_directory() {
 }
 
 #[test]
+fn an_unfinished_desktop_warns_even_when_windows_settings_were_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let profile = dir.path();
+    check_work_closed(profile).unwrap();
+    let record = profile.join(WORK_RECOVERY);
+    std::fs::write(&record, r#"{"version":2,"pending":[]}"#).unwrap();
+    check_work_closed(profile).unwrap();
+    for pending in [
+        r#"{"version":2,"pending":[{"step":"desktop"}]}"#,
+        r#"{"version":3,"pending":[]}"#,
+        "{",
+    ] {
+        std::fs::write(&record, pending).unwrap();
+        assert!(check_work_closed(profile).is_err());
+        assert_eq!(put_windows_back(profile, |_| panic!("no changes")), None);
+    }
+}
+
+#[test]
 fn what_work_changed_in_windows_goes_back_while_the_host_is_still_there() {
     use butterpollo_session::workstation::windows_changes::NOTE;
     assert_eq!(WINDOWS_CHANGES, NOTE);
@@ -106,11 +125,14 @@ fn what_work_changed_in_windows_goes_back_while_the_host_is_still_there() {
         note.contains("could be put back: clipboard sync."),
         "{note}"
     );
+    let in_use = asked(Ok((1, "LEFT: child sessions, Remote Desktop\r\n".into()))).unwrap();
+    assert!(in_use.contains("child sessions, Remote Desktop"));
+    assert!(in_use.contains("Windows administrator"));
     assert!(asked(Ok((5, String::new()))).unwrap().contains("code 5"));
     assert!(
         asked(Err(anyhow::anyhow!("no task.")))
             .unwrap()
-            .contains("put back: no task. You can")
+            .contains("put back: no task. Check Clipboard and Remote Desktop in Windows Settings.")
     );
     // The host is asked once it has stopped and before its files go.
     let code = include_str!("../uninstall.rs").replace("\r\n", "\n");

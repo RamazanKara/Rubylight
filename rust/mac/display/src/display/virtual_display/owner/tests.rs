@@ -239,10 +239,10 @@ fn joins_use_one_display_and_can_only_raise_its_refresh_while_shared() {
     assert_eq!(owner.rate(key, 60_000, true).unwrap(), 120_000);
     assert_eq!(owner.rate(key, 144_000, false).unwrap(), 144_000);
     assert_eq!(owner.view()[&key].id, first.id);
-    owner.release(key);
+    owner.release(key, None);
     assert!(owner.platform.released.borrow().is_empty());
     assert_eq!(owner.rate(key, 60_000, true).unwrap(), 60_000);
-    owner.release(key);
+    owner.release(key, None);
     assert_eq!(owner.platform.released.borrow().as_slice(), &[first.id]);
     assert_eq!(owner.platform.holds.get(), 1);
     owner.maintain();
@@ -279,7 +279,7 @@ fn a_display_macos_brings_back_at_another_size_gets_the_wanted_one() {
         owner.platform.picked.borrow().is_empty(),
         "nothing to correct"
     );
-    owner.release(key);
+    owner.release(key, None);
     owner.maintain();
     owner.platform.remembered.set(Some(INITIAL));
     let (view, _) = owner
@@ -363,7 +363,7 @@ fn a_delayed_unplug_releases_the_assertion_after_its_budget() {
     let key = identity("client");
     let first = acquired(&mut owner, key);
     owner.platform.linger.set(true);
-    owner.release(key);
+    owner.release(key, None);
     owner.platform.pause(DISAPPEAR);
     owner.maintain();
     assert_eq!(owner.platform.holds.get(), 0);
@@ -457,7 +457,7 @@ fn deferred_removal_never_keeps_a_power_assertion_indefinitely() {
         let key = identity("client");
         let first = acquired(&mut owner, key);
         owner.platform.awake.set(false);
-        owner.release(key);
+        owner.release(key, None);
         owner.platform.unknown.set(true);
         for _ in 0..3 {
             owner.platform.pause(RETIRE_HOLD);
@@ -492,7 +492,7 @@ fn the_same_device_can_resize_the_panel_in_place_and_cancel_again() {
     let key = identity("shared");
     let options = stream_options("phone");
     let first = owner.acquire(key, INITIAL, false, &options).unwrap().0;
-    owner.release(key);
+    owner.release(key, None);
     assert!(owner.view().is_empty());
     assert_eq!(owner.platform.holds.get(), 0);
     assert!(!owner.settled());
@@ -503,7 +503,7 @@ fn the_same_device_can_resize_the_panel_in_place_and_cancel_again() {
     assert_eq!(owner.platform.shown(first.id), Some(SMALLER));
     assert_eq!(owner.platform.holds.get(), 1);
     // Launch cancelled before the receiver attached. Nobody claims this panel again.
-    owner.release(key);
+    owner.release(key, None);
     owner.platform.pause(Duration::from_secs(1));
     owner.maintain();
     owner.maintain();
@@ -524,10 +524,10 @@ fn a_restart_ahead_of_the_last_release_has_the_display_to_itself() {
     assert!(!attached);
     assert_eq!((next.id, next.mode), (first.id, slower));
     assert_eq!(owner.platform.shown(first.id), Some(slower));
-    owner.release(key);
+    owner.release(key, None);
     assert_eq!(owner.view()[&key].users, 1);
     // And the next restart still finds the panel.
-    owner.release(key);
+    owner.release(key, None);
     let (again, attached) = owner.acquire(key, SMALLER, false, &options).unwrap();
     assert!(!attached);
     assert_eq!(again.id, first.id);
@@ -549,7 +549,7 @@ fn another_identity_or_device_and_a_stale_mode_never_claim_the_panel() {
         let mut key = identity("shared");
         let mut options = stream_options("phone");
         let first = owner.acquire(key, INITIAL, false, &options).unwrap().0;
-        owner.release(key);
+        owner.release(key, None);
         match case {
             "identity" => key = identity("different"),
             "device" => options = stream_options("tablet"),
@@ -578,7 +578,7 @@ fn stop_and_sleep_end_the_opportunity_to_reclaim_immediately() {
             .acquire(key, INITIAL, false, &stream_options("phone"))
             .unwrap()
             .0;
-        owner.release(key);
+        owner.release(key, None);
         if sleep {
             owner.platform.awake.set(false);
             owner.maintain();
@@ -600,7 +600,7 @@ fn a_stuck_panel_leaves_time_for_an_ordinary_launch() {
     let key = identity("shared");
     let options = stream_options("phone");
     let first = owner.acquire(key, INITIAL, false, &options).unwrap().0;
-    owner.release(key);
+    owner.release(key, None);
     owner.platform.stuck.set(Some(first.id));
     let began = owner.platform.now();
     let (fresh, joined) = owner.acquire(key, SMALLER, false, &options).unwrap();
@@ -660,7 +660,7 @@ fn a_measured_refresh_reuses_the_display_of_the_stream_before() {
     let (first, _) = owner
         .acquire(key, (2560, 1600, 120_000), false, &options)
         .unwrap();
-    owner.release(key);
+    owner.release(key, None);
     let (next, _) = owner
         .acquire(key, (2560, 1600, 119_988), false, &options)
         .unwrap();
@@ -720,10 +720,10 @@ fn a_dense_display_keeps_its_density_until_the_device_asks_for_another() {
         (second.id, Some(1))
     );
     assert!(owner.set_dense(key, true).is_err(), "shared");
-    owner.release(key);
+    owner.release(key, None);
     owner.set_dense(key, true).unwrap();
     assert_eq!(owner.platform.dots(next.id), Some(2));
-    owner.release(key);
+    owner.release(key, None);
     let again = owner.acquire(key, slower, false, &plain).unwrap().0;
     assert_eq!(
         (again.id, owner.platform.dots(again.id)),
@@ -759,8 +759,8 @@ fn a_display_has_hdr_exactly_while_its_stream_asks_for_it() {
     let turned = (1440, 2560, 60_000);
     let next = owner.acquire(key, turned, false, &options).unwrap().0;
     assert!(next.id == second.id && !hdr(&owner, next));
-    owner.release(key);
-    owner.release(key);
+    owner.release(key, None);
+    owner.release(key, None);
     let again = owner.acquire(key, turned, true, &options).unwrap().0;
     assert!(again.id != second.id && hdr(&owner, again));
     // One who joins changes nothing, whatever it asks for.
@@ -772,7 +772,7 @@ fn a_display_has_hdr_exactly_while_its_stream_asks_for_it() {
     let (joined, _) = owner.acquire(key, turned, false, &join).unwrap();
     assert!(hdr(&owner, joined));
     assert!(!owner.set_hdr(key, false).unwrap(), "shared");
-    owner.release(key);
+    owner.release(key, None);
     assert!(owner.set_hdr(key, false).unwrap());
     assert!(!owner.platform.hdr.borrow()[&again.id]);
 }
@@ -825,7 +825,7 @@ fn a_display_that_lost_its_hdr_is_not_used_again_for_it() {
         let key = identity("tablet");
         let options = stream_options("tablet");
         let first = owner.acquire(key, INITIAL, true, &options).unwrap().0;
-        owner.release(key);
+        owner.release(key, None);
         owner.platform.silent.set(silent);
         let now = owner.platform.now();
         owner.platform.told.set(silent.then_some((now, true)));
@@ -841,22 +841,39 @@ fn a_display_that_lost_its_hdr_is_not_used_again_for_it() {
 
 #[test]
 fn a_start_with_other_hdr_waits_for_the_last_stream_of_its_device_only() {
-    let mut owner = Owner::new(Fake::default());
-    let key = identity("shared");
-    let (phone, tablet) = (stream_options("phone"), stream_options("tablet"));
-    let first = owner.acquire(key, INITIAL, false, &phone).unwrap().0;
-    let waits = |owner: &Owner<Fake>, client: &str, hdr| {
-        owner.view()[&key].left_with_other_hdr(identity(client), hdr)
-    };
-    assert!(waits(&owner, "phone", true));
-    assert!(!waits(&owner, "phone", false), "nothing changes");
-    assert!(!waits(&owner, "tablet", true), "it joins");
-    // Let go, as the host waited for: a new display, which every program sees as it is.
-    owner.release(key);
-    let next = owner.acquire(key, INITIAL, true, &phone).unwrap().0;
-    assert!(next.id != first.id && next.look.hdr);
-    owner.acquire(key, INITIAL, false, &tablet).unwrap();
-    assert!(!waits(&owner, "phone", false), "another still uses it");
+    let folds = Some([(INITIAL.0, INITIAL.1), (INITIAL.1, INITIAL.0)]);
+    for screens in [None, folds] {
+        let mut owner = Owner::new(Fake::default());
+        let key = identity("shared");
+        let options = |device: &str| VirtualOptions {
+            device: Some(device.into()),
+            screens,
+            ..stream_options(device)
+        };
+        let waits = |owner: &Owner<Fake>, device: &str, hdr| {
+            owner.view()[&key].left_with_other_hdr(identity(device), hdr)
+        };
+        let [phone, tablet] = ["phone", "tablet"].map(|device| Some(identity(device)));
+        let first = owner.acquire(key, INITIAL, false, &options("phone"));
+        let first = first.unwrap().0;
+        assert!(waits(&owner, "phone", true));
+        assert!(!waits(&owner, "phone", false), "nothing changes");
+        assert!(!waits(&owner, "tablet", true), "it joins");
+        // Another device comes, and one of the two leaves: the other counts.
+        for (leaves, left, stays) in [(tablet, "tablet", "phone"), (phone, "phone", "tablet")] {
+            owner
+                .acquire(key, INITIAL, false, &options("tablet"))
+                .unwrap();
+            assert!(!waits(&owner, stays, true), "another still uses it");
+            owner.release(key, leaves);
+            assert!(waits(&owner, stays, true) && !waits(&owner, left, true));
+        }
+        // Let go, as the host waited for: a new display, which every program sees as it is.
+        owner.release(key, tablet);
+        let next = owner.acquire(key, INITIAL, true, &options("tablet"));
+        let next = next.unwrap().0;
+        assert!(next.id != first.id && next.look.hdr);
+    }
 }
 
 #[test]

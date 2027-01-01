@@ -399,6 +399,33 @@ fn touchpad(event: u8, pointer_id: u32) -> E {
 }
 
 #[test]
+fn native_input_round_feedback_before_focus_lost() {
+    let mut sender = Sender::new(1, 1);
+    let mut rx = InputReceiver::default();
+    let mut devices = Devices::default();
+    let mut pc = Capture::default();
+    let mut bytes = Vec::new();
+    assert!(sender.log.write(0, &mut bytes));
+    take(&mut rx, &mut devices, &mut pc, &bytes);
+    let lease = rx.unfocus().unwrap();
+    rx.release();
+    let (round, n) = rx.applied();
+    assert_eq!(
+        sender.log.confirmed(1, round, n, &mut sender.text),
+        Confirmed::NewRound
+    );
+    sender.restore();
+    // The automatic Resume has advanced the lease but no deliberate
+    // press has taken focus between the datagram and reliable stream.
+    sender.lost(lease);
+    sender.event(&script(true)[0], Delivery::Reliable);
+    bytes.clear();
+    assert!(sender.log.write(2, &mut bytes));
+    take(&mut rx, &mut devices, &mut pc, &bytes);
+    assert!(pc.held[0], "round feedback displaced the first sign-in key");
+}
+
+#[test]
 fn native_input_deliberate_down_recovers_without_mouse() {
     let pen = E::Pen {
         event: 1,

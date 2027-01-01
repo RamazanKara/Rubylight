@@ -47,6 +47,7 @@ enum Stop {
     Takeover,
     Disconnect,
     Quiet,
+    Picture,
 }
 
 async fn while_held(stop: Stop) {
@@ -85,9 +86,16 @@ async fn while_held(stop: Stop) {
     let send = Arc::new(AtomicBool::new(true));
     let pending = send.clone();
     let mut queue = nightjar_gamestream::input::InputQueue::for_events(u32::MAX);
+    let mut again = false;
     let driver = play
         .start_input(move |now, sender| {
             if pending.swap(false, Ordering::Acquire) {
+                if again && stop == Stop::Picture {
+                    queue.offer_event(script(false)[0].clone()).unwrap();
+                    queue.offer_event(script(true)[0].clone()).unwrap();
+                    return queue.poll_into(now, false, false, false, sender).0;
+                }
+                again = true;
                 if stop == Stop::Disconnect {
                     queue.send_text(&"x".repeat(22000)).unwrap();
                 }
@@ -163,7 +171,7 @@ async fn while_held(stop: Stop) {
         ),
         (0x5502, vec![0, 0, 1, 2, 3]),
     ]);
-    if stop == Stop::Disconnect {
+    if stop == Stop::Picture {
         let link = listener
             .service
             .hub
@@ -176,7 +184,30 @@ async fn while_held(stop: Stop) {
             .values()
             .find_map(|l| l.upgrade())
             .unwrap();
-        link.output.with_picture_turn(&mut poll);
+        link.output.with_picture_turn(|| {
+            // The feedback burst must be waiting for this turn by the
+            // time the player presses a key on a different socket.
+            poll();
+            std::thread::sleep(Duration::from_millis(20));
+            recorder.forwarded_inputs.lock().unwrap().clear();
+            send.store(true, Ordering::Release);
+            driver.waker().unpark();
+            let start = std::time::Instant::now();
+            while start.elapsed() < Duration::from_millis(150) {
+                poll();
+                if recorder
+                    .forwarded_inputs
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|e| matches!(e, Input::Keyboard { down: true, .. }))
+                {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            panic!("incoming input waited for the picture sender")
+        });
     }
     until("pad feedback returns", WAIT, || {
         poll();
@@ -302,7 +333,7 @@ async fn while_held(stop: Stop) {
             other.uuid = "next-device".into();
             fixture.host.continue_here(&other).unwrap();
         }
-        Stop::Disconnect => {
+        Stop::Disconnect | Stop::Picture => {
             let end = started.take();
             tokio::task::spawn_blocking(move || drop(end))
                 .await
@@ -362,7 +393,10 @@ async fn while_held(stop: Stop) {
             }
         };
         service(Duration::from_millis(80)).await;
-        recorder.forwarded_inputs.lock().unwrap().clear();
+        assert!(
+            recorder.forwarded_inputs.lock().unwrap().is_empty(),
+            "host released input was replayed before a new press"
+        );
         send.store(true, Ordering::Release);
         driver.waker().unpark();
         if stop == Stop::Lock {
@@ -396,6 +430,7 @@ macro_rules! check {
     };
 }
 check!(native_input_lock_while_held, Lock);
+check!(native_input_while_picture_turn_held, Picture);
 check!(native_input_revoke_while_held, Revoke);
 check!(native_input_takeover_while_held, Takeover);
 check!(native_input_end_while_held, Disconnect);

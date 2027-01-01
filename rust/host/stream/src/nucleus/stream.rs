@@ -690,14 +690,16 @@ mod tests {
             locked: false,
         };
         assert_eq!(look(1000, 60), (0, false));
-        assert_eq!(look(1400, 60), (1, false));
+        // Half a second from there, not from the last picture.
+        assert_eq!(look(1400, 60), (0, false));
         assert_eq!(look(1500, 60), (1, false));
-        assert_eq!(look(2400, 60), (2, false));
-        assert_eq!(look(9400, 60), (3, true));
+        assert_eq!(look(1600, 60), (1, false));
+        assert_eq!(look(2500, 60), (2, false));
+        assert_eq!(look(9500, 60), (3, true));
         assert!(pc.still.lock().unwrap().is_empty());
         pc.screens.lock().unwrap().off = false;
-        assert_eq!(look(9500, 60), (3, false));
         assert_eq!(look(9600, 60), (3, false));
+        assert_eq!(look(9700, 60), (3, false));
         assert_eq!(*pc.still.lock().unwrap(), [0], "drawn again, once");
     }
 

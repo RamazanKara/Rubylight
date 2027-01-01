@@ -84,13 +84,26 @@ struct Order {
     pictures: Option<Pictures>,
     reports: Reports,
     stopped: bool,
+    window: Option<Arc<super::window::Window>>,
+    playing: bool,
 }
 
-const CLASSES: [Class; 6] = [
+impl Order {
+    fn refresh(&self, now: u64) {
+        if self.playing
+            && let Some(window) = &self.window
+        {
+            window.update(&self.budget, now);
+        }
+    }
+}
+
+const CLASSES: [Class; 7] = [
     Class::Urgent,
     Class::Feedback,
     Class::Sound,
     Class::Metadata,
+    Class::Resend,
     Class::Picture,
     Class::Parity,
 ];
@@ -117,9 +130,26 @@ impl Output {
                 pictures: None,
                 reports: Reports::default(),
                 stopped: false,
+                window: None,
+                playing: false,
             }),
             heads: Default::default(),
             changed: Condvar::new(),
+        }
+    }
+
+    pub fn bind_window(&self, connection: &rubylight_native::Connection) -> Result<()> {
+        let window = super::window::Window::of(connection)
+            .ok_or_else(|| anyhow::anyhow!("missing Play controller"))?;
+        self.order.lock().unwrap().window = Some(window);
+        Ok(())
+    }
+
+    pub fn end_stream(&self) {
+        let mut order = self.order.lock().unwrap();
+        order.playing = false;
+        if let Some(window) = &order.window {
+            window.clear();
         }
     }
 
@@ -138,6 +168,8 @@ impl Output {
         );
         order.budget = budget;
         order.reports = reports;
+        order.playing = true;
+        order.refresh(self.now());
     }
 
     pub fn feedback(
@@ -149,7 +181,15 @@ impl Output {
         let Order {
             budget, reports, ..
         } = &mut *order;
-        reports.apply(budget, report, self.now(), rtt)
+        let applied = reports.apply(budget, report, self.now(), rtt);
+        order.refresh(self.now());
+        applied
+    }
+
+    pub fn retry_fits(&self, deadline: Instant) -> bool {
+        let order = self.order.lock().unwrap();
+        order.budget.clear(self.now())
+            && deadline.saturating_duration_since(Instant::now()) > order.reports.retry_delay()
     }
 
     pub fn pace(&self, requested: u64) -> u64 {
@@ -198,6 +238,7 @@ impl Output {
             let n = len.div_ceil(tx.segment_size.unwrap_or(len).max(1));
             let bytes = len + n * network_pacing::overhead(self.peer.is_ipv6());
             order.budget.quic_sent(now, Class::Urgent, bytes as u32);
+            order.refresh(now);
             Ok(())
         })
     }
@@ -259,7 +300,7 @@ impl Output {
     }
 
     pub fn send(&self, class: Class, track: u16, picture: u32, bytes: &mut [u8]) -> Result<()> {
-        let video = matches!(class, Class::Picture | Class::Parity);
+        let video = matches!(class, Class::Picture | Class::Parity | Class::Resend);
         ensure!(
             !bytes.is_empty()
                 && if video {
@@ -301,6 +342,11 @@ impl Output {
         let destination = batch.destination();
         let wire = (stride + network_pacing::overhead(destination.is_ipv6())) as u32;
         for packet in bytes.chunks_exact_mut(stride) {
+            let class = if class == Class::Picture && packet[dg::HEADER_BYTES] == kind::PARITY {
+                Class::Parity
+            } else {
+                class
+            };
             order
                 .budget
                 .media(now, track, picture, class, wire, || batch.seal(packet))
@@ -308,5 +354,19 @@ impl Output {
         }
         self.socket.send(destination, bytes, stride)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+impl Output {
+    pub(super) fn model_path(&self, standing: bool) {
+        let path = rubylight_wire::native_budget::Path {
+            measured_bps: 80_000_000,
+            delivery_bps: 80_000_000,
+            rtt_us: 900,
+            standing,
+            ..Default::default()
+        };
+        self.order.lock().unwrap().budget.feedback(self.now(), path);
     }
 }

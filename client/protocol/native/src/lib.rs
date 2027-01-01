@@ -13,7 +13,7 @@ pub mod routes;
 mod socket;
 mod stream;
 
-pub use config::{Identity, client_config, server_config};
+pub use config::{Identity, client_config, server_config, server_transport};
 pub use quinn;
 pub use rubylight_protocol::native as wire;
 pub use socket::{Packets, endpoint};

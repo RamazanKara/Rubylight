@@ -49,6 +49,11 @@ impl Connection {
             .map_err(|_| invalid())
     }
 
+    /// A snapshot of the installed controller, including any shared window.
+    pub fn congestion_state(&self) -> Box<dyn quinn::congestion::Controller> {
+        self.0.congestion_state()
+    }
+
     pub fn rtt(&self) -> Duration {
         self.0.rtt()
     }

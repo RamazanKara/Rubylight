@@ -699,6 +699,7 @@ dependencies = [
  "libc",
  "nightjar-gamestream",
  "nightjar-native",
+ "quinn-proto",
  "rand 0.8.8",
  "rcgen",
  "rubylight-native",

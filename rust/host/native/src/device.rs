@@ -24,6 +24,21 @@ use tokio::time::{Instant, interval, timeout, timeout_at};
 const UNKNOWN_TIME: Duration = Duration::from_secs(15);
 const APPROVAL_TIME: Duration = Duration::from_secs(300);
 
+pub(crate) struct Event {
+    expires: Instant,
+    bytes: Vec<u8>,
+}
+impl Event {
+    pub fn new(record: Urgent<'_>) -> Result<Self> {
+        let mut bytes = Vec::new();
+        ensure!(record.encode_into(&mut bytes));
+        Ok(Self {
+            bytes,
+            expires: Instant::now() + Duration::from_secs(3),
+        })
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct Device {
     pub service: Arc<Service>,
@@ -98,9 +113,9 @@ impl Device {
 
     async fn control(&self, urgent: Stream) -> Result<()> {
         let (mut reader, mut writer) = urgent.split_urgent()?;
-        // At most 16 fixed-size lifecycle records. A stalled reader loses
+        // At most 16 urgent records (1 KiB each), for 3 s. A stalled reader loses
         // this connection rather than parking a media worker.
-        let (tx, mut rx) = tokio::sync::mpsc::channel::<Urgent<'static>>(16);
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<Event>(16);
         if let Some(link) = &self.link {
             let _ = link.events.set(tx.clone());
         }
@@ -121,12 +136,11 @@ impl Device {
                     _ => Some(record::reason::UNKNOWN),
                 };
                 if let Some(reason) = refused {
-                    tx.try_send(Urgent::Refused { kind, reason })?;
+                    tx.try_send(Event::new(Urgent::Refused { kind, reason })?)?;
                 }
             }
         };
         let write = async {
-            let mut bytes = vec![];
             let mut tick = interval(Duration::from_millis(200));
             loop {
                 tokio::select! {
@@ -134,9 +148,8 @@ impl Device {
                     event=rx.recv()=>{
                         let Some(event)=event else {return Ok::<_,anyhow::Error>(())};
                         ensure!(self.link.is_none() || self.viewer());
-                        bytes.clear();
-                        ensure!(event.encode_into(&mut bytes));
-                        timeout(Duration::from_secs(3),writer.write_record(&bytes)).await??;
+                        ensure!(event.expires>Instant::now());
+                        timeout_at(event.expires,writer.write_record(&event.bytes)).await??;
                     }
                 }
             }

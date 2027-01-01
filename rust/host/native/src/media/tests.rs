@@ -308,3 +308,93 @@ mod launch;
 
 #[cfg(target_os = "linux")]
 mod timing;
+
+#[test]
+fn native_stream_retry_only_current_missing_data_on_clear_path() {
+    use rubylight_native::wire::feedback::Missing;
+    let (host, client) = (socket(), socket());
+    let keys = |role, peer| connection(Zeroizing::new([45; 32]), MediaSuite::Aes128Gcm, role, peer);
+    let (sealer, _) = keys(StreamRole::Host, client.local_addr().unwrap());
+    let (_, mut receiver) = keys(StreamRole::Client, host.local_addr().unwrap());
+    let output = Output::new(
+        Socket::new(host).unwrap(),
+        client.local_addr().unwrap(),
+        sealer,
+    );
+    let period = Duration::from_secs(2);
+    output.configure(80_000, 256, period);
+    let mut frames = Pictures::default();
+    let track = Track { id: 5, epoch: 3 };
+    let frame = Frame {
+        track,
+        number: 8,
+        head: PictureHead::default(),
+        data: (&[5; 22_000]).into(),
+        fec: 20,
+        rate_bps: 1_000_000_000,
+        period,
+    };
+    assert!(frames.send(&output, frame, || true).unwrap());
+    let mut packet = [0; dg::FIRST_DATAGRAM];
+    for _ in 0..24 {
+        client.recv(&mut packet).unwrap();
+        receiver.open(&mut packet).unwrap();
+    }
+    let range = Missing {
+        track: track.id,
+        picture: 8,
+        block: 0,
+        first: 12,
+        shards: 4,
+    };
+    output.model_path(true);
+    frames.resend(&output, track, &[range], || true);
+    output.model_path(false);
+    frames.resend(
+        &output,
+        track,
+        &[
+            Missing {
+                first: u8::MAX,
+                ..range
+            },
+            Missing {
+                block: u8::MAX,
+                ..range
+            },
+            Missing {
+                picture: 7,
+                ..range
+            },
+        ],
+        || true,
+    );
+    frames.resend(&output, Track { epoch: 4, ..track }, &[range], || true);
+    frames.resend(&output, track, &[range], || false);
+    client.set_nonblocking(true).unwrap();
+    assert_eq!(
+        client.recv(&mut packet).unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    client.set_nonblocking(false).unwrap();
+    output.model_path(false);
+    frames.resend(&output, track, &[range], || true);
+    for expected in [12, 13] {
+        assert_eq!(client.recv(&mut packet).unwrap(), packet.len());
+        let opened = receiver.open(&mut packet).unwrap();
+        let (head, Part::Shard(shard, _)) = Part::decode(opened.part, Side::Host).unwrap() else {
+            panic!()
+        };
+        assert_eq!(
+            (head.track, head.epoch, shard.picture, shard.index),
+            (5, 3, 8, expected)
+        );
+    }
+    // Twenty data shards permit at most two retries across all reports.
+    frames.resend(&output, track, &[range], || true);
+    client.set_nonblocking(true).unwrap();
+    assert_eq!(
+        client.recv(&mut packet).unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}

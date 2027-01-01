@@ -134,13 +134,18 @@ fn listen_on(
     play: bool,
     pipeline: Option<Arc<butterpollo_stream::stream::Media>>,
 ) -> Result<Listener> {
-    let config = server_config(identity(&h)?, tls::native_proof())?;
+    let mut config = server_config(identity(&h)?, tls::native_proof())?;
     let hub = (rubylight_protocol::native_ports::ENABLED
         || cfg!(test) && socket.local_addr()?.ip().is_loopback())
     .then(|| media::Hub::new(&socket, packets.clone()))
     .transpose()?;
     let packets: Arc<dyn Packets> = match &hub {
-        Some(hub) => hub.clone(),
+        Some(hub) => {
+            let mut transport = rubylight_native::server_transport();
+            transport.congestion_controller_factory(Arc::new(media::window::Factory));
+            config.transport_config(Arc::new(transport));
+            hub.clone()
+        }
         None => packets,
     };
     let endpoint = endpoint(socket, Some(config), packets)?;

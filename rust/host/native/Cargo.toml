@@ -21,6 +21,7 @@ axum = "0.8"
 tower = { version = "0.5", features = ["util"] }
 tokio = { version = "1.48", features = ["macros", "sync", "time"] }
 rustls-pemfile = "2"
+quinn-proto = { version = "0.11.19", default-features = false }
 rand = "0.8"
 sha2 = "0.10"
 

@@ -28,7 +28,7 @@ pub struct Identity {
     pub key: PrivateKeyDer<'static>,
 }
 
-fn transport(client: bool) -> Arc<TransportConfig> {
+fn transport(client: bool) -> TransportConfig {
     let mut t = TransportConfig::default();
     t.max_concurrent_uni_streams(0u32.into())
         .max_concurrent_bidi_streams(2u32.into()) // urgent and one request before pairing
@@ -45,7 +45,12 @@ fn transport(client: bool) -> Arc<TransportConfig> {
         ack.max_ack_delay(Some(Duration::from_millis(2)));
         t.ack_frequency_config(Some(ack));
     }
-    Arc::new(t)
+    t
+}
+
+/// Use the same stream and MTU limits when installing a server congestion controller.
+pub fn server_transport() -> TransportConfig {
+    transport(false)
 }
 
 pub fn server_config(
@@ -59,7 +64,7 @@ pub(super) fn server_quic(tls: rustls::ServerConfig) -> io::Result<ServerConfig>
     let crypto = QuicServerConfig::try_from(tls).map_err(io::Error::other)?;
     let mut config = ServerConfig::with_crypto(Arc::new(crypto));
     config
-        .transport_config(transport(false))
+        .transport_config(Arc::new(server_transport()))
         .max_incoming(64)
         .incoming_buffer_size(64 << 10)
         .incoming_buffer_size_total(4 << 20);
@@ -100,7 +105,7 @@ pub fn client_config(
 pub(super) fn client_quic(tls: rustls::ClientConfig) -> io::Result<ClientConfig> {
     let crypto = QuicClientConfig::try_from(tls).map_err(io::Error::other)?;
     let mut config = ClientConfig::new(Arc::new(crypto));
-    config.transport_config(transport(true));
+    config.transport_config(Arc::new(transport(true)));
     Ok(config)
 }
 

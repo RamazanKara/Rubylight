@@ -22,7 +22,9 @@ use std::{
 
 #[derive(Default)]
 pub(super) struct Video {
-    packets: Pictures,
+    pub(super) packets: Pictures,
+    previous_us: u32,
+    model: u16,
     beside: Small,
     number: u32,
     epoch: u16,
@@ -36,7 +38,7 @@ fn describe(s: &Session) -> Description {
         height: n.height as u16,
         rate_millihz: n.fps_millihz(),
         codec: n.codec + 1,
-        bits: if n.ten_bit() { 10 } else { 8 },
+        bits: n.bit_depth(),
         chroma: if n.chroma_packing != 0 {
             picture::chroma::PACKED444
         } else if n.yuv444 {
@@ -49,11 +51,31 @@ fn describe(s: &Session) -> Description {
         } else {
             0
         },
-        primaries: if n.hdr { 9 } else { 1 },
-        transfer: if n.hdr { 16 } else { 1 },
-        matrix: if n.hdr { 9 } else { 1 },
+        primaries: match n.color_matrix() {
+            0 => 6,
+            2 => 9,
+            _ => 1,
+        },
+        transfer: if n.hlg() {
+            18
+        } else if n.hdr {
+            16
+        } else {
+            1
+        },
+        matrix: match n.color_matrix() {
+            0 => 6,
+            2 => 9,
+            _ => 1,
+        },
+        setup: if n.codec == 3 {
+            u32::from_str_radix(rubylight_protocol::pyrowave::BITSTREAM_ID, 16)
+                .expect("PyroWave bitstream id")
+        } else {
+            0
+        },
         hdr: if n.hdr { n.hdr_format } else { 0 },
-        ..Default::default()
+        hdr_values: [0; 13],
     };
     if n.hdr
         && let Some(m) = s.hdr_metadata.read().unwrap().as_ref()
@@ -78,7 +100,7 @@ fn captured(link: &Link, when: Instant) -> u64 {
 }
 
 impl State {
-    fn sending(&self, link: &Link, track: Track) -> bool {
+    pub(super) fn sending(&self, link: &Link, track: Track) -> bool {
         self.on(link)
             && !self.parked()
             && self
@@ -111,7 +133,12 @@ impl Sink for Active {
             reason::GONE
         };
         state.ending = true;
-        if let Some(link) = state.link.upgrade() {
+        if let Some(link) = state.link.upgrade()
+            && link
+                .current()
+                .is_some_and(|active| std::ptr::eq(active.as_ref(), self))
+        {
+            link.output.end_stream();
             for track in state
                 .answer
                 .tracks
@@ -161,6 +188,10 @@ impl Sink for Active {
             };
             (link, *a)
         };
+        if !link.viewer() {
+            self.stop(&mut self.state.lock().unwrap());
+            return Ok(());
+        }
         let result = self.audio.lock().unwrap().sound(
             &link.output,
             a.track,
@@ -242,7 +273,12 @@ impl Sink for Active {
             }
             (link, track)
         };
+        if !link.viewer() {
+            self.stop(&mut self.state.lock().unwrap());
+            return Ok(());
+        }
         if video.epoch != track.epoch {
+            video.previous_us = 0;
             video.number = 0;
             video.epoch = track.epoch;
         }
@@ -261,33 +297,63 @@ impl Sink for Active {
             description: frame.idr.then_some(desc),
             captured_us: when.map_or_else(|| link.output.now(), |at| captured(&link, at)),
             reference: if frame.idr { 0 } else { number.wrapping_sub(1) },
-            timed_picture: number,
-            encode_us: frame
-                .latency
-                .unwrap_or(latency)
-                .as_micros()
-                .min(u32::MAX as u128) as u32,
+            timed_picture: number.wrapping_sub(1),
+            encode_us: video.previous_us,
         };
+        video.previous_us = frame
+            .latency
+            .unwrap_or(latency)
+            .as_micros()
+            .min(u32::MAX as u128) as u32;
         if link.hello.kinds.contains(&kind::BESIDE) {
             s.frame_warp.tag(number, when);
             let outgoing = s.frame_warp.take_outgoing();
-            let mut send = |item, data: &[u8]| {
-                // Optional information never holds up a subsequent picture.
+            use rubylight_native::wire::record::Message;
+            use rubylight_protocol::{frame_warp as warp, frame_warp_v2::FrameWarpV2Meta};
+            if let Some(model) = outgoing.model
+                && let Some(data) = warp::Model::decode(&model)
+            {
+                video.model = data.generation;
+                link.notify(Urgent::Message(Message {
+                    action: false,
+                    scope: track.id,
+                    epoch: track.epoch,
+                    id: warp::FRAME_WARP_MODEL_MESSAGE_TYPE,
+                    payload: &model,
+                }));
+            }
+            let generation = video.model;
+            let mut send = |item, picture, revision, data: &[u8]| {
                 let _ = video
                     .beside
-                    .beside(&link.output, track, number, track.epoch, item, data);
+                    .beside(&link.output, track, picture, revision, item, data);
             };
             for tags in &outgoing.tags {
-                send(item::WARP_TAGS, tags);
+                // Already encoded by the host. Read the newest tag without
+                // rebuilding a vector of tags on the picture worker.
+                if let Some(last) = tags.last_chunk::<{ warp::TAG_BYTES }>() {
+                    let picture = u32::from_le_bytes(last[..4].try_into().unwrap());
+                    let revision = u16::from_le_bytes([tags[2], tags[3]]);
+                    send(item::WARP_TAGS, picture, revision, tags);
+                }
             }
             for meta in &outgoing.metas {
-                send(item::WARP_META, meta);
+                if let Some(data) = FrameWarpV2Meta::decode(meta) {
+                    send(item::WARP_META, data.frame, data.model_generation, meta);
+                }
             }
             for cover in &outgoing.covers {
-                send(item::MOTION, cover);
+                if let Some(frame) = cover.get(4..8) {
+                    send(
+                        item::MOTION,
+                        u32::from_le_bytes(frame.try_into().unwrap()),
+                        0,
+                        cover,
+                    );
+                }
             }
             if let Some(mask) = &outgoing.mask {
-                send(item::WARP_MASK, mask);
+                send(item::WARP_MASK, number, generation, mask);
             }
         }
         let fec = s

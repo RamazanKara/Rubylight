@@ -4,6 +4,7 @@ mod session;
 pub(crate) use session::{Active, Book};
 mod packet;
 mod send;
+pub(crate) mod window;
 
 #[cfg(test)]
 mod tests;
@@ -90,6 +91,9 @@ impl Hub {
         let ids = opener.ids().collect::<Vec<_>>();
         let link = Arc::new(Link {
             connection: device.connection.clone(),
+            host: Arc::downgrade(&device.service),
+            certificate: leaf.as_ref().to_vec(),
+            device: device.current().context("lost pairing")?.uuid,
             hello,
             events: Default::default(),
             active: Default::default(),
@@ -100,6 +104,7 @@ impl Hub {
                 clock_at: None,
             }),
         });
+        link.output.bind_window(&device.connection)?;
         let mut routes = self.routes.lock().unwrap();
         ensure!(
             !routes.peers.contains_key(&peer) && ids.iter().all(|id| !routes.ids.contains_key(id))
@@ -183,10 +188,11 @@ struct Input {
 
 pub(crate) struct Link {
     connection: Connection,
+    host: Weak<crate::Service>,
+    certificate: Vec<u8>,
+    device: String,
     pub hello: ClientHello,
-    pub events: std::sync::OnceLock<
-        tokio::sync::mpsc::Sender<rubylight_native::wire::record::Urgent<'static>>,
-    >,
+    pub events: std::sync::OnceLock<tokio::sync::mpsc::Sender<crate::device::Event>>,
     active: Mutex<Weak<Active>>,
     closed: std::sync::atomic::AtomicBool,
     output: send::Output,
@@ -194,6 +200,23 @@ pub(crate) struct Link {
 }
 
 impl Link {
+    /// Check the live certificate entry without allocating a Client for each
+    /// audio packet. An invitation can end between two submissions.
+    fn viewer(&self) -> bool {
+        let Some(service) = self.host.upgrade() else {
+            return false;
+        };
+        let Ok(paired) = service.h.paired.read() else {
+            return false;
+        };
+        paired
+            .client_by_certificate(&self.certificate)
+            .is_some_and(|client| {
+                client.uuid == self.device
+                    && client.perm & butterpollo_stream::device_access::VIEW != 0
+                    && !butterpollo_stream::invites::invited_expired(client)
+            })
+    }
     fn receive(&self, from: SocketAddr, bytes: &[u8]) {
         let received_us = self.output.now();
         if bytes.len() > dg::FIRST_DATAGRAM || from.ip() != self.output.peer.ip() {
@@ -246,7 +269,8 @@ impl Link {
             }
             Part::Feedback(report) => {
                 drop(input);
-                if self.output.feedback(&report, self.connection.rtt())
+                if self.viewer()
+                    && self.output.feedback(&report, self.connection.rtt())
                     && let Some(active) = self.current()
                 {
                     active.feedback(self, &report);

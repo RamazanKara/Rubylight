@@ -9,6 +9,8 @@ pub(super) struct Reports {
     controller: Option<Congestion>,
     clock: ClientClock,
     last: Option<(u32, u64)>,
+    rtt: Duration,
+    variation: Duration,
 }
 
 impl Reports {
@@ -34,6 +36,10 @@ impl Reports {
             );
         }
         requested
+    }
+
+    pub fn retry_delay(&self) -> Duration {
+        self.rtt + 2 * self.variation + Duration::from_millis(1)
     }
 
     pub fn apply(
@@ -76,6 +82,12 @@ impl Reports {
         if count == 0 {
             return false;
         }
+        self.variation = if self.rtt.is_zero() {
+            rtt / 2
+        } else {
+            (3 * self.variation + self.rtt.abs_diff(rtt)) / 4
+        };
+        self.rtt = rtt;
         self.last = Some((report.report, last.unwrap()));
         c.on_feedback(
             now,

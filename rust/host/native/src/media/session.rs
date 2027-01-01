@@ -190,6 +190,9 @@ impl Link {
                 buffer,
                 Duration::from_secs_f64(1000. / f64::from(p.rate_millihz)),
             );
+        } else if let Some(a) = answer.plan.sounds.first() {
+            self.output
+                .configure(1_000, buffer, Duration::from_millis(u64::from(a.packet_ms)));
         }
         *current = Arc::downgrade(active);
         Ok(())
@@ -200,12 +203,11 @@ impl Link {
     pub fn require(&self) -> Result<Arc<Active>, Failure> {
         self.current().ok_or_else(stale)
     }
-    fn notify(&self, event: Urgent<'static>) {
-        if self
-            .events
-            .get()
-            .is_none_or(|tx| tx.try_send(event).is_err())
-        {
+    fn notify(&self, event: Urgent<'_>) {
+        let queued = self.events.get().is_some_and(|tx| {
+            crate::device::Event::new(event).is_ok_and(|record| tx.try_send(record).is_ok())
+        });
+        if !queued {
             self.connection.close(close::LIMIT);
         }
     }
@@ -214,6 +216,10 @@ impl Link {
         let Some(active) = self.current() else { return };
         let mut state = active.state.lock().unwrap();
         if state.ending || !state.on(self) {
+            return;
+        }
+        if !self.viewer() {
+            active.stop(&mut state);
             return;
         }
         let lost = Instant::now();
@@ -247,6 +253,35 @@ impl Link {
                 what: target::ATTACHMENT,
                 id,
             } if id == state.answer.attachment.id => active.stop(&mut state),
+            Urgent::Message(message)
+                if message.id
+                    == rubylight_protocol::frame_warp::FRAME_WARP_REQUEST_MESSAGE_TYPE =>
+            {
+                let Some(picture) = state.answer.tracks.pictures.first() else {
+                    return Err(reason::GONE);
+                };
+                if (message.scope, message.epoch) != (picture.track.id, picture.track.epoch) {
+                    return Err(reason::GONE);
+                }
+                let service = active.host.upgrade().ok_or(reason::GONE)?;
+                let session = active.session().ok_or(reason::GONE)?;
+                drop(state);
+                let config =
+                    butterpollo_stream::stream::effective_config(&service.h, &session.launch)
+                        .map_err(|_| reason::GONE)?;
+                if !self
+                    .hello
+                    .kinds
+                    .contains(&rubylight_native::wire::datagram::kind::BESIDE)
+                    || !butterpollo_stream::extensions::offered(&service.h, &config).frame_warp
+                {
+                    return Err(reason::NO_RIGHT);
+                }
+                session
+                    .frame_warp
+                    .on_request(message.payload)
+                    .ok_or(reason::UNKNOWN)?;
+            }
             Urgent::TrackPause { track, paused } => {
                 if !state
                     .answer
@@ -376,15 +411,34 @@ impl Active {
     }
     pub(super) fn feedback(&self, link: &Link, report: &Feedback) {
         let state = self.state.lock().unwrap();
-        if state.on(link)
-            && !state.parked()
-            && let Some(p) = state.answer.tracks.pictures.first()
-            && report.tracks.iter().any(|t| {
-                t.track == p.track.id && t.epoch == p.track.epoch && t.need != Need::Nothing
-            })
-            && let Some(session) = self.session()
+        if !state.on(link) || state.parked() {
+            return;
+        }
+        let Some(p) = state.answer.tracks.pictures.first() else {
+            return;
+        };
+        let track = p.track;
+        let Some(status) = report
+            .tracks
+            .iter()
+            .find(|t| t.track == track.id && t.epoch == track.epoch)
+        else {
+            return;
+        };
+        if status.need != Need::Nothing {
+            if let Some(session) = self.session() {
+                session.request_client_keyframe();
+            }
+        } else if !report.missing.is_empty()
+            && let Ok(mut video) = self.video.try_lock()
         {
-            session.request_client_keyframe();
+            // Never delay an in-progress picture to retry one it supersedes.
+            drop(state);
+            video
+                .packets
+                .resend(&link.output, track, &report.missing, || {
+                    self.state.lock().unwrap().sending(link, track)
+                });
         }
     }
 }

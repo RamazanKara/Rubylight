@@ -264,6 +264,7 @@ fn record<'a>(v: &Vector, bytes: &'a mut Vec<u8>) -> Any<'a> {
             sound_tracks: v.n("sound_tracks"),
             ciphers: v.n("ciphers"),
             fastest: v.n("fastest"),
+            block_shards: v.n("block_shards"),
             features: v.list("features"),
             kinds: v.list("kinds"),
             codecs: v

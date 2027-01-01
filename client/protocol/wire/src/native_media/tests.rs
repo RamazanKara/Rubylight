@@ -211,6 +211,29 @@ fn exporter_context_binds_every_field() {
 }
 
 #[test]
+fn the_client_orders_the_ciphers() {
+    let (aes, chacha) = (MediaSuite::Aes128Gcm, MediaSuite::ChaCha20Poly1305);
+    for (ciphers, fastest, expected) in [
+        (3, 1, Some(aes)),
+        (3, 2, Some(chacha)),
+        // The PC takes no ChaCha20, or the client named one it hasn't or that is unknown.
+        (1, 2, Some(aes)),
+        (2, 1, Some(chacha)),
+        (3, 4, Some(aes)),
+        (7, 4, Some(aes)),
+        (4, 4, None),
+        (0, 1, None),
+    ] {
+        assert_eq!(choose(ciphers, fastest), expected, "{ciphers} {fastest}");
+    }
+    let (all, fastest) = ciphers();
+    assert_eq!(all, 3);
+    let chosen = choose(all, fastest);
+    assert_eq!(chosen == Some(chacha), current_target_prefers_chacha20());
+    assert!(!cfg!(target_arch = "arm") || chosen == Some(chacha));
+}
+
+#[test]
 fn a_forger_moves_nothing() {
     for suite in SUITES {
         let (sealer, mut opener) = line(suite);

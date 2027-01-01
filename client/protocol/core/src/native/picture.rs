@@ -1,7 +1,7 @@
 //! Shards of pictures, and the head every picture starts with.
 //!
 //! A picture is cut into blocks and a block into shards of one even size: data first, then
-//! GF(2^16) parity. Each shard is one datagram ([`super::datagram::kind`]) with, after the part's
+//! parity ([below](#parity)). Each shard is one datagram ([`super::datagram::kind`]) with, after the part's
 //! head:
 //!
 //! | Off | Type | Field |
@@ -22,6 +22,25 @@
 //! Every shard of a block says the same but for its index, so any of them places the block. A
 //! picture is whole when all its blocks are. How long an unfinished one is kept is the receiver's
 //! business.
+//!
+//! # Parity
+//!
+//! The block's size says which code it has, and [`code`] is the one place that decides: GF(2^8) up to
+//! [`GF8_SHARDS`] data and parity shards together, GF(2^16) for more. Both cover the whole shard, and
+//! both want an even size, so that shards look the same. With `n` data shards and `m` parity shards,
+//! parity `j` is the sum over `i` of data `i` times:
+//!
+//! - **GF(2^8)**, each byte a symbol, polynomial 0x11D: `1 / ((m + i) ^ j)`. That is Moonlight's video
+//!   code, whose own limit is the same 255, so nothing differs but what it covers.
+//! - **GF(2^16)**, Leopard's: polynomial 0x1002D, a symbol's bits stand for Leopard's Cantor basis.
+//!   Within 64 bytes the first 32 are the symbols' low bytes and the next 32 their high ones; what is
+//!   left at the end is halved the same way. `tests/native/vectors.py` has its sums.
+//!
+//! The client's hello states the largest block it wants, and the sender cuts a picture into that
+//! many more ([`most_shards`]). A receiver may drop a larger one. 64 blocks of 255 are 16,320 shards:
+//! in datagrams of 1,200 bytes 18.6 MB with their parity, or 16.9 MB of picture at 10 % parity. That
+//! is less than [`MAX_PICTURE`], so for such a client a picture that needs more blocks is too large,
+//! as one past [`MAX_PICTURE`] is for everybody: no part of it is sent.
 //!
 //! # Head of a picture
 //!
@@ -65,6 +84,15 @@ pub const MAX_PICTURE: usize = 32 << 20;
 /// Data and parity of one block together.
 pub const MAX_SHARDS: u16 = 4096;
 pub const MAX_BLOCKS: u8 = 64;
+/// Data and parity of the largest block with GF(2^8) parity.
+pub const GF8_SHARDS: u16 = 255;
+/// The largest block Nightjar wants, for its hello. GF(2^16) has no fast path on 32-bit ARM: there
+/// it takes half a frame's time for 100 KiB.
+pub const WANTED_SHARDS: u16 = if cfg!(target_arch = "arm") {
+    GF8_SHARDS
+} else {
+    MAX_SHARDS
+};
 /// Bytes of [`Shard`] before the shard itself.
 pub const SHARD_BYTES: usize = 18;
 
@@ -74,6 +102,32 @@ pub const RECORD_START: u8 = 1 << 0;
 pub const COARSE: u8 = 1 << 1;
 /// Part flag: the picture is a keyframe.
 pub const KEYFRAME: u8 = 1 << 2;
+
+/// The code of a block's parity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Code {
+    Gf8,
+    Gf16,
+}
+
+/// The code of a block with so many data and parity shards, for both sides.
+pub const fn code(data: u16, parity: u16) -> Code {
+    if data.saturating_add(parity) <= GF8_SHARDS {
+        Code::Gf8
+    } else {
+        Code::Gf16
+    }
+}
+
+/// The largest block for a client whose hello states `wanted`
+/// ([`block_shards`](super::hello::ClientHello::block_shards)). Every client takes [`GF8_SHARDS`].
+pub const fn most_shards(wanted: u16) -> u16 {
+    match wanted {
+        ..GF8_SHARDS => GF8_SHARDS,
+        MAX_SHARDS.. => MAX_SHARDS,
+        _ => wanted,
+    }
+}
 
 /// Where a shard belongs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -360,6 +414,43 @@ mod tests {
     #[test]
     fn a_picture_datagram_costs_56_bytes() {
         assert_eq!(HEADER_BYTES + PART_HEAD_BYTES + SHARD_BYTES + TAG_BYTES, 56);
+    }
+
+    #[test]
+    fn the_size_of_a_block_says_its_code() {
+        for (data, parity, expected) in [
+            (1, 0, Code::Gf8),
+            (1, 253, Code::Gf8),
+            (231, 24, Code::Gf8),
+            (232, 24, Code::Gf16),
+            (1, 255, Code::Gf16),
+            (4000, 96, Code::Gf16),
+            (u16::MAX, u16::MAX, Code::Gf16),
+        ] {
+            assert_eq!(code(data, parity), expected, "{data} {parity}");
+        }
+        for (wanted, most) in [
+            (0, 255),
+            (254, 255),
+            (255, 255),
+            (256, 256),
+            (4096, 4096),
+            (u16::MAX, 4096),
+        ] {
+            assert_eq!(most_shards(wanted), most);
+        }
+        assert_eq!(most_shards(WANTED_SHARDS), WANTED_SHARDS);
+    }
+
+    #[test]
+    fn small_blocks_hold_half_of_the_largest_picture() {
+        let shard = super::super::datagram::FIRST_DATAGRAM - 56;
+        let shards = |block: u16| usize::from(MAX_BLOCKS) * usize::from(block);
+        assert_eq!(shards(GF8_SHARDS) * shard, 18_670_080);
+        // 10 % parity: 231 and 24.
+        assert_eq!(shards(231) * shard, 16_912_896);
+        assert!(shards(GF8_SHARDS) * shard < MAX_PICTURE);
+        assert!(shards(MAX_SHARDS / 2) * shard > MAX_PICTURE);
     }
 
     #[test]

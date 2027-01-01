@@ -12,7 +12,8 @@
 //! | 5 | u8 | sound tracks it can play at once |
 //! | 6 | u8 | ciphers it takes, as bits ([`cipher`]) |
 //! | 7 | u8 | the one of them it is fastest with |
-//! | 8 | list of u16 | features beyond version 1, each a number given when it is added; none yet |
+//! | 8 | u16 | shards of the largest block it wants, data and parity ([`super::picture::most_shards`]) |
+//! | 10 | list of u16 | features beyond version 1, each a number given when it is added; none yet |
 //! | | list of u8 | datagram kinds it reads |
 //! | | list of 12 bytes | [`CodecOffer`]: codec u8, samples u8, HDR u8, flags u8, width u16, height u16, thousand samples per second u32 |
 //!
@@ -97,6 +98,8 @@ pub struct ClientHello {
     pub sound_tracks: u8,
     pub ciphers: u8,
     pub fastest: u8,
+    /// [`super::picture::WANTED_SHARDS`].
+    pub block_shards: u16,
     pub features: Vec<u16>,
     pub kinds: Vec<u8>,
     pub codecs: Vec<CodecOffer>,
@@ -159,6 +162,7 @@ impl ClientHello {
                     self.ciphers,
                     self.fastest,
                 ]);
+                out.extend_from_slice(&self.block_shards.to_le_bytes());
                 put_list(
                     out,
                     self.features.iter().map(|feature| feature.to_le_bytes()),
@@ -182,6 +186,7 @@ impl ClientHello {
             sound_tracks: f.u8()?,
             ciphers: f.u8()?,
             fastest: f.u8()?,
+            block_shards: f.u16()?,
             features: list(&mut f)?.map(u16::from_le_bytes).collect(),
             kinds: list::<1>(&mut f)?.flatten().collect(),
             codecs: list(&mut f)?
@@ -284,12 +289,12 @@ mod tests {
         let mut bytes = Vec::new();
         assert!(hello.encode_into(&mut bytes));
         // Features of three bytes each from a newer side.
-        let mut newer = bytes[..4 + 8].to_vec();
+        let mut newer = bytes[..4 + 10].to_vec();
         newer.extend_from_slice(&[2, 3, 7, 0, 0xEE, 44, 1, 0xEE, 2, 1, 1, 2, 0, 12]);
         newer[2] = (newer.len() - 4) as u8;
         let (record, _) = next(&newer, MAX_HELLO).unwrap().unwrap();
         assert_eq!(ClientHello::decode(record), Some(hello));
-        newer[13] = 1;
+        newer[15] = 1;
         let (record, _) = next(&newer, MAX_HELLO).unwrap().unwrap();
         assert_eq!(ClientHello::decode(record), None);
     }

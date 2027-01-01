@@ -42,7 +42,8 @@
 //! Secrets are wiped when an end stops or is dropped. `ring` doesn't wipe its copies of the keys.
 
 use crate::aead_media::{
-    MEDIA_KEY_PACKETS, MediaSuite, PacketKey, SlidingReplayWindow, StreamRole, TAG_LEN, media_nonce,
+    MEDIA_KEY_PACKETS, MediaSuite, PacketKey, SlidingReplayWindow, StreamRole, TAG_LEN,
+    current_target_prefers_chacha20, media_nonce,
 };
 use crate::spake2::hkdf_expand_sha256;
 use rubylight_protocol::native::ALPN;
@@ -109,6 +110,34 @@ impl Handshake<'_> {
         context.push(self.suite.cipher_mask_bit());
         Some(context)
     }
+}
+
+/// The ciphers this device takes and the one it is fastest with, for its hello: both
+/// ([`ciphers`](rubylight_protocol::native::hello::ClientHello::ciphers)), and ChaCha20 first on
+/// 32-bit ARM, where it takes 9 µs for a packet and AES 22 even with AES instructions. Elsewhere
+/// those decide. [`current_target_prefers_chacha20`] is the one place for that rule.
+pub fn ciphers() -> (u8, u8) {
+    let fastest = if current_target_prefers_chacha20() {
+        MediaSuite::ChaCha20Poly1305
+    } else {
+        MediaSuite::Aes128Gcm
+    };
+    let all = [MediaSuite::Aes128Gcm, MediaSuite::ChaCha20Poly1305];
+    let all = all
+        .into_iter()
+        .fold(0, |all, suite| all | suite.cipher_mask_bit());
+    (all, fastest.cipher_mask_bit())
+}
+
+/// What the PC answers to them: the client's fastest, or else one of the `ciphers` both allow. `None`
+/// when there is none.
+pub fn choose(ciphers: u8, fastest: u8) -> Option<MediaSuite> {
+    let known = [
+        fastest & ciphers,
+        ciphers & MediaSuite::Aes128Gcm.cipher_mask_bit(),
+        ciphers & MediaSuite::ChaCha20Poly1305.cipher_mask_bit(),
+    ];
+    known.into_iter().find_map(MediaSuite::from_cipher_mask_bit)
 }
 
 /// What the bulk connection's hello names its first connection with.

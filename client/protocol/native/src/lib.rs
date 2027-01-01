@@ -5,6 +5,7 @@
 //! returns {"paired":bool}, and (un)subscribe takes {"resources":[resource numbers]}.
 
 mod config;
+pub mod push;
 mod socket;
 mod stream;
 

@@ -2934,6 +2934,7 @@ dependencies = [
  "rcgen",
  "rubylight-protocol",
  "rustls",
+ "serde",
  "tokio",
  "x509-parser",
 ]

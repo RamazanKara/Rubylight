@@ -109,12 +109,16 @@ impl Pads for SessionPads {
     }
     fn retire_earlier(&self) -> Result<Vec<u8>> {
         let earlier: Vec<_> = {
-            let plugged = plugged();
+            let mut plugged = plugged();
             let own = Arc::downgrade(&self.thread);
             plugged
-                .iter()
+                .iter_mut()
                 .filter(|p| !p.thread.ptr_eq(&own))
-                .map(|p| (p.thread.clone(), p.indices.clone()))
+                .map(|p| {
+                    // Once stopping, this set can lose a slot at any moment.
+                    p.markers.clear();
+                    (p.thread.clone(), p.indices.clone())
+                })
                 .collect()
         };
         // Each thread unplugs its pads as it ends; all are told at once and
@@ -142,12 +146,16 @@ impl Pads for SessionPads {
         Ok(indices)
     }
     fn took(&self, indices: &[u8]) {
+        let sid = crate::process::user_sid();
         let own = Arc::downgrade(&self.thread);
         if let Some(set) = plugged().iter_mut().find(|p| p.thread.ptr_eq(&own)) {
             set.indices = indices.to_vec();
+            if self.unplugged.load(std::sync::atomic::Ordering::Acquire) {
+                return;
+            }
             set.markers = indices
                 .iter()
-                .filter_map(|&player| mark_player(player))
+                .filter_map(|&player| mark_player(player, sid.as_deref()?))
                 .collect();
         }
     }
@@ -161,9 +169,13 @@ impl Pads for SessionPads {
         {
             return;
         }
-        // The thread unplugs its pads as it ends.
-        let stuck = self.thread.stop_within(RETIRE_TIMEOUT).err();
+        // Do not identify a real pad reusing a slot during the wait, or
+        // keep a mark alive when the driver hangs and the set is abandoned.
         let own = Arc::downgrade(&self.thread);
+        if let Some(set) = plugged().iter_mut().find(|p| p.thread.ptr_eq(&own)) {
+            set.markers.clear();
+        }
+        let stuck = self.thread.stop_within(RETIRE_TIMEOUT).err();
         let mut plugged = plugged();
         match stuck {
             Some(error) => {
@@ -220,16 +232,51 @@ fn session_pads(thread: GamepadThread, warnings: Arc<Warnings>) -> SessionPads {
 
 /// The existence of this event is the marker. It holds no state or input, and
 /// disappears even on a crash. Failure leaves device identification to PnP.
-fn mark_player(player: u8) -> Option<std::os::windows::io::OwnedHandle> {
+fn mark_player(player: u8, sid: &str) -> Option<std::os::windows::io::OwnedHandle> {
+    use crate::{ipc::Descriptor, text::to_wide};
     use std::os::windows::io::{FromRawHandle, OwnedHandle};
-    use windows::{Win32::System::Threading::CreateEventW, core::PCWSTR};
-    let name: Vec<_> = format!(r"Global\Rubylight.Coop.XInput.{player}")
-        .encode_utf16()
-        .chain([0])
-        .collect();
-    // SAFETY: terminated name, default permissions, the one returned handle is owned.
+    use windows::{
+        Win32::{
+            Security::{
+                Authorization::{
+                    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+                },
+                PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES,
+            },
+            System::Threading::{
+                CREATE_EVENT_MANUAL_RESET, CreateEventExW, SYNCHRONIZATION_SYNCHRONIZE,
+            },
+        },
+        core::PCWSTR,
+    };
+    let name = to_wide(&format!(r"Global\Rubylight.Coop.XInput.{player}"));
+    // The installed host runs as SYSTEM. Nightjar runs as the person at
+    // the PC. Grant only the right to open for a wait, never to signal.
+    let wait = SYNCHRONIZATION_SYNCHRONIZE.0;
+    let sddl = to_wide(&format!("D:P(A;;{wait:#x};;;SY)(A;;{wait:#x};;;{sid})"));
+    let mut descriptor = Descriptor(PSECURITY_DESCRIPTOR::default());
+    // SAFETY: both strings are terminated, the descriptor outlives the
+    // creation call, and only the returned handle owns the marker.
     unsafe {
-        let marker = CreateEventW(None, true, false, PCWSTR(name.as_ptr())).ok()?;
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            PCWSTR(sddl.as_ptr()),
+            SDDL_REVISION_1,
+            &mut descriptor.0,
+            None,
+        )
+        .ok()?;
+        let security = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor.0.0,
+            bInheritHandle: false.into(),
+        };
+        let marker = CreateEventExW(
+            Some(&security),
+            PCWSTR(name.as_ptr()),
+            CREATE_EVENT_MANUAL_RESET,
+            wait,
+        )
+        .ok()?;
         Some(OwnedHandle::from_raw_handle(marker.0))
     }
 }

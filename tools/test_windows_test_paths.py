@@ -6,6 +6,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import dev, windows_test_paths as paths
 
 EXPECTED = {'nightjar-core': 'nightjar_core', 'nightjar-core::session_loopback': 'session_loopback',
+            'nightjar-engine': 'nightjar_engine', 'nightjar-gamestream': 'nightjar_gamestream',
             'rubylight-traverse': 'rubylight_traverse'}
 
 
@@ -36,7 +37,7 @@ class TestPaths(unittest.TestCase):
                     self.assertEqual(self.deps / expected, pathlib.Path(info['binary-path']))
                     self.assertEqual((self.deps / expected).read_bytes(), (name + suffix).encode())
             self.assertFalse(list(self.deps.glob('*-local-test.exe')))
-            self.assertEqual(len(list(self.deps.glob(f'*-{suffix}.exe'))), 4)
+            self.assertEqual(len(list(self.deps.glob(f'*-{suffix}.exe'))), len(EXPECTED) + 1)
 
     def test_existing_program_is_preserved_and_partial_staging_is_removed(self):
         other = self.deps / 'session_loopback-local-test.exe'
@@ -177,7 +178,7 @@ class TestPaths(unittest.TestCase):
         self.deps = self.target / 'x86_64-pc-windows-msvc' / 'debug' / 'deps'
         self.deps.mkdir(parents=True)
         with paths.staged(self.metadata(), self.target):
-            self.assertEqual(len(list(self.deps.glob('*-local-test.exe'))), 3)
+            self.assertEqual(len(list(self.deps.glob('*-local-test.exe'))), len(EXPECTED))
         manifest = ['--manifest-path', 'client/Cargo.toml']
         build, run = paths.commands(['cargo', 'nextest', 'run', *manifest, '--package=nightjar-core',
                                      '--features=features', '--filterset=test(net)', '--', 'needle'])

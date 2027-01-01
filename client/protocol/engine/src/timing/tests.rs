@@ -502,6 +502,217 @@ fn timing_report_segments_hold_across_roam_clock_reset_and_rotated_window() {
 }
 
 #[test]
+fn timing_report_interrupted_upload_retries_three_times_then_saves_device_only() {
+    use std::io::{Cursor, Read};
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
+
+    struct MockState {
+        status: Mutex<Status>,
+        offline: AtomicBool,
+        appends: AtomicUsize,
+        waits: AtomicUsize,
+    }
+    #[derive(Clone)]
+    struct MockPeer {
+        state: Arc<MockState>,
+        cancelled: Arc<AtomicBool>,
+    }
+    impl Peer for MockPeer {
+        fn detached(&self) -> Self {
+            Self {
+                state: self.state.clone(),
+                cancelled: Arc::new(AtomicBool::new(false)),
+            }
+        }
+        fn canceller(&self) -> Cancel {
+            let flag = self.cancelled.clone();
+            Cancel(Box::new(move || flag.store(true, Ordering::Release)))
+        }
+        fn timing_report(&self, req: &Request) -> Result<TimingReply, crate::http::Error> {
+            let err = || {
+                crate::http::Error::Io(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionReset,
+                    "offline",
+                ))
+            };
+            match &req.action {
+                Action::Append(_) => {
+                    self.state.appends.fetch_add(1, Ordering::AcqRel);
+                    Err(err())
+                }
+                Action::Wait { revision } => {
+                    let deadline = Instant::now() + Duration::from_millis(80);
+                    while Instant::now() < deadline {
+                        if self.cancelled.load(Ordering::Acquire) {
+                            return Err(err());
+                        }
+                        if !self.state.offline.load(Ordering::Acquire) {
+                            let s = self.state.status.lock().unwrap().clone();
+                            if s.revision != *revision {
+                                self.state.waits.fetch_add(1, Ordering::AcqRel);
+                                return Ok(TimingReply::State(s));
+                            }
+                        }
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    if self.state.offline.load(Ordering::Acquire) {
+                        Err(err())
+                    } else {
+                        self.state.waits.fetch_add(1, Ordering::AcqRel);
+                        Ok(TimingReply::State(self.state.status.lock().unwrap().clone()))
+                    }
+                }
+                Action::Stop => {
+                    let mut s = self.state.status.lock().unwrap();
+                    s.phase = Phase::Waiting;
+                    s.revision += 1;
+                    s.first = Some((0, 0));
+                    s.last = Some((0, 2));
+                    Ok(TimingReply::State(s.clone()))
+                }
+                Action::Discard => {
+                    let mut s = self.state.status.lock().unwrap();
+                    s.phase = Phase::Idle;
+                    s.handle = 0;
+                    s.revision += 1;
+                    Ok(TimingReply::State(s.clone()))
+                }
+                _ => {
+                    if self.state.offline.load(Ordering::Acquire) {
+                        Err(err())
+                    } else {
+                        Ok(TimingReply::State(self.state.status.lock().unwrap().clone()))
+                    }
+                }
+            }
+        }
+    }
+
+    let state = Arc::new(MockState {
+        status: Mutex::new(Status {
+            stream: "s1".into(),
+            attachment: 1,
+            revision: 1,
+            handle: 9,
+            phase: Phase::Recording,
+            consent: Some(true),
+            elapsed_ms: 0,
+            remaining_ms: 1_800_000,
+            stop: 1,
+            partial: 0,
+            host_only: true,
+            origins: vec![Origin {
+                segment: 0,
+                wire: 20,
+                epoch: 0,
+                path: 0,
+                base_us: 0,
+                at_us: 0,
+            }],
+            first: None,
+            last: None,
+            next: 0,
+            bytes: 0,
+        }),
+        offline: AtomicBool::new(false),
+        appends: AtomicUsize::new(0),
+        waits: AtomicUsize::new(0),
+    });
+    let peer = MockPeer {
+        state: state.clone(),
+        cancelled: Arc::new(AtomicBool::new(false)),
+    };
+    let tap = Arc::new(Tap::default());
+    let report = Report::with_tap(tap.clone());
+    report.start(move |tap, shared, events, rx| run(peer, shared, events, rx, tap));
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !tap.enabled() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(tap.enabled());
+
+    let now = crate::session::now_us().max(10_000);
+    for i in 0..3u32 {
+        tap.picture(|| Sample {
+            wire: 20 + i,
+            first_packet: now + u64::from(i) * 4_000,
+            handoff: now + u64::from(i) * 4_000 + 500,
+            ..Default::default()
+        });
+    }
+    // PC goes offline right as upload starts after Stop.
+    report.press(Press::Stop);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while state.appends.load(Ordering::Acquire) == 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    state.offline.store(true, Ordering::Release);
+
+    // Must actually make all 3 Append tries even while the PC is unreachable.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while (state.appends.load(Ordering::Acquire) < 3 || !report.view().failed)
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(state.appends.load(Ordering::Acquire), 3);
+    assert!(report.view().failed);
+    assert!(Ui::can_save(report.view()));
+
+    // Save "Device only" while the PC is still offline: must not hang and must emit Event::Saved.
+    let dir = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("timing-stalled-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    report.save(dir.clone());
+    let mut saved_path = None;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
+        if let Some(Event::Saved(path)) = report.event() {
+            saved_path = Some(path);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let path = saved_path.expect("Event::Saved must arrive while PC is offline");
+    let bytes = std::fs::read(&path).unwrap();
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut manifest = String::new();
+    zip.by_name("manifest.json")
+        .unwrap()
+        .read_to_string(&mut manifest)
+        .unwrap();
+    let m: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    assert_eq!(m["partial"], 7);
+    assert_eq!(m["device_rows"], 3);
+
+    // PC comes back and answers Wait with Phase::Waiting: view.failed / can_save must STAY true
+    // so Android's share sheet URI is not revoked until Discard.
+    state.offline.store(false, Ordering::Release);
+    let before = state.waits.load(Ordering::Acquire);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while state.waits.load(Ordering::Acquire) == before && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let after = report.view();
+    assert_eq!(after.phase, Some(Phase::Waiting));
+    assert!(after.failed, "Waiting refresh must keep failed=true while stalled");
+    assert!(Ui::can_save(after));
+
+    // Discard clears the state cleanly.
+    report.press(Press::Discard);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while report.view().phase != Some(Phase::Idle) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(report.view().phase, Some(Phase::Idle));
+    drop(report);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn timing_report_pre_start_frame_stays_in_first_segment() {
     let base = 10_000_000;
     let mut paired = Window::new(base);

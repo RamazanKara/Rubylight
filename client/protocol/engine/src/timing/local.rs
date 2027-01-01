@@ -161,7 +161,7 @@ pub(super) fn run(
                 let bytes = report
                     .as_ref()
                     .and_then(|d| d.archive(i64::from(state.elapsed) * 1000, reason, 6));
-                store_file(dir, bytes, shared, events);
+                store_file(dir, bytes, shared, events, false);
                 state.failed = shared.lock().unwrap().view.failed;
             }
             _ => {}

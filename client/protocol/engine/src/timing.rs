@@ -4,7 +4,7 @@ mod capture;
 mod local;
 mod shares;
 mod transfer;
-use crate::http::{Client, Feature, HostCapabilities, HostClientCanceller, TimingReply};
+use crate::http::{Client, Feature, HostCapabilities, TimingReply};
 pub use capture::{Sample, Tap};
 pub use nightjar_policy::timing::{Phase, Press, View};
 use rubylight_native_api::timing_report::{Action, MAJOR, Request, Status, ZIP_BYTES};
@@ -21,6 +21,33 @@ use std::{
     time::{Duration, Instant},
 };
 
+struct Cancel(Box<dyn FnOnce() + Send>);
+impl Cancel {
+    fn cancel(self) {
+        (self.0)();
+    }
+}
+
+trait Peer: Send + 'static {
+    fn detached(&self) -> Self;
+    fn canceller(&self) -> Cancel;
+    fn timing_report(&self, request: &Request) -> Result<TimingReply, crate::http::Error>;
+}
+
+struct HttpPeer<P>(Client<P>, HostCapabilities);
+impl<P: 'static> Peer for HttpPeer<P> {
+    fn detached(&self) -> Self {
+        Self(self.0.detached(), self.1.clone())
+    }
+    fn canceller(&self) -> Cancel {
+        let cancel = self.0.canceller();
+        Cancel(Box::new(move || cancel.cancel()))
+    }
+    fn timing_report(&self, request: &Request) -> Result<TimingReply, crate::http::Error> {
+        self.0.timing_report(&self.1, request)
+    }
+}
+
 #[derive(Default)]
 struct Ui {
     view: View,
@@ -30,18 +57,19 @@ struct Ui {
     handle: u64,
     discarding: bool,
     ending: bool,
-    waiting: Option<HostClientCanceller>,
+    waiting: Option<Cancel>,
 }
 impl Ui {
     fn can_save(v: View) -> bool {
         v.phase == Some(Phase::Ready) || (v.phase == Some(Phase::Waiting) && v.failed)
     }
-    fn observe(&mut self, s: &Status) {
+    fn observe(&mut self, s: &Status, stalled: bool) {
         let gone = s.phase == Phase::Idle
             && !self.discarding
             && (self.view.gone || self.view.phase == Some(Phase::Ready));
-        let keep_failed_wait = s.phase == Phase::Waiting && self.view.failed && self.handle == s.handle;
-        if (s.phase != Phase::Ready && !keep_failed_wait) || self.handle != s.handle {
+        let failed = stalled && s.phase == Phase::Waiting;
+        let keep_saved = self.handle == s.handle && (s.phase == Phase::Ready || failed);
+        if !keep_saved {
             self.saved = None;
             self.lease = None;
         }
@@ -57,6 +85,7 @@ impl Ui {
             host_only: s.host_only,
             gone,
             can_start: true,
+            failed,
             ..Default::default()
         };
         self.shown = Some(Instant::now());
@@ -108,7 +137,8 @@ struct Channel {
 impl Channel {
     fn send(&self, cmd: Command) {
         let mut ui = self.ui.lock().unwrap();
-        if matches!(cmd, Command::End) {
+        let end = matches!(cmd, Command::End);
+        if end {
             ui.ending = true;
         }
         let discard = matches!(cmd, Command::Press(Press::Discard) | Command::End);
@@ -132,7 +162,19 @@ impl Channel {
                 }
             }
             Err(mpsc::TrySendError::Disconnected(_)) => *ui = Ui::default(),
-            Err(mpsc::TrySendError::Full(_)) => ui.view.failed = true,
+            Err(mpsc::TrySendError::Full(_)) => {
+                if end {
+                    ui.discarding = true;
+                    ui.saved = None;
+                    ui.lease = None;
+                    self.events.store(0, Ordering::Release);
+                    if let Some(wait) = ui.waiting.take() {
+                        wait.cancel();
+                    }
+                } else {
+                    ui.view.failed = true;
+                }
+            }
         }
     }
 }
@@ -184,7 +226,7 @@ impl Report {
                     Ok(list) => {
                         let caps = caps.with_native(&list);
                         if caps.has(Feature::TimingReport) {
-                            run(host, caps, shared, notifications, rx, tap);
+                            run(HttpPeer(host, caps), shared, notifications, rx, tap);
                         } else {
                             local::run(tap, shared, notifications, rx);
                         }
@@ -329,21 +371,23 @@ fn retry(rx: &Receiver<Command>, delay: &mut u64) -> bool {
         Ok(Command::End) | Err(mpsc::RecvTimeoutError::Disconnected)
     )
 }
-fn wait_or_ending(shared: &Mutex<Ui>, wait: Duration) -> bool {
-    let deadline = Instant::now() + wait;
-    loop {
-        if shared.lock().unwrap().ending {
-            return false;
-        }
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return true;
-        }
-        std::thread::sleep(left.min(Duration::from_millis(200)));
+fn retry_delay(delay: &mut u64) -> Duration {
+    let wait = backoff(delay);
+    #[cfg(test)]
+    {
+        let _ = wait;
+        Duration::from_millis(20)
     }
+    #[cfg(not(test))]
+    wait
 }
-
-fn store_file(dir: PathBuf, bytes: Option<Vec<u8>>, shared: &Mutex<Ui>, events: &AtomicU8) {
+fn store_file(
+    dir: PathBuf,
+    bytes: Option<Vec<u8>>,
+    shared: &Mutex<Ui>,
+    events: &AtomicU8,
+    keep_failed: bool,
+) {
     let mobile = cfg!(any(target_os = "android", target_os = "ios"));
     let mut file = bytes.and_then(|b| {
         if mobile {
@@ -367,9 +411,9 @@ fn store_file(dir: PathBuf, bytes: Option<Vec<u8>>, shared: &Mutex<Ui>, events: 
             file = None;
         }
     }
-    ui.view.failed = file.is_none();
+    ui.view.failed = file.is_none() || keep_failed;
     ui.saved = file;
-    events.store(if ui.view.failed { 4 } else { 3 }, Ordering::Release);
+    events.store(if ui.saved.is_none() { 4 } else { 3 }, Ordering::Release);
 }
 
 fn request(s: &Status, action: Action) -> Request {
@@ -382,9 +426,8 @@ fn request(s: &Status, action: Action) -> Request {
     }
 }
 
-fn run<P>(
-    host: Client<P>,
-    caps: HostCapabilities,
+fn run<P: Peer>(
+    host: P,
     shared: &Arc<Mutex<Ui>>,
     events: &AtomicU8,
     rx: Receiver<Command>,
@@ -399,7 +442,7 @@ fn run<P>(
     };
     let mut delay = 1;
     let mut status = loop {
-        match host.timing_report(&caps, &discover) {
+        match host.timing_report(&discover) {
             Ok(TimingReply::State(s)) => break s,
             Err(e) if unavailable(&e) => return,
             _ => {
@@ -410,11 +453,11 @@ fn run<P>(
         }
     };
     delay = 1;
-    let observe = |s: &Status| {
+    let observe = |s: &Status, stalled: bool| {
         let mut ui = shared.lock().unwrap();
         let notify = s.phase == Phase::Recording
             && (ui.view.phase != Some(Phase::Recording) || ui.view.consent != s.consent);
-        ui.observe(s);
+        ui.observe(s, stalled);
         if notify {
             let ask = s.consent.is_none() && ui.view.can_start;
             events.store(if ask { 1 } else { 2 }, Ordering::Release);
@@ -430,8 +473,11 @@ fn run<P>(
     let mut ending = false;
     let stream = status.stream.clone();
     let attachment = status.attachment;
-    observe(&status);
+    observe(&status, false);
     loop {
+        if shared.lock().unwrap().ending {
+            ending = true;
+        }
         // Never follow a fresh discovery onto another stream after expiry.
         if status.stream != stream || status.attachment != attachment {
             *shared.lock().unwrap() = Ui::default();
@@ -479,7 +525,7 @@ fn run<P>(
                 if status.phase != Phase::Recording {
                     continue;
                 }
-                host.timing_report(&caps, &request(&status, Action::Stop))
+                host.timing_report(&request(&status, Action::Stop))
             }
             Err(mpsc::TryRecvError::Empty)
                 if status.phase == Phase::Recording
@@ -487,21 +533,76 @@ fn run<P>(
                     && tap.take_reset() =>
             {
                 shared.lock().unwrap().waiting.take();
-                host.timing_report(
-                    &caps,
-                    &request(
-                        &status,
-                        Action::Reset {
-                            segment: origin.segment,
-                        },
-                    ),
-                )
+                host.timing_report(&request(
+                    &status,
+                    Action::Reset {
+                        segment: origin.segment,
+                    },
+                ))
             }
             Err(mpsc::TryRecvError::Empty) if let Some(chunk) = transfer.pending(&status) => {
                 shared.lock().unwrap().waiting.take();
-                let answer = host.timing_report(&caps, &request(&status, Action::Append(chunk)));
-                transfer.acknowledged(answer.is_ok());
-                answer
+                match host.timing_report(&request(&status, Action::Append(chunk))) {
+                    Ok(TimingReply::State(next)) => {
+                        transfer.acknowledged(true);
+                        delay = 1;
+                        status = next;
+                        observe(&status, false);
+                        continue;
+                    }
+                    Err(e) if denied(&e) => {
+                        shared.lock().unwrap().forget();
+                        events.store(0, Ordering::Release);
+                        return;
+                    }
+                    _ => {
+                        transfer.acknowledged(false);
+                        if transfer.stalled() {
+                            if ending {
+                                return;
+                            }
+                            shared.lock().unwrap().view.failed = true;
+                            continue;
+                        }
+                        // Retry the chunk directly without blocking UI commands.
+                        match rx.recv_timeout(retry_delay(&mut delay)) {
+                            Ok(Command::End) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                                ending = true;
+                            }
+                            Ok(Command::Save(dir)) => {
+                                store_file(
+                                    dir,
+                                    transfer.local_copy(&status),
+                                    shared,
+                                    events,
+                                    true,
+                                );
+                            }
+                            Ok(Command::Press(Press::Discard)) => {
+                                if let Ok(TimingReply::State(next)) =
+                                    host.timing_report(&request(&status, Action::Discard))
+                                {
+                                    status = next;
+                                    observe(&status, false);
+                                } else {
+                                    transfer = transfer::Transfer::default();
+                                    shared.lock().unwrap().forget();
+                                    events.store(0, Ordering::Release);
+                                }
+                            }
+                            Ok(Command::Press(Press::HostOnly)) => {
+                                if let Ok(TimingReply::State(next)) =
+                                    host.timing_report(&request(&status, Action::HostOnly))
+                                {
+                                    status = next;
+                                    observe(&status, false);
+                                }
+                            }
+                            _ => {}
+                        }
+                        continue;
+                    }
+                }
             }
             Err(mpsc::TryRecvError::Empty) => {
                 if ending && status.phase == Phase::Waiting {
@@ -511,30 +612,33 @@ fn run<P>(
                 call.action = Action::Wait {
                     revision: status.revision,
                 };
-                let answer = wait.timing_report(&caps, &call);
+                let answer = wait.timing_report(&call);
                 if shared.lock().unwrap().waiting.take().is_none() {
                     continue;
                 }
                 answer
             }
             Ok(Command::Save(dir)) => {
-                let bytes = if transfer.stalled() {
+                let local = status.phase == Phase::Waiting;
+                let bytes = if local {
                     transfer.local_copy(&status)
                 } else {
-                    fetch(&host, &caps, &status)
+                    fetch(&host, &status)
                 };
-                store_file(dir, bytes, shared, events);
+                store_file(dir, bytes, shared, events, local);
                 continue;
             }
             Ok(Command::Press(Press::Retry)) if transfer.stalled() => {
                 transfer.acknowledged(true);
-                shared.lock().unwrap().view.failed = false;
+                delay = 1;
+                let mut ui = shared.lock().unwrap();
+                ui.view.failed = false;
+                ui.saved = None;
+                ui.lease = None;
                 continue;
             }
             Ok(Command::Press(Press::Download)) => continue,
-            Ok(Command::Press(press)) => {
-                host.timing_report(&caps, &request(&status, press.action()))
-            }
+            Ok(Command::Press(press)) => host.timing_report(&request(&status, press.action())),
         };
         match response {
             Err(e) if denied(&e) => {
@@ -545,7 +649,7 @@ fn run<P>(
             Ok(TimingReply::State(next)) => {
                 delay = 1;
                 status = next;
-                observe(&status);
+                observe(&status, transfer.stalled());
             }
             failed => {
                 let mut ui = shared.lock().unwrap();
@@ -559,14 +663,51 @@ fn run<P>(
                 if ending {
                     return;
                 }
-                // Commands arriving during rediscovery are kept in the bounded
-                // queue. Only replay them against the very same attachment.
+                // Wait on commands while polling for the host so Device-only export,
+                // Retry, Discard and End never hang while the PC is unreachable.
                 let pending = (status.stream.clone(), status.attachment, status.handle);
                 loop {
-                    if !wait_or_ending(shared, backoff(&mut delay)) {
+                    if shared.lock().unwrap().ending {
                         return;
                     }
-                    match host.timing_report(&caps, &discover) {
+                    match rx.recv_timeout(retry_delay(&mut delay)) {
+                        Ok(Command::End) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                        Ok(Command::Save(dir)) if status.phase == Phase::Waiting => {
+                            store_file(dir, transfer.local_copy(&status), shared, events, true);
+                            continue;
+                        }
+                        Ok(Command::Save(_)) => {
+                            store_file(PathBuf::new(), None, shared, events, false);
+                            continue;
+                        }
+                        Ok(Command::Press(Press::Retry)) if transfer.stalled() => {
+                            transfer.acknowledged(true);
+                            delay = 1;
+                            let mut ui = shared.lock().unwrap();
+                            ui.view.failed = false;
+                            ui.saved = None;
+                            ui.lease = None;
+                            break;
+                        }
+                        Ok(Command::Press(Press::Discard)) => {
+                            if let Ok(TimingReply::State(next)) =
+                                host.timing_report(&request(&status, Action::Discard))
+                            {
+                                status = next;
+                                observe(&status, false);
+                                break;
+                            }
+                            transfer = transfer::Transfer::default();
+                            shared.lock().unwrap().forget();
+                            events.store(0, Ordering::Release);
+                            continue;
+                        }
+                        Ok(Command::Press(_)) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    }
+                    if shared.lock().unwrap().ending {
+                        return;
+                    }
+                    match host.timing_report(&discover) {
                         Ok(TimingReply::State(next)) => {
                             if (&next.stream, next.attachment) != (&pending.0, pending.1) {
                                 *shared.lock().unwrap() = Ui::default();
@@ -579,8 +720,9 @@ fn run<P>(
                                     }
                                 }
                             }
+                            delay = 1;
                             status = next;
-                            observe(&status);
+                            observe(&status, transfer.stalled());
                             break;
                         }
                         Err(e) if denied(&e) => {
@@ -600,7 +742,7 @@ fn run<P>(
     }
 }
 
-fn fetch<P>(host: &Client<P>, caps: &HostCapabilities, s: &Status) -> Option<Vec<u8>> {
+fn fetch<P: Peer>(host: &P, s: &Status) -> Option<Vec<u8>> {
     if s.phase != Phase::Ready || !(1..=ZIP_BYTES).contains(&(s.bytes as usize)) {
         return None;
     }
@@ -613,7 +755,7 @@ fn fetch<P>(host: &Client<P>, caps: &HostCapabilities, s: &Status) -> Option<Vec
                 offset: bytes.len() as u32,
             },
         );
-        let TimingReply::Bytes(chunk) = host.timing_report(caps, &call).ok()? else {
+        let TimingReply::Bytes(chunk) = host.timing_report(&call).ok()? else {
             return None;
         };
         if chunk.is_empty() || bytes.len() + chunk.len() > s.bytes as usize {

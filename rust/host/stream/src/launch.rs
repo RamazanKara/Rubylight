@@ -656,7 +656,7 @@ pub fn keep_background_sound_off_the_pc(launch: &mut Launch) {
 }
 
 /// A launch's turn: nobody else starts, resumes or quits until it drops.
-pub(crate) struct Turn<'a> {
+pub struct Turn<'a> {
     // Drops first: whoever stops launches looks for a name while the lock is held.
     pub(crate) _started: crate::session_control::LaunchStarted<'a>,
     pub(crate) _transition: std::sync::MutexGuard<'a, ()>,
@@ -674,7 +674,7 @@ pub(crate) struct Turn<'a> {
     clippy::too_many_arguments,
     reason = "the launch's parts, as both transports parse them"
 )]
-pub(crate) fn launch_back_half(
+pub fn launch_back_half(
     h: &Shared,
     args: &LaunchRequest,
     launch: Launch,

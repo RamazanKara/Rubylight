@@ -1447,6 +1447,7 @@ mod tests {
                 audio: 48000,
                 control: 47999,
                 mic: 48001,
+                native: 0,
             }),
         };
         let target = keys.target(crate::record::Role::Host, win);

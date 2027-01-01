@@ -52,7 +52,7 @@ mod tests {
 
     #[test]
     fn gate_is_off_and_default_ports_match_design_section_2() {
-        assert!(!ENABLED);
+        assert!(!std::hint::black_box(ENABLED));
         assert_eq!(DEFAULT_PLAY_UDP, 47984);
         assert_eq!(DEFAULT_BROWSER_UDP, 47991);
         assert_eq!(DEFAULT_WORK_UDP, 55421);

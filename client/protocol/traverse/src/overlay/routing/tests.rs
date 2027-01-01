@@ -276,6 +276,7 @@ fn stale_session_without_stun_or_dht_connects_and_revoke_ends_the_path() {
         video: 49375,
         audio: 49376,
         mic: 49377,
+        native: 0,
     };
     let host = HostService::start(HostConfig {
         ports,

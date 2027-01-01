@@ -134,6 +134,9 @@ impl Keys {
     }
 }
 
+/// Trailing TLV extension tag for the native protocol v1 Play UDP port (`base - 5`).
+const EXT_NATIVE_PORT: u8 = 1;
+
 /// The host's ports, which a device binds on loopback for the tunnel.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Ports {
@@ -144,6 +147,9 @@ pub struct Ports {
     pub audio: u16,
     pub control: u16,
     pub mic: u16,
+    /// Native protocol v1 Play UDP port (`base - 5`, `47984` by default); `0` while off or on an
+    /// older host.
+    pub native: u16,
 }
 
 impl Ports {
@@ -168,6 +174,7 @@ impl Ports {
             audio,
             control,
             mic,
+            native: 0,
         }
     }
 }
@@ -248,6 +255,11 @@ impl Record {
                     .list()
                     .iter()
                     .for_each(|port| out.extend_from_slice(&port.to_be_bytes()));
+                if ports.native != 0 {
+                    out.push(EXT_NATIVE_PORT);
+                    out.push(2);
+                    out.extend_from_slice(&ports.native.to_be_bytes());
+                }
             }
             None => out.push(0),
         }
@@ -286,7 +298,7 @@ impl Record {
             }
             endpoints.push(endpoint);
         }
-        let ports = match reader.byte()? {
+        let mut ports = match reader.byte()? {
             0 => None,
             1 => {
                 let mut list = [0u16; 7];
@@ -297,7 +309,21 @@ impl Record {
             }
             _ => return None,
         };
-        // Later versions may append fields; this one reads what it knows.
+        // Later versions may append TLV fields (tag u8, len u8, value); unknown tags are skipped.
+        while let Some(tag) = reader.byte() {
+            let Some(len) = reader.byte() else {
+                break;
+            };
+            let Some(value) = reader.take(usize::from(len)) else {
+                break;
+            };
+            if tag == EXT_NATIVE_PORT
+                && len == 2
+                && let Some(ref mut p) = ports
+            {
+                p.native = u16::from_be_bytes([value[0], value[1]]);
+            }
+        }
         Some(Self {
             role,
             time,
@@ -393,8 +419,46 @@ mod tests {
                 audio: 48000,
                 control: 47999,
                 mic: 48001,
+                native: 0,
             }),
         }
+    }
+
+    #[test]
+    fn native_udp_port_is_omitted_when_zero_and_round_trips_when_set() {
+        let off = host_record();
+        let off_bytes = off.encode();
+        assert_eq!(Record::decode(&off_bytes), Some(off.clone()));
+
+        let mut on = off.clone();
+        on.ports.as_mut().unwrap().native = 47984;
+        let on_bytes = on.encode();
+        // Appended strictly after the legacy bytes so older decoders still read the 7 legacy ports.
+        assert!(on_bytes.starts_with(&off_bytes));
+        assert_eq!(on_bytes.len(), off_bytes.len() + 4);
+        assert_eq!(Record::decode(&on_bytes), Some(on));
+
+        // Changed base port (48989 -> native UDP 48984).
+        let mut moved = off;
+        moved.ports = Some(Ports {
+            http: 48989,
+            https: 48984,
+            rtsp: 49010,
+            video: 48998,
+            audio: 49000,
+            control: 48999,
+            mic: 49002,
+            native: 48984,
+        });
+        let moved_bytes = moved.encode();
+        assert_eq!(Record::decode(&moved_bytes), Some(moved));
+        // Unknown trailing TLV tags are skipped without dropping the native port.
+        let mut with_future = moved_bytes;
+        with_future.extend_from_slice(&[99, 3, 1, 2, 3]);
+        assert_eq!(
+            Record::decode(&with_future).unwrap().ports.unwrap().native,
+            48984
+        );
     }
 
     #[test]

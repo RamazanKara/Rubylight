@@ -14,6 +14,7 @@ fn held(place: u16) -> (Held, Ports) {
         audio: udp[1],
         control: udp[2],
         mic: udp[3],
+        native: 0,
     };
     (held, ports)
 }

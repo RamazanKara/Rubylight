@@ -39,7 +39,7 @@ use leases::Mapping;
 #[cfg(test)]
 use leases::{
     GUEST_LEASES, GuestLease, LeaseMethod, LeaseRecord, guest_mappings, mapped_ports, mappings,
-    now_seconds, port_states, recorded_leases, wanted_now,
+    now_seconds, port_states, recorded_leases, wanted_now, wanted_now_with,
 };
 #[cfg(test)]
 use pcp_pinholes::delete_recorded;

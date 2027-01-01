@@ -148,6 +148,7 @@ fn link(
             audio: p.audio,
             control: p.control,
             mic: p.mic,
+            native: p.native,
         },
         session: hints.session,
         endpoints: hints.endpoints,

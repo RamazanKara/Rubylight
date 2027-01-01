@@ -8,6 +8,11 @@
 let
   cfg = config.services.rubylight;
   inherit (lib) mkOption mkEnableOption mkIf types;
+  # Follow the single native-ports gate in client/protocol/core/src/native_ports.rs.
+  nativePortsFile = ../../client/protocol/core/src/native_ports.rs;
+  nativePortsEnabled =
+    builtins.pathExists nativePortsFile
+    && builtins.match ".*pub const ENABLED: bool = true;.*" (builtins.readFile nativePortsFile) != null;
 in
 {
   options.services.rubylight = {
@@ -75,6 +80,7 @@ in
             47989
             48010
           ];
+          allowedUDPPorts = lib.optionals nativePortsEnabled [ 47984 ];
           allowedUDPPortRanges = [
             {
               from = 47998;

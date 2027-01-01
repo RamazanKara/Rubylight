@@ -288,3 +288,69 @@ fn fedora_and_bazzite_only_warn_for_a_known_closed_network() {
         .is_none()
     );
 }
+
+#[test]
+fn native_udp_port_gates_firewalld_and_ufw_including_changed_base_port() {
+    for (base, expected_udp) in [(PORT, 47984u16), (48989, 48984u16)] {
+        let ports = Ports::from_base(base);
+        let legacy_ports = format!(
+            "{}/tcp {}/tcp {}/tcp {}-{}/udp",
+            ports.https, ports.http, ports.rtsp, ports.video, ports.audio
+        );
+        let native_ports = format!("{legacy_ports} {expected_udp}/udp");
+
+        // firewalld: off accepts legacy ports; on requires UDP base-5.
+        assert_eq!(
+            zone_lets_in_with(&zone("ssh", &legacy_ports), &ports, false, service).unwrap(),
+            Access::Open
+        );
+        assert_eq!(
+            zone_lets_in_with(&zone("ssh", &legacy_ports), &ports, true, service).unwrap(),
+            Access::Closed
+        );
+        assert_eq!(
+            zone_lets_in_with(&zone("ssh", &native_ports), &ports, true, service).unwrap(),
+            Access::Open
+        );
+
+        let fw_off = firewalld_message_with(&["public".into()], &ports, false);
+        assert_eq!(fw_off, firewalld_message(&["public".into()], &ports));
+        assert!(fw_off.contains(&format!(
+            "--add-port={}/tcp --add-port={}/tcp --add-port={}/tcp --add-port={}-{}/udp && ",
+            ports.https, ports.http, ports.rtsp, ports.video, ports.audio
+        )));
+        assert!(!fw_off.contains(&format!("--add-port={expected_udp}/udp")));
+
+        let fw_on = firewalld_message_with(&["public".into()], &ports, true);
+        assert!(fw_on.contains(&format!(
+            "--add-port={}/tcp --add-port={}/tcp --add-port={}/tcp --add-port={expected_udp}/udp --add-port={}-{}/udp && ",
+            ports.https, ports.http, ports.rtsp, ports.video, ports.audio
+        )));
+
+        // ufw: off accepts legacy rules; on requires UDP base-5 and emits a rule that opens it.
+        let ufw_legacy = format!(
+            "### tuple ### allow tcp {},{},{} 0.0.0.0/0 any 0.0.0.0/0 in\n### tuple ### allow udp {}:{} 0.0.0.0/0 any 0.0.0.0/0 in\n",
+            ports.https, ports.http, ports.rtsp, ports.video, ports.audio
+        );
+        let ufw_native = format!(
+            "### tuple ### allow tcp {},{},{} 0.0.0.0/0 any 0.0.0.0/0 in\n### tuple ### allow udp {expected_udp},{}:{} 0.0.0.0/0 any 0.0.0.0/0 in\n",
+            ports.https, ports.http, ports.rtsp, ports.video, ports.audio
+        );
+        assert_eq!(ufw_access_with(&ufw_legacy, &ports, false), Access::Open);
+        assert_eq!(ufw_access_with(&ufw_legacy, &ports, true), Access::Closed);
+        assert_eq!(ufw_access_with(&ufw_native, &ports, true), Access::Open);
+
+        let read_closed = |file: &str| match file {
+            "/etc/ufw/ufw.conf" => Ok("ENABLED=yes\n".into()),
+            "/etc/default/ufw" => Ok("DEFAULT_INPUT_POLICY=\"DROP\"\n".into()),
+            "/etc/ufw/user.rules" => Ok(ufw_legacy.clone()),
+            _ => unreachable!(),
+        };
+        assert_eq!(ufw_problem_with(&ports, false, read_closed), None);
+        let msg_on = ufw_problem_with(&ports, true, read_closed).unwrap();
+        assert!(msg_on.contains(&format!(
+            "sudo ufw allow {},{},{}/tcp && sudo ufw allow {expected_udp},{}:{}/udp",
+            ports.https, ports.http, ports.rtsp, ports.video, ports.audio
+        )));
+    }
+}

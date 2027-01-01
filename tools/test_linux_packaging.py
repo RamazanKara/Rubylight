@@ -221,6 +221,19 @@ class LinuxPackaging(unittest.TestCase):
         for hook in ('post_install', 'post_upgrade'):
             self.assertEqual(run(f'{install}\n{hook}'), expected, hook)
 
+    def test_nixos_module_gates_native_udp_port_on_single_constant(self):
+        repo = ROOT.parent.parent
+        module = (ROOT.parent / 'nix/module.nix').read_text(encoding='utf-8')
+        gate = (repo / 'client/protocol/core/src/native_ports.rs').read_text(encoding='utf-8')
+        self.assertIn('../../client/protocol/core/src/native_ports.rs', module)
+        self.assertIn('allowedUDPPorts = lib.optionals nativePortsEnabled [ 47984 ];', module)
+        # Regex in module.nix matches the exact constant declaration and stays off today.
+        pattern = re.search(r'builtins\.match "([^"]+)"', module)
+        self.assertIsNotNone(pattern)
+        self.assertIsNone(re.fullmatch(pattern[1], gate, re.DOTALL))
+        enabled = gate.replace('pub const ENABLED: bool = false;', 'pub const ENABLED: bool = true;', 1)
+        self.assertIsNotNone(re.fullmatch(pattern[1], enabled, re.DOTALL))
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -533,3 +533,20 @@ fn the_network_reply_says_when_joined_networks_are_still_pending() {
     add_network_status(&mut only_online, ready.clone(), joined, false);
     assert_eq!(only_online, json!({"networks": ready}));
 }
+
+#[test]
+fn native_port_in_internet_play_records_follows_gate_and_base_port() {
+    for (cfg, expected_native) in [("", 47984u16), ("port = 48989\n", 48984u16)] {
+        let config = Config::parse(cfg).unwrap();
+        let off = ports_with(&config, false).unwrap();
+        assert_eq!(ports(&config).unwrap(), off);
+        assert_eq!(off.native, 0);
+        let off_json = ports_json(off);
+        assert!(off_json.get("native").is_none());
+
+        let on = ports_with(&config, true).unwrap();
+        assert_eq!(on.native, expected_native);
+        let on_json = ports_json(on);
+        assert_eq!(on_json["native"], json!(expected_native));
+    }
+}

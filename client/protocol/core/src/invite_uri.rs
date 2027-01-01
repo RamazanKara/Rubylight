@@ -47,6 +47,8 @@ pub struct InvitePorts {
     pub control: u16,
     /// 0 when the host takes no microphone.
     pub mic: u16,
+    /// Native protocol v1 Play UDP port (`base - 5`, `47984` by default); 0 while off or omitted.
+    pub native: u16,
 }
 
 /// A friend's invitation.
@@ -149,6 +151,9 @@ impl InviteUri {
             "&ports={},{},{},{},{},{},{}",
             p.http, p.https, p.rtsp, p.video, p.audio, p.control, p.mic
         );
+        if p.native != 0 {
+            let _ = write!(out, "&np={}", p.native);
+        }
         if let Some(session) = self.session {
             out.push_str("&s=");
             push_hex(&mut out, &session);
@@ -290,6 +295,10 @@ impl InviteUri {
         if http == 0 || https == 0 {
             return None;
         }
+        let native = match take("np") {
+            Some(text) => number::<u16>(&text)?,
+            None => 0,
+        };
         let session = match take("s") {
             Some(text) => Some(hex16(&text)?),
             None => None,
@@ -320,6 +329,7 @@ impl InviteUri {
                 audio,
                 control,
                 mic,
+                native,
             },
             session,
             endpoints,
@@ -372,6 +382,7 @@ mod tests {
                 audio: 48000,
                 control: 47999,
                 mic: 0,
+                native: 0,
             },
             session: Some([7; 16]),
             endpoints: vec![
@@ -497,5 +508,34 @@ mod tests {
 
         let no_ws = "rubylight://invite#".repeat(5_000);
         assert!(InviteUri::extract(&no_ws).is_some());
+    }
+
+    #[test]
+    fn native_udp_port_is_omitted_when_zero_and_round_trips_via_np() {
+        let off = invite();
+        let off_uri = off.to_uri();
+        assert!(!off_uri.contains("&np="));
+        assert_eq!(InviteUri::parse(&off_uri), Some(off.clone()));
+
+        let mut on = off;
+        on.ports.native = 47984;
+        let on_uri = on.to_uri();
+        assert!(on_uri.contains("&np=47984"), "{on_uri}");
+        assert_eq!(InviteUri::parse(&on_uri), Some(on));
+
+        // Changed base port (48989 -> native UDP 48984).
+        let mut moved = invite();
+        moved.ports = InvitePorts {
+            http: 48989,
+            https: 48984,
+            rtsp: 49010,
+            video: 48998,
+            audio: 49000,
+            control: 48999,
+            mic: 49002,
+            native: 48984,
+        };
+        assert_eq!(InviteUri::parse(&moved.to_uri()), Some(moved));
+        assert_eq!(InviteUri::parse(&format!("{off_uri}&np=bad")), None);
     }
 }

@@ -335,6 +335,10 @@ test('what is left out after a driver crash can be tried again and not hidden', 
   const [other] = problems({ ...ready, warnings: [{ code: 'guest_port', message: 'x' }] });
   assert.equal(other.fix, undefined);
   assert.equal(other.warning, 'guest_port');
+  const [nativePort] = problems({ ...ready, warnings: [{ code: 'native_port', message: 'x' }] });
+  assert.equal(nativePort.title, 'Nightjar’s own connection can’t start');
+  assert.equal(nativePort.href, '/settings/network?setting=port');
+  assert.equal(nativePort.settings, 'Base port');
   // The settings have it too, beside what is left out.
   assert.equal(leftOut(left, 'av1_mode').fix.kind, 'retry');
   for (const key of ['hevc_mode', 'encoder_focus', 'nvenc_preset']) assert.equal(leftOut(left, key), undefined);

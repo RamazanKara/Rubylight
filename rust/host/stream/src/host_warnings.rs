@@ -21,6 +21,8 @@ pub const FIREWALL_RULES: &str = "firewall_rules";
 pub const FIREWALL_PART: &str = "firewall_part";
 /// The guest page's port could not be opened.
 pub const GUEST_PORT: &str = "guest_port";
+/// Rubylight's native protocol v1 UDP port (`base - 5`) could not be opened.
+pub const NATIVE_PORT: &str = "native_port";
 /// An app's cover is on a network or device path, which the host no longer opens.
 pub const NETWORK_COVER: &str = "network_cover";
 /// An earlier host crashed, and no start before this one had seen it.
@@ -377,6 +379,7 @@ pub fn problem(directory: &Path, warnings: &Warnings) -> Option<Problem> {
         "video_encoder" => "the video encoder can't start",
         "webrtc_server" => "browser streaming can't start",
         GUEST_PORT => "guest links don't work",
+        NATIVE_PORT => "Nightjar's own connection can't start",
         "service_restart_limit" => "Rubylight had stopped",
         _ => "",
     };
@@ -541,6 +544,21 @@ pub fn firewall(
     .into_iter()
     .filter_map(|(code, text)| Some((code, text?)))
     .collect()
+}
+
+/// What the console says when Rubylight's native protocol UDP port (`base - 5`) cannot be opened.
+/// Returns `None` while native ports are off.
+pub fn native_port_taken(port: u16, error: &str) -> Option<String> {
+    native_port_taken_with(port, error, rubylight_protocol::native_ports::ENABLED)
+}
+
+/// [`native_port_taken`] with the native-ports gate toggled explicitly.
+pub fn native_port_taken_with(port: u16, error: &str, enabled: bool) -> Option<String> {
+    enabled.then(|| {
+        format!(
+            "Nightjar's own connection could not listen on UDP port {port}: {error}. Another program may be using the port; choose another Base port in Settings, Network."
+        )
+    })
 }
 
 /// `by_hand`: nobody but a person can change it, so it says where.
@@ -1039,5 +1057,26 @@ mod tests {
         dismiss(directory.path(), &warnings, GAMES_UNCAPPED).unwrap();
         assert_eq!(stream(false), 0, "a dismissed one stays away");
         assert_eq!((stream(true), stream(false)), (0, 0));
+    }
+
+    #[test]
+    fn native_port_taken_warning_is_gated_and_names_the_udp_port() -> Result<()> {
+        let directory = tempdir()?;
+        let warnings = Warnings::default();
+        assert_eq!(native_port_taken(47984, "in use"), None);
+        assert_eq!(native_port_taken_with(47984, "in use", false), None);
+
+        for (base, expected_udp) in [(47989u16, 47984u16), (48989, 48984)] {
+            let port = butterpollo_config::config::Ports::from_base(base).native_play();
+            assert_eq!(port, expected_udp);
+            let message = native_port_taken_with(port, "address in use", true).unwrap();
+            assert!(message.contains(&format!("UDP port {expected_udp}")), "{message}");
+            assert!(message.contains("Another program may be using the port"), "{message}");
+            warnings.set(NATIVE_PORT, &message);
+            let found = problem(directory.path(), &warnings).unwrap();
+            assert_eq!(found.text, "Needs a look: Nightjar's own connection can't start");
+            warnings.clear(NATIVE_PORT);
+        }
+        Ok(())
     }
 }

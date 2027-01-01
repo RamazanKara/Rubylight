@@ -462,3 +462,27 @@ async fn a_release_the_router_answers_drops_the_recorded_lease() {
     assert!(record.lock().unwrap().leases().is_empty());
     let _ = std::fs::remove_dir_all(directory);
 }
+
+#[test]
+fn native_port_leases_are_gated_and_follow_a_changed_base_port() {
+    let config = Config::parse("webrtc_server=true\nwebrtc_media_port=9001\n").unwrap();
+    for (base, play_udp, browser_udp) in [(47989u16, 47984u16, 47991u16), (48123, 48118, 48125)] {
+        let ports = Ports::from_base(base);
+
+        // Off: exact same leases as today (no UDP base-5, no UDP base+2).
+        let (stream_off, guest_off) = wanted_now_with(&config, ports, true, true, true, false);
+        assert_eq!((&stream_off, &guest_off), (&mappings(&config, ports), &guest_mappings(&config, ports)));
+        assert!(!stream_off.contains(&Mapping { protocol: Protocol::UDP, port: play_udp }));
+        assert!(!guest_off.contains(&Mapping { protocol: Protocol::UDP, port: browser_udp }));
+
+        // On: streaming adds UDP base-5 and browser guests add UDP base+2.
+        let (stream_on, guest_on) = wanted_now_with(&config, ports, true, true, true, true);
+        assert_eq!(stream_on.len(), stream_off.len() + 1);
+        assert!(stream_on.contains(&Mapping { protocol: Protocol::UDP, port: play_udp }));
+        assert_eq!(guest_on.len(), guest_off.len() + 1);
+        assert!(guest_on.contains(&Mapping { protocol: Protocol::UDP, port: browser_udp }));
+        // Never leaks browser UDP into streaming leases or Play UDP into guest leases.
+        assert!(!stream_on.contains(&Mapping { protocol: Protocol::UDP, port: browser_udp }));
+        assert!(!guest_on.contains(&Mapping { protocol: Protocol::UDP, port: play_udp }));
+    }
+}

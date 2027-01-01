@@ -196,4 +196,30 @@ impl Ports {
             rtsp: n + 21,
         }
     }
+
+    /// Native protocol v1 Play / Nightjar UDP port (`base - 5`, `47984` by default).
+    pub const fn native_play(self) -> u16 {
+        self.https
+    }
+
+    /// Native protocol v1 browser WebTransport UDP port (`base + 2`, `47991` by default).
+    pub const fn native_browser(self) -> u16 {
+        self.guest
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_port_accessors_follow_base_port() {
+        let default = Ports::from_base(47989);
+        assert_eq!(default.native_play(), 47984);
+        assert_eq!(default.native_browser(), 47991);
+
+        let moved = Ports::from_base(48589);
+        assert_eq!(moved.native_play(), 48584);
+        assert_eq!(moved.native_browser(), 48591);
+    }
 }

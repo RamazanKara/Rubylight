@@ -9,7 +9,12 @@ pub(super) struct Mapping {
     pub(super) port: u16,
 }
 
+#[cfg(test)]
 pub(super) fn mappings(config: &Config, ports: Ports) -> Vec<Mapping> {
+    mappings_with(config, ports, rubylight_protocol::native_ports::ENABLED)
+}
+
+pub(super) fn mappings_with(config: &Config, ports: Ports, native: bool) -> Vec<Mapping> {
     let mut mappings = vec![
         Mapping {
             protocol: Protocol::TCP,
@@ -36,6 +41,12 @@ pub(super) fn mappings(config: &Config, ports: Ports) -> Vec<Mapping> {
             port: ports.audio,
         },
     ];
+    if native {
+        mappings.push(Mapping {
+            protocol: Protocol::UDP,
+            port: ports.native_play(),
+        });
+    }
     if config.boolean("stream_mic", true) {
         mappings.push(Mapping {
             protocol: Protocol::UDP,
@@ -56,9 +67,9 @@ pub(super) fn mappings(config: &Config, ports: Ports) -> Vec<Mapping> {
 pub(super) const WEBRTC_DISCOVERY_PORT: u16 = 8000;
 
 /// Browser guests' ports (docs/browser-guests.md): the guest page on its own port, and one media
-/// port per guest seat. Never the console's port, the WebRTC signalling port or the owner's own
-/// media port.
-pub(super) fn guest_ports(config: &Config, ports: Ports) -> Vec<Mapping> {
+/// port per guest seat (plus the Browser UDP port `base + 2` when `native` is enabled). Never the
+/// console's port, the WebRTC signalling port or the owner's own media port.
+pub(super) fn guest_ports_with(config: &Config, ports: Ports, native: bool) -> Vec<Mapping> {
     let media = config.webrtc_media_port();
     // A media port moved next to one of these (`webrtc_media_port = 7999` would reach UDP 8000
     // and 8001) leaves that seat unforwarded rather than open what must stay closed.
@@ -69,29 +80,40 @@ pub(super) fn guest_ports(config: &Config, ports: Ports) -> Vec<Mapping> {
         WEBRTC_DISCOVERY_PORT,
         WEBRTC_DISCOVERY_PORT + 1,
     ];
-    std::iter::once(Mapping {
+    let mut list = vec![Mapping {
         protocol: Protocol::TCP,
         port: ports.guest,
-    })
-    .chain(
+    }];
+    if native {
+        list.push(Mapping {
+            protocol: Protocol::UDP,
+            port: ports.native_browser(),
+        });
+    }
+    list.extend(
         (0..crate::webrtc_bridge::MAX_GUESTS)
             .filter_map(|slot| media.checked_add(1 + slot))
             .map(|port| Mapping {
                 protocol: Protocol::UDP,
                 port,
             }),
-    )
-    .filter(|mapping| !never.contains(&mapping.port))
-    .collect()
+    );
+    list.into_iter()
+        .filter(|mapping| !never.contains(&mapping.port))
+        .collect()
 }
 
-/// [`guest_ports`] while the WebRTC server that serves them is on. The cleanup at host start
-/// uses [`guest_ports`] itself: a stop can leave them behind after the setting was turned off.
+/// [`guest_ports_with`] while the WebRTC server that serves them is on.
+#[cfg(test)]
 pub(super) fn guest_mappings(config: &Config, ports: Ports) -> Vec<Mapping> {
+    guest_mappings_with(config, ports, rubylight_protocol::native_ports::ENABLED)
+}
+
+pub(super) fn guest_mappings_with(config: &Config, ports: Ports, native: bool) -> Vec<Mapping> {
     if !config.webrtc_server() {
         return Vec::new();
     }
-    guest_ports(config, ports)
+    guest_ports_with(config, ports, native)
 }
 
 /// The guest leases written to the profile ([`LeaseRecord`]).
@@ -299,13 +321,31 @@ pub(super) fn wanted_now(
     guests_open: bool,
     guests_internet: bool,
 ) -> (Vec<Mapping>, Vec<Mapping>) {
+    wanted_now_with(
+        config,
+        ports,
+        upnp,
+        guests_open,
+        guests_internet,
+        rubylight_protocol::native_ports::ENABLED,
+    )
+}
+
+pub(super) fn wanted_now_with(
+    config: &Config,
+    ports: Ports,
+    upnp: bool,
+    guests_open: bool,
+    guests_internet: bool,
+    native: bool,
+) -> (Vec<Mapping>, Vec<Mapping>) {
     let stream = if upnp {
-        mappings(config, ports)
+        mappings_with(config, ports, native)
     } else {
         Vec::new()
     };
     let guest = if guests_internet || (upnp && guests_open) {
-        guest_mappings(config, ports)
+        guest_mappings_with(config, ports, native)
     } else {
         Vec::new()
     };

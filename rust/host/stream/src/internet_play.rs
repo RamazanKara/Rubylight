@@ -292,6 +292,10 @@ pub fn console_status(h: &Shared) -> Result<Value> {
 }
 
 pub(crate) fn ports(config: &Config) -> Result<Ports> {
+    ports_with(config, rubylight_protocol::native_ports::ENABLED)
+}
+
+pub(crate) fn ports_with(config: &Config, native: bool) -> Result<Ports> {
     let ports = config.ports()?;
     Ok(Ports {
         http: ports.http,
@@ -305,7 +309,23 @@ pub(crate) fn ports(config: &Config) -> Result<Ports> {
         } else {
             0
         },
+        native: if native { ports.native_play() } else { 0 },
     })
+}
+
+fn ports_json(ports: Ports) -> Value {
+    let mut map = serde_json::Map::new();
+    map.insert("http".into(), json!(ports.http));
+    map.insert("https".into(), json!(ports.https));
+    map.insert("rtsp".into(), json!(ports.rtsp));
+    map.insert("video".into(), json!(ports.video));
+    map.insert("audio".into(), json!(ports.audio));
+    map.insert("control".into(), json!(ports.control));
+    map.insert("mic".into(), json!(ports.mic));
+    if ports.native != 0 {
+        map.insert("native".into(), json!(ports.native));
+    }
+    Value::Object(map)
 }
 
 /// A stable id for a paired device: the SHA-256 of its certificate.
@@ -658,15 +678,7 @@ pub fn describe(h: &Shared, certificate: &str) -> Result<Value> {
         // router kept the port numbers.
         "mappedPorts": mapped_ports(&mapping),
         "ipv6": ipv6_addresses(&config),
-        "ports": {
-            "http": ports.http,
-            "https": ports.https,
-            "rtsp": ports.rtsp,
-            "video": ports.video,
-            "audio": ports.audio,
-            "control": ports.control,
-            "mic": ports.mic,
-        },
+        "ports": ports_json(ports),
     });
     if on {
         answer["secret"] = Value::String(hex::encode(secret(h, certificate)?));

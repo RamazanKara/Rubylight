@@ -176,6 +176,7 @@ impl InternetPlay {
             audio: port(ports, "audio")?,
             control: port(ports, "control")?,
             mic: optional_port(ports, "mic")?,
+            native: optional_port(ports, "native")?,
         };
         let strings = |name: &str| -> Vec<String> {
             root.get(name)
@@ -447,5 +448,33 @@ mod tests {
             None
         );
         assert!(InternetPlay::parse(&old_host).unwrap().networks.is_empty());
+    }
+
+    #[test]
+    fn native_udp_port_in_internet_play_reply_is_optional_and_parsed_when_present() {
+        let off = InternetPlay::parse(REPLY).unwrap();
+        assert_eq!(off.ports.native, 0);
+
+        let on = InternetPlay::parse(&REPLY.replace(
+            r#""mic":48002}"#,
+            r#""mic":48002,"native":47984}"#,
+        ))
+        .unwrap();
+        assert_eq!(on.ports.native, 47984);
+
+        let moved = InternetPlay::parse(&REPLY.replace(
+            r#""http":47989,"https":47984,"rtsp":48010,"video":47998,"audio":48000,"control":47999,"mic":48002}"#,
+            r#""http":48989,"https":48984,"rtsp":49010,"video":48998,"audio":49000,"control":48999,"mic":49002,"native":48984}"#,
+        ))
+        .unwrap();
+        assert_eq!(moved.ports.native, 48984);
+
+        assert!(
+            InternetPlay::parse(&REPLY.replace(
+                r#""mic":48002}"#,
+                r#""mic":48002,"native":70000}"#,
+            ))
+            .is_err()
+        );
     }
 }

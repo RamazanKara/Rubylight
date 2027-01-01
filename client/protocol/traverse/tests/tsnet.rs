@@ -26,6 +26,7 @@ const PORTS: Ports = Ports {
     audio: 48000,
     control: 47999,
     mic: 48002,
+    native: 0,
 };
 const FRAMES: u8 = 120;
 

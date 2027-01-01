@@ -4,7 +4,7 @@
 
 use std::sync::mpsc::{Receiver, channel};
 
-use nightjar_core::connectivity::{INCONCLUSIVE, VALID_FLAGS, test_client_connectivity};
+use nightjar_core::connectivity::{INCONCLUSIVE, test_client_connectivity, valid_flags};
 use nightjar_desktop_config::hosts_types::Waker;
 use nightjar_desktop_ui::conn_test::Outcome;
 
@@ -20,7 +20,11 @@ pub fn start(waker: Waker) -> Receiver<Outcome> {
     let spawned = std::thread::Builder::new()
         .name("Network test".into())
         .spawn(move || {
-            let failing = test_client_connectivity(SERVER, REFERENCE_PORT, VALID_FLAGS);
+            let failing = test_client_connectivity(
+                SERVER,
+                REFERENCE_PORT,
+                valid_flags(rubylight_protocol::native_ports::ENABLED),
+            );
             logf!("network test: ports without an answer {failing:#x}");
             let _ = tx.send(outcome(failing));
             waker();
@@ -46,9 +50,10 @@ mod tests {
 
     #[test]
     fn one_closed_port_blocks_and_an_unreachable_server_says_nothing() {
+        let flags = valid_flags(rubylight_protocol::native_ports::ENABLED);
         assert_eq!(outcome(0), Outcome::Clear);
         assert_eq!(outcome(0x0800), Outcome::Blocked);
-        assert_eq!(outcome(VALID_FLAGS), Outcome::Blocked);
+        assert_eq!(outcome(flags), Outcome::Blocked);
         assert_eq!(outcome(INCONCLUSIVE), Outcome::Unknown);
     }
 }

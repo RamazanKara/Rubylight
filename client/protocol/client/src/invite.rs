@@ -94,6 +94,9 @@ pub fn reply_of(link: &InviteUri) -> String {
         "endpoints": link.endpoints.iter().map(ToString::to_string).collect::<Vec<_>>(),
         "nat": if link.nat.is_empty() { "unknown" } else { link.nat.as_str() },
     });
+    if p.native != 0 {
+        reply["ports"]["native"] = json!(p.native);
+    }
     if let Some(session) = link.session {
         reply["session"] = json!(hex(&session));
     }
@@ -427,6 +430,7 @@ mod tests {
                 audio: 48000,
                 control: 47999,
                 mic: 48002,
+                native: 0,
             },
             session: Some([4; 16]),
             endpoints: vec!["203.0.113.5:40000".parse().unwrap()],

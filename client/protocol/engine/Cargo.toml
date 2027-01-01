@@ -7,6 +7,11 @@ license.workspace = true
 rust-version.workspace = true
 
 [features]
+default = ["session-bus"]
+# Linux: stream threads ask the desktop's D-Bus services for their priority. Every app keeps it.
+# The host's tests leave it out: this zbus runs on tokio, and Cargo would give the host's own
+# D-Bus code, which ships without tokio, the same one.
+session-bus = ["dep:zbus"]
 test-support = []
 
 [dependencies]
@@ -35,7 +40,7 @@ libc = "0.2"
 windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock", "Win32_System_IO"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-zbus = { version = "5.19", default-features = false, features = ["tokio", "blocking-api"] }
+zbus = { version = "5.19", default-features = false, features = ["tokio", "blocking-api"], optional = true }
 
 [lints]
 workspace = true

@@ -134,10 +134,11 @@ class Plan(unittest.TestCase):
             'nightjar-desktop-config', 'nightjar-desktop-media', 'nightjar-desktop-ui', 'nightjar-desktop-usb',
             'nightjar-engine', 'nightjar-gamestream', 'nightjar-native', 'nightjar-policy', 'nightjar-webos',
         ])
-        # Both the loopback probes and the Windows live viewer tests run
-        # a Nightjar client with the same policy as the interop suite.
+        # The loopback probes, the Windows live viewer tests and the native
+        # protocol's tests run a Nightjar client with the same policy as the
+        # interop suite; the host itself is built on the native protocol.
         self.assertEqual(planned['host'].items, [
-            'butterpollo-host-tests', 'butterpollo-probes', 'rubylight-interop',
+            'butterpollo', 'butterpollo-host-tests', 'butterpollo-native', 'butterpollo-probes', 'rubylight-interop',
         ])
         planned, _ = checks('client/protocol/desktop/src/main.rs')
         self.assertEqual(planned['client-protocol'].items, ['nightjar-desktop'])

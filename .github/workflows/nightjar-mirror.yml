@@ -79,7 +79,8 @@ jobs:
              ! check nightjar-webos.yml client/plugins ':(glob)client/app/src/main/res/font/plugin_*' client/app/src/main/assets/PluginFonts-OFL.txt \
             client/protocol/webos client/protocol/client client/protocol/engine client/protocol/gamestream client/protocol/core \
             client/protocol/desktop-config client/protocol/desktop-ui client/protocol/desktop/assets \
-            client/protocol/native-api client/protocol/policy client/protocol/traverse client/protocol/wire \
+            client/protocol/native client/protocol/native-api client/protocol/native-client \
+            client/protocol/policy client/protocol/traverse client/protocol/wire \
             client/protocol/vendor/rusty_enet client/protocol/vendor/egui_glow client/protocol/Cargo.toml client/protocol/Cargo.lock \
             client/protocol/build-webos.sh client/app/build.gradle client/CONTRIBUTORS.md ':(glob)client/scripts/*webos*' \
             client/.github/actions/webos-package .github/workflows/nightjar-webos.yml || \

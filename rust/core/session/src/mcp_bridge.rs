@@ -5757,6 +5757,36 @@ mod tests {
     }
 
     #[test]
+    fn only_the_approved_connection_can_choose_a_display() {
+        let backend = FakeBackend::new();
+        backend.state().spectator_supported = true;
+        let disp = HostMcpDispatcher::new(enabled_spectator_cfg(true, 10), backend.clone(), false);
+        let select =
+            |owner, now| disp.handle_request_for_conn(Some(owner), select_spectator_req(now), now);
+        assert_eq!(
+            select(1, 1).error.unwrap().code,
+            McpErrorCode::AwaitingApproval
+        );
+        assert!(
+            disp.handle_request_for_conn(Some(1), request_control_req(2, None), 2)
+                .ok
+        );
+        assert_eq!(select(1, 3).error.unwrap().code, McpErrorCode::Busy);
+        assert!(backend.state().spectator_acquired.is_empty());
+        disp.approve_session(4).unwrap();
+        assert_eq!(select(2, 5).error.unwrap().code, McpErrorCode::Busy);
+        assert!(select(1, 6).ok);
+        assert_eq!(backend.state().spectator_acquired.len(), 1);
+        disp.on_connection_disconnect(1, 7);
+        assert_eq!(
+            select(1, 8).error.unwrap().code,
+            McpErrorCode::AwaitingApproval
+        );
+        assert_eq!(backend.state().spectator_acquired.len(), 1);
+        assert_eq!(backend.state().spectator_released.len(), 1);
+    }
+
+    #[test]
     fn spectator_display_lease_is_honest_and_released_on_stop() {
         let backend = FakeBackend::new();
 

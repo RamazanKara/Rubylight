@@ -228,19 +228,23 @@ impl Watch {
         &self,
         connection: &Connection,
         sockets: &Sockets,
+        want: u64,
+        budget_ms: u64,
         stop_on_hold: bool,
-    ) -> bool {
-        if sockets.spare_cids(Some(connection)) > 0 {
-            return true;
+    ) -> u64 {
+        let mut spares = sockets.spare_cids(Some(connection));
+        if spares >= want {
+            return spares;
         }
-        let deadline = tokio::time::Instant::now() + Duration::from_millis(300);
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(budget_ms);
         loop {
-            if sockets.spare_cids(Some(connection)) > 0 {
-                return true;
+            spares = sockets.spare_cids(Some(connection));
+            if spares >= want {
+                return spares;
             }
             let now = tokio::time::Instant::now();
             if now >= deadline {
-                return false;
+                return spares;
             }
             let wait = (now + Duration::from_millis(15)).min(deadline);
             tokio::select! {
@@ -248,7 +252,7 @@ impl Watch {
                 _ = self.changed.notified(), if stop_on_hold => {
                     let state = self.state.lock().unwrap();
                     if state.held || !state.config.enabled {
-                        return false;
+                        return sockets.spare_cids(Some(connection));
                     }
                 }
                 _ = tokio::time::sleep_until(wait) => {}
@@ -333,7 +337,10 @@ impl Watch {
             };
             if return_to_old && !sockets.on_old() {
                 burst_started = None;
-                if !self.wait_for_spare_cid(connection, sockets, false).await
+                if self
+                    .wait_for_spare_cid(connection, sockets, 1, 300, false)
+                    .await
+                    == 0
                     || !restore_if_probing()
                 {
                     return None;
@@ -432,9 +439,21 @@ impl Watch {
                 }
                 continue;
             }
-            if !self.wait_for_spare_cid(connection, sockets, true).await {
+            // When leaving a live path, give NEW_CONNECTION_ID a brief chance
+            // to replenish spares to >= 3 so a multi-hop probe (A -> B -> C)
+            // still has a fresh CID left to restore the old path without DCID reuse.
+            let want = if !quiet && sockets.on_old() { 3 } else { 1 };
+            let budget_ms = if want > 1 { 500 } else { 300 };
+            if self
+                .wait_for_spare_cid(connection, sockets, want, budget_ms, true)
+                .await
+                == 0
+            {
                 if self.state.lock().unwrap().held
-                    && self.wait_for_spare_cid(connection, sockets, false).await
+                    && self
+                        .wait_for_spare_cid(connection, sockets, 1, 300, false)
+                        .await
+                        > 0
                     && restore_if_probing()
                 {
                     since = now_us();
@@ -510,7 +529,10 @@ impl Watch {
                 Outcome::Interrupted(Interrupt::HeldOrDisabled) => {
                     burst_started = None;
                     settle_until = None;
-                    if !self.wait_for_spare_cid(connection, sockets, false).await
+                    if self
+                        .wait_for_spare_cid(connection, sockets, 1, 300, false)
+                        .await
+                        == 0
                         || !restore_if_probing()
                     {
                         return None;
@@ -520,7 +542,10 @@ impl Watch {
                 Outcome::Interrupted(Interrupt::ReturnToOld) => {
                     burst_started = None;
                     settle_until = None;
-                    if !self.wait_for_spare_cid(connection, sockets, false).await
+                    if self
+                        .wait_for_spare_cid(connection, sockets, 1, 300, false)
+                        .await
+                        == 0
                         || !restore_if_probing()
                     {
                         return None;
@@ -532,7 +557,10 @@ impl Watch {
                     if self.state.lock().unwrap().target.is_none() {
                         burst_started = None;
                         settle_until = None;
-                        if !self.wait_for_spare_cid(connection, sockets, false).await
+                        if self
+                            .wait_for_spare_cid(connection, sockets, 1, 300, false)
+                            .await
+                            == 0
                             || !restore_if_probing()
                         {
                             return None;
@@ -550,7 +578,10 @@ impl Watch {
                     settle_until = None;
                     let old_heard = sockets.receive.lock().unwrap().last_us > now;
                     let restored = old_heard
-                        && self.wait_for_spare_cid(connection, sockets, false).await
+                        && self
+                            .wait_for_spare_cid(connection, sockets, 1, 300, false)
+                            .await
+                            > 0
                         && sockets.restore(endpoint, Some(connection), remote).is_ok();
                     if restored {
                         sockets.route.finish();

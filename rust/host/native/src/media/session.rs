@@ -392,7 +392,7 @@ impl Link {
         self.heard(self.output.now());
         // Never hold this lock while configuring the output: each send turn
         // checks the current session before sealing a batch.
-        self.window.read().unwrap().received(Instant::now());
+        self.window.received(Instant::now());
         *self.active.lock().unwrap() = Some(Arc::downgrade(active));
         Ok(())
     }
@@ -401,6 +401,7 @@ impl Link {
     }
     pub(super) fn roamed(&self) {
         use butterpollo_stream::network;
+        self.roam_tx.send_modify(|n| *n = n.wrapping_add(1));
         if let Some(session) = self.current().and_then(|a| a.session()) {
             let ip = self.peer().ip();
             session.roamed_with_scope(
@@ -444,7 +445,7 @@ impl Link {
             active.stop(&mut state);
             return;
         }
-        state.lost = Some(self.window.read().unwrap().last_received());
+        state.lost = Some(self.window.last_received());
         state.link = Weak::new();
     }
 
@@ -536,11 +537,8 @@ struct State {
 }
 impl State {
     fn last_received(&self) -> Option<Instant> {
-        self.lost.or_else(|| {
-            self.link
-                .upgrade()
-                .map(|l| l.window.read().unwrap().last_received())
-        })
+        self.lost
+            .or_else(|| self.link.upgrade().map(|l| l.window.last_received()))
     }
     fn on(&self, link: &Link) -> bool {
         std::ptr::eq(self.link.as_ptr(), link)

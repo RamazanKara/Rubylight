@@ -185,7 +185,7 @@ impl Output {
     pub fn bind(&self, link: &Arc<super::Link>) {
         let mut order = self.order.lock().unwrap();
         order.link = Some(Arc::downgrade(link));
-        order.window = Some(link.window.read().unwrap().clone());
+        order.window = Some(link.window.clone());
     }
 
     pub fn end_stream(&self) {

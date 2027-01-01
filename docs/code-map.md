@@ -15,6 +15,7 @@ What a file does stands in its own header, where `find` and `index` read it. `py
 | What else changes when this file changes? | `python tools/code_map.py with rust/core/config/src/config.rs` |
 | Where have bugs been found? | `python tools/code_map.py hot rust/windows` lists fix commits per file |
 | Which checks cover my change? | `python3 tools/dev.py check --local --dry-run` or `tools\dev.ps1 check -Local -DryRun` |
+| Run a quick pre-review gate? | `python3 tools/pre_review.py` ([pre_review.py](../tools/pre_review.py)) checks maps, stale baselines, locales, host texts, generated docs and diff faults in under 30 s (hints never block). Test with `python3 tools/test_pre_review.py`. |
 | Where do I start a fix? | `python3 tools/dev.py plan controller deadzone` suggests files and tests. The diff selects checks. Add `--json` for scripts. |
 | How do builders coordinate? | [Coordinate a batch](building.md#coordinate-a-batch) covers `tools/dev.py team`, reported usage and `tools/dev.py batch`. [Wait for changes](building.md#wait-for-changes) covers `tools/dev.py watch` and CI events. Test with `python3 -m unittest discover -s tools -p 'test_dev_*.py'`. |
 | What did the last agent check? | `python3 tools/dev.py handoff --compact` checks the latest local results against this checkout. Add `--worktrees <dirs...>` for other local builders. Pass the run folder for an older run. On Linux, add [`--windows`](building.md#pick-up-a-check-run) with the matching Windows summary to see which platform checks remain. |

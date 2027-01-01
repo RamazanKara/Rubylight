@@ -125,9 +125,14 @@ impl Part {
         unsafe {
             let mut cloaked = 0u32;
             let mut affinity = 0;
+            let mut alpha = 0;
             let mut rect = RECT::default();
             if !IsWindowVisible(self.hwnd).as_bool()
                 || IsIconic(self.hwnd).as_bool()
+                || GetLayeredWindowAttributes(self.hwnd, None, Some(&mut alpha), None).is_err()
+                || alpha == 0
+                // No custom region yields ERROR. Only NULLREGION means an empty region.
+                || GetWindowRgnBox(self.hwnd, &mut rect) == NULLREGION
                 || DwmGetWindowAttribute(
                     self.hwnd,
                     DWMWA_CLOAKED,

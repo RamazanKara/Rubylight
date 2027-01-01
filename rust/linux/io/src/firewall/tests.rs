@@ -25,7 +25,7 @@ fn service(name: &str) -> Result<String> {
 }
 
 fn zone_open(text: &str) -> bool {
-    zone_lets_in(text, &Ports::from_base(PORT), service).unwrap() == Access::Open
+    zone_lets_in_with(text, &Ports::from_base(PORT), false, service).unwrap() == Access::Open
 }
 
 #[test]
@@ -56,14 +56,17 @@ fn a_host_on_other_ports_needs_those() {
     let ports = Ports::from_base(48989);
     let usual = zone("sunshine", "");
     assert_eq!(
-        zone_lets_in(&usual, &ports, service).unwrap(),
+        zone_lets_in_with(&usual, &ports, false, service).unwrap(),
         Access::Closed
     );
     let own = zone(
         "",
         "48984/tcp 48989/tcp 49010/tcp 48998/udp 48999/udp 49000/udp",
     );
-    assert_eq!(zone_lets_in(&own, &ports, service).unwrap(), Access::Open);
+    assert_eq!(
+        zone_lets_in_with(&own, &ports, false, service).unwrap(),
+        Access::Open
+    );
     assert!(!zone_open(&own));
 }
 
@@ -89,7 +92,7 @@ fn services_protocols_and_the_target_open_ports_too() {
 #[test]
 fn what_cannot_be_read_is_not_called_blocked() {
     let ports = Ports::from_base(PORT);
-    assert!(zone_lets_in(&zone("unknown", ""), &ports, service).is_err());
+    assert!(zone_lets_in_with(&zone("unknown", ""), &ports, false, service).is_err());
     let rule = |rule: &str| zone("ssh", "") + "\trule " + rule + "\n";
     assert!(!zone_open(&rule(
         "family=\"ipv4\" source address=\"192.168.0.0/16\" accept"
@@ -140,9 +143,10 @@ fn the_zones_of_the_network_count() {
 #[test]
 fn only_the_closed_interface_zone_is_named() {
     let inspect = |policy: &str| {
-        check_zones(
+        check_zones_with(
             &Ports::from_base(PORT),
             &["eth0".into(), "wlan0".into()],
+            false,
             |args| {
                 Ok(match args {
                     ["--get-default-zone"] => "public\n".into(),
@@ -172,7 +176,11 @@ fn only_the_closed_interface_zone_is_named() {
 
 #[test]
 fn the_advice_opens_every_zone_of_the_network() {
-    let message = firewalld_message(&["home".into(), "public".into()], &Ports::from_base(PORT));
+    let message = firewalld_message_with(
+        &["home".into(), "public".into()],
+        &Ports::from_base(PORT),
+        false,
+    );
     for zone in ["home", "public"] {
         assert!(message.contains(&format!("--zone={zone} --add-port=47984/tcp --add-port=47989/tcp --add-port=48010/tcp --add-port=47998-48000/udp")));
     }
@@ -182,7 +190,7 @@ fn the_advice_opens_every_zone_of_the_network() {
 #[test]
 fn cachyos_ufw_advice_requires_a_known_closed_port() {
     let problem = |rules: Option<&str>, policy: &str| {
-        ufw_problem(&Ports::from_base(48989), |file| match file {
+        ufw_problem_with(&Ports::from_base(48989), false, |file| match file {
             "/etc/ufw/ufw.conf" => Ok("ENABLED=yes".into()),
             "/etc/default/ufw" => Ok(format!("DEFAULT_INPUT_POLICY=\"{policy}\"")),
             _ => rules
@@ -198,7 +206,10 @@ fn cachyos_ufw_advice_requires_a_known_closed_port() {
         "0.0.0.0/0 in_eth0",
     ] {
         let rule = format!("### tuple ### allow any any 0.0.0.0/0 any {tail}");
-        assert_eq!(ufw_access(&rule, &Ports::from_base(48989)), Access::Unknown);
+        assert_eq!(
+            ufw_access_with(&rule, &Ports::from_base(48989), false),
+            Access::Unknown
+        );
         assert!(problem(Some(&rule), "DROP").is_none());
     }
     let advice = problem(
@@ -206,15 +217,16 @@ fn cachyos_ufw_advice_requires_a_known_closed_port() {
         "DROP",
     )
     .unwrap();
-    assert!(
-        advice.contains("sudo ufw allow 48984,48989,49010/tcp && sudo ufw allow 48998:49000/udp")
+    assert_eq!(
+        advice,
+        "Some streaming ports are closed in ufw. If you trust this network, run\nsudo ufw allow 48984,48989,49010/tcp && sudo ufw allow 48998:49000/udp\nThen try connecting again"
     );
 }
 
 #[test]
 fn ufw_rules_name_ports_in_lists_and_ranges() {
     let ports = Ports::from_base(PORT);
-    let ufw_lets_in = |rules: &str, ports| ufw_access(rules, ports) == Access::Open;
+    let ufw_lets_in = |rules: &str, ports| ufw_access_with(rules, ports, false) == Access::Open;
     let rule = |allow: &str| format!("### tuple ### {allow} 0.0.0.0/0 any 0.0.0.0/0 in\n");
     let tcp = rule("allow tcp 47984,47989,47990,48010");
     let udp = rule("allow udp 47998:48000");
@@ -249,9 +261,9 @@ fn ufw_rules_name_ports_in_lists_and_ranges() {
 #[test]
 fn unknown_firewalld_zone_never_guesses_or_copies_a_command_from_the_rules() {
     let ports = Ports::from_base(48989);
-    assert!(check_zones(&ports, &[], |_| Ok("unexpected;zone".into())).is_err());
+    assert!(check_zones_with(&ports, &[], false, |_| Ok("unexpected;zone".into())).is_err());
     assert!(
-        check_zones(&ports, &[], |args| match args {
+        check_zones_with(&ports, &[], false, |args| match args {
             ["--get-default-zone"] => Ok("lan".into()),
             ["--get-active-zones"] | ["--get-active-policies"] => Ok(String::new()),
             _ => bail!("not authorized"),
@@ -264,7 +276,7 @@ fn unknown_firewalld_zone_never_guesses_or_copies_a_command_from_the_rules() {
 #[test]
 fn fedora_and_bazzite_only_warn_for_a_known_closed_network() {
     let inspect = |sources: &str, rules: &str| {
-        check_zones(&Ports::from_base(PORT), &["eth0".into()], |args| {
+        check_zones_with(&Ports::from_base(PORT), &["eth0".into()], false, |args| {
             Ok(match args {
                 ["--get-default-zone"] => "public".into(),
                 ["--get-active-zones"] => format!("public\n  interfaces: eth0\n{sources}"),
@@ -287,4 +299,72 @@ fn fedora_and_bazzite_only_warn_for_a_known_closed_network() {
         )
         .is_none()
     );
+}
+
+#[test]
+fn native_udp_port_gates_firewalld_and_ufw_including_changed_base_port() {
+    for (base, expected_udp) in [(PORT, 47984u16), (48989, 48984u16)] {
+        let ports = Ports::from_base(base);
+        let legacy_ports = format!(
+            "{}/tcp {}/tcp {}/tcp {}-{}/udp",
+            ports.https, ports.http, ports.rtsp, ports.video, ports.audio
+        );
+        let native_ports = format!("{legacy_ports} {expected_udp}/udp");
+
+        // firewalld: off accepts legacy ports; on requires UDP base-5.
+        assert_eq!(
+            zone_lets_in_with(&zone("ssh", &legacy_ports), &ports, false, service).unwrap(),
+            Access::Open
+        );
+        assert_eq!(
+            zone_lets_in_with(&zone("ssh", &legacy_ports), &ports, true, service).unwrap(),
+            Access::Closed
+        );
+        assert_eq!(
+            zone_lets_in_with(&zone("ssh", &native_ports), &ports, true, service).unwrap(),
+            Access::Open
+        );
+
+        let fw_off = firewalld_message_with(&["public".into()], &ports, false);
+        assert_eq!(
+            fw_off,
+            format!(
+                "Some streaming ports are closed in firewalld (public). If you trust these networks, run\nsudo firewall-cmd --permanent --zone=public --add-port={}/tcp --add-port={}/tcp --add-port={}/tcp --add-port={}-{}/udp && sudo firewall-cmd --reload\nThen try connecting again",
+                ports.https, ports.http, ports.rtsp, ports.video, ports.audio
+            )
+        );
+        assert!(!fw_off.contains(&format!("--add-port={expected_udp}/udp")));
+
+        let fw_on = firewalld_message_with(&["public".into()], &ports, true);
+        assert!(fw_on.contains(&format!(
+            "--add-port={}/tcp --add-port={}/tcp --add-port={}/tcp --add-port={expected_udp}/udp --add-port={}-{}/udp && ",
+            ports.https, ports.http, ports.rtsp, ports.video, ports.audio
+        )));
+
+        // ufw: off accepts legacy rules; on requires UDP base-5 and emits a rule that opens it.
+        let ufw_legacy = format!(
+            "### tuple ### allow tcp {},{},{} 0.0.0.0/0 any 0.0.0.0/0 in\n### tuple ### allow udp {}:{} 0.0.0.0/0 any 0.0.0.0/0 in\n",
+            ports.https, ports.http, ports.rtsp, ports.video, ports.audio
+        );
+        let ufw_native = format!(
+            "### tuple ### allow tcp {},{},{} 0.0.0.0/0 any 0.0.0.0/0 in\n### tuple ### allow udp {expected_udp},{}:{} 0.0.0.0/0 any 0.0.0.0/0 in\n",
+            ports.https, ports.http, ports.rtsp, ports.video, ports.audio
+        );
+        assert_eq!(ufw_access_with(&ufw_legacy, &ports, false), Access::Open);
+        assert_eq!(ufw_access_with(&ufw_legacy, &ports, true), Access::Closed);
+        assert_eq!(ufw_access_with(&ufw_native, &ports, true), Access::Open);
+
+        let read_closed = |file: &str| match file {
+            "/etc/ufw/ufw.conf" => Ok("ENABLED=yes\n".into()),
+            "/etc/default/ufw" => Ok("DEFAULT_INPUT_POLICY=\"DROP\"\n".into()),
+            "/etc/ufw/user.rules" => Ok(ufw_legacy.clone()),
+            _ => unreachable!(),
+        };
+        assert_eq!(ufw_problem_with(&ports, false, read_closed), None);
+        let msg_on = ufw_problem_with(&ports, true, read_closed).unwrap();
+        assert!(msg_on.contains(&format!(
+            "sudo ufw allow {},{},{}/tcp && sudo ufw allow {expected_udp},{}:{}/udp",
+            ports.https, ports.http, ports.rtsp, ports.video, ports.audio
+        )));
+    }
 }

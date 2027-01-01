@@ -61,6 +61,13 @@ class HostSettingsCodegen(unittest.TestCase):
         self.assertNotIn('stream_mic', cat['rust']['restart_order'])
         self.assertFalse(cat['_by_key']['stream_mic'].get('restart', False))
 
+    def test_pending_native_listener_is_absent_from_the_players_guide(self):
+        cat = generated_docs.load_catalog(ROOT)
+        guide = (ROOT / 'docs/settings.md').read_text(encoding='utf-8')
+        self.assertNotIn('`native_connection`', generated_docs.render_config_doc(cat, guide))
+        cat['_by_key']['native_connection']['pending'] = False
+        self.assertIn('`native_connection`', generated_docs.render_config_doc(cat, guide))
+
     def test_generated_files_are_current_lf_and_headed(self):
         stale = generated_docs.run_all(check=True, docs=HOST_DOCS, root=ROOT)
         self.assertEqual(stale, [], f'stale generated files: {stale}')

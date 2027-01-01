@@ -36,6 +36,7 @@ pub use discovery::Discovery;
 use forward_loop::{Held, RENEWAL, renew, until_renewal_or_stop};
 pub use forward_loop::{PortForward, port_forward};
 use leases::Mapping;
+pub use leases::WEBRTC_DISCOVERY_PORT;
 #[cfg(test)]
 use leases::{
     GUEST_LEASES, GuestLease, LeaseMethod, LeaseRecord, guest_mappings, mapped_ports, mappings,
@@ -61,9 +62,15 @@ pub fn tunnelled(peer: SocketAddr) -> bool {
 
 /// The client a media datagram came from, by the address its launch has. Answers go to `from`.
 pub(crate) fn media_client(from: SocketAddr) -> IpAddr {
-    rubylight_traverse::host::media_peer(from)
-        .ip()
-        .to_canonical()
+    udp_peer(from).ip()
+}
+
+/// Use the UDP bridge's source reservation. TCP pairing has a separate namespace
+/// and accepting one of its reservations here would acknowledge an unrelated socket.
+pub fn udp_peer(from: SocketAddr) -> SocketAddr {
+    let mut peer = rubylight_traverse::host::media_peer(from);
+    peer.set_ip(peer.ip().to_canonical());
+    peer
 }
 
 /// Whether any tunnelled peer uses `ip`, whatever its port (shared-address mode).

@@ -78,6 +78,10 @@ pub fn parse(text: &str) -> Result<InviteUri, &'static str> {
 /// The internet play reply a link stands for until the PC gives this device its own: the PC's
 /// ports and addresses from the link, and the rendezvous secret derived from the link's secret.
 pub fn reply_of(link: &InviteUri) -> String {
+    reply_of_with(link, rubylight_protocol::native_ports::ENABLED)
+}
+
+fn reply_of_with(link: &InviteUri, native_enabled: bool) -> String {
     let p = link.ports;
     let mut reply = json!({
         "version": 1,
@@ -94,6 +98,12 @@ pub fn reply_of(link: &InviteUri) -> String {
         "endpoints": link.endpoints.iter().map(ToString::to_string).collect::<Vec<_>>(),
         "nat": if link.nat.is_empty() { "unknown" } else { link.nat.as_str() },
     });
+    if native_enabled
+        && p.native
+        && let Some(port) = rubylight_protocol::native_ports::play_port(p.http)
+    {
+        reply["ports"]["native"] = json!(port);
+    }
     if let Some(session) = link.session {
         reply["session"] = json!(hex(&session));
     }
@@ -427,6 +437,7 @@ mod tests {
                 audio: 48000,
                 control: 47999,
                 mic: 48002,
+                native: false,
             },
             session: Some([4; 16]),
             endpoints: vec!["203.0.113.5:40000".parse().unwrap()],
@@ -635,5 +646,24 @@ mod tests {
         assert!(full.external_ipv4.is_some());
         assert!(full.mapped_ports);
         assert!(!full.endpoints.is_empty());
+    }
+
+    #[test]
+    fn reply_of_omits_native_hint_while_off_and_emits_base_minus_5_when_on() {
+        let mut with_native = link();
+        with_native.ports.native = true;
+
+        let off: serde_json::Value = serde_json::from_str(&reply_of(&with_native)).unwrap();
+        assert!(off["ports"].get("native").is_none());
+
+        let on: serde_json::Value =
+            serde_json::from_str(&reply_of_with(&with_native, true)).unwrap();
+        assert_eq!(on["ports"]["native"], json!(47984));
+
+        with_native.ports.http = 48989;
+        with_native.ports.https = 48984;
+        let moved: serde_json::Value =
+            serde_json::from_str(&reply_of_with(&with_native, true)).unwrap();
+        assert_eq!(moved["ports"]["native"], json!(48984));
     }
 }

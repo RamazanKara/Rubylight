@@ -225,3 +225,21 @@ async fn first_packets_from_a_stranger_on_a_punched_socket_get_no_reply() {
 
 #[cfg(feature = "pq")]
 mod pq;
+
+#[test]
+fn shared_der_reader_extracts_the_signing_key_and_rejects_truncation_or_tail() {
+    use rubylight_protocol::der::parse_certificate;
+    let id = identity();
+    let cert = &id.certificate;
+    let signing = config::crypto_provider()
+        .key_provider
+        .load_private_key(id.key)
+        .unwrap();
+    let parts = parse_certificate(cert).unwrap();
+    assert_eq!(parts.version, 3);
+    assert_eq!(Some(parts.spki), signing.public_key().as_deref());
+    for end in 0..cert.len() {
+        assert!(parse_certificate(&cert[..end]).is_none());
+    }
+    assert!(parse_certificate(&[cert.as_ref(), &[0]].concat()).is_none());
+}

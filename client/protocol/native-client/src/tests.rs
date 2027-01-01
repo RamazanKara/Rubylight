@@ -242,7 +242,13 @@ async fn page_without_a_hello_falls_back_to_pinned_https_before_dispatch() {
         pc.set_https_port(listener.local_addr().unwrap().port());
         GLOBAL.show(&pc);
         let call = tokio::task::spawn_blocking(move || pc.add_to_library("game"));
-        let socket = listener.accept().await.unwrap().0.into_std().unwrap();
+        // Even with an unresponsive UDP listener, the original HTTPS request
+        // must start before the two-second QUIC connect budget runs out.
+        let (socket, _) = timeout(CONNECT / 2, listener.accept())
+            .await
+            .expect("HTTPS waited for the QUIC handshake")
+            .unwrap();
+        let socket = socket.into_std().unwrap();
         tokio::task::spawn_blocking(move || {
             socket.set_nonblocking(false).unwrap();
             socket

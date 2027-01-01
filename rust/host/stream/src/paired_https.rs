@@ -3,6 +3,10 @@
 
 pub mod clipboard;
 mod pake;
+/// A local extension on Play pairing requests. It cannot be set by HTTP clients.
+#[derive(Clone, Copy)]
+pub struct NativePairing;
+
 pub mod probe;
 mod status;
 
@@ -98,7 +102,7 @@ pub fn served(h: Shared, routes: Router<Shared>) -> Router {
 /// Request parameter of Nightjar's Dual screen mode: `1` on every HTTPS request of a device's
 /// second screen, its `/launch` and `/resume` included.
 const SECOND_SCREEN: &str = "rlSecondScreen";
-fn second_screen_query(query: Option<&str>) -> bool {
+pub fn second_screen_query(query: Option<&str>) -> bool {
     query.is_some_and(|query| {
         url::form_urlencoded::parse(query.as_bytes())
             .any(|(key, value)| key == SECOND_SCREEN && value == "1")

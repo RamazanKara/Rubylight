@@ -191,6 +191,9 @@ state 1
 percent 87
 hex 240005000f02000157
 
+heartbeat
+hex 25000000
+
 long-text
 round 1
 device 2

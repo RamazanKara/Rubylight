@@ -21,6 +21,14 @@ pub fn path(resource: u16) -> Option<&'static str> {
 
 /// JSON request for SUBSCRIBE or UNSUBSCRIBE.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Subscription {
+    pub resources: Vec<u16>,
+    #[serde(default)]
+    pub second_screen: bool,
+}
+
+/// Primary screen form for older clients.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Subscribe {
     pub resources: Vec<u16>,
 }

@@ -1,117 +1,38 @@
 //! A subscription publishes the same projection as the device's GET. Never queue
 //! snapshots behind a writer. Read the device grant again at publication.
+use crate::publisher::Snapshot;
 use crate::{device::Device, operations::grant, pairing::json_answer};
 use anyhow::{Result, ensure};
-use axum::{
-    body::{Body, to_bytes},
-    http::Request,
-};
-use butterpollo_stream::tls::ConnectionEnd;
 use rubylight_native::{
     Answer, Request as Call, Stream,
-    push::{Refused, Subscribe, Subscribed, path},
+    push::{Refused, Subscribed, Subscription, path},
     wire::{
-        record::{self, State, reason, resource},
+        record::{State, reason},
         stream::{self, method},
     },
 };
 use serde_json::json;
-use sha2::{Digest, Sha256};
-use std::{
-    collections::{BTreeMap, HashMap},
-    sync::Mutex,
-    time::Duration,
-};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tokio::{
     sync::mpsc,
-    time::{Instant, MissedTickBehavior, interval, timeout},
+    time::{Instant, sleep_until, timeout},
 };
-use tower::ServiceExt;
-
-type Hash = [u8; 32];
-type Revisions = HashMap<(Hash, u16), (Hash, u64)>;
-#[derive(Default)]
-pub(super) struct Versions(Mutex<Revisions>);
-
-impl Versions {
-    fn number(&self, device: Hash, id: u16, body: &[u8]) -> u64 {
-        let now = Sha256::digest(body).into();
-        let mut versions = self.0.lock().unwrap();
-        let (previous, number) = versions.entry((device, id)).or_insert((now, 1));
-        if *previous != now {
-            *previous = now;
-            *number += 1;
-        }
-        *number
-    }
-}
-
-struct Snapshot {
-    grant: Hash,
-    revision: u64,
-    bytes: Vec<u8>,
-}
-
-async fn snapshot(device: &Device, id: u16) -> Result<Snapshot, u16> {
-    let target = path(id).ok_or(reason::UNKNOWN)?;
-    let before = grant(device).map_err(|_| reason::NO_RIGHT)?;
-    let req = Request::get(target)
-        .extension(device.peer.clone())
-        .extension(ConnectionEnd::default())
-        .body(Body::empty())
-        .unwrap();
-    let response = device.service.router.clone().oneshot(req).await.unwrap();
-    if !response.status().is_success() {
-        return Err(reason::NO_RIGHT);
-    }
-    let body = to_bytes(response.into_body(), 1 << 20)
-        .await
-        .map_err(|_| reason::SIZE)?;
-    if grant(device).ok() != Some(before) {
-        return Err(reason::NO_RIGHT);
-    }
-    let key = Sha256::digest(device.peer.certificate.as_deref().ok_or(reason::NO_RIGHT)?).into();
-    let revision = device.service.versions.number(key, id, &body);
-    let mut bytes = vec![];
-    let change = |flags, json| State::Changed {
-        resource: id,
-        revision,
-        flags,
-        json,
-    };
-    if id == resource::HOST
-        || body.len() > record::MAX_STATE
-        || !change(0, &body).encode_into(&mut bytes)
-    {
-        change(record::FETCH, &[]).encode_into(&mut bytes);
-    }
-    Ok(Snapshot {
-        grant: before,
-        revision,
-        bytes,
-    })
-}
 
 struct Watching {
-    last: Snapshot,
-    checked: Instant,
+    last: Arc<Snapshot>,
     pending: bool,
-}
-
-fn period(resource: u16) -> Duration {
-    if resource == resource::HOST {
-        Duration::from_secs(1)
-    } else {
-        Duration::from_millis(250)
-    }
 }
 
 pub(super) type Command = (Stream, Call);
 type Watches = BTreeMap<u16, Watching>;
 
-async fn change(device: &Device, active: &mut Watches, command: Command) -> Result<()> {
+async fn change(device: &mut Device, active: &mut Watches, command: Command) -> Result<()> {
     let (stream, call) = command;
-    let Ok(Subscribe { resources }) = serde_json::from_slice::<Subscribe>(&call.json) else {
+    let Ok(Subscription {
+        resources,
+        second_screen,
+    }) = serde_json::from_slice::<Subscription>(&call.json)
+    else {
         stream
             .answer(call.method, &json_answer(400, json!({})))
             .await?;
@@ -124,6 +45,14 @@ async fn change(device: &Device, active: &mut Watches, command: Command) -> Resu
             .await?;
         return Ok(());
     }
+    // A STATE stream belongs to one screen. Do not mix projections in it.
+    if !active.is_empty() && second_screen != device.peer.second_screen {
+        stream
+            .answer(call.method, &json_answer(403, json!({})))
+            .await?;
+        return Ok(());
+    }
+    device.peer.second_screen = second_screen;
     let mut reply = Subscribed::default();
     let mut seen = std::collections::BTreeSet::new();
     for id in resources {
@@ -139,19 +68,13 @@ async fn change(device: &Device, active: &mut Watches, command: Command) -> Resu
         }
         if call.method == method::UNSUBSCRIBE {
             active.remove(&id);
-        } else if let Some(watch) = active.get_mut(&id)
-            && watch.checked.elapsed() < period(id)
-            && grant(device)? == watch.last.grant
-        {
-            watch.pending = true;
         } else {
-            match snapshot(device, id).await {
+            match device.service.publisher.snapshot(device, id).await {
                 Ok(last) => {
                     active.insert(
                         id,
                         Watching {
                             last,
-                            checked: Instant::now(),
                             pending: true,
                         },
                     );
@@ -176,17 +99,23 @@ async fn change(device: &Device, active: &mut Watches, command: Command) -> Resu
     Ok(())
 }
 
-async fn publish(device: &Device, state: &mut Stream, active: &mut Watches) -> Result<()> {
+async fn publish(
+    device: &Device,
+    state: &mut Stream,
+    active: &mut Watches,
+    changed: bool,
+) -> Result<bool> {
+    let mut sent = false;
+    let current = grant(device)?;
     let mut ended = Vec::new();
     for (&id, watch) in active.iter_mut() {
         // A sample may already have waited behind a different resource. On a
         // change of grant only a new GET can decide whether this watch survives.
-        if watch.checked.elapsed() >= period(id) || grant(device)? != watch.last.grant {
-            match snapshot(device, id).await {
+        if changed || current != watch.last.grant {
+            match device.service.publisher.snapshot(device, id).await {
                 Ok(next) => {
                     watch.pending |= next.revision != watch.last.revision;
                     watch.last = next;
-                    watch.checked = Instant::now();
                 }
                 Err(reason) => {
                     let mut end = vec![];
@@ -198,6 +127,7 @@ async fn publish(device: &Device, state: &mut Stream, active: &mut Watches) -> R
                         .encode_into(&mut end)
                     );
                     state.write_record(&end).await?;
+                    sent = true;
                     ended.push(id);
                     continue;
                 }
@@ -206,36 +136,52 @@ async fn publish(device: &Device, state: &mut Stream, active: &mut Watches) -> R
         if watch.pending {
             ensure!(grant(device)? == watch.last.grant);
             state.write_record(&watch.last.bytes).await?;
+            sent = true;
             watch.pending = false;
         }
     }
     for id in ended {
         active.remove(&id);
     }
-    Ok(())
+    Ok(sent)
 }
 
 pub(super) async fn serve(device: &Device, mut commands: mpsc::Receiver<Command>) -> Result<()> {
+    const WAIT: Duration = Duration::from_secs(10);
+    const QUIET: Duration = Duration::from_secs(2);
+    let mut device = device.clone();
     let mut active = Watches::new();
     let mut state = None;
-    let mut tick = interval(Duration::from_millis(250));
-    tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut updates = device.service.publisher.subscribe();
+    let mut heartbeat = Instant::now() + QUIET;
+    let mut rights = tokio::time::interval(Duration::from_millis(200));
+    rights.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
-        tokio::select! {
+        let changed = tokio::select! {
             command=commands.recv()=>{
                 let Some(command)=command else{return Ok(())};
-                change(device,&mut active,command).await?;
+                timeout(WAIT, change(&mut device,&mut active,command)).await??;
+                false
             }
-            _=tick.tick(),if !active.is_empty()=>{}
-        }
+            result=updates.changed(),if !active.is_empty()=>{ result?; true }
+            _=rights.tick(),if !active.is_empty()=>false,
+            _=sleep_until(heartbeat),if !active.is_empty()=>false,
+        };
         if active.is_empty() {
             continue;
         }
         if state.is_none() {
-            state = Some(device.connection.open(stream::STATE).await?)
+            state = Some(timeout(WAIT, device.connection.open(stream::STATE)).await??);
         }
         if let Some(state) = state.as_mut() {
-            timeout(Duration::from_secs(10), publish(device, state, &mut active)).await??;
+            if timeout(WAIT, publish(&device, state, &mut active, changed)).await?? {
+                heartbeat = Instant::now() + QUIET;
+            } else if !active.is_empty() && Instant::now() >= heartbeat {
+                let mut bytes = vec![];
+                ensure!(State::Heartbeat.encode_into(&mut bytes));
+                timeout(WAIT, state.write_record(&bytes)).await??;
+                heartbeat = Instant::now() + QUIET;
+            }
         }
     }
 }

@@ -124,8 +124,8 @@ pub(super) fn client_tls(
     // A migrated device can still hold an X.509 v2 identity. rustls's usual
     // certificate/key consistency check accepts v3 only. Compare the same SPKI
     // against the signing key for a v2 identity, leaving the v3 path unchanged.
-    let old = x509_parser::parse_x509_certificate(&identity.certificate)
-        .is_ok_and(|(_, c)| c.version() == x509_parser::x509::X509Version::V2);
+    let old = rubylight_protocol::der::parse_certificate(&identity.certificate)
+        .is_some_and(|c| c.version == 2);
     let provider = Arc::new(provider);
     let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(&[&rustls::version::TLS13])
@@ -156,12 +156,12 @@ pub(super) fn client_tls(
 
 // Migrations may retain the key in another certificate, including X.509 v2.
 fn key(der: &[u8]) -> Result<&[u8], Error> {
-    let (rest, cert) =
-        x509_parser::parse_x509_certificate(der).map_err(|_| CertificateError::BadEncoding)?;
-    if !rest.is_empty() || der.len() > 16384 {
+    if der.len() > 16384 {
         return Err(CertificateError::BadEncoding.into());
     }
-    Ok(cert.tbs_certificate.subject_pki.raw)
+    rubylight_protocol::der::parse_certificate(der)
+        .map(|cert| cert.spki)
+        .ok_or_else(|| CertificateError::BadEncoding.into())
 }
 
 #[derive(Debug)]

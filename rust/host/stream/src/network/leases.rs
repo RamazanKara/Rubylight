@@ -9,7 +9,10 @@ pub(super) struct Mapping {
     pub(super) port: u16,
 }
 
-pub(super) fn mappings(config: &Config, ports: Ports) -> Vec<Mapping> {
+/// Streaming ports to forward on the router. Includes the native protocol v1 Play UDP port
+/// (`ports.https`, i.e. `base - 5`) only when the caller passes a bound `native_play` matching
+/// `ports.https` (and never adds a duplicate `(UDP, port)` entry).
+pub(super) fn mappings(config: &Config, ports: Ports, native_play: Option<u16>) -> Vec<Mapping> {
     let mut mappings = vec![
         Mapping {
             protocol: Protocol::TCP,
@@ -36,6 +39,17 @@ pub(super) fn mappings(config: &Config, ports: Ports) -> Vec<Mapping> {
             port: ports.audio,
         },
     ];
+    if let Some(port) = native_play
+        && port == ports.https
+    {
+        let native = Mapping {
+            protocol: Protocol::UDP,
+            port,
+        };
+        if !mappings.contains(&native) {
+            mappings.push(native);
+        }
+    }
     if config.boolean("stream_mic", true) {
         mappings.push(Mapping {
             protocol: Protocol::UDP,
@@ -53,7 +67,7 @@ pub(super) fn mappings(config: &Config, ports: Ports) -> Vec<Mapping> {
 
 /// The WebRTC TV protocol's discovery port, UDP 8000 whatever the settings say; the owner's own
 /// stream's media port defaults to the next one.
-pub(super) const WEBRTC_DISCOVERY_PORT: u16 = 8000;
+pub const WEBRTC_DISCOVERY_PORT: u16 = 8000;
 
 /// Browser guests' ports (docs/browser-guests.md): the guest page on its own port, and one media
 /// port per guest seat. Never the console's port, the WebRTC signalling port or the owner's own
@@ -69,20 +83,21 @@ pub(super) fn guest_ports(config: &Config, ports: Ports) -> Vec<Mapping> {
         WEBRTC_DISCOVERY_PORT,
         WEBRTC_DISCOVERY_PORT + 1,
     ];
-    std::iter::once(Mapping {
+    let mut list = vec![Mapping {
         protocol: Protocol::TCP,
         port: ports.guest,
-    })
-    .chain(
+    }];
+    list.extend(
         (0..crate::webrtc_bridge::MAX_GUESTS)
             .filter_map(|slot| media.checked_add(1 + slot))
             .map(|port| Mapping {
                 protocol: Protocol::UDP,
                 port,
             }),
-    )
-    .filter(|mapping| !never.contains(&mapping.port))
-    .collect()
+    );
+    list.into_iter()
+        .filter(|mapping| !never.contains(&mapping.port))
+        .collect()
 }
 
 /// [`guest_ports`] while the WebRTC server that serves them is on. The cleanup at host start
@@ -289,18 +304,20 @@ impl LeaseRecord {
     }
 }
 
-/// The ports to map now: the streaming ports while `upnp` is on, and the browser guests' only
-/// while a link needs them: a link made for the internet (whatever `upnp` says), or with `upnp`
-/// on any link that works or guest who watches (`guests_open`).
+/// The ports to map now: the streaming ports while `upnp` is on (including `native_play` only
+/// when the caller has actually bound that UDP socket), and the browser guests' only while a link
+/// needs them: a link made for the internet (whatever `upnp` says), or with `upnp` on any link
+/// that works or guest who watches (`guests_open`).
 pub(super) fn wanted_now(
     config: &Config,
     ports: Ports,
     upnp: bool,
     guests_open: bool,
     guests_internet: bool,
+    native_play: Option<u16>,
 ) -> (Vec<Mapping>, Vec<Mapping>) {
     let stream = if upnp {
-        mappings(config, ports)
+        mappings(config, ports, native_play)
     } else {
         Vec::new()
     };

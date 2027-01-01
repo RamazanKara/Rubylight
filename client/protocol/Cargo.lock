@@ -2985,7 +2985,6 @@ dependencies = [
  "rustls",
  "serde",
  "tokio",
- "x509-parser",
 ]
 
 [[package]]
@@ -3016,6 +3015,7 @@ version = "0.1.0"
 dependencies = [
  "libloading",
  "ring",
+ "rubylight-protocol",
  "serde_json",
  "socket2",
 ]

@@ -48,6 +48,10 @@ impl Connection {
     pub fn close(&self, code: u32) {
         self.0.close(code.into(), b"");
     }
+    /// A failed stream may leave the connection available for OPERATION.
+    pub fn close_reason(&self) -> Option<quinn::ConnectionError> {
+        self.0.close_reason()
+    }
     pub async fn closed(&self) -> quinn::ConnectionError {
         self.0.closed().await
     }
@@ -116,7 +120,7 @@ impl Connection {
             .filter(|h| h.flags == 0)
             .ok_or_else(invalid)?;
         let json = s.bytes(head.json as usize).await?;
-        let len = answer_length(request.method, &json, max_body)?;
+        let len = answer_length(request.method, head.status, &json, max_body)?;
         let body = s.body(len).await?;
         Ok(Answer {
             status: head.status,
@@ -139,7 +143,7 @@ impl Request {
         if self.method != method::ROUTE {
             return Ok(0);
         }
-        let route = RouteRequest::decode(&self.json).ok_or_else(invalid)?;
+        let route = RouteRequest::decode(&self.json).map_err(|_| invalid())?;
         checked_length(route.bytes, max_body)
     }
 }
@@ -158,8 +162,8 @@ fn checked_length(n: u64, max_body: usize) -> io::Result<usize> {
     Ok(n as usize)
 }
 
-fn answer_length(method: u16, json: &[u8], max_body: usize) -> io::Result<usize> {
-    if method != method::ROUTE {
+fn answer_length(method: u16, status: u16, json: &[u8], max_body: usize) -> io::Result<usize> {
+    if method != method::ROUTE && !(method == method::OPERATION && status == 200) {
         return Ok(0);
     }
     checked_length(
@@ -210,9 +214,22 @@ impl Stream {
         self.recv.read_exact(buf).await.map_err(io::Error::other)
     }
     async fn bytes(&mut self, n: usize) -> io::Result<Vec<u8>> {
-        let mut buf = vec![0; n];
-        self.read(&mut buf).await?;
+        let mut buf = Vec::new();
+        self.fill(&mut buf, n).await?;
         Ok(buf)
+    }
+
+    async fn fill(&mut self, buf: &mut Vec<u8>, n: usize) -> io::Result<()> {
+        buf.clear();
+        while buf.len() < n {
+            let chunk = self
+                .recv
+                .read_chunk(n - buf.len(), true)
+                .await?
+                .ok_or(io::ErrorKind::UnexpectedEof)?;
+            buf.extend_from_slice(&chunk.bytes);
+        }
+        Ok(())
     }
 
     async fn body(&mut self, n: usize) -> io::Result<Vec<u8>> {
@@ -268,8 +285,7 @@ impl Stream {
             self.reset(close::LIMIT);
             return Err(limit());
         }
-        buf.resize(n, 0);
-        self.read(buf).await?;
+        self.fill(buf, n).await?;
         self.first_read = false;
         Ok(record::Record {
             kind: u16::from_le_bytes([head[0], head[1]]),
@@ -283,6 +299,15 @@ impl Stream {
         &mut self,
         admit: impl FnOnce(u16, &[u8]) -> Result<usize, u32>,
     ) -> io::Result<Request> {
+        self.read_request_if(|_| true, admit).await
+    }
+
+    /// Check the method before accepting even the first JSON byte.
+    pub async fn read_request_if(
+        &mut self,
+        allowed: impl FnOnce(u16) -> bool,
+        admit: impl FnOnce(u16, &[u8]) -> Result<usize, u32>,
+    ) -> io::Result<Request> {
         if self.kind != stream::REQUEST {
             return Err(invalid());
         }
@@ -292,6 +317,10 @@ impl Stream {
             let head = RequestHead::decode(&raw).ok_or_else(limit)?;
             if head.flags != 0 {
                 return Err(invalid());
+            }
+            if !allowed(head.method) {
+                self.reset(close::NOT_ALLOWED);
+                return Err(io::ErrorKind::PermissionDenied.into());
             }
             let json = self.bytes(head.json as usize).await?;
             let max = admit(head.method, &json).map_err(|code| {
@@ -345,13 +374,20 @@ impl Stream {
     }
 
     pub async fn answer(mut self, method: u16, answer: &Answer) -> io::Result<()> {
+        self.send_answer(method, answer).await
+    }
+
+    /// Retain the stream for a reset if permission changes before the peer acknowledges FIN.
+    pub async fn send_answer(&mut self, method: u16, answer: &Answer) -> io::Result<()> {
         if self.kind != stream::REQUEST || !(100..=599).contains(&answer.status) {
             return Err(invalid());
         }
         if answer.json.len() > stream::json_limit(method) as usize {
             return Err(limit());
         }
-        if answer_length(method, &answer.json, MAX_BYTES as usize)? != answer.body.len() {
+        if answer_length(method, answer.status, &answer.json, MAX_BYTES as usize)?
+            != answer.body.len()
+        {
             return Err(invalid());
         }
         let head = AnswerHead {
@@ -415,5 +451,38 @@ mod tests {
             tokio::time::advance(READ + Duration::from_secs(1))
         );
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
+    }
+
+    #[tokio::test]
+    async fn denied_methods_do_not_wait_for_json_and_records_grow_only_as_received() {
+        let (server, client) = pair(false);
+        let (host, peer) = connect(&server, &client).await;
+        let mut call = peer.open(stream::REQUEST).await.unwrap();
+        let head = RequestHead {
+            method: method::ROUTE,
+            flags: 0,
+            operation: 0,
+            json: stream::json_limit(method::ROUTE),
+        };
+        call.send.write_all(&head.encode()).await.unwrap();
+        let mut incoming = host.accept().await.unwrap();
+        let err = timeout(
+            Duration::from_secs(1),
+            incoming.read_request_if(|_| false, |_, _| unreachable!()),
+        )
+        .await
+        .unwrap()
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        assert!(peer.close_reason().is_none());
+        let mut record = peer.open(stream::STATE).await.unwrap();
+        let mut head = [0; 4];
+        head[2..].copy_from_slice(&(record::MAX_STATE as u16).to_le_bytes());
+        record.send.write_all(&head).await.unwrap();
+        record.send.finish().unwrap();
+        let mut incoming = host.accept().await.unwrap();
+        let mut data = vec![];
+        assert!(incoming.read_record(&mut data).await.is_err());
+        assert_eq!(data.capacity(), 0);
     }
 }

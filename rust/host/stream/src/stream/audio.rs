@@ -198,6 +198,7 @@ impl RouteUpkeep {
         route: Arc<Route>,
         config: Config,
         warnings: Arc<butterpollo_session::session::Warnings>,
+        page_changes: Arc<[std::sync::atomic::AtomicU64; 8]>,
     ) -> Result<Self> {
         let sink = Arc::new(Mutex::new(route_upkeep(
             &route,
@@ -224,13 +225,17 @@ impl RouteUpkeep {
                 };
                 // Endpoint changes wake the next round at once; the poll stays the safety net.
                 let upkeep = thread::current();
-                let _watch = notify::EndpointWatch::new(Arc::new(move || upkeep.unpark()))
-                    .inspect_err(|error| {
-                        tracing::warn!(
-                            "audio endpoint notifications unavailable; polling only: {error:#}"
-                        )
-                    })
-                    .ok();
+                let _watch = notify::EndpointWatch::new(Arc::new(move || {
+                    page_changes[rubylight_protocol::native::record::resource::AUDIO as usize]
+                        .fetch_add(1, Ordering::Release);
+                    upkeep.unpark()
+                }))
+                .inspect_err(|error| {
+                    tracing::warn!(
+                        "audio endpoint notifications unavailable; polling only: {error:#}"
+                    )
+                })
+                .ok();
                 let mut last_round = Instant::now();
                 loop {
                     notify::park_until_round(last_round);
@@ -640,6 +645,7 @@ impl Media {
                                 route.clone(),
                                 config.clone(),
                                 s.launch.warnings.clone(),
+                                h.page_changes.clone(),
                             )?)
                             .sink(),
                     };

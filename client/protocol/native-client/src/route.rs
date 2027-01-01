@@ -71,18 +71,16 @@ impl Link {
         }
     }
 
-    fn wait(&self, budget: Duration, previous: Option<&Arc<Live>>) -> Option<Arc<Live>> {
+    fn replacement(&self, previous: &Arc<Live>) -> Option<Arc<Live>> {
         let (phase, _) = self
             .changed
-            .wait_timeout_while(self.phase.lock().unwrap(), budget.min(CONNECT), |state| {
+            .wait_timeout_while(self.phase.lock().unwrap(), CONNECT, |state| {
                 matches!(state, Phase::Connecting)
-                    || matches!(state, Phase::Ready(now) if previous.is_some_and(|p| Arc::ptr_eq(p, now)))
+                    || matches!(state, Phase::Ready(now) if Arc::ptr_eq(previous, now))
             })
             .unwrap();
         match &*phase {
-            Phase::Ready(live) if !previous.is_some_and(|p| Arc::ptr_eq(p, live)) => {
-                Some(live.clone())
-            }
+            Phase::Ready(live) if !Arc::ptr_eq(previous, live) => Some(live.clone()),
             _ => None,
         }
     }
@@ -192,7 +190,12 @@ impl Transport for Pages {
         let request = call.request;
         let budget = request.timeouts.read?;
         let deadline = Instant::now() + budget;
-        let live = link.wait(request.timeouts.connect.min(budget), None)?;
+        // Opening the page starts the handshake in the background. Until it
+        // finishes, even a black-holed UDP port must add no wait to HTTPS.
+        let live = match &*link.phase.lock().unwrap() {
+            Phase::Ready(live) => live.clone(),
+            _ => return None,
+        };
         if call.cancel.is_cancelled() {
             return Some(Err(Error::Cancelled));
         }
@@ -245,7 +248,7 @@ impl Transport for Pages {
                 // A failed exchange can still have changed the PC. Ask only for its
                 // result, never submit the ROUTE again, including after a 404.
                 if id != 0
-                    && let Some(next) = link.wait(CONNECT, Some(&live))
+                    && let Some(next) = link.replacement(&live)
                 {
                     return Some(Err(recover(
                         &next,

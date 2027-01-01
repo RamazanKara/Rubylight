@@ -21,6 +21,8 @@ pub const FIREWALL_RULES: &str = "firewall_rules";
 pub const FIREWALL_PART: &str = "firewall_part";
 /// The guest page's port could not be opened.
 pub const GUEST_PORT: &str = "guest_port";
+/// Rubylight's native protocol v1 UDP port (`base - 5`) could not be opened.
+pub const NATIVE_PORT: &str = "native_port";
 /// An app's cover is on a network or device path, which the host no longer opens.
 pub const NETWORK_COVER: &str = "network_cover";
 /// An earlier host crashed, and no start before this one had seen it.
@@ -377,6 +379,7 @@ pub fn problem(directory: &Path, warnings: &Warnings) -> Option<Problem> {
         "video_encoder" => "the video encoder can't start",
         "webrtc_server" => "browser streaming can't start",
         GUEST_PORT => "guest links don't work",
+        NATIVE_PORT => "Nightjar's own connection can't start",
         "service_restart_limit" => "Rubylight had stopped",
         _ => "",
     };
@@ -495,9 +498,10 @@ pub fn allow_through_firewall(
     directory: &Path,
     warnings: &Warnings,
     base_port: u16,
+    native: bool,
 ) -> Result<Vec<String>> {
     let mut off = Vec::new();
-    butterpollo_win_io::firewall::allow(&std::env::current_exe()?, base_port, &mut off)
+    butterpollo_win_io::firewall::allow(&std::env::current_exe()?, base_port, native, &mut off)
         .map_err(|error| still_blocked(error, &off))?;
     tracing::info!("Windows Firewall lets Rubylight through again, as asked on the console");
     withdraw(directory, warnings, FIREWALL_RULES);
@@ -541,6 +545,13 @@ pub fn firewall(
     .into_iter()
     .filter_map(|(code, text)| Some((code, text?)))
     .collect()
+}
+
+/// Only an address conflict warrants recommending a different base port.
+pub fn native_port_taken(port: u16, error: &str) -> String {
+    format!(
+        "Nightjar's own connection could not listen on UDP port {port}: {error}. Another program may be using the port; choose another Base port in Settings, Network."
+    )
 }
 
 /// `by_hand`: nobody but a person can change it, so it says where.
@@ -1039,5 +1050,32 @@ mod tests {
         dismiss(directory.path(), &warnings, GAMES_UNCAPPED).unwrap();
         assert_eq!(stream(false), 0, "a dismissed one stays away");
         assert_eq!((stream(true), stream(false)), (0, 0));
+    }
+
+    #[test]
+    fn native_port_taken_warning_identifies_the_actual_port() -> Result<()> {
+        let directory = tempdir()?;
+        let warnings = Warnings::default();
+        for port in [47984, 48984] {
+            warnings.set(NATIVE_PORT, native_port_taken(port, "address in use"));
+            let found = problem(directory.path(), &warnings).unwrap();
+            assert_eq!(
+                found.text,
+                "Needs a look: Nightjar's own connection can't start"
+            );
+            let shown = visible(directory.path(), &warnings);
+            assert_eq!(shown.len(), 1);
+            assert_eq!(shown[0].code, NATIVE_PORT);
+            assert!(shown[0].message.contains(&format!("UDP port {port}")));
+            assert!(
+                shown[0]
+                    .message
+                    .contains("Another program may be using the port")
+            );
+
+            warnings.clear(NATIVE_PORT);
+            assert_eq!(problem(directory.path(), &warnings), None);
+        }
+        Ok(())
     }
 }

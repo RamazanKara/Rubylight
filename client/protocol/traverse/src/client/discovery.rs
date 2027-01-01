@@ -162,7 +162,9 @@ impl ClientTunnel {
                 };
                 // One puncher fixes the first authenticated route. Late candidates
                 // cannot interrupt an established path.
-                if path.target.session == target.session && path.target.ports == target.ports {
+                if path.target.session == target.session
+                    && path.target.ports.same_tunnel(&target.ports)
+                {
                     path.tunnel
                         .add_candidates(&punch::candidates(&target.endpoints, target.nat));
                 } else if matches!(path.tunnel.state(), State::Punching) {
@@ -231,7 +233,7 @@ impl ClientTunnel {
                         && let Some(target) = config.known.as_ref().and_then(Target::known)
                         && native.known.as_ref().is_none_or(|path| {
                             path.target.session != target.session
-                                || path.target.ports != target.ports
+                                || !path.target.ports.same_tunnel(&target.ports)
                         })
                     {
                         native.known = Some(add_target(native.known, target)?);

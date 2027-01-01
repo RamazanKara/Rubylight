@@ -56,7 +56,7 @@ enum Action {
     Refuse(StatusCode),
 }
 
-fn device_key(device: &Device) -> Result<Hash> {
+pub(super) fn device_key(device: &Device) -> Result<Hash> {
     let der = device
         .peer
         .certificate
@@ -69,7 +69,13 @@ pub(super) fn grant(device: &Device) -> Result<Hash> {
     ensure!(device.authorized());
     let client = butterpollo_web::native_api::caller(&device.service.h, &device.peer)
         .map_err(|_| anyhow::anyhow!("device revoked"))?;
-    Ok(Sha256::digest(serde_json::to_vec(&client)?).into())
+    let config = device.service.h.config.read().unwrap();
+    Ok(Sha256::digest(serde_json::to_vec(&(
+        client,
+        device.peer.second_screen,
+        &config.values,
+    ))?)
+    .into())
 }
 
 fn prune(saved: &mut VecDeque<Saved>) {
@@ -121,32 +127,53 @@ impl Operations {
         Action::Run(Running(sender))
     }
 
-    pub fn status(&self, device: &Device, request: &Request) -> Result<Answer> {
-        if request.operation == 0
-            || serde_json::from_slice::<serde_json::Value>(&request.json).ok() != Some(json!({}))
-        {
+    pub fn retain(&self, live: &std::collections::HashSet<Hash>) {
+        self.devices.lock().unwrap().retain(|key, saved| {
+            prune(saved);
+            live.contains(key) && !saved.is_empty()
+        });
+    }
+
+    pub async fn status(&self, device: &Device, request: &Request) -> Result<Answer> {
+        if request.operation == 0 {
             return Ok(json_answer(400, json!({})));
         }
         let key = device_key(device)?;
-        let grant = grant(device)?;
-        let mut devices = self.devices.lock().unwrap();
-        let old = devices.get_mut(&key).and_then(|saved| {
-            prune(saved);
-            saved.iter().find(|s| s.id == request.operation)
-        });
-        let Some(old) = old else {
-            return Ok(json_answer(404, json!({})));
+        let before = grant(device)?;
+        let mut result = {
+            let mut devices = self.devices.lock().unwrap();
+            let old = devices.get_mut(&key).and_then(|saved| {
+                prune(saved);
+                saved.iter().find(|s| s.id == request.operation)
+            });
+            let Some(old) = old else {
+                return Ok(json_answer(404, json!({})));
+            };
+            if old.grant != before {
+                return Ok(json_answer(403, json!({})));
+            }
+            old.result.clone()
         };
-        if old.grant != grant {
+        // A reconnect can beat the handler. Give typed writes a chance to return
+        // their body without holding the shared history lock or replaying the write.
+        let _ =
+            tokio::time::timeout(Duration::from_secs(2), result.wait_for(Option::is_some)).await;
+        if grant(device)? != before {
             return Ok(json_answer(403, json!({})));
         }
-        Ok(match old.result.borrow().as_ref() {
+        Ok(match result.borrow().as_ref() {
             None => json_answer(202, json!({})),
             Some(Finished { answer: None, .. }) => json_answer(410, json!({})),
             Some(Finished {
                 answer: Some(answer),
                 ..
-            }) => json_answer(200, json!({"status":answer.status})),
+            }) => {
+                let mut meta: serde_json::Value = serde_json::from_slice(&answer.json)?;
+                meta["status"] = json!(answer.status);
+                let mut recovered = json_answer(200, meta);
+                recovered.body.clone_from(&answer.body);
+                recovered
+            }
         })
     }
 
@@ -167,25 +194,14 @@ impl Operations {
         request: Request,
         end: ConnectionEnd,
     ) -> Result<Answer> {
-        let meta = RouteRequest::decode(&request.json).context("invalid ROUTE")?;
+        let meta = RouteRequest::decode(&request.json)
+            .map_err(|code| anyhow::anyhow!("invalid route ({code})"))?;
         let path = meta.target.split('?').next().unwrap_or_default();
         if matches!(meta.verb.as_str(), "GET" | "HEAD") {
             return route::dispatch(device, request, end).await;
         }
-        let setting = matches!(
-            path,
-            "/api/native/v1/audio/settings"
-                | "/api/native/v1/radeon/settings"
-                | "/api/native/v1/session/auto-rate-check"
-        ) || meta.verb == "PUT";
-        let upload = path == "/api/native/v1/files"
-            || path.starts_with("/api/v1/file-transfer/")
-            || path.starts_with("/api/v1/clipboard/");
         if request.operation == 0 {
-            if !setting && !upload {
-                return Ok(route::refuse(StatusCode::BAD_REQUEST));
-            }
-            return route::dispatch(device, request, end).await;
+            return Ok(route::refuse(StatusCode::BAD_REQUEST));
         }
         let before = grant(device)?;
         // Hash the full encoded route including its conditions. Equal bodies
@@ -212,11 +228,7 @@ impl Operations {
             }
             Action::Run(running) => running,
         };
-        let _target = if setting || upload {
-            None
-        } else {
-            Some(self.target(path).lock_owned().await)
-        };
+        let _target = self.target(path).lock_owned().await;
         if grant(device)? != before {
             return Ok(route::refuse(StatusCode::FORBIDDEN));
         }

@@ -1,13 +1,15 @@
 //! Handshakes, unpaired devices and pending approvals spend separate budgets.
 use butterpollo_stream::{network::peer_group, tls};
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     net::IpAddr,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
 };
-use tokio::sync::{Semaphore, oneshot};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
 pub(crate) const HANDSHAKES: usize = 64;
+pub(crate) const UNPROVEN: usize = 8;
+const GROUP_HANDSHAKES: usize = HANDSHAKES / 2;
 const UNKNOWN: usize = 16;
 const PER_GROUP: usize = 2;
 const APPROVALS: usize = 4;
@@ -16,7 +18,8 @@ pub(crate) struct Limits {
     pub paired: tls::Admission,
     pub handshakes: Arc<Semaphore>,
     pub approvals: Semaphore,
-    pub large: Arc<Semaphore>,
+    groups: Mutex<HashMap<IpAddr, Weak<Semaphore>>>,
+    large: Mutex<HashMap<[u8; 32], Weak<Semaphore>>>,
     waiting: Mutex<VecDeque<Entry>>,
 }
 
@@ -31,13 +34,42 @@ impl Default for Limits {
             paired: tls::Admission::listener(),
             handshakes: Arc::new(Semaphore::new(HANDSHAKES)),
             approvals: Semaphore::new(APPROVALS),
-            large: Arc::new(Semaphore::new(2)),
+            groups: Mutex::default(),
+            large: Mutex::default(),
             waiting: Mutex::default(),
         }
     }
 }
 
+fn slots<K: Eq + std::hash::Hash>(
+    entries: &Mutex<HashMap<K, Weak<Semaphore>>>,
+    key: K,
+    capacity: usize,
+) -> Arc<Semaphore> {
+    let mut entries = entries.lock().unwrap();
+    entries.retain(|_, v| v.strong_count() > 0);
+    if let Some(active) = entries.get(&key).and_then(Weak::upgrade) {
+        return active;
+    }
+    let slots = Arc::new(Semaphore::new(capacity));
+    entries.insert(key, Arc::downgrade(&slots));
+    slots
+}
+
 impl Limits {
+    pub fn large(&self, device: [u8; 32]) -> Option<OwnedSemaphorePermit> {
+        slots(&self.large, device, 1).try_acquire_owned().ok()
+    }
+
+    pub fn group(&self, peer: IpAddr) -> Arc<Semaphore> {
+        slots(&self.groups, peer_group(peer), GROUP_HANDSHAKES)
+    }
+
+    pub fn needs_retry(&self, group: &Semaphore) -> bool {
+        group.available_permits() <= GROUP_HANDSHAKES - UNPROVEN
+            || self.handshakes.available_permits() <= HANDSHAKES / 2
+    }
+
     /// Drop the receiver when leaving, including while waiting for an approval. A closed
     /// sender wakes the oldest idle connection, even if its peer is stalling a read.
     pub fn unknown(&self, address: IpAddr) -> oneshot::Receiver<()> {
@@ -62,6 +94,27 @@ impl Limits {
 mod tests {
     use super::*;
     use std::net::Ipv4Addr;
+    #[test]
+    fn one_peer_group_cannot_spend_the_other_groups_handshakes_or_reply_space() {
+        let limits = Limits::default();
+        let same = limits.group("::ffff:127.0.0.1".parse().unwrap());
+        let other = limits.group("127.0.0.2".parse().unwrap());
+        let _full = same.try_acquire_many(GROUP_HANDSHAKES as u32).unwrap();
+        assert!(limits.needs_retry(&same));
+        assert!(
+            limits
+                .group("127.0.0.1".parse().unwrap())
+                .try_acquire()
+                .is_err()
+        );
+        assert!(!limits.needs_retry(&other));
+        let active = limits.large([1; 32]).unwrap();
+        assert!(limits.large([1; 32]).is_none());
+        assert!(limits.large([2; 32]).is_some());
+        drop(active);
+        assert!(limits.large([1; 32]).is_some());
+    }
+
     #[test]
     fn separate_limits_and_oldest_idle_eviction() {
         let l = Limits::default();

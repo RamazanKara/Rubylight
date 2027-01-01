@@ -884,12 +884,16 @@ impl Host {
         let device_guests = crate::multiclient::DeviceGuests::default();
         // A launch or a stream that starts ends the maintenance loop's idle wait and wakes the
         // parked guest sweeper thread.
+        let page_changes = Arc::new([const { std::sync::atomic::AtomicU64::new(0) }; 8]);
         let sessions = Sessions::default().with_waker({
+            let events = page_changes.clone();
             let wake = maintain_wake.clone();
             let guest_wake = device_guests.sweeper_waker();
             move || {
                 wake.notify_one();
                 guest_wake();
+                events[rubylight_protocol::native::record::resource::SESSION as usize]
+                    .fetch_add(1, std::sync::atomic::Ordering::Release);
             }
         });
         let webhooks = crate::webhooks::Webhooks::new(crate::webhooks::Policy::DEFAULT)?;
@@ -912,6 +916,8 @@ impl Host {
             config_version: Default::default(),
             config_save: Mutex::new(()),
             port_override: port,
+            native_play_port: Default::default(),
+            page_changes,
             identity,
             console,
             paired: RwLock::new(paired),
@@ -934,7 +940,6 @@ impl Host {
             approvals: Default::default(),
             webrtc_clients_epoch: Arc::new(tokio::sync::watch::channel(0).0),
             webrtc_links: Default::default(),
-            native_listening: Default::default(),
             guest_net: Default::default(),
             webrtc_service: Mutex::new(None),
             invites: Default::default(),

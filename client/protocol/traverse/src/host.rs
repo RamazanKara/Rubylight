@@ -17,7 +17,7 @@ use std::{
     net::{IpAddr, Ipv6Addr, SocketAddr},
     sync::{
         Arc, Mutex, RwLock,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering},
     },
     thread,
     time::Duration,
@@ -222,7 +222,10 @@ struct DeviceState {
     device: Device,
     keys: Keys,
     tag: [u8; 8],
-    published: Option<(u64, Millis, Vec<SocketAddr>)>,
+    /// Window, time, endpoints and Play hint of the last confirmed publication.
+    published: Option<(u64, Millis, Vec<SocketAddr>, bool)>,
+    #[cfg(test)]
+    published_payload: Option<Vec<u8>>,
     publish_retry_at: Option<Millis>,
     publish_failures: u32,
     last_poll: Option<Millis>,
@@ -303,6 +306,7 @@ const MAX_ENDED_TOTAL: usize = 4096;
 struct Shared {
     node: Node,
     config: HostConfig,
+    play: Arc<AtomicU16>,
     session: [u8; 16],
     devices: Mutex<Vec<DeviceState>>,
     network_tags: RwLock<HashSet<[u8; 8]>>,
@@ -330,6 +334,17 @@ struct Shared {
     /// The records are being published.
     publishing: AtomicBool,
     stop: AtomicBool,
+}
+
+impl Shared {
+    fn advertised_ports(&self) -> Ports {
+        let mut ports = self.config.ports;
+        ports.native = rubylight_protocol::native_ports::matches_play_port(
+            ports.http,
+            self.play.load(Ordering::Acquire),
+        );
+        ports
+    }
 }
 
 #[derive(Default)]
@@ -376,10 +391,17 @@ pub struct HostService {
 
 impl HostService {
     pub fn start(config: HostConfig) -> io::Result<Self> {
+        Self::start_with_play(config, Arc::default())
+    }
+
+    /// The listener owns the live Play port. Read it again for every advertisement,
+    /// including when this service started before the listener.
+    pub fn start_with_play(config: HostConfig, play: Arc<AtomicU16>) -> io::Result<Self> {
         let node = Node::bind(config.bind, config.bootstrap.clone())?;
         let shared = Arc::new(Shared {
             node: node.clone(),
             config,
+            play,
             session: crate::crypto::random(),
             devices: Mutex::new(Vec::new()),
             network_tags: RwLock::new(HashSet::new()),
@@ -410,7 +432,7 @@ impl HostService {
                                     datagram,
                                     &device.keys,
                                     shared.session,
-                                    shared.config.ports,
+                                    shared.advertised_ports(),
                                 )
                             })
                     };
@@ -472,6 +494,8 @@ impl HostService {
                         keys,
                         tag,
                         published: None,
+                        #[cfg(test)]
+                        published_payload: None,
                         publish_retry_at: None,
                         publish_failures: 0,
                         last_poll: None,

@@ -1,7 +1,7 @@
 //! A stream may choose the main display while keeping the desktop's relative placement, or be the
 //! only display.
 //!
-//! A helper process (`--hold-main-display ID` or `--hold-only-display ID`, see `helper.rs`) makes
+//! A helper process (`--hold-main-display ID`, see `helper.rs`) makes
 //! the change. macOS undoes it when the helper ends, and the helper ends with the host, even after
 //! a crash.
 //!
@@ -20,6 +20,9 @@
 //! (`--part-from-display ID`) parts the displays for good when the stream ends, and, after a crash,
 //! when a stream with another layout starts.
 
+mod returns;
+use returns::Away;
+
 use crate::{
     display,
     helper::{self, Helper},
@@ -32,7 +35,7 @@ use objc2_core_graphics::{
 };
 use std::{
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -53,7 +56,7 @@ const HELPER_BUDGET: Duration = Duration::from_secs(3);
 const ATTEMPT: Duration = Duration::from_secs(1);
 /// How often a helper that ended by itself is replaced in one stream.
 const REPLACEMENTS: u8 = 3;
-const KEEPS_COMING: u8 = REPLACEMENTS + 1;
+
 /// How long macOS takes to undo the changes of a helper that ended. About 0.3 seconds were seen.
 const UNDONE: Duration = Duration::from_millis(600);
 /// How often the helper looks whether the other displays are still black.
@@ -67,13 +70,16 @@ struct Active {
     /// Its CoreGraphics id when it was last made the main one.
     id: u32,
     /// The other displays go away too.
-    only: bool,
+    only: Arc<AtomicBool>,
     before: Before,
     away: Away,
     /// None when the stream's display was the main one already.
     helper: Option<Helper>,
     /// The displays that helper keeps black.
     dark: Vec<u32>,
+    /// New mirrors only need a black gamma table. Keep the layout helper alive.
+    extra: Option<(Helper, Vec<u32>)>,
+    last_log: Option<Instant>,
     /// How often a helper ended by itself.
     ended: u8,
     /// Each stream on this display, and whether it asked to be on the only one.
@@ -109,9 +115,25 @@ impl Before {
 /// input. The others repeat it in black.
 pub fn hold_main_display(displays: &[u32]) -> Result<()> {
     let (&main, others) = displays.split_first().context("no display")?;
+    // A leading zero asks only for black on mirrors macOS already set up. This
+    // helper never configures the display list, so it sees reconnects itself.
+    let (main, others, black_only) = if main == 0 {
+        let (&source, mirrors) = others.split_first().context("no mirror source")?;
+        ensure!(source != 0, "no mirror source");
+        (source, mirrors, true)
+    } else {
+        (main, others, false)
+    };
+    ensure!(
+        CGDisplayMirrorsDisplay(main) == 0,
+        "the stream display is itself a mirror"
+    );
     let mut lit = vec![0; others.len()];
     let mut darken = || {
         for (&id, lit) in others.iter().zip(&mut lit) {
+            if id == main || (black_only && CGDisplayMirrorsDisplay(id) != main) {
+                continue;
+            }
             if crate::cg::dark(id) {
                 *lit = 0;
                 continue;
@@ -124,7 +146,11 @@ pub fn hold_main_display(displays: &[u32]) -> Result<()> {
     };
     // Before the change too: the other displays show none of it.
     darken();
-    helper::answer(make_main(main, others).map(|()| darken()))?;
+    if black_only {
+        helper::answer(Ok(()))?;
+    } else {
+        helper::answer_layout(make_main(main, others).inspect(|_| darken()))?;
+    }
     helper::until_the_host_ends((!others.is_empty()).then_some(LOOK), darken);
     Ok(())
 }
@@ -255,7 +281,7 @@ fn left_repeating(stream: u32, before: &Before) -> Vec<u32> {
 fn alone(target: &str) -> bool {
     crate::lock(&PRIMARY)
         .as_ref()
-        .is_some_and(|active| active.only && active.target == target)
+        .is_some_and(|active| active.only.load(Ordering::Acquire) && active.target == target)
 }
 
 /// Parts displays that repeat a virtual one at its start, in a layout that keeps them on. `main`
@@ -308,37 +334,17 @@ impl Repair {
     }
 }
 
-/// Other displays that come back on during the stream: a TV that is switched on, a monitor that is
-/// plugged in, all of them after a sleep. They are put away again. One that keeps coming back, or
-/// that the user wants on, stays on until it has been away for [`SETTLE`].
-struct Away {
-    asked: u8,
-    seen: Instant,
+/// An active list can include a mirror. The mirror relationship, not list membership,
+/// determines whether the desktop needs rearranging.
+#[derive(Default)]
+struct Showing {
+    desktops: Vec<u32>,
+    mirrors: Vec<u32>,
 }
 
-/// What to do about them.
-#[derive(Debug, PartialEq, Eq)]
-enum Others {
-    Leave,
-    PutAway,
-    /// The last time: they stay on beside the main display.
-    LetStay,
-}
-
-impl Away {
-    fn look(&mut self, showing: bool, now: Instant) -> Others {
-        if !showing {
-            return Others::Leave;
-        }
-        if now.duration_since(self.seen) >= SETTLE {
-            self.asked = 0;
-        }
-        self.seen = now;
-        match self.asked {
-            0..=REPLACEMENTS => Others::PutAway,
-            KEEPS_COMING => Others::LetStay,
-            _ => Others::Leave,
-        }
+impl Showing {
+    fn any(&self) -> bool {
+        !self.desktops.is_empty() || !self.mirrors.is_empty()
     }
 }
 
@@ -360,18 +366,17 @@ fn watch(target: String) -> mpsc::Sender<()> {
                     continue;
                 }
                 let settling = logins.settling(screen.locked, Instant::now());
-                let lost = repair.needed(lost_its_helper(&target), CGMainDisplayID());
-                if !others_are_back(&target) && !lost && !settling {
+                let main = CGMainDisplayID();
+                let lost = repair.needed(lost_its_helper(&target), main);
+                if !lost && !needs_repair(&target, main, settling) {
                     continue;
                 }
                 let target = target.clone();
-                match display::on_owner(move || take_back(&target)) {
-                    Ok(taken) => {
+                let queued = Instant::now();
+                match display::on_owner(move || take_back(&target, queued)) {
+                    Ok(_) => {
                         repair = Repair::default();
                         wait = WATCH;
-                        if taken {
-                            tracing::info!("the stream's display is the main one again");
-                        }
                     }
                     Err(error) => {
                         // Never given up: a Mac stays locked for hours, and what is in the way passes.
@@ -401,13 +406,23 @@ fn lost_its_helper(target: &str) -> bool {
 
 /// Whether something is to be done about other displays beside a stream's that is to be the only
 /// one.
-fn others_are_back(target: &str) -> bool {
+fn needs_repair(target: &str, main: u32, settling: bool) -> bool {
     let mut state = crate::lock(&PRIMARY);
     let Some(active) = state.as_mut().filter(|active| active.target == target) else {
         return false;
     };
-    let showing = active.others_show(active.id);
-    active.away.look(showing, Instant::now()) != Others::Leave
+    if active.ended > REPLACEMENTS {
+        return false;
+    }
+    if settling && main != 0 && main != active.id && !active.away.kept(main) {
+        return true;
+    }
+    if active.reversed() {
+        return true;
+    }
+    active
+        .others_show(active.id)
+        .is_ok_and(|showing| showing.any())
 }
 
 /// The displays that repeat `main`. None repeat 0, which is what macOS says of one on its own.
@@ -421,8 +436,10 @@ fn repeating(main: u32) -> Vec<u32> {
 }
 
 /// Whether macOS draws a desktop of its own on a display that is neither `main` nor a stream's.
+#[cfg(test)]
 fn others_on(main: u32) -> bool {
-    others(false, main).is_ok_and(|others| !others.is_empty())
+    others(false, main)
+        .is_ok_and(|others| others.iter().any(|&id| CGDisplayMirrorsDisplay(id) != main))
 }
 
 /// The displays that are neither `main` nor a stream's: with `online` the sleeping ones and those
@@ -437,24 +454,52 @@ fn is_virtual(display: u32) -> bool {
     CGDisplayVendorNumber(display) == display::VIRTUAL_VENDOR
 }
 
+fn kind(main: u32, stream: u32) -> &'static str {
+    if main == stream {
+        "stream"
+    } else if main == 0 {
+        "none"
+    } else if is_virtual(main) {
+        "virtual"
+    } else {
+        "real"
+    }
+}
+
 /// Whether the displays had to be changed. An error when they still are as they were.
-fn take_back(target: &str) -> Result<bool> {
+fn take_back(target: &str, queued: Instant) -> Result<bool> {
     match crate::lock(&PRIMARY).as_mut() {
-        Some(active) if active.target == target => active.make_main(),
+        Some(active) if active.target == target => active.make_main(queued),
         // The stream may have ended since the watch last looked.
         _ => Ok(false),
     }
 }
 
 impl Active {
+    fn reversed(&self) -> bool {
+        self.only.load(Ordering::Acquire)
+            && self.id != 0
+            && (self.helper.is_some() || self.extra.is_some())
+            && CGDisplayMirrorsDisplay(self.id) != 0
+    }
+
     fn note_ended(&mut self) -> bool {
-        if !self.helper.as_mut().is_some_and(Helper::ended) {
+        let layout = self.helper.as_mut().is_some_and(Helper::ended);
+        if layout {
+            self.end_helper();
+        } else if self
+            .extra
+            .as_mut()
+            .is_some_and(|(helper, _)| helper.ended())
+        {
+            self.extra = None;
+        } else {
             return false;
         }
-        self.end_helper();
         self.ended = self.ended.saturating_add(1);
         tracing::warn!(
             times = self.ended,
+            layout,
             "the main display helper ended by itself"
         );
         true
@@ -462,82 +507,197 @@ impl Active {
 
     /// macOS undoes what it did.
     fn end_helper(&mut self) {
+        self.extra = None;
         self.helper = None;
         self.dark.clear();
     }
 
-    /// Whether another display shows something beside `id`, which is to be the only one: a desktop
-    /// of its own, or the stream, when macOS brought it up repeating `id`.
-    fn others_show(&mut self, id: u32) -> bool {
-        if !self.only {
-            return false;
+    fn others_show(&mut self, id: u32) -> Result<Showing> {
+        if !self.only.load(Ordering::Acquire) || id == 0 {
+            return Ok(Showing::default());
         }
-        // One that left is a new one when it comes back.
-        if let Ok(online) = others(true, id) {
-            self.dark.retain(|id| online.contains(id));
-        }
-        others_on(id) || repeating(id).iter().any(|id| !self.dark.contains(id))
+        Ok(
+            self.classify(&others(true, id)?, &others(false, id)?, |other| {
+                CGDisplayMirrorsDisplay(other) == id
+            }),
+        )
     }
 
-    fn make_main(&mut self) -> Result<bool> {
+    fn classify(
+        &mut self,
+        online: &[u32],
+        active: &[u32],
+        mirrors: impl Fn(u32) -> bool,
+    ) -> Showing {
+        let mut showing = Showing::default();
+        // A helper that has configured displays cannot discover one that came back.
+        self.dark.retain(|d| online.contains(d));
+        for &other in online {
+            if mirrors(other) {
+                if !self.dark.contains(&other)
+                    && !self
+                        .extra
+                        .as_ref()
+                        .is_some_and(|(_, ids)| ids.contains(&other))
+                {
+                    showing.mirrors.push(other);
+                }
+            } else if active.contains(&other) && !self.away.kept(other) {
+                showing.desktops.push(other);
+            }
+        }
+        showing
+    }
+
+    fn make_main(&mut self, queued: Instant) -> Result<bool> {
+        let began = Instant::now();
+        let initial = self.id == 0;
+        // A mirror follower may no longer be in the active display list. Never
+        // keep blackening its source while waiting for the stream to reappear.
+        if self.reversed() {
+            let main_was = kind(CGMainDisplayID(), self.id);
+            self.end_helper();
+            tracing::warn!(
+                main_was,
+                elapsed_ms = began.elapsed().as_millis(),
+                "the stream display is itself a mirror; released the display helper"
+            );
+        }
         let id = display::monitors()?
             .iter()
             .find(|monitor| monitor.device_id == self.target)
             .context("the stream's display is not on")?
             .core_graphics_id();
         self.id = id;
-        let showing = self.others_show(id);
-        let others = self.away.look(showing, Instant::now());
-        if CGMainDisplayID() == id && others == Others::Leave {
-            return Ok(false);
-        }
         self.note_ended();
         ensure!(
             self.ended <= REPLACEMENTS,
             "its helper keeps ending by itself"
         );
-        match others {
-            Others::Leave => {}
-            Others::PutAway => self.away.asked += 1,
-            Others::LetStay => {
-                self.away.asked += 1;
-                tracing::warn!("another display keeps coming back on; it stays on");
-            }
+        let showing = self.others_show(id)?;
+        let main = CGMainDisplayID();
+        if main == id && !showing.any() {
+            return Ok(false);
         }
-        if self.only && (!showing || others == Others::PutAway) {
+        let main_was = kind(main, id);
+        let mirrors = showing.mirrors.len();
+        let black_only = main == id && showing.desktops.is_empty();
+        let read_ms = began.elapsed().as_millis();
+        let repaired = if black_only {
+            self.black_mirrors(id, showing.mirrors)
+        } else {
+            // While locked, macOS may also repeatedly promote a mirror or a
+            // different virtual display with no separate desktop showing.
+            let returned = if showing.desktops.is_empty() && main != 0 && main != id {
+                std::slice::from_ref(&main)
+            } else {
+                &showing.desktops
+            };
+            let release =
+                !initial && self.only.load(Ordering::Acquire) && self.away.returning(returned);
+            if release {
+                tracing::warn!("another display keeps coming back on; it stays on");
+                self.end_helper();
+                clean_up(id, &self.before);
+            }
+            self.arrange(id)
+        };
+        if self
+            .last_log
+            .is_none_or(|last| last.elapsed() >= Duration::from_secs(2))
+        {
+            self.last_log = Some(Instant::now());
+            let times = if black_only {
+                self.extra.as_ref().map(|(h, _)| h.1)
+            } else {
+                self.helper.as_ref().map(|h| h.1)
+            }
+            .unwrap_or_default();
+            tracing::info!(
+                initial,
+                main_was,
+                returned = showing.desktops.len(),
+                mirrors,
+                black_only,
+                helpers_ended = self.ended,
+                read_ms,
+                spawn_ms = times.spawn_ms,
+                helper_ready_ms = times.ready_ms,
+                layout_ms = times.layout_ms,
+                owner_wait_ms = began.duration_since(queued).as_millis(),
+                elapsed_ms = queued.elapsed().as_millis(),
+                success = repaired.is_ok(),
+                "stream display repair"
+            );
+        }
+        repaired.map(|()| true)
+    }
+
+    fn black_mirrors(&mut self, id: u32, mut mirrors: Vec<u32>) -> Result<()> {
+        if let Some((_, previous)) = &self.extra {
+            mirrors.extend(
+                previous
+                    .iter()
+                    .copied()
+                    .filter(|&other| CGDisplayMirrorsDisplay(other) == id),
+            );
+        }
+        let mut args = vec![0, id];
+        args.extend_from_slice(&mirrors);
+        let helper = Helper::of_host("--hold-main-display", &args, Instant::now() + HELPER_BUDGET)?;
+        self.extra = Some((helper, mirrors));
+        Ok(())
+    }
+
+    fn arrange(&mut self, id: u32) -> Result<()> {
+        if self.only.load(Ordering::Acquire) {
             match self.start(id, true) {
-                Ok(()) => return Ok(true),
+                Ok(()) => return Ok(()),
                 Err(error) => tracing::warn!(
                     error = format!("{error:#}"),
                     "the other displays stay on for now"
                 ),
             }
-        }
-        if self.only {
-            // First: it can make another display the main one.
             self.end_helper();
             clean_up(id, &self.before);
         }
-        self.start(id, false)?;
-        Ok(true)
+        self.start(id, false)
     }
 
     fn start(&mut self, id: u32, only: bool) -> Result<()> {
         let until = Instant::now() + HELPER_BUDGET;
+        let away = &self.away;
         ask(
             until,
             ATTEMPT,
             || {
-                self.end_helper();
+                self.extra = None;
+                self.helper = None;
+                self.dark.clear();
                 let mut displays = vec![id];
                 if only {
-                    displays.extend(others(true, id)?);
+                    displays.extend(
+                        others(true, id)?
+                            .into_iter()
+                            .filter(|&other| !self.away.kept(other)),
+                    );
+                }
+                if displays.len() == 1 && CGMainDisplayID() == id {
+                    return Ok(());
                 }
                 self.helper = Some(Helper::of_host("--hold-main-display", &displays, until)?);
                 self.dark = displays.split_off(1);
                 Ok(())
             },
-            || CGMainDisplayID() == id && !(only && others_on(id)),
+            || {
+                CGMainDisplayID() == id
+                    && !(only
+                        && others(false, id).is_ok_and(|others| {
+                            others.iter().any(|&other| {
+                                !away.kept(other) && CGDisplayMirrorsDisplay(other) != id
+                            })
+                        }))
+            },
         )
     }
 }
@@ -580,20 +740,22 @@ pub(super) fn held() -> bool {
 pub(super) struct Primary {
     target: Option<String>,
     only: bool,
+    /// The display heartbeat can read the current layout without taking PRIMARY
+    /// while the owner waits for a helper.
+    exclusive: Arc<AtomicBool>,
+    pub(super) kept_on: Arc<AtomicBool>,
 }
 
 /// Starts to hold `target`, which the stream shows all the same when that fails.
 fn hold(target: String, only: bool, main: u32) -> Active {
-    let now = Instant::now();
     let mut active = Active {
         target: target.clone(),
         id: 0,
-        only,
+        only: Arc::new(AtomicBool::new(only)),
         before: Before::now(main),
-        away: Away {
-            asked: 0,
-            seen: now,
-        },
+        away: Away::default(),
+        extra: None,
+        last_log: None,
         helper: None,
         dark: Vec::new(),
         ended: 0,
@@ -601,7 +763,7 @@ fn hold(target: String, only: bool, main: u32) -> Active {
         _watch: watch(target),
     };
     // The watch tries again.
-    if let Err(error) = active.make_main() {
+    if let Err(error) = active.make_main(Instant::now()) {
         tracing::warn!(
             error = format!("{error:#}"),
             only,
@@ -631,16 +793,19 @@ impl Primary {
                     HELD.store(true, Ordering::Release);
                 }
             }
+            let active = state.as_ref().expect("active display");
             Ok(Some(Self {
                 target: Some(target),
                 only,
+                exclusive: active.only.clone(),
+                kept_on: active.away.kept_on.clone(),
             }))
         })
     }
 
     /// Whether its display is the only one and not just the main one.
     pub fn only(&self) -> bool {
-        self.target.as_deref().is_some_and(alone)
+        self.exclusive.load(Ordering::Acquire)
     }
 
     pub fn reapply(&self) -> Result<bool> {
@@ -653,7 +818,7 @@ impl Primary {
                 "the stream's display is not on"
             );
             // As at the start: the stream goes on with another main display.
-            Ok(take_back(&target).unwrap_or_else(|error| {
+            Ok(take_back(&target, Instant::now()).unwrap_or_else(|error| {
                 tracing::warn!(
                     error = format!("{error:#}"),
                     "the stream's display is not the main one"
@@ -676,17 +841,17 @@ impl Primary {
         let left = leave(&mut crate::lock(&PRIMARY), &target, self.only);
         display::post_on_owner(move || {
             match left {
-                Left::Nobody(active) => {
+                Left::Nobody(id, before, only) => {
                     // The stream may be back already.
-                    if active.only && !alone(&target) {
-                        clean_up(active.id, &active.before);
+                    if only && !alone(&target) {
+                        clean_up(id, &before);
                     }
                 }
                 Left::NotOnly(id, before) => {
                     if !alone(&target) {
                         clean_up(id, &before);
                     }
-                    if let Err(error) = take_back(&target) {
+                    if let Err(error) = take_back(&target, Instant::now()) {
                         tracing::debug!(
                             error = format!("{error:#}"),
                             "the main display is not the stream's"
@@ -710,7 +875,7 @@ impl Drop for Primary {
 /// Who is left on a display that a stream leaves.
 enum Left {
     /// Its helper has ended.
-    Nobody(Active),
+    Nobody(u32, Before, bool),
     /// Streams that want the other displays on. They are; now the display has to be the main one
     /// again. Its id, and what was before.
     NotOnly(u32, Before),
@@ -728,15 +893,23 @@ fn leave(state: &mut Option<Active>, target: &str, only: bool) -> Left {
     }
     if active.users.is_empty() {
         active.end_helper();
-    } else if active.only && !active.users.contains(&true) {
-        active.only = false;
+    } else if active.only.load(Ordering::Acquire) && !active.users.contains(&true) {
+        active.only.store(false, Ordering::Release);
+        active.away.kept_on.store(false, Ordering::Release);
         active.end_helper();
         return Left::NotOnly(active.id, active.before.clone());
     } else {
         return Left::Others;
     }
     HELD.store(false, Ordering::Release);
-    state.take().map_or(Left::Others, Left::Nobody)
+    // End the watch here too. Only the cleanup data needs to go to the owner.
+    state.take().map_or(Left::Others, |active| {
+        Left::Nobody(
+            active.id,
+            active.before,
+            active.only.load(Ordering::Acquire),
+        )
+    })
 }
 
 /// Parts what still repeats the stream's display after macOS had its time to undo it.
@@ -763,7 +936,7 @@ fn relative_to(origin: Position, main: Position) -> Result<Position> {
 
 /// Works on every display macOS has on: this runs in the helper, which owns no virtual display.
 /// `others` repeat the main display.
-fn make_main(main: u32, others: &[u32]) -> Result<()> {
+fn make_main(main: u32, others: &[u32]) -> Result<Duration> {
     let displays = crate::cg::display_ids(false)?;
     let online = crate::cg::display_ids(true)?;
     ensure!(displays.contains(&main), "the display is not on");
@@ -784,6 +957,7 @@ fn make_main(main: u32, others: &[u32]) -> Result<()> {
         .filter(|display| CGDisplayMirrorsDisplay(*display) == 0 && !others.contains(display))
         .map(|display| Ok((display, relative_to(position(display), origin)?)))
         .collect::<Result<Vec<_>>>()?;
+    let began = Instant::now();
     helper::configure(CGConfigureOption::ForAppOnly, |transaction| {
         for (display, Position { x, y }) in positions {
             // SAFETY: The transaction is live, and these are CoreGraphics display coordinates.
@@ -801,7 +975,8 @@ fn make_main(main: u32, others: &[u32]) -> Result<()> {
             }
         }
         CGError::Success
-    })
+    })?;
+    Ok(began.elapsed())
 }
 
 #[cfg(test)]
@@ -823,51 +998,50 @@ mod tests {
         assert!(!logins.settling(false, after(510)));
     }
 
-    #[test]
-    fn other_displays_are_put_away_again_unless_one_keeps_coming_back() {
-        let start = Instant::now();
-        let after = |seconds| start + Duration::from_secs(seconds);
-        let mut away = Away {
-            asked: 0,
-            seen: start,
-        };
-        // A TV that is switched on now and then.
-        for turn in 1..=10 {
-            assert_eq!(away.look(false, after(turn * 60)), Others::Leave);
-            assert_eq!(away.look(true, after(turn * 60 + 1)), Others::PutAway);
-            away.asked += 1;
-        }
-        // One that comes back every time stays on, however long that is.
-        for second in 602..605 {
-            assert_eq!(away.look(true, after(second)), Others::PutAway);
-            away.asked += 1;
-        }
-        assert_eq!(away.look(true, after(605)), Others::LetStay);
-        away.asked += 1;
-        for second in 606..700 {
-            assert_eq!(away.look(true, after(second)), Others::Leave);
-        }
-        // It was off for a while: a new start.
-        assert_eq!(away.look(false, after(720)), Others::Leave);
-        assert_eq!(away.look(true, after(721)), Others::PutAway);
-    }
-
     fn active(users: &[bool]) -> Active {
         Active {
             target: "stream".into(),
             id: 7,
-            only: users.contains(&true),
+            only: Arc::new(AtomicBool::new(users.contains(&true))),
             before: Before::default(),
-            away: Away {
-                asked: 0,
-                seen: Instant::now(),
-            },
+            away: Away::default(),
+            extra: None,
+            last_log: None,
             helper: None,
             dark: Vec::new(),
             ended: 0,
             users: users.to_vec(),
             _watch: mpsc::channel().0,
         }
+    }
+
+    #[test]
+    fn a_mirror_with_an_active_id_needs_only_black_even_after_reconnect() {
+        let mut active = active(&[true]);
+        active.dark = vec![2];
+        let showing = active.classify(&[2, 3], &[2, 3], |_| true);
+        assert!(showing.desktops.is_empty());
+        assert_eq!(showing.mirrors, [3]);
+        assert!(!active.classify(&[], &[], |_| false).any());
+        let showing = active.classify(&[2, 3], &[2, 3], |id| id == 2);
+        assert_eq!(showing.mirrors, [2]);
+        assert_eq!(showing.desktops, [3]);
+    }
+
+    #[test]
+    fn a_failed_black_only_helper_does_not_end_the_layout() {
+        let mut active = active(&[true]);
+        active.helper = Some(helper::script("echo done; exec cat", SETTLE).unwrap());
+        active.dark = vec![2];
+        active.extra = Some((helper::script("echo done", SETTLE).unwrap(), vec![3]));
+        let until = Instant::now() + SETTLE;
+        while !active.note_ended() {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(active.extra.is_none());
+        assert!(!active.helper.as_mut().unwrap().ended());
+        assert_eq!(active.classify(&[2, 3], &[], |_| true).mirrors, [3]);
     }
 
     #[test]
@@ -878,11 +1052,14 @@ mod tests {
         // Another stream's display is none of this one's business.
         assert!(matches!(leave(&mut state, "other", true), Left::Others));
         assert!(matches!(leave(&mut state, "stream", true), Left::Others));
-        assert!(state.as_mut().is_some_and(|a| a.only && !a.note_ended()));
-        let Left::Nobody(left) = leave(&mut state, "stream", true) else {
+        assert!(
+            state
+                .as_mut()
+                .is_some_and(|a| a.only.load(Ordering::Acquire) && !a.note_ended())
+        );
+        let Left::Nobody(7, _, true) = leave(&mut state, "stream", true) else {
             panic!("somebody is left");
         };
-        assert!(left.helper.is_none() && left.only && left.id == 7);
         assert!(state.is_none());
         assert!(matches!(leave(&mut state, "stream", true), Left::Others));
     }
@@ -892,7 +1069,11 @@ mod tests {
         // The one that wants them on leaves: nothing changes for the other.
         let mut state = Some(active(&[true, false]));
         assert!(matches!(leave(&mut state, "stream", false), Left::Others));
-        assert!(state.as_ref().is_some_and(|a| a.only && a.users == [true]));
+        assert!(
+            state
+                .as_ref()
+                .is_some_and(|a| a.only.load(Ordering::Acquire) && a.users == [true])
+        );
 
         // The one that wants them away leaves, whichever came first.
         for users in [[true, false], [false, true]] {
@@ -910,7 +1091,11 @@ mod tests {
             };
             assert_eq!(left, before);
             let active = state.as_ref().unwrap();
-            assert!(!active.only && active.helper.is_none() && active.dark.is_empty());
+            assert!(
+                !active.only.load(Ordering::Acquire)
+                    && active.helper.is_none()
+                    && active.dark.is_empty()
+            );
             assert_eq!(active.users, [false]);
         }
     }

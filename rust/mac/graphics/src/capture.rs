@@ -191,6 +191,8 @@ pub struct Capture {
     gpu: Device,
     cursor: bool,
     mode: device::Mode,
+    check: device::Pending<Result<()>>,
+    returning: device::Pending<(String, bool)>,
     next_check: Instant,
 }
 
@@ -364,6 +366,8 @@ impl Capture {
             gpu,
             cursor,
             mode,
+            check: device::Pending::default(),
+            returning: device::Pending::default(),
             next_check: Instant::now() + MODE_CHECK,
         })
     }
@@ -374,14 +378,44 @@ impl Capture {
             .transpose()
     }
 
+    /// While showing the fallback display, look for the requested one off the frame path.
+    pub fn display_returned(&mut self, output: &str) -> bool {
+        if let Some((name, present)) = self.returning.take() {
+            return name == output && present;
+        }
+        if !self.returning.busy() {
+            let name = output.to_owned();
+            self.returning.start(move || {
+                let present = display_present(&name);
+                (name, present)
+            });
+        }
+        false
+    }
+
+    /// CoreGraphics can spend a second answering during a display change. At most one
+    /// check per open capture. A late answer belongs only to that capture.
+    fn check_mode(&mut self, now: Instant) -> Result<()> {
+        if let Some(result) = self.check.take() {
+            result?;
+        }
+        if now >= self.next_check {
+            self.next_check = now + MODE_CHECK;
+            if !self.check.busy() {
+                let mode = self.mode;
+                self.check.start(move || mode.check());
+            }
+        }
+        Ok(())
+    }
+
     /// Re-evaluate the live subscribers on the existing mode-check cadence.
     /// A size change can leave the display alone while the encoder starts scaling.
     pub fn refresh_format(&mut self, current: impl FnOnce() -> Option<Yuv420>) -> Result<()> {
         if self.gpu.hdr || !self.gpu.request.available() || Instant::now() < self.next_check {
             return Ok(());
         }
-        self.mode.check()?;
-        self.next_check = Instant::now() + MODE_CHECK;
+        self.check_mode(Instant::now())?;
         let wanted = self.gpu.matching_format(current());
         if self.gpu.yuv != wanted {
             let mut gpu = self.gpu.clone();
@@ -398,11 +432,7 @@ impl Capture {
     }
 
     pub fn next_gpu(&mut self, origin: u64) -> Result<Option<Arc<GpuImage>>> {
-        let now = Instant::now();
-        if now >= self.next_check {
-            self.mode.check()?;
-            self.next_check = now + MODE_CHECK;
-        }
+        self.check_mode(Instant::now())?;
         Ok(self.stream.output.take()?.map(|mut picture| {
             picture.origin = origin;
             picture.published = Instant::now();

@@ -159,7 +159,7 @@ fn route_upkeep(
         #[cfg(target_os = "macos")]
         Err(error) => warnings.set("audio_default", format!("Could not keep the Mac quiet ({error:#}); it may play the stream's sound too. Check the sound output in System Settings.")),
         #[cfg(not(target_os = "macos"))]
-        Err(error) => warnings.set("audio_default", format!("Could not keep the streaming playback device as default ({error:#}); game audio may go to another device. Check the Windows default playback device.")),
+        Err(error) => warnings.set("audio_default", format!("Could not keep the streaming playback device as default ({error:#}); game audio may go to another device. Check the default playback device.")),
     }
     match route.capture_sink(config) {
         Ok(selected) => {
@@ -175,7 +175,7 @@ fn route_upkeep(
                 );
                 return String::new();
             }
-            warnings.set("audio_device_query", format!("Could not find the current audio capture device ({error:#}); retaining the previous route. Check the Windows default playback device if sound is missing."));
+            warnings.set("audio_device_query", format!("Could not find the current audio capture device ({error:#}); retaining the previous route. Check the default playback device if sound is missing."));
             previous.to_owned()
         }
     }

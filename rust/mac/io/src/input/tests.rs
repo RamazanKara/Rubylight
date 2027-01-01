@@ -177,7 +177,7 @@ fn wait_for_lookup(injector: &mut Injector) {
 }
 
 #[test]
-fn resize_waits_only_once_and_ignores_stale_replies() {
+fn resize_never_waits_and_ignores_stale_replies() {
     let _guard = lock_tests();
     let mut injector = make_injector(
         "display-1",
@@ -196,8 +196,10 @@ fn resize_waits_only_once_and_ignores_stale_replies() {
     assert!(injector.display_warned.is_none());
     let start = Instant::now();
     assert!(injector.display().is_none());
-    assert!(start.elapsed() >= FIRST_POSITION_WAIT);
-    assert!(start.elapsed() < Duration::from_secs(1));
+    assert!(start.elapsed() < FIRST_POSITION_WAIT);
+    assert!(injector.display_warned.is_none());
+    injector.lookup.as_mut().unwrap().started -= FIRST_POSITION_WAIT;
+    assert!(injector.display().is_none());
     assert!(injector.display_warned.is_some());
     let start = Instant::now();
     for _ in 0..10 {
@@ -211,8 +213,7 @@ fn resize_waits_only_once_and_ignores_stale_replies() {
     assert_eq!(injector.display().unwrap().left, 0);
 }
 
-/// The first click waits for the look at the displays, but not for long: a busy machine may need more
-/// than that, so the test takes the first try that was in time.
+/// A delayed display reply must neither block the caller nor lose the click.
 #[test]
 fn first_click_after_resize_uses_the_new_display_bounds() {
     let _guard = lock_tests();
@@ -222,9 +223,10 @@ fn first_click_after_resize_uses_the_new_display_bounds() {
             make_injector("display-1", "", sink.clone(), dual_displays, Duration::ZERO);
         injector.hold_positions(true);
         injector.set_output("display-2");
-        injector
-            .display_queue
-            .exec_async(|| std::thread::sleep(FIRST_POSITION_WAIT / 5));
+        let (release, paused) = std::sync::mpsc::channel();
+        injector.display_queue.exec_async(move || {
+            let _ = paused.recv_timeout(Duration::from_secs(3));
+        });
         injector.hold_positions(false);
         let errors = injector.apply_all(&[
             Event::Absolute {
@@ -242,7 +244,10 @@ fn first_click_after_resize_uses_the_new_display_bounds() {
                 down: false,
             },
         ]);
-        if injector.display_warned.is_some() {
+        assert!(sink.take_events().is_empty());
+        release.send(()).unwrap();
+        wait_for_lookup(&mut injector);
+        if injector.lookup.as_ref().unwrap().started.elapsed() >= FIRST_POSITION_WAIT {
             continue;
         }
         assert!(errors.is_empty(), "{errors:?}");
@@ -256,6 +261,44 @@ fn first_click_after_resize_uses_the_new_display_bounds() {
         return;
     }
     panic!("the look at the displays was never in time");
+}
+
+#[test]
+fn first_click_is_discarded_on_revocation_or_timeout() {
+    let _guard = lock_tests();
+    for revoke in [false, true] {
+        let sink = MockSink::new((1., 1.));
+        let mut injector =
+            make_injector("display-1", "", sink.clone(), dual_displays, Duration::ZERO);
+        injector.hold_positions(true);
+        let (release, paused) = std::sync::mpsc::channel();
+        injector.display_queue.exec_async(move || {
+            let _ = paused.recv_timeout(Duration::from_secs(3));
+        });
+        injector.hold_positions(false);
+        injector
+            .apply(&Event::Absolute {
+                x: 1,
+                y: 1,
+                width: 10,
+                height: 10,
+            })
+            .unwrap();
+        injector
+            .apply(&Event::MouseButton {
+                button: 1,
+                down: true,
+            })
+            .unwrap();
+        if revoke {
+            injector.revoke_all();
+        } else {
+            injector.lookup.as_mut().unwrap().started -= FIRST_POSITION_WAIT;
+        }
+        release.send(()).unwrap();
+        wait_for_lookup(&mut injector);
+        assert!(sink.take_events().is_empty());
+    }
 }
 
 fn make_injector(

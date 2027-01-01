@@ -394,7 +394,16 @@ fn host_audio_loss_blames_the_cause_it_saw() {
         route_unavailable: 0,
     };
     let text = late.message();
-    assert!(text.contains("Windows dropped 10 ms of captured sound because the audio sender read late 1 time (longest wait 32.0 ms; Windows keeps 22.0 ms)"), "{text}");
+    let system = if cfg!(target_os = "macos") {
+        "macOS"
+    } else if cfg!(target_os = "linux") {
+        "Linux"
+    } else if cfg!(windows) {
+        "Windows"
+    } else {
+        "The host"
+    };
+    assert!(text.contains(&format!("{system} dropped 10 ms of captured sound because the audio sender read late 1 time (longest wait 32.0 ms; {system} keeps 22.0 ms)")), "{text}");
     assert!(text.contains("not by video bitrate"), "{text}");
     assert!(!text.contains("lower the video bitrate"), "{text}");
     let unsent = HostLossReport {

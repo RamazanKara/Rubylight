@@ -62,6 +62,13 @@ impl Lease {
         }
     }
 
+    /// Read by the display heartbeat without waiting for the layout helper.
+    pub fn kept_on(&self) -> bool {
+        crate::lock(&self.primary)
+            .as_ref()
+            .is_some_and(|p| p.kept_on.load(std::sync::atomic::Ordering::Acquire))
+    }
+
     pub fn makes_primary(&self) -> bool {
         self.arrangement().makes_stream_main()
     }

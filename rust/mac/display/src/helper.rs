@@ -30,6 +30,18 @@ pub(crate) fn answer(done: Result<()>) -> Result<()> {
     done
 }
 
+/// Report time spent changing the layout separately from process startup.
+#[allow(clippy::print_stdout)]
+pub(crate) fn answer_layout(done: Result<Duration>) -> Result<()> {
+    match done {
+        Ok(elapsed) => {
+            println!("{DONE} {}", elapsed.as_millis());
+            Ok(())
+        }
+        Err(error) => answer(Err(error)),
+    }
+}
+
 /// The helper's side: waits until the host closes this process's standard input, and looks every
 /// `often` meanwhile.
 pub(crate) fn until_the_host_ends(often: Option<Duration>, mut look: impl FnMut()) {
@@ -81,7 +93,14 @@ pub(crate) fn configure(
 }
 
 /// A helper that did its work. Dropping it ends it.
-pub(crate) struct Helper(Option<Child>);
+pub(crate) struct Helper(Option<Child>, pub(crate) Timings);
+
+#[derive(Default, Clone, Copy)]
+pub(crate) struct Timings {
+    pub(crate) spawn_ms: u128,
+    pub(crate) ready_ms: u128,
+    pub(crate) layout_ms: u128,
+}
 
 impl Helper {
     /// Runs this program with `flag` and its `numbers` until it says that it is done.
@@ -98,14 +117,16 @@ impl Helper {
     }
 
     fn start(command: &mut Command, until: Instant) -> Result<Self> {
+        let began = Instant::now();
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
             .context("could not start the display helper")?;
+        let spawn_ms = began.elapsed().as_millis();
         let answers = child.stdout.take();
         // Ends the helper when the rest fails.
-        let helper = Self(Some(child));
+        let mut helper = Self(Some(child), Timings::default());
         let mut answers = answers.context("the display helper has no output")?;
         let mut wait = libc::pollfd {
             fd: answers.as_raw_fd(),
@@ -119,11 +140,17 @@ impl Helper {
         let mut answer = [0; 256];
         let length = answers.read(&mut answer)?;
         let answer = String::from_utf8_lossy(&answer[..length]);
+        let answer = answer.trim();
+        let layout = answer.strip_prefix("done ").and_then(|ms| ms.parse().ok());
         ensure!(
-            answer.trim() == DONE,
-            "the display helper could not do it: {}",
-            answer.trim()
+            answer == DONE || layout.is_some(),
+            "the display helper could not do it: {answer}"
         );
+        helper.1 = Timings {
+            spawn_ms,
+            ready_ms: began.elapsed().as_millis(),
+            layout_ms: layout.unwrap_or_default(),
+        };
         Ok(helper)
     }
 
@@ -173,6 +200,14 @@ mod tests {
     use super::*;
 
     const PLENTY: Duration = Duration::from_secs(10);
+
+    #[test]
+    fn layout_time_is_reported_separately_from_startup() {
+        let held = script("echo done 517; exec cat", PLENTY).unwrap();
+        assert_eq!(held.1.layout_ms, 517);
+        assert!(held.1.ready_ms >= held.1.spawn_ms);
+        assert!(script("echo done invalid", PLENTY).is_err());
+    }
 
     #[test]
     fn a_helper_lives_until_it_is_dropped() {

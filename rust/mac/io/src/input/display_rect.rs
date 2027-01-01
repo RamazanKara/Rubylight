@@ -15,7 +15,8 @@ use std::{
 pub(super) struct Lookup {
     pub(super) output: String,
     pub(super) started: Instant,
-    wait_once: bool,
+    /// First pointer events after opening or resizing, discarded with a stale reply.
+    positions: Vec<Event>,
     /// `None` once its result has been consumed.
     pub(super) reply: Option<mpsc::Receiver<Result<DisplayGeometry>>>,
 }
@@ -39,7 +40,7 @@ pub(super) type DisplayEnumerator = fn() -> Result<Vec<OutputInfo>>;
 
 /// How often a display's rectangle is re-read, and a missing display retried.
 pub(super) const RECT_INTERVAL: Duration = Duration::from_millis(500);
-/// Maximum wait for the first positioned event at startup or after a resize.
+/// How long a first click may be saved while fresh bounds arrive.
 pub(super) const FIRST_POSITION_WAIT: Duration = Duration::from_millis(100);
 /// How often absolute input ignored for a missing display is reported.
 const MISSING_DISPLAY_WARNING: Duration = Duration::from_secs(10);
@@ -301,7 +302,7 @@ impl Injector {
         if self.rect.is_none() {
             if renamed || self.rect_read.elapsed() >= RECT_INTERVAL {
                 output.clone_into(&mut self.output);
-                self.resolve_rect(false);
+                self.resolve_rect();
             }
             return;
         }
@@ -311,7 +312,7 @@ impl Injector {
                     || lookup.started.elapsed() >= RECT_INTERVAL
             })
         {
-            self.look_up(output, false);
+            self.look_up(output);
         }
     }
 
@@ -336,13 +337,13 @@ impl Injector {
         self.rect = None;
         self.absolute_at = None;
         self.output = output;
-        self.resolve_rect(true);
+        self.resolve_rect();
     }
 
-    pub(super) fn resolve_rect(&mut self, wait_once: bool) {
+    pub(super) fn resolve_rect(&mut self) {
         self.rect_read = Instant::now();
         let output = self.output.clone();
-        self.look_up(&output, wait_once);
+        self.look_up(&output);
     }
 
     pub(super) fn refresh_rect(&mut self) {
@@ -351,11 +352,11 @@ impl Injector {
         }
         self.settle_lookup();
         if self.rect_read.elapsed() >= RECT_INTERVAL {
-            self.resolve_rect(false);
+            self.resolve_rect();
         }
     }
 
-    fn look_up(&mut self, output: &str, wait_once: bool) {
+    fn look_up(&mut self, output: &str) {
         if self.lookup.as_ref().is_some_and(|lookup| {
             lookup.reply.is_some() && lookup.output.eq_ignore_ascii_case(output)
         }) {
@@ -372,34 +373,68 @@ impl Injector {
             output: output.to_owned(),
             started: Instant::now(),
             reply: Some(reply),
-            wait_once,
+            positions: Vec::new(),
         });
     }
 
-    pub(super) fn settle_lookup(&mut self) {
-        self.read_lookup(false);
+    pub(super) fn discard_positions(&mut self) {
+        if let Some(lookup) = &mut self.lookup {
+            lookup.positions.clear();
+        }
     }
 
-    fn read_lookup(&mut self, positioned: bool) {
+    /// Keep a click with the absolute move that aimed it. Never hold up keyboard,
+    /// controller or network processing behind a CoreGraphics read.
+    pub(super) fn apply_positions(&mut self, events: &[Event]) -> Vec<anyhow::Error> {
+        self.settle_lookup();
+        if self.rect.is_none()
+            && !self.resizing
+            && let Some(lookup) = &mut self.lookup
+            && lookup.reply.is_some()
+            && lookup.started.elapsed() < FIRST_POSITION_WAIT
+        {
+            let mut ready = Vec::new();
+            for event in events {
+                if matches!(event, Event::Absolute { .. } | Event::MouseButton { .. }) {
+                    if matches!(event, Event::Absolute { .. })
+                        && matches!(lookup.positions.last(), Some(Event::Absolute { .. }))
+                    {
+                        lookup.positions.pop();
+                    }
+                    if lookup.positions.len() >= 128 {
+                        lookup.positions.clear();
+                    }
+                    lookup.positions.push(event.clone());
+                } else {
+                    ready.push(event.clone());
+                }
+            }
+            return Dispatch(self).apply_all(&ready);
+        }
+        Dispatch(self).apply_all(events)
+    }
+
+    pub(super) fn settle_lookup(&mut self) {
         let Some(lookup) = &mut self.lookup else {
             return;
         };
         let Some(reply) = &lookup.reply else { return };
-        let wait = if positioned && std::mem::take(&mut lookup.wait_once) {
-            FIRST_POSITION_WAIT
-        } else {
-            Duration::ZERO
-        };
-        let result = match reply.recv_timeout(wait) {
-            Err(mpsc::RecvTimeoutError::Timeout) => return,
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                Err(anyhow::anyhow!("display lookup ended"))
-            }
+        let result = match reply.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => Err(anyhow::anyhow!("display lookup ended")),
             Ok(result) => result,
         };
         lookup.reply = None;
         let output = lookup.output.clone();
+        let positions = std::mem::take(&mut lookup.positions);
+        let timely = lookup.started.elapsed() < FIRST_POSITION_WAIT;
+        let found = result.is_ok();
         self.found(output, result);
+        if timely && found && !self.resizing && !positions.is_empty() {
+            for error in Dispatch(self).apply_all(&positions) {
+                tracing::warn!(%error, "could not send the first pointer events");
+            }
+        }
     }
 
     fn apply_geometry(&mut self, output: String, geom: DisplayGeometry) {
@@ -421,13 +456,11 @@ impl Injector {
         }
     }
 
-    /// Only the first position without usable geometry can wait. A timeout
-    /// leaves the reply available for later events.
+    /// Called under the shared input lock. Only use previously resolved bounds.
     pub(super) fn display(&mut self) -> Option<Rect> {
         if self.resizing {
             return None;
         }
-        self.read_lookup(self.rect.is_none());
         if self.rect.is_none()
             && self
                 .lookup

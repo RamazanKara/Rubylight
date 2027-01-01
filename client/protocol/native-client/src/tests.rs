@@ -356,7 +356,7 @@ fn changed(resource: u16, revision: u64, json: &[u8]) -> State<'_> {
 
 const SESSION_BODY: &[u8] =
     br#"{"revision":7,"state":"idle","owner":"none","game_running":false,"actions":[]}"#;
-const HOST_BODY: &[u8] = br#"<root status_code="200"><uniqueid>PC</uniqueid><PairStatus>1</PairStatus><state>SUNSHINE_SERVER_FREE</state></root>"#;
+pub(super) const HOST_BODY: &[u8] = br#"<root status_code="200"><uniqueid>PC</uniqueid><PairStatus>1</PairStatus><state>SUNSHINE_SERVER_FREE</state></root>"#;
 
 async fn until(mut condition: impl FnMut() -> bool) {
     timeout(Duration::from_secs(2), async {
@@ -433,6 +433,12 @@ async fn page_push_replaces_only_the_corresponding_get_after_its_first_body() {
         .await;
         push(&mut state, changed(GUESTS, 6, br#"{"manage":true}"#)).await;
         push(&mut state, changed(HOST, 2, b"")).await;
+        let (s, _) = request(&conn).await;
+        // A pending refresh keeps the last complete status. A refusal withdraws it.
+        assert!(GLOBAL.status(&peer).is_some());
+        answer_route(s, 403, b"").await;
+        until(|| GLOBAL.status(&peer).is_none()).await;
+        push(&mut state, changed(HOST, 3, b"")).await;
         let (s, _) = request(&conn).await;
         answer_route(s, 200, HOST_BODY).await;
         let borrower = pc.detached();

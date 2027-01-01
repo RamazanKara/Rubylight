@@ -59,12 +59,19 @@ json 262144
 operation 18446744073709551615
 hex ffff000000000400ffffffffffffffff
 
-answer-launch-largest
-method 16
+answer-identify-largest
+method 1
 status 200
 flags 0
 json 262144
 hex c800000000000400
+
+answer-launch-largest
+method 16
+status 200
+flags 0
+json 16384
+hex c800000000400000
 
 answer-route-largest
 method 256

@@ -27,8 +27,10 @@ RECORD = f'{SERVICE}/inputs.txt'
 INPUTS = (SERVICE, 'rust/core/src/update_recovery.rs', 'rust/core/src/update_files.rs',
           'rust/core/src/state/file.rs', 'rust/assets/version_info.rs', 'rust/assets/butterpollo.ico')
 # The only Cargo configuration in the repository's .cargo/config.toml that the
-# service's build may meet: settings build.ps1 overrides.
-OVERRIDDEN_CONFIG = {('target', 'x86_64-pc-windows-gnu', 'linker')}
+# service's build may meet: settings build.ps1 overrides, and those of another
+# processor than the x86_64 it builds for.
+OVERRIDDEN_CONFIG = {('target', 'x86_64-pc-windows-gnu', 'linker'),
+                     *(('target', 'cfg(target_arch = "aarch64")', flags) for flags in ('rustflags', 'rustdocflags'))}
 
 
 def config_keys(text):

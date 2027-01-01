@@ -12,7 +12,7 @@ use nightjar_engine::{
         error,
         net::{BatchReceiver, ReceiveBuffer},
         now_us,
-        shared::{CleanupGuard, TEARDOWN_JOIN_BUDGET, join_bounded},
+        shared::{CleanupGuard, TEARDOWN_JOIN_BUDGET, ends_by},
         video::{self, DecoderFeedback, Direct, KeyFrameRequests, Sink, VideoPipeline, lock},
     },
     stream_settings::{CAPABILITY_DIRECT_SUBMIT, NegotiatedStream, VIDEO_FORMAT_MASK_PYROWAVE},
@@ -239,14 +239,49 @@ impl Playback {
             .into_iter()
             .flatten()
         {
-            match join_bounded(worker, "native video", deadline, &|s| self.session.warn(s)) {
-                Some(Some(decoder)) => returned = Some(decoder),
-                None => self.session.video_abandoned.store(true, Ordering::Release),
-                _ => {}
+            if !ends_by(&worker, deadline) {
+                // A late driver can still be borrowing the GPU. Keep the
+                // restart interlock even if it eventually returns the decoder.
+                self.session.video_abandoned.store(true, Ordering::Release);
+                watch_video(worker, self.session.clone());
+                continue;
+            }
+            match worker.join() {
+                Ok(Some(decoder)) => returned = Some(decoder),
+                Ok(None) => {}
+                Err(_) => {
+                    self.session.video_abandoned.store(true, Ordering::Release);
+                    self.session
+                        .warn("The native video worker panicked during shutdown.");
+                }
             }
         }
-        self.play.join_control();
         returned
+    }
+}
+
+// Only a missed deadline needs a waiter. Never call into the decoder
+// concurrently with a blocked submit, even when the owner has gone away.
+fn watch_video(worker: Worker, session: Arc<Shared>) {
+    session.warn("Waiting for the native video worker after the teardown deadline.");
+    let warn = session.clone();
+    if let Err(e) = thread::Builder::new()
+        .name("VideoRelease".into())
+        .spawn(move || {
+            let watch =
+                nightjar_engine::hang::HangWatch::start("the native video worker", move |line| {
+                    warn.warn(line)
+                });
+            if let Ok(Some(mut decoder)) = worker.join() {
+                watch.next("closing the video decoder");
+                decoder.stop();
+                decoder.cleanup();
+            }
+        })
+    {
+        session.warn(&format!(
+            "Could not watch the late native video worker: {e}"
+        ));
     }
 }
 
@@ -257,7 +292,10 @@ impl Drop for Playback {
         }
         // Partial startup and standalone Play owners have no facade Parts.
         self.signal_stop();
-        if let Some(mut decoder) = self.join_until(Instant::now() + TEARDOWN_JOIN_BUDGET) {
+        let deadline = Instant::now() + TEARDOWN_JOIN_BUDGET;
+        let decoder = self.join_until(deadline);
+        self.play.join_control(deadline);
+        if let Some(mut decoder) = decoder {
             let session = self.session.clone();
             let _watch =
                 nightjar_engine::hang::HangWatch::start("closing the video decoder", move |line| {

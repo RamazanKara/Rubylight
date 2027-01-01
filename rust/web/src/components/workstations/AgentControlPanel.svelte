@@ -1,5 +1,6 @@
 <script lang="ts">
   import Button from '../Button.svelte';
+  import { hotkey } from '../../lib/assistant';
   import { formatActivityTime, type WorkstationAgentState } from '../../lib/workstations';
 
   let {
@@ -27,7 +28,7 @@
 
   const locked = $derived(disabled || busyAction !== '');
   const emergencyLocked = $derived(allowEmergency ? busyAction !== '' : locked);
-  const takeoverLocked = $derived(allowEmergency ? busyAction === 'take_over_agent' : locked);
+  const takeoverLocked = $derived(allowEmergency ? busyAction === 'takeover_agent' : locked);
   const visibleAgent = $derived(
     agent && (agent.active || agent.paused || agent.awaiting_approval || agent.killed)
       ? agent
@@ -58,11 +59,15 @@
         <h3>{agentHeading}</h3>
         <p>
           {#if visibleAgent.awaiting_approval}
-            Approve to allow autonomous control, or deny to block it.
+            {visibleAgent.signed_in ? 'Use the signed-in desktop?' : 'Use the separate display?'}
+            {#if visibleAgent.reason}“<bdi>{visibleAgent.reason}</bdi>”{/if}
+            For up to one hour the assistant could see the screen, click, type, open files or send messages.
+            Pictures may go to its provider. Press <kbd>{hotkey(visibleAgent.hotkey)}</kbd> to take over.
+            <Button size="sm" href="/settings/assistant">Review</Button>
           {:else if visibleAgent.killed}
             Emergency takeover engaged. Held inputs were released.
           {:else if visibleAgent.takeover_hotkey_registered}
-            Press <kbd class="agent-hotkey">{visibleAgent.hotkey || 'Ctrl+Alt+Esc'}</kbd> at any time to take over control.
+            Press <kbd class="agent-hotkey">{hotkey(visibleAgent.hotkey || 'Ctrl+Alt+Esc')}</kbd> at any time to take over control.
           {:else if visibleAgent.paused}
             Agent input is paused. Use Take over to end control and release any held inputs.
           {:else}
@@ -123,7 +128,7 @@
               size="sm"
               variant="primary"
               disabled={takeoverLocked}
-              busy={busyAction === 'take_over_agent'}
+              busy={busyAction === 'takeover_agent'}
               onclick={() => void ontakeoveragent()}
             >
               Take over

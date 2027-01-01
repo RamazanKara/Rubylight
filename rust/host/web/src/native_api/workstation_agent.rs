@@ -50,6 +50,45 @@ fn require_control_access(client: &Client) -> Result<(), Failure> {
     Ok(())
 }
 
+/// Keep the same pairing and access window for the life of this approval.
+/// Never wait for roster writes under the dispatcher's emergency controls.
+fn paired_approval(
+    h: &Shared,
+    client: Client,
+) -> impl Fn() -> Option<bool> + Send + Sync + 'static {
+    use std::sync::{
+        Arc, TryLockError,
+        atomic::{AtomicBool, Ordering},
+    };
+    let host = Arc::downgrade(h);
+    let end = client.access_end();
+    let ended = AtomicBool::new(false);
+    move || {
+        let Some(host) = host.upgrade() else {
+            return Some(false);
+        };
+        if ended.load(Ordering::Acquire) || client.access_ended() {
+            return Some(false);
+        }
+        let paired = match host.paired.try_read() {
+            Ok(paired) => paired,
+            Err(TryLockError::WouldBlock) => return None,
+            Err(TryLockError::Poisoned(_)) => return Some(false),
+        };
+        let allowed = paired.clients.iter().any(|current| {
+            current.uuid == client.uuid
+                && current.cert == client.cert
+                && current.access_end() == end
+                && current.allows(LAUNCH)
+                && current.allows_host_control()
+        });
+        if !allowed {
+            ended.store(true, Ordering::Release);
+        }
+        Some(allowed)
+    }
+}
+
 fn project_status(
     snap: McpSessionStatus,
     panic_hotkey_registered: bool,
@@ -137,7 +176,12 @@ pub async fn act(
         let now_ms = unix_time_ms();
         let updated = bridge
             .dispatcher()
-            .apply_native_agent_action(req.action, req.request_id.as_deref(), now_ms)
+            .apply_native_agent_action(
+                req.action,
+                req.request_id.as_deref(),
+                now_ms,
+                paired_approval(&h, client),
+            )
             .map_err(map_action_error)?;
         Ok(project_status(
             updated,
@@ -406,6 +450,83 @@ mod tests {
         assert_eq!(active.pending_request_id, None);
 
         let _ = remove_bridge(&f.host);
+    }
+
+    #[tokio::test]
+    async fn access_ends_control_only_for_the_device_that_approved_it() {
+        use butterpollo_session::state::access;
+        for paired_approval in [true, false] {
+            let f = Fixture::new();
+            let mut device = f.client(LAUNCH);
+            device
+                .extra
+                .insert("host_control".into(), serde_json::json!(true));
+            device.set_access_duration(Some(access::FOUR_HOURS));
+            f.host.paired.write().unwrap().clients[0] = device.clone();
+            let bridge = install_awaiting_bridge(&f);
+            let dispatcher = bridge.dispatcher();
+            let id = dispatcher.pending_request_id(unix_time_ms()).unwrap();
+            if paired_approval {
+                act(
+                    State(f.host.clone()),
+                    Extension(f.connection(true)),
+                    post_json_request(format!(r#"{{"action":"approve","request_id":"{id}"}}"#)),
+                )
+                .await
+                .unwrap();
+            } else {
+                dispatcher
+                    .approve_local_for_request(&id, unix_time_ms())
+                    .unwrap();
+            }
+            assert!(dispatcher.hud_snapshot(unix_time_ms()).active);
+            let activity = || {
+                dispatcher
+                    .handle_request_for_conn(
+                        Some(1),
+                        McpIpcRequest {
+                            id: 2,
+                            version: IPC_PROTOCOL_VERSION,
+                            profile: McpProfile::ComputerUse,
+                            op: McpOp::AgentControl {
+                                action: AgentControlAction::AuditTail,
+                                reason: None,
+                                limit: None,
+                            },
+                        },
+                        unix_time_ms(),
+                    )
+                    .ok
+            };
+            assert!(activity());
+            // A roster checkpoint cannot block the emergency controls or grant a call.
+            {
+                let _writing = f.host.paired.write().unwrap();
+                assert_eq!(activity(), !paired_approval);
+            }
+            assert!(activity());
+            // Advance just this device's access window, before the next cleanup.
+            let end = access::now();
+            let start = end - u64::from(access::FOUR_HOURS);
+            device.extra.insert(
+                access::WINDOW.into(),
+                serde_json::json!({
+                    "seconds": access::FOUR_HOURS,"start":start,"end":end,"seen":start
+                }),
+            );
+            assert!(device.access_ended());
+            f.host.paired.write().unwrap().clients[0] = device.clone();
+            assert_eq!(activity(), !paired_approval);
+            device.set_access_duration(Some(access::DAY));
+            f.host.paired.write().unwrap().clients[0] = device;
+            assert_eq!(activity(), !paired_approval);
+            dispatcher.sweep_watchdog(unix_time_ms());
+            assert_eq!(
+                dispatcher.hud_snapshot(unix_time_ms()).active,
+                !paired_approval
+            );
+            let _ = remove_bridge(&f.host);
+        }
     }
 
     #[tokio::test]

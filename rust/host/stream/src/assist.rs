@@ -25,7 +25,7 @@ use serde_json::{Map, Value};
 use std::sync::{Arc, PoisonError, atomic::Ordering};
 
 /// The setting that turns AI troubleshooting on.
-pub const SETTING: &str = "mcp_troubleshooting_enabled";
+pub const SETTING: &str = "mcp_allow_requests";
 
 /// Whether the owner turned AI troubleshooting on.
 pub fn enabled(config: &Config) -> bool {

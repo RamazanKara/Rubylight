@@ -144,7 +144,7 @@ pub struct Args {
     /// Enable the local MCP bridge (disabled by default).
     #[arg(long)]
     pub enable_mcp_bridge: bool,
-    /// Allow MCP computer-use control actions without requiring `mcp_computer_use_enabled = true`.
+    /// Allow MCP computer-use control actions without requiring `mcp_allow_requests = true`.
     #[arg(long)]
     pub mcp_allow_control: bool,
     /// Enable the MCP developer diagnostics profile (`dev_*` operations; off by default).

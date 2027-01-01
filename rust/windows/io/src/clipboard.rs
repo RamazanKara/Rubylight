@@ -131,12 +131,22 @@ fn encode_utf16_text(text: &str) -> Result<Vec<u8>> {
 }
 
 pub fn write(text: &str) -> Result<()> {
+    prepare_write(text)?()
+}
+
+/// Opening the clipboard can block. A supervised writer can check its permission
+/// again after opening and drop the pending write without changing any contents.
+pub fn prepare_write(text: &str) -> Result<impl FnOnce() -> Result<()> + use<>> {
     let bytes = encode_utf16_text(text)?;
-    let _lock = lock(&LOCK);
-    let _open = Open::new()?;
-    // SAFETY: the clipboard is open for `_open`.
-    unsafe { EmptyClipboard()? };
-    set(CF_UNICODETEXT, &bytes)
+    let turn = lock(&LOCK);
+    let open = Open::new()?;
+    Ok(move || {
+        let _turn = turn;
+        let _open = open;
+        // SAFETY: the clipboard is open for `_open`.
+        unsafe { EmptyClipboard()? };
+        set(CF_UNICODETEXT, &bytes)
+    })
 }
 
 /// The registered `PNG` clipboard format, which browsers and Office read

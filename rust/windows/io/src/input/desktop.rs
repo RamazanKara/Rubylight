@@ -129,6 +129,12 @@ pub(crate) fn on_players_desktop() -> bool {
     keep_on_input_desktop();
     is_players_desktop(thread_desktop_name().as_deref())
 }
+/// A supervision window must remain on the player's active desktop. Never
+/// follow the input thread to a different desktop, such as a lock or UAC screen.
+pub fn player_desktop_visible() -> bool {
+    is_players_desktop(thread_desktop_name().as_deref())
+        && is_players_desktop(input_desktop_name().as_deref())
+}
 fn is_players_desktop(thread: Option<&str>) -> bool {
     thread.is_some_and(|name| name.eq_ignore_ascii_case("default"))
 }

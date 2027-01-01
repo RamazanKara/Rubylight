@@ -96,6 +96,7 @@ impl Play {
         audio_shared: Arc<AudioShared>,
     ) -> Result<Started, StartError> {
         let active = self.live.current();
+        let _ = self.live.shared.set(Arc::downgrade(&session));
         let listener = &session.listener;
         let (mut outcome, video_setup, sound) =
             setup::setup(&active.answer.plan, config.stream.clone())

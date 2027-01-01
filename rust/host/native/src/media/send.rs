@@ -98,11 +98,12 @@ impl Order {
     }
 }
 
-const CLASSES: [Class; 7] = [
+const CLASSES: [Class; 8] = [
     Class::Urgent,
     Class::Feedback,
     Class::Sound,
     Class::Metadata,
+    Class::Haptics,
     Class::Resend,
     Class::Picture,
     Class::Parity,

@@ -43,7 +43,8 @@ pub(super) fn receive(
                 audio.stats = stats;
             }
             let wait = if audio.pending() { 10 } else { 50 };
-            let received = ring.recv_timeout(Duration::from_millis(wait));
+            let wait = active.motor_deadline(&live, shared, Duration::from_millis(wait), false);
+            let received = ring.recv_timeout(wait);
             let now = now_us();
             let play = |at, bytes: Option<&[u8]>| {
                 pipe.play(
@@ -65,6 +66,11 @@ pub(super) fn receive(
                             if Arc::ptr_eq(sockets, &live.current().sockets) =>
                         {
                             live.input.ack(report.input_round, report.input_applied);
+                        }
+                        Some((_, Part::Haptics(h)))
+                            if Arc::ptr_eq(sockets, &live.current().sockets) =>
+                        {
+                            active.haptics(&live, h)
                         }
                         Some((head, Part::Sound(sound))) => {
                             shared.received(d.size);
@@ -88,6 +94,7 @@ pub(super) fn receive(
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
                     // A return replaces the endpoint and with it the ring's sender.
                     if Arc::ptr_eq(&active, &live.current()) {
+                        active.motor_deadline(&live, shared, Duration::ZERO, true);
                         return;
                     }
                     break;
@@ -100,5 +107,6 @@ pub(super) fn receive(
             *active.audio_report.lock().unwrap() = Some(audio.state);
             let _ = sockets.clock_probe(now, None);
         }
+        active.motor_deadline(&live, shared, Duration::ZERO, true);
     }
 }

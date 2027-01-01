@@ -5,6 +5,24 @@ use crate::media::session::input_tests::script;
 use rubylight_wire::input::Input;
 use std::{sync::atomic::AtomicBool, time::Duration};
 
+#[derive(Default)]
+struct Feedback {
+    motor: AtomicBool,
+    samples: AtomicBool,
+    led: AtomicBool,
+}
+impl Listener for Feedback {
+    fn control_event(&self, event: nightjar_engine::control::ControlEvent) {
+        use nightjar_engine::control::ControlEvent::*;
+        match event {
+            Rumble { low_frequency, .. } => self.motor.store(low_frequency != 0, Ordering::Release),
+            ControllerHaptics(p) => self.samples.store(p.frames() == 240, Ordering::Release),
+            SetControllerLed { controller: 0, .. } => self.led.store(true, Ordering::Release),
+            _ => {}
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Stop {
     Lock,
@@ -49,7 +67,8 @@ async fn while_held(stop: Stop) {
         .unwrap()
         .unwrap();
     let out = Output::default();
-    let shared = Arc::new(Shared::new(Arc::new(out.clone()), false, false));
+    let feedback = Arc::new(Feedback::default());
+    let shared = Arc::new(Shared::new(feedback.clone(), false, false));
     let started = play
         .start_media(
             SessionConfig::default(),
@@ -76,6 +95,23 @@ async fn while_held(stop: Stop) {
     until("input passed to the shared injector", WAIT, || {
         poll();
         held()
+    })
+    .await;
+    use rubylight_wire::haptics;
+    let running = || feedback.motor.load(Ordering::Acquire);
+    recorder.pad_feedback.lock().unwrap().extend([
+        (0x010b, vec![0xee, 0xff, 0xc0, 0, 0, 0, 1, 1, 0, 0]),
+        (
+            haptics::PACKET_TYPE,
+            haptics::encode_pcm(0, 1, &[1; 960]).unwrap(),
+        ),
+        (0x5502, vec![0, 0, 1, 2, 3]),
+    ]);
+    until("pad feedback returns", WAIT, || {
+        poll();
+        running()
+            && feedback.led.load(Ordering::Acquire)
+            && feedback.samples.load(Ordering::Acquire)
     })
     .await;
     let count = || recorder.input_releases.load(Ordering::Acquire);
@@ -120,6 +156,7 @@ async fn while_held(stop: Stop) {
         count() > before
     })
     .await;
+    until("motors zero", Duration::from_secs(1), || !running()).await;
     if matches!(stop, Stop::Revoke | Stop::Lock) {
         send.store(true, Ordering::Release);
         driver.waker().unpark();

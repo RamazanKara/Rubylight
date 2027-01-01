@@ -133,6 +133,40 @@ impl InputDesk<'_> {
         dispatch::submit(self.h, 48, self.p, self.s, false, event);
         true
     }
+    pub fn feedback(&mut self, mut emit: impl FnMut(u16, &[u8])) {
+        let p = &mut *self.p;
+        let s = self.s;
+        let suspended = super::haptics::game_suspended(self.h, s);
+        if suspended && !p.was_suspended {
+            dispatch::release_input(self.h, p, true);
+        }
+        let sends = super::haptics::collect(self.h, p, s, true, suspended, true);
+        for (kind, data) in sends.messages.into_iter().chain(sends.waveforms) {
+            emit(kind, &data)
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(f) = self.h.reconnect_fixture() {
+            for (kind, data) in f.pad_feedback.lock().unwrap().drain(..) {
+                emit(kind, &data)
+            }
+        }
+        if let Some(i) = &p.injector {
+            let allowed = !suspended && i.feedback_allowed(rubylight_wire::haptics::PACKET_TYPE);
+            p.audio_haptics.follow(
+                self.h.config_version.load(Ordering::Acquire),
+                &s.launch.warnings,
+                || effective_config(self.h, &s.launch),
+            );
+            for payload in p.audio_haptics.generate(
+                allowed,
+                &s.audio_haptics,
+                &mut p.controller_pcm,
+                Instant::now(),
+            ) {
+                emit(rubylight_wire::haptics::PACKET_TYPE, &payload)
+            }
+        }
+    }
     pub fn finish(&mut self, received: Option<Instant>, rights: u32) {
         let p = &mut *self.p;
         if !dispatch::ensure_input_ready(self.h, self.wake, p, self.s) {
@@ -154,6 +188,13 @@ impl InputDesk<'_> {
             return;
         }
         dispatch::apply_input(self.h, p, self.s, self.menus, self.switches, received);
+        if let Some(i) = &mut p.injector {
+            let _ = if super::haptics::game_suspended(self.h, self.s) {
+                i.flush_suspended()
+            } else {
+                i.flush_virtual_left_release().and_then(|()| i.due())
+            };
+        }
     }
 }
 

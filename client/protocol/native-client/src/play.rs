@@ -3,6 +3,7 @@
 //! authorize the caller's automatic Moonlight fallback.
 
 mod input;
+mod motors;
 pub use input::Driver;
 mod pipeline;
 mod rate;
@@ -231,6 +232,7 @@ fn validate(
 }
 
 struct Active {
+    motors: Mutex<motors::Motors>,
     pub answer: Answer,
     pub sockets: Arc<Sockets>,
     pub connection: Connection,
@@ -257,6 +259,7 @@ impl Active {
         let video = answer.tracks.pictures[0];
         let audio = answer.tracks.sounds[0];
         Arc::new(Self {
+            motors: Default::default(),
             video_epoch: AtomicU16::new(video.track.epoch),
             audio_report: Mutex::new(None),
             hdr: Mutex::new((false, None)),
@@ -276,6 +279,7 @@ struct Live {
     pub active: RwLock<Arc<Active>>,
     termination: OnceLock<i32>,
     input: input::Signal,
+    shared: OnceLock<std::sync::Weak<nightjar_engine::session::Shared>>,
     rate_change: bool,
 }
 
@@ -330,6 +334,7 @@ impl Play {
                             )),
                             termination: OnceLock::new(),
                             input: Default::default(),
+                            shared: Default::default(),
                             rate_change: launch.options.rate_change == Some(true),
                         });
                         Ok((open, live))
@@ -420,6 +425,21 @@ async fn drive(
                     let incoming = reader.read_record(&mut buf).await?;
                     let active = live.current();
                     match Urgent::decode(incoming) {
+                        Some(Urgent::MotorZero {
+                            controller,
+                            generation,
+                            counter,
+                        }) => active.haptics(
+                            live,
+                            wire::datagram::Haptics {
+                                controller,
+                                generation,
+                                counter,
+                                what: wire::datagram::haptic::LEVELS,
+                                bytes: &[0; 8],
+                            },
+                        ),
+                        Some(Urgent::Message(m)) if !m.action => live.pad_message(m),
                         Some(Urgent::FocusLost { lease }) => live.input.lost(lease),
                         Some(Urgent::Revoke { what, id, .. } | Urgent::Stop { what, id })
                             if active.concerns(what, id) =>

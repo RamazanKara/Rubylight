@@ -1,7 +1,6 @@
 //! Input gets its own wake and one send turn. The queue lock covers only the
 //! semantic drain. QUIC writes and decoder work never run on this thread.
 use super::*;
-use std::sync::atomic::AtomicBool;
 use crate::input::Sender;
 use rubylight_native::wire::{
     datagram::{FIRST_DATAGRAM, HEADER_BYTES, TAG_BYTES, newer},
@@ -9,12 +8,14 @@ use rubylight_native::wire::{
     stream,
 };
 use rubylight_wire::native_budget::Class;
+use std::sync::atomic::AtomicBool;
 use std::{thread, time::Instant};
 
 #[derive(Default)]
 pub(super) struct Signal {
     wake: OnceLock<thread::Thread>,
     next: Mutex<Notice>,
+    pub generations: [AtomicU16; 16],
 }
 
 #[derive(Default)]
@@ -126,6 +127,12 @@ impl Play {
                 }
                 sender.replay();
                 let due = drain(now, &mut sender);
+                for (id, generation) in live.input.generations.iter().enumerate() {
+                    let new = sender.log.generation(id as u8).unwrap_or_default();
+                    if generation.load(Ordering::Relaxed) != new {
+                        generation.store(new, Ordering::Release);
+                    }
+                }
                 if sender.log.fresh() || retry.is_some_and(|at| now >= at) {
                     buf.clear();
                     buf.resize(HEADER_BYTES, 0);

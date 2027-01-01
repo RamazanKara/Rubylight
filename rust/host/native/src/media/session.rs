@@ -1,6 +1,7 @@
 //! An attachment is replaceable. The session, display, app, and workers are
 //! held exactly once by the shared host. No return can start or evict a game.
 pub(super) mod input;
+mod motors;
 mod sink;
 mod translate;
 use super::{Link, packet};

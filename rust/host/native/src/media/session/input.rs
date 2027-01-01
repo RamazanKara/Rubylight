@@ -193,6 +193,7 @@ pub(super) struct Receiver {
     rights: u32,
     released: bool,
     ack: Vec<u8>,
+    motors: super::motors::Motors,
 }
 
 impl Receiver {
@@ -205,6 +206,9 @@ impl Receiver {
         }
         if self.released {
             return;
+        }
+        if let Some(link) = link {
+            self.motors.follow(link, &[None; 16], Instant::now());
         }
         desk.release();
         let dropped = self.devices.dropped;
@@ -346,6 +350,12 @@ impl Active {
             receiver.release(desk, true, Some(&link));
         } else {
             desk.finish(received, rights);
+            if link.hello.kinds.contains(&kind::HAPTICS) {
+                receiver
+                    .motors
+                    .follow(&link, &receiver.devices.pads, Instant::now());
+                desk.feedback(|kind, data| receiver.motors.report(&link, kind, data));
+            }
         }
         drop(state);
         if received.is_some() {

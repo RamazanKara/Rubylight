@@ -140,9 +140,12 @@ def route(name, **fields):
 
 route("request-get", verb="GET", target="/api/v1/library?all=1&name=%C3%A4", bytes=0)
 route("request-put", verb="PUT", target="/api/v1/settings", type_="application/json", bytes=812)
+route("request-create", verb="PUT", target="/api/v1/hub/profiles/couch", type_="application/json", bytes=96, headers={"if-match": '"0"'})
+route("request-unchanged", verb="GET", target="/api/v1/hub/covers/7", bytes=0, headers={"if-match": '"7"', "if-none-match": '"7f3a", W/"8"'})
 route("request-largest", verb="ABCDEFGHIJKLMNOP", target="/a" * 1024, type_="b" * 1024, bytes=32 << 20)
 route("answer-empty", bytes=0, headers={})
 route("answer-json", type_="application/json", bytes=5_000_000, headers={"etag": '"7f3a"', "cache-control": "no-store"})
+route("answer-conflict", type_="application/json", bytes=120, headers={"x-hub-current-revision": "18446744073709551615"})
 route("answer-file", type_="video/mp4", bytes=32 << 20, headers={
     "content-disposition": 'attachment; filename="a \\\\ b.mp4"', "retry-after": "2", "content-range": "bytes 0-33554431/90000000"})
 f.save()
@@ -157,17 +160,23 @@ def record(name, kind, *parts):
     f.add(name, (fields, struct.pack("<HH", kind, len(data)) + data))
 
 
-def client(name, role, flags, tracks, ciphers, fastest, shards, features, kinds, codecs):
+def tagged(fields):
+    """A hello's tagged fields, which nobody knows yet; no line of their own without one."""
+    data = b"".join(struct.pack("<HH", tag, len(data)) + data for tag, data in fields)
+    return raw("tagged", data) if data else quiet(b"")
+
+
+def client(name, role, flags, tracks, ciphers, fastest, shards, features, kinds, codecs, tags=()):
     record(name, 1, u16("version", 1), u8("role", role), u8("flags", flags), u8("picture_tracks", tracks[0]),
            u8("sound_tracks", tracks[1]), u8("ciphers", ciphers), u8("fastest", fastest), u16("block_shards", shards),
            listed("features", "H", [(n,) for n in features]), listed("kinds", "B", [(n,) for n in kinds]),
-           listed("codecs", "BBBBHHI", codecs))
+           listed("codecs", "BBBBHHI", codecs), tagged(tags))
 
 
-def host(name, cipher, permissions, features, kinds):
+def host(name, cipher, permissions, features, kinds, tags=()):
     record(name, 2, u16("version", 1), u8("cipher", cipher), u8("flags", 0), raw("run", bytes(range(16))),
            raw("nonce", bytes(range(0xF0, 0x100))), u32("permissions", permissions),
-           listed("features", "H", [(n,) for n in features]), listed("kinds", "B", [(n,) for n in kinds]))
+           listed("features", "H", [(n,) for n in features]), listed("kinds", "B", [(n,) for n in kinds]), tagged(tags))
 
 
 client("client-hello", 1, 1, (4, 2), 3, 2, 255, [7, 300], range(1, 13),
@@ -175,7 +184,9 @@ client("client-hello", 1, 1, (4, 2), 3, 2, 255, [7, 300], range(1, 13),
 client("client-hello-bare", 6, 0, (0, 0), 1, 1, 4096, [], [], [])
 client("client-hello-largest", 255, 255, (255, 255), 255, 255, 65535, [65535] * 255, [255] * 255,
        [(255, 255, 255, 255, 65535, 65535, 2**32 - 1)] * 255)
+client("client-hello-tagged", 1, 0, (1, 1), 3, 1, 255, [], [1], [], [(1, b""), (65535, b"\x01\x02"), (0, b"\xff")])
 host("host-hello", 2, 0x010203FF, [300], [1, 2, 3, 5, 6])
+host("host-hello-tagged", 2, 1, [], [], [(300, b"\x05" * 40), (2, b"")])
 host("host-hello-largest", 1, 2**32 - 1, [65535] * 255, [255] * 255)
 record("bulk-hello", 3, raw("first", bytes(range(0x40, 0x60))))
 record("refused", 4, u16("type", 0x8009), u16("reason", 1))
@@ -184,8 +195,7 @@ record("track-ready-sound", 16, u16("track", 2), u16("epoch", 0), u32("picture",
 record("track-changed", 17, u16("track", 3), u16("epoch", 3), u16("reason", 6), u8("format", 0))
 record("track-changed-sound", 17, u16("track", 2), u16("epoch", 1), u16("reason", 7), u8("format", 255))
 record("track-ended", 18, u16("track", 258), u16("reason", 3))
-record("focus", 19, u16("lease", 9), u16("surface", 4), u8("taken", 1))
-record("focus-refused", 19, u16("lease", 10), u16("surface", 65535), u8("taken", 0))
+record("focus-lost", 19, u16("lease", 0xFFFE))
 for shape, name in enumerate(["hidden", "default", "image"]):
     record("cursor-shape-" + name, 32, u16("track", 1), u8("shape", shape), u32("id", 0x01020304 if shape == 2 else 0))
 record("clipboard-offer", 33, u64("revision", 0x0102030405060708), u16("formats", 5), u64("size", 6_000_000_000))

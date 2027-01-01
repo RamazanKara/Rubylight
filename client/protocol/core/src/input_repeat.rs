@@ -607,6 +607,11 @@ impl<P: Packets> SenderOf<P> {
         !self.log.is_empty() || self.moved || self.states.iter().any(|state| !state.once)
     }
 
+    /// Whether every transition and all motion is confirmed.
+    pub(crate) fn settled(&self) -> bool {
+        self.log.is_empty() && !self.moved
+    }
+
     /// Whether the next transition will be repeated, not left to ENet alone.
     pub fn log_has_room(&self) -> bool {
         self.log.len() < LOG_ENTRIES

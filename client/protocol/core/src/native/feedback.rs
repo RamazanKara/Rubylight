@@ -11,7 +11,7 @@
 //! |---|---|---|
 //! | 0 | u64 | sequence of entry 0 |
 //! | 8 | u32 | report, from 0 |
-//! | 12 | u32 | arrival of entry offset 0: the sender's clock in µs, its low 32 bits |
+//! | 12 | u32 | arrival of entry offset 0: the sender's monotonic clock in µs, its low 32 bits |
 //! | 16 | u16 | entries, at most [`MAX_ENTRIES`]; 0 when nothing arrived |
 //! | 18 | u16 | stride, 1 to [`MAX_STRIDE`]: entry `i` is sequence `base + i × stride` |
 //! | 20 | u16 | datagrams that came after the report that covered them |

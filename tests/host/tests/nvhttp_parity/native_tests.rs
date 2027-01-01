@@ -80,6 +80,8 @@ mod privacy_curtain;
 mod radeon;
 #[path = "native_tests/reply.rs"]
 mod reply;
+#[path = "native_tests/route.rs"]
+mod route;
 #[path = "native_tests/usb.rs"]
 mod usb;
 #[path = "native_tests/usb_setup.rs"]

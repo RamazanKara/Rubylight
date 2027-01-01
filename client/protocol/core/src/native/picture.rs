@@ -23,6 +23,18 @@
 //! picture is whole when all its blocks are. How long an unfinished one is kept is the receiver's
 //! business.
 //!
+//! # Order
+//!
+//! The sender's rule: every data shard of a picture, of all its blocks, leaves before the first
+//! parity shard, and the last parity shard of the last block that has parity leaves last. So parity
+//! holds up no data, and who has that last one and still too few shards of a block knows that the
+//! picture can't be repaired, but for what the line put out of order. A picture without parity says
+//! so in every shard; the next picture's first shard is its end.
+//!
+//! It holds for pictures that are encoded in slices. A block is a slice or a part of one, so its
+//! own numbers and offset are known when it is cut and only the count of blocks must be known
+//! before. The parity of early blocks waits for the last slice.
+//!
 //! # Parity
 //!
 //! The block's size says which code it has, and [`code`] is the one place that decides: GF(2^8) up to
@@ -52,7 +64,7 @@
 //! | 1 | u8 | version, 1 |
 //! | 2 | u8 | [`PictureKind`] |
 //! | 3 | u8 | flags: bit 0 ([`HEAD_DESCRIBED`]): a [`Description`] follows |
-//! | 4 | u64 | capture time, µs of the host's clock; 0 when unknown |
+//! | 4 | u64 | when it was captured, µs of the host's monotonic clock, the one it answers [`super::datagram::Clock`] with; 0 when it doesn't know |
 //! | 12 | u32 | the newest picture this one needs; 0 for none |
 //! | 16 | u32 | the earlier picture the next field is about; 0 for none |
 //! | 20 | u32 | how long that one took to encode, µs |

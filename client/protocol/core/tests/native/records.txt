@@ -43,6 +43,21 @@ kinds 255*255
 codecs 255/255/255/255/65535/65535/4294967295*255
 hex 0100010f0100ffffffffffffffffff02 ff*511 01 ff*256 0c ff*3060
 
+client-hello-tagged
+version 1
+role 1
+flags 0
+picture_tracks 1
+sound_tracks 1
+ciphers 3
+fastest 1
+block_shards 255
+features -
+kinds 1
+codecs -
+tagged 01000000ffff0200010200000100ff
+hex 010020000100010001010301ff000002010101000c01000000ffff0200010200000100ff
+
 host-hello
 version 1
 cipher 2
@@ -53,6 +68,18 @@ permissions 16909311
 features 300
 kinds 1,2,3,5,6
 hex 0200330001000200000102030405060708090a0b0c0d0e0ff0f1f2f3f4f5f6f7f8f9fafbfcfdfeffff03020101022c0105010102030506
+
+host-hello-tagged
+version 1
+cipher 2
+flags 0
+run 000102030405060708090a0b0c0d0e0f
+nonce f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff
+permissions 1
+features -
+kinds -
+tagged 2c012800 05*40 02000000
+hex 02005c0001000200000102030405060708090a0b0c0d0e0ff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff01000000000200012c012800 05*40 02000000
 
 host-hello-largest
 version 1
@@ -107,17 +134,9 @@ track 258
 reason 3
 hex 1200040002010300
 
-focus
-lease 9
-surface 4
-taken 1
-hex 130005000900040001
-
-focus-refused
-lease 10
-surface 65535
-taken 0
-hex 130005000a00ffff00
+focus-lost
+lease 65534
+hex 13000200feff
 
 cursor-shape-hidden
 track 1

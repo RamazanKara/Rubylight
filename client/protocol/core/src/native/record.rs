@@ -11,7 +11,7 @@
 //! | 16 | [`Urgent::TrackReady`] | track u16, epoch u16, picture u32, format u8 |
 //! | 17 | [`Urgent::TrackChanged`] | track u16, epoch u16, reason u16, format u8 |
 //! | 18 | [`Urgent::TrackEnded`] | track u16, reason u16 |
-//! | 19 | [`Urgent::Focus`] | lease u16, surface u16, result u8 |
+//! | 19 | [`Urgent::FocusLost`] | lease u16 |
 //! | 32 | [`State::CursorShape`] | track u16, shape u8, id u32 |
 //! | 33 | [`State::ClipboardOffer`] | revision u64, formats u16, size u64 |
 //! | 34 | [`State::Changed`] | resource u16, flags u8, revision u64, bytes u16, JSON |
@@ -63,7 +63,7 @@ pub mod kind {
     pub const TRACK_READY: u16 = 16;
     pub const TRACK_CHANGED: u16 = 17;
     pub const TRACK_ENDED: u16 = 18;
-    pub const FOCUS: u16 = 19;
+    pub const FOCUS_LOST: u16 = 19;
     pub const CURSOR_SHAPE: u16 = 32;
     pub const CLIPBOARD_OFFER: u16 = 33;
     pub const CHANGED: u16 = 34;
@@ -271,12 +271,10 @@ pub enum Urgent<'a> {
         track: u16,
         reason: u16,
     },
-    /// Whether the focus with this lease was taken, and the click with it
+    /// The PC refused the focus with this lease and the click with it, or its surface is gone
     /// ([`super::input`]).
-    Focus {
+    FocusLost {
         lease: u16,
-        surface: u16,
-        taken: bool,
     },
     /// Cancels an operation or transfer, if it still can be.
     Cancel {
@@ -310,7 +308,7 @@ impl<'a> Urgent<'a> {
             Self::TrackReady { .. } => kind::TRACK_READY,
             Self::TrackChanged { .. } => kind::TRACK_CHANGED,
             Self::TrackEnded { .. } => kind::TRACK_ENDED,
-            Self::Focus { .. } => kind::FOCUS,
+            Self::FocusLost { .. } => kind::FOCUS_LOST,
             Self::Cancel { .. } => kind::CANCEL,
             Self::Stop { .. } => kind::STOP,
             Self::Revoke { .. } => kind::REVOKE,
@@ -349,15 +347,7 @@ impl<'a> Urgent<'a> {
                 out.extend_from_slice(&track.to_le_bytes());
                 out.extend_from_slice(&reason.to_le_bytes());
             }
-            Self::Focus {
-                lease,
-                surface,
-                taken,
-            } => {
-                out.extend_from_slice(&lease.to_le_bytes());
-                out.extend_from_slice(&surface.to_le_bytes());
-                out.push(u8::from(taken));
-            }
+            Self::FocusLost { lease } => out.extend_from_slice(&lease.to_le_bytes()),
             Self::Cancel { operation } => out.extend_from_slice(&operation.to_le_bytes()),
             Self::Stop { what, id } => {
                 out.push(what);
@@ -406,11 +396,7 @@ impl<'a> Urgent<'a> {
                 track: f.u16()?,
                 reason: f.u16()?,
             },
-            kind::FOCUS => Self::Focus {
-                lease: f.u16()?,
-                surface: f.u16()?,
-                taken: f.u8()? == 1,
-            },
+            kind::FOCUS_LOST => Self::FocusLost { lease: f.u16()? },
             kind::CANCEL => Self::Cancel {
                 operation: f.u64()?,
             },

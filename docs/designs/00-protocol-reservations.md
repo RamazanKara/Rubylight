@@ -21,6 +21,8 @@ Follow `origin/main`'s official workflow skills when wiring any entry here:
    - Existing input magics up to `0x5500_0080` (`CONTROLLER_IDENTITY_MAGIC`), reserved touchpad magics `[0x5500_0009, 0x5500_000A]`.
 6. **Per-route body limits**: `rust/host/web/src/native_api.rs` enforces a router-wide `DefaultBodyLimit::max(16 * 1024)` (16 KiB). Routes accepting larger JSON payloads (`PUT /hub/profiles/{id}` and `PUT /input/decks/{id}`, up to 64 KiB) MUST attach an explicit per-route `.layer(DefaultBodyLimit::disable())` and read the body via `axum::body::to_bytes(req.into_body(), 64 * 1024)`, rejecting oversize payloads with structured JSON `ErrorBody` (`ErrorCode::TooLarge`, `"too_large"`, HTTP `413`) instead of Axum's plain-text `LengthLimitError`.
 
+The native protocol (`client/protocol/core/src/native/`) has numbers of its own. Their one list is [`numbers.txt`](../../client/protocol/core/tests/native/numbers.txt), which a test keeps in step with the code.
+
 ## 2. Control-Stream Message IDs (`client/protocol/core/src/ids.rs`)
 
 Add `pub const RUBYLIGHT_7_CONTROL_IDS: RangeInclusive<u16> = 0x5548..=0x554F;` (with `0x5548..=0x554C` active and `0x554F` in `RESERVED_CONTROL_IDS`) and extend `ids.rs` uniqueness/range tests.

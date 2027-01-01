@@ -58,6 +58,9 @@ const KEEPS_COMING: u8 = REPLACEMENTS + 1;
 const UNDONE: Duration = Duration::from_millis(600);
 /// How often the helper looks whether the other displays are still black.
 const LOOK: Duration = Duration::from_millis(20);
+/// After so many looks, a second, at a display that stays lit it is asked once in as many: it has
+/// left, or macOS refuses.
+const LOOKS_IN_A_ROW: u32 = 50;
 
 struct Active {
     target: String,
@@ -65,8 +68,7 @@ struct Active {
     id: u32,
     /// The other displays go away too.
     only: bool,
-    /// Those that repeated another real one before the stream, and which, as the user set it up.
-    own: Vec<(u32, u32)>,
+    before: Before,
     away: Away,
     /// None when the stream's display was the main one already.
     helper: Option<Helper>,
@@ -80,15 +82,44 @@ struct Active {
     _watch: mpsc::Sender<()>,
 }
 
+/// What the user set up among the real displays before the stream.
+#[derive(Clone, Default, Debug, PartialEq)]
+struct Before {
+    /// The main one, or 0.
+    main: u32,
+    /// Those that repeated another one, and which.
+    repeating: Vec<(u32, u32)>,
+}
+
+impl Before {
+    /// As it is now. When the stream's display came up as the main one, `main` was it earlier.
+    fn now(main: u32) -> Self {
+        let displays = others(true, 0).unwrap_or_default();
+        let pairs = displays.iter().map(|&id| (id, CGDisplayMirrorsDisplay(id)));
+        Self {
+            main: Some(CGMainDisplayID())
+                .filter(|id| displays.contains(id))
+                .unwrap_or(main),
+            repeating: pairs.filter(|(_, to)| displays.contains(to)).collect(),
+        }
+    }
+}
+
 /// The helper process: makes the first display the main one until the host closes its standard
 /// input. The others repeat it in black.
 pub fn hold_main_display(displays: &[u32]) -> Result<()> {
     let (&main, others) = displays.split_first().context("no display")?;
-    let darken = || {
-        for &id in others {
-            if !crate::cg::dark(id) {
+    let mut lit = vec![0; others.len()];
+    let mut darken = || {
+        for (&id, lit) in others.iter().zip(&mut lit) {
+            if crate::cg::dark(id) {
+                *lit = 0;
+                continue;
+            }
+            if asks_again(*lit) {
                 crate::cg::darken(id);
             }
+            *lit = lit.saturating_add(1);
         }
     };
     // Before the change too: the other displays show none of it.
@@ -98,21 +129,33 @@ pub fn hold_main_display(displays: &[u32]) -> Result<()> {
     Ok(())
 }
 
+/// Whether a display that was lit at the last `lit` looks is made black again.
+fn asks_again(lit: u32) -> bool {
+    lit < LOOKS_IN_A_ROW || lit.is_multiple_of(LOOKS_IN_A_ROW)
+}
+
 /// The helper process: displays that still repeat the first one repeat it no longer, and macOS
-/// remembers that. After the first one come pairs: a display, and the one it repeated before or 0.
+/// remembers that. The second one was the main one before, or 0. Then come pairs: a display, and
+/// the one it repeated before or 0.
 pub fn part_from_display(displays: &[u32]) -> Result<()> {
-    let (&stream, pairs) = displays.split_first().context("no display")?;
+    let [stream, main, pairs @ ..] = displays else {
+        anyhow::bail!("no display");
+    };
+    let (stream, main) = (*stream, *main);
+    let online: Vec<_> = crate::cg::display_ids(true)?
+        .into_iter()
+        .map(|id| (id, CGDisplayMirrorsDisplay(id)))
+        .collect();
     // Since the host asked, macOS may have undone it, or the user changed something.
-    let parted = still_repeating(pairs, &repeating(stream));
+    let parted = still_repeating(stream, pairs, &online);
     if parted.is_empty() {
         return helper::answer(Ok(()));
     }
     let mut places = Vec::new();
-    if is_virtual(stream) && !others_on(stream) {
-        // It is about to go, and the main display with it. macOS moves displays that would
-        // overlap, or leave a gap, as little as it can.
-        let main = parted.iter().find(|(_, before)| *before == 0);
-        places.extend(main.map(|&(id, _)| (id, 0)));
+    if is_virtual(stream) && CGMainDisplayID() == stream {
+        // Nobody sits in front of it. macOS moves displays that would overlap, or leave a gap, as
+        // little as it can.
+        places.extend(main_again(stream, main, &parted, &online).map(|id| (id, 0)));
         places.push((stream, FAR));
     }
     helper::answer(helper::configure(
@@ -137,30 +180,59 @@ pub fn part_from_display(displays: &[u32]) -> Result<()> {
     ))
 }
 
-/// The pairs whose display is in `repeating`, those on their own first: others repeat them.
-fn still_repeating(pairs: &[u32], repeating: &[u32]) -> Vec<(u32, u32)> {
-    let mut parted: Vec<_> = pairs
+/// The pairs whose display still repeats the stream's, those on their own first: others repeat them.
+/// `online` has each display and the one it repeats or 0. macOS refuses the whole change when one is
+/// to repeat a display that has left or repeats another one itself, so that one is on its own too.
+fn still_repeating(stream: u32, pairs: &[u32], online: &[(u32, u32)]) -> Vec<(u32, u32)> {
+    if stream == 0 {
+        return Vec::new();
+    }
+    let asked: Vec<_> = pairs
         .as_chunks()
         .0
         .iter()
         .map(|&[id, before]| (id, before))
-        .filter(|(id, _)| repeating.contains(id))
+        .filter(|&(id, _)| online.contains(&(id, stream)))
         .collect();
+    let mut parted = asked.clone();
+    for (_, before) in &mut parted {
+        if !on_its_own(*before, &asked, online) {
+            *before = 0;
+        }
+    }
     parted.sort_by_key(|&(_, before)| before != 0);
     parted
 }
 
-/// Parts the displays that still repeat the stream's although nobody holds them there. Those in
-/// `own` repeat again what they repeated before.
-fn part(stream: u32, own: &[(u32, u32)]) {
-    let displays = left_repeating(stream, own);
+/// Whether a display repeats none once those in `parted` are as asked.
+fn on_its_own(id: u32, parted: &[(u32, u32)], online: &[(u32, u32)]) -> bool {
+    parted.contains(&(id, 0)) || online.contains(&(id, 0))
+}
+
+/// The main display once the others are parted from the stream's: the one that was it before, else
+/// the first one.
+fn main_again(
+    stream: u32,
+    before: u32,
+    parted: &[(u32, u32)],
+    online: &[(u32, u32)],
+) -> Option<u32> {
+    Some(before)
+        .filter(|&id| id != stream && on_its_own(id, parted, online))
+        .or_else(|| parted.iter().find(|(_, to)| *to == 0).map(|&(id, _)| id))
+}
+
+/// Parts the displays that still repeat the stream's although nobody holds them there, and brings
+/// back what was before.
+fn part(stream: u32, before: &Before) {
+    let displays = left_repeating(stream, before);
     if displays.is_empty() {
         return;
     }
-    let mut numbers = vec![stream];
+    let mut numbers = vec![stream, before.main];
     for id in displays {
-        let before = own.iter().find(|(other, _)| *other == id);
-        numbers.extend([id, before.map_or(0, |&(_, before)| before)]);
+        let to = before.repeating.iter().find(|(other, _)| *other == id);
+        numbers.extend([id, to.map_or(0, |&(_, to)| to)]);
     }
     let until = Instant::now() + HELPER_BUDGET;
     match Helper::of_host("--part-from-display", &numbers, until) {
@@ -173,9 +245,9 @@ fn part(stream: u32, own: &[(u32, u32)]) {
 }
 
 /// The displays that repeat the stream's, without those that did before.
-fn left_repeating(stream: u32, own: &[(u32, u32)]) -> Vec<u32> {
+fn left_repeating(stream: u32, before: &Before) -> Vec<u32> {
     let mut displays = repeating(stream);
-    displays.retain(|&id| !own.contains(&(id, stream)));
+    displays.retain(|&id| !before.repeating.contains(&(id, stream)));
     displays
 }
 
@@ -186,13 +258,14 @@ fn alone(target: &str) -> bool {
         .is_some_and(|active| active.only && active.target == target)
 }
 
-/// Parts displays that repeat a virtual one at its start, in a layout that keeps them on.
-pub(super) fn part_from(output: &str) -> Result<()> {
+/// Parts displays that repeat a virtual one at its start, in a layout that keeps them on. `main`
+/// was the main one before, or 0.
+pub(super) fn part_from(output: &str, main: u32) -> Result<()> {
     let output = output.to_owned();
     display::on_owner(move || {
         let monitor = display::find_monitor(&output)?;
         if monitor.is_rubylight() && !alone(&monitor.device_id) {
-            part(monitor.core_graphics_id(), &[]);
+            part(monitor.core_graphics_id(), &Before::now(main));
         }
         Ok(())
     })
@@ -440,10 +513,12 @@ impl Active {
                 ),
             }
         }
-        self.start(id, false)?;
         if self.only {
-            clean_up(id, &self.own);
+            // First: it can make another display the main one.
+            self.end_helper();
+            clean_up(id, &self.before);
         }
+        self.start(id, false)?;
         Ok(true)
     }
 
@@ -508,13 +583,13 @@ pub(super) struct Primary {
 }
 
 /// Starts to hold `target`, which the stream shows all the same when that fails.
-fn hold(target: String, only: bool) -> Active {
+fn hold(target: String, only: bool, main: u32) -> Active {
     let now = Instant::now();
     let mut active = Active {
         target: target.clone(),
         id: 0,
         only,
-        own: set_up_by_the_user(),
+        before: Before::now(main),
         away: Away {
             asked: 0,
             seen: now,
@@ -536,17 +611,10 @@ fn hold(target: String, only: bool) -> Active {
     active
 }
 
-/// The real displays that repeat another real one, and which.
-fn set_up_by_the_user() -> Vec<(u32, u32)> {
-    let displays = others(true, 0).unwrap_or_default();
-    let pairs = displays.iter().map(|&id| (id, CGDisplayMirrorsDisplay(id)));
-    pairs.filter(|(_, to)| displays.contains(to)).collect()
-}
-
 impl Primary {
     /// None while another stream's display is the main one. It stays so until that stream and this
-    /// one have ended or paused.
-    pub fn acquire(output: &str, only: bool) -> Result<Option<Self>> {
+    /// one have ended or paused. `main` was the main one before this one's display came up, or 0.
+    pub fn acquire(output: &str, only: bool, main: u32) -> Result<Option<Self>> {
         let output = output.to_owned();
         display::on_owner(move || {
             let target = display::monitors()?
@@ -559,7 +627,7 @@ impl Primary {
                 Some(active) if active.target == target => active.users.push(only),
                 Some(_) => return Ok(None),
                 None => {
-                    *state = Some(hold(target.clone(), only));
+                    *state = Some(hold(target.clone(), only, main));
                     HELD.store(true, Ordering::Release);
                 }
             }
@@ -611,11 +679,13 @@ impl Primary {
                 Left::Nobody(active) => {
                     // The stream may be back already.
                     if active.only && !alone(&target) {
-                        clean_up(active.id, &active.own);
+                        clean_up(active.id, &active.before);
                     }
                 }
-                Left::NotOnly(id, own) => {
-                    clean_up(id, &own);
+                Left::NotOnly(id, before) => {
+                    if !alone(&target) {
+                        clean_up(id, &before);
+                    }
                     if let Err(error) = take_back(&target) {
                         tracing::debug!(
                             error = format!("{error:#}"),
@@ -642,8 +712,8 @@ enum Left {
     /// Its helper has ended.
     Nobody(Active),
     /// Streams that want the other displays on. They are; now the display has to be the main one
-    /// again. Its id, and what the user set up.
-    NotOnly(u32, Vec<(u32, u32)>),
+    /// again. Its id, and what was before.
+    NotOnly(u32, Before),
     Others,
 }
 
@@ -661,7 +731,7 @@ fn leave(state: &mut Option<Active>, target: &str, only: bool) -> Left {
     } else if active.only && !active.users.contains(&true) {
         active.only = false;
         active.end_helper();
-        return Left::NotOnly(active.id, active.own.clone());
+        return Left::NotOnly(active.id, active.before.clone());
     } else {
         return Left::Others;
     }
@@ -670,12 +740,12 @@ fn leave(state: &mut Option<Active>, target: &str, only: bool) -> Left {
 }
 
 /// Parts what still repeats the stream's display after macOS had its time to undo it.
-fn clean_up(id: u32, own: &[(u32, u32)]) {
+fn clean_up(id: u32, before: &Before) {
     let until = Instant::now() + UNDONE;
-    while !left_repeating(id, own).is_empty() && Instant::now() < until {
+    while !left_repeating(id, before).is_empty() && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(10));
     }
-    part(id, own);
+    part(id, before);
 }
 
 fn relative_to(origin: Position, main: Position) -> Result<Position> {
@@ -787,7 +857,7 @@ mod tests {
             target: "stream".into(),
             id: 7,
             only: users.contains(&true),
-            own: Vec::new(),
+            before: Before::default(),
             away: Away {
                 asked: 0,
                 seen: Instant::now(),
@@ -828,13 +898,17 @@ mod tests {
         for users in [[true, false], [false, true]] {
             let mut state = Some(active(&users));
             let held = state.as_mut().unwrap();
-            held.own = vec![(3, 2)];
+            held.before = Before {
+                main: 2,
+                repeating: vec![(3, 2)],
+            };
+            let before = held.before.clone();
             held.dark = vec![2, 3];
             held.helper = Some(helper::script("echo done; exec cat", SETTLE).unwrap());
-            let Left::NotOnly(7, own) = leave(&mut state, "stream", true) else {
+            let Left::NotOnly(7, left) = leave(&mut state, "stream", true) else {
                 panic!("the other displays stay away");
             };
-            assert_eq!(own, [(3, 2)]);
+            assert_eq!(left, before);
             let active = state.as_ref().unwrap();
             assert!(!active.only && active.helper.is_none() && active.dark.is_empty());
             assert_eq!(active.users, [false]);
@@ -844,17 +918,56 @@ mod tests {
     #[test]
     fn only_displays_that_still_repeat_the_stream_are_parted() {
         let pairs = [4, 2, 2, 0, 3, 0];
+        let parted = |online: &[(u32, u32)]| still_repeating(7, &pairs, online);
         // Others repeat 2, so it comes first.
         assert_eq!(
-            still_repeating(&pairs, &[4, 3, 2]),
+            parted(&[(7, 0), (4, 7), (3, 7), (2, 7)]),
             [(2, 0), (3, 0), (4, 2)]
         );
         // macOS parted one meanwhile. One the host didn't ask about stays.
-        assert_eq!(still_repeating(&pairs, &[3, 9]), [(3, 0)]);
-        assert!(still_repeating(&pairs, &[]).is_empty());
+        assert_eq!(parted(&[(7, 0), (2, 0), (3, 7), (9, 7)]), [(3, 0)]);
+        assert!(parted(&[(7, 0), (2, 0), (3, 0), (4, 2)]).is_empty());
         // No stream display was ever found: displays that repeat none don't count as repeating it.
+        assert!(still_repeating(0, &pairs, &[(2, 0), (3, 0), (4, 2)]).is_empty());
         assert!(repeating(0).is_empty());
-        assert!(left_repeating(0, &[]).is_empty());
+        assert!(left_repeating(0, &Before::default()).is_empty());
+    }
+
+    #[test]
+    fn a_display_whose_partner_left_is_on_its_own_and_the_rest_is_parted_too() {
+        let pairs = [4, 2, 2, 0, 3, 0];
+        let parted = |online: &[(u32, u32)]| still_repeating(7, &pairs, online);
+        assert_eq!(parted(&[(7, 0), (4, 7), (3, 7)]), [(4, 0), (3, 0)]);
+        // Its partner repeats another display by now.
+        assert_eq!(
+            parted(&[(7, 0), (9, 0), (2, 9), (4, 7), (3, 7)]),
+            [(4, 0), (3, 0)]
+        );
+        // Its partner was parted already.
+        assert_eq!(parted(&[(7, 0), (2, 0), (4, 7)]), [(4, 2)]);
+    }
+
+    #[test]
+    fn the_main_display_is_the_one_from_before_the_stream() {
+        let online = [(7, 0), (1, 7), (2, 7), (3, 0)];
+        let parted = [(1, 0), (2, 0)];
+        assert_eq!(main_again(7, 2, &parted, &online), Some(2));
+        // It came back on its own.
+        assert_eq!(main_again(7, 3, &parted, &online), Some(3));
+        // It left, or nobody knows it.
+        for before in [0, 9, 7] {
+            assert_eq!(main_again(7, before, &parted, &online), Some(1));
+        }
+        // It repeats another one now.
+        assert_eq!(main_again(7, 2, &[(1, 0), (2, 1)], &online), Some(1));
+        assert_eq!(main_again(7, 9, &[(2, 3)], &online), None);
+    }
+
+    #[test]
+    fn a_display_that_stays_lit_is_asked_less_often() {
+        let asked = |looks: std::ops::Range<u32>| looks.filter(|&lit| asks_again(lit)).count();
+        assert_eq!(asked(0..50), 50);
+        assert_eq!(asked(50..3050), 60);
     }
 
     #[test]

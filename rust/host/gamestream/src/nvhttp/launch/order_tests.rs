@@ -110,6 +110,7 @@ fn access_ends_browser_queue_uses_the_grant_changed_during_launch() {
     let mut r = browser(&f);
     r.client = Client::paired_over_webrtc("Browser".into(), "browser", "key");
     r.client.perm = u32::MAX;
+    running(&f, "owner");
     r.guest_room = true;
     let mut current = r.client.clone();
     current.set_access_duration(Some(butterpollo_session::state::access::FOUR_HOURS));

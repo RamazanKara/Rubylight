@@ -446,6 +446,7 @@ pub(super) async fn unpair(
 #[cfg(test)]
 mod notice_tests {
     use super::*;
+    use butterpollo_stream::device_access::CLIENT_DISABLED;
 
     #[tokio::test]
     async fn a_switched_off_device_is_refused_before_anyone_is_asked_for_a_pin() {

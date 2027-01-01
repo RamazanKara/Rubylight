@@ -705,14 +705,20 @@ pub fn quit_running(h: &Shared, client: &str, target: Option<QuitTarget>) -> Qui
         .iter()
         .find(|p| p.client == client && !p.held && !p.background)
         && target.matches(h)
-        && let Some(player) = held_player(h, client)
     {
-        let _turn = h.launch_transition.lock().unwrap();
-        return if previous.id == player.id && h.nucleus.release_held_coop(&player) {
-            QuitOutcome::Done
-        } else {
-            QuitOutcome::Changed
-        };
+        if let Some(player) = held_player(h, client) {
+            let _turn = h.launch_transition.lock().unwrap();
+            return if previous.id == player.id && h.nucleus.release_held_coop(&player) {
+                QuitOutcome::Done
+            } else {
+                QuitOutcome::Changed
+            };
+        }
+        // The deadline can pass before the cleanup tick removes the
+        // player. Only the device's own desktop could outrank its seat.
+        if remote_game(h).is_some_and(|game| !same_device(&game.owner, client)) {
+            return QuitOutcome::Changed;
+        }
     }
     if target.quit_isolated(h, client, false) {
         return QuitOutcome::Done;

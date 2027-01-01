@@ -357,7 +357,7 @@ fn coop_resume_and_both_quits_can_only_reach_the_devices_held_seat() {
         state::test_support::Fixture,
     };
     use butterpollo_session::remote::Owner;
-    for named in [false, true] {
+    for (named, expired) in [(false, false), (true, false), (false, true)] {
         let f = Fixture::new();
         let h = &f.host;
         let client = f.client(u32::MAX);
@@ -417,6 +417,19 @@ fn coop_resume_and_both_quits_can_only_reach_the_devices_held_seat() {
         assert!(resume(&client).unwrap().3.is_none());
         h.current_app.lock().unwrap().take();
         let (_, target) = super::held_coop_for(h, &client, None).unwrap();
+        if expired {
+            // The desktop belongs to somebody else. The slot expires
+            // while Moonlight's untargeted Cancel is already on its way.
+            running_app(&f, &other.uuid);
+            let receipt = QuitTarget::capture(h);
+            h.nucleus.instance(seat.session).unwrap().session(|s| {
+                s.slots[seat.slot].seat.as_mut().unwrap().away_since =
+                    Some(std::time::Instant::now() - butterpollo_session::nucleus::coop::GRACE);
+            });
+            let _ = quit::quit_running(h, &client.uuid, receipt);
+            assert_eq!(super::remote_game(h).unwrap().owner, other.uuid);
+            continue;
+        }
         let outcome = if named {
             quit::quit_named(h, &client.uuid, &target)
         } else {

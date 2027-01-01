@@ -93,6 +93,7 @@ fn feature_key(feature: Feature) -> &'static str {
         Feature::TargetedQuit => "targeted_quit",
         Feature::TargetedEnd => "targeted_end",
         Feature::StreamDvr => "stream_dvr",
+        Feature::TimingReport => "timing_report",
         Feature::StreamDoctorV2 => "stream_doctor_v2",
         Feature::LaunchCurtain => "launch_curtain",
         Feature::AutoRateCheck => "auto_rate_check",

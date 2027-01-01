@@ -52,6 +52,7 @@ enum Entry {
 /// The shared host alone decides whether the original game can still be joined.
 pub(crate) struct Recovery {
     focus: input::Focus,
+    screen: Option<Arc<butterpollo_stream::stream::native::Screen>>,
     owner: [u8; 32],
     until: Instant,
     pub answer: Answer,
@@ -88,12 +89,20 @@ impl Book {
         let now = Instant::now();
         self.sessions.lock().unwrap().retain(|_, entry| {
             let weak = match entry {
-                Entry::Lost(saved) => return !shutdown && now < saved.until,
+                Entry::Lost(saved) => {
+                    if let Some(screen) = &saved.screen {
+                        let _ = screen.observe();
+                    }
+                    return !shutdown && now < saved.until;
+                }
                 Entry::Live(weak) => weak,
             };
             let Some(active) = weak.upgrade() else {
                 return false;
             };
+            if let Some(screen) = active.screen.get() {
+                let _ = screen.observe();
+            }
             let mut state = active.state.lock().unwrap();
             if state.ending {
                 return false;
@@ -116,7 +125,13 @@ impl Book {
             let Some(service) = active.host.upgrade() else {
                 return false;
             };
-            let focus = active.devices.lock().unwrap().focus();
+            let mut focus = active.devices.lock().unwrap().focus();
+            let screen = active.screen.get().cloned();
+            if let Some(screen) = &screen
+                && (screen.observe() != focus.lock_epoch() || screen.locked() || screen.away())
+            {
+                focus.revoke();
+            }
             state.lost = Some(last);
             connection_lost(&service.h, &session);
             active.stop(&mut state);
@@ -126,6 +141,7 @@ impl Book {
             }
             *entry = Entry::Lost(Arc::new(Recovery {
                 focus,
+                screen,
                 owner: active.owner,
                 until,
                 answer: state.answer.clone(),
@@ -230,6 +246,30 @@ impl Book {
             ready: false,
             sounding: false,
         };
+        let watched = (!answer.plan.pictures.is_empty() || answer.plan.microphone)
+            .then(|| {
+                service.pipeline.as_ref().map(|media| {
+                    butterpollo_stream::stream::native::Screen::watch(media, &service.h)
+                })
+            })
+            .flatten();
+        let (focus, lock_epoch) = match (previous, &watched) {
+            (Some(saved), Some(screen)) => {
+                let mut focus = saved.focus;
+                let epoch = screen.observe();
+                if epoch != focus.lock_epoch() || screen.locked() || screen.away() {
+                    focus.revoke();
+                }
+                (focus, epoch)
+            }
+            (Some(saved), None) => (saved.focus, saved.focus.lock_epoch()),
+            (None, Some(screen)) => (input::Focus::default(), screen.observe()),
+            (None, None) => (input::Focus::default(), 0),
+        };
+        let screen = OnceLock::new();
+        if let Some(watched) = watched {
+            let _ = screen.set(watched);
+        }
         let active = Arc::new(Active {
             owner,
             host: Arc::downgrade(service),
@@ -241,10 +281,9 @@ impl Book {
             state: Mutex::new(state),
             wake: Condvar::new(),
             input_route: Mutex::new(input::Route::new(link, &answer)),
-            devices: Mutex::new(input::Receiver::returning(
-                previous.map(|p| p.focus).unwrap_or_default(),
-            )),
-            screen: Default::default(),
+            devices: Mutex::new(input::Receiver::returning(focus, lock_epoch)),
+            screen,
+            mic_policy: Default::default(),
             video: Mutex::default(),
             audio: Mutex::default(),
         });
@@ -351,6 +390,14 @@ impl Book {
         *active.input_route.lock().unwrap() = input::Route::new(link, &answer);
         state.answer = answer.clone();
         state.link = Arc::downgrade(link);
+        session
+            .timing_report
+            .attachment
+            .store(u64::from(answer.attachment.id), Ordering::Release);
+        session
+            .timing_report
+            .disconnected
+            .store(false, Ordering::Release);
         state.lost = None;
         state.paused = false;
         state.ready = false;
@@ -391,7 +438,7 @@ impl Link {
         self.heard(self.output.now());
         // Never hold this lock while configuring the output: each send turn
         // checks the current session before sealing a batch.
-        self.window.read().unwrap().received(Instant::now());
+        self.window.received(Instant::now());
         *self.active.lock().unwrap() = Some(Arc::downgrade(active));
         Ok(())
     }
@@ -400,6 +447,7 @@ impl Link {
     }
     pub(super) fn roamed(&self) {
         use butterpollo_stream::network;
+        self.roam_tx.send_modify(|n| *n = n.wrapping_add(1));
         if let Some(session) = self.current().and_then(|a| a.session()) {
             let ip = self.peer().ip();
             session.roamed_with_scope(
@@ -443,7 +491,10 @@ impl Link {
             active.stop(&mut state);
             return;
         }
-        state.lost = Some(self.window.read().unwrap().last_received());
+        if let Some(session) = active.session() {
+            session.timing_report.disconnect();
+        }
+        state.lost = Some(self.window.last_received());
         state.link = Weak::new();
     }
 
@@ -535,11 +586,8 @@ struct State {
 }
 impl State {
     fn last_received(&self) -> Option<Instant> {
-        self.lost.or_else(|| {
-            self.link
-                .upgrade()
-                .map(|l| l.window.read().unwrap().last_received())
-        })
+        self.lost
+            .or_else(|| self.link.upgrade().map(|l| l.window.last_received()))
     }
     fn on(&self, link: &Link) -> bool {
         std::ptr::eq(self.link.as_ptr(), link)
@@ -563,6 +611,7 @@ pub(crate) struct Active {
     // These are scratch buffers, each used by exactly one producer.
     devices: Mutex<input::Receiver>,
     screen: OnceLock<Arc<butterpollo_stream::stream::native::Screen>>,
+    mic_policy: Mutex<Option<(u64, bool)>>,
     video: Mutex<sink::Video>,
     audio: Mutex<packet::Sounds>,
 }
@@ -623,6 +672,7 @@ impl Active {
                 p.bitrate_kbps,
                 applied,
             );
+            link.output.set_bitrate(applied);
             p.bitrate_kbps = applied;
         }
         answer.plan = wanted;
@@ -671,3 +721,228 @@ impl Active {
 
 #[cfg(test)]
 pub(super) mod input_tests;
+
+#[cfg(test)]
+mod review_m5_tests {
+    use super::*;
+    use butterpollo_session::session::{Role, Transport};
+    use butterpollo_stream::{
+        state::test_support::Fixture,
+        stream::{Media, reconnect_harness},
+    };
+    use rubylight_native::wire::{
+        VERSION,
+        datagram::kind,
+        hello::{ClientHello, role},
+        picture::{chroma, codec},
+    };
+    use rubylight_native_api::stream::{Options, Picture, Plan};
+    use std::sync::atomic::AtomicBool;
+
+    #[tokio::test]
+    async fn review_m5_startup_watch_does_not_wipe_saved_lease() {
+        let f = Fixture::new();
+        let client = f.client(u32::MAX);
+        let recorder = Arc::new(reconnect_harness::Fixture {
+            record_inputs: AtomicBool::new(true),
+            screen_starting: Arc::new(AtomicBool::new(true)),
+            ..Default::default()
+        });
+        f.host.set_reconnect_fixture(recorder.clone());
+        let media = Media::loopback().unwrap();
+        let host = crate::listen_on(
+            f.host.clone(),
+            std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+            Arc::new(()),
+            axum::Router::new(),
+            false,
+            Some(media.clone()),
+        )
+        .unwrap();
+        let mut ep = rubylight_native::endpoint(
+            std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+            None,
+            Arc::new(()),
+        )
+        .unwrap();
+        ep.set_default_client_config(
+            rubylight_native::client_config(
+                crate::identity(&f.host).unwrap(),
+                Some(&f.host.identity.der),
+                false,
+            )
+            .unwrap(),
+        );
+        let conn = rubylight_native::Connection::new(
+            ep.connect(host.endpoint.local_addr().unwrap(), "localhost")
+                .unwrap()
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let mut urgent = conn
+            .open(rubylight_native::wire::stream::URGENT)
+            .await
+            .unwrap();
+        let (ciphers, fastest) = rubylight_wire::native_media::ciphers();
+        let hello = ClientHello {
+            version: VERSION,
+            role: role::PLAY,
+            ciphers,
+            fastest,
+            picture_tracks: 1,
+            sound_tracks: 1,
+            kinds: vec![
+                kind::PICTURE,
+                kind::SOUND,
+                kind::FEEDBACK,
+                kind::CLOCK,
+                kind::INPUT,
+            ],
+            codecs: vec![rubylight_native::wire::hello::CodecOffer {
+                codec: codec::H264,
+                width: 1280,
+                height: 720,
+                rate: 60000,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut buf = vec![];
+        assert!(hello.encode_into(&mut buf));
+        urgent.write_record(&buf).await.unwrap();
+        let _ = urgent.read_record(&mut buf).await.unwrap();
+        let link = host
+            .service
+            .hub
+            .as_ref()
+            .unwrap()
+            .routes
+            .read()
+            .unwrap()
+            .peers
+            .values()
+            .find_map(Weak::upgrade)
+            .unwrap();
+        let mut saved_answer = Answer {
+            plan: Plan {
+                revision: 1,
+                pictures: vec![Picture {
+                    id: 5,
+                    width: 1280,
+                    height: 720,
+                    rate_millihz: 60000,
+                    bitrate_kbps: 8000,
+                    codec: codec::H264,
+                    bits: 8,
+                    chroma: chroma::YUV420,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        saved_answer.attachment = Attachment {
+            run: host.service.run,
+            session: 1,
+            id: 1,
+            owner_revision: f.host.moves.owner_revision(),
+        };
+        saved_answer.tracks.pictures.push(PictureTrack {
+            entry: 5,
+            track: Track { id: 1, epoch: 1 },
+            surface: 1,
+            transform: 1,
+        });
+        let saved = Recovery {
+            focus: input::Focus::for_test(Some((1, 1)), u32::MAX, 0),
+            screen: None,
+            owner: [1; 32],
+            until: Instant::now() + Duration::from_secs(60),
+            answer: saved_answer.clone(),
+            options: Options::default(),
+            game: None,
+        };
+        let (active, _) = host
+            .service
+            .sessions
+            .begin(
+                &host.service,
+                [1; 32],
+                &link,
+                saved_answer,
+                &Options::default(),
+                Some(&saved),
+            )
+            .unwrap();
+        let mut launch = f.launch(client, Role::Stream);
+        launch.transport = Transport::Native;
+        let session = Session::new(launch, Default::default());
+        let id = session.launch.id.clone();
+        f.host
+            .sessions
+            .lock()
+            .unwrap()
+            .active
+            .insert(id.clone(), session.clone());
+        let _ = active.session.set(Arc::downgrade(&session));
+        media.register_native(&id, active.clone());
+        let mut poll = media.recorded_input(&f.host);
+
+        // First poll while Screen is still starting: private() is fail-closed,
+        // yet the saved focus lease must stay intact.
+        assert!(active.screen.get().unwrap().private());
+        poll();
+        assert_eq!(
+            active.devices.lock().unwrap().focus().lease(),
+            Some((1, 1)),
+            "startup before Screen is ready must not wipe the saved focus lease"
+        );
+
+        // Once Screen reports Unlocked, private() clears and the saved lease remains intact.
+        recorder.screen_starting.store(false, Ordering::Release);
+        assert!(!active.screen.get().unwrap().private());
+        poll();
+        assert_eq!(
+            active.devices.lock().unwrap().focus().lease(),
+            Some((1, 1)),
+            "valid saved lease must survive Screen becoming ready unlocked"
+        );
+
+        // A real lock afterwards revokes the saved lease.
+        recorder.screen_locked.store(true, Ordering::Release);
+        poll();
+        assert_eq!(
+            active.devices.lock().unwrap().focus().lease(),
+            None,
+            "an actual PC lock must revoke the saved focus lease"
+        );
+
+        // Lock+unlock while the link is closed (before ping_timeout) also revokes a live lease.
+        recorder.screen_locked.store(false, Ordering::Release);
+        let epoch_now = active.screen.get().unwrap().observe();
+        *active.devices.lock().unwrap() = input::Receiver::returning(
+            input::Focus::for_test(Some((2, 1)), u32::MAX, epoch_now),
+            epoch_now,
+        );
+        link.closed.store(true, Ordering::Release);
+        recorder.screen_locked.store(true, Ordering::Release);
+        poll();
+        recorder.screen_locked.store(false, Ordering::Release);
+        poll();
+        assert_eq!(
+            active.devices.lock().unwrap().focus().lease(),
+            None,
+            "lock+unlock while link is closed before ping_timeout must revoke the lease"
+        );
+
+        // Seat switch via host.note_session_switch() revokes a saved Entry::Lost focus lease.
+        let before_switch = active.screen.get().unwrap().observe();
+        f.host.note_session_switch();
+        let after_switch = active.screen.get().unwrap().observe();
+        assert_ne!(before_switch, after_switch);
+
+        media.remove_native(&id, false);
+        host.shutdown().await;
+    }
+}

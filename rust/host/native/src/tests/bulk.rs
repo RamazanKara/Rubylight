@@ -478,3 +478,60 @@ async fn bulk_file_routes_match_paired_https_for_each_role() {
         }
     }
 }
+
+#[tokio::test]
+async fn timing_report_uses_route_for_control_and_bulk_for_typed_transfer() {
+    use rubylight_native_api::timing_report::{CONTROL, Status, TRANSFER};
+    let f = Fixture::new();
+    let client = f.client(u32::MAX);
+    let s = f.session(client, butterpollo_session::session::Role::Stream);
+    let (h, client) = setup(&f);
+    let (parent, _guard, hello) = connect(h.endpoint.local_addr().unwrap(), &client).await;
+    let body = |action: Value, handle: u64| {
+        serde_json::to_vec(&json!({"version":1,"stream":s.launch.id,"attachment":0,"handle":handle,"action":action})).unwrap()
+    };
+    let start = super::parity::request("POST", CONTROL, body(json!("start"), 0), 1);
+    let started = parent.request(&start, 32768).await.unwrap();
+    assert_eq!(started.status, 200);
+    let state: Status = serde_json::from_slice(&started.body).unwrap();
+    let stop = super::parity::request("POST", CONTROL, body(json!("stop"), state.handle), 2);
+    assert_eq!(parent.request(&stop, 32768).await.unwrap().status, 200);
+    let query = super::parity::request("POST", CONTROL, body(json!("status"), state.handle), 3);
+    timeout(Duration::from_secs(3), async {
+        loop {
+            let r = parent.request(&query, 32768).await.unwrap();
+            if serde_json::from_slice::<Status>(&r.body).unwrap().phase
+                == rubylight_native_api::timing_report::Phase::Waiting
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(rubylight_native::routes::lookup("POST", TRANSFER).is_none());
+    let (bulk, _urgent) = child(&parent, &client, hello.run).await;
+    let payload = body(json!({"append":{"index":0,"finished":0}}), state.handle);
+    let mut file = bulk
+        .file(&RouteRequest {
+            verb: "POST".into(),
+            target: TRANSFER.into(),
+            bytes: payload.len() as u64,
+            kind: Some("application/json".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        file.response().await.unwrap(),
+        Response::Credit(_)
+    ));
+    file.write(&payload).await.unwrap();
+    file.finish().unwrap();
+    assert!(matches!(
+        file.response().await.unwrap(),
+        Response::Answer(200, _)
+    ));
+    assert!(!s.stopping());
+}

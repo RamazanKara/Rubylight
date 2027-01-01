@@ -102,6 +102,7 @@ public final class HostCapabilities {
         STREAM_DVR(0),
         AWAY_WAKE_RELAY(0),
         STREAM_DOCTOR_V2(0),
+        TIMING_REPORT(0),
         LAUNCH_CURTAIN(0),
         HUB_SYNC(0),
         PARTY_AUDIO(0),

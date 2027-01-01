@@ -297,7 +297,7 @@ pub enum Urgent<'a> {
         id: u32,
         reason: u16,
     },
-    /// A controller's motors stop; the counter is [`super::datagram::Haptics`]'s.
+    /// Stop a controller's motors with the next [`super::datagram::haptic::LEVELS`] counter.
     MotorZero {
         controller: u8,
         generation: u16,

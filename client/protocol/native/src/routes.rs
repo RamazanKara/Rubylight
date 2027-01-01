@@ -63,6 +63,12 @@ pub static ROUTES: &[Route] = &[
     change("POST", "/api/native/v1/radeon/settings"),
     change("POST", "/api/native/v1/radeon/restore"),
     get("/api/native/v1/wake", 1 << 20),
+    Route {
+        method: "POST",
+        path: "/api/native/v1/stream/timing",
+        request_limit: 16384,
+        reply_limit: 32768,
+    },
     get("/api/native/v1/stream/doctor", 1 << 20),
     change("POST", "/api/native/v1/stream/doctor/apply"),
     get("/api/native/v1/wake/relay", 1 << 20),

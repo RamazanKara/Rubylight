@@ -539,7 +539,7 @@ pub fn raise_current_thread(level: ThreadLevel) -> io::Result<Option<Raised>> {
         };
         // The id of this thread, not the helper's that asks the services.
         let tid = current_thread_id();
-        #[cfg(target_os = "linux")]
+        #[cfg(all(target_os = "linux", feature = "session-bus"))]
         let ask = |nice| {
             realtime::broker()?
                 .run(SERVICE_BUDGET, move || {
@@ -548,7 +548,7 @@ pub fn raise_current_thread(level: ThreadLevel) -> io::Result<Option<Raised>> {
                 .and_then(|raised| raised)
         };
         // Android apps have no D-Bus: setpriority only.
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(all(target_os = "linux", feature = "session-bus")))]
         let ask = |_| {
             let _ = tid;
             Err(Vec::new())
@@ -560,7 +560,7 @@ pub fn raise_current_thread(level: ThreadLevel) -> io::Result<Option<Raised>> {
 
 /// A D-Bus service that raises a thread of an unprivileged process: the desktop portal's
 /// `org.freedesktop.portal.Realtime` or `org.freedesktop.RealtimeKit1`.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(all(target_os = "linux", feature = "session-bus")), allow(dead_code))]
 pub(crate) trait RealtimeService {
     /// The service's `MinNiceLevel` property: the lowest nice value it grants.
     fn min_nice_level(&self) -> Result<i32, String>;
@@ -569,14 +569,14 @@ pub(crate) trait RealtimeService {
 }
 
 /// `nice` clamped to a service's `MinNiceLevel`; `None` when that is no raise at all.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(all(target_os = "linux", feature = "session-bus")), allow(dead_code))]
 fn clamp_nice(nice: i32, min_nice_level: i32) -> Option<i32> {
     let nice = nice.max(min_nice_level);
     (nice < 0).then_some(nice)
 }
 
 /// The longest a stream thread's start waits on the D-Bus services, all of them together.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(all(target_os = "linux", feature = "session-bus")), allow(dead_code))]
 const SERVICE_BUDGET: Duration = Duration::from_millis(500);
 
 /// Tries `set_nice(nice)`, then `set_nice(fallback)`, then, only when the kernel refused for lack
@@ -625,7 +625,7 @@ fn raise_nice_with(
 /// The services a process asks, in order. Inside a Flatpak sandbox only the portal: it maps the
 /// sandbox's thread id to the host's, while RealtimeKit would take that id for one of the host's
 /// own, which is another process's thread or none.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(all(target_os = "linux", feature = "session-bus")), allow(dead_code))]
 fn services_asked(sandboxed: bool) -> &'static [RaisedBy] {
     if sandboxed {
         &[RaisedBy::Portal]
@@ -636,7 +636,7 @@ fn services_asked(sandboxed: bool) -> &'static [RaisedBy] {
 
 /// A service as [`ask_services`] takes it: what it is, its process-wide "gone" flag, and the
 /// service or why it could not be opened.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(all(target_os = "linux", feature = "session-bus")), allow(dead_code))]
 type ServiceEntry<'a> = (
     RaisedBy,
     &'a AtomicBool,
@@ -647,7 +647,7 @@ type ServiceEntry<'a> = (
 /// service is opened only when the one before it failed. A service that can't be reached, has
 /// no `MinNiceLevel` or grants no raise sets its "gone" flag and is skipped from then on, for the
 /// whole process. A refused call is per thread and is not remembered.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(all(target_os = "linux", feature = "session-bus")), allow(dead_code))]
 fn ask_services<'a>(
     nice: i32,
     tid: u64,
@@ -682,19 +682,19 @@ fn ask_services<'a>(
 }
 
 /// A job for the [`Broker`]'s helper thread.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(all(target_os = "linux", feature = "session-bus")), allow(dead_code))]
 type BrokerJob = Box<dyn FnOnce() + Send>;
 
 /// Runs the D-Bus part of a raise on one helper thread, so a bus that hangs (connecting
 /// included, which zbus has no timeout for) costs a stream thread at most the budget. After one
 /// job ran out of time every later one is refused at once: the helper may still be stuck in it.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(all(target_os = "linux", feature = "session-bus")), allow(dead_code))]
 struct Broker {
     jobs: mpsc::Sender<BrokerJob>,
     stuck: AtomicBool,
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(all(target_os = "linux", feature = "session-bus")), allow(dead_code))]
 impl Broker {
     fn new() -> io::Result<Self> {
         let (jobs, queue) = mpsc::channel::<BrokerJob>();
@@ -767,7 +767,7 @@ fn current_thread_id() -> u64 {
 
 /// The D-Bus services behind [`ask_services`]: one connection per bus, opened on the broker's
 /// helper thread when a thread first needs it, and kept (a failure too).
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "session-bus"))]
 mod realtime;
 
 #[cfg(windows)]

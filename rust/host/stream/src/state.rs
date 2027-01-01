@@ -229,6 +229,8 @@ pub struct Host {
     pub launch_transition: Mutex<()>,
     /// A legacy Quit retry must notice even a whole launch between two lock attempts.
     pub launch_epoch: std::sync::atomic::AtomicU64,
+    /// Monotonic counter bumped whenever the host's graphical login loses the active seat.
+    pub session_switches: Arc<std::sync::atomic::AtomicU64>,
     /// The launch holding `launch_transition`: its device and what stops its preparation
     /// commands (`Host::stop_launch`). Taken only to read or signal, never across a wait.
     pub(crate) launch_cancel: Mutex<
@@ -263,6 +265,7 @@ pub struct Host {
     pub privacy_curtain: crate::privacy_curtain::PrivacyCurtain,
     /// Ended streams for the console's Sessions page, saved in the profile directory.
     pub session_history: crate::session_history::History,
+    pub timing_reports: crate::timing_report::Reports,
     /// What the console suggests from ended streams (`stream_tips`).
     pub stream_tips: crate::stream_tips::StreamTips,
     /// The graphics card check somebody started under Help, and its report.
@@ -370,6 +373,12 @@ pub(crate) struct RotatedWebSession {
 }
 
 impl Host {
+    /// Record that the host's graphical login became inactive or switched to another user.
+    pub fn note_session_switch(&self) {
+        self.session_switches
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    }
+
     /// Bound native protocol v1 Play UDP port (`base - 5`), or `None` while the gate is off or no
     /// listener has successfully bound it.
     pub fn native_play_port(&self) -> Option<u16> {

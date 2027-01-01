@@ -118,6 +118,7 @@ impl Media {
             // The host stops before `h.stop` is set (Ctrl+C): every client hears it, as it
             // would if the maintenance loop had set the flag.
             if m.shutdown_requested.load(Ordering::Acquire) {
+                native_inputs.clear(&h);
                 m.tell_clients_of_shutdown(&h, &mut host, &mut peers);
                 // The clients told above have only `disconnect_later` queued, and a peer
                 // whose session had already stopped was told nothing: end every peer now,
@@ -219,7 +220,8 @@ impl Media {
                 received,
                 &mut injected_peers,
             );
-            native_inputs.poll(&h, &m, &mut menus, &monitor_switches);
+            let poll_feedback = Instant::now() >= feedback_at;
+            native_inputs.poll(&h, &m, &mut menus, &monitor_switches, poll_feedback);
             for commit in host.socket_mut().roaming.take_commits() {
                 follow_roam(&h, &m, &mut host, &peers, &socket, commit);
             }
@@ -228,7 +230,6 @@ impl Media {
             // work inside `poll_peer`.
             host.socket_mut().release()?;
             let now = Instant::now();
-            let poll_feedback = now >= feedback_at;
             if poll_feedback {
                 feedback_at = now + Duration::from_millis(8);
             }

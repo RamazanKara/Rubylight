@@ -73,6 +73,9 @@ pub struct InputSender {
     body: Vec<u8>,
     /// The last focus: its lease, 0 before the first, and its surface.
     lease: u16,
+    // A round confirmation can arrive before the reliable FocusLost.
+    // Only an automatic resume inherits the previous lease's revocation.
+    resumed_from: Option<u16>,
     surface: Option<u16>,
     lost: bool,
     /// High-water mark, monotonic deadline and whether we already tried recovery.
@@ -97,6 +100,7 @@ impl Default for InputSender {
             message: Vec::new(),
             body: Vec::with_capacity(256),
             lease: 0,
+            resumed_from: None,
             surface: None,
             lost: false,
             applied: 0,
@@ -147,8 +151,23 @@ impl InputSender {
             self.surface = None;
         } else if let Some(surface) = self.surface {
             let previous = self.lease;
+            self.resumed_from = Some(previous);
             self.lease = after(previous);
             self.log_edge(MOUSE, self.lease, surface, What::Resume(previous));
+        }
+    }
+
+    /// The current input round number.
+    pub fn round(&self) -> u16 {
+        self.round
+    }
+
+    /// Drop a controller that left while offline before a new round re-announces it.
+    pub fn forget_controller(&mut self, controller: u8) {
+        if let Some(device) = CONTROLLER.checked_add(controller)
+            && let Some(slot) = slot(device)
+        {
+            self.controllers[slot] = None;
         }
     }
 
@@ -206,7 +225,8 @@ impl InputSender {
 
     /// A scheduler must keep its next edge while this is false.
     pub fn ready(&self) -> bool {
-        self.ending.is_none() && self.log.log_has_room()
+        // The first deliberate press after a lost lease also emits a focus edge.
+        self.ending.is_none() && self.log.spare_edges() > usize::from(self.lost)
     }
 
     /// The incarnation to use on the state and feedback paths.
@@ -311,6 +331,7 @@ impl InputSender {
         let taken = self.log_edge(MOUSE, lease, surface, what);
         if taken == Taken::Logged {
             (self.lease, self.surface) = (lease, Some(surface));
+            self.resumed_from = None;
             self.lost = false;
             for device in KEYBOARD..CONTROLLER {
                 self.log.forget(device);
@@ -323,7 +344,7 @@ impl InputSender {
     /// focus. Only a deliberate [`Self::focus`] may ask again. `None` when a later focus has
     /// overtaken it. Still send releases in this round, but never try to restore this lease.
     pub fn lost(&mut self, lease: u16) -> Option<u16> {
-        if lease != self.lease || self.surface.is_none() {
+        if (lease != self.lease && self.resumed_from != Some(lease)) || self.surface.is_none() {
             return None;
         }
         self.lost = true;
@@ -514,6 +535,8 @@ struct Holds {
     previous: Option<(u16, u16)>,
     /// Each controller's generation.
     controllers: [Option<u16>; MAX_CONTROLLERS as usize],
+    // Remember departures until the end of the round as well.
+    announced: [u16; MAX_CONTROLLERS as usize],
 }
 
 struct Gate<'a, P> {
@@ -571,7 +594,14 @@ impl Holds {
         if let Some(slot) = slot(device) {
             let generation = &mut self.controllers[slot];
             match event.what {
-                What::Arrival { .. } => *generation = Some(event.lease),
+                What::Arrival { .. } => {
+                    let last = self.announced[slot];
+                    if event.lease == 0 || last != 0 && !newer(event.lease, last) {
+                        return None;
+                    }
+                    self.announced[slot] = event.lease;
+                    *generation = Some(event.lease);
+                }
                 _ if *generation != Some(event.lease) => return None,
                 What::Left => *generation = None,
                 _ => {}
@@ -697,3 +727,33 @@ impl InputReceiver {
 
 #[cfg(test)]
 mod tests;
+
+#[test]
+fn native_input_bad_arrival_does_not_replace_a_live_pad() {
+    let mut holds = Holds::default();
+    let mut event = Event {
+        lease: 2,
+        surface: 0,
+        what: What::Arrival {
+            family: 0,
+            capabilities: 0,
+            buttons: 0,
+            vendor: 0,
+            product: 0,
+        },
+    };
+    assert!(holds.judge(CONTROLLER, &mut event).is_some());
+    for stale in [0, 1, 2] {
+        event.lease = stale;
+        assert!(holds.judge(CONTROLLER, &mut event).is_none());
+    }
+    let mut left = Event {
+        lease: 2,
+        surface: 0,
+        what: What::Left,
+    };
+    assert!(holds.judge(CONTROLLER, &mut left).is_some());
+    assert!(holds.judge(CONTROLLER, &mut event).is_none());
+    event.lease = 3;
+    assert!(holds.judge(CONTROLLER, &mut event).is_some());
+}

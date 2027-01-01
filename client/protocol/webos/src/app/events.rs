@@ -50,6 +50,17 @@ impl<'a> App<'a> {
             self.on_event(event);
         }
         self.finish_media_failure();
+        if let Some(event) = self.running.as_ref().and_then(|r| r.timing.event()) {
+            use nightjar_core::timing::Event as Notice;
+            match event {
+                Notice::Consent => self.toast(tr("Include Nightjar timings?").to_owned()),
+                Notice::Recording => {
+                    self.toast(tr("Recording timings · Stop in Diagnostics or Help").to_owned())
+                }
+                Notice::Failed => self.toast(tr("Couldn’t prepare the report.").to_owned()),
+                Notice::Saved(_) => {}
+            }
+        }
         if self
             .overlay
             .toast

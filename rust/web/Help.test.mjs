@@ -28,7 +28,7 @@ test('Help is connecting, log findings and reporting a problem, and links to Tro
   const help = await source('pages/Help.svelte');
   assert.match(help, /<PageHeader title="Help" subtitle="Connection, log findings and how to report a problem\.">/);
   assert.match(help, /<Button href="\/troubleshoot" icon="maintenance">Troubleshoot<\/Button>/);
-  inOrder(help, ['<ConnectionHelp', '<LogAnalysisPanel', '<SupportBundlePanel']);
+  inOrder(help, ['<TimingReportPanel', '<SupportBundlePanel', '<ConnectionHelp', '<LogAnalysisPanel']);
   // Recovery is Troubleshoot's, and co-op's folder has its own home.
   for (const tag of ['<HostPanel', '<DisplaysPanel', '<WindowsSessionPanel', '<CoopHelpPanel', '<CrashPanel', '<NucleusFolder']) {
     assert.doesNotMatch(help, new RegExp(tag), tag);

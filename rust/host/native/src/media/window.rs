@@ -58,18 +58,30 @@ impl Window {
     }
 }
 
-pub(crate) struct Factory;
-impl ControllerFactory for Factory {
-    fn build(self: Arc<Self>, now: Instant, mtu: u16) -> Box<dyn Controller> {
-        Box::new(Play {
-            quic: Cubic::new(Arc::new(CubicConfig::default()), now, mtu),
+pub(crate) struct Factory {
+    window: Arc<Window>,
+}
+impl Factory {
+    /// One shared window per accepted QUIC connection so Quinn path migrations
+    /// (including spoofed 1-RTT packets) cannot detach the Play media budget or
+    /// inactivity clock from the active congestion controller.
+    pub fn new() -> Self {
+        Self {
             window: Arc::new(Window {
-                origin: now,
+                origin: Instant::now(),
                 received_us: AtomicU64::new(0),
                 limit: AtomicU64::new(0),
                 in_flight: AtomicU64::new(0),
                 files: Arc::new(rubylight_native::file::pace::Delivery::download()),
             }),
+        }
+    }
+}
+impl ControllerFactory for Factory {
+    fn build(self: Arc<Self>, now: Instant, mtu: u16) -> Box<dyn Controller> {
+        Box::new(Play {
+            quic: Cubic::new(Arc::new(CubicConfig::default()), now, mtu),
+            window: self.window.clone(),
         })
     }
 }
@@ -129,13 +141,18 @@ impl Controller for Play {
 
 #[test]
 fn native_stream_quic_only_uses_the_budget_during_play() {
-    let c = Arc::new(Factory).build(Instant::now(), 1200);
+    let factory = Arc::new(Factory::new());
+    let c = factory.clone().build(Instant::now(), 1200);
+    let migrated = factory.build(Instant::now(), 1200);
     let initial = c.window();
     let state = c.clone_box().into_any().downcast::<Play>().unwrap();
+    let migrated_state = migrated.clone_box().into_any().downcast::<Play>().unwrap();
+    assert!(Arc::ptr_eq(&state.window, &migrated_state.window));
     let budget = Budget::default();
     state.window.update(&budget, 0);
     let limit = budget.window(0, Class::Urgent, Flight::default()).bytes;
     assert_eq!(c.window(), initial.min(limit));
+    assert_eq!(migrated.window(), initial.min(limit));
     assert!(c.window() >= 1200);
     state.window.clear();
     assert_eq!(c.window(), initial);

@@ -30,7 +30,7 @@ use std::{
     collections::HashMap,
     fmt, io,
     net::{SocketAddr, UdpSocket},
-    sync::{Arc, Mutex, Weak},
+    sync::{Arc, Mutex, RwLock, Weak},
 };
 
 #[derive(Default)]
@@ -41,7 +41,7 @@ struct Routes {
 
 pub(crate) struct Hub {
     socket: Arc<send::Socket>,
-    routes: Mutex<Routes>,
+    routes: RwLock<Routes>,
     other: Arc<dyn Packets>,
 }
 
@@ -55,7 +55,7 @@ impl Hub {
     pub fn new(socket: &UdpSocket, other: Arc<dyn Packets>) -> io::Result<Arc<Self>> {
         Ok(Arc::new(Self {
             socket: send::Socket::new(socket.try_clone()?)?,
-            routes: Mutex::default(),
+            routes: RwLock::default(),
             other,
         }))
     }
@@ -77,7 +77,7 @@ impl Hub {
     #[cfg(test)]
     pub fn player(&self, certificate: &[u8]) -> Option<Arc<Link>> {
         self.routes
-            .lock()
+            .read()
             .unwrap()
             .peers
             .values()
@@ -120,9 +120,7 @@ impl Hub {
         let (work, mut packets) = PacketQueue::channel();
         let link = Arc::new(Link {
             work,
-            window: window::Window::of(&device.connection)
-                .context("missing Play controller")?
-                .into(),
+            window: window::Window::of(&device.connection).context("missing Play controller")?,
             connection: device.connection.clone(),
             host: Arc::downgrade(&device.service),
             certificate: leaf.as_ref().to_vec(),
@@ -135,13 +133,12 @@ impl Hub {
             voice_track: Default::default(),
             inbox: Default::default(),
             desktop: Default::default(),
-            input: Mutex::new(Input {
-                opener,
-                clock_at: None,
-            }),
+            opener: Mutex::new(opener),
+            ids_changed: Default::default(),
+            roam_tx: tokio::sync::watch::channel(0).0,
         });
         link.output.bind(&link);
-        let mut routes = self.routes.lock().unwrap();
+        let mut routes = self.routes.write().unwrap();
         ensure!(
             !routes.peers.contains_key(&peer)
                 && ids.iter().all(|id| !routes.ids.contains_key(id))
@@ -160,14 +157,33 @@ impl Hub {
             // The guard wakes us on disconnect. Keep the listener's drain
             // open until this worker releases its last packet.
             let _stop = stop;
+            let mut clock_at = None;
             while let Some(mut packet) = PacketQueue::take(&mut packets) {
                 let Some(link) = owner.upgrade() else { break };
                 if link.closed.load(std::sync::atomic::Ordering::Acquire) {
                     break;
                 }
+                // Keep route-table writes and all calls into Quinn off
+                // the socket hook. Refresh even if the ring overwrote
+                // the packet that introduced the new id.
+                if link
+                    .ids_changed
+                    .swap(false, std::sync::atomic::Ordering::AcqRel)
+                {
+                    if !link.may_send() {
+                        continue;
+                    }
+                    let ids = link.opener.lock().unwrap().ids().collect();
+                    if !link.publish(Some(ids)) {
+                        link.connection
+                            .close(rubylight_native::wire::stream::close::AGAIN);
+                        break;
+                    }
+                }
                 let data = &mut packet.bytes[..packet.len];
                 match packet.direction {
-                    Direction::Receive(from) => link.receive(from, packet.at, data),
+                    Direction::Path(from, counter) => link.path(from, counter, packet.at, data),
+                    Direction::Receive(from) => link.control(from, packet.at, data, &mut clock_at),
                     Direction::Send(class) => {
                         let _ = link.output.send(class, 0, 0, data);
                     }
@@ -185,14 +201,9 @@ impl Hub {
             .as_ref()
             .is_some_and(|p| p.mic.is_some())
             && link.hello.role != role::SPEAKERS
-            && device
-                .service
-                .h
-                .config
-                .read()
-                .unwrap()
-                .boolean("stream_mic", true)
         {
+            // HELLO describes the transport. LAUNCH/RESUME and playout
+            // check the effective device and application overrides.
             reply.kinds.push(kind::MICROPHONE);
         }
         Ok(Some(Guard {
@@ -206,7 +217,7 @@ impl Packets for Hub {
     fn punched(&self, from: SocketAddr) -> Option<(bool, bool)> {
         self.other.punched(from)
     }
-    fn receive(&self, from: SocketAddr, kind: Packet, bytes: &[u8]) {
+    fn receive(&self, from: SocketAddr, kind: Packet, bytes: &mut [u8]) {
         if kind != Packet::Ours {
             return self.other.receive(from, kind, bytes);
         }
@@ -215,29 +226,33 @@ impl Packets for Hub {
         };
         let Some(link) = self
             .routes
-            .try_lock()
-            .ok()
-            .and_then(|routes| routes.ids.get(&header.connection)?.upgrade())
+            .read()
+            .unwrap()
+            .ids
+            .get(&header.connection)
+            .and_then(Weak::upgrade)
         else {
             return;
         };
         // Before proof, the only possible traffic is one fixed-size
         // path message. Keep other sources out of the media queue.
+        let peer = link.output.peer();
         if bytes.len() > dg::FIRST_DATAGRAM
-            || bytes.len() != dg::MIN_DATAGRAM + dg::PATH_BYTES && from != link.output.peer()
+            || bytes.len() != dg::MIN_DATAGRAM + dg::PATH_BYTES && from != peer
         {
             return;
         }
-        link.work
-            .push(Direction::Receive(from), link.output.now(), bytes);
+        link.receive(from, peer, link.output.now(), bytes);
     }
 
     fn try_send(&self, socket: &dyn AsyncUdpSocket, tx: &Transmit<'_>) -> io::Result<()> {
         let link = self
             .routes
-            .try_lock()
-            .ok()
-            .and_then(|routes| routes.peers.get(&tx.destination)?.upgrade());
+            .read()
+            .unwrap()
+            .peers
+            .get(&tx.destination)
+            .and_then(Weak::upgrade);
         match link {
             Some(link) => link.output.quic(socket, tx),
             None => self.other.try_send(socket, tx),
@@ -256,25 +271,21 @@ impl Drop for Guard {
     fn drop(&mut self) {
         let link = Arc::downgrade(&self.link);
         {
-            let mut routes = self.hub.routes.lock().unwrap();
+            let mut routes = self.hub.routes.write().unwrap();
             routes.ids.retain(|_, owner| !Weak::ptr_eq(&link, owner));
             routes.peers.retain(|_, owner| !Weak::ptr_eq(&link, owner));
         }
         self.link.disconnect();
         self.link.work.close();
-        self.link.input.lock().unwrap().opener.stop();
+        self.link.opener.lock().unwrap().stop();
         self.link.output.stop();
     }
-}
-
-struct Input {
-    opener: Opener,
-    clock_at: Option<u64>,
 }
 
 #[derive(Clone, Copy)]
 enum Direction {
     Receive(SocketAddr),
+    Path(SocketAddr, u64),
     Send(Class),
 }
 
@@ -328,7 +339,7 @@ impl PacketQueue {
 
 pub(crate) struct Link {
     work: PacketQueue,
-    window: std::sync::RwLock<Arc<window::Window>>,
+    window: Arc<window::Window>,
     connection: Connection,
     host: Weak<crate::Service>,
     certificate: Vec<u8>,
@@ -342,7 +353,9 @@ pub(crate) struct Link {
     voice_track: std::sync::atomic::AtomicU32,
     inbox: session::input::Inbox,
     desktop: session::desktop::Desktop,
-    input: Mutex<Input>,
+    opener: Mutex<Opener>,
+    ids_changed: std::sync::atomic::AtomicBool,
+    roam_tx: tokio::sync::watch::Sender<u64>,
 }
 
 fn distinct(ids: &[ConnectionId]) -> bool {
@@ -354,23 +367,26 @@ impl Link {
         butterpollo_stream::network::udp_peer(self.output.peer())
     }
 
-    // Only the packet worker advances ids. Guard::drop removes all routes
+    pub(crate) fn roam_watch(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.roam_tx.subscribe()
+    }
+
+    // Only the packet worker publishes ids. Guard::drop removes all routes
     // under the same lock, so a late packet cannot resurrect a closed link.
-    fn publish(self: &Arc<Self>, ids: Option<&Opener>) -> bool {
+    fn publish(self: &Arc<Self>, ids: Option<Vec<ConnectionId>>) -> bool {
         let Some(service) = self.host.upgrade() else {
             return false;
         };
         let Some(hub) = service.hub.as_ref() else {
             return false;
         };
-        let mut routes = hub.routes.lock().unwrap();
+        let mut routes = hub.routes.write().unwrap();
         let owner = Arc::downgrade(self);
         let ours = |l: &Weak<Link>| l.ptr_eq(&owner);
         if !routes.peers.values().any(ours) {
             return false;
         }
-        if let Some(opener) = ids {
-            let ids: Vec<_> = opener.ids().collect();
+        if let Some(ids) = ids {
             if !distinct(&ids)
                 || ids
                     .iter()
@@ -403,10 +419,7 @@ impl Link {
     }
 
     pub(crate) fn received_control(&self) {
-        self.window
-            .read()
-            .unwrap()
-            .received(std::time::Instant::now());
+        self.window.received(std::time::Instant::now());
     }
 
     /// Check the live certificate entry without allocating a Client for each
@@ -426,78 +439,109 @@ impl Link {
                     && !butterpollo_stream::invites::invited_expired(client)
             })
     }
-    fn receive(self: &Arc<Self>, from: SocketAddr, received_us: u64, packet: &mut [u8]) {
-        let mut input = self.input.lock().unwrap();
-        let Ok(opened) = input.opener.open(packet) else {
+    // Quinn lends us its datagram buffer. Open once, in place. The
+    // opener guard ends before any queue, wake or processing of a reply.
+    fn receive(
+        self: &Arc<Self>,
+        from: SocketAddr,
+        peer: SocketAddr,
+        received_us: u64,
+        packet: &mut [u8],
+    ) {
+        let Ok(opened) = self.opener.lock().unwrap().open(packet) else {
             return;
         };
-        if !self.may_send() {
+        let Some((head, _)) = PartHead::decode(opened.part) else {
+            return;
+        };
+        if self.closed.load(std::sync::atomic::Ordering::Acquire) {
             return;
         }
-        if opened.moved && !self.publish(Some(&input.opener)) {
-            drop(input);
-            self.connection
-                .close(rubylight_native::wire::stream::close::AGAIN);
+        if opened.moved {
+            self.ids_changed
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
+        if head.kind == kind::PATH {
+            if opened.may_answer_path(false) {
+                self.work.push(
+                    Direction::Path(from, opened.counter),
+                    received_us,
+                    opened.part,
+                );
+            }
+            return;
+        }
+        if from != peer {
+            return;
+        }
+        if !matches!(head.kind, kind::INPUT | kind::MICROPHONE) {
+            // Feedback decoding may allocate. Path, clock and resend can
+            // take a send turn, so only the worker handles those packets.
+            self.work
+                .push(Direction::Receive(from), received_us, opened.part);
             return;
         }
         let Some((head, part)) = Part::decode(opened.part, Side::Client) else {
             return;
         };
-        if let Part::Path(path) = part {
-            if opened.may_answer_path(false) {
-                drop(input);
-                let old = self.output.peer();
-                let migration = if self.current().is_some() {
-                    let Some(window) = window::Window::of(&self.connection) else {
-                        return;
-                    };
-                    Some((self.connection.remote_address(), window))
-                } else {
-                    None
-                };
-                let _ = self
-                    .output
-                    .check(from, opened.counter, path, migration.clone());
-                if self.output.peer() != old {
-                    if !self.publish(None) {
-                        self.connection
-                            .close(rubylight_native::wire::stream::close::AGAIN);
-                        return;
-                    }
-                    if let Some((_, window)) = migration {
-                        window.received(std::time::Instant::now());
-                        *self.window.write().unwrap() = window;
-                        self.roamed();
-                        self.heard(received_us);
-                    }
-                }
-            }
-            return;
-        }
-        if from != self.output.peer() {
-            return;
-        }
-        self.heard(received_us);
-        let received = self.output.start + std::time::Duration::from_micros(received_us);
-        self.window.read().unwrap().received(received);
+        // Injection and microphone playout recheck live authorization.
+        let at = self.arrival(received_us);
         match part {
-            Part::Sound(sound) if head.kind == kind::MICROPHONE => {
-                drop(input);
-                self.voice(head, sound);
+            Part::Sound(sound) => self.voice(head, sound),
+            Part::Input(part) if head.track == 0 => self.enqueue(at, head.epoch, part),
+            _ => {}
+        }
+    }
+
+    fn arrival(&self, received_us: u64) -> std::time::Instant {
+        self.heard(received_us);
+        let at = self.output.start + std::time::Duration::from_micros(received_us);
+        self.window.received(at);
+        at
+    }
+
+    fn path(self: &Arc<Self>, from: SocketAddr, counter: u64, received_us: u64, bytes: &[u8]) {
+        if !self.may_send() {
+            return;
+        }
+        let Some((_, Part::Path(path))) = Part::decode(bytes, Side::Client) else {
+            return;
+        };
+        let old = self.output.peer();
+        let migration = self
+            .current()
+            .is_some()
+            .then(|| self.connection.remote_address());
+        let _ = self.output.check(from, counter, path, migration);
+        if self.output.peer() != old {
+            if !self.publish(None) {
+                self.connection
+                    .close(rubylight_native::wire::stream::close::AGAIN);
+                return;
             }
-            Part::Input(part) if head.track == 0 => {
-                drop(input);
-                self.enqueue(received, head.epoch, part);
-            }
+            self.window.received(std::time::Instant::now());
+            self.roamed();
+            self.heard(received_us);
+        }
+    }
+
+    fn control(&self, from: SocketAddr, received_us: u64, part: &[u8], clock_at: &mut Option<u64>) {
+        if from != self.output.peer() || !self.may_send() {
+            return;
+        }
+        let Some((head, part)) = Part::decode(part, Side::Client) else {
+            return;
+        };
+        self.arrival(received_us);
+        match part {
             Part::Clock(mut clock) if head.flags & dg::CLOCK_ANSWER == 0 => {
-                if input.clock_at.is_some_and(|last| {
+                if clock_at.is_some_and(|last| {
                     received_us.saturating_sub(last)
                         < 1_000_000 / u64::from(dg::MAX_CLOCKS_PER_SECOND)
                 }) {
                     return;
                 }
-                input.clock_at = Some(received_us);
-                drop(input);
+                *clock_at = Some(received_us);
                 let mut reply = [0; dg::MIN_DATAGRAM + 24];
                 let at = dg::HEADER_BYTES + dg::PART_HEAD_BYTES;
                 reply[dg::HEADER_BYTES..at].copy_from_slice(
@@ -514,7 +558,6 @@ impl Link {
                 let _ = self.output.send(Class::Feedback, 0, 0, &mut reply);
             }
             Part::Feedback(report) => {
-                drop(input);
                 if self.output.feedback(&report, self.connection.rtt())
                     && let Some(active) = self.current()
                 {

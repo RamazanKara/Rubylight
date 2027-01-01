@@ -2,12 +2,51 @@
 use super::*;
 use nightjar_engine::input::event::TouchpadContact;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Contacts {
     slots: [Option<(u16, u32, What<'static>)>; 16],
 }
 
 impl Contacts {
+    pub(super) fn is_empty(&self) -> bool {
+        self.slots.iter().all(Option::is_none)
+    }
+    pub(super) fn absorb(&mut self, surface: u16, id: u32, what: What<'static>) {
+        let _ = self.set(surface, id, what);
+    }
+    pub(super) fn reconcile(
+        &self,
+        before: &Self,
+        device: u8,
+        replay: &mut std::collections::VecDeque<(u8, u16, What<'static>)>,
+    ) {
+        for (old, new) in before.slots.iter().zip(&self.slots) {
+            let same = matches!(
+                (old, new),
+                (Some((os, oid, _)), Some((ns, nid, _))) if (os, oid) == (ns, nid)
+            );
+            if let Some(&(old_s, _, mut old_w)) = old.as_ref()
+                && !same
+                && let What::Contact { action, .. } = &mut old_w
+                && *action != touch_event::HOVER
+            {
+                *action = touch_event::UP;
+                replay.push_back((device, old_s, old_w));
+            }
+            if let Some(&(new_s, _, mut new_w)) = new.as_ref() {
+                if !same {
+                    if let What::Contact { action, .. } = &mut new_w
+                        && *action != touch_event::HOVER
+                    {
+                        *action = touch_event::DOWN;
+                        replay.push_back((device, new_s, new_w));
+                    }
+                } else if matches!(old, Some((_, _, old_w)) if *old_w != new_w) {
+                    replay.push_back((device, new_s, new_w));
+                }
+            }
+        }
+    }
     fn set(&mut self, surface: u16, id: u32, mut what: What<'static>) -> Option<What<'static>> {
         let What::Contact {
             contact, action, ..

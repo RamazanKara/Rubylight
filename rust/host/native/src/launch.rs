@@ -203,7 +203,7 @@ fn play(
     };
     launch::start_stream(
         service.h.clone(),
-        device.peer.clone(),
+        device.peer(),
         request,
         resume,
         None,
@@ -356,7 +356,7 @@ impl Native<'_> {
         if let Some(refused) = negotiate::check(
             h,
             launch,
-            self.device.peer.peer,
+            self.device.peer().peer,
             &mut n,
             dolby,
             check,

@@ -146,6 +146,7 @@ const CLASSES: [Class; 7] = [
 pub(super) struct Output {
     peer: std::sync::RwLock<SocketAddr>,
     pub start: Instant,
+    pub picture_path: AtomicUsize,
     socket: Arc<Socket>,
     sealer: Sealer,
     order: Mutex<Order>,
@@ -161,6 +162,7 @@ impl Output {
             socket,
             peer: peer.into(),
             start: Instant::now(),
+            picture_path: Default::default(),
             sealer,
             order: Mutex::new(Order {
                 #[cfg(test)]
@@ -186,7 +188,7 @@ impl Output {
     pub fn bind(&self, link: &Arc<super::Link>) {
         let mut order = self.order.lock().unwrap();
         order.link = Some(Arc::downgrade(link));
-        order.window = Some(link.window.read().unwrap().clone());
+        order.window = Some(link.window.clone());
     }
 
     pub fn end_stream(&self) {
@@ -214,6 +216,14 @@ impl Output {
         self.files.start();
         order.playing = true;
         order.refresh(self.now());
+    }
+
+    pub fn set_bitrate(&self, rate_kbps: u32) {
+        let mut order = self.order.lock().unwrap();
+        if let Some((_, period)) = order.settings {
+            order.settings = Some((rate_kbps, period));
+        }
+        order.reports.set_bitrate(rate_kbps);
     }
 
     pub fn feedback(
@@ -406,8 +416,40 @@ impl Output {
 
 #[cfg(test)]
 impl Output {
+    pub(super) fn with_picture_turn(&self, check: impl FnOnce()) {
+        // A sender stalled in a picture syscall may hold the turn indefinitely.
+        std::thread::scope(|scope| {
+            let (ready, wait) = std::sync::mpsc::channel();
+            let (finish, done) = std::sync::mpsc::channel();
+            let worker = scope.spawn(move || {
+                let _turn = self.order.lock().unwrap();
+                ready.send(()).unwrap();
+                done.recv_timeout(Duration::from_secs(2)).is_ok()
+            });
+            wait.recv().unwrap();
+            check();
+            let _ = finish.send(());
+            assert!(
+                worker.join().unwrap(),
+                "control worker waited for a picture"
+            );
+        });
+    }
     pub(super) fn batches(&self) -> [usize; 2] {
         self.order.lock().unwrap().batches
+    }
+
+    pub(crate) fn configured_bitrate_kbps(&self) -> Option<u32> {
+        self.order.lock().unwrap().settings.map(|(kbps, _)| kbps)
+    }
+
+    pub(crate) fn report_max_kbps(&self) -> Option<u32> {
+        self.order
+            .lock()
+            .unwrap()
+            .reports
+            .max_bps()
+            .map(|bps| (bps / 1000) as u32)
     }
 
     pub(super) fn model_path(&self, standing: bool) {

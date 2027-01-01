@@ -47,6 +47,7 @@ mod pages;
 pub mod party_audio;
 pub mod pc_keyboard;
 pub(crate) mod pcs;
+pub mod timing;
 pub mod viewport_scale;
 pub use pcs::{DvrClipSource, DvrClips};
 mod plugins;
@@ -109,7 +110,6 @@ pub use library::{
 };
 use nightjar_policy::http::PcPower;
 pub use settings::{DISPLAY_CHOICES, overlay_metrics_list, overlay_size_list, pick_display_choice};
-pub(crate) use widgets::{name_field, slider_field};
 use widgets::*;
 pub use widgets::{Combo, Tone, field_name};
 pub(crate) use widgets::{
@@ -118,6 +118,7 @@ pub(crate) use widgets::{
     pin_key, pin_slots, primary_button, quiet_button, round_button, row, section, switch_shapes,
     toggle,
 };
+pub(crate) use widgets::{name_field, slider_field};
 /// The TV's warning for a stream above what its decoder is known to keep up with.
 pub mod tv_stream {
     pub use super::settings::{

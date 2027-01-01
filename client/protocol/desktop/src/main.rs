@@ -996,6 +996,8 @@ fn run(
     mcp_bridge_cli: cli::McpBridgeCli,
     restore_failed: Option<config::backup::RestoreError>,
 ) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    nightjar_core::timing::clean_previous_shares();
     let Some(mut app) = init_app_or_restart(
         launch,
         started,

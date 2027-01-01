@@ -58,7 +58,7 @@ impl Output {
         from: SocketAddr,
         counter: u64,
         path: Path,
-        migration: Option<(SocketAddr, Arc<crate::media::window::Window>)>,
+        migration: Option<SocketAddr>,
     ) -> Result<()> {
         self.turn(Class::Feedback, |order, now| {
             ensure!(!order.stopped);
@@ -156,7 +156,7 @@ impl Output {
             if split && !paths.checking[1].as_ref().is_some_and(ready) {
                 return Ok(());
             }
-            if let Some((remote, window)) = migration {
+            if let Some(remote) = migration {
                 let Some(rest) = paths.checking[0].as_ref().filter(|p| ready(p)) else {
                     return Ok(());
                 };
@@ -185,7 +185,6 @@ impl Output {
                     .map_or_else(Reports::default, |(kbps, period)| {
                         Reports::new(kbps, period)
                     });
-                order.window = Some(window);
                 self.quic_bytes.store(0, Ordering::Relaxed);
             }
             if split {
@@ -195,6 +194,7 @@ impl Output {
                 }
                 paths.proven[1] = Some(pic.proof);
                 paths.pictures = Some(pic.candidate);
+                self.picture_path.store(1, Ordering::Release);
             }
             paths.floor = paths.proven.iter().flatten().map(|p| p.counter).max();
             // The first confirmation earned exactly one reply too. A lost
@@ -204,6 +204,9 @@ impl Output {
             }
             if let Some(pic) = &paths.proven[1] {
                 self.reply(pic, Step::Moved, paths.pictures.as_ref())?;
+            }
+            if migration.is_some() {
+                order.refresh(now);
             }
             Ok(())
         })

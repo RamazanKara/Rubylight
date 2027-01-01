@@ -172,6 +172,12 @@ impl Running {
     }
 
     fn keyboard(&self) -> (nightjar_native::play::Driver, std::sync::mpsc::Sender<bool>) {
+        self.controls(false)
+    }
+    fn controls(
+        &self,
+        pad: bool,
+    ) -> (nightjar_native::play::Driver, std::sync::mpsc::Sender<bool>) {
         use crate::media::session::input_tests::script;
         self.recorder.record_inputs.store(true, Ordering::Release);
         let (send, receive) = std::sync::mpsc::channel();
@@ -182,9 +188,22 @@ impl Running {
             .play
             .start_input(move |now, sender| {
                 for down in receive.try_iter() {
+                    if pad && down {
+                        queue
+                            .offer_event(nightjar_engine::input::InputEvent::ControllerArrival {
+                                number: 0,
+                                kind: 2,
+                                capabilities: 0,
+                                supported_buttons: 0,
+                            })
+                            .unwrap();
+                        queue.offer_event(script(down)[5].clone()).unwrap();
+                    }
                     queue.offer_event(script(down)[0].clone()).unwrap();
                 }
-                queue.poll_into(now, false, false, false, sender).0
+                queue
+                    .poll_into(now, false, sender.offline(), false, sender)
+                    .0
             })
             .unwrap()
             .unwrap();
@@ -272,70 +291,111 @@ async fn native_stream_roam_while_holding_a_key_and_while_paused() {
 #[ignore = "real outages of 3, 15 and 40 seconds"]
 async fn native_stream_roam_after_outage() {
     for seconds in [3, 15, 40] {
-        let fixture = Fixture::new();
-        let mut line = Line::default();
-        let run = start_on(&fixture, 1, Output::default(), |addr| line.listen(addr)).await;
-        let play = &run.started.playback.play;
-        let old = play.answer().attachment;
-        let media = run.host.service.pipeline.clone().unwrap();
-        let mut poll = media.recorded_input(&fixture.host);
-        let (driver, send) = run.keyboard();
-        send.send(true).unwrap();
-        driver.waker().unpark();
-        until("down before cut", WAIT, || {
+        outage(seconds, false).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+#[ignore = "PC locks during a 15 second outage"]
+async fn native_stream_roam_locked_on_return() {
+    outage(15, true).await;
+}
+
+async fn outage(seconds: u64, locked: bool) {
+    let fixture = Fixture::new();
+    let mut line = Line::default();
+    let run = start_on(&fixture, 1, Output::default(), |addr| line.listen(addr)).await;
+    let play = &run.started.playback.play;
+    let old = play.answer().attachment;
+    let media = run.host.service.pipeline.clone().unwrap();
+    let mut poll = media.recorded_input(&fixture.host);
+    let (driver, send) = run.controls(true);
+    let held_reports = || {
+        run.recorder
+            .forwarded_inputs
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e,
+                    rubylight_wire::input::Input::Controller { buttons: 1, .. }
+                )
+            })
+            .count()
+    };
+    send.send(true).unwrap();
+    driver.waker().unpark();
+    until("down before cut", WAIT, || {
+        poll();
+        run.edges() == [true] && held_reports() > 0
+    })
+    .await;
+    let releases = || run.recorder.input_releases.load(Ordering::Acquire);
+    let before = releases();
+    line.generation.store(usize::MAX, Ordering::Release);
+    let cut = Instant::now();
+    while cut.elapsed() < Duration::from_secs(seconds) {
+        poll();
+        tokio::time::sleep(Duration::from_millis(8)).await;
+    }
+    let video = run.out.video.load(Ordering::Relaxed);
+    let audio = run.out.audio.load(Ordering::Relaxed);
+    assert!(
+        releases() > before,
+        "the host must release held keys on silence"
+    );
+    let reports = if locked { 0 } else { held_reports() };
+    if locked {
+        // The old workers have gone. The new input worker starts on
+        // the sign-in desktop, with the original key still down.
+        run.recorder.forwarded_inputs.lock().unwrap().clear();
+        run.recorder.screen_locked.store(true, Ordering::Release);
+    }
+    line.generation.store(1, Ordering::Release);
+    until(
+        "same session after line returns",
+        Duration::from_secs(8),
+        || {
             poll();
-            run.edges() == [true]
-        })
-        .await;
-        let releases = || run.recorder.input_releases.load(Ordering::Acquire);
-        let before = releases();
-        line.generation.store(usize::MAX, Ordering::Release);
-        let cut = Instant::now();
-        while cut.elapsed() < Duration::from_secs(seconds) {
-            poll();
-            tokio::time::sleep(Duration::from_millis(8)).await;
-        }
-        let video = run.out.video.load(Ordering::Relaxed);
-        let audio = run.out.audio.load(Ordering::Relaxed);
+            run.out.video.load(Ordering::Relaxed) > video + 10
+                && run.out.audio.load(Ordering::Relaxed) > audio + 10
+        },
+    )
+    .await;
+    let returned = play.answer().attachment;
+    assert_eq!((old.run, old.session), (returned.run, returned.session));
+    eprintln!("outage {seconds}s resumed={}", returned.id != old.id);
+    send.send(false).unwrap();
+    driver.waker().unpark();
+    let mark = Instant::now();
+    while mark.elapsed() < Duration::from_millis(250) {
+        poll();
+        tokio::time::sleep(Duration::from_millis(4)).await;
+    }
+    let edges = run.edges();
+    let restored = held_reports().saturating_sub(reports);
+    eprintln!(
+        "outage {seconds}s input={edges:?}, restored pad reports={restored}, host release calls={}",
+        releases() - before
+    );
+    if locked {
+        assert_ne!(returned.id, old.id);
         assert!(
-            releases() > before,
-            "the host must release held keys on silence"
+            run.recorder.forwarded_inputs.lock().unwrap().is_empty(),
+            "pre-lock input reached the sign-in desktop"
         );
-        line.generation.store(1, Ordering::Release);
-        until(
-            "same session after line returns",
-            Duration::from_secs(8),
-            || {
-                poll();
-                run.out.video.load(Ordering::Relaxed) > video + 10
-                    && run.out.audio.load(Ordering::Relaxed) > audio + 10
-            },
-        )
-        .await;
-        let returned = play.answer().attachment;
-        assert_eq!((old.run, old.session), (returned.run, returned.session));
-        eprintln!("outage {seconds}s resumed={}", returned.id != old.id);
-        send.send(false).unwrap();
-        driver.waker().unpark();
-        let mark = Instant::now();
-        while mark.elapsed() < Duration::from_millis(250) {
-            poll();
-            tokio::time::sleep(Duration::from_millis(4)).await;
-        }
-        let edges = run.edges();
-        eprintln!(
-            "outage {seconds}s input={edges:?}, host release calls={}",
-            releases() - before
-        );
+    } else {
+        assert!(restored > 0, "reassert the held pad on an unlocked desktop");
         assert_eq!(
             edges,
             [true, true, false],
             "reassert held state, then release on key up"
         );
-        run.gaps("outage");
-        drop(driver);
-        run.stop().await;
     }
+    run.gaps("outage");
+    drop(driver);
+    run.stop().await;
 }
 
 impl Running {
@@ -406,3 +466,1003 @@ async fn upload_across_move(punched: bool) {
 }
 
 mod transfer;
+
+/// Relay that can forward client packets from a second address while optionally
+/// dropping all host replies on that address (no QUIC PATH_RESPONSE, no Part::Path).
+struct DualRelay {
+    mode: Arc<AtomicUsize>,
+    task: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl Drop for DualRelay {
+    fn drop(&mut self) {
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+    }
+}
+
+impl DualRelay {
+    /// mode 0: bidirectional on `first`, mode 1: one-way on `second` (drops host replies),
+    /// mode 2: bidirectional on `second`.
+    fn listen(host: SocketAddr, first: &str, second: &str) -> (Self, SocketAddr) {
+        let local = super::super::super::socket();
+        local.set_nonblocking(true).unwrap();
+        let addr = local.local_addr().unwrap();
+        let local = Arc::new(UdpSocket::from_std(local).unwrap());
+        let mode = Arc::new(AtomicUsize::new(0));
+        let current = mode.clone();
+        let first = first.to_owned();
+        let second = second.to_owned();
+        let task = tokio::spawn(async move {
+            let a = Arc::new(UdpSocket::bind(first).await.unwrap());
+            a.connect(host).await.unwrap();
+            let b = Arc::new(UdpSocket::bind(second).await.unwrap());
+            b.connect(host).await.unwrap();
+            let client_addr: Arc<std::sync::Mutex<Option<SocketAddr>>> = Default::default();
+            for (slot, sock, allow_reply) in [(0usize, a.clone(), 0usize), (1, b.clone(), 2)] {
+                let (rx, tx, peer_slot, cur) =
+                    (sock, local.clone(), client_addr.clone(), current.clone());
+                tokio::spawn(async move {
+                    let mut packet = vec![0; 65536];
+                    while let Ok(n) = rx.recv(&mut packet).await {
+                        let m = cur.load(Ordering::Acquire);
+                        if (slot == 0 && m == 0) || (slot == 1 && m == allow_reply) {
+                            let target = *peer_slot.lock().unwrap();
+                            if let Some(target) = target {
+                                let _ = tx.send_to(&packet[..n], target).await;
+                            }
+                        }
+                    }
+                });
+            }
+            let mut data = vec![0; 65536];
+            loop {
+                let (n, client) = local.recv_from(&mut data).await.unwrap();
+                *client_addr.lock().unwrap() = Some(client);
+                if current.load(Ordering::Acquire) == 0 {
+                    let _ = a.send(&data[..n]).await;
+                } else {
+                    let _ = b.send(&data[..n]).await;
+                }
+            }
+        });
+        (
+            Self {
+                mode,
+                task: Some(task),
+            },
+            addr,
+        )
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn review_h1_unvalidated_quic_peer_trusted_in_route() {
+    use axum::{Extension, routing::post};
+    use butterpollo_stream::tls;
+    use rubylight_native::{
+        Request,
+        wire::{route::RouteRequest, stream::method},
+    };
+    let fixture = Fixture::new();
+    let _client = fixture.client(u32::MAX);
+    fixture.host.set_reconnect_fixture(Default::default());
+    let seen: Arc<std::sync::Mutex<Vec<SocketAddr>>> = Default::default();
+    let record = seen.clone();
+    let extra = axum::Router::new().route(
+        "/api/native/v1/workstation/apps",
+        post(move |Extension(peer): Extension<tls::Connection>| {
+            let record = record.clone();
+            async move {
+                record.lock().unwrap().push(peer.peer);
+                "{}"
+            }
+        }),
+    );
+    let routes = butterpollo_stream::paired_https::router(fixture.host.clone(), extra);
+    let (app, host) = super::super::super::desktop_with(&fixture, routes);
+    let (relay, relay_addr) = DualRelay::listen(
+        host.endpoint.local_addr().unwrap(),
+        "127.0.0.1:0",
+        "127.0.0.2:0",
+    );
+    let peer = super::super::super::Peer::new(&fixture, relay_addr).await;
+    let _answer = peer
+        .change(method::LAUNCH, 1, super::super::super::launch(app.id()))
+        .await;
+    let link = host
+        .service
+        .hub
+        .as_ref()
+        .unwrap()
+        .player(&fixture.host.identity.der)
+        .unwrap();
+    assert_eq!(link.peer().ip(), std::net::IpAddr::from([127, 0, 0, 1]));
+
+    // Switch relay to one-way spoof on 127.0.0.2 (all replies dropped: zero
+    // PATH_RESPONSE and zero Part::Path).
+    relay.mode.store(1, Ordering::Release);
+    let meta = RouteRequest {
+        verb: "POST".into(),
+        target: "/api/native/v1/workstation/apps".into(),
+        headers: vec![],
+        kind: Some("application/json".into()),
+        bytes: 2,
+    };
+    let req = Request {
+        method: method::ROUTE,
+        operation: 2,
+        json: meta.encode().unwrap().into_bytes(),
+        body: b"{}".to_vec(),
+    };
+    let conn = peer.conn.clone();
+    let _inflight = tokio::spawn(async move {
+        let _ = conn.request(&req, 1 << 20).await;
+    });
+    until("spoofed route reached handler", WAIT, || {
+        !seen.lock().unwrap().is_empty()
+    })
+    .await;
+    let observed = seen.lock().unwrap()[0];
+    assert_eq!(
+        observed.ip(),
+        link.peer().ip(),
+        "handler must see the proven peer IP ({}), not unvalidated spoofed QUIC remote ({observed})",
+        link.peer()
+    );
+    drop(peer);
+    host.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn review_h1_spoofed_packet_does_not_detach_window() {
+    use rubylight_native::{Request, wire::stream::method};
+    let fixture = Fixture::new();
+    let _client = fixture.client(u32::MAX);
+    fixture.host.set_reconnect_fixture(Default::default());
+    let routes = butterpollo_stream::paired_https::router(
+        fixture.host.clone(),
+        butterpollo_web::native_api::router(),
+    );
+    let (app, host) = super::super::super::desktop_with(&fixture, routes);
+    let (relay, relay_addr) = DualRelay::listen(
+        host.endpoint.local_addr().unwrap(),
+        "127.0.0.1:0",
+        "127.0.0.2:0",
+    );
+    let peer = super::super::super::Peer::new(&fixture, relay_addr).await;
+    let _answer = peer
+        .change(method::LAUNCH, 1, super::super::super::launch(app.id()))
+        .await;
+    let link = host
+        .service
+        .hub
+        .as_ref()
+        .unwrap()
+        .player(&fixture.host.identity.der)
+        .unwrap();
+    let before = crate::media::window::Window::of(&link.connection).unwrap();
+
+    // Send a 1-RTT packet from spoofed 127.0.0.2 so Quinn runs PathData::new.
+    relay.mode.store(1, Ordering::Release);
+    let conn = peer.conn.clone();
+    let spoof_call = tokio::spawn(async move {
+        let _ = conn
+            .request(
+                &Request {
+                    method: method::IDENTIFY,
+                    json: b"{}".to_vec(),
+                    ..Default::default()
+                },
+                0,
+            )
+            .await;
+    });
+    until("Quinn observed spoofed remote", WAIT, || {
+        link.connection.remote_address().ip() == std::net::IpAddr::from([127, 0, 0, 2])
+    })
+    .await;
+
+    // Real client sends next packet from 127.0.0.1 -> Quinn runs PathData::new again.
+    relay.mode.store(0, Ordering::Release);
+    let reply = peer.call(method::IDENTIFY, 0, serde_json::json!({})).await;
+    assert_eq!(reply.status, 200);
+    spoof_call.abort();
+
+    let after = crate::media::window::Window::of(&link.connection).unwrap();
+    assert!(
+        Arc::ptr_eq(&before, &after),
+        "spoofed 1-RTT migration detached the Play connection's Window"
+    );
+    drop(peer);
+    host.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn review_h1_roam_to_wan_invalidates_inflight_replay_and_push() {
+    use axum::{
+        Extension,
+        http::StatusCode,
+        routing::{get, post},
+    };
+    use butterpollo_stream::{network, tls};
+    use rubylight_native::{
+        Request,
+        push::path,
+        wire::{
+            datagram as dg,
+            record::{State, reason, resource},
+            route::RouteRequest,
+            stream::{self, method},
+        },
+    };
+    use rubylight_wire::{
+        aead_media::StreamRole,
+        native_media::{self, Handshake, Zeroizing, connection},
+    };
+
+    let fixture = Fixture::new();
+    let _client = fixture.client(u32::MAX);
+    fixture.host.set_reconnect_fixture(Default::default());
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let seen_peers: Arc<std::sync::Mutex<Vec<SocketAddr>>> = Default::default();
+    let (enter_hook, wait_hook, record_peers) =
+        (entered.clone(), release.clone(), seen_peers.clone());
+    let extra = axum::Router::new()
+        .route(
+            path(resource::SESSION).unwrap(),
+            get(|Extension(peer): Extension<tls::Connection>| async move {
+                match network::peer_reach(peer.peer) {
+                    network::Reach::Pc => (StatusCode::OK, "pc"),
+                    network::Reach::Lan => (StatusCode::OK, "lan"),
+                    network::Reach::Wan => (StatusCode::OK, "wan"),
+                }
+            }),
+        )
+        .route(
+            path(resource::GUESTS).unwrap(),
+            get(|Extension(peer): Extension<tls::Connection>| async move {
+                if network::peer_reach(peer.peer) <= network::Reach::Lan {
+                    (StatusCode::OK, "[]")
+                } else {
+                    (StatusCode::FORBIDDEN, "{}")
+                }
+            }),
+        )
+        .route(
+            "/api/native/v1/workstation/apps",
+            post(
+                move |Extension(peer): Extension<tls::Connection>, body: axum::body::Bytes| {
+                    let enter = enter_hook.clone();
+                    let wait = wait_hook.clone();
+                    let record = record_peers.clone();
+                    async move {
+                        record.lock().unwrap().push(peer.peer);
+                        if body.as_ref() == b"wait" {
+                            enter.notify_one();
+                            wait.notified().await;
+                        }
+                        if network::peer_reach(peer.peer) <= network::Reach::Lan {
+                            (StatusCode::OK, "ok")
+                        } else {
+                            (StatusCode::FORBIDDEN, "wan")
+                        }
+                    }
+                },
+            ),
+        );
+    let routes = butterpollo_stream::paired_https::router(fixture.host.clone(), extra);
+    let (app, host) = super::super::super::desktop_with(&fixture, routes);
+    let host_addr = host.endpoint.local_addr().unwrap();
+
+    // Connect directly on 127.0.0.1 with an explicit client endpoint we can rebind
+    // to 127.77.1.1 (Reach::Wan) and prove via Part::Path.
+    let (ciphers, fastest) = native_media::ciphers();
+    let suite = native_media::choose(ciphers, fastest).unwrap();
+    let mut offers = super::super::super::hello();
+    offers.kinds.push(dg::kind::PATH);
+    let mut client_ep = rubylight_native::endpoint(
+        std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+        None,
+        Arc::new(()),
+    )
+    .unwrap();
+    client_ep.set_default_client_config(
+        rubylight_native::client_config(
+            crate::identity(&fixture.host).unwrap(),
+            Some(&fixture.host.identity.der),
+            false,
+        )
+        .unwrap(),
+    );
+    let conn = rubylight_native::Connection::new(
+        client_ep
+            .connect(host_addr, "localhost")
+            .unwrap()
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let mut urgent = conn.open(stream::URGENT).await.unwrap();
+    let mut raw = vec![];
+    assert!(offers.encode_into(&mut raw));
+    urgent.write_record(&raw).await.unwrap();
+    let host_hello = rubylight_native::wire::hello::HostHello::decode(
+        urgent.read_record(&mut raw).await.unwrap(),
+    )
+    .unwrap();
+    let context = Handshake {
+        alpn: rubylight_native::wire::ALPN,
+        client_leaf: &fixture.host.identity.der,
+        host_leaf: &fixture.host.identity.der,
+        admitted: true,
+        resumed: false,
+        suite,
+        nonce: &host_hello.nonce,
+    }
+    .exporter_context()
+    .unwrap();
+    let mut key = Zeroizing::new([0; 32]);
+    conn.export_media(&context, &mut key).unwrap();
+    let (sealer, mut opener) = connection(key, suite, StreamRole::Client, host_addr);
+
+    // Launch Play on 127.0.0.1 (Reach::Pc).
+    let launch_req = Request {
+        method: method::LAUNCH,
+        operation: 1,
+        json: serde_json::to_vec(&super::super::super::launch(app.id())).unwrap(),
+        body: vec![],
+    };
+    assert_eq!(conn.request(&launch_req, 0).await.unwrap().status, 200);
+    let link = host
+        .service
+        .hub
+        .as_ref()
+        .unwrap()
+        .player(&fixture.host.identity.der)
+        .unwrap();
+    assert_eq!(network::peer_reach(link.peer()), network::Reach::Pc);
+
+    // Subscribe to SESSION (changes Pc -> Wan) and GUESTS (403 on Wan).
+    let sub_req = Request {
+        method: method::SUBSCRIBE,
+        json: serde_json::json!({"resources": [resource::SESSION, resource::GUESTS]})
+            .to_string()
+            .into_bytes(),
+        ..Default::default()
+    };
+    assert_eq!(conn.request(&sub_req, 0).await.unwrap().status, 200);
+    let mut state_stream = tokio::time::timeout(WAIT, conn.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(state_stream.kind(), stream::STATE);
+    let mut buf = vec![];
+    for expected in [
+        (resource::SESSION, &b"pc"[..]),
+        (resource::GUESTS, &b"[]"[..]),
+    ] {
+        let rec = tokio::time::timeout(WAIT, state_stream.read_record(&mut buf))
+            .await
+            .unwrap()
+            .unwrap();
+        let Some(State::Changed { resource, json, .. }) = State::decode(rec) else {
+            panic!("expected initial Changed");
+        };
+        assert_eq!((resource, json), expected);
+    }
+
+    let make_route = |op: u64, body: &[u8]| {
+        let meta = RouteRequest {
+            verb: "POST".into(),
+            target: "/api/native/v1/workstation/apps".into(),
+            headers: vec![],
+            kind: Some("application/json".into()),
+            bytes: body.len() as u64,
+        };
+        Request {
+            method: method::ROUTE,
+            operation: op,
+            json: meta.encode().unwrap().into_bytes(),
+            body: body.to_vec(),
+        }
+    };
+
+    // Completed LAN/PC operation 10 succeeds and replays while still on PC.
+    let done_req = make_route(10, b"done");
+    assert_eq!(conn.request(&done_req, 1 << 20).await.unwrap().status, 200);
+    assert_eq!(conn.request(&done_req, 1 << 20).await.unwrap().status, 200);
+
+    // Start in-flight operation 11 on PC and wait until handler is running.
+    let wait_req = make_route(11, b"wait");
+    let inflight_conn = conn.clone();
+    let inflight = tokio::spawn(async move { inflight_conn.request(&wait_req, 1 << 20).await });
+    tokio::time::timeout(WAIT, entered.notified())
+        .await
+        .unwrap();
+
+    // Rebind client QUIC socket to 127.77.1.1 (Reach::Wan) and prove the media path.
+    let wan_udp = std::net::UdpSocket::bind("127.77.1.1:0").unwrap();
+    let wan_send = wan_udp.try_clone().unwrap();
+    let (path_tx, mut path_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(8);
+    #[derive(Debug)]
+    struct PathSink(tokio::sync::mpsc::Sender<Vec<u8>>);
+    impl rubylight_native::Packets for PathSink {
+        fn receive(
+            &self,
+            _: SocketAddr,
+            kind: rubylight_native::wire::sort::Packet,
+            bytes: &mut [u8],
+        ) {
+            if kind == rubylight_native::wire::sort::Packet::Ours {
+                let _ = self.0.try_send(bytes.to_vec());
+            }
+        }
+    }
+    rubylight_native::rebind(&client_ep, wan_udp, Arc::new(PathSink(path_tx))).unwrap();
+    let cand = sealer.candidate(host_addr).unwrap();
+    let seal_path = |step: dg::Step, token: [u8; 16]| {
+        let mut pkt = [0u8; dg::MIN_DATAGRAM + dg::PATH_BYTES];
+        let at = dg::HEADER_BYTES + dg::PART_HEAD_BYTES;
+        pkt[dg::HEADER_BYTES..at].copy_from_slice(
+            &dg::PartHead {
+                kind: dg::kind::PATH,
+                ..Default::default()
+            }
+            .encode(),
+        );
+        pkt[at..at + dg::PATH_BYTES].copy_from_slice(
+            &dg::Path {
+                step,
+                class: dg::Class::Rest,
+                token,
+            }
+            .encode(),
+        );
+        let mut batch = sealer.claim_for(&cand, 1).unwrap();
+        batch.seal(&mut pkt).unwrap();
+        pkt
+    };
+    let probe = seal_path(dg::Step::Probe, [9; 16]);
+    wan_send.send_to(&probe, host_addr).unwrap();
+    // Ensure Quinn also delivers a packet from 127.77.1.1.
+    let id_reply = conn
+        .request(
+            &Request {
+                method: method::IDENTIFY,
+                json: b"{}".to_vec(),
+                ..Default::default()
+            },
+            0,
+        )
+        .await
+        .unwrap();
+    assert_eq!(id_reply.status, 200);
+    let mut challenge_pkt = tokio::time::timeout(WAIT, path_rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let opened = opener.open(&mut challenge_pkt).unwrap();
+    let Some((_, dg::Part::Path(ch))) = dg::Part::decode(opened.part, dg::Side::Host) else {
+        panic!("expected Path Challenge");
+    };
+    assert_eq!(ch.step, dg::Step::Challenge);
+    let confirm = seal_path(dg::Step::Confirm, ch.token);
+    wan_send.send_to(&confirm, host_addr).unwrap();
+    until("media peer moved to 127.77.1.1 (WAN)", WAIT, || {
+        link.peer().ip() == std::net::IpAddr::from([127, 77, 1, 1])
+    })
+    .await;
+
+    // 1. In-flight PC operation must be cancelled by grant_changed without waiting for release.
+    let inflight_result = tokio::time::timeout(Duration::from_secs(2), inflight)
+        .await
+        .expect("in-flight operation must terminate promptly after roam to WAN")
+        .unwrap();
+    assert!(
+        inflight_result.is_err(),
+        "in-flight PC operation must be reset/cancelled on roam to WAN"
+    );
+    release.notify_one();
+
+    // 2. Cached replay of operation 10 and OPERATION status must both return 403 on WAN.
+    assert_eq!(conn.request(&done_req, 1 << 20).await.unwrap().status, 403);
+    let status_req = Request {
+        method: method::OPERATION,
+        operation: 10,
+        json: b"{}".to_vec(),
+        body: vec![],
+    };
+    assert_eq!(
+        conn.request(&status_req, 1 << 20).await.unwrap().status,
+        403
+    );
+
+    // 3. Push subscriptions must immediately re-evaluate for WAN (SESSION -> "wan", GUESTS -> Ended).
+    let mut saw_wan = false;
+    let mut saw_guests_ended = false;
+    for _ in 0..4 {
+        let rec = tokio::time::timeout(Duration::from_secs(2), state_stream.read_record(&mut buf))
+            .await
+            .expect("push must re-evaluate promptly after roam")
+            .unwrap();
+        match State::decode(rec).unwrap() {
+            State::Changed {
+                resource: resource::SESSION,
+                revision: 2,
+                json: b"wan",
+                ..
+            } => saw_wan = true,
+            State::SubscriptionEnded {
+                resource: resource::GUESTS,
+                reason: reason::NO_RIGHT,
+            } => saw_guests_ended = true,
+            other => panic!("unexpected state record after WAN roam: {other:?}"),
+        }
+        if saw_wan && saw_guests_ended {
+            break;
+        }
+    }
+    assert!(saw_wan && saw_guests_ended);
+
+    drop(urgent);
+    drop(conn);
+    host.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn review_h1_spoof_from_wan_to_pc_cannot_escalate_and_pc_to_wan_narrows() {
+    use axum::{Extension, routing::post};
+    use butterpollo_stream::{network, tls};
+    use rubylight_native::{
+        Request,
+        wire::{route::RouteRequest, stream::method},
+    };
+    for (initial, spoof, expected_reach) in [
+        ("127.77.1.1:0", "127.0.0.1:0", network::Reach::Wan),
+        ("127.0.0.1:0", "127.77.1.1:0", network::Reach::Wan),
+    ] {
+        let fixture = Fixture::new();
+        let _client = fixture.client(u32::MAX);
+        fixture.host.set_reconnect_fixture(Default::default());
+        let seen: Arc<std::sync::Mutex<Vec<SocketAddr>>> = Default::default();
+        let record = seen.clone();
+        let extra = axum::Router::new().route(
+            "/api/native/v1/workstation/apps",
+            post(move |Extension(peer): Extension<tls::Connection>| {
+                let record = record.clone();
+                async move {
+                    record.lock().unwrap().push(peer.peer);
+                    "{}"
+                }
+            }),
+        );
+        let routes = butterpollo_stream::paired_https::router(fixture.host.clone(), extra);
+        let (app, host) = super::super::super::desktop_with(&fixture, routes);
+        let (relay, relay_addr) =
+            DualRelay::listen(host.endpoint.local_addr().unwrap(), initial, spoof);
+        let peer = super::super::super::Peer::new(&fixture, relay_addr).await;
+        let _answer = peer
+            .change(method::LAUNCH, 1, super::super::super::launch(app.id()))
+            .await;
+
+        relay.mode.store(1, Ordering::Release);
+        let meta = RouteRequest {
+            verb: "POST".into(),
+            target: "/api/native/v1/workstation/apps".into(),
+            headers: vec![],
+            kind: Some("application/json".into()),
+            bytes: 2,
+        };
+        let req = Request {
+            method: method::ROUTE,
+            operation: 2,
+            json: meta.encode().unwrap().into_bytes(),
+            body: b"{}".to_vec(),
+        };
+        let conn = peer.conn.clone();
+        let _inflight = tokio::spawn(async move {
+            let _ = conn.request(&req, 1 << 20).await;
+        });
+        until("route reached handler", WAIT, || {
+            !seen.lock().unwrap().is_empty()
+        })
+        .await;
+        let observed = seen.lock().unwrap()[0];
+        assert_eq!(
+            network::peer_reach(observed),
+            expected_reach,
+            "initial={initial} spoof={spoof} saw {observed}"
+        );
+        drop(peer);
+        host.shutdown().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn review_h2_released_key_during_outage_is_not_repressed() {
+    let fixture = Fixture::new();
+    let mut line = Line::default();
+    let run = start_on(&fixture, 1, Output::default(), |addr| line.listen(addr)).await;
+    let media = run.host.service.pipeline.clone().unwrap();
+    let mut poll = media.recorded_input(&fixture.host);
+    let (driver, send) = run.keyboard();
+
+    send.send(true).unwrap();
+    driver.waker().unpark();
+    until("key held before outage", WAIT, || {
+        poll();
+        run.edges() == [true]
+    })
+    .await;
+
+    let before_releases = run.recorder.input_releases.load(Ordering::Acquire);
+    line.generation.store(usize::MAX, Ordering::Release);
+    let cut = Instant::now();
+    while cut.elapsed() < Duration::from_millis(1300) {
+        poll();
+        tokio::time::sleep(Duration::from_millis(8)).await;
+    }
+    assert!(
+        run.recorder.input_releases.load(Ordering::Acquire) > before_releases,
+        "host must release held keys on 1 s silence"
+    );
+
+    // Player releases the key while the line is still cut.
+    send.send(false).unwrap();
+    driver.waker().unpark();
+    tokio::time::sleep(Duration::from_millis(40)).await;
+
+    // Line returns on path 1; the already-released key must NEVER be pressed again.
+    let video = run.out.video.load(Ordering::Relaxed);
+    line.generation.store(1, Ordering::Release);
+    until("media returned", WAIT, || {
+        poll();
+        run.out.video.load(Ordering::Relaxed) > video + 5
+    })
+    .await;
+    let settle = Instant::now();
+    while settle.elapsed() < Duration::from_millis(250) {
+        poll();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(
+        run.edges(),
+        [true],
+        "key released during outage must not be re-pressed on return"
+    );
+    drop(driver);
+    run.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn review_h2_outage_drops_queued_events_and_restores_only_held_controls() {
+    use nightjar_engine::input::InputEvent as E;
+    use rubylight_wire::input::Input;
+
+    let fixture = Fixture::new();
+    let mut line = Line::default();
+    let run = start_on(&fixture, 1, Output::default(), |addr| line.listen(addr)).await;
+    let media = run.host.service.pipeline.clone().unwrap();
+    let mut poll = media.recorded_input(&fixture.host);
+    run.recorder.record_inputs.store(true, Ordering::Release);
+    let (send, receive) = std::sync::mpsc::channel::<E>();
+    let mut queue = nightjar_gamestream::input::InputQueue::for_events(u32::MAX);
+    let driver = run
+        .started
+        .playback
+        .play
+        .start_input(move |now, sender| {
+            for event in receive.try_iter() {
+                queue.offer_event(event).unwrap();
+            }
+            queue
+                .poll_into(now, false, sender.offline(), false, sender)
+                .0
+        })
+        .unwrap()
+        .unwrap();
+
+    // Hold key A (0x41) and mouse button 1 before the cut.
+    send.send(E::Keyboard {
+        key_code: 0x8041,
+        down: true,
+        modifiers: 0,
+        flags: 0,
+    })
+    .unwrap();
+    send.send(E::MouseButton {
+        button: 1,
+        down: true,
+    })
+    .unwrap();
+    driver.waker().unpark();
+    until("initial held controls reached host", WAIT, || {
+        poll();
+        let events = run.recorder.forwarded_inputs.lock().unwrap();
+        events.iter().any(|e| {
+            matches!(
+                e,
+                Input::Keyboard {
+                    key: 0x41,
+                    down: true,
+                    ..
+                }
+            )
+        }) && events.iter().any(|e| {
+            matches!(
+                e,
+                Input::MouseButton {
+                    button: 1,
+                    down: true
+                }
+            )
+        })
+    })
+    .await;
+
+    let before_releases = run.recorder.input_releases.load(Ordering::Acquire);
+    line.generation.store(usize::MAX, Ordering::Release);
+    let cut = Instant::now();
+    while cut.elapsed() < Duration::from_millis(1300) {
+        poll();
+        tokio::time::sleep(Duration::from_millis(8)).await;
+    }
+    assert!(run.recorder.input_releases.load(Ordering::Acquire) > before_releases);
+    run.recorder.forwarded_inputs.lock().unwrap().clear();
+
+    // During the outage: release A and mouse button 1, tap B, scroll, move, paste text,
+    // and press+hold C (0x43).
+    for ev in [
+        E::Keyboard {
+            key_code: 0x8041,
+            down: false,
+            modifiers: 0,
+            flags: 0,
+        },
+        E::MouseButton {
+            button: 1,
+            down: false,
+        },
+        E::Keyboard {
+            key_code: 0x8042,
+            down: true,
+            modifiers: 0,
+            flags: 0,
+        },
+        E::Keyboard {
+            key_code: 0x8042,
+            down: false,
+            modifiers: 0,
+            flags: 0,
+        },
+        E::Scroll { amount: 120 },
+        E::MouseMove { dx: 40, dy: -15 },
+        E::Text(b"stale outage text".to_vec()),
+        E::Keyboard {
+            key_code: 0x8043,
+            down: true,
+            modifiers: 0,
+            flags: 0,
+        },
+    ] {
+        send.send(ev).unwrap();
+    }
+    driver.waker().unpark();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let video = run.out.video.load(Ordering::Relaxed);
+    line.generation.store(1, Ordering::Release);
+    until("still-held C restored after outage", WAIT, || {
+        poll();
+        run.out.video.load(Ordering::Relaxed) > video + 5
+            && run
+                .recorder
+                .forwarded_inputs
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| {
+                    matches!(
+                        e,
+                        Input::Keyboard {
+                            key: 0x43,
+                            down: true,
+                            ..
+                        }
+                    )
+                })
+    })
+    .await;
+    let settle = Instant::now();
+    while settle.elapsed() < Duration::from_millis(200) {
+        poll();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let after = run.recorder.forwarded_inputs.lock().unwrap().clone();
+    assert!(
+        !after.iter().any(|e| matches!(
+            e,
+            Input::Keyboard {
+                key: 0x41 | 0x42,
+                ..
+            } | Input::MouseButton { .. }
+                | Input::Scroll { .. }
+                | Input::Relative { .. }
+                | Input::Text(_)
+        )),
+        "released or queued outage events must not replay after return: {after:?}"
+    );
+
+    drop(driver);
+    run.stop().await;
+}
+
+async fn outage_security_event(user_switch: bool) {
+    let fixture = Fixture::new();
+    fixture
+        .host
+        .config
+        .write()
+        .unwrap()
+        .values
+        .insert("ping_timeout".into(), "1000".into());
+    let mut line = Line::default();
+    let run = start_on(&fixture, 1, Output::default(), |addr| line.listen(addr)).await;
+    let play = &run.started.playback.play;
+    let old = play.answer().attachment;
+    let media = run.host.service.pipeline.clone().unwrap();
+    let mut poll = media.recorded_input(&fixture.host);
+    let (driver, send) = run.controls(true);
+    let held_reports = || {
+        run.recorder
+            .forwarded_inputs
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e,
+                    rubylight_wire::input::Input::Controller { buttons: 1, .. }
+                )
+            })
+            .count()
+    };
+
+    send.send(true).unwrap();
+    driver.waker().unpark();
+    until("key and pad held before cut", WAIT, || {
+        poll();
+        run.edges() == [true] && held_reports() > 0
+    })
+    .await;
+
+    let releases = || run.recorder.input_releases.load(Ordering::Acquire);
+    let before = releases();
+    line.generation.store(usize::MAX, Ordering::Release);
+    let cut = Instant::now();
+    until(
+        "workers released into Entry::Lost",
+        Duration::from_secs(4),
+        || {
+            poll();
+            fixture.host.sessions.lock().unwrap().idle()
+        },
+    )
+    .await;
+    assert!(
+        releases() > before,
+        "host must release held input on silence"
+    );
+
+    // PC locks+unlocks or switches user and returns while the session is in Entry::Lost.
+    if user_switch {
+        run.recorder
+            .session_disconnected
+            .store(true, Ordering::Release);
+    } else {
+        run.recorder.screen_locked.store(true, Ordering::Release);
+    }
+    let event_wait = Instant::now();
+    while event_wait.elapsed() < Duration::from_millis(400) {
+        poll();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    if user_switch {
+        run.recorder
+            .session_disconnected
+            .store(false, Ordering::Release);
+    } else {
+        run.recorder.screen_locked.store(false, Ordering::Release);
+    }
+    run.recorder.forwarded_inputs.lock().unwrap().clear();
+
+    // Keep line cut past Nightjar's ~3.65 s migrate window so it reconnects via RESUME.
+    while cut.elapsed() < Duration::from_millis(4300) {
+        poll();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    let video = run.out.video.load(Ordering::Relaxed);
+    let audio = run.out.audio.load(Ordering::Relaxed);
+    line.generation.store(1, Ordering::Release);
+    until(
+        "session resumed after outage security event",
+        Duration::from_secs(8),
+        || {
+            poll();
+            run.out.video.load(Ordering::Relaxed) > video + 10
+                && run.out.audio.load(Ordering::Relaxed) > audio + 10
+        },
+    )
+    .await;
+    let returned = play.answer().attachment;
+    assert_eq!((old.run, old.session), (returned.run, returned.session));
+    assert_ne!(returned.id, old.id, "must recover through RESUME");
+
+    let mark = Instant::now();
+    while mark.elapsed() < Duration::from_millis(250) {
+        poll();
+        tokio::time::sleep(Duration::from_millis(4)).await;
+    }
+    assert!(
+        run.recorder.forwarded_inputs.lock().unwrap().is_empty(),
+        "pre-outage held key/pad must not replay after {} during outage: {:?}",
+        if user_switch {
+            "user switch"
+        } else {
+            "lock+unlock"
+        },
+        *run.recorder.forwarded_inputs.lock().unwrap()
+    );
+    drop(driver);
+    run.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn review_m5_lock_unlock_during_outage_revokes_saved_lease() {
+    outage_security_event(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn review_m5_user_switch_during_outage_revokes_saved_lease() {
+    outage_security_event(true).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn review_l2_plan_bitrate_survives_roam() {
+    let fixture = Fixture::new();
+    let run = start(&fixture, 1, Output::default()).await;
+    let play = &run.started.playback.play;
+    let mut plan = play.answer().plan;
+    plan.pictures[0].bitrate_kbps = 4_000;
+    let active = run.link.current().unwrap();
+    let revised = active
+        .revise(
+            &run.link,
+            rubylight_native_api::stream::PlanRequest {
+                attachment: play.answer().attachment,
+                plan,
+            },
+        )
+        .ok()
+        .unwrap();
+    assert_eq!(revised.plan.pictures[0].bitrate_kbps, 4_000);
+    assert_eq!(run.link.output.configured_bitrate_kbps(), Some(4_000));
+    assert_eq!(run.link.output.report_max_kbps(), Some(4_000));
+    run.signal(2);
+    run.moving(false).await;
+    assert_eq!(
+        run.link.output.configured_bitrate_kbps(),
+        Some(4_000),
+        "PLAN bitrate must survive roaming instead of reverting to initial launch bitrate"
+    );
+    assert_eq!(
+        run.link.output.report_max_kbps(),
+        Some(4_000),
+        "rebuilt Reports after roaming must keep the PLAN-revised bitrate ceiling"
+    );
+    run.stop().await;
+}

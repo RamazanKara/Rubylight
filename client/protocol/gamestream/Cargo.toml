@@ -10,7 +10,7 @@ rust-version.workspace = true
 test-support = ["nightjar-engine/test-support", "dep:rustls"]
 
 [dependencies]
-nightjar-engine = { path = "../engine" }
+nightjar-engine = { path = "../engine", default-features = false }
 nightjar-policy = { path = "../policy" }
 rubylight-protocol = { path = "../core" }
 rubylight-wire = { path = "../wire", features = ["video-fec"] }

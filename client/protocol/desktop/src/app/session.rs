@@ -10,7 +10,11 @@ pub(crate) use runtime::{PendingEnd, StreamDiskIo, StreamEnd, TimerResolution};
 use runtime::{REASON_WAIT, StreamAgain, save_stream_settings};
 
 fn numbered_macro(saved: &shortcuts::Shortcuts, digit: usize) -> Option<&shortcuts::Shortcut> {
-    saved.data.iter().filter(|s| !s.steps.is_empty()).nth(digit.checked_sub(1)?)
+    saved
+        .data
+        .iter()
+        .filter(|s| !s.steps.is_empty())
+        .nth(digit.checked_sub(1)?)
 }
 
 #[test]
@@ -1485,6 +1489,28 @@ impl App {
         let device = startup::duo_inner(display);
         streaming.follow_monitor(window, renderer, device);
         streaming.follow_display(streaming.picture_display(device));
+        if let Some(event) = streaming.shared.timing.event() {
+            use nightjar_core::timing::Event;
+            match event {
+                Event::Recording => {
+                    streaming.show_toast(tr("Recording timings · Stop in Diagnostics or Help"))
+                }
+                Event::Consent => streaming.show_toast(tr("Include Nightjar timings?")),
+                Event::Failed => streaming.show_toast(tr("Couldn’t prepare the report.")),
+                Event::Saved(path) => {
+                    #[cfg(any(target_os = "ios", target_os = "tvos"))]
+                    if !crate::ios_bridge::share_file(window, &path) {
+                        streaming.show_toast(tr("Couldn’t prepare the report."));
+                    }
+                    #[cfg(not(any(target_os = "ios", target_os = "tvos")))]
+                    if let Some(dir) = path.parent()
+                        && crate::logfile::show_folder(dir).is_err()
+                    {
+                        streaming.show_toast(path.display().to_string());
+                    }
+                }
+            }
+        }
         if streaming.export_statistics {
             streaming.save_statistics(&self.store.dir().join("statistics"));
         }

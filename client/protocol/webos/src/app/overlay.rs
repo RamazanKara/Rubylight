@@ -599,9 +599,7 @@ impl<'a> App<'a> {
         };
         let question = match page {
             MenuPage::Confirm(exit) => stream_menu::Page::Confirm(exit).question(leaving),
-            MenuPage::ConfirmDisconnect => {
-                stream_menu::Page::ConfirmDisconnect.question(leaving)
-            }
+            MenuPage::ConfirmDisconnect => stream_menu::Page::ConfirmDisconnect.question(leaving),
             _ => None,
         };
         let back = Some(back_hint.as_str());
@@ -890,6 +888,12 @@ impl<'a> App<'a> {
                     // Asked in the row's place.
                     MenuPage::Confirm(_) | MenuPage::ConfirmDisconnect => {}
                     MenuPage::Doctor => {
+                        use nightjar_desktop_ui::ui::timing::{Export, show};
+                        if let Some(press) =
+                            show(ui, running.timing.view(), Export::Pc, focus_first)
+                        {
+                            running.timing.press(press);
+                        }
                         if let Some(diagnosis) = &diagnosis {
                             doctor_action = nightjar_desktop_ui::ui::doctor_card::show(
                                 ui,

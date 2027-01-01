@@ -1678,3 +1678,28 @@ fn native_connection_requires_the_paired_listing() {
         );
     }
 }
+
+#[test]
+fn timing_report_requires_an_advertised_version_and_stream_rights() {
+    let host = HostCapabilities::from_server_info_xml(include_str!(
+        "../../../../app/src/test/resources/protocol/rubylight-30-serverinfo.xml"
+    ))
+    .unwrap();
+    for (feature, view, want) in [
+        ("stream.timing_v1", true, true),
+        ("stream.timing_v1", false, false),
+        ("stream.timing_v2", true, false),
+    ] {
+        let caps:NativeCapabilities=serde_json::from_value(serde_json::json!({
+            "api_version":1,"host":{"name":"RL","version":"9.0.0","unique_id":"rl"},
+            "features":[feature],"permissions":{"list":true,"view":view,"launch":false,"host_control":false}
+        })).unwrap();
+        let known = host.with_native(&caps);
+        assert_eq!(known.has(Feature::TimingReport), want);
+        assert_eq!(
+            HostCapabilities::from_versioned_json(&known.to_versioned_json().unwrap())
+                .has(Feature::TimingReport),
+            want
+        );
+    }
+}

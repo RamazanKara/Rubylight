@@ -24,7 +24,7 @@ pub trait Packets: Debug + Send + Sync + 'static {
     fn try_send(&self, socket: &dyn AsyncUdpSocket, transmit: &Transmit<'_>) -> io::Result<()> {
         socket.try_send(transmit)
     }
-    fn receive(&self, _from: SocketAddr, _kind: Packet, _bytes: &[u8]) {}
+    fn receive(&self, _from: SocketAddr, _kind: Packet, _bytes: &mut [u8]) {}
 }
 impl Packets for () {}
 
@@ -63,7 +63,7 @@ fn filter(packets: &dyn Packets, bytes: &mut [u8], meta: &mut RecvMeta) {
     let mut kept = 0;
     for start in (0..meta.len).step_by(meta.stride.max(1)) {
         let end = (start + meta.stride).min(meta.len);
-        let part = &bytes[start..end];
+        let part = &mut bytes[start..end];
         let kind = match packets.punched(meta.addr) {
             Some((proven, awaited)) => sort::punched(part, proven, awaited),
             None => sort::listening(part),
@@ -124,7 +124,7 @@ mod tests {
         fn punched(&self, _: SocketAddr) -> Option<(bool, bool)> {
             Some((self.0, false))
         }
-        fn receive(&self, _: SocketAddr, kind: Packet, _: &[u8]) {
+        fn receive(&self, _: SocketAddr, kind: Packet, _: &mut [u8]) {
             assert!(self.0 && kind == Packet::Ours)
         }
     }

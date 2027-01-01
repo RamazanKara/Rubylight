@@ -5,6 +5,7 @@
   import PageHeader from '../components/PageHeader.svelte';
   import ConnectionHelp from '../components/help/ConnectionHelp.svelte';
   import GraphicsCheckPanel from '../components/help/GraphicsCheckPanel.svelte';
+  import TimingReportPanel from '../components/help/TimingReportPanel.svelte';
   import SupportBundlePanel from '../components/help/SupportBundlePanel.svelte';
   import LogAnalysisPanel from '../components/maintenance/LogAnalysisPanel.svelte';
   import { session } from '../lib/session.svelte';
@@ -16,10 +17,11 @@
   <PageHeader title="Help" subtitle="Connection, log findings and how to report a problem.">
     {#snippet actions()}<Button href="/troubleshoot" icon="maintenance">Troubleshoot</Button>{/snippet}
   </PageHeader>
+  <TimingReportPanel />
+  <SupportBundlePanel metadata={session.metadata} />
   <ConnectionHelp metadata={session.metadata} />
   <LogAnalysisPanel />
   {#if !macHost}<GraphicsCheckPanel />{/if}
-  <SupportBundlePanel metadata={session.metadata} />
   <footer class="about-footer">
     <span>Rubylight{#if session.metadata?.version}{' '}<span class="num">{session.metadata.version}</span>{/if} · GPL-3.0</span>
     <span class="about-links">

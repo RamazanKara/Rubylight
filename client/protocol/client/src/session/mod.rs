@@ -85,6 +85,15 @@ impl InputHandle {
 }
 
 impl Session {
+    /// One report per connection, independent of where the menu lives.
+    pub fn timing(&self) -> Arc<crate::timing::Report> {
+        self.parts
+            .shared
+            .timing
+            .get_or_init(Default::default)
+            .clone()
+    }
+
     fn from_parts(parts: Parts) -> Self {
         Self {
             #[cfg(feature = "native-connection")]

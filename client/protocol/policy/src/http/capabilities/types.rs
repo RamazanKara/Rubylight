@@ -147,6 +147,7 @@ pub enum Feature {
     /// this stream's time and steps its bitrate down for this stream on request. Known only
     /// after [`super::HostCapabilities::with_native`], and only with View or Launch.
     StreamDoctorV2,
+    TimingReport,
     /// Launch curtain (`LaunchCurtainVersion`, or native `session.launch_curtain`): a launch may
     /// ask with `rlLaunchCurtain=1` for the start's state (0x5548), so the client keeps its own
     /// screen over the stream until the game's window is in front. Only while the host's
@@ -242,7 +243,7 @@ pub enum Feature {
 }
 
 impl Feature {
-    pub const ALL: [Feature; 93] = [
+    pub const ALL: [Feature; 94] = [
         Feature::Permissions,
         Feature::OtpPairing,
         Feature::Clipboard,
@@ -307,6 +308,7 @@ impl Feature {
         Feature::StreamDvr,
         Feature::AwayWakeRelay,
         Feature::StreamDoctorV2,
+        Feature::TimingReport,
         Feature::LaunchCurtain,
         Feature::AutoRateCheck,
         Feature::HubSync,
@@ -540,6 +542,7 @@ pub struct Evidence {
     pub wake_relay_offered: bool,
     /// `stream.doctor_v2` in native features, with View or Launch.
     pub stream_doctor_offered: bool,
+    pub timing_report_offered: bool,
     /// -1 without `LaunchCurtainVersion`: the host does not follow a game's start for a curtain.
     pub launch_curtain_version: i32,
     /// `session.launch_curtain` in native features.

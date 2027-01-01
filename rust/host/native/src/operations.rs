@@ -77,7 +77,8 @@ pub(super) fn file_grant(device: &Device) -> Result<Hash> {
 
 fn grant_with(device: &Device, file: bool) -> Result<Hash> {
     ensure!(device.authorized());
-    let mut client = butterpollo_web::native_api::caller(&device.service.h, &device.peer())
+    let peer = device.peer();
+    let mut client = butterpollo_web::native_api::caller(&device.service.h, &peer)
         .map_err(|_| anyhow::anyhow!("device revoked"))?;
     // Starting the media worker updates presence. It changes no right.
     client.extra.remove("last_seen");
@@ -87,8 +88,14 @@ fn grant_with(device: &Device, file: bool) -> Result<Hash> {
         .operations
         .grant_checks
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let (reach, outside_home) = crate::device::peer_strictness(peer.local, peer.peer);
+    let reach = match reach {
+        butterpollo_stream::network::Reach::Pc => 0u8,
+        butterpollo_stream::network::Reach::Lan => 1u8,
+        butterpollo_stream::network::Reach::Wan => 2u8,
+    };
     let config = device.service.h.config.read().unwrap();
-    let caller = (client, device.peer.second_screen);
+    let caller = (client, device.peer.second_screen, reach, outside_home);
     let bytes = if file {
         // Changes to unrelated encoder, display or UI options do not
         // revoke a running transfer. Keep the operation cache independent.
@@ -240,7 +247,18 @@ impl Operations {
         } else {
             let meta = RouteRequest::decode(&request.json)
                 .map_err(|code| anyhow::anyhow!("invalid route ({code})"))?;
-            if matches!(meta.verb.as_str(), "GET" | "HEAD") {
+            // The report has its own resumable cursor. Never cache a handle or
+            // replay a pre-revocation result after discard or expiry.
+            if matches!(meta.verb.as_str(), "GET" | "HEAD")
+                || meta
+                    .target
+                    .split('?')
+                    .next()
+                    .is_some_and(|p| p.trim_start_matches('/') == "api/native/v1/stream/timing")
+            {
+                if meta.verb == "POST" && request.operation == 0 {
+                    return Ok(route::refuse(StatusCode::BAD_REQUEST));
+                }
                 return route::dispatch(device, request, end).await;
             }
             meta.target.split('?').next().unwrap_or_default().into()

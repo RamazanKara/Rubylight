@@ -1,5 +1,7 @@
 # Third-party code
 
+On 2027-01-01 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) added timing report support to Nightjar's Moonlight Android paths (Cameron Gutman and contributors, GPL-3.0) and the host's PyroWave sender (joemossjr16). [NOTICE](../NOTICE) lists the files.
+
 On 2027-01-01 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) shared the Nightjar input drain derived from [moonlight-common-c](https://github.com/moonlight-stream/moonlight-common-c), Cameron Gutman and contributors, GPL-3.0. [NOTICE](../NOTICE) lists the files.
 
 On 2027-01-01 [RamazanKara’s Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) added optional native Play to Nightjar’s Android launch, roaming, recovery, shared audio and session paths from [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) and [moonlight-common-c](https://github.com/moonlight-stream/moonlight-common-c), Cameron Gutman and contributors, GPL-3.0. [NOTICE](../NOTICE) lists the files.

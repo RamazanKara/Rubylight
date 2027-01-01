@@ -77,6 +77,7 @@ struct Demo {
     fold: Option<safe_area::Duo>,
     /// A sub-page's title, when one is up.
     sub_page: Option<&'static str>,
+    timing: Option<nightjar_policy::timing::View>,
     /// A question before something that ends the stream or the game.
     asked: Option<Page>,
     notice: Option<&'static str>,
@@ -160,6 +161,7 @@ impl Demo {
             safe: safe_area::SafeAreaInsets::ZERO,
             fold: None,
             sub_page: None,
+            timing: None,
             asked: None,
             notice: None,
             host_update: None,
@@ -328,6 +330,7 @@ impl Demo {
             "Open World"
         };
         let title = match (self.sub_page, state.view()) {
+            (Some("Overlay & diagnostics"), _) => tr("Overlay & diagnostics"),
             (Some(title), _) => title,
             (None, View::More) => tr("More"),
             (None, View::Module) => tab_label(state.tab),
@@ -363,6 +366,24 @@ impl Demo {
                 let focus_first = ctx.memory(|m| m.focused().is_none());
                 if !self.usb_list.is_empty() {
                     crate::ui::usb_devices::panel_list(ui, &self.usb_list, focus_first);
+                } else if let Some(view) = self.timing {
+                    use crate::ui::timing::{Export, show};
+                    let export = match self.form {
+                        FormFactor::Phone => Export::Share,
+                        FormFactor::Tv => Export::Pc,
+                        _ => Export::Save,
+                    };
+                    show(ui, view, export, focus_first);
+                    if self.form != FormFactor::Tv {
+                        for (icon, label) in [
+                            (glyphs::Icon::ClipboardDown, tr("Copy stats")),
+                            (glyphs::Icon::File, tr("Stream & device diagnostics")),
+                            (glyphs::Icon::Pulse, tr("Why did my stream stutter?")),
+                            (glyphs::Icon::Help, tr("Report a problem")),
+                        ] {
+                            menu_style::action(ui, icon, label, None);
+                        }
+                    }
                 } else if self.sub_page == Some(HELP) {
                     let quit = crate::config::GamepadQuitCombo::default();
                     let style = glyphs::Style::Xbox;

@@ -136,21 +136,24 @@ impl Registry {
             })
     }
 
+    /// Tie the receipt to this seat while admission still owns the
+    /// registry lock. A simultaneous kick cannot recreate the old start.
+    fn track_seat(&self, instance: &dyn Instance, holder: &super::PlayerLaunch, slot: usize) {
+        use crate::quit::starts::Kind as StartKind;
+        let kind = if holder.background {
+            StartKind::Background(holder.session)
+        } else {
+            StartKind::Coop(holder.session)
+        };
+        if let Some(end) =
+            instance.session(|s| Some(s.slots.get(slot)?.seat.as_ref()?.ended_at.clone()))
+        {
+            self.starts.seated(&holder.client, &holder.id, kind, end);
+        }
+    }
+
     fn admit_game(&self, request: Admission) -> Result<Seat, Refusal> {
         let (session, slot) = self.admit_session(request.config, Source::Device(&request))?;
-        if let Some(instance) = self.instance(session) {
-            use crate::quit::starts::Kind as StartKind;
-            let kind = match request.game.kind() {
-                Kind::Coop => StartKind::Coop(session),
-                Kind::Background => StartKind::Background(session),
-            };
-            self.starts.seated(
-                &request.client.uuid,
-                request.launch,
-                kind,
-                instance.session(|s| s.end_time()),
-            );
-        }
         Ok(Seat {
             session,
             slot: slot.expect("a device always takes a seat"),
@@ -255,7 +258,9 @@ impl Registry {
                 let holder = entry.holders.get_mut(slot).ok_or_else(|| {
                     Refusal::unavailable(format!("the session has no slot {slot}"))
                 })?;
-                *holder = Some(super::PlayerLaunch::new(id, request));
+                let launch = super::PlayerLaunch::new(id, request);
+                self.track_seat(entry.instance.as_ref(), &launch, slot);
+                *holder = Some(launch);
 
                 tracing::info!(session = id, ?kind, slot, client = %client.name, title = %app.name, "Co-op helper: a player joined");
                 Ok((id, Some(slot)))
@@ -442,8 +447,12 @@ impl Registry {
                     .map_err(|error| refused(format!("{error:#}")))?
                     .into();
                 let mut holders = vec![None; players];
+                let mut state = self.lock();
+                if let Some(holder) = &first {
+                    self.track_seat(instance.as_ref(), holder, 0);
+                }
                 holders[0] = first;
-                self.lock().sessions.insert(
+                state.sessions.insert(
                     id,
                     Entry {
                         instance,

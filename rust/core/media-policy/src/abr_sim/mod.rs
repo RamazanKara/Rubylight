@@ -109,6 +109,8 @@ struct StreamCfg {
     width: u32,
     height: u32,
     fps: u32,
+    /// Use the optional GF(2^16) packetizer in a paired comparison.
+    gf16: bool,
     /// The client says it is on Wi-Fi (`clientWireless`, which stock Moonlight does not send):
     /// route pacing keeps twice the bitrate.
     wireless: bool,
@@ -158,6 +160,7 @@ impl Default for StreamCfg {
             width: 1920,
             height: 1080,
             fps: 60,
+            gf16: false,
             wireless: false,
             away: false,
             port_mbps: 0,
@@ -313,9 +316,15 @@ struct Run {
 }
 
 fn simulate(sc: &Scenario, seed: u64) -> Run {
+    simulate_with_drain(sc, seed, 0)
+}
+
+/// In the paired comparison, finish pending pictures on both sides. Count
+/// the same interval of download traffic even when a drain was requested.
+fn simulate_with_drain(sc: &Scenario, seed: u64, drain_us: u64) -> Run {
     let base = Instant::now();
     let end_us = sc.duration_ms * 1_000;
-    let seconds = sc.duration_ms.div_ceil(1_000) as usize;
+    let seconds = (end_us + drain_us).div_ceil(1_000_000) as usize;
     let mut link = Link::new(sc.link.clone(), seed);
     let mut agenda = Agenda::default();
     let mut streams: Vec<Stream> = (0..sc.stream.count)
@@ -333,9 +342,16 @@ fn simulate(sc: &Scenario, seed: u64) -> Run {
         .collect();
     let mut queue = Vec::new();
     let mut now = 0;
+    let mut downloaded = None;
     while let Some(((due, _), (who, event))) = agenda.due.pop_first()
-        && due < end_us
+        && due < end_us + drain_us
     {
+        if due >= end_us {
+            downloaded.get_or_insert_with(|| downloads.iter().map(|d| d.delivered_bytes).sum());
+            if matches!(event, Event::Capture) {
+                continue;
+            }
+        }
         // A block's fate can be settled before its last packet is sent.
         now = due.max(now);
         while queue.len() as u64 * QUEUE_EVERY_US <= now {
@@ -361,7 +377,8 @@ fn simulate(sc: &Scenario, seed: u64) -> Run {
                     .sum()
             })
             .collect(),
-        download_bytes: downloads.iter().map(|d| d.delivered_bytes).sum(),
+        download_bytes: downloaded
+            .unwrap_or_else(|| downloads.iter().map(|d| d.delivered_bytes).sum()),
     }
 }
 

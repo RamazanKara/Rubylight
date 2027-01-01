@@ -1,49 +1,52 @@
-//! One direction through abr_sim's router and socket. Pair the loss draws by traffic
-//! kind: a file changes the queue and the available CPU, never the seed of a picture.
+//! One direction through abr_sim's router and socket. Pair the loss draws by
+//! traffic kind. Both directions on a radio offer to the same Link, in time order.
 
 use super::{
     super::{
-        Agenda, Download, Event, Who,
+        Agenda, DOWNLOAD_FROM_US, Download, Event, Who,
         link::{Fate, Link},
         stream::Socket,
     },
-    Case, END, WIRE,
+    Case, WIRE,
 };
-use rubylight_wire::native_budget::{Budget, Class, Flight, Path};
-use std::collections::VecDeque;
-
-pub(super) type Samples = Vec<(u64, Option<u64>)>;
+use rubylight_wire::native_budget::{Air, Budget, Class, Flight, Grant, Path};
+use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 
 pub(super) struct Report {
     pub path: Path,
-    pub samples: Samples,
+    pub samples: Vec<(u64, Option<u64>)>,
     pub stride: u16,
 }
 
-/// A 50 ms feedback interval with the path's minimum one-way delay. A gap
-/// report runs independently, at the arrival of the first following shard.
 pub(super) struct Pipe {
+    end: u64,
     pub send: Budget,
     pub path: Path,
-    link: Link,
+    pub link: Rc<RefCell<Link>>,
     picture: Link,
     other: Link,
     bulk: Link,
-    socket: Socket,
+    data: Socket,
+    control_socket: Option<Socket>,
     flight: VecDeque<(u64, u64)>,
     flying: u64,
     control: VecDeque<(u64, u64)>,
-    samples: Samples,
+    sequence: u64,
+    samples: Vec<(u64, Option<u64>)>,
     stride: u16,
     low: u64,
+    high: u64,
     previous: u64,
+    last_arrival: u64,
+    delivery_bps: u64,
     pub drops: [u64; 2],
-    pub foreground: u64,
+    foreground: u64,
     pub file_bytes: u64,
-    pub longest: u64,
+    longest: u64,
     last: u64,
     pub usb: u64,
-    download: Download,
+    pub download: Download,
+    pub pending_ack: Option<(u64, u64)>,
     agenda: Agenda,
 }
 
@@ -51,34 +54,55 @@ impl Pipe {
     pub fn new(case: Case, up: bool) -> Self {
         let cfg = case.link(up);
         let seed = case.seed() ^ u64::from(up);
-        let clean = super::super::LinkCfg {
-            loss_ppm: 0,
-            burst_in_ppm: 0,
-            ..cfg.clone()
-        };
-        let path = Self::probe(case, up, 0);
-        let train_bps = path.measured_bps;
-        let mut send = Budget::new(if up { 1024 } else { 32768 });
-        send.feedback(0, path);
+        let mut send = Budget::new(if up { 4096 } else { 32768 });
+        let buffer = if up { 0 } else { case.buffer() };
+        let control = (case.stress != "internet").then_some(buffer);
+        send.receiver(buffer, control);
+        let mut path = Path::default();
+        if case.stress != "page" {
+            // A pre-flight train, counting only received packets. No such
+            // measurement is available at the instant an address changes.
+            let mut probe = Link::new(cfg.clone(), seed);
+            let mut received = 0;
+            let mut last = 0;
+            for _ in 0..32 {
+                if let Fate::Arrived(at) = probe.offer(0, WIRE) {
+                    received += WIRE;
+                    last = at;
+                }
+            }
+            path.measured_bps =
+                (received * 8_000_000).div_ceil(last.saturating_sub(cfg.base_delay_us(0)).max(1));
+            path.rtt_us = 2 * cfg.base_delay_us(0);
+            send.feedback(0, path);
+        }
         let mut agenda = Agenda::default();
         if cfg.downloads > 0 {
-            agenda.add(300_000, Who::Download(0), Event::Send);
+            agenda.add(DOWNLOAD_FROM_US, Who::Download(0), Event::Send);
         }
         Self {
+            end: case.end(),
             send,
             path,
-            link: Link::new(clean, seed),
+            link: Rc::new(RefCell::new(Link::new(cfg.clone(), seed))),
             picture: Link::new(cfg.clone(), seed),
             other: Link::new(cfg.clone(), seed ^ 20),
             bulk: Link::new(cfg, seed ^ 30),
-            socket: Socket::new(if up { 0 } else { case.buffer() }, seed),
+            data: Socket::new(buffer, seed),
+            control_socket: control.map(|kib| Socket::new(kib, seed ^ 21)),
             flight: VecDeque::new(),
             flying: 0,
             control: VecDeque::new(),
+            sequence: 0,
             samples: Vec::new(),
-            stride: (train_bps / (WIRE * 160)).div_ceil(380).max(1) as u16,
+            stride: (u64::from(case.mbps) * 1_000_000 / (WIRE * 160))
+                .div_ceil(340)
+                .max(1) as u16,
             low: u64::MAX,
+            high: 0,
             previous: 0,
+            last_arrival: 0,
+            delivery_bps: 0,
             drops: [0; 2],
             foreground: 0,
             file_bytes: 0,
@@ -86,46 +110,23 @@ impl Pipe {
             last: 0,
             usb: 0,
             download: Download::new(),
+            pending_ack: None,
             agenda,
         }
     }
 
-    fn probe(case: Case, up: bool, now: u64) -> Path {
-        let cfg = case.link(up);
-        let clean = super::super::LinkCfg {
-            loss_ppm: 0,
-            burst_in_ppm: 0,
-            ..cfg.clone()
-        };
-        let seed = case.seed() ^ u64::from(up);
-        // A pre-flight train, including the link model's whole-us serialization
-        // rounding. No access to queue length or capacity in the sending policy.
-        let mut probe = Link::new(clean, seed);
-        let mut last = 0;
-        for _ in 0..32 {
-            if let Fate::Arrived(at) = probe.offer(now, WIRE) {
-                last = at;
-            }
-        }
-        let train_bps = (32 * WIRE * 8_000_000).div_ceil(last - now - cfg.base_delay_us(now));
-        Path {
-            measured_bps: train_bps,
-            rtt_us: 2 * cfg.base_delay_us(now),
-            ..Path::default()
-        }
-    }
-
-    pub fn reset(&mut self, case: Case, up: bool, now: u64) {
+    pub fn reset(&mut self) {
         self.samples.clear();
         self.flight.clear();
         self.control.clear();
         self.flying = 0;
+        self.pending_ack = None;
         self.low = u64::MAX;
+        self.high = 0;
         self.previous = 0;
-        // MOVE is the moment of path confirmation. No propagation or
-        // serialization measurement from the previous address survives.
-        self.path = Self::probe(case, up, now);
-        self.send.feedback(now, self.path);
+        self.last_arrival = 0;
+        self.delivery_bps = 0;
+        self.path = Path::default();
     }
 
     pub fn cross_traffic(&mut self, now: u64) {
@@ -137,7 +138,7 @@ impl Pipe {
                 self.download.heard(at, what);
             }
             self.download
-                .send(at, who, &mut self.link, &mut self.agenda);
+                .send(at, who, &mut self.link.borrow_mut(), &mut self.agenda);
         }
     }
 
@@ -148,20 +149,36 @@ impl Pipe {
         track: u16,
         picture: u32,
         bytes: u64,
-    ) -> Option<u64> {
-        let sequence = self.send.next_sequence().unwrap();
-        self.send.sent(now, track, picture, class, bytes as u32);
-        if now < END && !class.bulk() {
+    ) -> (u64, Option<u64>) {
+        let sequence = if class.quic() {
+            self.send.quic_sent(now, class, bytes as u32);
+            0
+        } else {
+            self.send
+                .media(now, track, picture, class, bytes as u32, || {
+                    let seq = self.sequence;
+                    self.sequence += 1;
+                    Ok::<_, ()>(seq)
+                })
+                .unwrap()
+        };
+        if now < self.end && !class.bulk() {
             self.foreground += bytes;
         }
         let loss = match class {
             Class::Picture | Class::Parity => &mut self.picture,
-            Class::File | Class::Usb => &mut self.bulk,
+            Class::File | Class::Usb | Class::Answer => &mut self.bulk,
             _ => &mut self.other,
         };
-        let arrival = match self.link.offer(now, bytes) {
-            Fate::Arrived(at) if !loss.loses() => {
-                let read = self.socket.read_us(at);
+        let mut link = self.link.borrow_mut();
+        let arrival = match link.offer_with(now, bytes, Some(loss)) {
+            Fate::Arrived(at) => {
+                let socket = if class < Class::Resend || class == Class::Answer {
+                    self.control_socket.as_mut().unwrap_or(&mut self.data)
+                } else {
+                    &mut self.data
+                };
+                let read = socket.read_us(at);
                 self.drops[1] += u64::from(read.is_none());
                 read
             }
@@ -169,30 +186,52 @@ impl Pipe {
                 self.drops[0] += 1;
                 None
             }
-            _ => None,
+            Fate::Lost => None,
         };
+        if let Some(at) = arrival {
+            // Fastest observed dispersion of successive arrivals. A batch
+            // read on wakeup has no measurable spacing.
+            if self.last_arrival > 0 && at > self.last_arrival {
+                self.delivery_bps = self
+                    .delivery_bps
+                    .max(bytes * 8_000_000 / (at - self.last_arrival));
+            }
+            self.last_arrival = self.last_arrival.max(at);
+            let delay = at - now - link.base_delay_us(now);
+            self.low = self.low.min(delay);
+            self.high = self.high.max(delay);
+        }
         if !class.quic() && sequence.is_multiple_of(u64::from(self.stride)) {
             self.samples.push((sequence, arrival));
-            if let Some(at) = arrival {
-                self.low = self.low.min(at - now - self.link.base_delay_us(now));
-            }
         }
-        arrival
+        (sequence, arrival)
     }
 
-    pub fn report(&mut self) -> Option<(u64, Report)> {
+    pub fn report(&mut self, peer: Option<Air>) -> Option<(u64, Report)> {
         let samples = std::mem::take(&mut self.samples);
-        let at = samples.iter().filter_map(|s| s.1).max()?;
-        assert!(samples.len() <= 480);
+        let at = samples
+            .iter()
+            .filter_map(|s| s.1)
+            .max()?
+            .max(self.last_arrival);
+        assert!(samples.len() <= 480, "{}", samples.len());
         let path = Path {
-            measured_bps: self.path.measured_bps,
-            rtt_us: 2 * self.link.base_delay_us(at) + self.low,
+            measured_bps: if self.path.measured_bps == 0 {
+                self.delivery_bps
+            } else {
+                self.path.measured_bps
+            },
+            delivery_bps: self.delivery_bps,
+            peer,
+            rtt_us: 2 * self.link.borrow().base_delay_us(at) + self.low,
             variation_us: self.low.abs_diff(self.previous),
-            growing: self.low > self.previous + 1_000,
+            growing: self.low > self.previous + 1_000 || self.high > 3_000,
             standing: self.low >= 2_000,
         };
         self.previous = self.low;
         self.low = u64::MAX;
+        self.high = 0;
+        self.delivery_bps = 0;
         Some((
             at,
             Report {
@@ -214,37 +253,58 @@ impl Pipe {
         if self.send.window(now, class, flight).writable < bytes {
             return false;
         }
-        self.control.push_back((now + self.path.rtt_us, bytes));
+        self.control.push_back((
+            now + self
+                .path
+                .rtt_us
+                .max(2 * self.link.borrow().base_delay_us(now)),
+            bytes,
+        ));
         true
     }
 
-    /// Model QUIC ACK/loss by flight (one RTT per batch). A lost file byte must
-    /// be sent again out of the same saturated offer and earns no useful credit.
-    pub fn bulk(&mut self, now: u64, class: Class, grant: u64, offer: u64) -> bool {
-        while let Some(&(due, bytes)) = self.flight.front()
-            && due <= now
+    pub fn ack(&mut self, through: u64) {
+        while let Some(&(sent, bytes)) = self.flight.front()
+            && sent <= through
         {
             self.flying -= bytes;
             self.flight.pop_front();
         }
+    }
+
+    /// A timeout can require a probe even when file data has no window.
+    pub fn probe_due(&mut self, now: u64) -> bool {
+        if let Some(expired) = now.checked_sub((3 * self.path.rtt_us).max(50_000))
+            && self.flight.front().is_some_and(|p| p.0 <= expired)
+        {
+            self.ack(expired);
+            return true;
+        }
+        false
+    }
+
+    /// Cumulative ACKs travel on the opposite path. Lost bytes earn no useful credit.
+    pub fn bulk(&mut self, now: u64, grant: Grant, offer: u64) -> bool {
+        let class = grant.class;
         let flight = Flight {
             in_flight: self.flying,
             queued: 0,
         };
-        let room = self
-            .send
-            .window(now, class, flight)
-            .bytes
-            .saturating_sub(self.flying);
-        let bytes = if class == Class::Usb { 512 } else { WIRE };
-        let count = (room.min(grant) / bytes).min(offer);
+        let room = self.send.window(now, class, flight).writable;
+        let bytes = if class == Class::Usb {
+            512
+        } else {
+            self.send.file_datagram(WIRE)
+        };
+        let count = (room.min(grant.bytes) / bytes)
+            .min(offer)
+            .min(grant.packets as u64);
         if count == 0 {
             return false;
         }
-        let mut ack = now + self.path.rtt_us;
         for _ in 0..count {
-            if let Some(at) = self.offer(now, class, 0, 0, bytes) {
-                ack = ack.max(at + self.link.base_delay_us(at));
+            if let Some(at) = self.offer(now, class, 0, 0, bytes).1 {
+                self.pending_ack = Some((at, now));
                 if class == Class::File {
                     self.longest = self.longest.max(at.saturating_sub(self.last));
                     self.last = at;
@@ -256,19 +316,24 @@ impl Pipe {
             self.usb += count;
         }
         self.flying += count * bytes;
-        self.flight.push_back((ack, count * bytes));
+        self.flight.push_back((now, count * bytes));
         true
     }
 
-    /// Independent denominator: even idle, blocked and lost file slots count
-    /// against us. Use the actual serialized capacity, never our window estimate.
-    pub fn files(&self, mbps: u32) -> (u64, u64) {
-        let capacity = END / (WIRE * 8).div_ceil(u64::from(mbps)) * WIRE;
-        let slack = capacity
-            .saturating_sub(self.foreground + self.usb * 512 + self.download.delivered_bytes);
+    pub fn files(&self, download_bytes: u64) -> (u64, u64) {
+        let link = self.link.borrow();
+        let capacity = (0..self.end / 1000)
+            .step_by(200)
+            .map(|ms| {
+                (self.end - ms * 1_000).min(200_000)
+                    / (WIRE * 8000).div_ceil(u64::from(link.nominal_kbps(ms)))
+                    * WIRE
+            })
+            .sum::<u64>();
+        let slack = capacity.saturating_sub(self.foreground + self.usb * 512 + download_bytes);
         (
             self.file_bytes * 1_000 / slack.max(1),
-            self.longest.max(END.saturating_sub(self.last)),
+            self.longest.max(self.end.saturating_sub(self.last)),
         )
     }
 }

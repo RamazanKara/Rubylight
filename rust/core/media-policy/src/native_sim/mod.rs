@@ -6,9 +6,8 @@ mod baseline;
 mod direct;
 mod path;
 
-use super::{LATE_US, LinkCfg, Rng, Scenario, StreamCfg, simulate};
+use super::{LATE_US, LinkCfg, Rng, Scenario, StreamCfg, simulate_with_drain};
 use crate::{
-    fec_gf16::Gf16Fec,
     native_budget::Pictures,
     stream_settings::{FEC_STATUS_FEATURE, Negotiated},
 };
@@ -19,7 +18,10 @@ use rubylight_wire::{
 };
 use std::{collections::BTreeMap, time::Instant};
 
-const END: u64 = 2_500_000;
+const END: u64 = 20_000_000;
+const CLEAN: u64 = 1_500_000;
+const START: u64 = 500_000;
+const DRAIN: u64 = 500_000;
 const MOVE: u64 = 1_000_000;
 const DATAGRAM: u64 = 1_408; // after size discovery, as in abr_sim
 const WIRE: u64 = DATAGRAM + 66;
@@ -33,26 +35,50 @@ struct Case {
     loss: i32, // negative for bursts
     queue: u64,
     tracks: u16,
+    requested: u32,
+    seed: u64,
     stress: &'static str,
 }
 
 impl Case {
     fn seed(self) -> u64 {
-        556 + u64::from(self.mbps) * 123 + u64::from(self.fps) * 57 + self.rtt * 301 + self.queue
+        556 + self.seed
+            + u64::from(self.mbps) * 123
+            + u64::from(self.fps) * 57
+            + self.rtt * 301
+            + self.queue
     }
 
     fn buffer(self) -> u32 {
-        if matches!(self.stress, "small" | "busy") {
+        if matches!(self.stress, "small" | "busy" | "internet") {
             256
         } else {
             0
         }
     }
 
+    fn end(self) -> u64 {
+        if self.stress == "recover" {
+            END + CLEAN
+        } else {
+            END
+        }
+    }
+
     fn link(self, up: bool) -> LinkCfg {
         let ppm = self.loss.unsigned_abs() * 10_000;
         LinkCfg {
-            capacity: vec![(0, self.mbps * 1_000)],
+            capacity: if self.stress == "fall" {
+                vec![(0, 150_000), (1_000, 60_000)]
+            } else {
+                vec![(0, self.mbps * 1_000)]
+            },
+            swings: (self.stress == "swing").then_some(super::link::RESTAURANT),
+            loss_until_us: if self.stress == "recover" {
+                CLEAN
+            } else {
+                u64::MAX
+            },
             base_delay_ms: self.rtt / 2,
             buffer_ms: self.queue,
             loss_ppm: if self.loss > 0 { ppm } else { 0 },
@@ -73,7 +99,7 @@ impl Case {
 
     fn stream(self) -> StreamCfg {
         StreamCfg {
-            requested_kbps: self.mbps * 500,
+            requested_kbps: self.mbps * self.requested * 10,
             fps: self.fps,
             port_mbps: self.mbps,
             congestion: true,
@@ -86,49 +112,61 @@ impl Case {
         1_000_000 / u64::from(self.fps)
     }
 
-    fn legacy(self) -> Trace {
+    fn legacy(self, gf16: bool) -> Trace {
         if self.stress == "busy" {
-            return direct::reference(self);
+            return direct::reference(self, gf16);
         }
         let sc = Scenario {
             name: "reference",
             seed: self.seed(),
-            duration_ms: END / 1_000,
+            duration_ms: self.end() / 1_000,
             link: self.link(false),
-            stream: self.stream(),
+            stream: StreamCfg {
+                gf16,
+                ..self.stream()
+            },
             achievable_kbps: 0,
             recover_from_ms: 0,
         };
-        let run = simulate(&sc, self.seed());
-        let mut quality = Quality::default();
+        let run = simulate_with_drain(&sc, self.seed(), DRAIN);
+        let mut trace = Trace::default();
         for f in &run.streams[0].frames {
-            quality.add(self, f.kbps, f.delay_us);
+            if (START..self.end()).contains(&f.at_us) {
+                trace.quality.add(f.kbps, f.delay_us);
+            }
         }
-        Trace {
-            quality,
-            ..Trace::default()
-        }
+        trace.download = run.download_bytes;
+        trace
     }
 }
 
 #[derive(Default, Debug)]
 struct Quality {
     rate: u64,
-    frames: u64,
-    late: u64,
-    lost: u64,
+    shown: Vec<u64>,
+    hidden: u64,
 }
 
 impl Quality {
-    fn add(&mut self, case: Case, kbps: u32, delay: Option<u64>) {
+    fn add(&mut self, kbps: u32, delay: Option<u64>) {
         self.rate += u64::from(kbps);
-        self.frames += 1;
-        self.lost += u64::from(delay.is_none());
-        self.late += u64::from(delay.is_none_or(|d| d > case.period() + LATE_US));
+        if let Some(us) = delay {
+            self.shown.push(us);
+        } else {
+            self.hidden += 1;
+        }
     }
 
     fn mean(&self) -> u64 {
-        self.rate / self.frames.max(1)
+        self.rate / (self.shown.len() as u64 + self.hidden).max(1)
+    }
+
+    fn hitches(&self) -> u64 {
+        let median = baseline::percentile(self.shown.clone(), 50);
+        self.shown
+            .iter()
+            .filter(|&&d| d > median.saturating_add(LATE_US))
+            .count() as u64
     }
 }
 
@@ -138,6 +176,13 @@ struct Trace {
     input: Vec<(u64, Option<u64>)>,
     sound: Vec<(u64, Option<u64>)>,
     mic: Vec<(u64, Option<u64>)>,
+    answer: u64,
+    answers: u64,
+    acks: u64,
+    download: u64,
+    tracks: Vec<Quality>,
+    end_kbps: u64,
+    recovered_us: u64,
     pictures: Vec<Option<u64>>,
     stop: u64,
     quality: Quality,
@@ -153,6 +198,8 @@ struct Frame {
     track: u16,
     kbps: u32,
     status: Status,
+    recovery: bool,
+    wire: u64,
     sent: u16,
     done: Option<u64>,
     gap: Vec<u64>,
@@ -176,9 +223,11 @@ impl Frame {
 }
 
 enum Message {
+    Probe,
     Report(Report),
     Gap(Vec<u64>),
     Status(usize),
+    Ack { through: u64, arrived: u64 },
 }
 
 struct Work {
@@ -210,6 +259,7 @@ struct Run {
     sending: usize,
     retries: Vec<u64>,
     trace: Trace,
+    repair: Vec<bool>,
 }
 
 impl Run {
@@ -245,7 +295,20 @@ impl Run {
                         }
                     }
                     Message::Gap(missing) => self.retries.extend(missing),
-                    Message::Status(i) => self.policy.status(now, &self.frames[i].status),
+                    Message::Probe => unreachable!("answered by the peer"),
+                    Message::Ack { through, arrived } => {
+                        pipe.ack(through);
+                        if arrived.saturating_sub(through) > pipe.path.rtt_us / 2 + 1_500 {
+                            pipe.send.bulk_delayed(now);
+                        }
+                    }
+                    Message::Status(i) => {
+                        let f = &self.frames[i];
+                        self.policy.status(now, &f.status);
+                        if f.done.is_none() {
+                            self.repair[f.track as usize] = true;
+                        }
+                    }
                 }
             }
         }
@@ -253,49 +316,52 @@ impl Run {
 
     fn capture(&mut self, at: u64, scale: u64, debt: &mut [u64]) {
         let period = self.case.period();
-        let mut pending = 0;
+        let key = at == 0;
+        let mut pending = self.frames[self.sending..]
+            .iter()
+            .map(|f| u64::from(f.status.data + f.status.parity - f.sent) * f.wire)
+            .sum::<u64>();
+        let mut blocks = Vec::new();
         self.ready[0].push(Work::small(at, Metadata, 180));
-        for track in 0..self.case.tracks {
+        let mut tracks: Vec<_> = (0..self.case.tracks).collect();
+        self.policy.order(&mut tracks);
+        for track in tracks {
             let kbps = self.policy.kbps(track);
             let budget = u64::from(kbps) * 125 * period / 1_000_000;
             let mut size = budget * 90 / 100 * scale / 100;
             let owing = &mut debt[track as usize];
-            let key = at == 0;
             // Same initial keyframe, variation and rate-control debt as abr_sim.
-            if key {
-                *owing = 3 * budget - size;
-                size = 3 * budget;
+            let recovery = key || std::mem::take(&mut self.repair[track as usize]);
+            if recovery {
+                let large = size.max(budget) * if key { 300 } else { 150 } / 100;
+                *owing += large - size;
+                size = large;
             } else {
                 let pay = (*owing).min(size / 2);
                 size -= pay;
                 *owing -= pay;
             }
-            let data = (size + 24).div_ceil(DATAGRAM - 56) as u16;
-            let data_bytes = u64::from(data) * WIRE;
-            let percentage = if key {
-                20
-            } else {
-                self.policy.parity(
-                    &self.pipe[0].send,
-                    at,
-                    at + period + LATE_US,
-                    pending + data_bytes,
-                )
-            };
-            let parity = Gf16Fec {
-                percentage,
-                minimum: 2,
-            }
-            .parity(data as usize) as u16;
+            let shards = (size + 24).div_ceil(DATAGRAM - 56);
+            let wire = (size + 24).div_ceil(shards.max(4)).next_multiple_of(2) + 56 + 66;
+            pending += shards.max(4) * wire;
+            blocks.push((track, kbps, shards, wire, recovery));
+        }
+        // All tracks' data precedes the first parity packet.
+        let share = self
+            .policy
+            .parity(&self.pipe[0].send, at, at + period + LATE_US, pending);
+        for (track, kbps, shards, wire, recovery) in blocks {
+            let percentage = if recovery { share.max(20) } else { share };
+            let (data, parity) = Pictures::shards(shards as usize, percentage);
+            let (data, parity) = (data as u16, parity as u16);
             let count = u32::from(data + parity);
             assert!(count <= 4096);
-            pending += u64::from(count) * WIRE;
             let frame = self.policy.begin(
                 at,
                 at + period + LATE_US,
                 count,
-                count * WIRE as u32,
-                u32::from(data) * WIRE as u32,
+                count * wire as u32,
+                u32::from(data) * wire as u32,
                 key,
             );
             let status = Status {
@@ -316,6 +382,8 @@ impl Run {
                 track,
                 kbps,
                 status,
+                recovery,
+                wire,
                 sent: 0,
                 done: None,
                 gap: Vec::new(),
@@ -323,52 +391,63 @@ impl Run {
         }
     }
 
-    fn batch(&mut self, now: u64, class: Class, bytes: u64) {
-        let pipe = &mut self.pipe[0];
-        let limit = self.policy.batch(
-            pipe.path.measured_bps,
-            self.case.buffer(),
-            DATAGRAM as usize,
-        );
-        let f = &mut self.frames[self.sending];
-        let (data, parity) = (f.status.data, f.status.parity);
-        let end = if class == Picture {
-            data
-        } else {
-            data + parity
-        };
-        let count = (end - f.sent).min(limit as u16).min((bytes / WIRE) as u16);
-        let mut gaps = Vec::new();
-        let mut last = now;
-        for _ in 0..count {
-            let sequence = pipe.send.next_sequence().unwrap();
-            if let Some(at) = pipe.offer(now, class, f.track, f.status.frame, WIRE) {
+    fn head(&self) -> Option<(usize, Class)> {
+        let start = self.sending;
+        let end = (start + self.case.tracks as usize).min(self.frames.len());
+        Pictures::next_shard(
+            self.frames[start..end]
+                .iter()
+                .map(|f| (f.sent, f.status.data, f.status.parity)),
+        )
+        .map(|(offset, class)| (start + offset, class))
+    }
+
+    fn batch(&mut self, now: u64, class: Class, mut bytes: u64, packets: usize) {
+        let limit = self
+            .policy
+            .batch(&self.pipe[0].send, DATAGRAM as usize)
+            .min(packets);
+        for _ in 0..limit {
+            let Some((i, kind)) = self.head() else {
+                break;
+            };
+            let f = &mut self.frames[i];
+            if kind != class || bytes < f.wire {
+                break;
+            }
+            bytes -= f.wire;
+            let (sequence, arrival) =
+                self.pipe[0].offer(now, class, f.track, f.status.frame, f.wire);
+            let mut gaps = Vec::new();
+            if let Some(at) = arrival {
                 f.receive(at, class == Picture);
-                last = at;
-                gaps.append(&mut f.gap);
+                gaps = std::mem::take(&mut f.gap);
             } else if class == Picture {
                 f.gap.push(sequence);
             }
             f.sent += 1;
-        }
-        let finished = f.sent == data + parity;
-        let report_at = f
-            .done
-            .unwrap_or_else(|| last.max(f.captured + self.case.period() + LATE_US));
-        let repair = f.status.received_data < data;
-        if !gaps.is_empty() && repair {
-            self.report(0, last, Message::Gap(gaps), 140);
-        }
-        if finished {
-            if repair {
-                self.report(0, report_at, Message::Status(self.sending), 140);
+            let finished = f.sent == f.status.data + f.status.parity;
+            let last = arrival.unwrap_or(now + self.case.rtt * 500);
+            let report_at = f.done.unwrap_or(last + self.case.period());
+            let repair = f.status.received_data < f.status.data;
+            if !gaps.is_empty() && repair {
+                self.report(0, last, Message::Gap(gaps), 140);
             }
-            self.sending += 1;
+            if finished {
+                if repair {
+                    self.report(0, report_at + 2_000, Message::Status(i), 140);
+                }
+                if self.head().is_none() {
+                    self.sending += self.case.tracks as usize;
+                    break;
+                }
+            }
         }
     }
 
     fn dispatch(&mut self, side: usize, now: u64, next: u64, files: bool) -> bool {
-        let pipe = &self.pipe[side];
+        let head = if side == 0 { self.head() } else { None };
+        let pipe = &mut self.pipe[side];
         let pending = self.ready[side]
             .iter()
             .filter(|w| w.at <= now)
@@ -378,44 +457,53 @@ impl Run {
         } else if !self.retries.is_empty() {
             Some(Resend)
         } else {
-            self.frames.get(self.sending).map(|f| {
-                if f.sent < f.status.data {
-                    Picture
-                } else {
-                    Parity
-                }
-            })
+            head.map(|h| h.1)
         };
-        let bulk =
-            (files && now < END).then_some(if pipe.usb <= now / 10_000 { Usb } else { File });
-        let Some(grant) = pipe.send.grant(now, next, pending.chain(video).chain(bulk)) else {
+        let files = files && now < self.case.end();
+        let offer = if self.case.stress == "24m" {
+            (now * 3).saturating_sub(pipe.file_bytes) / (WIRE - 100)
+        } else {
+            u64::MAX
+        };
+        let usb = (files && (self.case.stress == "usb" || pipe.usb <= now / 10_000)).then_some(Usb);
+        let Some(grant) = pipe.send.grant(
+            now,
+            next,
+            pending
+                .chain(video)
+                .chain(usb)
+                .chain((files && offer > 0).then_some(File)),
+        ) else {
             return false;
         };
         let class = grant.class;
-        if matches!(class, Picture | Parity | Resend | File) && grant.bytes < WIRE {
+        let required = match class {
+            Picture | Parity => self.frames[head.unwrap().0].wire,
+            Resend => WIRE,
+            File => pipe.send.file_datagram(WIRE),
+            _ => 0,
+        };
+        if grant.bytes < required {
             return false;
         }
         match class {
             Usb | File => {
-                let count = if class == Usb {
-                    1
-                } else if self.case.stress == "24m" {
-                    (now * 3).saturating_sub(pipe.file_bytes) / (WIRE - 100)
-                } else {
-                    u64::MAX
-                };
-                return self.pipe[side].bulk(now, class, grant.bytes, count);
+                let count = if class == Usb { 1 } else { offer };
+                return self.pipe[side].bulk(now, grant, count);
             }
-            Picture | Parity => self.batch(now, class, grant.bytes),
+            Picture | Parity => self.batch(now, class, grant.bytes, grant.packets),
             Resend => {
                 let p = &mut self.pipe[0];
-                for _ in 0..grant.bytes / WIRE {
+                for _ in 0..(grant.bytes / WIRE).min(grant.packets as u64) {
                     let Some(seq) = self.retries.pop() else {
                         break;
                     };
                     if let Some(s) = self.policy.resend(&p.send, now, seq) {
                         self.trace.retries += 1;
-                        if let Some(at) = p.offer(now, Resend, s.track, s.picture, WIRE) {
+                        if let Some(at) = p
+                            .offer(now, Resend, s.track, s.picture, u64::from(s.bytes))
+                            .1
+                        {
                             self.frames[s.picture as usize - 1].receive(at, true);
                         }
                     }
@@ -428,12 +516,14 @@ impl Run {
                     .unwrap();
                 let size = self.ready[side][ix].bytes;
                 if size > grant.bytes
-                    || (class.quic() && !self.pipe[side].control(now, class, size))
+                    || (class.quic()
+                        && self.ready[side][ix].message.is_none()
+                        && !self.pipe[side].control(now, class, size))
                 {
                     return false;
                 }
                 let w = self.ready[side].remove(ix);
-                let arrival = self.pipe[side].offer(now, class, 0, 0, w.bytes);
+                let arrival = self.pipe[side].offer(now, class, 0, 0, w.bytes).1;
                 let sample = (now - w.at, arrival.map(|a| a - w.at));
                 match class {
                     Input => self.trace.input.push(sample),
@@ -448,12 +538,35 @@ impl Run {
                             self.ready[side].push(Work::small(retry, Urgent, w.bytes));
                         }
                     }
-                    Feedback => {
-                        if let Some(at) = arrival {
+                    Answer if w.message.is_none() => {
+                        self.trace.answer = self.trace.answer.max(sample.0);
+                        self.trace.answers += 1;
+                    }
+                    Feedback | Answer => {
+                        if class == Answer {
+                            self.trace.acks += 1;
+                            self.trace.answer = self.trace.answer.max(sample.0);
+                        }
+                        if let Some(at) = arrival
+                            && matches!(w.message, Some(Message::Probe))
+                        {
+                            self.pipe[side].pending_ack = Some((at, now));
+                        } else if let Some(at) = arrival {
                             self.incoming
                                 .entry(at)
                                 .or_default()
                                 .push((1 - side, w.message.unwrap()));
+                        } else if let Some(Message::Status(i)) = w.message
+                            && self.frames[i].done.is_none()
+                        {
+                            // Reference invalidations are reliable. A lost
+                            // request is tried again one round trip later.
+                            self.report(
+                                0,
+                                now + self.pipe[side].path.rtt_us.max(2_000),
+                                Message::Status(i),
+                                140,
+                            );
                         }
                     }
                     _ => {}
@@ -489,16 +602,29 @@ impl Run {
             ready: Default::default(),
             incoming: BTreeMap::new(),
             trace: Trace::default(),
+            repair: vec![false; case.tracks as usize],
         };
+        if case.stress == "air" {
+            run.pipe[1].link = run.pipe[0].link.clone();
+            for side in 0..2 {
+                let peer = run.pipe[1 - side].send.air(0);
+                let p = &mut run.pipe[side];
+                p.path.peer = Some(peer);
+                p.send.feedback(0, p.path);
+            }
+        }
         let mut content = Rng::new(case.seed() ^ 0x434F_4E54);
         let (mut frame, mut next) = (0, 0);
         let mut debt = vec![0; case.tracks as usize];
-        for now in (0..END + 150_000).step_by(STEP as usize) {
+        for now in (0..case.end() + DRAIN).step_by(STEP as usize) {
+            if now == case.end() {
+                run.trace.download = run.pipe[0].download.delivered_bytes;
+            }
             if now == MOVE && case.stress == "move" {
                 run.policy.reset(&mut run.pipe[0].send, now, &run.mode);
                 run.pipe[1].send.reset(now);
-                for (i, p) in run.pipe.iter_mut().enumerate() {
-                    p.reset(case, i == 1, now);
+                for p in &mut run.pipe {
+                    p.reset();
                 }
                 run.incoming.clear();
                 run.retries.clear();
@@ -508,28 +634,53 @@ impl Run {
             }
             run.hear(now);
             if now % 8_000 == 0 {
-                run.policy.tick(now, run.pipe[0].path);
+                let pipe = &mut run.pipe[0];
+                run.policy.tick(&mut pipe.send, now, pipe.path);
             }
-            if now < END {
-                if now >= next {
+            if now < case.end() {
+                if case.tracks > 0 && now >= next {
                     run.capture(next, 80 + content.below(41), &mut debt);
                     frame += 1;
                     next = frame * 1_000_000 / u64::from(case.fps);
                 }
-                if now % 1_000 == 0 {
+                if case.tracks > 0 && now % 1_000 == 0 {
                     run.ready[1].push(Work::small(now + 31, Input, 180));
                 }
-                if now % 5_000 == 0 {
+                if case.tracks > 0 && now % 5_000 == 0 {
                     run.ready[0].push(Work::small(now + 61, Sound, 320));
                     run.ready[1].push(Work::small(now + 61, Sound, 180));
                 }
-                if now % 20_000 == 0 {
+                if case.tracks > 0 && now % 20_000 == 0 {
                     run.ready[0].push(Work::small(now + 19, Haptics, 150));
+                }
+                if now % 10_000 == 0 {
+                    for side in 0..2 {
+                        if run.pipe[side].probe_due(now) {
+                            run.ready[side].push(Work {
+                                at: now,
+                                class: Answer,
+                                bytes: 100,
+                                message: Some(Message::Probe),
+                            });
+                        }
+                        if let Some((at, through)) = run.pipe[side].pending_ack.take() {
+                            run.ready[1 - side].push(Work {
+                                at: at.max(now),
+                                class: Answer,
+                                bytes: 100,
+                                message: Some(Message::Ack {
+                                    through,
+                                    arrived: at,
+                                }),
+                            });
+                        }
+                    }
                 }
                 if now % 50_000 == 0 {
                     run.ready[0].push(Work::small(now + 53, Answer, 900));
                     for side in 0..2 {
-                        if let Some((at, r)) = run.pipe[side].report() {
+                        let peer = (case.stress == "air").then(|| run.pipe[1 - side].send.air(now));
+                        if let Some((at, r)) = run.pipe[side].report(peer) {
                             let bytes = 100 + 2 * r.samples.len() as u64;
                             run.report(side, at, Message::Report(r), bytes);
                         }
@@ -547,27 +698,54 @@ impl Run {
             if case.stress == "busy" && !direct::available(now) {
                 continue;
             }
-            for side in 0..2 {
-                let capture = if side == 0 { next } else { u64::MAX };
-                for at in (now..now + STEP).step_by(10) {
+            let mut active = [true; 2];
+            for at in (now..now + STEP).step_by(10) {
+                for (side, active) in active.iter_mut().enumerate() {
+                    if !*active {
+                        continue;
+                    }
+                    let capture = if side == 0 { next } else { u64::MAX };
                     if side == 0 && case.stress == "cubic" {
                         run.pipe[side].cross_traffic(at);
                     }
-                    if !run.dispatch(side, at, capture, directions > side) {
-                        break;
-                    }
+                    *active = run.dispatch(side, at, capture, directions > side);
+                }
+                if active == [false, false] {
+                    break;
                 }
             }
         }
         let mut trace = run.trace;
         trace.unsent = run.frames.len() - run.sending;
+        trace
+            .tracks
+            .resize_with(case.tracks as usize, Quality::default);
+        let mut hidden = vec![false; case.tracks as usize];
         for f in run.frames {
-            let delay = f.done.map(|at| at - f.captured);
-            trace.quality.add(case, f.kbps, delay);
+            let waiting = &mut hidden[f.track as usize];
+            if f.done.is_none() {
+                *waiting = true;
+            } else if f.recovery {
+                *waiting = false;
+            }
+            if f.captured < START {
+                continue;
+            }
+            let delay = f.done.filter(|_| !*waiting).map(|at| at - f.captured);
+            trace.tracks[f.track as usize].add(f.kbps, delay);
             trace.pictures.push(delay);
+            if f.track == 0 {
+                trace.end_kbps = u64::from(f.kbps) * u64::from(case.tracks);
+                if f.captured >= CLEAN && trace.end_kbps < u64::from(stream.requested_kbps) {
+                    trace.recovered_us = (f.captured + case.period() - CLEAN).min(END);
+                }
+            }
+        }
+        if case.stress == "recover" && trace.end_kbps != u64::from(stream.requested_kbps) {
+            trace.recovered_us = END + 1;
         }
         for (i, p) in run.pipe.iter().enumerate() {
-            trace.files[i] = p.files(case.mbps);
+            trace.files[i] = p.files(if i == 0 { trace.download } else { 0 });
             trace.usb += p.usb;
             for (d, n) in trace.drops.iter_mut().zip(p.drops) {
                 *d += n;

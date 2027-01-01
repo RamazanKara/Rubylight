@@ -485,10 +485,15 @@ impl LinkRate {
     /// fresh.
     pub fn on_ping(&mut self, now: Instant, payload: &[u8]) {
         if crate::network_pacing::is_periodic_ping(payload) {
-            self.last_ping = Some(now);
-            if self.progress.is_some() {
-                self.record_progress(now, rubylight_protocol::control::ping_frame(payload));
-            }
+            self.matched_report(now, rubylight_protocol::control::ping_frame(payload));
+        }
+    }
+
+    /// A native arrival report matched to this path proves the same thing.
+    pub(crate) fn matched_report(&mut self, now: Instant, frame: Option<u32>) {
+        self.last_ping = Some(now);
+        if self.progress.is_some() {
+            self.record_progress(now, frame);
         }
     }
 

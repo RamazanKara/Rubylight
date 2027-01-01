@@ -276,6 +276,7 @@ impl Stream {
             fps: cfg.fps,
             bitrate_kbps: cfg.requested_kbps,
             packet_size: PACKET_SIZE,
+            fec_gf16: cfg.gf16,
             client_wireless: cfg.wireless,
             moonlight_features: if cfg.reports { FEC_STATUS_FEATURE } else { 0 },
             ..Default::default()
@@ -467,9 +468,19 @@ impl Stream {
             index: captured.index,
             frame: self.frame,
             captured_us: captured.at_us,
-            blocks: self
-                .packetizer(keyframe || repair)
-                .block_layout(bytes as usize),
+            blocks: if self.cfg.gf16 {
+                use crate::fec_gf16::{Gf16Fec, plan, slice_bytes};
+                let data = (bytes as usize + 8).div_ceil(slice_bytes(PACKET_SIZE).unwrap());
+                let fec = Gf16Fec::of(&self.packetizer(keyframe || repair));
+                plan(data, fec)
+                    .unwrap()
+                    .iter()
+                    .map(|b| (b.data, b.parity))
+                    .collect()
+            } else {
+                self.packetizer(keyframe || repair)
+                    .block_layout(bytes as usize)
+            },
             keyframe,
             repair,
         });

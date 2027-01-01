@@ -154,10 +154,18 @@ async fn bulk_failed_move_releases_the_paused_upload() {
     })
     .await;
     line.generation.store(usize::MAX, Ordering::Release);
+    // Drain media already on the way. A packet heard after the check
+    // starts intentionally restores the old route instead of retiring it.
+    tokio::time::sleep(Duration::from_millis(100)).await;
     run.signal(2);
-    // Allow the three-second path check and two seconds to retire the
-    // old file child, even if a RESUME reply cannot get through.
-    let result = tokio::time::timeout(Duration::from_secs(5), &mut work).await;
+    // Measure from the failed check itself, including if RESUME cannot
+    // get through. A working old route is allowed to keep its upload.
+    until("route check failed", Duration::from_secs(5), || {
+        run.out.failed_move.get().is_some()
+    })
+    .await;
+    let failed = *run.out.failed_move.get().unwrap();
+    let result = tokio::time::timeout_at((failed + Duration::from_secs(2)).into(), &mut work).await;
     cancel.cancel();
     line.generation.store(0, Ordering::Release);
     assert!(

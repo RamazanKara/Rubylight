@@ -151,16 +151,14 @@ fn only_the_games_own(offered: Offered) -> Offered {
 /// Couch Party Audio control channel (`0x554C`): offered in DESCRIBE only when the client opts in
 /// with `rlPartyAudio=1` on a Stream launch so stock Moonlight clients never see `0x554C`.
 pub fn party_audio_stream(launch: &Launch) -> bool {
-    use rubylight_protocol::party_audio::{LAUNCH_PARAMETER, requested};
-    requested(launch.options.get(LAUNCH_PARAMETER).map(String::as_str))
+    launch.options.extensions.party_audio
         && launch.role == butterpollo_session::session::Role::Stream
 }
 
 /// Motion cover (`0x5559`): for a launch that asked with `rlMotionCover=1`, so that no other client
 /// sees the id.
 pub fn motion_cover_stream(launch: &Launch) -> bool {
-    use rubylight_protocol::motion_cover::{LAUNCH_PARAMETER, requested};
-    requested(launch.options.get(LAUNCH_PARAMETER).map(String::as_str))
+    launch.options.extensions.motion_cover
         && launch.role == butterpollo_session::session::Role::Stream
 }
 
@@ -168,18 +166,14 @@ pub fn motion_cover_stream(launch: &Launch) -> bool {
 pub fn guests_changed_stream(launch: &Launch) -> bool {
     !launch.isolated
         && launch.role == butterpollo_session::session::Role::Stream
-        && launch
-            .options
-            .get(rubylight_protocol::guests_changed::LAUNCH_PARAMETER)
-            .is_some_and(|v| v == "1")
+        && launch.options.extensions.guests_changed
 }
 
 /// The running Steam game (`0x555D`): for a launch that asked with `rlRunningGame=1`, on the
 /// stream of the device that plays at the PC. A guest, a co-op player, a background stream and a
 /// game in a session of its own hear nothing of what runs on the PC beside them.
 pub fn running_game_stream(config: &Config, launch: &Launch) -> bool {
-    use rubylight_protocol::running_game::{LAUNCH_PARAMETER, requested};
-    requested(launch.options.get(LAUNCH_PARAMETER).map(String::as_str))
+    launch.options.extensions.running_game
         && launch.role == butterpollo_session::session::Role::Stream
         && launch.guest().is_none()
         && launch.background != Some(true)
@@ -188,8 +182,7 @@ pub fn running_game_stream(config: &Config, launch: &Launch) -> bool {
 
 /// Numbered input (`0x5554`): for a launch that asked with `rlInputRepeat=1`.
 pub fn input_repeat_stream(launch: &Launch) -> bool {
-    use rubylight_protocol::input_repeat::{LAUNCH_PARAMETER, requested};
-    requested(launch.options.get(LAUNCH_PARAMETER).map(String::as_str))
+    launch.options.extensions.input_repeat
 }
 
 /// Video: the largest video packet this stream's path carries (`MaxVideoPacket`'s
@@ -233,8 +226,7 @@ fn max_video_packet(peer: std::net::IpAddr) -> u16 {
 /// clipboard, on a stream that is not playing in the background, as the
 /// `/actions/clipboard` routes require. Never in serverinfo.
 fn clipboard_sync(config: &Config, launch: &Launch) -> bool {
-    use rubylight_protocol::clipboard_sync::{LAUNCH_PARAMETER, requested};
-    requested(launch.options.get(LAUNCH_PARAMETER).map(String::as_str))
+    launch.options.extensions.clipboard_sync
         && crate::stream::clipboard_sync::allowed(config, launch).any()
 }
 
@@ -242,9 +234,8 @@ fn clipboard_sync(config: &Config, launch: &Launch) -> bool {
 /// `launch_curtain` is on, on the stream of the device that starts the game (a guest's or a
 /// co-op player's joins a game already up, and a background stream shows no PC screen).
 pub fn launch_curtain_stream(config: &Config, launch: &Launch) -> bool {
-    use rubylight_protocol::launch_curtain::{LAUNCH_PARAMETER, requested};
     config.launch_curtain()
-        && requested(launch.options.get(LAUNCH_PARAMETER).map(String::as_str))
+        && launch.options.extensions.launch_curtain
         && launch.role == butterpollo_session::session::Role::Stream
         && launch.guest().is_none()
         && launch.nucleus.is_none()
@@ -723,9 +714,9 @@ mod tests {
             f.client(u32::MAX),
             butterpollo_session::session::Role::Stream,
         );
-        for option in ["rlPartyAudio", "rlMotionCover", "rlClipboardSync"] {
-            launch.options.insert(option.into(), "1".into());
-        }
+        launch.options.extensions.party_audio = true;
+        launch.options.extensions.motion_cover = true;
+        launch.options.extensions.clipboard_sync = true;
         let listed = offered(&f.host, &config);
         let dolby = audio_ext::CODEC_AC3 | audio_ext::CODEC_EAC3;
         assert_ne!(offer(&f.host, &config, dolby).hdr_formats & hdr::HLG, 0);

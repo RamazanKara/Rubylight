@@ -27,8 +27,8 @@ mod warnings;
 pub use frame_warp::{FrameWarpState, Outgoing as FrameWarpOutgoing, Params as FrameWarpParams};
 pub use launch::{
     AudioPreparation, CLAIM_LIMIT, DisplayRequest, GUEST_ROOM_OPTION, GUEST_ROOM_OUTPUT_OPTION,
-    LAUNCH_WAIT, Launch, LaunchOptions, Preparation, RETURNED_FOR_OPTION, RTSP_LEASE, Seat,
-    Transport,
+    LAUNCH_WAIT, Launch, LaunchExtensions, LaunchOptions, Preparation, RETURNED_FOR_OPTION,
+    RTSP_LEASE, Seat, Transport,
 };
 pub use link::LINK_WARNING;
 pub use registry::Sessions;
@@ -654,13 +654,7 @@ impl<P, A> Session<P, A> {
         if self.config.codec > 2 {
             return false;
         }
-        self.config.references != 1
-            || rubylight_protocol::session_cipher::ltr_ack_requested(
-                self.launch
-                    .options
-                    .get(rubylight_protocol::session_cipher::LTR_ACK_LAUNCH_PARAMETER)
-                    .map(String::as_str),
-            )
+        self.config.references != 1 || self.launch.options.extensions.ltr_ack
     }
     /// Per-frame wire options for [`butterpollo_media_policy::packet::VideoPacketizer`]:
     /// LTR `extra_flags` (when `rlLtrAck=1` and `AckedRefs` is engaged after loss) and

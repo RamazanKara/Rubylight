@@ -147,12 +147,29 @@ pub struct DisplayRequest {
     pub calibration: Option<butterpollo_media_policy::hdr_calibration::HdrCalibrationVolume>,
 }
 
+/// Opt-ins carried from admission to the control and media channels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LaunchExtensions {
+    pub fec: butterpollo_media_policy::extensions::LaunchFec,
+    pub party_audio: bool,
+    pub motion_cover: bool,
+    pub running_game: bool,
+    pub input_repeat: bool,
+    pub clipboard_sync: bool,
+    pub launch_curtain: bool,
+    pub guests_changed: bool,
+    pub session_switch: bool,
+    pub ltr_ack: bool,
+}
+
 /// Facts set by admission and choices held through the lifetime of a stream.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LaunchOptions {
     pub display: DisplayRequest,
     /// Whether this client can play a private background game.
     pub nightjar: bool,
+    pub extensions: LaunchExtensions,
+    pub usb_start: Option<String>,
     pub gamepad: Option<&'static str>,
     pub mic_only: bool,
     pub speakers_only: bool,
@@ -198,9 +215,7 @@ pub const RETURNED_FOR_OPTION: &str = "rlReturnedFor";
 impl<P, A> Launch<P, A> {
     /// Whether the client wants to hear of a Windows session switch (`rlSessionSwitch=1`).
     pub fn asks_about_session_switch(&self) -> bool {
-        self.options
-            .get(super::SESSION_SWITCH_LAUNCH_PARAMETER)
-            .is_some_and(|value| value == "1")
+        self.options.extensions.session_switch
     }
     /// Whom the device came back for by itself; `None` for a launch somebody pressed.
     pub fn returned(&self) -> Option<Returned> {

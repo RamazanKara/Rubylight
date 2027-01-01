@@ -712,25 +712,14 @@ fn audio_codecs_and_layouts_not_offered_or_not_possible_are_refused() {
 
 #[test]
 fn fec_choice_reads_the_launch_parameter() {
-    let options = |value: Option<&str>| -> BTreeMap<String, String> {
-        value
-            .map(|value| ("rlFecPercentage".to_owned(), value.to_owned()))
-            .into_iter()
-            .collect()
-    };
-    assert_eq!(fec_choice(&options(None)).unwrap(), FecChoice::Host);
-    assert_eq!(fec_choice(&options(Some("host"))).unwrap(), FecChoice::Host);
-    assert_eq!(fec_choice(&options(Some("auto"))).unwrap(), FecChoice::Auto);
-    assert_eq!(
-        fec_choice(&options(Some("0"))).unwrap(),
-        FecChoice::Fixed(0)
-    );
-    assert_eq!(
-        fec_choice(&options(Some("255"))).unwrap(),
-        FecChoice::Fixed(255)
-    );
+    let fec_choice = |value| LaunchFec::parse(value).choice();
+    assert_eq!(fec_choice(None).unwrap(), FecChoice::Host);
+    assert_eq!(fec_choice(Some("host")).unwrap(), FecChoice::Host);
+    assert_eq!(fec_choice(Some("auto")).unwrap(), FecChoice::Auto);
+    assert_eq!(fec_choice(Some("0")).unwrap(), FecChoice::Fixed(0));
+    assert_eq!(fec_choice(Some("255")).unwrap(), FecChoice::Fixed(255));
     for bad in ["256", "-1", "+5", "05x", "", "Auto"] {
-        let error = fec_choice(&options(Some(bad))).unwrap_err();
+        let error = fec_choice(Some(bad)).unwrap_err();
         assert_eq!(error.to_string(), "invalid rlFecPercentage", "{bad}");
     }
 }

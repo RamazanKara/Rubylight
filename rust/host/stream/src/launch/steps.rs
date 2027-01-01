@@ -399,6 +399,8 @@ pub fn build_launch(
         audio_preparation: Default::default(),
         options: butterpollo_session::session::LaunchOptions {
             display: args.display.clone(),
+            extensions: args.extensions,
+            usb_start: args.usb_start.clone(),
             nightjar: args.nightjar,
             gamepad: args.gamepad,
             mic_only: args.mic_only,

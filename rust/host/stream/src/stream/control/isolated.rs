@@ -173,7 +173,7 @@ mod tests {
         assert!(fixture.host.background_games.set(games).is_ok());
         let mut launch = fixture.launch(fixture.client(u32::MAX), Role::Stream);
         launch.isolated = true;
-        launch.options.insert("rlInputRepeat".into(), "1".into());
+        launch.options.extensions.input_repeat = true;
         let session = Session::new(launch.clone(), Default::default());
         let mut peer = ControlPeer::new(
             &fixture.host,
@@ -273,16 +273,12 @@ mod tests {
             .vdisplay_second_size
             .store(true, Ordering::Release);
         let mut launch = fixture.launch(fixture.client(u32::MAX), Role::Stream);
-        for option in [
-            "rlClipboardSync",
-            "rlPartyAudio",
-            "rlMotionCover",
-            "rlLaunchCurtain",
-            "rlInputRepeat",
-            "rlRateChange",
-        ] {
-            launch.options.insert(option.into(), "1".into());
-        }
+        launch.options.extensions.clipboard_sync = true;
+        launch.options.extensions.party_audio = true;
+        launch.options.extensions.motion_cover = true;
+        launch.options.extensions.launch_curtain = true;
+        launch.options.extensions.input_repeat = true;
+        launch.options.insert("rlRateChange".into(), "1".into());
         let offered = |launch: &Launch| {
             let config = effective_config(&fixture.host, launch).unwrap();
             crate::extensions::stream_offered(&fixture.host, &config, 0, launch).control_ids()

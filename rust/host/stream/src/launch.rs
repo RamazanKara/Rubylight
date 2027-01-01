@@ -62,6 +62,7 @@ pub struct LaunchRequest {
     pub controllers: Option<String>,
     pub gcmap: Option<String>,
     pub stock_controllers: Option<String>,
+    pub extensions: butterpollo_session::session::LaunchExtensions,
     pub nightjar: bool,
     pub gamepad: Option<&'static str>,
     pub psmap: Option<String>,
@@ -450,7 +451,7 @@ pub fn start_stream<P: DeviceProtocol>(
         }
         // A refused `rlFecPercentage` fails the launch rather than streaming
         // with protection the client did not ask for.
-        butterpollo_media_policy::extensions::fec_choice(&launch.options)?;
+        launch.options.extensions.fec.choice()?;
         // And a refused `rlHdrDynamic`.
         butterpollo_media_policy::extensions::hdr_dynamic_choice(launch.options.hdr_dynamic)?;
         // So does a refused `rlRateChange`, rather than a stream without 0x553C.

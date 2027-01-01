@@ -7,6 +7,11 @@ use crate::launch::{DeviceOutcome, DeviceProtocol, LaunchRequest, start_stream};
 /// here. Admission, the session check and app lookup all have priority over some bad values.
 pub(crate) fn request(args: &Args) -> LaunchRequest {
     use butterpollo_media_policy::extensions::LaunchSwitch;
+    use rubylight_protocol::{
+        clipboard_sync, fec_report, guests_changed, input_repeat, launch_curtain, motion_cover,
+        party_audio, running_game, session_cipher,
+    };
+    let value = |key: &str| args.get(key).map(String::as_str);
     let get = |key: &str| args.get(key).cloned();
     let on = |key: &str| args.get(key).is_some_and(|s| s == "1");
     LaunchRequest {
@@ -53,6 +58,22 @@ pub(crate) fn request(args: &Args) -> LaunchRequest {
         enhancements: butterpollo_media_policy::nvidia_enhance::LaunchChoices {
             hdr: LaunchSwitch::parse(args.get("rlRtxHdr").map(|s| s.trim())),
             video: LaunchSwitch::parse(args.get("rlRtxVideo").map(|s| s.trim())),
+        },
+        extensions: butterpollo_session::session::LaunchExtensions {
+            fec: butterpollo_media_policy::extensions::LaunchFec::parse(value(
+                fec_report::LAUNCH_PARAMETER,
+            )),
+            party_audio: party_audio::requested(value(party_audio::LAUNCH_PARAMETER)),
+            motion_cover: motion_cover::requested(value(motion_cover::LAUNCH_PARAMETER)),
+            running_game: running_game::requested(value(running_game::LAUNCH_PARAMETER)),
+            input_repeat: input_repeat::requested(value(input_repeat::LAUNCH_PARAMETER)),
+            clipboard_sync: clipboard_sync::requested(value(clipboard_sync::LAUNCH_PARAMETER)),
+            launch_curtain: launch_curtain::requested(value(launch_curtain::LAUNCH_PARAMETER)),
+            guests_changed: on(guests_changed::LAUNCH_PARAMETER),
+            session_switch: on(butterpollo_session::session::SESSION_SWITCH_LAUNCH_PARAMETER),
+            ltr_ack: session_cipher::ltr_ack_requested(value(
+                session_cipher::LTR_ACK_LAUNCH_PARAMETER,
+            )),
         },
         sops: on("sops"),
         audio: butterpollo_media_policy::audio_dsp::LaunchChoices {

@@ -395,12 +395,16 @@ enum Expiry {
     Ended(u64),
 }
 
-type Receipt = Result<crate::quit::Ticket, Option<crate::quit::QuitTarget>>;
+enum Receipt {
+    Start(crate::quit::Ticket),
+    Legacy(Option<crate::quit::QuitTarget>),
+}
 
 fn received(h: &crate::state::Shared, device: &str) -> Receipt {
     h.starts
         .latest(device)
-        .ok_or_else(|| crate::quit::QuitTarget::capture(h))
+        .map(Receipt::Start)
+        .unwrap_or_else(|| Receipt::Legacy(crate::quit::QuitTarget::capture(h)))
 }
 
 fn stock_cancel(
@@ -409,8 +413,8 @@ fn stock_cancel(
     receipt: Receipt,
 ) -> crate::quit::QuitOutcome {
     match receipt {
-        Ok(ticket) => crate::quit::cancel_start(h, device, ticket),
-        Err(target) => crate::quit::quit_running(h, device, target),
+        Receipt::Start(ticket) => crate::quit::cancel_start(h, device, ticket),
+        Receipt::Legacy(target) => crate::quit::quit_running(h, device, target),
     }
 }
 

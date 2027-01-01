@@ -127,13 +127,13 @@ impl InputDesk<'_> {
             && launch.client.allows(required)
             && self.h.device_guests.admits(self.s, required)
     }
-    pub fn submit(&mut self, event: Input, rights: u32) -> bool {
+    pub fn submit(&mut self, event: Input, rights: u32, waveforms: bool) -> bool {
         if !self.allowed(&event, rights) {
             return false;
         }
         self.p.seen = Instant::now();
         self.p.input_released = false;
-        dispatch::submit(self.h, 48, self.p, self.s, false, event);
+        dispatch::submit(self.h, waveforms, self.p, self.s, false, event);
         true
     }
     pub fn cursor(&mut self, request: Option<&[u8]>, emit: impl FnMut(u16, &[u8]) -> bool) {

@@ -212,7 +212,11 @@ struct Inject<'a, 'b> {
 }
 impl Target for Inject<'_, '_> {
     fn submit(&mut self, event: Input) -> bool {
-        self.desk.submit(event, self.link.rights())
+        self.desk.submit(
+            event,
+            self.link.rights(),
+            self.link.hello.kinds.contains(&kind::HAPTICS),
+        )
     }
     fn release(&mut self) {
         self.desk.release();
@@ -385,11 +389,13 @@ impl Active {
             }) = State::decode(item)
             {
                 if apply.devices.pads[controller as usize] == Some(generation) {
-                    apply.target.submit(Input::Battery {
+                    if !apply.target.submit(Input::Battery {
                         id: controller,
                         state,
                         percent,
-                    });
+                    }) {
+                        apply.devices.dropped += 1;
+                    }
                 } else {
                     apply.devices.dropped += 1;
                 }

@@ -313,8 +313,10 @@ impl Session {
     /// `LiRequestIdrFrame`: drops pending invalidations and asks for a key frame.
     pub fn request_idr_frame(&self) {
         #[cfg(feature = "native-connection")]
-        if let Some(native) = &self.native {
-            if let Some(p) = native.source.picture() { p.request_idr(); }
+        if let Some(native) = &self.native
+            && let Some(picture) = native.source.picture()
+        {
+            picture.request_idr();
         }
         if let Some(control) = self.control_opt() {
             control.request_idr_frame();

@@ -99,7 +99,14 @@ pub(super) fn handle_input_packet(
         apply_guest_release(p, kind);
     }
     match event {
-        Ok(event) => submit(h, peer_channels, p, s, speaker, event),
+        Ok(event) => submit(
+            h,
+            haptics_negotiated(&s.config, peer_channels),
+            p,
+            s,
+            speaker,
+            event,
+        ),
         Err(e) => {
             if let Some(error) = first_steam_attributes_refusal(&mut p.steam_attributes_refused, &e)
             {
@@ -115,7 +122,7 @@ pub(super) fn handle_input_packet(
 /// Shared semantic admission, controller order and injection queue.
 pub(super) fn submit(
     h: &Shared,
-    peer_channels: usize,
+    waveforms: bool,
     p: &mut ControlPeer,
     s: &Arc<Session>,
     speaker: bool,
@@ -163,10 +170,7 @@ pub(super) fn submit(
     {
         for mut remembered in cache.take_replay(*active) {
             super::ps_speaker::input(p, &mut remembered, speaker);
-            p.audio_haptics.input(
-                &mut remembered,
-                haptics_negotiated(&s.config, peer_channels),
-            );
+            p.audio_haptics.input(&mut remembered, waveforms);
             if !p.queue(remembered) {
                 s.launch.warnings.set("input_overflow", INPUT_OVERFLOW);
                 s.stop();
@@ -176,8 +180,7 @@ pub(super) fn submit(
     }
     s.note_input(&event, p.seen);
     super::ps_speaker::input(p, &mut event, speaker);
-    p.audio_haptics
-        .input(&mut event, haptics_negotiated(&s.config, peer_channels));
+    p.audio_haptics.input(&mut event, waveforms);
     if let input::Input::Arrival { capabilities, .. } = &event
         && let Some(hint) = butterpollo_input_policy::input_policy::steam_input_hint(
             &s.launch.client.name,

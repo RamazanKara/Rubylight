@@ -88,6 +88,14 @@ async fn while_held(stop: Stop) {
                 if stop == Stop::Disconnect {
                     queue.send_text(&"x".repeat(22000)).unwrap();
                 }
+                queue
+                    .offer_event(nightjar_engine::input::InputEvent::ControllerArrival {
+                        number: 0,
+                        kind: 2,
+                        capabilities: rubylight_wire::haptics::CAPABILITY,
+                        supported_buttons: 0,
+                    })
+                    .unwrap();
                 for event in script(true) {
                     queue.offer_event(event).unwrap();
                 }
@@ -127,6 +135,9 @@ async fn while_held(stop: Stop) {
         held()
     })
     .await;
+    assert!(recorder.forwarded_inputs.lock().unwrap().iter().any(|e| {
+        matches!(e, Input::Arrival { capabilities, .. } if capabilities & rubylight_wire::haptics::CAPABILITY != 0)
+    }));
     if stop == Stop::Disconnect {
         let seen = recorder.forwarded_inputs.lock().unwrap();
         let size: usize = seen

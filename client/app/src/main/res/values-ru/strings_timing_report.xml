@@ -29,4 +29,6 @@
     <string name="timing_saved">Файл сохранён на ПК в разделе «Помощь». Им можно поделиться и с этого телефона.</string>
     <string name="timing_kept">Будет храниться ещё %1$d мин</string>
     <string name="timing_removed">Будет удалён менее чем через две минуты</string>
+    <string name="timing_gone">Отчёта больше нет на ПК.</string>
+    <string name="timing_none">Нет замеров с устройства.</string>
 </resources>

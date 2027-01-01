@@ -29,4 +29,6 @@
     <string name="timing_saved">已儲存在電腦的「說明」中。你也可以從這支手機分享同一個檔案。</string>
     <string name="timing_kept">還會保留 %1$d 分鐘</string>
     <string name="timing_removed">將在兩分鐘內刪除</string>
+    <string name="timing_gone">電腦上已沒有這份報告。</string>
+    <string name="timing_none">無裝置計時資料。</string>
 </resources>

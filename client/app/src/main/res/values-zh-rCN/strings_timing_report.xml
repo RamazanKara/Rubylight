@@ -29,4 +29,6 @@
     <string name="timing_saved">已保存在电脑的“帮助”中。你也可以从这部手机分享同一个文件。</string>
     <string name="timing_kept">还将保留 %1$d 分钟</string>
     <string name="timing_removed">将在两分钟内删除</string>
+    <string name="timing_gone">电脑上已没有此报告。</string>
+    <string name="timing_none">无设备计时数据。</string>
 </resources>

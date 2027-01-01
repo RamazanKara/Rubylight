@@ -29,4 +29,6 @@
     <string name="timing_saved">Đã lưu trên PC trong mục Trợ giúp. Bạn cũng có thể chia sẻ cùng tệp này từ điện thoại.</string>
     <string name="timing_kept">Sẽ được lưu thêm %1$d phút</string>
     <string name="timing_removed">Sẽ bị xóa trong chưa đầy hai phút</string>
+    <string name="timing_gone">Báo cáo không còn trên PC.</string>
+    <string name="timing_none">Không có số liệu từ thiết bị.</string>
 </resources>

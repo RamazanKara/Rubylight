@@ -11,6 +11,13 @@
   let busy = $state(false);
   let failed = $state(false);
   let sequence = 0;
+  let activeUrl: string | undefined;
+  let urlTimer: ReturnType<typeof setTimeout>;
+  function revoke() {
+    clearTimeout(urlTimer);
+    if (activeUrl) URL.revokeObjectURL(activeUrl);
+    activeUrl = undefined;
+  }
   let refreshing = false;
   let time = (ms: number) => [Math.floor(ms / 60000), Math.floor(ms / 1000) % 60].map(n => String(n).padStart(2, '0')).join(':');
 
@@ -20,35 +27,43 @@
     const turn = sequence;
     try {
       const result = await api.timing.list();
-      if (turn === sequence) reports = result;
+      if (turn === sequence) {
+        if (activeUrl && !result.some(r => r.phase === 'ready' && r.handle === job?.handle)) revoke();
+        reports = result;
+        failed = false;
+      }
     } catch { if (turn === sequence) failed = true; }
     finally { refreshing = false; }
   }
   onMount(() => {
     void refresh();
     const timer = setInterval(() => {
-      if (!busy && !document.hidden && !failed) void refresh();
+      if (!busy && !document.hidden) void refresh();
     }, 1000);
-    return () => { clearInterval(timer); sequence++; };
+    return () => { clearInterval(timer); revoke(); sequence++; };
   });
 
-  async function run(action: string) {
+  async function run(action: string, target = job) {
     if (busy) return;
     busy = true;
     failed = false;
-    sequence++;
+    const turn = ++sequence;
     try {
       if (action === 'refresh') await refresh();
-      else if (!job) return;
+      else if (!target) return;
       else if (action === 'download') {
         const link = document.createElement('a');
         link.download = 'stream-timing.zip';
-        const url = URL.createObjectURL(await api.timing.download(job));
-        link.href = url;
+        const data = await api.timing.download(target);
+        if (turn !== sequence) return;
+        revoke();
+        activeUrl = URL.createObjectURL(data);
+        link.href = activeUrl;
         link.click();
-        setTimeout(() => URL.revokeObjectURL(url), 30000);
+        urlTimer = setTimeout(revoke, 30000);
       } else {
-        reports = await api.timing.act(job, action);
+        if (action === 'discard') revoke();
+        reports = await api.timing.act(target, action);
       }
     } catch { failed = true; }
     finally { busy = false; }
@@ -66,7 +81,16 @@
     {/if}
     {#if failed}
       <div class="row"><span role="alert">Couldn’t update the timing report.</span><Button onclick={() => run('refresh')}>Retry</Button></div>
-    {:else if !job}
+    {/if}
+    {#each reports as other, index}
+      {#if other.phase === 'recording' && other.stream !== job?.stream}
+        <div class="row spread">
+          <strong>#{index + 1} · <span>Recording timings</span> · {time(other.elapsed_ms)}</strong>
+          <Button variant="primary" icon="stop" disabled={busy} onclick={() => run('stop', other)}>Stop timing report</Button>
+        </div>
+      {/if}
+    {/each}
+    {#if !job}
       <p>Start a stream to record timings.</p>
     {:else}
       {@const recording = job.phase === 'recording'}
@@ -88,7 +112,7 @@
           {#if !idle}<p class="num">{ends} · {time(recording ? job.elapsed_ms : Math.min(job.elapsed_ms,120000))}{#if ready}<span class="size">· {(job.bytes / 1048576).toFixed(1)} MiB</span>{/if}</p>{/if}
         </div>
         {#if idle}
-          <Button variant="primary" icon="play" disabled={busy} onclick={() => run('start')}>Start timing report</Button>
+          <Button variant="primary" icon="play" disabled={busy || reports.some(r => r.phase === 'recording')} onclick={() => run('start')}>Start timing report</Button>
         {:else if recording}
           <Button variant="primary" icon="stop" disabled={busy} onclick={() => run('stop')}>Stop timing report</Button>
         {/if}

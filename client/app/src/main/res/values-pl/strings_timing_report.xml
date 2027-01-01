@@ -29,4 +29,6 @@
     <string name="timing_saved">Zapisano na komputerze w sekcji Pomoc. Ten sam plik możesz też udostępnić z tego telefonu.</string>
     <string name="timing_kept">Pozostanie dostępny przez kolejne %1$d min</string>
     <string name="timing_removed">Zostanie usunięty za mniej niż dwie minuty</string>
+    <string name="timing_gone">Raportu nie ma już na komputerze.</string>
+    <string name="timing_none">Brak pomiarów urządzenia.</string>
 </resources>

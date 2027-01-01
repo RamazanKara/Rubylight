@@ -26,3 +26,12 @@ test('Help never arms a future stream or opens a prefilled issue', () => {
   assert.match(page('idle'), /30 minutes.*last 2 minutes/);
   assert.doesNotMatch(page('idle'), /8 MiB/);
 });
+
+test('a busy second stream never hides Stop for a running report', () => {
+  const view = render(Panel, {props:{initial:[
+    {stream:'one', phase:'ready', elapsed_ms:42000, remaining_ms:1800000, bytes:1400000},
+    {stream:'two', phase:'recording', elapsed_ms:3000, remaining_ms:1797000},
+  ]}}).body;
+  assert.match(view, /Download report/);
+  assert.match(view, /Stop timing report/);
+});

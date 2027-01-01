@@ -131,6 +131,7 @@ impl Pictures {
     ) -> Result<bool> {
         self.retry = None;
         let deadline = Instant::now() + frame.period;
+        out.picture(frame.period);
         let data = self.prepare(&frame)?;
         let flags = if frame.head.kind == PictureKind::Keyframe {
             picture::KEYFRAME

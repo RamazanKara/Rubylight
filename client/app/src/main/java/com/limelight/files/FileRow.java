@@ -27,6 +27,7 @@ public final class FileRow {
     /** The host's or the client's words for a failure, for the details. */
     public final String message;
     public final boolean cancelling;
+    public final boolean waiting;
     public final boolean canRetry;
 
     FileRow(Json.Obj row) {
@@ -47,6 +48,7 @@ public final class FileRow {
         problem = cacheFull && FileProblems.LOCAL.equals(failure) ? FileProblems.CACHE_FULL : failure;
         message = row.optString("message", null);
         cancelling = row.optBoolean("cancelling");
+        waiting = row.optBoolean("waiting");
         canRetry = row.optBoolean("can_retry");
     }
 

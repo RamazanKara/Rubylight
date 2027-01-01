@@ -221,7 +221,13 @@ impl Budget {
     /// The caller subtracts the receiver's delay before sending the ACK.
     pub fn bulk_delayed(&mut self, now_us: u64) {
         self.room_bps = 0;
-        self.bulk_due = self.bulk_due.max(now_us);
+        self.pause_bulk_until(now_us);
+    }
+
+    /// Let a short queue drain without saving up credit for a burst.
+    /// A later report may lower the rate or stop bulk entirely.
+    pub fn pause_bulk_until(&mut self, until_us: u64) {
+        self.bulk_due = self.bulk_due.max(until_us);
     }
 
     /// Keep a bulk transmission below two milliseconds even on slow uplinks.
@@ -244,7 +250,14 @@ impl Budget {
     }
 
     /// Only call for fresh feedback matched to this path (or a completed speed check).
-    pub fn feedback(&mut self, now_us: u64, mut path: Path) {
+    pub fn feedback(&mut self, now_us: u64, path: Path) {
+        self.feedback_with_bulk(now_us, path, 0);
+    }
+
+    /// The caller can supply a rate earned from clean, acknowledged bulk
+    /// deliveries. Do not apply a second additive ramp to these same bytes.
+    /// All gates, the socket cap and the foreground reserve still apply.
+    pub fn feedback_with_bulk(&mut self, now_us: u64, mut path: Path, earned_bps: u64) {
         path.measured_bps = path.measured_bps.min(MAX_BPS);
         path.rtt_us = path.rtt_us.min(2_000_000);
         // Spacing of isolated input and ACK packets measures the sender, not the link.
@@ -327,7 +340,12 @@ impl Budget {
         // Leave a trickle with a full additive step.
         let ramp = if was_constrained { recovered } else { speed };
         let increment = ramp.saturating_mul(interval.min(REPORT_US)) / 4_000_000;
-        self.room_bps = share.min(self.room_bps.saturating_add(increment.max(1)));
+        let earned = if path.peer.is_none() && !self.constrained && !path.return_busy {
+            earned_bps
+        } else {
+            0
+        };
+        self.room_bps = share.min(self.room_bps.saturating_add(increment.max(1)).max(earned));
     }
 
     pub fn clear(&self, now_us: u64) -> bool {
@@ -565,6 +583,28 @@ mod tests {
             rtt_us: 2_000,
             ..Path::default()
         }
+    }
+
+    #[test]
+    fn acknowledged_file_rate_respects_foreground_socket_and_queue_limits() {
+        let mut b = Budget::default();
+        b.quic_sent(0, Urgent, 50_000);
+        b.feedback_with_bulk(50_000, path(), u64::MAX);
+        assert_eq!(b.room_bps, 76_000_000 - 8_000_000);
+        b.receiver(64, false);
+        b.feedback_with_bulk(100_000, path(), u64::MAX);
+        assert!(b.room_bps <= b.receiver_bps());
+        b.feedback_with_bulk(
+            150_000,
+            Path {
+                standing: true,
+                ..path()
+            },
+            u64::MAX,
+        );
+        assert_eq!(b.window(150_000, File, Flight::default()).writable, 0);
+        b.feedback_with_bulk(200_000, path(), u64::MAX);
+        assert_eq!(b.window(400_000, File, Flight::default()).writable, 0);
     }
 
     #[test]
@@ -821,6 +861,11 @@ mod tests {
         let initial = b.window(0, File, Flight::default()).writable;
         b.feedback(50_000, path());
         assert!(b.window(50_000, File, Flight::default()).writable > initial);
+        b.pause_bulk_until(54_000);
+        b.pause_bulk_until(53_000);
+        assert!(b.grant(53_999, 0, [File]).is_none());
+        assert!(b.grant(53_999, 0, [Picture]).is_some());
+        assert!(b.grant(54_000, 0, [File]).is_some());
         b.bulk_delayed(55_000);
         assert!(b.grant(55_000, 0, [File]).is_none());
         assert!(b.grant(0, 0, [Picture]).is_some());

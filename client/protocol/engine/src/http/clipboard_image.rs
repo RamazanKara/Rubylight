@@ -5,7 +5,10 @@
 //! checked against the host's limits, so an image the host would refuse fails here, by name,
 //! before a byte moves, and a body that is no PNG never reaches the device's clipboard. The
 //! route answers with the status alone; each one the host documents has its own error.
-
+//!
+//! On 2027-01-01 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight)
+//! added the native transport for Foundation Sunshine and moonlight-qt clipboard sync
+//! (GPL-3.0, AlkaidLab and qiin2333 contributors).
 use super::transport::{self, Request, Timeouts, Upload};
 use super::{Error, LONG_CONNECT_TIMEOUT, TransferCancel};
 use std::io::{Read, Write};
@@ -165,7 +168,7 @@ fn stoppable<T>(
     stop: &TransferCancel,
     transfer: impl FnOnce(&transport::Cancel) -> Result<T, Error>,
 ) -> Result<T, Error> {
-    let cancel = Arc::new(transport::Cancel::default());
+    let cancel = Arc::new(transport::Cancel::for_transfer(stop));
     let hook = stop.register_hook(Arc::new({
         let cancel = cancel.clone();
         move || cancel.cancel()
@@ -190,7 +193,7 @@ impl<P> crate::http::Client<P> {
             body_limit: MAX_CLIPBOARD_IMAGE_BYTES + 1,
         };
         let Some(png) = png else {
-            return transport::get_while_moving(&request, &self.cancel, &Default::default());
+            return self.bulk_get(&request, &Default::default());
         };
         // Streamed like a file: a host that refuses the image (413, 403) before reading it
         // closes the connection, and its answer, not the failed write, is what comes back.
@@ -200,13 +203,7 @@ impl<P> crate::http::Client<P> {
             content_type: "image/png",
             method: "POST",
         };
-        transport::upload(
-            &request,
-            &self.cancel,
-            upload,
-            &mut |_, _| {},
-            &Default::default(),
-        )
+        self.bulk_upload(&request, upload, &mut |_, _| {}, &Default::default())
     }
 
     /// The image on the PC's clipboard as a PNG, or `None` while it holds no image.
@@ -251,7 +248,7 @@ impl<P> crate::http::Client<P> {
             method: "POST",
         };
         let resp = stoppable(stop, |cancel| {
-            transport::upload(&request, &self.cancel, upload, &mut |_, _| {}, cancel)
+            self.bulk_upload(&request, upload, &mut |_, _| {}, cancel)
         })?;
         if resp.status != 200 {
             return Err(refused(resp.status, resp.reason));
@@ -280,9 +277,7 @@ impl<P> crate::http::Client<P> {
             },
             body_limit: MAX_CLIPBOARD_IMAGE_BYTES + 1,
         };
-        let resp = stoppable(stop, |cancel| {
-            transport::get_while_moving(&request, &self.cancel, cancel)
-        })?;
+        let resp = stoppable(stop, |cancel| self.bulk_get(&request, cancel))?;
         if resp.status != 200 {
             return Err(refused(resp.status, resp.reason));
         }
@@ -336,9 +331,7 @@ impl<P> crate::http::Client<P> {
                 },
                 body_limit: 1024,
             };
-            let resp = stoppable(stop, |cancel| {
-                transport::get_while_moving(&request, &self.cancel, cancel)
-            })?;
+            let resp = stoppable(stop, |cancel| self.bulk_get(&request, cancel))?;
             if resp.status != 200 && resp.status != 206 {
                 return Err(refused(resp.status, resp.reason));
             }
@@ -367,12 +360,10 @@ impl<P> crate::http::Client<P> {
             };
             let mut received = 0;
             let response = stoppable(stop, |cancel| {
-                transport::download_checked(
+                self.bulk_range(
                     &request,
-                    &self.cancel,
                     &[("Range", &range)],
                     cancel,
-                    &mut |_, _| {},
                     |head, length| {
                         if length == 0 || length > end - offset + 1 {
                             return Err(Error::Malformed("unexpected range chunk length".into()));
@@ -436,10 +427,9 @@ impl<P> crate::http::Client<P> {
             },
             body_limit: 4096,
         };
-        let resp = transport::send_request(
+        let resp = self.paired_request(
             "POST",
             &request,
-            &self.cancel,
             &[("X-File-Transfer-Error", header_val)],
             Some(transport::Body::empty()),
         )?;
@@ -480,7 +470,7 @@ impl<P> crate::http::Client<P> {
             method: "POST",
         };
         let resp = stoppable(stop, |cancel| {
-            transport::upload(&request, &self.cancel, upload, &mut |_, _| {}, cancel)
+            self.bulk_upload(&request, upload, &mut |_, _| {}, cancel)
         })?;
         if resp.status != 200 {
             return Err(refused(resp.status, resp.reason));
@@ -508,11 +498,9 @@ impl<P> crate::http::Client<P> {
         let mut head_buf: Vec<u8> = Vec::with_capacity(24);
         let mut header_checked = false;
         let mut total: u64 = 0;
-        let result = transport::probe_stream(
+        let result = self.bulk_image(
             &request,
-            &self.cancel,
-            None,
-            &mut |status, headers, _| {
+            &mut |status, headers| {
                 if status == 404 {
                     return Err(Error::NotFound("/actions/clipboard".into()));
                 }
@@ -647,13 +635,7 @@ impl<P> crate::http::Client<P> {
             content_type: "image/png",
             method: "POST",
         };
-        let response = transport::upload(
-            &request,
-            &self.cancel,
-            upload,
-            &mut |_, _| {},
-            &Default::default(),
-        )?;
+        let response = self.bulk_upload(&request, upload, &mut |_, _| {}, &Default::default())?;
         write_answer(response)
     }
 }

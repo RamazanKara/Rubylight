@@ -18,6 +18,7 @@ butterpollo-session = { path = "../../core/session" }
 rubylight-native = { path = "../../../client/protocol/native", default-features = false, features = ["pq"] }
 rubylight-protocol = { path = "../../../client/protocol/core" }
 axum = "0.8"
+http-body = "1"
 tower = { version = "0.5", features = ["util"] }
 tokio = { version = "1.48", features = ["macros", "sync", "time"] }
 rustls-pemfile = "2"

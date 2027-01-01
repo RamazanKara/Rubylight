@@ -2,6 +2,8 @@
 //! when the app actually opens one. Pairing, launch, probes, upgrades and bulk transfers stay
 //! on their own paths. Keep the existing HTTPS request intact until the transport accepts it.
 
+pub mod file;
+
 use super::{
     Client, Error,
     transport::{Body, Cancel, Host, Request, Response},
@@ -88,6 +90,19 @@ impl<P> Client<P> {
         headers: &[(&str, &str)],
         body: Option<Body<'_>>,
     ) -> Option<Result<Response, Error>> {
+        let path = request.target.split('?').next().unwrap_or_default();
+        let clipboard = path == "actions/clipboard"
+            && (method == "GET"
+                || body.is_some_and(|b| {
+                    b.bytes.len() > rubylight_protocol::clipboard_sync::MAX_PAYLOAD_BYTES
+                }));
+        if (clipboard
+            || path.starts_with("api/native/v1/hub/covers/")
+            || path.starts_with("api/v1/file-transfer/chunk/"))
+            && let Some(result) = self.bulk_buffered(request, method, headers, body, &self.cancel)
+        {
+            return Some(result);
+        }
         let transport = TRANSPORT.get()?;
         request.tls.as_ref()?;
         let peer = self.page_peer()?;

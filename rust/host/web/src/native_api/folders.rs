@@ -135,12 +135,8 @@ fn refs(names: &[String]) -> Vec<&str> {
 /// the administrator's to fix, so it is logged.
 fn open_root(folder: &SharedFolderConfig) -> Result<Root, UserFolderError> {
     open_as(&folder.path).inspect_err(|error| {
-        if matches!(error, UserFolderError::Io(_)) {
-            tracing::warn!(
-                "Shared folders could not open {} at {}: {error}",
-                folder.name,
-                folder.path.display()
-            );
+        if let UserFolderError::Io(io) = error {
+            tracing::warn!(kind = ?io.kind(), "Shared folders could not open a configured root");
         }
     })
 }
@@ -327,9 +323,9 @@ pub(super) async fn upload(
 }
 fn refused_upload(c: &Connection, failure: &Failure) {
     tracing::warn!(
-        "Shared folders refused an upload from {}: {}",
+        "Shared folders refused an upload from {}: {:?}",
         c.peer.ip(),
-        failure.message
+        failure.code
     );
 }
 async fn receive(
@@ -367,12 +363,6 @@ async fn receive(
         },
     )
     .await?;
-    tracing::info!(
-        "Shared folders received {} ({} bytes) in {} from {}",
-        uploaded.name,
-        uploaded.size,
-        folder.name,
-        client.name
-    );
+    tracing::info!("Shared folders received {} bytes", uploaded.size);
     Ok(json(StatusCode::CREATED, &uploaded))
 }

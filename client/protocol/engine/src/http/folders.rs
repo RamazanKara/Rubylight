@@ -171,15 +171,7 @@ impl<P> crate::http::Client<P> {
     ) -> Result<u64, FileError> {
         let (location, target) = self.folders_target(Some(id), "/content", Some(path))?;
         let request = self.files_request(&target, MAX_JSON_BYTES, TRANSFER_TIMEOUT)?;
-        download_listed(
-            &request,
-            &self.cancel,
-            &location,
-            listed,
-            sink,
-            progress,
-            stop,
-        )
+        download_listed(&request, self, &location, listed, sink, progress, stop)
     }
 
     /// Streams a folder file into `sink`, allowing `listed == None` (when the caller has no
@@ -198,15 +190,7 @@ impl<P> crate::http::Client<P> {
         }
         let (location, target) = self.folders_target(Some(id), "/content", Some(path))?;
         let request = self.files_request(&target, MAX_JSON_BYTES, TRANSFER_TIMEOUT)?;
-        download_stream_optional(
-            &request,
-            &self.cancel,
-            &location,
-            listed,
-            sink,
-            progress,
-            stop,
-        )
+        download_stream_optional(&request, self, &location, listed, sink, progress, stop)
     }
 
     /// Downloads the file `path` of the folder `id` into the directory `dir`: into
@@ -275,12 +259,12 @@ impl<P> crate::http::Client<P> {
             content_type: "application/octet-stream",
             method: "PUT",
         };
-        let cancel = Arc::new(transport::Cancel::default());
+        let cancel = Arc::new(transport::Cancel::for_transfer(stop));
         let hook = stop.register_hook(Arc::new({
             let cancel = cancel.clone();
             move || cancel.cancel()
         }))?;
-        let res = transport::upload(&request, &self.cancel, upload, progress, &cancel);
+        let res = self.bulk_upload(&request, upload, progress, &cancel);
         stop.unregister_hook(hook);
         match res {
             Ok(response) => uploaded(response, &location, length),

@@ -1,5 +1,6 @@
 //! One turn per batch, one packet for sound or metadata. Producers keep
 //! their own buffers, including while waiting for the pacer outside the lock.
+pub(super) mod files;
 use super::feedback::Reports;
 use anyhow::{Result, ensure};
 use butterpollo_media_policy::network_pacing;
@@ -121,6 +122,7 @@ struct Order {
     budget: Budget,
     pictures: Option<Pictures>,
     reports: Reports,
+    files: files::Rate,
     stopped: bool,
     window: Option<Arc<super::window::Window>>,
     playing: bool,
@@ -172,6 +174,7 @@ impl Output {
                 budget: Budget::default(),
                 pictures: None,
                 reports: Reports::default(),
+                files: Default::default(),
                 stopped: false,
                 window: None,
                 playing: false,
@@ -211,6 +214,7 @@ impl Output {
         );
         order.budget = budget;
         order.reports = reports;
+        order.files = Default::default();
         order.playing = true;
         order.refresh(self.now());
     }
@@ -222,9 +226,12 @@ impl Output {
     ) -> bool {
         let mut order = self.order.lock().unwrap();
         let Order {
-            budget, reports, ..
+            budget,
+            reports,
+            files,
+            ..
         } = &mut *order;
-        let applied = reports.apply(budget, report, self.now(), rtt);
+        let applied = reports.apply(budget, files, report, self.now(), rtt);
         order.refresh(self.now());
         applied
     }
@@ -300,7 +307,10 @@ impl Output {
         let bytes = self.quic_bytes.swap(0, Ordering::Relaxed);
         if bytes != 0 {
             let now = self.now();
-            order.budget.quic_sent(now, Class::Urgent, bytes as u32);
+            let extra = order.files.unpaid(now, bytes as u64);
+            if extra != 0 {
+                order.budget.quic_sent(now, Class::Urgent, extra as u32);
+            }
             order.refresh(now);
         }
     }
@@ -449,6 +459,17 @@ impl Output {
 
 #[cfg(test)]
 impl Output {
+    #[cfg(target_os = "linux")]
+    pub(super) fn high_guess(&self) {
+        self.order.lock().unwrap().files.high = true;
+    }
+    pub(super) fn close_file_window(&self, closed: bool) {
+        let mut order = self.order.lock().unwrap();
+        order.files.closed = closed;
+        if closed {
+            order.budget.bulk_delayed(self.now());
+        }
+    }
     pub(super) fn batches(&self) -> [usize; 2] {
         self.order.lock().unwrap().batches
     }

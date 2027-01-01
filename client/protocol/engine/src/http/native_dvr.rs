@@ -18,8 +18,8 @@ use super::super::native_api::dvr::{
 };
 use super::super::transport::{self, Request, Timeouts};
 use super::{
-    ACTION_READ_TIMEOUT, Error, LONG_CONNECT_TIMEOUT, MAX_JSON_BYTES, READ_TIMEOUT,
-    error_of, url_component,
+    ACTION_READ_TIMEOUT, Error, LONG_CONNECT_TIMEOUT, MAX_JSON_BYTES, READ_TIMEOUT, error_of,
+    url_component,
 };
 
 /// Most clips one page of [`crate::http::Client::dvr_clips`] asks for.
@@ -379,13 +379,7 @@ impl<P> crate::http::Client<P> {
         };
         let mut counting = CountingSink::new(sink);
         let transfer_cancel = transport::Cancel::default();
-        let res = transport::download(
-            &request,
-            &self.cancel,
-            &mut counting,
-            progress,
-            &transfer_cancel,
-        );
+        let res = self.bulk_download(&request, &mut counting, progress, &transfer_cancel);
         match res {
             Ok(response) if response.status == 200 => Ok(counting.written),
             Ok(response) if (201..=299).contains(&response.status) => Err(Error::Status {

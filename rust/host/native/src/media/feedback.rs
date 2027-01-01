@@ -46,6 +46,7 @@ impl Reports {
     pub fn apply(
         &mut self,
         budget: &mut Budget,
+        files: &mut super::send::files::Rate,
         report: &Feedback,
         now: u64,
         rtt: Duration,
@@ -103,11 +104,15 @@ impl Reports {
             },
             report.encoded_len(),
         );
-        budget.feedback(
+        files.feedback(
             now,
+            budget,
             Path {
                 rtt_us: rtt.as_micros() as u64,
-                delivery_bps: c.acked_bps().unwrap_or_default(),
+                // acked_bps is total media over a sliding interval, not the
+                // serialization rate of a packet train. Feeding it back as
+                // capacity makes even a quiet LAN look completely full.
+                delivery_bps: 0,
                 measured_bps: c.bottleneck_bps().unwrap_or_default(),
                 growing: c.usage() == Usage::Overusing,
                 ..Default::default()

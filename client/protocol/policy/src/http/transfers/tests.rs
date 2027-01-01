@@ -128,6 +128,23 @@ fn the_host_limits_decide_what_starts() {
 }
 
 #[test]
+fn bulk_wait_redraws_the_same_byte_count_only_on_transitions() {
+    let mut list = Transfers::new();
+    let id = list.queue_download("x", "x", 80);
+    let request = list.start_next().pop().unwrap();
+    let state = request.cancel.wait_state();
+    assert!(list.progress(id, 32, 80));
+    let now = std::time::Instant::now();
+    *state.lock().unwrap() = Some(now);
+    assert!(list.progress(id, 32, 80));
+    assert_eq!(list.get(id).unwrap().waiting_since(), Some(now));
+    assert!(!list.progress(id, 32, 80));
+    *state.lock().unwrap() = None;
+    assert!(list.progress(id, 32, 80));
+    assert!(!list.progress(id, 32, 80));
+}
+
+#[test]
 fn progress_only_moves_forward_while_running() {
     let mut list = Transfers::new();
     let id = list.queue_download("big.bin", "big.bin", 0);

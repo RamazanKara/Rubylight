@@ -16,6 +16,7 @@ use std::{
 
 pub use super::control::InputDesk;
 pub use crate::mic::native::Microphone;
+pub use butterpollo_win_graphics::timing::wait;
 
 pub trait Sink: Send + Sync {
     fn input_session(&self) -> Option<Arc<Session>> {

@@ -1,6 +1,7 @@
 //! Native Play listener and admission for sockets supplied by other transports.
 
 mod admission;
+mod bulk;
 mod device;
 mod launch;
 mod media;
@@ -95,6 +96,7 @@ struct Service {
     h: Shared,
     router: Router,
     limits: Limits,
+    parents: bulk::Parents,
     operations: operations::Operations,
     publisher: publisher::Publisher,
     run: [u8; 16],
@@ -165,6 +167,7 @@ fn listen_on(
         router,
         h,
         limits: Limits::default(),
+        parents: Default::default(),
         operations: Default::default(),
         publisher: Default::default(),
         run: rand::random(),

@@ -205,6 +205,10 @@ fn launch(app_id: u32) -> Launch {
 
 mod render;
 fn desktop(f: &Fixture) -> (App, crate::Listener) {
+    desktop_with(f, axum::Router::new())
+}
+
+fn desktop_with(f: &Fixture, router: axum::Router) -> (App, crate::Listener) {
     let app = App::desktop();
     *f.host.apps.write().unwrap() = vec![app.clone()];
     *f.host.current_app.lock().unwrap() =
@@ -220,7 +224,7 @@ fn desktop(f: &Fixture) -> (App, crate::Listener) {
         f.host.clone(),
         service,
         Arc::new(()),
-        axum::Router::new(),
+        router,
         false,
         Some(Media::loopback().unwrap()),
     )

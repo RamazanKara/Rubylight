@@ -60,6 +60,18 @@ impl Hub {
         }))
     }
 
+    /// A page upload may already be running when Play starts. Match the
+    /// paired identity on this listener even across two different sockets.
+    pub fn player(&self, certificate: &[u8]) -> Option<Arc<Link>> {
+        self.routes
+            .lock()
+            .unwrap()
+            .peers
+            .values()
+            .filter_map(Weak::upgrade)
+            .find(|l| l.certificate == certificate && l.current().is_some())
+    }
+
     pub fn admit(
         self: &Arc<Self>,
         device: &Device,
@@ -308,6 +320,15 @@ pub(crate) struct Link {
 }
 
 impl Link {
+    pub fn file_turn(
+        &self,
+        window: &window::Window,
+        limit: usize,
+        destination: Option<SocketAddr>,
+    ) -> Result<usize, std::time::Duration> {
+        self.output
+            .file_turn(window, limit, destination == Some(self.output.peer))
+    }
     pub(crate) fn received_control(&self) {
         self.window.received(std::time::Instant::now());
     }

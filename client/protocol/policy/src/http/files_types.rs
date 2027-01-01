@@ -14,11 +14,21 @@ pub struct TransferCancel {
     cancelled: AtomicBool,
     next: AtomicU64,
     hooks: Mutex<Vec<CancelHook>>,
+    waiting: Arc<Mutex<Option<std::time::Instant>>>,
 }
 
 impl TransferCancel {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The last byte moved at this instant. Present after a second without progress.
+    pub fn waiting_since(&self) -> Option<std::time::Instant> {
+        *self.waiting.lock().unwrap()
+    }
+    #[doc(hidden)]
+    pub fn wait_state(&self) -> Arc<Mutex<Option<std::time::Instant>>> {
+        self.waiting.clone()
     }
 
     pub fn cancel(&self) {

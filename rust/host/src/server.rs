@@ -763,7 +763,7 @@ async fn run_logged(
     let _native = butterpollo_native::configured_port(&h, ports.http).and_then(|port| {
         let start = || {
             let socket = network::udp((bind, port).into())?;
-            let routes = native_api::router().merge(nvhttp::serverinfo_route(gamestream.clone()));
+            let routes = native_api::router().merge(nvhttp::native_page_routes(gamestream.clone()));
             butterpollo_native::listen(
                 h.clone(),
                 socket,

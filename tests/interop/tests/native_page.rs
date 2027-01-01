@@ -64,7 +64,7 @@ impl Traffic {
                 let path = request.uri().path();
                 let offer = !native && path == CAPS && log.offer_once.swap(false, Ordering::SeqCst);
                 let put = request.method() == "PUT" && path == PROFILE;
-                if request.uri().query().is_some() {
+                if request.uri().query().is_some() || path == "/power-actions/v1" {
                     let calls = if native { &log.native } else { &log.https };
                     calls.lock().unwrap().push(path.into());
                 }
@@ -198,7 +198,7 @@ impl Host {
 
     fn start(&mut self) {
         let f = &self.fixture;
-        let routes = native_api::router().merge(nvhttp::serverinfo_route(f.gamestream.clone()));
+        let routes = native_api::router().merge(nvhttp::native_page_routes(f.gamestream.clone()));
         let router = self
             .log
             .observe(paired_https::router(f.host.clone(), routes), true);
@@ -294,6 +294,11 @@ async fn real_host_page() {
     let agent = pc
         .workstation_agent_status()
         .map_err(|e| e.http_status().expect("host refusal"));
+    let abr = pc.abr_capabilities().unwrap();
+    let power = pc.power_capabilities().unwrap();
+    assert!(power.token.is_none());
+    let clipboard = pc.clipboard().unwrap_err().http_status();
+    assert_eq!(clipboard, Some(403));
     let (https, native) = h.log.take();
     assert!(native.is_empty());
     assert!(https.contains(&CAPS.to_owned()));
@@ -327,6 +332,9 @@ async fn real_host_page() {
             .map_err(|e| e.http_status().expect("host refusal")),
         agent
     );
+    assert_eq!(pc.abr_capabilities().unwrap(), abr);
+    assert_eq!(pc.power_capabilities().unwrap(), power);
+    assert_eq!(pc.clipboard().unwrap_err().http_status(), clipboard);
     let transport = nightjar_core::http::page::TRANSPORT.get().unwrap();
     until(|| transport.status(&pc.page_peer().unwrap()).is_some());
     assert!(h.polls() == initial);

@@ -142,11 +142,13 @@ pub fn http_router(state: GamestreamState) -> Router {
     butterpollo_stream::paired_https::served(host, routes().with_state(state))
 }
 
-/// Only the status page is shared with the native paired router.
-pub fn serverinfo_route(state: GamestreamState) -> Router<Shared> {
+/// Page utilities share the same authorization on both paired transports. A
+/// status subscription uses the passive reader to avoid extending wake grace.
+pub fn native_page_routes(state: GamestreamState) -> Router<Shared> {
     Router::new()
         .route("/serverinfo", get(passive_serverinfo))
         .with_state(state)
+        .merge(page_actions())
 }
 
 /// What both ports answer.
@@ -170,9 +172,15 @@ pub fn https_routes(state: GamestreamState) -> Router<Shared> {
         .route("/cancel-game", get(cancel_game))
         .route("/appasset", get(appasset))
         .route("/bitrate", get(bitrate))
-        .route("/api/abr/capabilities", get(abr))
         .route("/pyrowave-bandwidth-probe", get(pyrowave_bandwidth))
         .route("/pyrowave-udp-probe", get(pyrowave_udp_probe))
+        .with_state(state)
+        .merge(page_actions())
+}
+
+fn page_actions() -> Router<Shared> {
+    Router::new()
+        .route("/api/abr/capabilities", get(abr))
         // An image may be larger than the port's 1 MiB: `clipboard_write`
         // sets the limit for each type.
         .route(
@@ -182,7 +190,6 @@ pub fn https_routes(state: GamestreamState) -> Router<Shared> {
                     .layer(axum::extract::DefaultBodyLimit::disable()),
             ),
         )
-        .with_state(state)
         // Sleep PC, as Vibepollo serves it.
         .merge(butterpollo_stream::power_action::routes())
 }

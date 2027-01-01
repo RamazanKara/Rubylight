@@ -1019,6 +1019,134 @@ mod tests {
         assert!(started.elapsed() > Duration::from_secs(1));
     }
 
+    /// A file the PC offers, asked for in parts: which are sent, and how the others are refused.
+    #[tokio::test]
+    async fn a_file_part_outside_the_file_or_too_long_is_refused() {
+        use crate::stream::clipboard_blobs::CLIPBOARD_BLOBS as store;
+        use axum::{body::to_bytes, extract::Path};
+        let f = Fixture::new();
+        let mut device = f.client(u32::MAX);
+        device.uuid = "parts".into(); // The store is shared with other tests.
+        f.host.paired.write().unwrap().clients[0].uuid = device.uuid.clone();
+        let id = device.uuid.clone();
+        let _stream = f.session(device, Role::Stream);
+        let set = |key: &str, value: &str| {
+            let mut config = f.host.config.write().unwrap();
+            config.values.insert(key.into(), value.into());
+        };
+        set("file_transfer", "true");
+        let at = |name: &str| f.host.directory.join(name);
+        std::fs::write(at("ten.bin"), b"0123456789").unwrap();
+        std::fs::write(at("empty.bin"), b"").unwrap();
+        const LONG: u64 = (64 << 20) + 1;
+        std::fs::File::create(at("long.bin"))
+            .unwrap()
+            .set_len(LONG)
+            .unwrap();
+        let files = [at("ten.bin"), at("empty.bin"), at("long.bin")];
+        let offer = store.register_host_offer(&id, &files).unwrap();
+        let get = |index: usize, range: Option<&str>| {
+            let mut headers = axum::http::HeaderMap::new();
+            if let Some(range) = range {
+                headers.insert(header::RANGE, range.parse().unwrap());
+            }
+            let path = Path((offer.id.clone(), index));
+            let c = Extension(f.connection(true));
+            file_transfer_download(State(f.host.clone()), c, path, headers)
+        };
+        for (index, range, part, length) in [
+            (0, None, None, 10),
+            (0, Some("items=1-2"), None, 10),
+            (0, Some("bytes=0-3"), Some("bytes 0-3/10"), 4),
+            (0, Some("bytes=3-"), Some("bytes 3-9/10"), 7),
+            (0, Some("bytes=3"), Some("bytes 3-9/10"), 7),
+            (0, Some("bytes=8-99"), Some("bytes 8-9/10"), 2),
+            (1, None, None, 0),
+            (
+                2,
+                Some("bytes=67108864-"),
+                Some("bytes 67108864-67108864/67108865"),
+                1,
+            ),
+        ] {
+            let answer = get(index, range).await;
+            let status = if part.is_some() { 206 } else { 200 };
+            assert_eq!(answer.status(), status, "{index} {range:?}");
+            let headers = answer.headers();
+            assert_eq!(headers[header::CONTENT_LENGTH], length.to_string());
+            assert_eq!(headers[header::CONTENT_TYPE], "application/octet-stream");
+            let said = headers.get(header::CONTENT_RANGE);
+            assert_eq!(said.map(|v| v.to_str().unwrap()), part, "{range:?}");
+            let body = to_bytes(answer.into_body(), 100).await.unwrap();
+            assert_eq!(body.len(), length, "{index} {range:?}");
+        }
+        for (index, range, status) in [
+            (0, Some("bytes=10-"), 416),
+            (0, Some("bytes=5-4"), 416),
+            (0, Some("bytes=-5"), 416),
+            (0, Some("bytes=a-"), 416),
+            (0, Some("bytes=0-b"), 416),
+            (1, Some("bytes=0-"), 416),
+            (1, Some("bytes=0-0"), 416),
+            (2, None, 413),
+            (2, Some("bytes=0-"), 413),
+            (3, None, 404),
+            (3, Some("bytes=a-"), 404),
+        ] {
+            let answer = get(index, range).await;
+            assert_eq!(answer.status(), status, "{index} {range:?}");
+        }
+        // A file that went is not found, whatever part was asked for.
+        std::fs::remove_file(at("ten.bin")).unwrap();
+        assert_eq!(get(0, Some("bytes=a-")).await.status(), 404);
+
+        // Four reads at a time: the fifth waits for one to end, and is not refused.
+        let held = FILE_TRANSFER_READS.acquire_many(4).await.unwrap();
+        let mut fifth = std::pin::pin!(get(1, None));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), &mut fifth)
+                .await
+                .is_err()
+        );
+        drop(held);
+        let answer = tokio::time::timeout(Duration::from_secs(5), fifth).await;
+        assert_eq!(answer.expect("still waiting").status(), 200);
+        store.release_device(&id);
+    }
+
+    /// The device can't read a file it offered, and says so instead of sending a part.
+    #[tokio::test]
+    async fn a_device_that_cannot_send_a_part_ends_the_paste_with_its_reason() {
+        use crate::stream::clipboard_blobs::CLIPBOARD_BLOBS as store;
+        use axum::extract::Path;
+        let f = Fixture::new();
+        let mut device = f.client(u32::MAX);
+        device.uuid = "reason".into(); // The store is shared with other tests.
+        f.host.paired.write().unwrap().clients[0].uuid = device.uuid.clone();
+        let id = device.uuid.clone();
+        let _stream = f.session(device, Role::Stream);
+        {
+            let mut config = f.host.config.write().unwrap();
+            config.values.insert("file_transfer".into(), "true".into());
+        }
+        let send = |ticket: &str| {
+            let request = axum::extract::Request::builder()
+                .header("x-file-transfer-error", "the file is gone")
+                .body(Body::from("not a part"))
+                .unwrap();
+            let c = Extension(f.connection(true));
+            file_transfer_chunk_upload(State(f.host.clone()), c, Path(ticket.into()), request)
+        };
+        let (ticket, rx) = store.register_chunk_ticket(&id, 64, CopyProgress::new(64));
+        assert_eq!(send(&ticket).await.status(), StatusCode::OK);
+        assert_eq!(rx.try_recv().unwrap(), Err("the file is gone".to_owned()));
+        assert_eq!(send(&ticket).await.status(), StatusCode::NOT_FOUND);
+        let (theirs, _rx) = store.register_chunk_ticket("somebody", 64, CopyProgress::new(64));
+        assert_eq!(send(&theirs).await.status(), StatusCode::FORBIDDEN);
+        store.release_device("somebody");
+        store.release_device(&id);
+    }
+
     #[tokio::test]
     async fn clipboard_pacing_shares_one_budget_across_all_four_routes() {
         use crate::stream::clipboard_blobs::CLIPBOARD_BLOBS as store;

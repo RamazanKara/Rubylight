@@ -108,6 +108,8 @@ const GAME_IS_DESKTOP: &str = "GameIsDesktop";
 #[cfg(test)]
 mod bandwidth_probe_tests;
 #[cfg(test)]
+mod paired_routes_tests;
+#[cfg(test)]
 mod remote_monitor_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;

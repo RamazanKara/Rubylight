@@ -115,7 +115,7 @@ class ReleaseVersions(unittest.TestCase):
         for crate in ('butterpollo', 'butterpollo-crypto', 'butterpollo-config',
                       'butterpollo-media-policy', 'butterpollo-input-policy', 'butterpollo-session',
                       'butterpollo-win-abi', 'butterpollo-win-graphics', 'butterpollo-win-display',
-                      'butterpollo-win-io', 'butterpollo-stream', 'butterpollo-webrtc',
+                      'butterpollo-win-io', 'butterpollo-stream', 'butterpollo-gamestream', 'butterpollo-webrtc',
                       'butterpollo-web', 'butterpollo-probes', 'butterpollo-setup',
                       'butterpollo-vulkan-layer'):
             self.assertEqual(versions.get(crate), new, crate)

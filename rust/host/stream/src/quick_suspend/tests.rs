@@ -264,11 +264,11 @@ fn every_way_a_session_ends_resumes_the_game_first() {
         stop_app.find("self.session_teardown(").unwrap() < stop_app.find("self.end_app(").unwrap()
     );
     // A checkout may turn the file's line ends into CRLF.
-    let launch = include_str!("../nvhttp/launch_steps.rs").replace("\r\n", "\n");
+    let launch = include_str!("../launch/steps.rs").replace("\r\n", "\n");
     // Within `prepare_launch_app`: a stream of the game runs it again before
     // the app starts. The launch call may span lines, so anchor on its head.
-    let prepare = &launch[launch.find("pub(super) fn prepare_launch_app(").unwrap()..];
-    let prepare = &prepare[..prepare.find("pub(super) fn retain_launch_app(").unwrap()];
+    let prepare = &launch[launch.find("fn prepare_launch_app(").unwrap()..];
+    let prepare = &prepare[..prepare.find("fn retain_launch_app(").unwrap()];
     let resume = prepare.find("quick_suspend::resume_for(h,").unwrap();
     let start = prepare.find("crate::process::launch(").unwrap();
     assert!(resume < start);
@@ -396,10 +396,7 @@ fn shared_detects_pending_guest_coop_and_browser_guests() {
 
     // Live pending device guest launch blocks Quick Suspend with GuestsActive.
     let mut guest_launch = f.launch(f.client(LAUNCH_APPS), Role::Stream);
-    guest_launch.options.insert(
-        butterpollo_session::multiclient::LAUNCH_OPTION.into(),
-        "1".into(),
-    );
+    guest_launch.options.guest = Some(1);
     let guest_id = guest_launch.id.clone();
     f.host
         .sessions

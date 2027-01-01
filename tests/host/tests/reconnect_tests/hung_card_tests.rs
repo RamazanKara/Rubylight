@@ -2,7 +2,7 @@
 //! once, and why the next one does not start yet.
 
 use super::*;
-use butterpollo_stream::nvhttp::{CARD_HUNG, WebRtcLaunch, WebRtcLaunchError, launch_webrtc};
+use butterpollo_stream::launch::{CARD_HUNG, WebRtcLaunch, WebRtcLaunchError, launch_webrtc};
 
 /// The host's words for `field` of the paired device's `/serverinfo`.
 async fn serverinfo(h: &Harness, field: &str) -> Result<String> {

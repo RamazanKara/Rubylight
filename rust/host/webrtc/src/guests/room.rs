@@ -24,7 +24,7 @@ use butterpollo_session::webrtc::{
     protocol::{AudioSettings, ErrorCode, VideoSettings},
 };
 use butterpollo_stream::{
-    nvhttp::{self, WebRtcLaunch, WebRtcLaunchError},
+    launch::{self, WebRtcLaunch, WebRtcLaunchError},
     state::{Session, Shared},
     stream::cap_stream_resolution,
     webrtc_bridge::{
@@ -583,7 +583,7 @@ pub(crate) fn start(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
-    let launch = nvhttp::launch_webrtc(
+    let launch = launch::launch_webrtc(
         h,
         WebRtcLaunch {
             client,
@@ -792,16 +792,16 @@ mod tests {
     use super::*;
     use butterpollo_media_policy::rtsp::Negotiated;
     use butterpollo_session::{
-        session::{GUEST_ROOM_OPTION, Launch, Role, Session, Sessions, Transport},
+        session::{Launch, LaunchOptions, Role, Session, Sessions, Transport},
         state::Client,
     };
     use std::net::Ipv4Addr;
 
     fn test_launch(uuid: &str, transport: Transport, guest_room: bool) -> Launch<(), ()> {
-        let mut options = std::collections::BTreeMap::new();
-        if guest_room {
-            options.insert(GUEST_ROOM_OPTION.into(), "1".into());
-        }
+        let options = LaunchOptions {
+            guest_room,
+            ..Default::default()
+        };
         Launch {
             warnings: Default::default(),
             id: format!("launch-{uuid}"),
@@ -967,7 +967,7 @@ mod tests {
     fn room_slot_cancel_before_media_start_removes_session_via_fail_start() {
         let f = butterpollo_stream::state::test_support::Fixture::new();
         let mut launch = f.launch(f.client(u32::MAX), Role::Stream);
-        launch.options.insert(GUEST_ROOM_OPTION.into(), "1".into());
+        launch.options.guest_room = true;
         let session = {
             let mut sessions = f.host.sessions.lock().unwrap();
             sessions.queue(launch.clone()).unwrap();
@@ -1020,7 +1020,7 @@ mod tests {
         let f = butterpollo_stream::state::test_support::Fixture::new();
         let mut launch = f.launch(f.client(u32::MAX), Role::Stream);
         launch.transport = Transport::WebRtc;
-        launch.options.insert(GUEST_ROOM_OPTION.into(), "1".into());
+        launch.options.guest_room = true;
         let mut layout = OpusLayout::select(2, false, None).unwrap();
         layout.bitrate = 128_000;
         f.host.webrtc_links.put(

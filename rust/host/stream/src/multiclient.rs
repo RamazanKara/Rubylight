@@ -244,7 +244,7 @@ fn running_game(h: &Host) -> Option<(String, String)> {
 
 /// Follows the running game, ends the streams of guests whose game or time ended, and forgets
 /// the streams that ended by themselves.
-pub(crate) fn sweep(h: &Shared) {
+pub fn sweep(h: &Shared) {
     let guests = &h.device_guests;
     let owner_gen_before = locked(&guests.owner_release).generation;
     let game = running_game(h);

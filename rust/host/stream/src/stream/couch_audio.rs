@@ -16,7 +16,7 @@ pub(super) struct CouchAudio<'a> {
     /// Where the session's live changes are kept for the client's next session of the app.
     memory: Option<(&'a Memory, String, u32)>,
     /// The launch's parameters: a setting chosen there isn't remembered.
-    options: std::collections::BTreeMap<String, String>,
+    options: audio_dsp::LaunchChoices,
     /// The live changes last kept there.
     remembered: Live,
     conditions: Conditions,
@@ -32,7 +32,7 @@ pub(super) struct CouchAudio<'a> {
 /// one for the app, then the effective `config`.
 fn starting_choice(launch: &Launch, config: &Config, memory: &Memory) -> Settings {
     let remembered = memory.recall(&launch.client.uuid, launch.app_id);
-    audio_dsp::resolve(config, &launch.options, remembered)
+    audio_dsp::resolve(config, &launch.options.audio, remembered)
 }
 
 /// The channels a stream of `launch` will capture for a client of `client_channels`. A game in
@@ -71,7 +71,7 @@ impl<'a> CouchAudio<'a> {
             muted,
         )?;
         audio.memory = Some((memory, client, app));
-        audio.options = s.launch.options.clone();
+        audio.options = s.launch.options.audio.clone();
         audio.private_game = crate::gamescope::held(&s.launch);
         Ok(audio)
     }

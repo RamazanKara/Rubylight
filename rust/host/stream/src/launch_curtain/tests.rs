@@ -222,13 +222,10 @@ fn launch_curtain_follows_a_resume_of_the_same_game_by_its_owner() {
 #[test]
 fn launch_curtain_is_its_main_screens_alone() {
     use butterpollo_session::session::Role;
-    use rubylight_protocol::launch_curtain::LAUNCH_PARAMETER;
     let f = Fixture::new();
     let on = butterpollo_config::config::Config::parse("launch_curtain = true\n").unwrap();
     let mut launch = f.launch(f.client(u32::MAX), Role::Stream);
-    launch
-        .options
-        .insert(LAUNCH_PARAMETER.to_owned(), "1".to_owned());
+    launch.options.extensions.launch_curtain = true;
     assert!(crate::extensions::launch_curtain_stream(&on, &launch));
     // Dual screen's second screen asks too, but the curtain stays its main screen's.
     launch.client.uuid = butterpollo_session::state::second_screen_uuid(&launch.client.uuid);
@@ -358,7 +355,6 @@ fn launch_curtain_resets_settle_grace_when_splash_closes_before_second_small_win
 fn launch_curtain_holds_only_weak_display_and_clears_it_on_finish_or_dismiss() {
     use butterpollo_config::config::Config;
     use butterpollo_session::session::Role;
-    use rubylight_protocol::launch_curtain::LAUNCH_PARAMETER;
 
     let f = Fixture::new();
     *f.host.config.write().unwrap() = Config::parse("launch_curtain = true\n").unwrap();
@@ -377,9 +373,7 @@ fn launch_curtain_holds_only_weak_display_and_clears_it_on_finish_or_dismiss() {
     let ready = Arc::clone(&stream_prep.display);
 
     let mut launch = f.launch(f.client(u32::MAX), Role::Stream);
-    launch
-        .options
-        .insert(LAUNCH_PARAMETER.to_owned(), "1".to_owned());
+    launch.options.extensions.launch_curtain = true;
     *launch.preparation.lock().unwrap() = Some(Box::new(stream_prep));
 
     begin_for(&f.host, &launch, false);

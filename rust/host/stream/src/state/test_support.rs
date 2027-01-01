@@ -148,10 +148,7 @@ impl Fixture {
     /// A guest stream with no keyboard grant, even for an all-permissions pairing.
     pub fn guest_stream(&self, client: Client) -> Arc<Session> {
         let mut launch = self.launch(client, Role::Stream);
-        launch.options.insert(
-            butterpollo_session::multiclient::LAUNCH_OPTION.into(),
-            "1".into(),
-        );
+        launch.options.guest = Some(1);
         let guest = Session::new(launch, Negotiated::default());
         self.host
             .sessions

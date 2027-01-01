@@ -1,0 +1,24 @@
+200 OK
+content-type: application/xml
+content-length: 450
+
+<?xml version="1.0"?>
+<root status_code="200">
+<App>
+<AppTitle>Desktop</AppTitle>
+<UUID>01234567-89ab-4cde-8123-456789abcdef</UUID>
+<IDX>0</IDX>
+<ID>42</ID>
+<ArtVersion>42</ArtVersion>
+<IsHdrSupported>1</IsHdrSupported>
+<IsDesktop>1</IsDesktop>
+</App>
+<App>
+<AppTitle>Remote Monitor</AppTitle>
+<UUID>9a1c5a25-58fe-40e0-b9aa-7d3f00000005</UUID>
+<IDX>0</IDX>
+<ID>2147483505</ID>
+<ArtVersion>remote-session-v6</ArtVersion>
+<IsHdrSupported>1</IsHdrSupported>
+</App>
+</root>

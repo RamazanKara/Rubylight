@@ -15,6 +15,8 @@ on:
       - 'client/app/src/main/res/font/plugin_*'
       - 'client/app/src/main/assets/PluginFonts-OFL.txt'
       - 'client/protocol/client/**'
+      - 'client/protocol/engine/**'
+      - 'client/protocol/gamestream/**'
       - 'client/protocol/core/**'
       - 'client/protocol/desktop-config/**'
       - 'client/protocol/desktop-ui/**'

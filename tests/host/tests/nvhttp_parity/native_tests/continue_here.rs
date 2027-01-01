@@ -2,7 +2,8 @@
 use super::*;
 use butterpollo_session::session::{Seat, Transport};
 use butterpollo_stream::{
-    nvhttp::{WebRtcLaunch, WebRtcLaunchError, launch_webrtc, terminate_refused},
+    launch::{WebRtcLaunch, WebRtcLaunchError, launch_webrtc},
+    quit::terminate_refused,
     state::Launch,
 };
 

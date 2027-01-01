@@ -1,0 +1,12 @@
+200 OK
+content-type: application/xml; charset=utf-8
+content-length: [body bytes]
+
+<?xml version="1.0" encoding="utf-8"?>
+<root status_code="200">
+<gamesession>1</gamesession>
+<sessionUrl0>rtsp://127.0.0.1:48010</sessionUrl0>
+<VirtualDisplayDriverReady>[driver]</VirtualDisplayDriverReady>
+<GameQuitTarget>42.01234567-89ab-4cde-8123-456789abcdef.0</GameQuitTarget>
+<GameIsDesktop>1</GameIsDesktop>
+</root>

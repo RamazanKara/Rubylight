@@ -40,7 +40,7 @@ pub struct HostInvites {
 }
 
 impl HostInvites {
-    fn locked(&self) -> MutexGuard<'_, Invites> {
+    pub(crate) fn locked(&self) -> MutexGuard<'_, Invites> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -316,14 +316,14 @@ pub fn remove(h: &Shared, uuid: &str) -> Result<bool> {
     h.unpair_with_network_history(Some(uuid))?;
     h.device_guests.changed();
     h.notify_webrtc_clients_changed();
-    crate::nvhttp::end_device(h, uuid);
-    crate::nvhttp::release_device(h, uuid);
+    crate::device_access::end_device(h, uuid);
+    crate::device_access::release_device(h, uuid);
     crate::internet_play::refresh(h);
     Ok(true)
 }
 
 /// The live invite whose PIN `auth` (`otpauth`, hex) answers with `salt`: its id and PIN.
-pub(crate) fn matching(h: &Shared, auth: &str, salt: &str) -> Option<(u32, String)> {
+pub fn matching(h: &Shared, auth: &str, salt: &str) -> Option<(u32, String)> {
     let auth = hex::decode(auth).ok()?;
     let invites = h.invites.locked();
     invites
@@ -428,8 +428,8 @@ pub fn sweep(h: &Shared) {
             Err(error) => {
                 tracing::warn!(client = %name, error = %format!("{error:#}"), "an invited device whose time ended could not be removed");
                 // Its streams end all the same: only the saved list still has it.
-                crate::nvhttp::end_device(h, uuid);
-                crate::nvhttp::release_device(h, uuid);
+                crate::device_access::end_device(h, uuid);
+                crate::device_access::release_device(h, uuid);
             }
         }
     }

@@ -1,0 +1,8 @@
+200 OK
+content-type: application/xml; charset=utf-8
+content-length: 208
+
+<?xml version="1.0" encoding="utf-8"?>
+<root status_code="409" status_message="This background game belongs to another device; end it before starting a background game here">
+<gamesession>0</gamesession>
+</root>

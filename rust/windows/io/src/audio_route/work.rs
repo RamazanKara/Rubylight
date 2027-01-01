@@ -9,7 +9,7 @@ use super::{
         Endpoint, Policy, ROLES, defaults, device_names, disabled_endpoints, endpoints, host_owned,
     },
     snapshot::select_physical_speaker,
-    steam_driver::{self, Defaults, HostDefaults},
+    steam_driver,
 };
 use anyhow::{Context, Result, ensure};
 use butterpollo_config::config::Config;
@@ -112,9 +112,13 @@ pub fn restore_speakers(directory: &Path, name: &str) -> Result<()> {
         .filter(|speakers| speakers.name == name)
         .context("the PC's speakers changed")?;
     let before = defaults()?;
-    switch(&HostDefaults(Policy::new()?), &speakers.id, |id| {
-        host_owned(&available, id)
-    })?;
+    let policy = Policy::new()?;
+    switch(
+        &speakers.id,
+        |id| host_owned(&available, id),
+        defaults,
+        |id, role| policy.set_default(id, role),
+    )?;
     tracing::info!(
         before = device_names(&available, &before),
         after = device_names(&available, &defaults()?),
@@ -124,21 +128,26 @@ pub fn restore_speakers(directory: &Path, name: &str) -> Result<()> {
 }
 
 /// Every role on a virtual device moves to `speakers`. One the person chose stays.
-fn switch(audio: &dyn Defaults, speakers: &str, owned: impl Fn(&str) -> bool) -> Result<()> {
-    for (current, role) in audio.defaults()?.into_iter().zip(ROLES) {
+fn switch(
+    speakers: &str,
+    owned: impl Fn(&str) -> bool,
+    read: impl Fn() -> Result<[Option<String>; 3]>,
+    set: impl Fn(&str, windows::Win32::Media::Audio::ERole) -> Result<()>,
+) -> Result<()> {
+    for (current, role) in read()?.into_iter().zip(ROLES) {
         if current.is_none_or(|id| owned(&id)) {
-            audio.set_default(speakers, role)?;
+            set(speakers, role)?;
         }
     }
     ensure!(
-        !audio.defaults()?.iter().flatten().any(|id| owned(id)),
+        !read()?.iter().flatten().any(|id| owned(id)),
         "Windows kept a virtual default"
     );
     Ok(())
 }
 
 /// Brings Steam's speakers: switches them on, or installs the driver that Steam has on this PC.
-/// Windows' defaults are the same afterwards.
+/// The normal speaker watcher handles any defaults Windows moves, even after a delay.
 pub fn add_virtual_speakers(config: &Config, directory: &Path) -> Result<()> {
     let _com = crate::os_helpers::ComGuard::new()?;
     steam_driver::add_steam_speakers(config, directory)?;
@@ -153,7 +162,6 @@ pub fn add_virtual_speakers(config: &Config, directory: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use std::cell::RefCell;
-    use windows::Win32::Media::Audio::ERole;
 
     fn endpoint(id: &str, name: &str, adapter: &str) -> Endpoint {
         Endpoint {
@@ -204,30 +212,19 @@ mod tests {
         );
     }
 
-    struct Windows(RefCell<[Option<String>; 3]>, bool);
-    impl Defaults for Windows {
-        fn defaults(&self) -> Result<[Option<String>; 3]> {
-            Ok(self.0.borrow().clone())
-        }
-        fn set_default(&self, id: &str, role: ERole) -> Result<()> {
-            if self.1 {
-                self.0.borrow_mut()[role.0 as usize] = Some(id.into());
-            }
-            Ok(())
-        }
-    }
-
     #[test]
     fn only_a_default_on_a_virtual_device_moves_and_a_refusal_is_no_success() {
         let devices = devices();
         let owned = |id: &str| host_owned(&devices, id);
-        let windows = Windows(RefCell::new(ids(["steam", "steam", "monitor"])), true);
-        switch(&windows, "onboard", owned).unwrap();
-        assert_eq!(
-            windows.0.into_inner(),
-            ids(["onboard", "onboard", "monitor"])
-        );
-        let refuses = Windows(RefCell::new(ids(["steam"; 3])), false);
-        assert!(switch(&refuses, "onboard", owned).is_err());
+        let current = RefCell::new(ids(["steam", "steam", "monitor"]));
+        let read = || Ok(current.borrow().clone());
+        switch("onboard", owned, read, |id, role| {
+            current.borrow_mut()[role.0 as usize] = Some(id.into());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(read().unwrap(), ids(["onboard", "onboard", "monitor"]));
+        *current.borrow_mut() = ids(["steam"; 3]);
+        assert!(switch("onboard", owned, read, |_, _| Ok(())).is_err());
     }
 }

@@ -162,8 +162,8 @@ jobs:
           NIGHTJAR_REQUIRE_GLSLANG: '1'
         run: |
           cd protocol
-          # Linux skips the CPU screenshot suite. Level 1 speeds up the large UI test build.
-          cargo nextest run --config profile.dev.package.nightjar-desktop-ui.opt-level=1 --config-file ../../.config/nextest.toml --profile ci -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-ui -p nightjar-desktop-media -p nightjar-desktop-usb -p nightjar-webos --locked
+          # The screens are built optimized, as Cargo.toml says: at level 1 their tests took twice as long.
+          cargo nextest run --config-file ../../.config/nextest.toml --profile ci -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-ui -p nightjar-desktop-media -p nightjar-desktop-usb -p nightjar-webos --locked
       # The non-ignored glslang 15 check runs in the step above with NIGHTJAR_REQUIRE_GLSLANG=1.
       # Keep the exact same -p package set so Cargo reuses the feature-unified test binary without
       # recompiling nightjar-desktop-media for the ignored GPU tests on Mesa's lavapipe.
@@ -172,7 +172,7 @@ jobs:
           NIGHTJAR_REQUIRE_GLSLANG: '1'
         run: |
           cd protocol
-          cargo nextest run --config profile.dev.package.nightjar-desktop-ui.opt-level=1 --config-file ../../.config/nextest.toml --profile ci -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-ui -p nightjar-desktop-media -p nightjar-desktop-usb -p nightjar-webos --locked --run-ignored ignored-only -E 'package(nightjar-desktop-media) & test(pq_present)'
+          cargo nextest run --config-file ../../.config/nextest.toml --profile ci -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-ui -p nightjar-desktop-media -p nightjar-desktop-usb -p nightjar-webos --locked --run-ignored ignored-only -E 'package(nightjar-desktop-media) & test(pq_present)'
       # Saved by main only, as rust-cache: a branch run must not use up the repository cache.
       - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
         if: github.ref == 'refs/heads/main' && steps.apt-cache.outputs.cache-hit != 'true'

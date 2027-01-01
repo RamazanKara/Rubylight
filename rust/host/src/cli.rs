@@ -50,6 +50,10 @@ pub struct Args {
     pub quick_suspend_watch: Option<u32>,
     #[arg(long, hide = true)]
     pub crash_reporter: bool,
+    /// One notification-area popup, with the signed-in user's rights.
+    #[cfg(windows)]
+    #[arg(long, hide = true, exclusive = true)]
+    tray_menu: bool,
     /// Two windowed games in the signed-in user's app job. No profile or server.
     #[cfg(windows)]
     #[arg(long, hide = true, exclusive = true)]
@@ -178,6 +182,10 @@ pub fn run() -> Result<()> {
         return result;
     }
     let args = Args::parse();
+    #[cfg(windows)]
+    if args.tray_menu {
+        std::process::exit(butterpollo_win_io::tray::run_menu()? as i32);
+    }
     if args.check_private_networks {
         return butterpollo_stream::internet_play::check_libraries()
             .map_err(|provider| anyhow::anyhow!("Could not load {provider}"));
@@ -447,6 +455,18 @@ fn smoke(args: &Args) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn tray_menu_is_a_standalone_helper() {
+        use clap::Parser;
+        assert!(
+            super::Args::try_parse_from(["host", "--tray-menu"])
+                .unwrap()
+                .tray_menu
+        );
+        assert!(super::Args::try_parse_from(["host", "--tray-menu", "--diagnostics"]).is_err());
+    }
+
     #[test]
     fn cli_creds_reset_revokes_both_browser_sessions_and_api_tokens() {
         let fixture = butterpollo_stream::state::test_support::Fixture::new();

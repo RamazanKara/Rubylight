@@ -16,6 +16,12 @@ Files in client/design/sounds/ and their sources:
   calm_launch.wav   hero_simple-celebration-02.ogg
 
 2027-01-01 — RamazanKara's Rubylight (formerly Butterpollo,
+https://github.com/RamazanKara/Rubylight) added startup packet counts to Nightjar's
+client/protocol/gamestream/src/session/video_recv.rs, adapted from moonlight-common-c
+(Cameron Gutman and contributors, https://github.com/moonlight-stream/moonlight-common-c,
+GPL-3.0).
+
+2027-01-01 — RamazanKara's Rubylight (formerly Butterpollo,
 https://github.com/RamazanKara/Rubylight) added the Steam update status request to
 Nightjar's client/protocol/{gamestream/src/launch.rs,policy/src/http/capabilities.rs}.
 The HTTP launch code is based on Moonlight Android (Cameron Gutman and
@@ -339,7 +345,10 @@ client/app/src/main/java/com/limelight/binding/input/driver/. The Moonlight
 Android attribution below applies. On 2026-12-31 it changed Xbox360Controller.java
 and UsbDriverService.java again: they answer a receiver in Xbox mode sooner and
 leave one that shows up as a Switch pad alone at first. EightBitDoReceiver.java
-in the same folder is new, and no code was copied for it.
+in the same folder is new, and no code was copied for it. On 2027-01-01
+Nightjar updated the same three Moonlight Android files and EightBitDoReceiver.java
+to read Xbox input sooner on the composite 2dc8:310b receiver and request access
+earlier after a short connection without an Android gamepad.
 
 Rubylight updated Nonary's Sunshine Playnite Connector (Vibepollo 2.0.0,
 GPL-3.0) on 2026-12-27. The staged SunshinePlaynite.psm1 now reports the
@@ -1650,7 +1659,8 @@ Added and changed for Nightjar on 2026-12-28:
   controller's trigger motors (commit 6d254ff0). AdaptiveTriggerPlayback.java and
   AdaptiveTriggerQueue.java, which play them, were written for Nightjar.
 - input/InputRumbleThrottle.java: at most ten vibration calls a second on TCL televisions with
-  Android 14 (ControllerHandler.java, commits 5027a64c, e76cfde4 and 185125cd).
+  Android 14 (ControllerHandler.java, commits 5027a64c, e76cfde4 and 185125cd). On 2027-01-01
+  Nightjar extended it to every television with Android 14.
 - input/driver/XboxOneController.java: alternate setting 0 on the audio interface for PowerA
   controllers (commit a0ba2068, upstream Moonlight Android pull request 1621), and the LED and
   authentication packets sent to every controller (commit 6d254ff0).

@@ -137,7 +137,10 @@ fn what_work_changed_in_windows_goes_back_while_the_host_is_still_there() {
     // The host is asked once it has stopped and before its files go.
     let code = include_str!("../uninstall.rs").replace("\r\n", "\n");
     let place = |text: &str| code.rfind(text).unwrap();
-    assert!(place("system::kill(&OWN_PROCESSES);") < place("notes.extend(put_windows_back("));
+    assert!(place("put_back_audio(&profile()") < place("system::stop_service(service)"));
+    assert!(place("system::stop_service(service)") < place("system::kill(&OWN_PROCESSES);"));
+    assert!(place("system::kill(&OWN_PROCESSES);") < place("check_work_closed(&profile()"));
+    assert!(place("check_work_closed(&profile()") < place("notes.extend(put_windows_back("));
     assert!(place("notes.extend(put_windows_back(") < place("remove_package_with("));
 }
 #[test]
@@ -348,4 +351,26 @@ fn the_uninstaller_goes_once_it_ended_and_a_new_installation_keeps_its_own() {
     let main = include_str!("../main.rs");
     let window = main.find("\"Rubylight was removed\",").unwrap();
     assert!(window < main.find("itself.remove();").unwrap());
+}
+
+#[test]
+fn uninstall_attempts_audio_once_before_removing_the_file_even_on_failure() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("audio-recovery.json");
+    for fails in [false, true] {
+        std::fs::write(&file, b"saved")?;
+        let mut called = false;
+        let result = put_back_audio(dir.path(), |profile| {
+            assert_eq!(profile, dir.path());
+            assert_eq!(std::fs::read(&file)?, b"saved");
+            called = true;
+            anyhow::ensure!(!fails, "device unavailable");
+            Ok(())
+        });
+        assert!(called);
+        assert_eq!(result.is_err(), fails);
+        assert!(!file.exists());
+        put_back_audio(dir.path(), |_| unreachable!())?;
+    }
+    Ok(())
 }

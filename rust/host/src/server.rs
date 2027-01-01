@@ -391,6 +391,10 @@ pub(crate) async fn run(args: crate::cli::Args, assets: PathBuf) -> Result<()> {
         }
         Err(error) => return Err(error),
     };
+    #[cfg(windows)]
+    if let Err(error) = butterpollo_win_io::audio_route::check_startup_speakers(&h.directory) {
+        tracing::warn!(%error, "could not check the PC's speakers at startup");
+    }
     let log_path = h
         .config
         .read()
@@ -1102,11 +1106,16 @@ async fn run_logged(
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     let releasing = h.clone();
+    // Audio can outlive every display, e.g. a paused game on the physical desktop.
+    let retained_audio = cfg!(windows) && h.app_audio.lock().unwrap().is_some();
     if !displays_then_devices(
         |step| left(session_end.time_for(step)),
         // On macOS one that a finished stream used may still be on its way out.
-        (cfg!(target_os = "macos") || h.has_displays_to_release() || displays_settling())
-            .then_some(move || releasing.release_displays_for_shutdown()),
+        (cfg!(target_os = "macos")
+            || retained_audio
+            || h.has_displays_to_release()
+            || displays_settling())
+        .then_some(move || releasing.release_displays_for_shutdown()),
         butterpollo_win_io::input::remove_virtual_devices_at_host_end,
     )
     .await
@@ -1569,6 +1578,7 @@ mod shutdown_tests {
         // A stream that ended just before leaves no display to release, but its monitors' scales
         // still go back on a thread of their own.
         assert!(shutdown[..display_release].contains("|| displays_settling())"));
+        assert!(shutdown[..display_release].contains("|| retained_audio"));
         let lifecycle = include_str!("../stream/src/state/lifecycle.rs");
         let release = &lifecycle[lifecycle
             .find("pub fn release_displays_for_shutdown")

@@ -210,6 +210,21 @@ fn put_windows_back(
         reason.trim_end_matches('.')
     ))
 }
+
+/// No watcher will remain after removal. Even a failed last attempt
+/// must not leave a stale choice for a future installation.
+fn put_back_audio(profile: &Path, restore: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+    let file = profile.join("audio-recovery.json");
+    if !file.try_exists()? {
+        return Ok(());
+    }
+    system::no_reparse_ancestors(&file)?;
+    system::no_reparse_points(&file)?;
+    let result = restore(profile);
+    std::fs::remove_file(file).context("removing the speaker recovery file")?;
+    result
+}
+
 /// Remove Rubylight; the notes are problems the user must see, though the
 /// removal itself went through.
 pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
@@ -221,6 +236,20 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
     let side_by_side = detect::side_by_side();
     let service = detect::service();
     let (stop, delete) = service_steps(system::service_program(service).as_deref(), &install);
+    // Restore audio while the host is still available. Stop it before
+    // checking the child and undoing Work settings, while its files remain.
+    let mut notes = Vec::new();
+    if let Err(error) = put_back_audio(&profile(), |dir| {
+        system::trusted_tree(dir, &[dir.to_path_buf()])?;
+        system::trusted_tree(&dir.join("audio-recovery.json"), &[])?;
+        butterpollo_win_io::audio_route::restore_for_uninstall(dir)
+    }) {
+        line(format!(
+            "warning: speaker recovery during removal: {error:#}"
+        ));
+        notes.push("Rubylight could not finish restoring sound. Check your output in Windows Sound settings.".into());
+    }
+
     if stop {
         // A service that would not stop must not be deleted under or task-killed around:
         // SCM failure actions would restart it over the removal. Bail out with everything
@@ -240,8 +269,6 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
     // Other programs' Vulkan layers are listed there too: only empty keys go.
     system::delete_empty_keys(HKEY_LOCAL_MACHINE, LAYERS, "SOFTWARE\\Khronos");
     remove_earlier_folder(&install);
-    let mut notes = Vec::new();
-
     let powershell = format!(
         "{}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
         std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into())

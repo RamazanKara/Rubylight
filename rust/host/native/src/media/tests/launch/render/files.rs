@@ -2,6 +2,7 @@
 //! standing queue closes only the bulk window. QUIC stays on the same socket.
 #[cfg(target_os = "linux")]
 mod line;
+mod roam;
 use super::*;
 use crate::{Listener as Host, media::Link};
 use nightjar_engine::http::TransferCancel;
@@ -21,6 +22,15 @@ struct Running {
 }
 
 async fn start(f: &Fixture, size: u64, out: Output) -> Running {
+    start_on(f, size, out, |addr| addr.port()).await
+}
+
+async fn start_on(
+    f: &Fixture,
+    size: u64,
+    out: Output,
+    route: impl FnOnce(std::net::SocketAddr) -> u16,
+) -> Running {
     let client = f.client(u32::MAX);
     f.host
         .set_reconnect_fixture(Arc::new(reconnect_harness::Fixture {
@@ -34,7 +44,7 @@ async fn start(f: &Fixture, size: u64, out: Output) -> Running {
     let (app, host) = super::super::desktop_with(f, routes);
     let id = &f.host.identity;
     let device = ClientIdentity::from_pem(client.uuid, &id.certificate, &id.private_pem).unwrap();
-    let port = host.endpoint.local_addr().unwrap().port();
+    let port = route(host.endpoint.local_addr().unwrap());
     let pc = Arc::new(
         Client::<()>::new("127.0.0.1", port + 5, Arc::new(device))
             .unwrap()

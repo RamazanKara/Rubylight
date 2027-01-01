@@ -163,7 +163,9 @@ In **Devices**, choose **Access ends** when you approve a PIN or create a pairin
 
 Time passes while the PC sleeps or is off. Nightjar warns the player when five minutes or less remain. At the deadline the stream ends and the device loses access to the PC, including files, USB and Work. The device stays listed as **Access ended**. Choose **Allow for 7 days** to repeat a seven-day visit, for example. The PC renews access immediately. If an older app forgot the PC while access was off, pair it again. The same device certificate keeps its entry in the list. Review any separate Work permissions again in Work. Unpairing removes the device.
 
-The host saves an absolute end time with the pairing. It also tracks elapsed time while running and saves the latest observed time about once a minute. A restart with a clock earlier than the saved observation ends access. This cannot measure time spent powered off independently of the PC clock. An unreadable deadline denies access. Older hosts read a time-limited pairing as disabled.
+An invite from a device with a time limit ends no later than that device’s access. When the device loses access, its unused invites are cancelled. Renewing the device leaves those links cancelled.
+
+The host saves an absolute end time with the pairing. It also tracks elapsed time while running and saves the latest observed time about once a minute. A restart with a clock earlier than the saved observation ends access. If the PC clock was wrong, correct it before granting or renewing access. The new period uses the corrected clock. Devices with a saved observation in the future still show **Access ended**. This cannot measure time spent powered off independently of the PC clock. An unreadable deadline denies access. Older hosts read a time-limited pairing as disabled.
 
 ## Stream presets
 

@@ -178,6 +178,15 @@ impl Starts {
     pub(crate) fn begin(self: &Arc<Self>, device: &str, signal: Option<Signal>) -> Opening {
         let mut book = self.lock();
         book.preparing = signal.clone().map(|handle| (device.to_owned(), handle));
+        self.open(&mut book, device, signal)
+    }
+
+    pub(crate) fn work(self: &Arc<Self>, device: &str) -> Opening {
+        let signal = CommandCancellation::new().ok().map(Arc::new);
+        self.open(&mut self.lock(), device, signal)
+    }
+
+    fn open(self: &Arc<Self>, book: &mut Book, device: &str, signal: Option<Signal>) -> Opening {
         let seq = book.push(
             device,
             Kind::Preparing,
@@ -186,23 +195,21 @@ impl Starts {
         );
         Opening {
             starts: self.clone(),
-            device: device.to_owned(),
+            device: device_uuid(device).to_owned(),
             seq,
         }
     }
 
-    pub(crate) fn work(self: &Arc<Self>, device: &str) -> Opening {
-        let signal = CommandCancellation::new().ok().map(Arc::new);
-        let seq = self.lock().push(
-            device,
-            Kind::Preparing,
-            String::new(),
-            State::Opening(signal),
-        );
-        Opening {
-            starts: self.clone(),
-            device: device.to_owned(),
-            seq,
+    /// The same generation can return to the foreground or change owners.
+    /// A queued Cancel from before that change must not follow it.
+    pub(crate) fn foreground(&self, previous: &str, owner: &str, generation: &str) {
+        let mut book = self.lock();
+        if let Some(list) = book.devices.get_mut(device_uuid(previous)) {
+            list.retain(|s| s.ticket.id != generation);
+        }
+        if !owner.is_empty() {
+            let seq = book.push(owner, Kind::Desktop, generation.to_owned(), State::Running);
+            book.publish(owner, seq, Kind::Desktop, generation);
         }
     }
 

@@ -754,3 +754,27 @@ fn the_first_games_window_place_is_saved_before_its_display_goes() {
         resume_for(h, "test cleanup");
     }
 }
+
+#[test]
+fn queued_cancel_cannot_follow_a_tracked_game_through_a_rollback() {
+    let f = Fixture::new();
+    let generation = initially_paused(&f);
+    let h = &f.host;
+    let owner = f.client(u32::MAX).uuid;
+    h.current_app.lock().unwrap().as_mut().unwrap().owner = owner.clone();
+    h.starts.foreground("", &owner, &generation);
+    let ticket = h.starts.latest(&owner).unwrap();
+    {
+        let _turn = h.transition().unwrap();
+        let _attempt = Switch::park(h, &generation, "the console".into()).unwrap();
+        assert!(h.starts.latest(&owner).is_none());
+    }
+    assert_eq!(
+        crate::quit::cancel_start(h, &owner, ticket),
+        crate::quit::QuitOutcome::Changed
+    );
+    assert_eq!(
+        h.current_app.lock().unwrap().as_ref().unwrap().generation,
+        generation
+    );
+}

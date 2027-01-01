@@ -292,6 +292,7 @@ impl<'a> Switch<'a> {
             return None;
         }
         let app = current.take().expect("checked while locked");
+        h.starts.remove(&app.owner, &app.generation);
         drop(current);
         // Retain the original leases until the console launch succeeds or
         // the next streamed game needs to set its own display mode.
@@ -536,6 +537,7 @@ pub(crate) fn restore(h: &Host, failed: bool) {
     // process. A return must require a fresh confirmation on every device.
     *h.confirmations.lock().unwrap() = Default::default();
     h.quick_suspend.returns.fetch_add(1, Ordering::Release);
+    h.starts.foreground("", &app.owner, &app.generation);
     let app_id = app.id;
     *current = Some(app);
     *slot = Some(suspended);

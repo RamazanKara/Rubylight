@@ -74,6 +74,7 @@ use video::{
     EncoderRecovery, OUTPUT_POLL, QueryTrace, encoder_progress, next_output_poll,
     observe_foreground_game, poll_fits, sticky_compute_backend, wait_for_output,
 };
+pub mod native;
 #[cfg(any(test, feature = "test-support"))]
 pub mod reconnect_harness;
 use anyhow::{Context, Result, bail};
@@ -506,6 +507,7 @@ pub struct Media {
     /// The microphone receiver's counts; None when its port could not be bound.
     pub mic: Option<Arc<crate::mic::Counters>>,
     pub peers: Mutex<Peers>,
+    native: Mutex<HashMap<String, Arc<dyn native::Sink>>>,
     captures: Mutex<HashMap<CaptureKey, Weak<Source>>>,
     bind: IpAddr,
     /// The control worker's answer to [`Media::clients_told_of_shutdown`].
@@ -548,6 +550,7 @@ impl Media {
             workers_stop: Arc::new(AtomicBool::new(false)),
             mic: None,
             peers: Mutex::default(),
+            native: Mutex::default(),
             captures: Mutex::new(HashMap::new()),
             bind: IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
             shutdown_requested: AtomicBool::new(false),
@@ -952,6 +955,7 @@ impl Media {
             workers_stop: workers_stop.clone(),
             mic,
             peers: Mutex::default(),
+            native: Mutex::default(),
             captures: Mutex::new(HashMap::new()),
             bind,
             shutdown_requested: AtomicBool::new(false),
@@ -1108,6 +1112,9 @@ impl Media {
         Ok(m)
     }
     pub fn start(self: &Arc<Self>, h: Shared, s: Arc<Session>) {
+        if let Ok(Some(sink)) = self.native_sink(&s) {
+            sink.attached(&s);
+        }
         // Wake an idle control worker parked on infinite wait so unattended-session
         // tracking starts immediately for this session.
         let _ = self.control_wake.send(&[1]);
@@ -1116,6 +1123,9 @@ impl Media {
         let result = self.spawn_session(&h, &s);
         if let Err(e) = result {
             let reason = format!("the stream could not start: {e:#}");
+            if s.launch.transport == butterpollo_session::session::Transport::Native {
+                self.remove_native(&s.launch.id, true);
+            }
             h.sessions.lock().unwrap().fail_start(&s, reason);
             h.record_failure(&s);
             h.record_session(

@@ -721,6 +721,7 @@ impl Host {
             },
             "transport": match launch.transport {
                 butterpollo_session::session::Transport::GameStream => "moonlight",
+        butterpollo_session::session::Transport::Native => "native",
                 butterpollo_session::session::Transport::WebRtc => "webrtc",
             },
         });

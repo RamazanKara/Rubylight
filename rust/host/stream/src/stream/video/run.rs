@@ -486,6 +486,11 @@ impl SessionThread<'_> {
                 );
                 continue;
             }
+            if s.launch.transport == butterpollo_session::session::Transport::Native
+                && let Some(sender) = webrtc_sender
+            {
+                latest.pause(&capture_wake, !sender.has_receivers());
+            }
             if let Some(sender) = webrtc_sender
                 && !sender.has_receivers()
             {

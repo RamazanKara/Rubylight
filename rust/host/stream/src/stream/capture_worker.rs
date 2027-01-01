@@ -695,6 +695,10 @@ impl Media {
                 let mut quiet = QuietAfterChange::default();
                 let mut origin = 0u64;
                 while !worker_stop.load(Ordering::Acquire) {
+                    if rubylight_protocol::native_ports::ENABLED {
+                        worker.wait_while_paused(&worker_stop);
+                        if worker_stop.load(Ordering::Acquire) {break;}
+                    }
                     apply_cursor_policy(
                         active_capture.as_mut().expect("active capture"),
                         &worker_cursor_policies,

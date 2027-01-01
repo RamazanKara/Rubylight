@@ -146,12 +146,14 @@ impl<P, A> Sessions<P, A> {
     /// Whether a client at `peer` has a launch or a stream, so its media may come.
     pub fn expects_media(&self, peer: IpAddr) -> bool {
         let peer = peer.to_canonical();
-        let launched = |launch: &Launch<P, A>| launch.peer.to_canonical() == peer;
+        let launched = |launch: &Launch<P, A>| {
+            launch.transport != Transport::Native && launch.peer.to_canonical() == peer
+        };
         self.pending.values().any(launched)
-            || self
-                .active
-                .values()
-                .any(|s| s.client_ip() == peer || launched(&s.launch))
+            || self.active.values().any(|s| {
+                s.launch.transport != Transport::Native
+                    && (s.client_ip() == peer || launched(&s.launch))
+            })
     }
     /// Authentication and negotiation snapshots only. `start` consumes the
     /// stored pending launch, including its platform preparation, at PLAY.
@@ -171,6 +173,7 @@ impl<P, A> Sessions<P, A> {
                     })
                     .map(|s| &s.launch),
             )
+            .filter(|launch| launch.transport != Transport::Native)
             .map(Launch::rtsp_snapshot)
             .collect()
     }
@@ -347,8 +350,11 @@ impl<P, A> Sessions<P, A> {
         role: Role,
         transport: Transport,
     ) -> Vec<Launch<P, A>> {
-        let other =
-            |l: &Launch<P, A>| l.role == role && l.transport != transport && !l.runs_apart();
+        let other = |l: &Launch<P, A>| {
+            l.role == role
+                && (l.transport == Transport::WebRtc) != (transport == Transport::WebRtc)
+                && !l.runs_apart()
+        };
         let canceled = self.remove_pending(&other);
         for s in self.active.values() {
             if other(&s.launch) {
@@ -560,6 +566,26 @@ mod tests {
         assert!(fresh.current() && !first.current());
         drop(sessions);
         assert!(!fresh.current());
+    }
+
+    #[test]
+    fn native_stream_shares_device_limits_but_is_never_an_rtsp_target() {
+        let mut sessions = Sessions::default();
+        let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let mut launch = test_launch("native", "device", ip);
+        launch.transport = Transport::Native;
+        assert!(sessions.queue(launch.clone()).unwrap().is_empty());
+        assert!(sessions.rtsp_for_peer(ip).is_empty());
+        let session = sessions.start(launch, Negotiated::default()).unwrap();
+        assert!(sessions.rtsp_for_peer(ip).is_empty());
+        assert!(
+            sessions
+                .supersede_other_transport(Role::Stream, Transport::GameStream)
+                .is_empty()
+        );
+        assert!(!session.stopping());
+        assert!(sessions.supersede("device", Role::Stream).is_empty());
+        assert!(session.stopping());
     }
 
     #[test]

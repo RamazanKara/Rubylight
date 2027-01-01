@@ -85,6 +85,12 @@ pub trait DeviceProtocol {
     type Ticket;
     type Started;
     type Reply;
+    fn transport(&self) -> Transport {
+        Transport::GameStream
+    }
+    fn check_turn(&self, _h: &Shared, _client: &Client) -> Result<()> {
+        Ok(())
+    }
     fn stream_key(&self) -> Result<([u8; 16], u32)>;
     fn prepare(&self, h: &Shared, launch: &Launch) -> Result<Self::Ticket>;
     fn started(
@@ -276,6 +282,9 @@ pub fn start_stream<P: DeviceProtocol>(
         }
         break (guest, transition);
     };
+    if let Err(error) = protocol.check_turn(&h, &client) {
+        return failed(error);
+    }
     // If the running game exited (or changed) before the launch lock was acquired, a
     // View-streams-only client admitted for guest-join or an invite must not fall through
     // to launching an app.
@@ -416,6 +425,7 @@ pub fn start_stream<P: DeviceProtocol>(
             key,
             key_id,
         );
+        launch.transport = protocol.transport();
         launch.timeline = timing.0.clone();
         crate::session_return::bind(&h, &mut launch)?;
         launch.options.guest = guest;
@@ -446,6 +456,9 @@ pub fn start_stream<P: DeviceProtocol>(
                 .plain_webrtc_held_by_other(&launch.client.uuid)
         {
             return Err(LaunchRefusal::Conflict(WEBRTC_HELD_BY_OTHER).into());
+        }
+        if launch.transport == Transport::Native && coop.is_some() {
+            return Err(LaunchRefusal::Invalid("This game needs a separate desktop.").into());
         }
         let ticket = protocol.prepare(&h, &launch)?;
         let launch = launch_back_half(

@@ -165,6 +165,11 @@ impl Placed {
         ui.painter().galley(pos2(x, y), word, Color32::WHITE);
     }
 
+    /// Where the word under a round Play starts.
+    pub(in crate::ui) fn word_top(&self) -> f32 {
+        self.actions.top() + self.round.map_or(0.0, |round| round.play) + WORD_GAP
+    }
+
     /// Where Play stands, and each of the others.
     pub(in crate::ui) fn buttons(&self, fit: &Fit) -> (Rect, Vec<Rect>) {
         let (room, gap, height) = (self.actions, action_gap(), Size::STAGE.height);

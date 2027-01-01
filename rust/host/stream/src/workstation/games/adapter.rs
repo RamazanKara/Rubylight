@@ -514,7 +514,7 @@ where
         // Nightjar alone sends parameters of ours. Moonlight takes neither
         // whole frames nor encrypted sound, and would only find out after
         // the game is up.
-        if !launch.rtsp_encrypted || !launch.options.keys().any(|key| key.starts_with("rl")) {
+        if !launch.rtsp_encrypted || !launch.options.nightjar {
             bail!(Refusal::Client);
         }
         if launch_channels(launch.options.surround_audio_info) != 2 {

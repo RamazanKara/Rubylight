@@ -151,6 +151,8 @@ pub struct DisplayRequest {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LaunchOptions {
     pub display: DisplayRequest,
+    /// Whether this client can play a private background game.
+    pub nightjar: bool,
     pub gamepad: Option<&'static str>,
     pub mic_only: bool,
     pub speakers_only: bool,

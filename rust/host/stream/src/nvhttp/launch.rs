@@ -71,6 +71,19 @@ pub(crate) fn request(args: &Args) -> LaunchRequest {
             args.get("remoteControllersBitmap").map(String::as_str),
             args.get("psmap").map(String::as_str),
         ),
+        // The private game gate used the surviving launch keys. Even a future
+        // rl* option identifies Nightjar, except for these stripped keys.
+        nightjar: args.keys().any(|key| {
+            key.starts_with("rl")
+                && !matches!(
+                    key.as_str(),
+                    "rlAutoRateTicket"
+                        | "rlGuest"
+                        | "rlGuestRoom"
+                        | "rlGuestRoomOutput"
+                        | "rlReturnedFor"
+                )
+        }),
         gamepad: rubylight_protocol::gamepad_override::parse_gamepad_choice(
             args.get(rubylight_protocol::gamepad_override::GAMEPAD_PARAMETER)
                 .map(String::as_str),

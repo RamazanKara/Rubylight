@@ -62,6 +62,7 @@ pub struct LaunchRequest {
     pub controllers: Option<String>,
     pub gcmap: Option<String>,
     pub stock_controllers: Option<String>,
+    pub nightjar: bool,
     pub gamepad: Option<&'static str>,
     pub psmap: Option<String>,
     pub options: Args,

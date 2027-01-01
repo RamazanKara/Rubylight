@@ -85,15 +85,22 @@ impl Route {
         }
         // The pool may have begun opening its socket just before a
         // change. Never leave a new child behind on the old address.
+        let Ok(at) = endpoint.local_addr() else {
+            return false;
+        };
         if let Some((local, location)) = files.path
-            && endpoint
-                .local_addr()
-                .is_ok_and(|at| net::with_port(at, 0) != net::with_port(local, 0))
+            && net::with_port(at, 0) != net::with_port(local, 0)
             && rebind_files(endpoint, local, location).is_err()
         {
             return false;
         }
-        files.endpoint = Arc::downgrade(endpoint);
+        let previous = std::mem::replace(&mut files.endpoint, Arc::downgrade(endpoint));
+        drop(files);
+        if let Some(old) = previous.upgrade()
+            && !Arc::ptr_eq(&old, endpoint)
+        {
+            old.close(close::CANCELLED.into(), &[]);
+        }
         true
     }
 

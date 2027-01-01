@@ -154,6 +154,9 @@ pub(super) async fn open(
     };
     let bind = |bytes, qos| net::bind_udp_sized(local, bytes, qos, location, true, |_| {});
     let (socket, audio) = bind(256 << 10, Qos::Audio)?;
+    // The send side holds the shared sealer through send_to. Do not rely on
+    // Quinn making this handle nonblocking when it registers its duplicate.
+    socket.set_nonblocking(true)?;
     // At most 128 datagrams (150 KiB) and 50 ms, enforced again by the consumer.
     let (ring, rest) = mpsc::sync_channel(128);
     let hook = Rest {

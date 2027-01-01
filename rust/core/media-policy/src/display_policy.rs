@@ -215,7 +215,7 @@ pub fn report_mode_keeping_hdr(
 }
 
 /// Also for a codec without HDR, so it says nothing about the bits.
-pub const NO_HDR_ON_A_MAC: &str = "This display can't send HDR from a Mac, so this stream uses SDR. For HDR, choose a physical HDR display on a Mac with macOS 15 or later.";
+pub const NO_HDR_ON_A_MAC: &str = "This display can't send HDR from a Mac, so this stream uses SDR. For HDR, choose the virtual display or a physical HDR display on a Mac with macOS 15 or later.";
 
 fn report_mode_with(
     warnings: &(impl crate::WarningSink + ?Sized),

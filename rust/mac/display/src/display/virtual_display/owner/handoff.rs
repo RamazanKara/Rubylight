@@ -54,15 +54,18 @@ impl<P: Platform> Owner<P> {
     pub(super) fn reclaim(
         &mut self,
         key: Identity,
-        client: Option<Identity>,
+        (client, device): (Option<Identity>, Option<Identity>),
         mode: Timing,
-        dense: bool,
+        look: Look,
     ) -> Option<View> {
         let idle = self.idle.take()?;
         let View { id, serial, .. } = idle.view;
         let reusable = idle.key == key
             && Some(idle.client) == client
             && idle.view.users == 0
+            // Programs that run already would not learn of the other brightness.
+            && idle.view.look.hdr == look.hdr
+            && (!look.hdr || self.platform.has_hdr(id) == Some(true))
             && self.platform.now() < idle.until
             && self.platform.can_relaunch()
             && self.platform.online().is_ok_and(|list| {
@@ -70,7 +73,7 @@ impl<P: Platform> Owner<P> {
                     .any(|d| d.id == id && d.vendor == VENDOR && d.serial == serial)
             })
             && self.platform.visible(id)
-            && self.shows(id, idle.view.mode, idle.view.dense);
+            && self.shows(id, idle.view.mode, idle.view.look.dense);
         let Some(hold) = reusable.then(|| self.platform.hold().ok()).flatten() else {
             idle.retire(self);
             return None;
@@ -84,30 +87,29 @@ impl<P: Platform> Owner<P> {
         // The descriptor is fixed. apply replaces the sole timing and HiDPI setting,
         // exactly as it does on a new panel.
         let until = self.platform.now() + RESIZE;
-        if (mode, dense) != (idle.view.mode, idle.view.dense)
+        if (mode, look) != (idle.view.mode, idle.view.look)
             && let Err(error) = self
                 .platform
-                .apply(&native.display, mode, dense)
-                .and_then(|()| self.await_mode(&native, mode, dense, until))
+                .apply(&native.display, mode, look)
+                .and_then(|()| self.await_mode(&native, mode, look.dense, until))
         {
             tracing::warn!(%error, "recreating the virtual display after a refused mode change");
             self.retire(key, native);
             return None;
         }
+        if self.reached(id, look) != look {
+            self.retire(key, native);
+            return None;
+        }
         let view = View {
             mode,
-            dense,
+            look,
+            client,
+            last: device,
             users: 1,
             ..idle.view
         };
-        self.live.insert(
-            key,
-            Live {
-                native,
-                view,
-                client,
-            },
-        );
+        self.live.insert(key, Live::new(native, view, device));
         tracing::info!("reused the previous stream's virtual display");
         Some(view)
     }

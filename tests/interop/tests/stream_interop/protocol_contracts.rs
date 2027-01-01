@@ -43,6 +43,7 @@ use std::time::{Duration, Instant};
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn gf16_and_0x5502_0x5539_feedback_drive_host_controllers_over_live_enet() -> Result<()> {
     let h = Harness::configured(10_000, 1, "").await?;
+    h.h.offers_gf16.store(true, Ordering::Release);
     let client = device(&h, u32::MAX, &[])?;
     let (_launch, session, stream, recorder) = stream_configured(
         &h,

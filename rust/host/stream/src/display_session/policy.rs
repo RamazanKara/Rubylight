@@ -28,9 +28,9 @@ pub(super) use machine::{
     resumed_profile,
 };
 
-/// A joined SDR viewer of a Windows virtual display takes the owner's
-/// picture as it is. With automatic HDR the converter supplies SDR, so the
-/// guest never asks Windows to turn HDR off. Still report an explicit mode
+/// A joined SDR viewer of a virtual display on Windows or a Mac takes the
+/// owner's picture as it is. With automatic HDR the converter or the capture
+/// supplies SDR, so the guest never asks for HDR to be turned off. Still report an explicit mode
 /// that could not be applied or missing highlights for an HDR viewer.
 pub(super) fn joined_hdr_request(
     config: &Config,
@@ -38,7 +38,7 @@ pub(super) fn joined_hdr_request(
     stream_hdr: bool,
     requested: Option<bool>,
 ) -> Option<bool> {
-    if cfg!(windows)
+    if cfg!(any(windows, target_os = "macos"))
         && virtual_display
         && !stream_hdr
         && config.get(butterpollo_config::config::HDR_OPTION, "auto") == "auto"

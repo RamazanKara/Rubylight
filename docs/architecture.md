@@ -58,7 +58,9 @@ without it streams the Mac's own screen. One thread owns them all. macOS removes
 screen output is awake. The owner holds a sleep assertion for at most ten seconds while
 waiting to start removal and reacquires it on wake. It waits up to 1.5 seconds after release
 for the display to disappear. From 3840 pixels in
-width a virtual display is at double density, because macOS halves it otherwise. macOS can bring a
+width a virtual display is at double density, because macOS halves it otherwise. It has HDR when its
+own stream asks for it: a transfer function of 1 (PQ) in its mode, checked with the window server
+afterwards. macOS can bring a
 display it remembers back at an earlier size. A helper process (`--pick-display-mode`) then picks
 the wanted one, for the reason below.
 
@@ -73,6 +75,27 @@ that changes the arrangement never again sees displays come and go, so a helper 
 (`--hold-main-display`) does it, and macOS undoes it when the helper ends with the stream or the
 host. When it can't, the stream goes on without.
 
+With the exclusive layout the helper also makes the other displays mirror the stream's, with a black
+gamma table. One desktop is left, and nobody in the room sees it. Switching a display off takes a
+private call that macOS does not undo when the process dies. macOS drops the mirroring and the gamma
+table together when a display leaves or the screens sleep, and a display that arrives starts as its
+own screen, or mirrors already. The host looks four times a second and starts a new helper. A display
+that comes back a fourth time without ten quiet seconds in between stays on. When macOS gives a
+display its colour profile it drops only the gamma table: the helper looks 50 times a second and sets
+it again.
+
+Only a stream that somebody watches may keep the others black. A paused one gives them back after the
+restore delay (`display_session/pause.rs`), however long it keeps its own display, unless the user
+chose to keep monitors off while paused. Only a stream's start or return takes them, and only when no
+other stream's display is the main one.
+
+macOS also remembers the mirroring for a set of displays when one arrives meanwhile, and would bring
+it back with that set. So at the stream's end, and before a virtual display is used in another layout,
+a short helper (`--part-from-display`) ends what is left of it for good. It first looks again which
+displays still mirror the stream's. The main display from before the stream is the main one again, and
+mirroring the user set up between real displays stays. Streams that share a display share its layout:
+an exclusive one that joins, or returns to, one with the other displays on leaves them on.
+
 ScreenCaptureKit uses a serial output and keeps the newest complete IOSurface. On Apple
 silicon from macOS 15, HDR sessions on physical displays request canonical HDR with
 10-bit 4:4:4 samples, BT.2020 and PQ. The capture session owns this setting. Virtual
@@ -85,14 +108,17 @@ Other SDR formats and scaling use BGRA capture and VideoToolbox conversion.
 HEVC keyframes carry static mastering data. An encoder must return a picture before the
 host publishes its profile. AV1 needs a complete sequence header in the bitstream.
 
-The bounded rate controller processes one picture at a time. High pixel rates, low
-bitrates above 60 Hz and advanced HEVC profiles use two pictures in flight. HEVC at 4K and up
-to 60 fps uses the bounded one in the media engine's faster mode, if macOS has it. The host asks
-VideoToolbox for a one-second HEVC rate limit after a pause. A driver may still
-overshoot when motion resumes. Above 60 fps the two-picture controller therefore gets no
-time for a rest (`session.rs`, `Rhythm`), so it saves up no bits for the first pictures
-that move. Recovery requests a keyframe. The browser throughput
-estimate uses short 1440p encodes while idle and caches the result by chip and macOS build.
+The bounded rate controller processes one picture at a time. High pixel rates, low bitrates above
+60 Hz and advanced HEVC profiles use two pictures in flight. HEVC at 4K and up to 60 fps uses the
+bounded one in the media engine's faster mode, if macOS has it. The host asks VideoToolbox for a
+one-second HEVC rate limit after a pause. A driver may still overshoot when motion resumes. Above
+60 fps the two-picture controller therefore gets no time for a rest (`session.rs`, `Rhythm`), so
+it saves up no bits for the first pictures that move. Up to 60 fps it gets a keyframe's bitrate
+while pictures stay small, and until the pace has caught up (`worker.rs`, `Hold`). It is told to
+expect far more pictures than the stream has, because macOS slows the media engine down after
+three seconds' worth of them (`plan.rs`, `KEEPS_FAST`). Recovery requests a keyframe. The browser
+throughput estimate uses short 1440p encodes while idle and caches the result by chip and macOS
+build.
 
 One host uses a profile at a time (`host.lock`). Switching to another user of the Mac ends the
 streams, removes their controllers and stops their input; a locked screen does not.
@@ -100,7 +126,8 @@ streams, removes their controllers and stops their input; a locked screen does n
 A virtual stream can cover the other screens with black AppKit panels. The helper owns every
 window. A click dismisses them and EOF on the parent pipe exits even if AppKit stops responding.
 The host counts all physical displays, including captured and mirrored screens, but covers only
-active, independent screens outside the stream. A click dismisses the curtain. A monitor change
+active, independent screens outside the stream. A screen the exclusive layout turned black counts
+as covered. A click dismisses the curtain. A monitor change
 or helper exit resets coverage and triggers a retry. The curtain leaves display preferences alone.
 
 The shared clipboard protocol enforces the paired device permissions and transfer limits.

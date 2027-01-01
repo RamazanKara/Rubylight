@@ -20,7 +20,7 @@ fn asked_with_hdr_on(codec: u8, ten_bit: bool, full_range: bool) -> Negotiated {
     Negotiated::from_sdp(announce.as_bytes()).unwrap()
 }
 
-/// Issue #490: a virtual display on a Mac has no HDR, and the stream has to start all the same.
+/// Issue #490: a display on a Mac may have no HDR, and the stream has to start all the same.
 #[test]
 fn hdr_asked_for_without_an_hdr_picture_streams_the_colours_of_an_sdr_stream() {
     use butterpollo_media_policy::{hdr::restore_hdr, stream_policy::stream_sdr_10bit};
@@ -353,17 +353,25 @@ fn only_streams_that_macos_would_slow_down_are_hurried() {
         let plan = Plan::new(&config, &Config::default()).unwrap();
         plan.hurried_fps()
     };
-    assert_eq!(hurried(1, 2560, 1440, 120), Some(240.));
-    assert_eq!(hurried(1, 1920, 1080, 120), Some(240.));
+    // Twice the rate put it off by three seconds only.
+    assert!(hurried(1, 2560, 1440, 120).is_some_and(|fps| fps >= 10_000.));
+    assert!(hurried(0, 2560, 1440, 120).is_some_and(|fps| fps >= 10_000.));
+    assert!(hurried(1, 1920, 1080, 120).is_some_and(|fps| fps >= 10_000.));
+    assert!(hurried(0, 1728, 1080, 144).is_some_and(|fps| fps >= 10_000.));
+    // Low-latency control takes no picture at such a rate.
     assert_eq!(hurried(1, 1728, 1080, 120), Some(240.));
     assert_eq!(hurried(1, 1728, 1080, 60), Some(120.));
     assert_eq!(hurried(0, 1728, 1080, 60), None);
     assert_eq!(hurried(0, 1728, 1080, 120), Some(240.));
     assert_eq!(hurried(0, 1280, 720, 120), None);
     assert_eq!(hurried(1, 1280, 720, 120), Some(240.));
-    assert_eq!(hurried(0, 1728, 1080, 144), Some(288.));
     let capped = hurried(0, 1728, 1080, 126).unwrap();
     assert!((240. ..250.).contains(&capped), "{capped}");
+    // Where macOS gives no picture at the high rate, every later session expects the former one.
+    plan::expect_fast(false);
+    let former = hurried(1, 2560, 1440, 120);
+    plan::expect_fast(true);
+    assert_eq!(former, Some(240.));
 }
 
 #[test]

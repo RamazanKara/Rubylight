@@ -8,8 +8,9 @@ use super::{
     Encoded, Unit,
     annexb::Picture,
     convert::{Converter, Input as Converted},
+    failure::Gone,
     limit::Limit,
-    plan::{Control, Plan},
+    plan::{self, Control, Plan},
     session::{Answer, Session},
 };
 use crate::{
@@ -34,6 +35,9 @@ const CLOSING: Duration = Duration::from_secs(1);
 /// Low-latency control leaves pictures out to keep to a very low bitrate, one or two at a time.
 /// This many in a row means that no picture will ever come.
 const MOST_LEFT_OUT: u64 = 60;
+/// How long each picture may take while it is not certain that macOS takes the rate. The first took
+/// 20 ms.
+const UNTRIED: Duration = Duration::from_secs(1);
 /// How a keyframe of the streaming control compares with the bitrate's share for one picture.
 const STREAMING_KEYFRAME: f64 = 14.;
 
@@ -91,6 +95,8 @@ pub(super) struct Shared {
     /// The next picture has to be a keyframe: the encoder left one out.
     owes_keyframe: AtomicBool,
     left_out: AtomicU64,
+    /// What the ordinary control finished since this was last read.
+    made: Mutex<Made>,
     keyframes_over_cap: AtomicU64,
     reencoded: AtomicU64,
 }
@@ -113,6 +119,7 @@ impl Worker {
             backlog: AtomicUsize::new(0),
             owes_keyframe: AtomicBool::new(true),
             left_out: AtomicU64::new(0),
+            made: Mutex::default(),
             keyframes_over_cap: AtomicU64::new(0),
             reencoded: AtomicU64::new(0),
         });
@@ -390,8 +397,16 @@ impl Ticket {
         if let Some(loan) = &self.loan {
             loan.finish(false);
         }
+        if let Ok(picture) = &answer {
+            lock(&self.shared.made).add(picture.as_ref().map(|picture| picture.bytes.len()));
+        }
         if self.keyframe && matches!(answer, Ok(None)) {
             self.shared.owes_keyframe.store(true, Ordering::Release);
+        }
+        if matches!(answer, Ok(None))
+            && self.shared.left_out.load(Ordering::Relaxed) + 1 >= MOST_LEFT_OUT
+        {
+            plan::expect_fast(false);
         }
         self.shared.end(
             answer.map(|picture| {
@@ -411,6 +426,8 @@ fn run(plan: Plan, mut session: Session, shared: &Arc<Shared>) -> Result<()> {
     let mut converter = Converter::new(plan)?;
     let mut limit = Limit::new(plan.width, plan.height, plan.fps());
     let mut unspent = Unspent::new(Instant::now());
+    // Faster streams have `session::Rhythm` against saved-up bits.
+    let mut hold = (plan.rate_millihz <= 60_000).then(|| Hold::new(Instant::now()));
     while let Some(job) = shared.next() {
         // Converted pictures and options are autoreleased in part.
         objc2::rc::autoreleasepool(|_| -> Result<()> {
@@ -469,13 +486,48 @@ fn run(plan: Plan, mut session: Session, shared: &Arc<Shared>) -> Result<()> {
                         answered: AtomicBool::new(false),
                         loan,
                     };
-                    let rate = if keyframe {
-                        keyframe_kbps(kbps, cap, plan.fps())
-                    } else {
-                        kbps
+                    let held = keyframe_kbps(kbps, cap, plan.fps());
+                    let made = std::mem::take(&mut *lock(&shared.made));
+                    let share = f64::from(held) * 125. / plan.fps();
+                    let hold = match (&mut hold, cap.filter(|&cap| cap > 0)) {
+                        (Some(hold), Some(cap)) => {
+                            // What the pace sends in the time of one picture. A small receive buffer
+                            // lowers the cap to two pictures of the stream, but not the pace.
+                            let usual = f64::from(kbps) * 125. / plan.fps();
+                            let sent = (cap as f64 / 2.).max(usual * 1.5);
+                            hold.next(asked.submitted, kbps, made, share, sent, asked.period)
+                        }
+                        _ => false,
                     };
+                    let rate = if keyframe || hold { held } else { kbps };
                     session.set_kbps(rate)?;
                     session.limit_after_idle(asked.submitted, kbps);
+                    if session.untried > 0 {
+                        session.untried -= 1;
+                        let encode = |session: &mut Session| {
+                            session.set_kbps(rate)?;
+                            let (send, answers) = mpsc::channel();
+                            session.encode(
+                                &picture,
+                                keyframe,
+                                asked.repeat,
+                                asked.submitted,
+                                bounded_callback(send, ticket.loan.clone()),
+                            )?;
+                            wait(&answers, Instant::now() + UNTRIED, || shared.stopped())
+                        };
+                        let answer = try_picture(&mut session, encode, || {
+                            anyhow::ensure!(!shared.stopped(), "the stream has ended");
+                            plan::expect_fast(false);
+                            Session::open(&plan)
+                        });
+                        if !matches!(answer, Ok(Some(_))) {
+                            // Nor at the lower rate, as while the Mac sleeps.
+                            plan::expect_fast(true);
+                        }
+                        ticket.answer(answer);
+                        return Ok(());
+                    }
                     session.encode(
                         &picture,
                         keyframe,
@@ -510,6 +562,94 @@ fn run(plan: Plan, mut session: Session, shared: &Arc<Shared>) -> Result<()> {
         })?;
     }
     Ok(())
+}
+
+/// One of the first pictures of a session that expects more than macOS may take. Where it gives none,
+/// what `slower` opens encodes the same picture and goes on with the stream. A session that is gone,
+/// as when the Mac sleeps, is the host's to replace.
+fn try_picture<S>(
+    session: &mut S,
+    encode: impl Fn(&mut S) -> Answer,
+    slower: impl FnOnce() -> Result<S>,
+) -> Answer {
+    let answer = encode(session);
+    match &answer {
+        Ok(Some(_)) => return answer,
+        Err(error) if error.is::<Gone>() => return answer,
+        _ => {}
+    }
+    *session = slower()?;
+    encode(session)
+}
+
+/// Finished pictures, in bytes.
+#[derive(Clone, Copy, Default)]
+struct Made {
+    largest: f64,
+    all: f64,
+}
+
+impl Made {
+    /// None for a picture the encoder left out, which says nothing about a rest.
+    fn add(&mut self, bytes: Option<usize>) {
+        let bytes = bytes.map(|bytes| bytes as f64);
+        self.largest = self.largest.max(bytes.unwrap_or(f64::INFINITY));
+        self.all += bytes.unwrap_or(0.);
+    }
+}
+
+/// When the ordinary control gets only a keyframe's bitrate, which makes a large picture smaller by a
+/// third to a half.
+/// It has no limit for one picture: another page after a rest took up to 2 MB at 3200x2080, and so did
+/// those after it while it scrolled. They held up the next ones, and a quarter was passed over.
+struct Hold {
+    /// The last picture handed over.
+    at: Instant,
+    /// When a finished picture was last no small one, or the stream's bitrate went up.
+    large: Instant,
+    kbps: u32,
+    /// What the pace has not sent yet, in bytes.
+    waiting: f64,
+}
+
+impl Hold {
+    /// After small pictures for so long, a page may come all at once.
+    const QUIET: Duration = Duration::from_millis(250);
+    /// The part of the lower bitrate's share that a small picture takes at most. A pointer on a page
+    /// takes a twentieth. A film or a slow pan takes the whole share at the lower bitrate, and has to
+    /// get its own back.
+    const SMALL: f64 = 0.25;
+
+    fn new(at: Instant) -> Self {
+        Self {
+            at,
+            large: at,
+            kbps: 0,
+            waiting: 0.,
+        }
+    }
+
+    /// For the picture at `at`, of a stream with `kbps`. `share` is what the lower bitrate gives a
+    /// picture, and `sent` what the pace sends in a `period`.
+    fn next(
+        &mut self,
+        at: Instant,
+        kbps: u32,
+        made: Made,
+        share: f64,
+        sent: f64,
+        period: Duration,
+    ) -> bool {
+        let gap = at.saturating_duration_since(self.at);
+        self.at = at;
+        if made.largest > share * Self::SMALL || kbps > self.kbps {
+            self.large = at;
+        }
+        self.kbps = kbps;
+        let gone = sent * gap.as_secs_f64() / period.as_secs_f64();
+        self.waiting = (self.waiting + made.all - gone).max(0.);
+        at.saturating_duration_since(self.large) >= Self::QUIET || self.waiting > sent
+    }
 }
 
 /// What the encoder left of its bitrate, in bytes, for a second at most. After a rest the rate
@@ -550,7 +690,8 @@ fn room(cap: u64, share: u64, encoding: Duration, period: Duration) -> u64 {
     ((cap as f64 / 2. * left) as u64).max(share * 23 / 20)
 }
 
-/// The bitrate for one keyframe of the streaming control. It cuts a keyframe to about half.
+/// The bitrate for one keyframe of the streaming control, and while [`Hold`] says so. It cuts a
+/// keyframe to about half.
 fn keyframe_kbps(kbps: u32, cap: Option<u64>, fps: f64) -> u32 {
     let Some(cap) = cap.filter(|&cap| cap > 0) else {
         return kbps;
@@ -711,6 +852,86 @@ mod tests {
             picture(17, share * 12);
         }
         assert!(!picture(17, share));
+    }
+
+    #[test]
+    fn a_page_after_a_rest_is_held_to_a_lower_bitrate_and_a_game_is_not() {
+        // 64 Mbps at 60 fps: a lower share of 43 KB, and a pace of three times the bitrate.
+        let (share, sent, period) = (43_000., 300_000., Duration::from_micros(16_667));
+        let mut at = Instant::now();
+        let mut hold = Hold::new(at);
+        // How many of `count` pictures are held, each after one of `bytes`. None: left out.
+        let mut held = |count: u32, gap: u64, kbps: u32, bytes: Option<usize>| {
+            (0..count)
+                .map(|_| {
+                    at += Duration::from_millis(gap);
+                    let mut made = Made::default();
+                    made.add(bytes);
+                    u32::from(hold.next(at, kbps, made, share, sent, period))
+                })
+                .sum::<u32>()
+        };
+        let full = 64_000;
+        // A game, a film, and something slow with its picture sent again in between.
+        assert_eq!(held(60, 17, full, Some(133_000)), 0);
+        assert_eq!(held(60, 42, full, Some(300_000)), 0);
+        for _ in 0..20 {
+            assert_eq!(held(1, 50, full, Some(300_000)), 0);
+            assert_eq!(held(2, 50, full, Some(2_000)), 0);
+        }
+        // A cut in the game holds back one picture after it.
+        assert_eq!(held(1, 17, full, Some(133_000)), 0);
+        assert_eq!(held(1, 17, full, Some(700_000)), 1);
+        assert_eq!(held(20, 17, full, Some(133_000)), 0);
+        // A rest, or a pointer that moves.
+        assert_eq!(held(14, 17, full, Some(2_000)), 0);
+        assert_eq!(held(60, 17, full, Some(2_000)), 60);
+        assert_eq!(held(4, 500, full, Some(2_000)), 4);
+        // A scroll whose pictures the pace can't send in time, until it has caught up.
+        assert_eq!(held(1, 17, full, Some(560_000)), 0);
+        assert_eq!(held(3, 17, full, Some(900_000)), 3);
+        assert_eq!(held(20, 17, full, Some(50_000)), 6);
+        // A dark film after a rest fits the lower bitrate, and gets its own back at once.
+        assert_eq!(held(60, 17, full, Some(2_000)), 46);
+        assert_eq!(held(60, 17, full, Some(20_000)), 0);
+        // So does a bitrate that goes up, and a picture that was left out.
+        assert_eq!(held(60, 17, full, Some(2_000)), 46);
+        assert_eq!(held(1, 17, full + 1, Some(2_000)), 0);
+        assert_eq!(held(60, 17, full + 1, Some(2_000)), 46);
+        assert_eq!(held(1, 17, full + 1, None), 0);
+    }
+
+    #[test]
+    fn a_rate_that_macos_does_not_take_costs_no_picture() {
+        let answers = |fast: fn() -> Answer, slow: fn() -> Answer| {
+            let opened = std::cell::Cell::new(0);
+            let mut session = fast;
+            let answer = try_picture(
+                &mut session,
+                |session| session(),
+                || {
+                    opened.set(opened.get() + 1);
+                    Ok(slow)
+                },
+            );
+            (answer.is_ok_and(|picture| picture.is_some()), opened.get())
+        };
+        let taken = || {
+            Ok(Some(Picture {
+                bytes: vec![1],
+                keyframe: true,
+            }))
+        };
+        assert_eq!(answers(taken, || Ok(None)), (true, 0));
+        // Left out, refused, or no answer in time.
+        assert_eq!(answers(|| Ok(None), taken), (true, 1));
+        assert_eq!(answers(|| Err(anyhow!("refused")), taken), (true, 1));
+        // Nor at the lower rate: the host gets the error.
+        let refused = || Err(anyhow!("refused"));
+        assert_eq!(answers(refused, refused), (false, 1));
+        // A Mac that sleeps ends the session, whatever rate it was told.
+        let asleep = || Err(super::super::failure::check(-12903, "asleep").unwrap_err());
+        assert_eq!(answers(asleep, taken), (false, 0));
     }
 
     #[test]

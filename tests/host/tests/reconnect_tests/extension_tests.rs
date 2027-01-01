@@ -42,7 +42,6 @@ async fn describe_for_a_default_config_is_byte_identical() -> Result<()> {
              a=fmtp:97 surround-params=12,8,4,0,1,2,3,4,5,6,7,8,9,10,11\r\n\
              a=fmtp:97 surround-params=12,12,0,0,1,2,3,4,5,6,7,8,9,10,11\r\n\
              a=x-ss-general.penBarrelRoll:1\r\n\
-             a=x-rl-video.fecGf16:1\r\n\
              a=x-rl-video.wifiKeepAwake:1\r\n\
              a=x-rl-audio.pcmFormats:48000,24\r\n\
              a=x-rl-cipher:7\r\n\
@@ -221,7 +220,6 @@ async fn describe_with_packed_444_and_the_microphone_is_byte_identical() -> Resu
              a=fmtp:97 surround-params=12,8,4,0,1,2,3,4,5,6,7,8,9,10,11\r\n\
              a=fmtp:97 surround-params=12,12,0,0,1,2,3,4,5,6,7,8,9,10,11\r\n\
              a=x-ss-general.penBarrelRoll:1\r\n\
-             a=x-rl-video.fecGf16:1\r\n\
              a=x-rl-video.wifiKeepAwake:1\r\n\
              a=x-rl-audio.pcmFormats:48000,24\r\n\
              a=x-rl-cipher:7\r\n\

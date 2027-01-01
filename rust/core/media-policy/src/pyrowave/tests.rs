@@ -441,7 +441,8 @@ fn a_new_picture_after_a_repeat_keeps_a_full_frame_budget() {
     stable.next(start, false);
     assert_eq!(stable.next(start + ms(50), true), ms(10));
     assert_eq!(stable.next(start + ms(53), false), ms(10));
-    assert_eq!(stable.next(start + ms(58), false), ms(5));
+    // Nor is one that follows another new picture blurred.
+    assert_eq!(stable.next(start + ms(58), false), ms(10));
 }
 #[test]
 fn steady_slower_source_scales_budget_within_60hz_burst_cap_without_pause_bursts() {
@@ -481,15 +482,15 @@ fn steady_slower_source_scales_budget_within_60hz_burst_cap_without_pause_bursts
         us(16_667),
         "steady 30 fps on 120 Hz caps at 1/60 s"
     );
-    // Repeats stay capped at one nominal period. A picture sent again is a pause in the video:
-    // the next four new ones are no larger, then the steady source scales up again.
+    // Repeats stay capped at one nominal period. A source that is repeated has stopped, and its
+    // pictures get no more than the repeats until 31 have come without one.
     t += us(10_000);
     assert_eq!(slow.next(t, true), nominal_120);
-    t += us(23_333);
-    for _ in 0..4 {
-        assert_eq!(slow.next(t, false), nominal_120);
+    for _ in 0..31 {
         t += us(33_333);
+        assert_eq!(slow.next(t, false), nominal_120);
     }
+    t += us(33_333);
     assert_eq!(slow.next(t, false), us(16_667));
     // Returning to 120 fps snaps the cap back immediately on the first fast frame.
     t += nominal_120;
@@ -556,6 +557,102 @@ fn a_quiet_desktop_keeps_one_picture_size() {
             }
         }
     }
+}
+/// The budgets of the pictures on a Desktop launch with a VRR display, from the first repeat on,
+/// when a new one comes after each of `gaps` milliseconds, over and over.
+fn desktop_budgets(fps: u32, gaps: &[u64]) -> Vec<Duration> {
+    let stream = crate::rtsp::Negotiated {
+        codec: 3,
+        vrr_low_latency: true,
+        rate_millihz: fps * 1000,
+        ..Default::default()
+    };
+    let start = Instant::now();
+    let mut still = crate::stream_policy::StillRefresh::new(start, &stream, "", true);
+    let mut interval = Interval::new(Duration::from_secs(1) / fps, true);
+    let (mut new, mut got) = (start, vec![]);
+    for gap in gaps.iter().cycle().take(400) {
+        new += Duration::from_millis(*gap);
+        while still.due() < new {
+            let due = still.due();
+            got.push(interval.next(due, true));
+            still.resent(due);
+        }
+        let budget = interval.next(new, false);
+        // Before a repeat nothing tells a desktop from a running source.
+        if !got.is_empty() {
+            got.push(budget);
+        }
+        still.new_picture(new);
+    }
+    got
+}
+/// Where a small part of a desktop changed, all of its text got sharper or softer with it, up to
+/// twenty times a second: PyroWave shows the same text differently at every budget.
+#[test]
+fn a_desktop_the_stream_repeats_keeps_one_picture_size() {
+    for fps in [60, 90, 110, 120, 144, 240] {
+        let nominal = Duration::from_secs(1) / fps;
+        for (what, gaps) in [
+            ("a slow change", &[100][..]),
+            ("a caret", &[530]),
+            ("a spinner and typing", &[113, 40, 73, 90, 23, 113, 8, 105]),
+            (
+                "a terminal",
+                &[9, 50, 33, 9, 120, 16, 80, 250, 9, 9, 16, 33],
+            ),
+            ("close pairs", &[9, 110, 9, 83, 9, 151]),
+            ("three at once", &[8, 8, 90]),
+        ] {
+            let got = desktop_budgets(fps, gaps);
+            let (least, most) = (*got.iter().min().unwrap(), *got.iter().max().unwrap());
+            assert_eq!(most, nominal, "{what}, {fps} fps");
+            assert!(least >= nominal * 97 / 100, "{what}, {fps} fps: {least:?}");
+        }
+    }
+}
+#[test]
+fn a_running_source_scales_up_once_nothing_was_repeated_for_a_while() {
+    let us = Duration::from_micros;
+    let nominal = us(9_091);
+    let mut interval = Interval::new(nominal, true);
+    let mut t = Instant::now();
+    for _ in 0..50 {
+        t += us(20_833);
+        interval.next(t, true);
+    }
+    // A 30 fps video starts on the still desktop.
+    let video: Vec<_> = (0..40)
+        .map(|_| {
+            t += us(33_333);
+            interval.next(t, false)
+        })
+        .collect();
+    assert_eq!(video[..31], [nominal; 31]);
+    assert_eq!(video[31..], [us(16_667); 9]);
+    // It pauses, and the page is a quiet desktop again.
+    t += us(63_637);
+    assert_eq!(interval.next(t, true), nominal);
+    t += us(33_333);
+    assert_eq!(interval.next(t, false), nominal);
+}
+#[test]
+fn quick_pictures_put_the_link_at_most_three_periods_behind_on_a_quiet_desktop_only() {
+    let ms = Duration::from_millis;
+    let start = Instant::now();
+    let budgets = |repeated: bool| {
+        let mut interval = Interval::new(ms(10), true);
+        interval.next(start, repeated);
+        let got = (1..100).map(|n| interval.next(start + ms(4) * n, false));
+        got.collect::<Vec<_>>()
+    };
+    // Whole ones while they fit, then the time each of them has.
+    let quiet = budgets(true);
+    assert_eq!(quiet[..5], [ms(10), ms(10), ms(10), ms(6), ms(4)]);
+    assert!(quiet[5..].iter().all(|budget| *budget == ms(4)));
+    assert_eq!(quiet.iter().sum::<Duration>(), ms(4) * 99 + ms(10) * 2);
+    // A game's next picture never waits for the one before.
+    assert!(budgets(false).iter().all(|budget| *budget == ms(4)));
 }
 #[test]
 fn first_fit_skips_four_byte_tails_and_reuses_the_next_same_size_record() {
@@ -1026,10 +1123,10 @@ fn stable_interval_repeat_and_fresh_cadence_does_not_overshoot_budget() {
     }
 
     // Alternate repeat frames right before fresh frames across 120/240 Hz-like timing:
-    // cumulative allocated budget over 10 fresh cycles must not materially exceed elapsed time.
+    // cumulative allocated budget over 100 fresh cycles must not materially exceed elapsed time.
     let mut total_budget = Duration::ZERO;
     let start = t;
-    for _ in 0..10 {
+    for _ in 0..100 {
         t += Duration::from_millis(13);
         total_budget += interval.next(t, true);
         t += Duration::from_millis(3);
@@ -1037,7 +1134,7 @@ fn stable_interval_repeat_and_fresh_cadence_does_not_overshoot_budget() {
     }
     let elapsed = t.saturating_duration_since(start);
     assert!(
-        total_budget <= elapsed + Duration::from_millis(16),
-        "spent repeat budgets must be deducted from next fresh gap: budget={total_budget:?} elapsed={elapsed:?}"
+        total_budget <= elapsed + Duration::from_millis(16) * 2,
+        "repeats must count toward how far the link is behind: budget={total_budget:?} elapsed={elapsed:?}"
     );
 }

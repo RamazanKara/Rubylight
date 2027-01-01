@@ -1,6 +1,7 @@
 //! Events, keyframes on request, and sessions that end.
 use super::{decode::Decoder, pictures::*, *};
 use crate::capture::GpuImage;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 fn key_units(codec: u8) -> &'static [u8] {
     // Parameter sets before an instantaneous refresh, which a client can start from.
@@ -271,5 +272,49 @@ fn hevc_rollover_prefers_repeats_and_restarts_the_sequence() {
             assert!(!next[0].idr);
             decoder.decode(1, false, &next[0].bytes);
         }
+    }
+}
+
+/// The next session that is told the high rate gets low-latency control, which refuses it.
+static REFUSES: AtomicBool = AtomicBool::new(false);
+
+/// Refused, low-latency control gives the first picture and leaves every one after it out.
+pub fn refusing(plan: Plan) -> Plan {
+    if plan.hurries_most() && REFUSES.swap(false, Ordering::Relaxed) {
+        Plan {
+            control: Control::Bounded,
+            rate_millihz: 10_000_000,
+            ..plan
+        }
+    } else {
+        plan
+    }
+}
+
+#[test]
+fn a_mac_that_gives_no_picture_at_the_high_rate_goes_on_at_the_former_one() {
+    let _alone = alone();
+    let config = Negotiated {
+        fps: 120,
+        bitrate_kbps: 50_000,
+        ..stream(1, 2560, 1440)
+    };
+    let images = size::there_and_back(2560, 1440);
+    REFUSES.store(true, Ordering::Relaxed);
+    let mut encoder = Encoder::new_gpu(&config, &images[0]).unwrap();
+    let out = size::paced(&mut encoder, &images, 120, 90, |_| false);
+    let next = encoder.plan.hurried_fps();
+    plan::expect_fast(true);
+    assert_eq!(out.len(), 90, "no picture is lost");
+    let keyframes: Vec<usize> = (0..90).filter(|&at| out[at].idr).collect();
+    assert_eq!(
+        keyframes,
+        [0, 1],
+        "the second session starts with the second picture"
+    );
+    assert_eq!(next, Some(240.), "remembered for the next session");
+    let mut decoder = Decoder::default();
+    for made in &out {
+        decoder.decode(1, false, &made.bytes);
     }
 }

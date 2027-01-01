@@ -8,7 +8,7 @@ Apple silicon Mac running macOS 13 Ventura or later. Sign in to your Mac before 
 | Works | Not yet |
 | --- | --- |
 | H.264 and HEVC in hardware. AV1 on a Mac that can encode it | PyroWave |
-| 10-bit color, full color (4:4:4) and HDR from an HDR screen over HEVC | HDR on a virtual display |
+| 10-bit color, full color (4:4:4) and HDR over HEVC, from the virtual display or an HDR screen | HDR in H.264 and AV1 |
 | A virtual display in your device's own size and refresh rate, sharp at 200% if you like, with optional black screens on the Mac | Hiding a physical screen that is itself being streamed |
 | System or game sound in stereo, with optional speaker mute | Surround and client microphone |
 | Keyboard, mouse and scrolling, also on the lock screen | Pen and touch as such: they move the mouse |
@@ -103,11 +103,16 @@ use **Go → Go to Folder** in Finder to open `~/Library/Application Support` an
 
 ## Screen and sound
 
-For HDR10, use an HDR-capable physical display on an Apple silicon Mac with macOS 15 or
-later. Choose that display on the host and enable HDR on your device. The Mac captures
-HDR for that stream and leaves the desktop settings alone. A virtual display and a monitor without HDR
-can't send it: a device that asks for HDR gets 10-bit SDR over HEVC and a notice. H.264 has no
-HDR, so it always carries 8-bit SDR.
+For HDR10, use an Apple silicon Mac with macOS 15 or later and enable HDR on your device. The
+virtual display then has HDR for that stream, also on a Mac without an HDR screen, and games and
+films can go up to 1000 nits. To stream a screen of your own in HDR, choose an HDR-capable one on
+the host. The desktop settings stay as they are. A monitor without HDR can't send it, and nor can a
+virtual display that a stream without HDR already uses: the device gets 10-bit SDR over HEVC and a
+notice. H.264 has no HDR, so it always carries 8-bit SDR.
+
+In HDR, macOS shows ordinary windows at 100 nits, to leave room for highlights. If they look dim,
+turn up the brightness of your device. Choose HDR before you open a game or film: one that
+was already open when the display got HDR may have to be started again to notice it.
 
 For sharp coloured text, choose HEVC with native 4:4:4 if both devices support it.
 The host checks each profile by encoding a picture. AV1 requires a hardware encoder

@@ -1,0 +1,2 @@
+# Mac
+- **Scrolling and switching tabs stay smooth in 10-bit.** From a Mac at 3200x2080 and 60 fps, a page that moved on after a rest lost about a quarter of its pictures on the way to your screen. Now nearly all of them arrive, and another tab or program shows a little sooner. While a page moves, it is a little less sharp than before. Thanks to **yangzz05** (@yangzz05, [#495](https://github.com/RamazanKara/Rubylight/issues/495)).

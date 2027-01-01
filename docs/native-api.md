@@ -897,6 +897,8 @@ Keep the target shown on Home through the confirmation and any PIN prompt. For a
 
 An entry that starts nothing, such as Desktop, has no game to quit. A paired HTTPS `/serverinfo` reply then has `<GameIsDesktop>1</GameIsDesktop>` beside a `currentgame` that names it, the successful launch or resume reply has it for the stream, and `/applist` marks the entry with `<IsDesktop>1</IsDesktop>`. The entry's configuration decides: one with a command, a game, its own preparation commands or a PC command with an undo is an app to quit. A detached command makes one too, except in an entry named Desktop, where it is a helper. Without these fields a client treats the app as a game. Quitting it still ends the session, and Nightjar calls that **End session**.
 
+A co-op or background stream of the [co-op helper](nucleus-coop.md) takes only controllers. Its successful launch or resume reply then has `<ControllersOnly>1</ControllersOnly>`: the host drops this stream's keyboard, mouse, touch and pen, so the client need not capture them. Without the field a client sends them as always.
+
 When native capabilities include `session.targeted_quit`, send `{"app_id":42,"generation":"30e6ba23-1050-46c1-8c28-994183afe3e0","returns":2}` to `POST /session/quit-game`. A device with Launch alone can use the paired GameStream HTTPS request `GET /cancel-game?target=<value>`. Success requires both `<cancel>1</cancel>` and the matching `GameQuitTarget` in the reply. A previous game can already be back by the time the reply arrives. Never retry a targeted request as an unconditional `/cancel` or `/session/close-game`. The original endpoints on older hosts ignore additional arguments, so both new operations use distinct paths.
 
 ### Leave and restore PC (`session.targeted_end`)

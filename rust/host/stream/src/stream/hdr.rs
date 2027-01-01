@@ -27,7 +27,7 @@ pub(crate) fn require_hdr_source(
             "the display left HDR during the stream; the HDR stream ended instead of showing SDR as HDR. Keep Windows HDR on for this display, or start an SDR stream"
         ),
         Some(false) if cfg!(target_os = "macos") => bail!(
-            "HDR was requested but this display can't send HDR from a Mac; choose a physical HDR display on a Mac with macOS 15 or later, or start an SDR stream"
+            "HDR was requested but this display can't send HDR from a Mac; choose the virtual display or a physical HDR display on a Mac with macOS 15 or later, or start an SDR stream"
         ),
         Some(false) => bail!(
             "HDR was requested but the display is not in HDR; turn on HDR for this display in Windows settings (or set Windows HDR mode to Match stream in the host's display settings), or start an SDR stream"
@@ -310,7 +310,7 @@ mod tests {
     }
 
     /// Issue #490, from the announce to the first picture: Nightjar asks for HDR in BT.2020, a
-    /// virtual display has no HDR on a Mac, and the stream still has to start.
+    /// display on a Mac has none, and the stream still has to start.
     #[cfg(target_os = "macos")]
     #[test]
     fn hdr_from_a_display_without_it_opens_the_encoder_in_sdr_and_says_so() {

@@ -28,7 +28,7 @@ impl Monitor {
             display_name: info.display_name.clone(),
             friendly_name: info.friendly_name.clone(),
             hdr_supported: false,
-            hdr_enabled: false,
+            hdr_enabled: info.rubylight && super::virtual_display::has_hdr(info.id),
             hdr_requested: false,
             primary: info.primary,
             info,

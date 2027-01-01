@@ -6,6 +6,7 @@
 use crate::common::{LOADED, device, stream, stream_asking, stream_configured};
 use anyhow::Result;
 use butterpollo_crypto::aead_media::MediaSuite;
+use butterpollo_gamestream::reconnect_harness::{Harness, until};
 use butterpollo_input_policy::input::Input;
 use butterpollo_media_policy::{
     audio_passthrough::pcm_s24le_into,
@@ -17,7 +18,6 @@ use butterpollo_media_policy::{
 use butterpollo_session::direct_input::{
     DirectInputKeys, DirectInputTable, ReliableInput, seal_into,
 };
-use butterpollo_stream::stream::reconnect_harness::{Harness, until};
 use nightjar_core::{
     audio::{AudioConfig, AudioEncryption, AudioOutput, AudioReceiver},
     control::{ClientMessage, ControlEvent, FrameFecStatus},

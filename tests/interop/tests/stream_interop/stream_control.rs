@@ -4,11 +4,11 @@ use crate::common::{
     LOADED, MOVED, Recorder, device, stream, stream_asking, stream_configured, stream_with,
 };
 use anyhow::Result;
+use butterpollo_gamestream::reconnect_harness::{CLOSED, Harness, until};
 use butterpollo_media_policy::{
     extensions::{FecChoice, LaunchFec, LaunchSwitch},
     statistical_fec::{FEC_REPORT_MESSAGE_TYPE, FecReport},
 };
-use butterpollo_stream::stream::reconnect_harness::{CLOSED, Harness, until};
 use nightjar_core::{
     control::{ControlEvent, ptype},
     http::{Availability, Feature, LaunchRequest},

@@ -2,9 +2,9 @@
 
 use crate::common::{AnyClientCertificate, client_identity, device, host_identity};
 use butterpollo_crypto::crypto;
+use butterpollo_gamestream::reconnect_harness::Harness;
 use butterpollo_session::native::{self, SessionSnapshot};
 use butterpollo_session::state::{App, Client};
-use butterpollo_stream::stream::reconnect_harness::Harness;
 use nightjar_core::http::native_api::library::Library;
 use nightjar_core::http::native_api::radeon::SettingsWrite;
 use nightjar_core::http::native_api::session::{ActionId, Owner, State};

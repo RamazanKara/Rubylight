@@ -36,7 +36,7 @@ pub(super) async fn serverinfo(
     }
     let device_config = client
         .as_ref()
-        .and_then(|client| crate::stream::device_config(&h, client).ok());
+        .and_then(|client| butterpollo_stream::stream::device_config(&h, client).ok());
     if let Some(client) = &client {
         note_client_agent(
             &h,
@@ -94,7 +94,8 @@ pub(super) async fn serverinfo(
     };
     let windows_11 = butterpollo_win_display::display::virtual_display_os();
     let offered_config = device_config.as_ref().unwrap_or(&config);
-    if let Err(error) = crate::extensions::probe_serverinfo_audio(offered_config).await {
+    if let Err(error) = butterpollo_stream::extensions::probe_serverinfo_audio(offered_config).await
+    {
         tracing::warn!(error = %format!("{error:#}"), "Dolby Digital audio is not offered: FFmpeg was not probed");
     }
     serverinfo_response(
@@ -140,7 +141,7 @@ pub fn serverinfo_response(
     // Artemis lists these commands; a client runs one by its index: the
     // host-wide ones, then the running app's own (`menu_commands`).
     let commands: Vec<String> = if permission & 0x0010_0000 != 0 {
-        crate::process::pc_command_names(h, config)
+        butterpollo_stream::process::pc_command_names(h, config)
     } else {
         Vec::new()
     };
@@ -153,7 +154,8 @@ pub fn serverinfo_response(
     let game = remote_game(h);
     // GameStream's public state is scoped to the requesting client. Local
     // maintenance needs the actual session counts, including queued launches.
-    let local = crate::network::browser_on_this_pc(connection.peer, connection.local, headers);
+    let local =
+        butterpollo_stream::network::browser_on_this_pc(connection.peer, connection.local, headers);
     let (session_count, pending_count) = if local {
         let mut sessions = h.sessions.lock().unwrap();
         let expired = sessions.expire();
@@ -214,8 +216,8 @@ pub fn serverinfo_response(
                     // An invited device's app list is the game it can join. Nightjar reads the
                     // list again when this changes.
                     || (client.perm & VIEW != 0
-                        && crate::invites::invited_live(client)
-                        && crate::invites::visible_apps(h, client)(game.app.id))
+                        && butterpollo_stream::invites::invited_live(client)
+                        && butterpollo_stream::invites::visible_apps(h, client)(game.app.id))
             })
         })
         .map_or(0, |game| game.app.id);
@@ -229,12 +231,12 @@ pub fn serverinfo_response(
         Some(offered) => offered,
         None => {
             owned_device_config =
-                client.and_then(|client| crate::stream::device_config(h, client).ok());
+                client.and_then(|client| butterpollo_stream::stream::device_config(h, client).ok());
             owned_device_config.as_ref().unwrap_or(config)
         }
     };
     // HEVC or AV1 turned off for this device is not in its offer.
-    let codecs = crate::extensions::offered_codecs(h, offered_config);
+    let codecs = butterpollo_stream::extensions::offered_codecs(h, offered_config);
     let mut fields = vec![
         (
             "NetworkPathVersion",
@@ -255,7 +257,7 @@ pub fn serverinfo_response(
             }
             .to_string(),
         ),
-        ("hostname", crate::network::host_name(config)),
+        ("hostname", butterpollo_stream::network::host_name(config)),
         // Matches Vibepollo 2.23.1 / Vibeshine 2.25.1 so clients can tailor OS-specific shortcut hints.
         ("HostPlatform", std::env::consts::OS.into()),
         ("appversion", "7.1.431.-1".into()),
@@ -309,7 +311,7 @@ pub fn serverinfo_response(
             if local {
                 u8::from(
                     game.is_some()
-                        || crate::power_action::open_coop(h).is_some()
+                        || butterpollo_stream::power_action::open_coop(h).is_some()
                         || h.workstation_busy(),
                 )
                 .to_string()
@@ -372,7 +374,11 @@ pub fn serverinfo_response(
         (
             "VirtualDisplayDefault",
             (driver_ready
-                && crate::extensions::default_virtual_display(offered_config, windows_11, client))
+                && butterpollo_stream::extensions::default_virtual_display(
+                    offered_config,
+                    windows_11,
+                    client,
+                ))
             .to_string(),
         ),
         ("ControllerPreparation", "1".into()),
@@ -381,7 +387,7 @@ pub fn serverinfo_response(
             // macOS has no HDR on virtual displays.
             (!cfg!(target_os = "macos")
                 && config.virtual_display_mode(windows_11) != "disabled"
-                && crate::extensions::supports_hdr(codecs))
+                && butterpollo_stream::extensions::supports_hdr(codecs))
             .to_string(),
         ),
         // The web console ships the Devices page and global pending banner, so Nightjar may use
@@ -424,16 +430,16 @@ pub fn serverinfo_response(
         // Nightjar fetches `/internet-play/v1` when the version is set. Paired only: the
         // public address is the owner's.
         // A device paired from an invite has it while its time lasts, with the setting off too.
-        let internet_play = crate::internet_play::enabled_for(config, client);
+        let internet_play = butterpollo_stream::internet_play::enabled_for(config, client);
         if (internet_play || config.boolean("upnp", false))
-            && let Some(external) = crate::internet_play::external_ipv4()
+            && let Some(external) = butterpollo_stream::internet_play::external_ipv4()
         {
             fields.push(("ExternalIP", external.to_string()));
         }
         fields.push((
-            crate::internet_play::SERVERINFO_FIELD,
+            butterpollo_stream::internet_play::SERVERINFO_FIELD,
             if internet_play {
-                crate::internet_play::VERSION
+                butterpollo_stream::internet_play::VERSION
             } else {
                 0
             }
@@ -450,19 +456,19 @@ pub fn serverinfo_response(
     fields.push((
         "Packed444Modes",
         (h.packed_modes.load(std::sync::atomic::Ordering::Acquire)
-            & crate::state::packed_modes_allowed(offered_config))
+            & butterpollo_stream::state::packed_modes_allowed(offered_config))
         .to_string(),
     ));
     if paired && offered_config.link_rate_adaptation() {
         fields.push(("AutoRateCheckVersion", "1".into()));
     }
-    fields.extend(crate::extensions::offered(h, offered_config).serverinfo_fields());
+    fields.extend(butterpollo_stream::extensions::offered(h, offered_config).serverinfo_fields());
     fields.extend(commands.into_iter().map(|name| ("ServerCommand", name)));
     let mut response = xml(200, &fields, None);
     // Nightjar then sends a launch's requests over one connection. Moonlight asks for a close
     // after each answer and gets it.
     if connection.tls
-        && let Ok(keep) = crate::tls::keep_alive().parse()
+        && let Ok(keep) = butterpollo_stream::tls::keep_alive().parse()
     {
         response.headers_mut().insert("keep-alive", keep);
     }
@@ -513,7 +519,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn guest_rights_hide_the_stream_menu_commands_on_both_screens() {
-        let f = crate::state::test_support::Fixture::new();
+        let f = butterpollo_stream::state::test_support::Fixture::new();
         let client = f.client(u32::MAX);
         f.host.config.write().unwrap().values.insert(
             "server_cmd".into(),
@@ -534,7 +540,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn virtual_display_default_follows_this_device_without_changing_capability() {
-        let f = crate::state::test_support::Fixture::new();
+        let f = butterpollo_stream::state::test_support::Fixture::new();
         let mut client = f.client(u32::MAX);
         let default = serverinfo_xml(&f.host, Some(&client)).await;
         assert!(default.contains("<VirtualDisplayDefault>true</VirtualDisplayDefault>"));
@@ -552,7 +558,7 @@ pub(crate) mod tests {
 
     #[test]
     fn only_https_says_how_long_an_idle_connection_stays_open() {
-        let f = crate::state::test_support::Fixture::new();
+        let f = butterpollo_stream::state::test_support::Fixture::new();
         for (tls, expected) in [(true, Some("timeout=10")), (false, None)] {
             let connection = Connection {
                 local: "127.0.0.1:47984".parse().unwrap(),
@@ -581,7 +587,7 @@ pub(crate) mod tests {
     /// Anybody on the network can ask; only a paired device may start a PyroWave check.
     #[tokio::test]
     async fn only_a_paired_device_asks_for_a_pyrowave_check() {
-        let f = crate::state::test_support::Fixture::new();
+        let f = butterpollo_stream::state::test_support::Fixture::new();
         f.client(u32::MAX);
         for (tls, asked) in [(false, false), (true, true)] {
             super::serverinfo(
@@ -597,7 +603,7 @@ pub(crate) mod tests {
     #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn serverinfo_names_the_mac_without_offering_uncapturable_audio_or_input() {
-        let f = crate::state::test_support::Fixture::new();
+        let f = butterpollo_stream::state::test_support::Fixture::new();
         let plain = f.client(u32::MAX);
         for client in [None, Some(&plain)] {
             let body = serverinfo_xml(&f.host, client).await;
@@ -626,7 +632,7 @@ pub(crate) mod tests {
             "<{}>",
             rubylight_protocol::audio_ext::CODECS_SERVERINFO_FIELD
         );
-        let f = crate::state::test_support::Fixture::new();
+        let f = butterpollo_stream::state::test_support::Fixture::new();
         let plain = f.client(u32::MAX);
         let unpaired_body = serverinfo_xml(&f.host, None).await;
         assert!(
@@ -665,7 +671,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn only_paired_serverinfo_advertises_the_private_networks_epoch() {
-        let f = crate::state::test_support::Fixture::new();
+        let f = butterpollo_stream::state::test_support::Fixture::new();
         let client = f.client(u32::MAX);
         let unpaired = serverinfo_xml(&f.host, None).await;
         assert!(!unpaired.contains("<PrivateNetworksEpoch>"));
@@ -675,7 +681,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn serverinfo_advertises_exact_pairing_guide_for_unpaired_and_paired_devices() {
-        let f = crate::state::test_support::Fixture::new();
+        let f = butterpollo_stream::state::test_support::Fixture::new();
         let plain = f.client(u32::MAX);
         for (label, client) in [("unpaired", None), ("paired", Some(&plain))] {
             let body = serverinfo_xml(&f.host, client).await;
@@ -694,7 +700,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn serverinfo_denies_local_trust_when_forwarded_or_foreign_origin_present() {
-        let f = crate::state::test_support::Fixture::new();
+        let f = butterpollo_stream::state::test_support::Fixture::new();
         let mut clean = axum::http::HeaderMap::new();
         clean.insert(axum::http::header::HOST, "127.0.0.1:47984".parse().unwrap());
         let direct_body = serverinfo_xml_with_headers(&f.host, &clean, None).await;
@@ -715,7 +721,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_device_with_hevc_turned_off_is_not_offered_it() {
         use std::sync::atomic::Ordering;
-        let f = crate::state::test_support::Fixture::new();
+        let f = butterpollo_stream::state::test_support::Fixture::new();
         f.host.codecs.store(0x1 | 0x100 | 0x200, Ordering::Release);
         f.host.packed_modes.store(3, Ordering::Release);
         let mut client = f.client(u32::MAX);
@@ -740,7 +746,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn hdr_offers_follow_the_devices_main10_codecs() {
-        let f = crate::state::test_support::Fixture::new();
+        let f = butterpollo_stream::state::test_support::Fixture::new();
         let mut client = f.client(u32::MAX);
         // The fixture only has HEVC Main10 for HDR.
         for enabled in [true, false] {
@@ -774,7 +780,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn serverinfo_fills_host_profile_for_matching_port_and_blanks_portless_host() {
-        let f = crate::state::test_support::Fixture::new();
+        let f = butterpollo_stream::state::test_support::Fixture::new();
         let expected = butterpollo_session::migration::profile_id(&f.host.directory);
         assert!(!expected.is_empty());
         let expected_tag = format!("<RustHostProfile>{expected}</RustHostProfile>");
@@ -803,14 +809,14 @@ pub(crate) mod tests {
     /// Setup asks this before it stops the service.
     #[tokio::test]
     async fn setup_sees_the_game_that_waits_for_its_player_to_return() {
-        let f = crate::state::test_support::Fixture::new();
+        let f = butterpollo_stream::state::test_support::Fixture::new();
         let client = f.client(u32::MAX);
-        f.host
-            .nucleus
-            .use_pc(std::sync::Arc::new(crate::nucleus::fake::Pc::installed()));
+        f.host.nucleus.use_pc(std::sync::Arc::new(
+            butterpollo_stream::nucleus::fake::Pc::installed(),
+        ));
         let apps = vec![butterpollo_session::state::App {
             name: "Portal 2".into(),
-            cmd: format!("\"{}\" -novid", crate::nucleus::fake::EXE),
+            cmd: format!("\"{}\" -novid", butterpollo_stream::nucleus::fake::EXE),
             working_dir: String::new(),
             prep: Vec::new(),
             computed_id: None,
@@ -822,10 +828,10 @@ pub(crate) mod tests {
         let seat = f
             .host
             .nucleus
-            .admit(crate::nucleus::Admission {
+            .admit(butterpollo_stream::nucleus::Admission {
                 launch: "grace-launch",
                 client: &client,
-                game: crate::nucleus::Game::Coop(&coop),
+                game: butterpollo_stream::nucleus::Game::Coop(&coop),
                 size: (1920, 1080),
                 config: &f.host.config_snapshot(),
                 warnings: Default::default(),
@@ -846,14 +852,14 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn serverinfo_reports_workstation_busy_to_local_setup_without_breaking_moonlight() {
-        let f = crate::state::test_support::Fixture::new();
+        let f = butterpollo_stream::state::test_support::Fixture::new();
         let idle_local = serverinfo_xml(&f.host, None).await;
         assert!(idle_local.contains("<RustHostApplicationActive>0</RustHostApplicationActive>"));
         assert!(idle_local.contains("<state>SUNSHINE_SERVER_FREE</state>"));
 
         // While Work setup/session is busy, local setup receives RustHostApplicationActive=1
         // while Moonlight's public state/currentgame stays unaffected.
-        f.host.work_setup.set_busy_for_test(true);
+        f.host.set_work_busy_for_test(true);
         let busy_local = serverinfo_xml(&f.host, None).await;
         assert!(
             busy_local.contains("<RustHostApplicationActive>1</RustHostApplicationActive>"),
@@ -869,7 +875,7 @@ pub(crate) mod tests {
         let remote_body = serverinfo_xml_with_headers(&f.host, &forwarded, None).await;
         assert!(remote_body.contains("<RustHostApplicationActive></RustHostApplicationActive>"));
 
-        f.host.work_setup.set_busy_for_test(false);
+        f.host.set_work_busy_for_test(false);
         let cleared = serverinfo_xml(&f.host, None).await;
         assert!(cleared.contains("<RustHostApplicationActive>0</RustHostApplicationActive>"));
     }

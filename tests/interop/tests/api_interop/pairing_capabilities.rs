@@ -2,8 +2,8 @@
 
 use crate::common::{LOADED, device};
 use anyhow::Result;
+use butterpollo_gamestream::reconnect_harness::{HOST_VERSION, Harness};
 use butterpollo_session::power_action::SleepStates;
-use butterpollo_stream::stream::reconnect_harness::{HOST_VERSION, Harness};
 use nightjar_core::http::{
     Availability, ClientIdentity, Family, Feature, HostClient, HostProtocol, PairResult, Reason,
     ServerInfo,

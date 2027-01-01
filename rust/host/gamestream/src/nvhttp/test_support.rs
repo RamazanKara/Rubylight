@@ -1,34 +1,36 @@
 //! Test-harness doubles: the ports as the host serves them.
 use super::{GamestreamState, http_router, https_routes};
-use crate::{paired_https, state::Shared};
 use axum::Router;
+use butterpollo_stream::{paired_https, state::Shared};
 
-pub use crate::clipboard_service::test_support::clipboard;
-pub use crate::launch::test_support::SESSION_ERROR;
+pub use butterpollo_stream::clipboard_service::test_support::clipboard;
+pub use butterpollo_stream::launch::test_support::SESSION_ERROR;
 
 /// A host with what its Moonlight routes remember.
 pub struct Fixture {
-    host: crate::state::test_support::Fixture,
+    host: butterpollo_stream::state::test_support::Fixture,
     pub gamestream: GamestreamState,
 }
 impl Fixture {
     pub fn new() -> Self {
-        Self::with(crate::state::test_support::Fixture::new())
+        Self::with(butterpollo_stream::state::test_support::Fixture::new())
     }
     /// The host from the profile in `directory`.
     pub fn load(directory: std::path::PathBuf) -> Self {
-        Self::with(crate::state::test_support::Fixture::load(directory))
+        Self::with(butterpollo_stream::state::test_support::Fixture::load(
+            directory,
+        ))
     }
     pub fn profile() -> std::path::PathBuf {
-        crate::state::test_support::Fixture::profile()
+        butterpollo_stream::state::test_support::Fixture::profile()
     }
-    fn with(host: crate::state::test_support::Fixture) -> Self {
+    fn with(host: butterpollo_stream::state::test_support::Fixture) -> Self {
         let gamestream = GamestreamState::new(host.host.clone());
         Self { host, gamestream }
     }
 }
-impl From<crate::state::test_support::Fixture> for Fixture {
-    fn from(host: crate::state::test_support::Fixture) -> Self {
+impl From<butterpollo_stream::state::test_support::Fixture> for Fixture {
+    fn from(host: butterpollo_stream::state::test_support::Fixture) -> Self {
         Self::with(host)
     }
 }
@@ -38,7 +40,7 @@ impl Default for Fixture {
     }
 }
 impl std::ops::Deref for Fixture {
-    type Target = crate::state::test_support::Fixture;
+    type Target = butterpollo_stream::state::test_support::Fixture;
     fn deref(&self) -> &Self::Target {
         &self.host
     }

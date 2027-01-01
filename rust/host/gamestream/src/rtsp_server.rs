@@ -1,10 +1,12 @@
 //! Encrypted and plaintext RTSP session handshake server for incoming stream launches.
 
-use crate::launch::negotiate::{self, Refusal, is_superseded, offers_invalidation, takes_mic};
-use crate::state::{Launch, Shared};
 use anyhow::{Result, bail};
 use butterpollo_crypto::crypto;
 use butterpollo_media_policy::rtsp::{self, Negotiated};
+use butterpollo_stream::launch::negotiate::{
+    self, Refusal, is_superseded, offers_invalidation, takes_mic,
+};
+use butterpollo_stream::state::{Launch, Shared};
 use std::{
     collections::{HashMap, HashSet},
     net::SocketAddr,
@@ -69,24 +71,28 @@ fn acquire_peer_permit(
     })
 }
 
-pub async fn serve(address: SocketAddr, h: Shared, media: Arc<crate::stream::Media>) -> Result<()> {
-    let listener = crate::network::tcp(address)?;
+pub async fn serve(
+    address: SocketAddr,
+    h: Shared,
+    media: Arc<butterpollo_stream::stream::Media>,
+) -> Result<()> {
+    let listener = butterpollo_stream::network::tcp(address)?;
     tracing::debug!(%address,"RTSP listener ready");
     serve_listener(listener, h, media).await
 }
 async fn serve_listener(
     listener: tokio::net::TcpListener,
     h: Shared,
-    media: Arc<crate::stream::Media>,
+    media: Arc<butterpollo_stream::stream::Media>,
 ) -> Result<()> {
     let configurations = Arc::new(Mutex::new(HashMap::new()));
     let microphones = Arc::new(Mutex::new(HashSet::new()));
     let connections = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
     let peer_connections = Arc::new(Mutex::new(HashMap::new()));
-    let refused_warn = Arc::new(Mutex::new(crate::network::Throttle::new()));
-    let unauthorized_warn = Arc::new(Mutex::new(crate::network::Throttle::new()));
+    let refused_warn = Arc::new(Mutex::new(butterpollo_stream::network::Throttle::new()));
+    let unauthorized_warn = Arc::new(Mutex::new(butterpollo_stream::network::Throttle::new()));
     loop {
-        let (socket, peer) = crate::network::accept(&listener).await;
+        let (socket, peer) = butterpollo_stream::network::accept(&listener).await;
         // By the address its launch has, as in `tls`.
         let peer = rubylight_traverse::host::pairing_peer(peer);
         let Ok(permit) = connections.clone().try_acquire_owned() else {
@@ -195,7 +201,7 @@ async fn connection(
     peer: SocketAddr,
     accepted: tokio::time::Instant,
     h: Shared,
-    media: Arc<crate::stream::Media>,
+    media: Arc<butterpollo_stream::stream::Media>,
     configs: Arc<Mutex<HashMap<String, Negotiated>>>,
     // Launches that set up the microphone stream, until their ANNOUNCE.
     mics: Arc<Mutex<HashSet<String>>>,
@@ -361,7 +367,7 @@ async fn connection(
                     }
                     // Last: the lines after an m= line describe its stream.
                     let modes = h.packed_modes.load(std::sync::atomic::Ordering::Acquire)
-                        & crate::state::packed_modes_allowed(&config);
+                        & butterpollo_stream::state::packed_modes_allowed(&config);
                     if modes != 0 {
                         use rubylight_protocol::packed444;
                         body.extend_from_slice(
@@ -386,7 +392,7 @@ async fn connection(
                     );
                     // Only opt-in Nightjar launches using the ordinary link controller.
                     if config.link_rate_adaptation()
-                        && !crate::stream::congestion_mode(&config).0
+                        && !butterpollo_stream::stream::congestion_mode(&config).0
                         && matches!(butterpollo_media_policy::rate_change::launch_choice(launch.options.rate_change), Ok(true))
                     {
                         body.extend_from_slice(rubylight_protocol::control::PROGRESS_OFFER.as_bytes());
@@ -428,7 +434,7 @@ async fn connection(
                         );
                     }
                     body.extend_from_slice(
-                        crate::extensions::stream_offered(&h, &config, dolby, &launch)
+                        butterpollo_stream::extensions::stream_offered(&h, &config, dolby, &launch)
                             .describe_lines()
                             .as_bytes(),
                     );
@@ -447,7 +453,7 @@ async fn connection(
                         ports.control
                     } else if req.target.contains("=mic")
                         && !launch.speakers_only()
-                        && takes_mic(&crate::stream::effective_config(&h, &launch)?, &media)
+                        && takes_mic(&butterpollo_stream::stream::effective_config(&h, &launch)?, &media)
                     {
                         mics.lock().unwrap().insert(launch.id.clone());
                         mic_setup = true;

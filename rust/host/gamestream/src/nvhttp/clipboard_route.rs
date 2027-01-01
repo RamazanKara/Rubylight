@@ -1,7 +1,8 @@
 //! `/actions/clipboard`: reading and writing the PC's clipboard, text and images, within their limits.
 
 use super::*;
-use crate::{
+use axum::body::HttpBody;
+use butterpollo_stream::{
     clipboard_service::{
         ClipboardType, CopyError, IMAGE_TURNS, UNPAIRED_REFUSALS, clipboard_access,
         clipboard_limit, clipboard_what, read_image, read_text, transfer::Access, write,
@@ -9,7 +10,6 @@ use crate::{
     paired_https::clipboard::{Transfer, body_within, copy_status},
     stream::clipboard_blobs::CopyProgress,
 };
-use axum::body::HttpBody;
 
 fn clipboard_type(args: &Args) -> Option<ClipboardType> {
     match args.get("type").map(String::as_str) {
@@ -168,9 +168,9 @@ fn clipboard_image_failure(doing: &str, error: &anyhow::Error, malformed: Status
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{Session, test_support::Fixture};
     use axum::body::Body;
     use butterpollo_session::session::Role;
+    use butterpollo_stream::state::{Session, test_support::Fixture};
     use tower::ServiceExt;
 
     async fn ask(f: &Fixture, request: axum::extract::Request) -> Response {
@@ -277,7 +277,7 @@ mod tests {
     /// The device sent a first piece and is silent since: only the check can end the upload.
     #[tokio::test]
     async fn every_clipboard_upload_ends_soon_after_the_device_may_not_send_any_more() {
-        use crate::stream::clipboard_blobs::CLIPBOARD_BLOBS as store;
+        use butterpollo_stream::stream::clipboard_blobs::CLIPBOARD_BLOBS as store;
         use tokio::io::AsyncWriteExt;
         for route in ["image", "blob", "file"] {
             for ends in ["stream", "setting", "copy"] {

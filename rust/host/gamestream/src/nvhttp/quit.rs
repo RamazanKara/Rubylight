@@ -1,8 +1,8 @@
-//! `/cancel` and `/cancel-game`: what came of a quit ([`crate::quit`]), in Moonlight's XML.
+//! `/cancel` and `/cancel-game`: what came of a quit ([`butterpollo_stream::quit`]), in Moonlight's XML.
 
 use super::*;
-pub(super) use crate::quit::cancel_snapshot;
-use crate::quit::{QuitOutcome, quit_named, quit_running};
+pub(super) use butterpollo_stream::quit::cancel_snapshot;
+use butterpollo_stream::quit::{QuitOutcome, quit_named, quit_running};
 use std::sync::atomic::Ordering;
 
 /// A distinct route keeps an older host from ignoring the target and

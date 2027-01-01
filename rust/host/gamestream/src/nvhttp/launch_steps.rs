@@ -1,10 +1,10 @@
 //! Translate launch results and remote actions into Moonlight replies.
 
 use super::*;
-pub(crate) use crate::launch::steps::{Action, launch_warning};
+pub(crate) use butterpollo_stream::launch::steps::{Action, launch_warning};
 #[cfg(test)]
-pub(crate) use crate::launch::steps::{force_vsync, retain_launch_app};
-use crate::session_return::OtherAccount;
+pub(crate) use butterpollo_stream::launch::steps::{force_vsync, retain_launch_app};
+use butterpollo_stream::session_return::OtherAccount;
 use rubylight_protocol::session_switch;
 #[cfg(any(test, feature = "test-support"))]
 use {butterpollo_session::state::App, std::ops::ControlFlow};
@@ -40,7 +40,8 @@ pub fn validate_launch_request(
     client: &Client,
     control: Option<Control>,
 ) -> ControlFlow<Response, remote::Owner> {
-    crate::launch::steps::validate_launch_request(h, client, control).map_break(action_response)
+    butterpollo_stream::launch::steps::validate_launch_request(h, client, control)
+        .map_break(action_response)
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -164,7 +165,7 @@ pub fn launch_response(
             let status = match error.downcast_ref::<LaunchRefusal>() {
                 Some(failure) => status(failure),
                 None => error
-                    .downcast_ref::<crate::nucleus::Refusal>()
+                    .downcast_ref::<butterpollo_stream::nucleus::Refusal>()
                     .map_or(503, |refusal| refusal.status),
             };
             let mut fields = vec![(reply, "0".into())];
@@ -184,7 +185,7 @@ pub fn launch_response(
 fn launch_failure_text(error: &anyhow::Error) -> String {
     let text = format!("{error:#}");
     if error.is::<LaunchRefusal>()
-        || error.is::<crate::nucleus::Refusal>()
+        || error.is::<butterpollo_stream::nucleus::Refusal>()
         || error.is::<OtherAccount>()
     {
         return text;
@@ -219,8 +220,13 @@ pub fn resolve_launch_app(
     control: Option<Control>,
     owner: remote::Owner,
     resume: bool,
-) -> Result<(Role, Option<App>, u32, Option<crate::nucleus::CoopApp>)> {
-    crate::launch::steps::resolve_launch_app(
+) -> Result<(
+    Role,
+    Option<App>,
+    u32,
+    Option<butterpollo_stream::nucleus::CoopApp>,
+)> {
+    butterpollo_stream::launch::steps::resolve_launch_app(
         h,
         &super::launch::request(args),
         client,
@@ -240,7 +246,7 @@ pub fn build_launch(
     key: [u8; 16],
     key_id: u32,
 ) -> Launch {
-    crate::launch::steps::build_launch(
+    butterpollo_stream::launch::steps::build_launch(
         peer,
         &super::launch::request(args),
         client,
@@ -254,7 +260,7 @@ pub fn build_launch(
 #[cfg(test)]
 mod launch_failure_text_tests {
     use super::*;
-    use crate::launch::{
+    use butterpollo_stream::launch::{
         CARD_HUNG, NOTHING_TO_RESUME, RESUME_GAME_CHANGED, STILL_CLOSING, WEBRTC_HELD_BY_OTHER,
     };
 

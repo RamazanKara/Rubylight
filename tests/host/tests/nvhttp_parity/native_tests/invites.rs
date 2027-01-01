@@ -5,13 +5,13 @@ use super::super::parity_tests::{device_request, finish_pairing};
 use super::*;
 use super::{guests::until, pairing::saved};
 use butterpollo_crypto::crypto;
+use butterpollo_gamestream::nvhttp::pairing::do_pair;
 use butterpollo_session::{
     invites::{MARKER, invited_guest},
     multiclient::{Permission, Refusal},
     state::{ALL_INPUT, LAUNCH_APPS, LIST_APPS, PAIRING_APPROVE_KEY, VIEW_STREAMS},
 };
 use butterpollo_stream::multiclient::{Gate, Join};
-use butterpollo_stream::nvhttp::pairing::do_pair;
 use rubylight_native_api::guests::{GuestInvites, InviteCreated};
 use rubylight_protocol::invite_uri::InviteUri;
 

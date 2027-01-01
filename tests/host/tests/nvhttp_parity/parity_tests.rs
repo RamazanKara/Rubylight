@@ -8,6 +8,9 @@ use axum::{
     response::Response,
 };
 use butterpollo_crypto::crypto;
+use butterpollo_gamestream::nvhttp::pairing::do_pair;
+use butterpollo_gamestream::nvhttp::test_support::{Fixture, SESSION_ERROR};
+use butterpollo_gamestream::nvhttp::*;
 use butterpollo_session::power_action::SleepStates;
 use butterpollo_session::remote::{self, Control};
 use butterpollo_session::session::Role;
@@ -21,9 +24,6 @@ use butterpollo_stream::launch::{
     APPLICATION_NOT_FOUND, keep_background_sound_off_the_pc, validate_background_launch,
     validate_launch_client,
 };
-use butterpollo_stream::nvhttp::pairing::do_pair;
-use butterpollo_stream::nvhttp::test_support::{Fixture, SESSION_ERROR};
-use butterpollo_stream::nvhttp::*;
 use butterpollo_stream::state::{OneTimePin, PendingPin};
 use butterpollo_stream::tls::Connection;
 use serde_json::json;

@@ -1,7 +1,8 @@
 //! Moonlight's quits while Pause and play changes the game.
 
-use crate::{
-    nvhttp::router,
+use crate::nvhttp::router;
+use butterpollo_session::state::App;
+use butterpollo_stream::{
     process::RunningApp,
     quick_suspend::{
         resume_for,
@@ -12,16 +13,15 @@ use crate::{
     },
     state::{AppStop, test_support::Fixture},
 };
-use butterpollo_session::state::App;
 
 #[tokio::test]
 async fn targeted_quit_acknowledges_only_the_second_game_and_rejects_both_stale_confirmations() {
-    use crate::session_actions;
     use axum::{
         Extension,
         body::{Body, to_bytes},
         http::Request,
     };
+    use butterpollo_stream::session_actions;
     use rubylight_native_api::session::GameTarget;
     use tower::ServiceExt;
 
@@ -111,12 +111,12 @@ async fn targeted_quit_acknowledges_only_the_second_game_and_rejects_both_stale_
 
 #[tokio::test]
 async fn quit_during_the_second_launch_cannot_quit_the_restored_first_game() {
-    use crate::{quit, session_actions};
     use axum::{
         Extension,
         body::{Body, to_bytes},
         http::Request,
     };
+    use butterpollo_stream::{quit, session_actions};
     use std::time::{Duration, Instant};
     use tower::ServiceExt;
     for route in ["cancel", "browser", "native", "terminate"] {
@@ -217,12 +217,12 @@ fn queued_legacy_quit_cannot_follow_the_owner_to_a_successful_replacement() {
 }
 
 fn queued_legacy_quit(replace: bool) {
-    use crate::{quit, session_actions};
     use axum::{
         Extension,
         body::{Body, to_bytes},
         http::Request,
     };
+    use butterpollo_stream::{quit, session_actions};
     use std::time::Duration;
     use tower::ServiceExt;
 

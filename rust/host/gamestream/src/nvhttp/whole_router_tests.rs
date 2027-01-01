@@ -2,11 +2,11 @@
 //! exist, which methods they take and who answers. Then the paired routes the recordings under
 //! `tests/host/tests/gamestream` don't ask for.
 use super::*;
-use crate::state::test_support::Fixture;
 use axum::{
     body::{Body, to_bytes},
     http::{Method, Request},
 };
+use butterpollo_stream::state::test_support::Fixture;
 use tower::ServiceExt;
 
 const METHODS: [Method; 7] = [
@@ -81,7 +81,7 @@ POST /api/v1/file-transfer/chunk/none 400 | content-length: 0
 async fn ask(f: &Fixture, https: bool, request: Request<Body>) -> Response {
     router(f.host.clone(), https)
         .layer(Extension(f.connection(https)))
-        .layer(Extension(crate::tls::ConnectionEnd::default()))
+        .layer(Extension(butterpollo_stream::tls::ConnectionEnd::default()))
         .oneshot(request)
         .await
         .unwrap()

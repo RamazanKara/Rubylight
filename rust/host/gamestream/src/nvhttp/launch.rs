@@ -1,7 +1,7 @@
 //! The Moonlight launch endpoints, incoming parameters and stream ticket.
 
 use super::*;
-use crate::launch::{DeviceOutcome, DeviceProtocol, LaunchRequest, start_stream};
+use butterpollo_stream::launch::{DeviceOutcome, DeviceProtocol, LaunchRequest, start_stream};
 
 /// The only translation of an HTTP launch into stream choices. Do not return an error
 /// here. Admission, the session check and app lookup all have priority over some bad values.
@@ -87,7 +87,7 @@ pub(crate) fn request(args: &Args) -> LaunchRequest {
         scale_factor: get("scaleFactor"),
         controllers: get("rlControllers"),
         gcmap: get("gcmap"),
-        stock_controllers: crate::controller_sessions::stock_bitmap_spec(
+        stock_controllers: butterpollo_stream::controller_sessions::stock_bitmap_spec(
             args.get("gcmap").map(String::as_str),
             args.get("remoteControllersBitmap").map(String::as_str),
             args.get("psmap").map(String::as_str),
@@ -112,7 +112,7 @@ pub(crate) fn request(args: &Args) -> LaunchRequest {
         psmap: get("psmap"),
         rate_change: LaunchSwitch::parse(value(rubylight_protocol::rate_change::LAUNCH_PARAMETER)),
         auto_rate: (|| {
-            use crate::auto_rate::{LaunchCheck, Path};
+            use butterpollo_stream::auto_rate::{LaunchCheck, Path};
             Some(LaunchCheck {
                 wanted_kbps: value("rlAutoRateKbps")?.parse().ok()?,
                 link_mbps: value("rlAutoRateLink")?.parse().ok()?,
@@ -129,7 +129,7 @@ pub(crate) fn request(args: &Args) -> LaunchRequest {
 }
 
 #[cfg(all(test, windows))]
-use crate::launch::launch_back_half;
+use butterpollo_stream::launch::launch_back_half;
 #[cfg(test)]
 use std::sync::Arc;
 
@@ -145,7 +145,11 @@ pub(super) async fn launch(
     // Older hosts have no such endpoint. A lost parameter, stale offer or
     // unrecognized route must never become an ordinary replacement launch.
     if (uri.path() == "/launch-paused") != args.contains_key("rlPauseAndPlay") {
-        return xml(400, &[], Some(crate::quick_suspend::switch::REFUSED.into()));
+        return xml(
+            400,
+            &[],
+            Some(butterpollo_stream::quick_suspend::switch::REFUSED.into()),
+        );
     }
     dispatch(h, connection, args, false).await
 }
@@ -176,7 +180,7 @@ pub(super) async fn blocking(work: impl FnOnce() -> Response + Send + 'static) -
     let asked = Instant::now();
     tokio::task::spawn_blocking(move || {
         let waited = asked.elapsed();
-        if waited >= crate::app_list::SLOW {
+        if waited >= butterpollo_stream::app_list::SLOW {
             tracing::info!(
                 waited_ms = waited.as_millis() as u64,
                 "a launch or close request waited for a thread"
@@ -248,14 +252,18 @@ impl DeviceProtocol for Moonlight {
         let connection = &self.connection;
         let rtsp_port = h.config.read().unwrap().ports()?.rtsp;
         if !launch.rtsp_encrypted
-            && crate::network::encryption_mode(&h.config.read().unwrap(), connection.peer) == 2
+            && butterpollo_stream::network::encryption_mode(
+                &h.config.read().unwrap(),
+                connection.peer,
+            ) == 2
         {
-            let (network, setting) =
-                if crate::network::peer_reach(connection.peer) <= crate::network::Reach::Lan {
-                    ("the local network", "Local network encryption")
-                } else {
-                    ("the internet", "Internet encryption")
-                };
+            let (network, setting) = if butterpollo_stream::network::peer_reach(connection.peer)
+                <= butterpollo_stream::network::Reach::Lan
+            {
+                ("the local network", "Local network encryption")
+            } else {
+                ("the internet", "Internet encryption")
+            };
             bail!(
                 "this PC requires encrypted streams on {network} and this device cannot encrypt: update its Moonlight app, or set {setting} to Optional (when supported) in the Rubylight console"
             );

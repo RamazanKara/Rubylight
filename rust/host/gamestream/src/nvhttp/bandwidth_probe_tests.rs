@@ -1,13 +1,13 @@
 //! `GET /bandwidth-probe`: paired clients only, bounded in size and rate, and never
 //! while a stream runs or starts.
 use super::*;
-use crate::{paired_https::probe::probe_refused, state::test_support::Fixture};
 use axum::{
     body::{Body, to_bytes},
     http::{HeaderMap, Request},
 };
 use butterpollo_media_policy::bandwidth_probe as probe;
 use butterpollo_session::session::Role;
+use butterpollo_stream::{paired_https::probe::probe_refused, state::test_support::Fixture};
 use tower::ServiceExt;
 
 async fn get(f: &Fixture, paired: bool, query: &str) -> (StatusCode, HeaderMap, Vec<u8>) {

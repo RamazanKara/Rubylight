@@ -1,12 +1,12 @@
 //! Exercise the monitor switch through authenticated NVHTTP without touching an encoder.
 use super::{remote_owner, router};
-use crate::state::test_support::Fixture;
 use axum::{
     Extension,
     body::{Body, to_bytes},
     http::{Request, StatusCode},
 };
 use butterpollo_session::{remote::Owner, session::Role};
+use butterpollo_stream::state::test_support::Fixture;
 use std::sync::atomic::Ordering;
 use tower::ServiceExt;
 use xmltree::{Element, XMLNode};

@@ -3,10 +3,10 @@
 
 use super::tests::serverinfo_xml;
 use super::*;
-use crate::multiclient::{Gate, Join};
-use crate::process::RunningApp;
-use crate::state::{Session, test_support::Fixture};
 use butterpollo_session::multiclient as policy;
+use butterpollo_stream::multiclient::{Gate, Join};
+use butterpollo_stream::process::RunningApp;
+use butterpollo_stream::state::{Session, test_support::Fixture};
 
 /// A PC whose game `owner` started.
 fn game_of(owner: &str) -> Fixture {
@@ -107,7 +107,7 @@ async fn only_a_stream_of_the_game_is_something_to_come_back_to() {
         |launch| launch.role = Role::RemoteMonitor,
         |launch| launch.isolated = true,
         |launch| launch.app_id += 1,
-        // Its place says it ([`crate::multiclient`]).
+        // Its place says it ([`butterpollo_stream::multiclient`]).
         |launch| {
             launch.options.guest = Some(1);
         },

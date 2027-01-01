@@ -1,7 +1,7 @@
 //! Both entrances to the launch turn and the points where it may commit or unwind.
 use super::*;
-use crate::launch::{WebRtcLaunch, WebRtcLaunchError, launch_webrtc};
-use crate::state::test_support::Fixture;
+use butterpollo_stream::launch::{WebRtcLaunch, WebRtcLaunchError, launch_webrtc};
+use butterpollo_stream::state::test_support::Fixture;
 use std::sync::atomic::Ordering::Acquire;
 
 fn fixture() -> Fixture {
@@ -30,7 +30,9 @@ fn browser(f: &Fixture) -> WebRtcLaunch {
 
 fn running(f: &Fixture, owner: &str) {
     let app = f.host.apps.read().unwrap()[0].clone();
-    let mut game = crate::process::RunningApp::with_environment(&app, Default::default()).unwrap();
+    let mut game =
+        butterpollo_stream::process::RunningApp::with_environment(&app, Default::default())
+            .unwrap();
     game.owner = owner.into();
     game.mark_launching();
     *f.host.current_app.lock().unwrap() = Some(game);
@@ -86,7 +88,7 @@ fn browser_checks_pause_conflicts_before_app_lookup_and_room_occupancy() {
         assert_eq!(
             launch_webrtc(h, r).err(),
             Some(WebRtcLaunchError::SessionActive(
-                crate::quick_suspend::switch::REFUSED.into()
+                butterpollo_stream::quick_suspend::switch::REFUSED.into()
             ))
         );
         let mut r = browser(&f);
@@ -252,7 +254,7 @@ fn vsync_disabled_ignores_the_display_and_clears_a_previous_warning() {
 // Guard the order around those calls, including the end of the preparation lock.
 #[test]
 fn physical_mode_is_rechecked_after_commands_before_committing_the_vsync_hold() {
-    let mut source = include_str!("../../launch.rs")
+    let mut source = include_str!("../../../../stream/src/launch.rs")
         .split_once("fn launch_back_half(")
         .unwrap()
         .1;
@@ -296,7 +298,7 @@ fn physical_mode_is_rechecked_after_commands_before_committing_the_vsync_hold() 
 
 #[test]
 fn the_turn_ends_before_unlock_and_guests_never_wait_under_it() {
-    let source = include_str!("../../launch.rs");
+    let source = include_str!("../../../../stream/src/launch.rs");
     let turn = source
         .split_once("struct Turn<")
         .unwrap()
@@ -305,7 +307,7 @@ fn the_turn_ends_before_unlock_and_guests_never_wait_under_it() {
         .unwrap()
         .0;
     assert!(turn.find("_started:").unwrap() < turn.find("_transition:").unwrap());
-    let mut before = include_str!("../../launch.rs")
+    let mut before = include_str!("../../../../stream/src/launch.rs")
         .split_once("fn start_stream<")
         .unwrap()
         .1;

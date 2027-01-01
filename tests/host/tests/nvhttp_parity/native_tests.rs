@@ -8,6 +8,7 @@ use axum::{
     http::{Request, StatusCode, header},
 };
 use butterpollo_crypto::crypto::Identity;
+use butterpollo_gamestream::nvhttp::{self, serverinfo_response, test_support::Fixture};
 use butterpollo_session::native::Scan;
 use butterpollo_session::session::Role;
 use butterpollo_session::state::{App, Client};
@@ -15,7 +16,6 @@ use butterpollo_stream::{
     device_access::{VIEW, authenticated},
     display_session::test_support::retained_display,
     library,
-    nvhttp::{self, serverinfo_response, test_support::Fixture},
     session_actions::Failure,
     state::{Session, Shared},
     tls::Connection,

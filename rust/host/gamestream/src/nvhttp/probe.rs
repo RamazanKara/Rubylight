@@ -1,7 +1,7 @@
 //! PyroWave's bandwidth tests before a stream: a download of a fixed size and the paired UDP probe.
 
 use super::*;
-use crate::paired_https::probe::probe_refused_async;
+use butterpollo_stream::paired_https::probe::probe_refused_async;
 
 static PYROWAVE_PROBE_PAYLOAD: std::sync::OnceLock<Bytes> = std::sync::OnceLock::new();
 
@@ -115,19 +115,20 @@ pub(super) async fn pyrowave_udp_probe(
     }
     let release = Release;
     let peer = std::net::SocketAddr::new(connection.peer.ip().to_canonical(), request.port);
-    let socket = match crate::pyrowave_probe::bind(connection.local.ip().to_canonical()) {
-        Ok(socket) => socket,
-        Err(error) => {
-            drop(release);
-            tracing::warn!(error = %format!("{error:#}"), "PyroWave UDP probe could not bind");
-            return (StatusCode::INTERNAL_SERVER_ERROR, "UDP probe failed").into_response();
-        }
-    };
+    let socket =
+        match butterpollo_stream::pyrowave_probe::bind(connection.local.ip().to_canonical()) {
+            Ok(socket) => socket,
+            Err(error) => {
+                drop(release);
+                tracing::warn!(error = %format!("{error:#}"), "PyroWave UDP probe could not bind");
+                return (StatusCode::INTERNAL_SERVER_ERROR, "UDP probe failed").into_response();
+            }
+        };
     let port = socket.local_addr().map_or(0, |a| a.port());
     let handshake = request.handshake;
     let probe = tokio::task::spawn_blocking(move || {
         let _release = release;
-        let outcome = crate::pyrowave_probe::send(&socket, peer, &request);
+        let outcome = butterpollo_stream::pyrowave_probe::send(&socket, peer, &request);
         match &outcome {
             Ok(o) => tracing::info!(
                 kbps = request.kbps,
@@ -146,7 +147,7 @@ pub(super) async fn pyrowave_udp_probe(
         }
         outcome
     });
-    let body = |outcome: Result<crate::pyrowave_probe::Outcome>| match outcome {
+    let body = |outcome: Result<butterpollo_stream::pyrowave_probe::Outcome>| match outcome {
         Ok(o) => (
             200,
             vec![

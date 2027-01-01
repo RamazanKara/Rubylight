@@ -1,10 +1,10 @@
 //! GameStream/Moonlight HTTP and HTTPS API routing, pairing, serverinfo, and app launch handlers.
 
-use crate::{
+use anyhow::{Context, Result, bail};
+use butterpollo_stream::{
     state::{Launch, PendingPin, Shared},
     tls::Connection,
 };
-use anyhow::{Context, Result, bail};
 #[cfg(not(any(test, feature = "test-support")))]
 use butterpollo_win_display::display::virtual_display_available;
 #[cfg(any(test, feature = "test-support"))]
@@ -45,7 +45,7 @@ mod quit;
 mod serverinfo;
 mod state;
 
-use crate::{
+use butterpollo_stream::{
     app_list::{self, CoverFormat, CoverRefusal, ListSteps, Listed},
     device_access::{
         CLIENT_DISABLED, VIEW, authenticated, authenticated_viewer, comes_back, end_device,
@@ -139,7 +139,7 @@ pub fn xml(code: u16, fields: &[(&str, String)], error: Option<String>) -> Respo
 /// The plain HTTP port, where a device that isn't paired yet finds and pairs with the PC.
 pub fn http_router(state: GamestreamState) -> Router {
     let host = state.host.clone();
-    crate::paired_https::served(host, routes().with_state(state))
+    butterpollo_stream::paired_https::served(host, routes().with_state(state))
 }
 
 /// What both ports answer.
@@ -152,7 +152,7 @@ fn routes() -> Router<GamestreamState> {
         .route("/unpair", get(unpair).post(unpair))
 }
 
-/// Moonlight's part of the HTTPS port, to merge into [`crate::paired_https::router`].
+/// Moonlight's part of the HTTPS port, to merge into [`butterpollo_stream::paired_https::router`].
 pub fn https_routes(state: GamestreamState) -> Router<Shared> {
     routes()
         .route("/applist", get(applist))
@@ -177,7 +177,7 @@ pub fn https_routes(state: GamestreamState) -> Router<Shared> {
         )
         .with_state(state)
         // Sleep PC, as Vibepollo serves it.
-        .merge(crate::power_action::routes())
+        .merge(butterpollo_stream::power_action::routes())
 }
 
 async fn applist(
@@ -257,7 +257,7 @@ async fn bitrate(
         return failed(400, "Missing or invalid bitrate parameter");
     };
     let Some((applied, count)) =
-        crate::launch::bitrate::set_device_bitrate(&h, &client.uuid, requested)
+        butterpollo_stream::launch::bitrate::set_device_bitrate(&h, &client.uuid, requested)
     else {
         return failed(404, "No active session for this client");
     };

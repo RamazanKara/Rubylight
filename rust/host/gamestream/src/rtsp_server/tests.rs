@@ -1,11 +1,11 @@
 //! Unit tests for RTSP negotiation, error sanitization, and session warnings.
 
 use super::*;
-use crate::launch::{
+use butterpollo_session::session::Warnings;
+use butterpollo_stream::launch::{
     bitrate::{note_codec_refusal, note_pyrowave_minimum},
     negotiate::cap_pyrowave_packets,
 };
-use butterpollo_session::session::Warnings;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 #[test]
@@ -115,7 +115,7 @@ fn the_floor_uses_the_whole_frame_rate_not_the_fractional_one() {
 /// server without starting control, ping or microphone workers for each case.
 struct Rtsp {
     host: Shared,
-    media: Arc<crate::stream::Media>,
+    media: Arc<butterpollo_stream::stream::Media>,
     configs: Arc<Mutex<HashMap<String, Negotiated>>>,
     mics: Arc<Mutex<HashSet<String>>>,
 }
@@ -125,7 +125,7 @@ impl Rtsp {
         launch.rtsp_encrypted = false;
         host.sessions.lock().unwrap().queue(launch).unwrap();
         *host.config.write().unwrap() = butterpollo_config::config::Config::parse(config).unwrap();
-        let mut media = crate::stream::Media::loopback().unwrap();
+        let mut media = butterpollo_stream::stream::Media::loopback().unwrap();
         Arc::get_mut(&mut media).unwrap().mic = Some(Arc::default());
         Self {
             host: host.clone(),
@@ -180,7 +180,7 @@ impl Rtsp {
 
 #[tokio::test]
 async fn rejected_rtsp_requests_sanitize_wire_errors_and_ignore_unoffered_mic_setup() {
-    let f = crate::state::test_support::Fixture::new();
+    let f = butterpollo_stream::state::test_support::Fixture::new();
     let h = f.host.clone();
     let launch = f.launch(f.client(0), butterpollo_session::session::Role::Stream);
     let launch_id = launch.id.clone();
@@ -229,7 +229,7 @@ fn link_notice_control_message_is_offered_only_when_host_bitrate_adaptation_is_e
 
 #[tokio::test]
 async fn packed_444_announce_refusal_uses_packed_status_reason_for_client_fallback() {
-    let f = crate::state::test_support::Fixture::new();
+    let f = butterpollo_stream::state::test_support::Fixture::new();
     let h = f.host.clone();
     // Host advertises HEVC 10-bit (0x200) and NO packed modes (0), simulating an unavailable
     // packed mode or failed packed ANNOUNCE check (nightjar#331).
@@ -298,7 +298,7 @@ fn per_peer_rtsp_connection_cap_isolates_peers_and_releases_on_drop() {
 
 #[test]
 fn superseded_launch_detection_distinguishes_replaced_from_expired() {
-    let f = crate::state::test_support::Fixture::new();
+    let f = butterpollo_stream::state::test_support::Fixture::new();
     let h = f.host.clone();
     let client = f.client(0);
     let first = f.launch(client.clone(), butterpollo_session::session::Role::Stream);
@@ -322,7 +322,7 @@ fn superseded_launch_detection_distinguishes_replaced_from_expired() {
 
 #[tokio::test]
 async fn announce_refuses_plaintext_rtsp_when_encryption_is_required() {
-    let f = crate::state::test_support::Fixture::new();
+    let f = butterpollo_stream::state::test_support::Fixture::new();
     let h = f.host.clone();
     h.codecs.store(0x100, std::sync::atomic::Ordering::Release);
     let launch = f.launch(f.client(0), butterpollo_session::session::Role::Stream);
@@ -345,7 +345,7 @@ async fn announce_refuses_plaintext_rtsp_when_encryption_is_required() {
 
 #[tokio::test]
 async fn announce_retains_mic_setup_until_play_and_clears_stale_config_on_refusal() {
-    let f = crate::state::test_support::Fixture::new();
+    let f = butterpollo_stream::state::test_support::Fixture::new();
     let h = f.host.clone();
     h.codecs.store(0x100, std::sync::atomic::Ordering::Release);
     let launch = f.launch(f.client(0), butterpollo_session::session::Role::Stream);
@@ -388,7 +388,7 @@ async fn announce_retains_mic_setup_until_play_and_clears_stale_config_on_refusa
 #[tokio::test]
 async fn a_background_game_is_not_offered_pyrowave() {
     for isolated in [false, true] {
-        let f = crate::state::test_support::Fixture::new();
+        let f = butterpollo_stream::state::test_support::Fixture::new();
         let h = f.host.clone();
         h.codecs.store(
             1 | 0x100 | 0x10000 | 0x800000,
@@ -431,7 +431,7 @@ async fn remote_input_accepts_stored_frames_without_a_live_encoder() {
         (Role::Stream, 0, "", 406),
         (Role::RemoteMonitor, 0, "", 406),
     ] {
-        let f = crate::state::test_support::Fixture::new();
+        let f = butterpollo_stream::state::test_support::Fixture::new();
         let h = f.host.clone();
         h.codecs.store(0, std::sync::atomic::Ordering::Release);
         let launch = f.launch(f.client(0), role);
@@ -458,7 +458,7 @@ async fn remote_input_accepts_stored_frames_without_a_live_encoder() {
 /// HEVC anyway is refused with the setting named, not with a missing encoder.
 #[tokio::test]
 async fn a_codec_turned_off_for_the_device_is_neither_described_nor_accepted() {
-    let f = crate::state::test_support::Fixture::new();
+    let f = butterpollo_stream::state::test_support::Fixture::new();
     let h = f.host.clone();
     h.codecs
         .store(1 | 0x100 | 0x10000, std::sync::atomic::Ordering::Release);
@@ -512,7 +512,7 @@ fn software_reference_repair_needs_the_linux_x264_probe() {
 
 #[tokio::test]
 async fn main10_alone_does_not_advertise_legacy_hevc() {
-    let f = crate::state::test_support::Fixture::new();
+    let f = butterpollo_stream::state::test_support::Fixture::new();
     f.host
         .codecs
         .store(0x201, std::sync::atomic::Ordering::Release);
@@ -528,7 +528,7 @@ async fn main10_alone_does_not_advertise_legacy_hevc() {
 async fn a_tailnet_launch_is_answered_only_for_its_own_device() {
     use rubylight_traverse::host::pairing_source;
     use std::net::Ipv4Addr;
-    let f = crate::state::test_support::Fixture::new();
+    let f = butterpollo_stream::state::test_support::Fixture::new();
     let mut launch = f.launch(f.client(0), butterpollo_session::session::Role::Stream);
     let device = Ipv4Addr::new(127, 78, 4, 5);
     launch.peer = device.into();
@@ -581,7 +581,7 @@ async fn describe_preserves_custom_surround_and_requires_the_rate_opt_in_for_pro
         ("off", LaunchSwitch::On, false),
         ("delay", LaunchSwitch::On, false),
     ] {
-        let f = crate::state::test_support::Fixture::new();
+        let f = butterpollo_stream::state::test_support::Fixture::new();
         let mut launch = f.launch(f.client(0), butterpollo_session::session::Role::Stream);
         let custom = "85301456723";
         launch.options.surround_params = Some(custom.into());
@@ -596,7 +596,7 @@ async fn describe_preserves_custom_surround_and_requires_the_rate_opt_in_for_pro
             text[text.find("a=fmtp:97").unwrap()..].starts_with(&prefix),
             "{text}"
         );
-        let shadow = crate::stream::congestion_mode(&f.host.config.read().unwrap()).1;
+        let shadow = butterpollo_stream::stream::congestion_mode(&f.host.config.read().unwrap()).1;
         assert_eq!(
             text.contains(PROGRESS_OFFER),
             progress && !shadow,
@@ -607,7 +607,7 @@ async fn describe_preserves_custom_surround_and_requires_the_rate_opt_in_for_pro
 
 #[tokio::test]
 async fn a_microphone_without_the_required_encryption_is_dropped_before_stream_start() {
-    let f = crate::state::test_support::Fixture::new();
+    let f = butterpollo_stream::state::test_support::Fixture::new();
     f.host.codecs.store(1, std::sync::atomic::Ordering::Release);
     let launch = f.launch(f.client(0), butterpollo_session::session::Role::Stream);
     let id = launch.id.clone();

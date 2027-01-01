@@ -1,8 +1,8 @@
 //! Loopback ENet/UDP test client and lossy socket for the reconnect and interop harness.
 use super::{WAIT, address, udp, until};
-use crate::state::Launch;
 use anyhow::Result;
 use butterpollo_config::config::Ports;
+use butterpollo_stream::state::Launch;
 use rusty_enet::{Event, Host, HostSettings, Packet, PacketKind};
 use std::{
     net::{SocketAddr, UdpSocket},

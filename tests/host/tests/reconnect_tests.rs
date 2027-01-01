@@ -48,7 +48,7 @@ mod session_end_tests;
 #[path = "reconnect_tests/webrtc_tests.rs"]
 mod webrtc_tests;
 
-use butterpollo_stream::stream::reconnect_harness::{
+use butterpollo_gamestream::reconnect_harness::{
     CLAIM, CLOSED, Client, FAILED, Harness, LossySocket, PORT_SLOTS, WAIT, address, claim_slot,
     established, opened_rtsp, port_base, reserve, sealed_rtsp, udp, until, xml,
 };

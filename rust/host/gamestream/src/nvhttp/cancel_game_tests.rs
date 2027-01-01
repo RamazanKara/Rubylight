@@ -1,15 +1,15 @@
 //! `/cancel-game` through the router.
 use super::*;
-use crate::state::test_support::Fixture;
 use axum::{
     body::{Body, to_bytes},
     http::Request,
 };
+use butterpollo_stream::state::test_support::Fixture;
 use tower::ServiceExt;
 
 #[tokio::test]
 async fn cancel_game_ends_only_the_game_it_names() {
-    use crate::workstation::games::{BackgroundGames, fake::Pad};
+    use butterpollo_stream::workstation::games::{BackgroundGames, fake::Pad};
     use rubylight_native_api::session::GameTarget;
     let f = Fixture::new();
     let pad = Pad::plugged();

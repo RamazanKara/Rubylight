@@ -2,20 +2,20 @@
 //! option map here only. Requests go through the HTTP query decoder, including
 //! repeated keys. Admission order and error texts are covered by order_tests.
 use super::*;
-use crate::launch::steps::parse_launch_mode_rate;
 use butterpollo_media_policy::{
     audio_dsp::Choice,
     display_policy::{self, HostDisplay},
     extensions::{self, FecChoice},
     hdr_calibration::HdrCalibrationVolume,
 };
+use butterpollo_stream::launch::steps::parse_launch_mode_rate;
 use std::collections::BTreeMap;
 
 fn compare(client: &Client, query: &str) {
     let uri = format!("/launch?{query}").parse().unwrap();
     let Query(args) = Query::<Args>::try_from_uri(&uri).unwrap();
     let request = request(&args);
-    let launch = crate::launch::steps::build_launch(
+    let launch = butterpollo_stream::launch::steps::build_launch(
         std::net::Ipv4Addr::LOCALHOST.into(),
         &request,
         client.clone(),
@@ -114,7 +114,7 @@ fn compare(client: &Client, query: &str) {
     assert_eq!(request.controllers.as_deref(), get("rlControllers"));
     assert_eq!(
         request.stock_controllers,
-        crate::controller_sessions::stock_bitmap_spec(
+        butterpollo_stream::controller_sessions::stock_bitmap_spec(
             get("gcmap"),
             get("remoteControllersBitmap"),
             get("psmap")
@@ -200,7 +200,7 @@ fn compare(client: &Client, query: &str) {
         switch("rlRateChange", false)
     );
 
-    use crate::auto_rate::Path;
+    use butterpollo_stream::auto_rate::Path;
     let check = (|| {
         Some((
             get("rlAutoRateKbps")?.parse::<u32>().ok()?,
@@ -292,7 +292,7 @@ fn a_full_start_in_plain_values() {
 
 #[test]
 fn the_typed_launch_matches_the_old_map_readers() {
-    let fixture = crate::state::test_support::Fixture::new();
+    let fixture = butterpollo_stream::state::test_support::Fixture::new();
     let client = fixture.client(u32::MAX);
     compare(&client, "");
     let keys = "appid appuuid input_only remote_monitor rlMicOnly rlSpeakersOnly rlPauseAndPlay rlConfirmReplace rlUsbStart vrr client_vrr clientVrrRequested localAudioPlayMode corever mode hostDisplay virtualDisplay rlLaunchMonitor uniqueid rlDisplayScale scaleFactor rlScreenChange rlOtherScreen rlHdrMinMillinits rlHdrPeakNits rlHdrMaxFallNits hdrMode rlHdrDynamic rlRtxHdr rlRtxVideo rlFecPercentage rlPartyAudio rlMotionCover rlRunningGame rlInputRepeat rlClipboardSync rlLaunchCurtain rlGuestsChanged rlSessionSwitch rlLtrAck sops audioNightMode audioHeadphoneSurround surroundAudioInfo surroundParams rlControllers gcmap remoteControllersBitmap psmap rlGamepad rlRateChange rlAutoRateKbps rlAutoRateLink rlAutoRatePath rlAutoRateTicket rlGuest rlGuestRoom rlGuestRoomOutput rlReturnedFor rlBrowserOnThisPc rlResumesGame rlFuture unknown clientName clientUuid";

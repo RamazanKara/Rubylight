@@ -1,8 +1,8 @@
 //! What an HTTP launch becomes: its typed request, and the refusal of a device that may only join.
 
 use super::{Args, request, start};
-use crate::{process::launch_with_environment, state::test_support::Fixture};
 use butterpollo_session::state::App;
+use butterpollo_stream::{process::launch_with_environment, state::test_support::Fixture};
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
 
@@ -65,7 +65,9 @@ fn an_invited_device_that_launches_an_app_is_told_that_it_can_only_join() {
             butterpollo_session::invites::MARKER.into(),
             json!({"until": u64::MAX, "permission": "view"}),
         );
-        assert!(crate::invites::invited_live(&paired.clients[0]));
+        assert!(butterpollo_stream::invites::invited_live(
+            &paired.clients[0]
+        ));
     }
     let app_id = f.host.apps.read().unwrap()[0].id();
     let mut args = Args::new();

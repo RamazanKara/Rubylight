@@ -1,4 +1,4 @@
-//! Rubylight host stream runtime: Moonlight HTTP/RTSP/ENet servers, session lifecycle,
+//! Rubylight host stream runtime: paired HTTPS, ENet and media senders, session lifecycle,
 //! capture/encode/audio/input workers, and hardware/process orchestration.
 pub mod app_list;
 pub mod assist;
@@ -42,7 +42,6 @@ pub mod multiclient;
 pub mod network;
 pub mod network_path;
 pub mod nucleus;
-pub mod nvhttp;
 pub mod nvidia_component;
 pub mod nvidia_enhance;
 pub mod outbound;
@@ -61,7 +60,6 @@ pub mod quit;
 pub mod radeon_profile;
 pub mod radeon_session;
 pub mod remote_display;
-pub mod rtsp_server;
 pub mod runtime;
 pub mod session_actions;
 pub mod session_control;

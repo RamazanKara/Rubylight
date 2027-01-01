@@ -6,13 +6,10 @@ use axum::{
     http::{Request, header},
     response::Response,
 };
+use butterpollo_gamestream::nvhttp::{router, test_support::Fixture};
+use butterpollo_gamestream::reconnect_harness;
 use butterpollo_session::{session::Role, state::App};
-use butterpollo_stream::{
-    nvhttp::{router, test_support::Fixture},
-    process::RunningApp,
-    stream::reconnect_harness,
-    tls::ConnectionEnd,
-};
+use butterpollo_stream::{process::RunningApp, tls::ConnectionEnd};
 use std::{fmt::Write, sync::Arc, time::Instant};
 use tower::ServiceExt;
 
@@ -301,7 +298,7 @@ async fn gamestream_library() {
 
 #[tokio::test]
 async fn gamestream_session_actions() {
-    let _turn = butterpollo_stream::nvhttp::clipboard::TURN.lock().await;
+    let _turn = butterpollo_gamestream::nvhttp::clipboard::TURN.lock().await;
     let f = host();
     let client = f.client(u32::MAX);
     let clip = "/actions/clipboard?type=text";

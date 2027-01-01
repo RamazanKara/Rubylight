@@ -2,13 +2,11 @@
 use super::super::parity_tests::{device_request, finish_pairing, one_time_pin};
 use super::*;
 use butterpollo_crypto::crypto;
+use butterpollo_gamestream::nvhttp::pairing::{do_pair, pairing_id};
 use butterpollo_session::state::{
     FIRST_DEVICE_PERMISSION, LATER_DEVICE_PERMISSION, PLAY_DEVICE_PERMISSION,
 };
-use butterpollo_stream::{
-    nvhttp::pairing::{do_pair, pairing_id},
-    pairing_approvals as pairing,
-};
+use butterpollo_stream::pairing_approvals as pairing;
 use rubylight_native_api::{capabilities::Capabilities, pairing::PairingRequests};
 use std::time::{Duration, Instant};
 

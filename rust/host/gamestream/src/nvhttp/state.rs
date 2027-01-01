@@ -1,9 +1,9 @@
 //! What Moonlight's routes keep from one request to the next, beside the host itself.
 
 use super::serverinfo::ServerInfoCache;
-use crate::state::Shared;
 use axum::extract::FromRef;
 use butterpollo_crypto::pairing::Pairings;
+use butterpollo_stream::state::Shared;
 use std::sync::{Arc, Mutex};
 
 /// One for both ports: a device may pair over either, and asks both for `/serverinfo`.

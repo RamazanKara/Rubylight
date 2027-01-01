@@ -1,14 +1,14 @@
 //! `/pair` and `/unpair`: Moonlight's pairing handshake, one device at a time.
 
 use super::*;
-pub use crate::pairing::pairing_id;
-use crate::pairing::{
+pub use butterpollo_stream::pairing::pairing_id;
+use butterpollo_stream::pairing::{
     ANOTHER_DEVICE_PAIRING_MSG, PAIRING_CANCELLED, PAIRING_OFF, PAIRING_TIMED_OUT, PinGuard,
     another_device_pairing, complete_invite_pairing, same_peer,
 };
 
 /// Whether a legacy `/pair` initiation may start from `peer` on `local`:
-/// from this PC or the local network ([`crate::network::peer_at_home`]), or from a device of
+/// from this PC or the local network ([`butterpollo_stream::network::peer_at_home`]), or from a device of
 /// the built-in Tailscale.
 /// The legacy handshake derives its PIN key from the salt it sends in the clear,
 /// so a passive observer who captures a pairing started from the internet can
@@ -25,7 +25,8 @@ pub(super) fn pairing_initiation_allowed(
     peer: std::net::SocketAddr,
     local: std::net::SocketAddr,
 ) -> bool {
-    crate::network::peer_at_home(peer, local) || rubylight_traverse::peers::on_tailnet(peer.ip())
+    butterpollo_stream::network::peer_at_home(peer, local)
+        || rubylight_traverse::peers::on_tailnet(peer.ip())
 }
 
 pub(super) async fn pair(
@@ -105,7 +106,7 @@ async fn do_pair_peer(
         let salt_text = args.get("salt").map_or("", String::as_str);
         let invite = args
             .get("otpauth")
-            .and_then(|auth| crate::invites::matching(&h, auth, salt_text));
+            .and_then(|auth| butterpollo_stream::invites::matching(&h, auth, salt_text));
         if invite.is_none() && !pairing_initiation_allowed(peer_addr, local_addr) {
             bail!(
                 "This PC pairs new devices only on its own network. Connect this device to the same network, then pair again."
@@ -163,7 +164,7 @@ async fn do_pair_peer(
         // a wrong PIN without telling the host, and its apps share one unique
         // ID, so the stale session refused every later attempt until restart.
         pairings.lock().unwrap().sessions.remove(&id);
-        crate::pairing_approvals::failed(&h, &id);
+        butterpollo_stream::pairing_approvals::failed(&h, &id);
         if pairings
             .lock()
             .unwrap()
@@ -179,7 +180,7 @@ async fn do_pair_peer(
             bail!("pairing request limit reached for this address");
         }
         if let Some(auth) = args.get("otpauth") {
-            // An invite's PIN (`crate::invites`): 128 bits derived from the link's secret. It
+            // An invite's PIN (`butterpollo_stream::invites`): 128 bits derived from the link's secret. It
             // is spent only when the pairing completes, so a dropped handshake can try again.
             if let Some((invite, pin)) = invite {
                 tracing::info!(client=%name, invite, %peer, "Pairing from an invite");
@@ -320,11 +321,11 @@ async fn do_pair_peer(
                     p.finish(secret)?;
                     let mut state = h.paired.write().unwrap();
                     let (perm, extra) = state.paired_device_rights(p.permission, p.offer);
-                    let crate::pairing_approvals::Granted {
+                    let butterpollo_stream::pairing_approvals::Granted {
                         perm,
                         extra,
                         approver,
-                    } = crate::pairing_approvals::capped(
+                    } = butterpollo_stream::pairing_approvals::capped(
                         &state,
                         p.approver.as_deref(),
                         perm,
@@ -343,16 +344,16 @@ async fn do_pair_peer(
                                 extra,
                             },
                         )
-                        .map_err(|error| error.context(crate::pairing_approvals::NotSaved))?;
+                        .map_err(|error| error.context(butterpollo_stream::pairing_approvals::NotSaved))?;
                     drop(state);
                     tracing::info!(client=%p.name,"Client paired and saved");
-                    let mut paired = serde_json::json!({"device": crate::webhooks::device(&uuid, &p.name), "transport": "moonlight"});
+                    let mut paired = serde_json::json!({"device": butterpollo_stream::webhooks::device(&uuid, &p.name), "transport": "moonlight"});
                     if let Some(approver) = &approver {
-                        crate::pairing_approvals::paired(&h, &id, approver, &p.name, peer);
+                        butterpollo_stream::pairing_approvals::paired(&h, &id, approver, &p.name, peer);
                         paired["approved_by"] =
-                            crate::webhooks::device(&approver.uuid, &approver.name);
+                            butterpollo_stream::webhooks::device(&approver.uuid, &approver.name);
                     } else {
-                        crate::pairing_approvals::paired_by_owner(&h, peer);
+                        butterpollo_stream::pairing_approvals::paired_by_owner(&h, peer);
                     }
                     h.webhook("pairing.paired", paired);
                     Ok(vec![("paired".into(), "1".into())])
@@ -363,16 +364,16 @@ async fn do_pair_peer(
             pairings.sessions.remove(&id);
         }
         if let Err(error) = &result {
-            if let Some(revoked) = error.downcast_ref::<crate::pairing_approvals::ApproverRevoked>()
+            if let Some(revoked) = error.downcast_ref::<butterpollo_stream::pairing_approvals::ApproverRevoked>()
             {
-                crate::pairing_approvals::approver_revoked(&h, &id, revoked.missing);
-            } else if error.is::<crate::pairing_approvals::NotSaved>() {
-                crate::pairing_approvals::not_saved(&h, &id);
+                butterpollo_stream::pairing_approvals::approver_revoked(&h, &id, revoked.missing);
+            } else if error.is::<butterpollo_stream::pairing_approvals::NotSaved>() {
+                butterpollo_stream::pairing_approvals::not_saved(&h, &id);
             } else {
                 // Any other step that fails still counts, malformed ones too: the PIN can
                 // be worked out from an earlier reply, so a device must not choose to fail
                 // in a way that costs it nothing.
-                crate::pairing_approvals::failed(&h, &id);
+                butterpollo_stream::pairing_approvals::failed(&h, &id);
             }
         }
         result
@@ -380,7 +381,7 @@ async fn do_pair_peer(
     .await
     .context("pairing step stopped")?;
     if let Err(error) = &result
-        && error.is::<crate::pairing_approvals::NotSaved>()
+        && error.is::<butterpollo_stream::pairing_approvals::NotSaved>()
     {
         // Log on the async task (outside `spawn_blocking`) so both production and
         // task-scoped test log subscribers record the underlying save error while
@@ -437,7 +438,7 @@ mod notice_tests {
 
     #[tokio::test]
     async fn a_switched_off_device_is_refused_before_anyone_is_asked_for_a_pin() {
-        let f = crate::state::test_support::Fixture::new();
+        let f = butterpollo_stream::state::test_support::Fixture::new();
         let device = crypto::Identity::generate().unwrap();
         let client = Client {
             name: "TV".into(),
@@ -504,7 +505,7 @@ mod notice_tests {
     /// the address each has here, and so are their wrong PINs.
     #[tokio::test]
     async fn moonlight_pairs_over_the_built_in_tailscale_and_each_device_counts_alone() {
-        let f = crate::state::test_support::Fixture::new();
+        let f = butterpollo_stream::state::test_support::Fixture::new();
         let peers = ["127.78.4.5:5000", "127.78.4.6:5000"]
             .map(|peer| peer.parse::<std::net::SocketAddr>().unwrap());
         let ask = |peer: std::net::SocketAddr| {
@@ -547,9 +548,9 @@ mod notice_tests {
         assert!(!first.is_finished());
         first.abort();
 
-        let mut codes = crate::state::OtpMisses::default();
-        let mut approvals = crate::pairing_approvals::approvals(&f.host);
-        for _ in 0..crate::state::OtpMisses::PER_PEER {
+        let mut codes = butterpollo_stream::state::OtpMisses::default();
+        let mut approvals = butterpollo_stream::pairing_approvals::approvals(&f.host);
+        for _ in 0..butterpollo_stream::state::OtpMisses::PER_PEER {
             codes.miss(peers[0].ip());
             approvals.strike_at(peers[0].ip());
         }

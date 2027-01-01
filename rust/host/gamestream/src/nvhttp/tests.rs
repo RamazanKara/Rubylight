@@ -1,5 +1,5 @@
 use super::stream_key_id;
-use crate::launch::test_support::{running_app, running_desktop};
+use butterpollo_stream::launch::test_support::{running_app, running_desktop};
 
 async fn assert_cancel(response: super::Response, status: u16) {
     assert_eq!(response.status(), super::StatusCode::OK);
@@ -19,7 +19,7 @@ async fn assert_cancel(response: super::Response, status: u16) {
 fn stock_cancel_can_only_bind_a_preparation_already_running_at_receipt() {
     use std::sync::atomic::Ordering;
 
-    let f = crate::state::test_support::Fixture::new();
+    let f = butterpollo_stream::state::test_support::Fixture::new();
     let h = &f.host;
     let rt = tokio::runtime::Builder::new_current_thread()
         .build()
@@ -43,7 +43,7 @@ fn stock_cancel_can_only_bind_a_preparation_already_running_at_receipt() {
 
 #[tokio::test]
 async fn stock_cancel_retries_a_busy_app_but_never_follows_a_launch_between_attempts() {
-    use crate::state::test_support::Fixture;
+    use butterpollo_stream::state::test_support::Fixture;
     use std::task::{Context, Waker};
 
     for replace in [false, true] {
@@ -77,7 +77,7 @@ async fn stock_cancel_retries_a_busy_app_but_never_follows_a_launch_between_atte
 
 #[test]
 fn stock_cancel_can_report_busy_while_the_app_lock_is_still_held() {
-    let f = crate::state::test_support::Fixture::new();
+    let f = butterpollo_stream::state::test_support::Fixture::new();
     let client = f.client(butterpollo_session::state::LAUNCH_APPS);
     running_app(&f, &client.uuid);
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -103,13 +103,13 @@ async fn stock_cancel_does_not_claim_a_game_published_after_its_snapshot_stopped
     use std::time::{Duration, Instant};
 
     for queued in [true, false] {
-        let f = crate::state::test_support::Fixture::new();
+        let f = butterpollo_stream::state::test_support::Fixture::new();
         let h = &f.host;
         let client = f.client(butterpollo_session::state::LAUNCH_APPS);
         let turn = h.transition().unwrap();
         let started = h.launch_started(&client.uuid);
         assert!(!h.launch_stopped()); // The launch's last check before publication.
-        let target = crate::quit::QuitTarget::capture(h).unwrap();
+        let target = butterpollo_stream::quit::QuitTarget::capture(h).unwrap();
         let host = h.clone();
         let connection = f.connection(true);
         let cancel = move || super::quit::cancel_app(host, connection, Some(target));
@@ -142,8 +142,8 @@ async fn stock_cancel_does_not_claim_a_game_published_after_its_snapshot_stopped
 
 #[tokio::test]
 async fn a_quit_target_is_private_and_tracks_the_accepted_launch() {
-    use crate::state::test_support::Fixture;
     use butterpollo_session::session::Role;
+    use butterpollo_stream::state::test_support::Fixture;
     let f = Fixture::new();
     let client = f.client(u32::MAX);
     let h = &f.host;
@@ -211,20 +211,22 @@ async fn a_quit_target_is_private_and_tracks_the_accepted_launch() {
         launch.app_id, launch.id
     );
     assert!(xml.contains(&field), "{xml}");
-    assert!(crate::session_actions::close_named_game(h, &view, &target).is_err());
+    assert!(butterpollo_stream::session_actions::close_named_game(h, &view, &target).is_err());
     let mut no_control = client.clone();
     no_control
         .extra
         .insert("host_control".into(), serde_json::Value::Bool(false));
-    assert!(crate::session_actions::close_named_game(h, &no_control, &target).is_err());
+    assert!(
+        butterpollo_stream::session_actions::close_named_game(h, &no_control, &target).is_err()
+    );
     let mut owner = client;
     owner
         .extra
         .insert("host_control".into(), serde_json::Value::Bool(true));
     other.extra = owner.extra.clone();
-    assert!(crate::session_actions::close_named_game(h, &other, &target).is_err());
+    assert!(butterpollo_stream::session_actions::close_named_game(h, &other, &target).is_err());
     assert!(h.quit_identity(&target).is_some());
-    crate::session_actions::close_named_game(h, &owner, &target).unwrap();
+    butterpollo_stream::session_actions::close_named_game(h, &owner, &target).unwrap();
     assert!(h.current_app.lock().unwrap().is_none());
 }
 
@@ -232,8 +234,8 @@ async fn a_quit_target_is_private_and_tracks_the_accepted_launch() {
 /// its stream, and never for a game, also one that waits for somebody to sign in on the PC.
 #[tokio::test]
 async fn the_desktop_is_named_apart_from_a_game() {
-    use crate::state::test_support::Fixture;
     use butterpollo_session::session::Role;
+    use butterpollo_stream::state::test_support::Fixture;
     const FIELD: &str = "<GameIsDesktop>1</GameIsDesktop>";
     let f = Fixture::new();
     let h = &f.host;
@@ -277,12 +279,12 @@ async fn the_desktop_is_named_apart_from_a_game() {
 }
 #[test]
 fn a_delayed_quit_cannot_follow_a_player_into_their_next_background_launch() {
-    use crate::{
+    use butterpollo_session::session::Role;
+    use butterpollo_stream::{
         nucleus::{Admission, Game, fake},
         session_actions::{Action, close_named_game, session_action_at},
         state::test_support::Fixture,
     };
-    use butterpollo_session::session::Role;
     use rubylight_native_api::session::GameTarget;
     let f = Fixture::new();
     let host = &f.host;
@@ -336,8 +338,8 @@ fn a_delayed_quit_cannot_follow_a_player_into_their_next_background_launch() {
         host.nucleus.leave(seat, &target.generation);
     };
     let (a, seat) = admit();
-    let native = crate::quit::QuitTarget::capture(host);
-    let legacy = crate::quit::QuitTarget::capture(host);
+    let native = butterpollo_stream::quit::QuitTarget::capture(host);
+    let legacy = butterpollo_stream::quit::QuitTarget::capture(host);
     leave(&a, seat);
     let (b, next) = admit();
     assert_eq!(seat, next);
@@ -355,7 +357,7 @@ fn a_delayed_quit_cannot_follow_a_player_into_their_next_background_launch() {
     );
     assert!(!pc.last().stopped());
     assert!(host.current_app.lock().unwrap().is_some());
-    let end = crate::quit::QuitTarget::capture(host);
+    let end = butterpollo_stream::quit::QuitTarget::capture(host);
     session_action_at(host, &client, Action::End, end).unwrap();
     assert!(!pc.last().stopped());
     leave(&b, next);
@@ -366,12 +368,12 @@ fn a_delayed_quit_cannot_follow_a_player_into_their_next_background_launch() {
 }
 #[test]
 fn a_quit_ends_the_devices_own_isolated_game_and_nothing_else() {
-    use crate::quit::quit_nucleus_stream;
-    use crate::{
+    use butterpollo_session::session::Role;
+    use butterpollo_stream::quit::quit_nucleus_stream;
+    use butterpollo_stream::{
         state::{Session, test_support::Fixture},
         workstation::games::{BackgroundGames, fake::Pad},
     };
-    use butterpollo_session::session::Role;
     use std::sync::Arc;
 
     let stage = || {
@@ -415,7 +417,7 @@ fn a_quit_ends_the_devices_own_isolated_game_and_nothing_else() {
     // End returns the PC to normal and must leave this device's game open.
     // The following explicit Quit can arrive after RTSP has already stopped.
     for native in [true, false] {
-        use crate::session_actions::{Action, close_named_game, session_action};
+        use butterpollo_stream::session_actions::{Action, close_named_game, session_action};
         use rubylight_native_api::session::GameTarget;
         let (f, pad, mut client, stream) = stage();
         let host = &f.host;
@@ -426,8 +428,8 @@ fn a_quit_ends_the_devices_own_isolated_game_and_nothing_else() {
         let target = GameTarget::for_stream(stream.launch.app_id, &stream.launch.id);
         let other = GameTarget::for_stream(target.app_id.wrapping_add(1), &target.generation);
         assert!(close_named_game(host, &client, &target).is_err());
-        assert!(crate::quit::quit_separate(host, "other", &target).is_err());
-        assert!(crate::quit::quit_separate(host, &client.uuid, &other).is_err());
+        assert!(butterpollo_stream::quit::quit_separate(host, "other", &target).is_err());
+        assert!(butterpollo_stream::quit::quit_separate(host, &client.uuid, &other).is_err());
         assert!(pad.status().is_some());
         if native {
             client.extra.insert("host_control".into(), true.into());
@@ -436,7 +438,7 @@ fn a_quit_ends_the_devices_own_isolated_game_and_nothing_else() {
             super::quit::cancel_target(host, &client, &target);
         }
         assert!(pad.status().is_none());
-        assert!(crate::quit::quit_separate(host, &client.uuid, &target).is_err());
+        assert!(butterpollo_stream::quit::quit_separate(host, &client.uuid, &target).is_err());
         assert!(host.current_app.lock().unwrap().is_some());
     }
 
@@ -448,8 +450,8 @@ fn a_quit_ends_the_devices_own_isolated_game_and_nothing_else() {
         .insert("host_control".into(), serde_json::json!(true));
     f.host.paired.write().unwrap().clients[0] = client.clone();
     let host = &f.host;
-    let native = crate::quit::QuitTarget::capture(host);
-    let cancel = crate::quit::QuitTarget::capture(host);
+    let native = butterpollo_stream::quit::QuitTarget::capture(host);
+    let cancel = butterpollo_stream::quit::QuitTarget::capture(host);
     leave(&f, &stream);
     assert!(pad.quit_at("device", &stream.launch.id));
     let mut launch = f.launch(client.clone(), Role::Stream);
@@ -462,10 +464,10 @@ fn a_quit_ends_the_devices_own_isolated_game_and_nothing_else() {
         .active
         .insert(next.launch.id.clone(), next.clone());
     super::quit::cancel_app(host.clone(), f.connection(true), cancel);
-    crate::session_actions::session_action_at(
+    butterpollo_stream::session_actions::session_action_at(
         host,
         &client,
-        crate::session_actions::Action::CloseGame,
+        butterpollo_stream::session_actions::Action::CloseGame,
         native,
     )
     .unwrap();
@@ -473,12 +475,12 @@ fn a_quit_ends_the_devices_own_isolated_game_and_nothing_else() {
         stream.launch.app_id,
         &stream.launch.id,
     );
-    assert!(crate::quit::quit_separate(host, "device", &old_target).is_err());
+    assert!(butterpollo_stream::quit::quit_separate(host, "device", &old_target).is_err());
     assert!(!next.stopping() && pad.status().is_some());
     super::quit::cancel_app(
         host.clone(),
         f.connection(true),
-        crate::quit::QuitTarget::capture(host),
+        butterpollo_stream::quit::QuitTarget::capture(host),
     );
     assert!(next.stopping() && pad.status().is_none());
 
@@ -491,14 +493,14 @@ fn a_quit_ends_the_devices_own_isolated_game_and_nothing_else() {
             .insert("host_control".into(), serde_json::json!(true));
         f.host.paired.write().unwrap().clients[0] = client.clone();
         running_app(&f, "device");
-        let target = crate::quit::QuitTarget::capture(&f.host);
+        let target = butterpollo_stream::quit::QuitTarget::capture(&f.host);
         stream.stop();
         if native {
             leave(&f, &stream);
-            crate::session_actions::session_action_at(
+            butterpollo_stream::session_actions::session_action_at(
                 &f.host,
                 &client,
-                crate::session_actions::Action::CloseGame,
+                butterpollo_stream::session_actions::Action::CloseGame,
                 target,
             )
             .unwrap();
@@ -521,13 +523,13 @@ fn a_quit_ends_the_devices_own_isolated_game_and_nothing_else() {
             .insert("host_control".into(), serde_json::json!(true));
         f.host.paired.write().unwrap().clients[0] = owner.clone();
         running_app(&f, &owner.uuid);
-        let target = crate::quit::QuitTarget::capture(&f.host);
+        let target = butterpollo_stream::quit::QuitTarget::capture(&f.host);
         pad.bind("other-device-stream");
         if native {
-            crate::session_actions::session_action_at(
+            butterpollo_stream::session_actions::session_action_at(
                 &f.host,
                 &owner,
-                crate::session_actions::Action::CloseGame,
+                butterpollo_stream::session_actions::Action::CloseGame,
                 target,
             )
             .unwrap();
@@ -554,7 +556,7 @@ fn a_quit_ends_the_devices_own_isolated_game_and_nothing_else() {
 }
 #[test]
 fn a_failed_app_lookup_keeps_its_own_status_and_only_an_unknown_app_is_a_404() {
-    use crate::launch::{APPLICATION_NOT_FOUND, LaunchRefusal, launch_app_error};
+    use butterpollo_stream::launch::{APPLICATION_NOT_FOUND, LaunchRefusal, launch_app_error};
     let status = |error: anyhow::Error| {
         error
             .downcast_ref::<LaunchRefusal>()
@@ -615,8 +617,8 @@ mod properties {
 
 #[tokio::test]
 async fn a_successful_launch_reports_its_setup_fallback_and_a_failed_one_never_does() {
-    use crate::state::test_support::Fixture;
     use butterpollo_session::{remote::Control, session::Role};
+    use butterpollo_stream::state::test_support::Fixture;
     async fn body(response: axum::response::Response) -> String {
         let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
             .await
@@ -687,7 +689,7 @@ async fn a_refused_launch_names_the_other_account_beside_the_words() {
     };
     let words = "Somebody else is signed in to Windows now. Start the game again if you want to stream there.";
     let root = format!(r#"<root status_code="503" status_message="{words}">"#);
-    let named = refused(crate::session_return::OtherAccount.into()).await;
+    let named = refused(butterpollo_stream::session_return::OtherAccount.into()).await;
     assert!(
         named.ends_with(&format!(
             "{root}<gamesession>0</gamesession><launchRefusal>other_account</launchRefusal></root>"
@@ -716,7 +718,7 @@ mod xml_escape_tests {
 
 #[tokio::test]
 async fn sound_only_never_dispatches_a_stale_terminate_tile() {
-    let f = crate::state::test_support::Fixture::new();
+    let f = butterpollo_stream::state::test_support::Fixture::new();
     let client = f.client(u32::MAX);
     running_app(&f, &client.uuid);
     for mode in ["rlSpeakersOnly", butterpollo_session::mic::ONLY_OPTION] {
@@ -740,12 +742,12 @@ fn speakers_only_requires_view_and_launch_and_never_takes_input() {
         Args,
         launch_steps::{build_launch, resolve_launch_app},
     };
-    use crate::state::test_support::Fixture;
     use butterpollo_session::{
         remote::Owner,
         session::Role,
         state::{LAUNCH_APPS, VIEW_STREAMS},
     };
+    use butterpollo_stream::state::test_support::Fixture;
     let f = Fixture::new();
     let mut args = Args::from([
         ("input_only".into(), "1".into()),
@@ -793,11 +795,11 @@ fn speakers_only_requires_view_and_launch_and_never_takes_input() {
 
 #[tokio::test]
 async fn pause_and_play_needs_its_own_path_and_never_accepts_replacement_confirmation() {
-    use crate::state::test_support::Fixture;
     use axum::{
         Extension,
         extract::{OriginalUri, Query, State},
     };
+    use butterpollo_stream::state::test_support::Fixture;
     let f = Fixture::new();
     let client = f.client(u32::MAX);
     running_app(&f, &client.uuid);
@@ -850,14 +852,14 @@ async fn pause_and_play_needs_its_own_path_and_never_accepts_replacement_confirm
 async fn an_unnamed_quit_from_another_paired_device_ends_the_game() {
     use butterpollo_session::{session::Role, state::LAUNCH_APPS};
     for allowed in [false, true] {
-        let f = crate::state::test_support::Fixture::new();
+        let f = butterpollo_stream::state::test_support::Fixture::new();
         let h = &f.host;
         let phone = f.client(if allowed { u32::MAX } else { !LAUNCH_APPS });
         let mut tv = phone.clone();
         tv.uuid = "tv".into();
         running_app(&f, &tv.uuid);
         let playing = f.session(tv, Role::Stream);
-        let target = crate::quit::QuitTarget::capture(h);
+        let target = butterpollo_stream::quit::QuitTarget::capture(h);
         let answer = super::quit::cancel_app(h.clone(), f.connection(true), target);
         if allowed {
             assert_cancel(answer, 200).await;
@@ -869,11 +871,11 @@ async fn an_unnamed_quit_from_another_paired_device_ends_the_game() {
 
 #[tokio::test]
 async fn guest_rights_block_quit_after_leaving_only_for_the_game_joined() {
-    use crate::{
+    use butterpollo_session::{multiclient::JOIN_SETTING, session::Role};
+    use butterpollo_stream::{
         multiclient::{Gate, Join},
         state::test_support::Fixture,
     };
-    use butterpollo_session::{multiclient::JOIN_SETTING, session::Role};
 
     let f = Fixture::new();
     let h = &f.host;
@@ -904,16 +906,16 @@ async fn guest_rights_block_quit_after_leaving_only_for_the_game_joined() {
     let mut launch = f.launch(client.clone(), Role::Stream);
     launch.options.guest = Some(id);
     assert!(h.device_guests.joined(id, &launch));
-    let guest = crate::state::Session::new(launch, Default::default());
+    let guest = butterpollo_stream::state::Session::new(launch, Default::default());
     h.sessions
         .lock()
         .unwrap()
         .active
         .insert(guest.launch.id.clone(), guest.clone());
     guest.stop();
-    crate::multiclient::sweep(h);
-    assert!(crate::quit::terminate_refused(h, &client.uuid));
-    assert!(crate::quit::terminate_refused(
+    butterpollo_stream::multiclient::sweep(h);
+    assert!(butterpollo_stream::quit::terminate_refused(h, &client.uuid));
+    assert!(butterpollo_stream::quit::terminate_refused(
         h,
         &client.clone().second_screen().uuid
     ));
@@ -921,7 +923,7 @@ async fn guest_rights_block_quit_after_leaving_only_for_the_game_joined() {
         super::quit::cancel_app(
             h.clone(),
             f.connection(true),
-            crate::quit::QuitTarget::capture(h),
+            butterpollo_stream::quit::QuitTarget::capture(h),
         ),
         403,
     )
@@ -937,7 +939,7 @@ async fn guest_rights_block_quit_after_leaving_only_for_the_game_joined() {
         super::quit::cancel_app(
             h.clone(),
             f.connection(true),
-            crate::quit::QuitTarget::capture(h),
+            butterpollo_stream::quit::QuitTarget::capture(h),
         ),
         403,
     )
@@ -946,10 +948,16 @@ async fn guest_rights_block_quit_after_leaving_only_for_the_game_joined() {
 
     // A replacement has another generation, even before the guest sweeper runs.
     running_app(&f, "someone else");
-    assert!(!crate::quit::terminate_refused(h, &client.uuid));
+    assert!(!butterpollo_stream::quit::terminate_refused(
+        h,
+        &client.uuid
+    ));
     running_app(&f, &client.uuid);
-    assert!(!crate::quit::terminate_refused(h, &client.uuid));
-    assert!(!crate::quit::terminate_refused(
+    assert!(!butterpollo_stream::quit::terminate_refused(
+        h,
+        &client.uuid
+    ));
+    assert!(!butterpollo_stream::quit::terminate_refused(
         h,
         &client.second_screen().uuid
     ));
@@ -958,7 +966,7 @@ async fn guest_rights_block_quit_after_leaving_only_for_the_game_joined() {
 #[test]
 fn guest_rights_keep_the_disconnect_monitor_and_input_tiles_available() {
     use butterpollo_session::session::Role;
-    let f = crate::state::test_support::Fixture::new();
+    let f = butterpollo_stream::state::test_support::Fixture::new();
     let client = f.client(u32::MAX);
     running_app(&f, "owner");
     let other = f.guest_stream(client.clone().second_screen());
@@ -983,7 +991,7 @@ fn the_resolved_game_goes_through_guest_approval_by_number_uuid_or_shortcut() {
     for policy in ["ask", "allow"] {
         for (number, uuid) in [(true, false), (false, true), (true, true)] {
             for permission in [VIEW_STREAMS, u32::MAX] {
-                let f = crate::state::test_support::Fixture::new();
+                let f = butterpollo_stream::state::test_support::Fixture::new();
                 let client = f.client(permission);
                 let h = &f.host;
                 h.config
@@ -1037,7 +1045,7 @@ fn the_resolved_game_goes_through_guest_approval_by_number_uuid_or_shortcut() {
                 }
             }
         }
-        let f = crate::state::test_support::Fixture::new();
+        let f = butterpollo_stream::state::test_support::Fixture::new();
         let client = f.client(u32::MAX);
         running_app(&f, &client.uuid);
         let h = &f.host;

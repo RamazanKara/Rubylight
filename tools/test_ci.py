@@ -246,13 +246,15 @@ chmod +x "$2"/configure"""
         self.assertEqual({key.split('-media-')[0] for key in released}, {'ios', 'macos', 'tvos'})
         self.assertEqual(released - built, set())
 
-    def test_desktop_lint_reads_the_desktop_jobs_cache(self):
+    def test_desktop_lint_caches_both_clippy_targets_on_main(self):
         # rust-cache names a cache v0-rust-<key>-<job id>, or v0-rust-<shared-key>.
         jobs = yaml.safe_load((ci.ROOT / '.github/workflows/nightjar-android.yml').read_text(encoding='utf-8'))['jobs']
         cache = {name: next(s['with'] for s in jobs[name]['steps'] if s.get('uses', '').startswith('Swatinem/rust-cache@'))
                  for name in ('desktop', 'desktop-lint')}
-        self.assertEqual(cache['desktop-lint']['shared-key'], cache['desktop']['key'] + '-desktop')
-        self.assertIs(cache['desktop-lint']['save-if'], False)
+        self.assertNotIn('shared-key', cache['desktop-lint'])
+        self.assertEqual(cache['desktop-lint']['workspaces'].splitlines(),
+                         ['client/protocol -> target', 'client/protocol -> ../maccheck'])
+        self.assertEqual(cache['desktop-lint']['save-if'], "${{ github.ref == 'refs/heads/main' }}")
         self.assertEqual(jobs['desktop-lint']['runs-on'], jobs['desktop']['runs-on'])
 
     def test_nightjar_dependency_caches_survive_manifest_edits(self):
@@ -2708,12 +2710,16 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
         runs = '\n'.join(s.get('run', '') for s in release['steps'])
         for moved in ('package-windows.ps1', 'pacman', 'ffmpeg-decode-only.sh', 'build-pyrowave-sdk.ps1'):
             self.assertNotIn(moved, runs)
-        # A branch saves compiled dependencies only while there are none; main keeps them up to date.
+        checks = workflow['jobs']['checks']
+        self.assertIn(checks['name'], ci.CHECKS['windows'])
+        self.assertEqual(set(checks['needs']), {'gate', 'windows-checks', 'windows-lint'})
+        self.assertIn('cargo clippy', str(workflow['jobs']['windows-lint']))
+        self.assertIn('cargo nextest run', str(workflow['jobs']['windows-checks']))
         for name, job in workflow['jobs'].items():
-            if name == 'gate':
+            if name in ('gate', 'checks'):
                 continue
             [cache] = [s for s in job['steps'] if s.get('uses', '').startswith('Swatinem/rust-cache@')]
-            self.assertEqual(cache['with']['save-if'], '${{ steps.dependencies.outputs.save }}')
+            self.assertEqual(cache['with']['save-if'], "${{ github.ref == 'refs/heads/main' }}")
 
     def test_the_lg_tv_package_is_built_on_every_push_as_the_release_builds_it(self):
         action = 'client/.github/actions/webos-package'

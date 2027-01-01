@@ -180,15 +180,14 @@ jobs:
     steps:
       - *desktop-checkout
       - *desktop-sdl
-      # The desktop job's cache, read only: the same name rust-cache gives it from its key and job id.
-      # That job runs no Clippy, so nothing saves what Clippy checks of the dependencies: once the lock
-      # file has changed, every lint run checks them again (4:14 instead of 1:51 minutes). A cache of
-      # its own would avoid that, but the repository's caches are at GitHub's size limit.
+      # Keep Clippy metadata for both targets, separate from the desktop test binaries.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
-          workspaces: 'client/protocol -> target'
-          shared-key: ${{ env.DEPENDENCY_CACHE }}-desktop
-          save-if: false
+          workspaces: |
+            client/protocol -> target
+            client/protocol -> ../maccheck
+          key: ${{ env.DEPENDENCY_CACHE }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - *desktop-apt-cache
       - *desktop-apt
       - name: Clippy for the pinned toolchain
@@ -204,6 +203,7 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           RUBYLIGHT_CARGO_JOBS: 4
+          RUBYLIGHT_TARGET_POOL: ${{ github.workspace }}/client
         run: python3 ../tools/dev.py maccheck
   # The APKs, lint, the JVM unit tests and the native sanitizer runs are four jobs that run side
   # by side; together they took 26-32 minutes as one job.

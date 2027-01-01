@@ -134,3 +134,35 @@ async fn native_stream_roam_with_upload() {
         "throughput, media gap or key timing exceeded the shaped link limits"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn bulk_failed_move_releases_the_paused_upload() {
+    const SIZE: u64 = 16_000_000;
+    let f = Fixture::new();
+    let mut line = Line::default();
+    let run = start_on(&f, SIZE, Output::default(), |addr| line.listen(addr)).await;
+    let cancel = Arc::new(TransferCancel::new());
+    let upload = run.client.clone();
+    let stop = cancel.clone();
+    let mut work = tokio::task::spawn_blocking(move || {
+        upload
+            .upload_file("a", &mut std::io::repeat(37), SIZE, &mut |_, _| {}, &stop)
+            .is_err()
+    });
+    until("upload started", WAIT, || {
+        run.uploaded.load(Ordering::Acquire) > 0
+    })
+    .await;
+    line.generation.store(usize::MAX, Ordering::Release);
+    run.signal(2);
+    // Allow the three-second path check and two seconds to retire the
+    // old file child, even if a RESUME reply cannot get through.
+    let result = tokio::time::timeout(Duration::from_secs(5), &mut work).await;
+    cancel.cancel();
+    line.generation.store(0, Ordering::Release);
+    assert!(
+        matches!(result, Ok(Ok(true))),
+        "upload still waiting on the abandoned path"
+    );
+    run.stop().await;
+}

@@ -229,6 +229,16 @@ impl Controller for Path {
 
 #[tokio::test]
 async fn roaming_files_only_register_on_an_unpunched_path() {
+    check_file_path(false).await;
+}
+
+#[tokio::test]
+async fn roaming_files_replaced_socket_must_close_its_connection() {
+    check_file_path(true).await;
+}
+
+#[cfg(test)]
+async fn check_file_path(replace: bool) {
     use nightjar_engine::http::identity::tests::{fixture, fixture_host};
     let route = Arc::new(Route::default());
     let new = || {
@@ -286,6 +296,19 @@ async fn roaming_files_only_register_on_an_unpunched_path() {
             recv.read_exact(&mut byte).await.unwrap();
             assert_eq!(byte, [marker]);
             assert_eq!(host.remote_address(), local);
+        }
+        assert!(route.files(&separate));
+        assert!(client.close_reason().is_none());
+        if replace {
+            let replacement = new();
+            assert!(route.files(&replacement));
+            assert!(
+                matches!(
+                    client.close_reason(),
+                    Some(rubylight_native::quinn::ConnectionError::LocallyClosed)
+                ),
+                "replacing an endpoint must close its existing connection"
+            );
         }
         route.set_punched(true);
         assert!(matches!(

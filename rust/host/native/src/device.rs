@@ -552,6 +552,12 @@ fn invalidation(initial: SocketAddr, current: SocketAddr, enabled: bool) -> Opti
 mod tests {
     use super::*;
     #[test]
+    fn bulk_revocation_precedes_a_changed_address() {
+        let a = "127.0.0.1:1".parse().unwrap();
+        let b = "127.0.0.2:2".parse().unwrap();
+        assert_eq!(invalidation(a, b, false), Some(close::REVOKED));
+    }
+    #[test]
     fn address_changes_request_a_fresh_path_without_revoking_the_pairing() {
         let a = "127.0.0.1:1".parse().unwrap();
         let b = "127.0.0.1:2".parse().unwrap();

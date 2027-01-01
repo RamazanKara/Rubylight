@@ -51,6 +51,7 @@ enum Entry {
 /// No codec, display lease, session, input state or connection survives here.
 /// The shared host alone decides whether the original game can still be joined.
 pub(crate) struct Recovery {
+    focus: input::Focus,
     owner: [u8; 32],
     until: Instant,
     pub answer: Answer,
@@ -115,6 +116,7 @@ impl Book {
             let Some(service) = active.host.upgrade() else {
                 return false;
             };
+            let focus = active.devices.lock().unwrap().focus();
             state.lost = Some(last);
             connection_lost(&service.h, &session);
             active.stop(&mut state);
@@ -123,6 +125,7 @@ impl Book {
                 return false;
             }
             *entry = Entry::Lost(Arc::new(Recovery {
+                focus,
                 owner: active.owner,
                 until,
                 answer: state.answer.clone(),
@@ -238,7 +241,9 @@ impl Book {
             state: Mutex::new(state),
             wake: Condvar::new(),
             input_route: Mutex::new(input::Route::new(link, &answer)),
-            devices: Default::default(),
+            devices: Mutex::new(input::Receiver::returning(
+                previous.map(|p| p.focus).unwrap_or_default(),
+            )),
             screen: Default::default(),
             video: Mutex::default(),
             audio: Mutex::default(),

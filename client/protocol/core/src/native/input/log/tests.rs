@@ -795,6 +795,43 @@ fn after_a_silence_both_ends_start_the_next_round() {
 }
 
 #[test]
+fn returning_after_worker_teardown_carries_only_the_prior_focus() {
+    let (mut sender, mut receiver) = start();
+    receiver.release();
+    let previous = receiver.resumable_focus();
+    assert_eq!(previous, Some((1, HOME)));
+    sender.restart(&mut Vec::new());
+    sender.edge(KEYBOARD, HOME, key(65, true));
+    let packet = write(&mut sender);
+    let mut returned = InputReceiver::returning(previous);
+    assert_eq!(returned.applied(), (0, 0));
+    assert_eq!(
+        read(&mut returned, &packet),
+        [
+            whole(CONTROLLERS, 0, What::Controllers(0)),
+            focus(2, HOME, 0, true),
+            whole(KEYBOARD, 2, key(65, true)),
+        ]
+    );
+    let mut revoked = InputReceiver::returning(previous);
+    assert_eq!(revoked.unfocus(), Some(1));
+    assert_eq!(revoked.resumable_focus(), None);
+    for mut denied in [
+        revoked,
+        InputReceiver::returning(Some((1, HOME + 1))),
+        InputReceiver::returning(Some((2, HOME))),
+    ] {
+        assert_eq!(
+            read(&mut denied, &packet),
+            [
+                whole(CONTROLLERS, 0, What::Controllers(0)),
+                String::from("lost 2")
+            ]
+        );
+    }
+}
+
+#[test]
 fn a_fresh_receiver_hears_who_is_there() {
     let (mut sender, mut receiver) = start();
     sender.edge(PAD, 0, ARRIVAL);

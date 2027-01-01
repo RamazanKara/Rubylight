@@ -124,7 +124,7 @@ impl Sockets {
 
     pub fn stop(&self) {
         self.inputs.closed.store(true, Ordering::Release);
-        self.seal.stop();
+        self.seal.lock().unwrap().stop();
         self.receive.lock().unwrap().stop();
     }
 }

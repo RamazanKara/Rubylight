@@ -412,8 +412,7 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
     {
         bail!("wan_encryption_mode must be between 0 and 2");
     }
-    if changed("mcp_allow_requests")
-        && parse_boolean(&next.values["mcp_allow_requests"]).is_none()
+    if changed("mcp_allow_requests") && parse_boolean(&next.values["mcp_allow_requests"]).is_none()
     {
         bail!("mcp_allow_requests must be true or false");
     }

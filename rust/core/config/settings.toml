@@ -275,6 +275,7 @@ outside_console = [
   "frame_warp_separate_analysis",
   "frame_pacing_predictive",
   "video_send_thread",
+  "saved_display_layouts",
 ]
 
 [[docs.sections]]
@@ -5177,3 +5178,9 @@ key = "video_send_thread"
 part = "outside_console"
 type = "bool"
 default = true
+
+[[setting]]
+key = "saved_display_layouts"
+part = "outside_console"
+type = "list"
+default = "[]"

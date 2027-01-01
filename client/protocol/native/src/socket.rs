@@ -31,12 +31,14 @@ pub trait Packets: Debug + Send + Sync + 'static {
 }
 impl Packets for () {}
 
+type KeptSocket = (Arc<dyn AsyncUdpSocket>, Arc<dyn Packets>);
+
 /// Keeps a committed path receiving while a superseding migration probes
 /// a third socket, without spending a second QUIC CID to restore first.
 #[derive(Debug)]
 pub struct Fallback {
     active: AtomicBool,
-    socket: Mutex<Option<(Arc<dyn AsyncUdpSocket>, Arc<dyn Packets>)>>,
+    socket: Mutex<Option<KeptSocket>>,
 }
 
 impl Fallback {

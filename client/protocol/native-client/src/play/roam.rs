@@ -288,20 +288,13 @@ impl Watch {
         };
         loop {
             if let Some(deadline) = settle_until {
-                loop {
-                    let stop_settling = {
-                        let state = self.state.lock().unwrap();
-                        state.held || !state.config.enabled || state.return_to_old
-                    };
-                    if stop_settling {
-                        settle_until = None;
-                        break;
-                    }
-                    let now_inst = Instant::now();
-                    if now_inst >= deadline {
-                        settle_until = None;
-                        break;
-                    }
+                let stop_settling = {
+                    let state = self.state.lock().unwrap();
+                    state.held || !state.config.enabled || state.return_to_old
+                };
+                if stop_settling || Instant::now() >= deadline {
+                    settle_until = None;
+                } else {
                     tokio::select! {
                         biased;
                         _ = self.changed.notified() => {
@@ -310,16 +303,12 @@ impl Watch {
                                 let next = (Instant::now() + Duration::from_millis(30)).min(cap);
                                 settle_until = Some(next);
                             }
-                            break;
+                            continue;
                         }
                         _ = tokio::time::sleep_until(deadline.into()) => {
                             settle_until = None;
-                            break;
                         }
                     }
-                }
-                if settle_until.is_some() {
-                    continue;
                 }
             } else {
                 tokio::select! {

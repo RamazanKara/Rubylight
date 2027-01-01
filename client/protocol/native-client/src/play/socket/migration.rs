@@ -544,8 +544,9 @@ async fn review_l1_rapid_rebinds_never_reuse_quic_dcid() {
     use nightjar_engine::http::identity::tests::{fixture, fixture_host};
     use std::sync::atomic::AtomicBool;
 
+    type SeenDcids = Arc<Mutex<Vec<(SocketAddr, Vec<u8>)>>>;
     let drop_replies = Arc::new(AtomicBool::new(false));
-    let seen_dcids: Arc<Mutex<Vec<(SocketAddr, Vec<u8>)>>> = Default::default();
+    let seen_dcids: SeenDcids = Default::default();
 
     let (server, _pc) = crate::tests::pair();
     let server_addr = server.local_addr().unwrap();

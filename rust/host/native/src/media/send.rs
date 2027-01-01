@@ -788,7 +788,7 @@ mod tests {
         struct NoopSocket;
         impl AsyncUdpSocket for NoopSocket {
             fn create_io_poller(self: Arc<Self>) -> Pin<Box<dyn UdpPoller>> {
-                unimplemented!()
+                unreachable!("NoopSocket only tests try_send")
             }
             fn try_send(&self, _transmit: &Transmit<'_>) -> io::Result<()> {
                 Ok(())
@@ -799,10 +799,10 @@ mod tests {
                 _bufs: &mut [IoSliceMut<'_>],
                 _meta: &mut [RecvMeta],
             ) -> Poll<io::Result<usize>> {
-                unimplemented!()
+                Poll::Pending
             }
             fn local_addr(&self) -> io::Result<SocketAddr> {
-                unimplemented!()
+                Err(io::ErrorKind::Unsupported.into())
             }
         }
         let v4: SocketAddr = "127.0.0.1:9999".parse().unwrap();

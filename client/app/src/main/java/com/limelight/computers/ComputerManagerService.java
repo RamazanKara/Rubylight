@@ -242,7 +242,17 @@ public class ComputerManagerService extends Service {
         }
     }
 
+    /** Reconcile the foreground PC without waiting for the manager thread on the UI thread. */
+    public static void visibleHostPage(ComputerManagerBinder binder, String uuid) {
+        if (!com.limelight.nvstream.jni.NightjarJni.isAvailable() ||
+                !NightjarHostsJni.nativeConnectionEnabled()) return;
+        long handle = binder == null ? 0 : binder.currentHandle();
+        NightjarHostsJni.visibleHostPage(handle, uuid, com.limelight.nativeapi.KnownCapabilities.current(uuid));
+    }
+
     public class ComputerManagerBinder extends Binder {
+        private long currentHandle() { return hostManagerHandle; }
+
         private final ConcurrentHashMap<String, CountDownLatch> manualPolls = new ConcurrentHashMap<>();
 
         public boolean isPersistent() { return true; }

@@ -433,6 +433,7 @@ mod ios_main {
                 app.rate_page.interrupt();
                 private_networks::background(app.streaming.is_some() || app.attempts.is_busy());
                 app.launcher.plugin_background(true);
+                nightjar_core::host_page::hide();
                 app.ui_feedback.suspend_for_stream();
                 if let Some((streaming, _)) = app.streaming.as_mut() {
                     streaming.suspend_for_background(window, &mut app.pads);

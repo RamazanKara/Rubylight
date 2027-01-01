@@ -1826,6 +1826,27 @@ impl App {
         } else {
             animations_seen(flags) && controllers_focused(flags)
         };
+        if nightjar_core::host_page::ENABLED {
+            if window_shown(flags)
+                && flags & SDL_WINDOW_OCCLUDED == 0
+                && !self.attempts.is_connecting()
+                && let Screen::Apps(id) | Screen::HostDetails(id) = self.launcher.screen
+                && let Some(host) = self.hosts.get(id)
+                && host.reach == crate::hosts::Reach::Online
+                && let Some(info) = &host.info
+                && let Some(identity) = self.hosts.identity()
+                && let Ok(pc) =
+                    crate::hosts::client_for(identity, &host.record, host.connect_address())
+            {
+                nightjar_core::host_page::visible(
+                    &pc,
+                    &info.capabilities,
+                    host.native.capabilities.as_ref(),
+                );
+            } else {
+                nightjar_core::host_page::hide();
+            }
+        }
         let idle = visible
             && self.launcher_idle_for_question()
             && matches!(self.launcher.dialog, Dialog::None)

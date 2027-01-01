@@ -344,6 +344,7 @@ impl App {
     }
 
     pub(crate) fn shutdown(&mut self) {
+        nightjar_core::host_page::hide();
         // The second Nightjar gives Steam its choice of controller layouts back.
         self.steam_layout = Default::default();
         self.launcher.finish_plugins();

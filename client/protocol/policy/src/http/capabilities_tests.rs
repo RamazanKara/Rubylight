@@ -1652,3 +1652,17 @@ fn workstation_agent_is_capability_gated_with_view_launch_or_host_control() {
         Availability::NEVER
     );
 }
+
+#[test]
+fn native_connection_requires_the_paired_listing() {
+    let host = HostCapabilities::from_server_info_xml("<root><PairStatus>1</PairStatus></root>")
+        .unwrap();
+    let mut listing: NativeCapabilities = serde_json::from_str(
+        r#"{"api_version":1,"host":{"name":"RL","version":"9","unique_id":"rl"},"features":[],"permissions":{"list":true,"view":true,"launch":true,"host_control":false}}"#,
+    )
+    .unwrap();
+    assert!(!host.offers_native_connection(&listing));
+    listing.capabilities.features.push("connection.native.v1".into());
+    assert!(host.offers_native_connection(&listing));
+    assert!(!HostCapabilities::UNKNOWN.offers_native_connection(&listing));
+}

@@ -28,6 +28,10 @@ public final class NightjarHostsJni {
         void onStep(String stepJson);
     }
 
+    public static native boolean nativeConnectionEnabled();
+    /** The visible PC page. A zero handle closes it, including an unfinished handshake. */
+    public static native void visibleHostPage(long handle, String uuid, String capabilities);
+
     // Unified HostStore (`hosts.json`)
     public static native long hostStoreOpen(String dirPath);
     public static native void hostStoreDestroy(long handle);

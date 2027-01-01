@@ -1,0 +1,20 @@
+[package]
+name = "nightjar-native"
+description = "Nightjar's paired host page over Rubylight's native connection"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+nightjar-engine = { path = "../engine" }
+rubylight-native = { path = "../native" }
+rubylight-wire = { path = "../wire" }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+tokio = { version = "1", features = ["rt", "net", "time", "sync", "macros"] }
+
+[dev-dependencies]
+nightjar-engine = { path = "../engine", features = ["test-support"] }
+
+[lints]
+workspace = true

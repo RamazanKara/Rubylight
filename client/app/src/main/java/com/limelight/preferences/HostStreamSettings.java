@@ -421,6 +421,7 @@ public class HostStreamSettings extends NightjarActivity {
     protected void onResume() {
         super.onResume();
         foreground = true;
+        if (mode == Mode.PC) ComputerManagerService.visibleHostPage(manager, hostUuid);
         startPolling();
     }
 
@@ -428,6 +429,7 @@ public class HostStreamSettings extends NightjarActivity {
     protected void onPause() {
         super.onPause();
         foreground = false;
+        if (mode == Mode.PC) ComputerManagerService.visibleHostPage(null, null);
         stopPolling();
         if (paceCalibration != null) {
             paceCalibration.cancel();
@@ -452,6 +454,7 @@ public class HostStreamSettings extends NightjarActivity {
     }
 
     void showComputer(ComputerDetails details) {
+        if (foreground && mode == Mode.PC) ComputerManagerService.visibleHostPage(manager, hostUuid);
         details.alias = HostNames.get(this, hostUuid);
         computer = details;
         showName();
@@ -487,6 +490,7 @@ public class HostStreamSettings extends NightjarActivity {
         if (sameRows(computer, details) && (mode != Mode.PC || showsSetOnPc == HostStreamProfileSummary.hasSetOnPc(this, details))) {
             details.alias = computer.alias;
             computer = details;
+            if (foreground && mode == Mode.PC) ComputerManagerService.visibleHostPage(manager, hostUuid);
         } else {
             showComputer(details);
         }

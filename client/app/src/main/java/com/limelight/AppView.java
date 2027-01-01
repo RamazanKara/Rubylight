@@ -248,6 +248,7 @@ public class AppView extends RateCheckPage implements AdapterFragmentCallbacks {
             if (serviceWaitThread != null) serviceWaitThread.interrupt();
             serviceWaitThread = null;
             managerBinder = null;
+            syncHostPage();
             wake.cancel();
             viewChrome.updateWorkTab();
             viewChrome.showPcState(false);
@@ -298,12 +299,18 @@ public class AppView extends RateCheckPage implements AdapterFragmentCallbacks {
         }
     }
 
+    private void syncHostPage() {
+        ComputerManagerService.visibleHostPage(inForeground ? managerBinder : null,
+                computer == null ? null : computer.uuid);
+    }
+
     private void startComputerUpdates() {
         // Don't start polling if we're not bound or in the foreground
         if (managerBinder == null || !inForeground || runningPolling) {
             return;
         }
 
+        syncHostPage();
         runningPolling = true;
         final int generation = ++pollingGeneration;
         managerBinder.startPolling(new ComputerManagerListener() {
@@ -362,6 +369,7 @@ public class AppView extends RateCheckPage implements AdapterFragmentCallbacks {
                         updated.rawAppList = previous.rawAppList;
                     }
                     computer = updated;
+                    syncHostPage();
                     rateTargetReady();
                     viewChrome.showPcState(details.state == ComputerDetails.State.ONLINE);
                     viewChrome.updateWorkTab();
@@ -785,6 +793,7 @@ public class AppView extends RateCheckPage implements AdapterFragmentCallbacks {
         super.onPause();
 
         inForeground = false;
+        syncHostPage();
         wake.cancel();
         viewMenu.dismiss();
         viewChrome.onPause();

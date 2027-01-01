@@ -1,4 +1,10 @@
 2027-01-01 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, formerly
+Butterpollo) connected Nightjar's paired PC page to an optional native transport in
+client/protocol/engine/src/http/ and client/app/src/main/java/com/limelight/{AppView.java,
+computers/ComputerManagerService.java}. The Moonlight Android ports by Cameron Gutman and
+contributors retain their GPL-3.0 credits below.
+
+2027-01-01 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, formerly
 Butterpollo) split Nightjar's client into three crates under client/protocol. The historical
 paths below refer to the same ports. Their licenses and acknowledgements apply in full.
 * gamestream/src/ contains the former client/src/gamestream/ files, control/handle.rs,

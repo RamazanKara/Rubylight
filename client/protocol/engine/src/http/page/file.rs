@@ -13,6 +13,7 @@ use std::{
 
 pub type Check<'a> = dyn FnMut(&Response, Option<u64>) -> Result<(), Error> + 'a;
 pub type Chunk<'a> = dyn FnMut(&[u8]) -> Result<(), Error> + 'a;
+type ImageHead<'a> = dyn FnMut(u16, &[(String, String)]) -> Result<(), Error> + 'a;
 pub struct Call<'a, 'source> {
     pub request: &'a Request<'a>,
     pub cancel: &'a Cancel,
@@ -241,7 +242,7 @@ impl<P> Client<P> {
     pub(in crate::http) fn bulk_image(
         &self,
         request: &Request<'_>,
-        check: &mut dyn FnMut(u16, &[(String, String)]) -> Result<(), Error>,
+        check: &mut ImageHead<'_>,
         chunk: &mut Chunk<'_>,
     ) -> Result<(), Error> {
         let Some(connection) = self.connection(request) else {

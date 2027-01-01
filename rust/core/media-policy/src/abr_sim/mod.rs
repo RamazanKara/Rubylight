@@ -25,6 +25,8 @@ mod air;
 mod baseline;
 mod download;
 mod link;
+#[path = "../native_sim/mod.rs"]
+mod native_sim;
 mod pace;
 mod pie;
 mod scenarios;

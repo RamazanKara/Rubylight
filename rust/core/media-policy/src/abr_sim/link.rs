@@ -342,12 +342,8 @@ impl Link {
         self.through_us
     }
 
-    /// Offer one packet of `bytes` at `t_us`. Offers must come in time order.
-    pub(super) fn offer(&mut self, t_us: u64, bytes: u64) -> Fate {
-        self.admit_cross(t_us);
-        if !self.enqueue(t_us, bytes) {
-            return Fate::Refused;
-        }
+    /// Also used by the native simulator to pair the same erasures across file loads.
+    pub(super) fn loses(&mut self) -> bool {
         let random = self.cfg.loss_ppm > 0 && self.rng.chance_ppm(self.cfg.loss_ppm);
         let burst = if self.cfg.burst_in_ppm > 0 {
             self.ge_bad = if self.ge_bad {
@@ -359,7 +355,16 @@ impl Link {
         } else {
             false
         };
-        if random || burst {
+        random || burst
+    }
+
+    /// Offer one packet of `bytes` at `t_us`. Offers must come in time order.
+    pub(super) fn offer(&mut self, t_us: u64, bytes: u64) -> Fate {
+        self.admit_cross(t_us);
+        if !self.enqueue(t_us, bytes) {
+            return Fate::Refused;
+        }
+        if self.loses() {
             Fate::Lost
         } else {
             let left = if self.cfg.cell {

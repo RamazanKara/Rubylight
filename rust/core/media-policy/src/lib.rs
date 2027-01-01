@@ -190,6 +190,7 @@ pub mod link_rate;
 pub mod lossless;
 pub mod ltr;
 pub mod monitor_switch;
+pub mod native_budget;
 pub mod network_pacing;
 pub mod network_path;
 pub mod nvenc;

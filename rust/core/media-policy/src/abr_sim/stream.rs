@@ -129,15 +129,23 @@ impl Host {
 /// The client's socket. A small one overflows when the thread that reads it is away: once a
 /// second here, for the 16 ms the host reckons with. How long real devices are away has not been
 /// measured.
-struct Socket {
+pub(super) struct Socket {
     packets: u64,
     seed: u64,
     unread: u64,
 }
 
 impl Socket {
+    pub(super) fn new(recv_buf_kib: u32, seed: u64) -> Self {
+        Self {
+            packets: u64::from(recv_buf_kib) * 2 * 1_024 / PACKET_HELD,
+            seed: seed ^ 0x534F_434B,
+            unread: 0,
+        }
+    }
+
     /// When the client has a packet that reaches it at `us`; `None` if the buffer was full.
-    fn read_us(&mut self, us: u64) -> Option<u64> {
+    pub(super) fn read_us(&mut self, us: u64) -> Option<u64> {
         const SECOND_US: u64 = 1_000_000;
         let second = us / SECOND_US;
         let from =
@@ -285,11 +293,7 @@ impl Stream {
             rng: Rng::new(seed ^ 0x5157_0001),
             content: Rng::new(seed ^ 0x434F_4E54),
             host: Host::new(cfg, &stream, period),
-            socket: Socket {
-                packets: u64::from(cfg.recv_buf_kib) * 2 * 1_024 / PACKET_HELD,
-                seed: seed ^ 0x534F_434B,
-                unread: 0,
-            },
+            socket: Socket::new(cfg.recv_buf_kib, seed),
             cfg: cfg.clone(),
             captured: 0,
             frame: 0,

@@ -56,11 +56,11 @@ pub fn data(h: &Shared, bytes: u32) -> ProbeBody<impl Fn() -> bool + Send + Unpi
 }
 
 /// Whether a stream runs or starts, which a probe must not compete with.
-pub fn streaming(sessions: &crate::state::Sessions) -> bool {
+fn streaming(sessions: &crate::state::Sessions) -> bool {
     !sessions.active.is_empty() || !sessions.pending.is_empty()
 }
 /// Whether a stream runs or starts on `h` now, for a probe body to stop at.
-pub fn stream_starts(h: &Shared) -> impl Fn() -> bool + Send + Unpin + 'static {
+fn stream_starts(h: &Shared) -> impl Fn() -> bool + Send + Unpin + 'static {
     let h = h.clone();
     move || streaming(&h.sessions.lock().unwrap())
 }

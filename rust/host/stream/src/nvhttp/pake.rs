@@ -8,7 +8,7 @@
 use super::*;
 use crate::pairing::{
     PinRefused,
-    pake::{PakeError, Start, finish, start},
+    pake::{MAX_MESSAGE, PakeError, Start, finish, start},
 };
 use axum::Json;
 use butterpollo_crypto::spake2::CONFIRM_LEN;
@@ -107,10 +107,14 @@ pub(super) async fn pake_start(
         Ok(der) => der,
         Err(message) => return json_error(StatusCode::FORBIDDEN, message),
     };
+    // A message longer than `start` takes isn't worth decoding for a device it may not even answer.
+    let client_msg = (req.client_msg_hex.len() <= 2 * MAX_MESSAGE)
+        .then(|| hex::decode(&req.client_msg_hex).ok())
+        .flatten();
     let request = Start {
         unique_id: req.unique_id,
         name: req.name,
-        client_msg: hex::decode(&req.client_msg_hex).ok(),
+        client_msg,
         auth: req.otp_auth,
         salt: req.salt_hex,
     };

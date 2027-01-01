@@ -241,11 +241,17 @@ async fn a_pake_start_is_checked_in_the_same_order_as_ever() {
     body["unique_id"] = "phone".into();
     let (status, answer) = post(&f, &elsewhere, PAKE_START_PATH, &body).await;
     assert_eq!(said(status.as_u16(), answer, "invalid client_msg_hex"), 400);
-    body["client_msg_hex"] = "00".into();
-    let (status, answer) = post(&f, &elsewhere, PAKE_START_PATH, &body).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
     let name = butterpollo_crypto::pairing::validate_device_name("").unwrap_err();
-    assert_eq!(answer["error"], name.to_string());
+    let name = name.to_string();
+    for (bytes, error) in [
+        (1, name.as_str()),
+        (256, &name),
+        (257, "invalid client_msg_hex"),
+    ] {
+        body["client_msg_hex"] = "00".repeat(bytes).into();
+        let (status, answer) = post(&f, &elsewhere, PAKE_START_PATH, &body).await;
+        assert_eq!(said(status.as_u16(), answer, error), 400, "{bytes}");
+    }
 }
 
 #[tokio::test]

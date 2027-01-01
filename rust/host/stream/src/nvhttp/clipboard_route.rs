@@ -703,31 +703,31 @@ mod tests {
             let c = Extension(f.connection(true));
             file_transfer_download(State(f.host.clone()), c, path, headers)
         };
-        for (index, range, part, length) in [
-            (0, None, None, 10),
-            (0, Some("items=1-2"), None, 10),
-            (0, Some("bytes=0-3"), Some("bytes 0-3/10"), 4),
-            (0, Some("bytes=3-"), Some("bytes 3-9/10"), 7),
-            (0, Some("bytes=3"), Some("bytes 3-9/10"), 7),
-            (0, Some("bytes=8-99"), Some("bytes 8-9/10"), 2),
-            (1, None, None, 0),
+        for (index, range, part, sent) in [
+            (0, None, None, "0123456789"),
+            (0, Some("items=1-2"), None, "0123456789"),
+            (0, Some("bytes=0-3"), Some("bytes 0-3/10"), "0123"),
+            (0, Some("bytes=3-"), Some("bytes 3-9/10"), "3456789"),
+            (0, Some("bytes=3"), Some("bytes 3-9/10"), "3456789"),
+            (0, Some("bytes=8-99"), Some("bytes 8-9/10"), "89"),
+            (1, None, None, ""),
             (
                 2,
                 Some("bytes=67108864-"),
                 Some("bytes 67108864-67108864/67108865"),
-                1,
+                "\0",
             ),
         ] {
             let answer = get(index, range).await;
             let status = if part.is_some() { 206 } else { 200 };
             assert_eq!(answer.status(), status, "{index} {range:?}");
             let headers = answer.headers();
-            assert_eq!(headers[header::CONTENT_LENGTH], length.to_string());
+            assert_eq!(headers[header::CONTENT_LENGTH], sent.len().to_string());
             assert_eq!(headers[header::CONTENT_TYPE], "application/octet-stream");
             let said = headers.get(header::CONTENT_RANGE);
             assert_eq!(said.map(|v| v.to_str().unwrap()), part, "{range:?}");
             let body = to_bytes(answer.into_body(), 100).await.unwrap();
-            assert_eq!(body.len(), length, "{index} {range:?}");
+            assert_eq!(body, sent.as_bytes(), "{index} {range:?}");
         }
         for (index, range, status) in [
             (0, Some("bytes=10-"), 416),

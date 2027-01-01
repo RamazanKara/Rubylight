@@ -29,6 +29,8 @@ use std::{
 };
 
 const SESSION_TTL: Duration = Duration::from_secs(300);
+/// The longest message [`start`] takes from a device, in bytes.
+pub const MAX_MESSAGE: usize = 256;
 pub(crate) const MAX_SESSIONS: usize = 32;
 /// [`SESSION_TTL`] is how long the attempts of an address count.
 pub const TOO_MANY_ATTEMPTS: &str =
@@ -240,7 +242,7 @@ pub async fn start(
         return Err(PakeError::InvalidCertificate(e));
     }
     let client_msg = match req.client_msg {
-        Some(bytes) if !bytes.is_empty() && bytes.len() <= 256 => bytes,
+        Some(bytes) if !bytes.is_empty() && bytes.len() <= MAX_MESSAGE => bytes,
         _ => return Err(PakeError::InvalidMessage),
     };
     let name = req.name.unwrap_or_else(|| "Nightjar".into());

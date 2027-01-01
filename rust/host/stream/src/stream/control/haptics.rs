@@ -99,11 +99,12 @@ pub(super) fn send_pad_feedback(
     stop_messages.extend(p.rumble.tick_due(Instant::now()));
     for (kind, payload) in sends.waveforms {
         let sent = p.send_waveform(host, peer_id, s, kind, &payload);
-        if kind == haptics::PACKET_TYPE {
-            let id = u16::from_le_bytes([payload[2], payload[3]]);
+        if kind == haptics::PACKET_TYPE
+            && let Some((id, _, samples)) = rubylight_wire::haptics::parse_pcm(&payload)
+        {
             p.rumble.note_waveform(
                 id,
-                &payload[12..],
+                samples,
                 if sent {
                     "waveform sent"
                 } else {

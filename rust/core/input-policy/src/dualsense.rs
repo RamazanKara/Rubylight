@@ -3,6 +3,7 @@
 //! Adapted for Rubylight on 2026-10-13 from Nonary/Vibepollo 8b3ea1c4
 //! (GPL-3.0-or-later) and Chase Payne's libvirtualgamepad 9edbce11 (MIT).
 //! Descriptor and calibration notices are retained in descriptors.rs.
+//! Updated 2027-01-01 to convert actuator audio for ordinary rumble controllers.
 use crate::{
     controller_audio, haptics,
     input::Input,

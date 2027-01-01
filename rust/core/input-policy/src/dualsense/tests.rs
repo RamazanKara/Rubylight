@@ -650,9 +650,9 @@ fn actuator_hit_reaches_an_ordinary_pad_as_rumble() {
 
 #[test]
 fn actuator_shots_hold_then_stop_between_rounds() {
-    let mut pad = DualSense::new(0, 0);
     let start = Instant::now();
     for sides in [[1, 0], [0, 1], [1, -1]] {
+        let mut pad = DualSense::new(0, 0);
         let mut running = false;
         let mut changes = vec![];
         for ms in 0..400 {

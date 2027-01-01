@@ -167,7 +167,7 @@ All fields are filled from `rust/core/media-policy/src/extensions.rs` (`Offered`
 
 | Item | `/serverinfo` Element | Value | `DESCRIBE` Line | `ANNOUNCE` / Launch Opt-In |
 | --- | --- | --- | --- | --- |
-| W1 GF(2^16) FEC | `FecGf16Version` *(in code)* | `1` | `a=x-rl-video.fecGf16:1` *(in code)* | ANNOUNCE `x-rl-video[0].fecGf16:1` *(in code)* |
+| W1 GF(2^16) FEC (no longer offered since 8.3.2) | `FecGf16Version` *(in code)* | `1` | `a=x-rl-video.fecGf16:1` *(in code)* | ANNOUNCE `x-rl-video[0].fecGf16:1` *(in code)* |
 | W1 Hi-Res PCM | `AudioHiResPcmVersion` *(in code)* | `1` | `a=x-rl-audio.pcmFormats:<maxHz>,<maxBits>` *(in code)* | ANNOUNCE `x-rl-audio.pcmFormat:<Hz>,<bits>` *(in code)* |
 | W1/W3 loss-gated audio redundancy | *(rides `AudioHiResPcmVersion`)* | — | *(none)* | ANNOUNCE `x-rl-audio.redundancy:1` *(in code)*; gating reads the existing loss statistics (`0x0201`) and transport feedback (`0x5547`) |
 | W1 SPAKE2 pairing | `PairingPakeVersion` *(in code)* | `1` | *(none)* | HTTPS routes in §10.5 |

@@ -1,0 +1,6 @@
+429 Too Many Requests
+content-type: text/plain; charset=utf-8
+retry-after: 5
+content-length: 29
+
+Bandwidth probe limit reached

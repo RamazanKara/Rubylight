@@ -1,0 +1,8 @@
+200 OK
+content-type: application/xml; charset=utf-8
+content-length: 210
+
+<?xml version="1.0" encoding="utf-8"?>
+<root status_code="409" status_message="This device already has a Remote Input or Remote Monitor session. End it first, then try again.">
+<gamesession>0</gamesession>
+</root>

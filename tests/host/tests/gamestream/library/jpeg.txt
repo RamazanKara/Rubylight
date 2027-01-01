@@ -1,0 +1,5 @@
+200 OK
+content-type: image/jpeg
+content-length: 4
+
+ffd8ffd9

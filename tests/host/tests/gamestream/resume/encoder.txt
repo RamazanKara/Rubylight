@@ -1,0 +1,8 @@
+200 OK
+content-type: application/xml; charset=utf-8
+content-length: 377
+
+<?xml version="1.0" encoding="utf-8"?>
+<root status_code="503" status_message="No video encoder is ready. Sign in at the PC and unlock it, then try again. If it keeps failing, set Video encoder in Settings, Picture on the PC to Automatic, or update the graphics driver. Rubylight needs an AMD (AMF), NVIDIA (NVENC) or Intel (Quick Sync) graphics card.">
+<resume>0</resume>
+</root>

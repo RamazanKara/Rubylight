@@ -1,0 +1,5 @@
+404 Not Found
+content-type: application/json
+content-length: 60
+
+{"paired":false,"error":"unknown or expired SPAKE2 session"}

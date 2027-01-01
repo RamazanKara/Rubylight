@@ -1,0 +1,8 @@
+200 OK
+content-type: application/xml; charset=utf-8
+content-length: 195
+
+<?xml version="1.0" encoding="utf-8"?>
+<root status_code="403" status_message="This game belongs to another device. Quit it there or on the PC, or try again in a moment.">
+<cancel>0</cancel>
+</root>

@@ -127,7 +127,7 @@ Controllers, haptics, keyboard, mouse, touch and the microphone. Start with the 
 | The numeric keypad moves the pointer | [The numeric keypad moves the pointer](troubleshooting.md#the-numeric-keypad-moves-the-pointer) |
 | The service is stopped or a driver is missing | [A driver is missing or out of date](troubleshooting.md#a-driver-is-missing-or-out-of-date) |
 | Monitors stay off after a stream | [Monitors stay on, or the display layout does not return](troubleshooting.md#monitors-stay-on-or-the-display-layout-does-not-return) |
-| Let my AI assistant look for the cause | [AI troubleshooting](ai-troubleshooting.md) |
+| Ask an AI assistant to check a stream or use a screen | [AI assistant](ai-troubleshooting.md) |
 | Report a problem | [Logs and a useful report](troubleshooting.md#logs-and-a-useful-report) |
 
 ## Reference

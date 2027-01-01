@@ -25,7 +25,7 @@ These features contact services outside your network. The update check and Steam
 
 Turning off **Play over the internet** suspends in-app memberships. To delete a local identity, remove the profile. Revoke the device separately with the provider.
 
-**AI assistants.** Rubylight contacts no AI service. If you turn on [AI troubleshooting](ai-troubleshooting.md) or [MCP computer use](mcp-computer-use.md) (both off by default) and allow an assistant on this PC, that assistant reads what you allowed and usually passes it to its own provider: stream measurements, settings and, only if you turn that on for this access, the log without the names, addresses and paths Rubylight recognizes, or with computer use the picture of your screen.
+**AI assistant.** Rubylight contacts no AI service. [Allow requests](ai-troubleshooting.md) starts off. An assistant on this PC may send what you approve to its provider. Measurement access covers stream data, hardware facts and settings. Logs are optional and filtered to remove recognized names, addresses and paths. Screen control separately allows pictures, clicks and typing. The combined profile excludes clipboard tools.
 
 Their privacy policies: [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement), [Valve](https://store.steampowered.com/privacy_agreement/), [IGDB, operated by Twitch](https://www.twitch.tv/p/legal/privacy-policy/). A cover image you upload yourself goes to your host only.
 

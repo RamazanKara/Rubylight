@@ -4,34 +4,9 @@
 
 All communication with the running streaming host or desktop client uses the shared, `serde`-only localhost IPC wire protocol in `client/protocol/native-api/src/mcp_ipc.rs` (`MAX_IPC_REQUEST_BYTES = 64 KiB`, `MAX_IPC_RESPONSE_BYTES = 16 MiB`, the bridge answers a capture within 5 s and a control action within 2 s; the client waits 1 s longer, and up to 20 s for `request_control`, `select_spectator_display` and `keyboard_type`).
 
-This page is about an assistant that sees the screen and controls it. To let one only find out what is wrong with a stream, see [AI troubleshooting](ai-troubleshooting.md): `rubylight-mcp --troubleshoot`, a permission of its own.
-
 ## Set it up
 
-1. On the PC, turn on **Settings → Advanced → MCP computer use → Allow MCP Computer Use**. The page shows the configuration to copy and whether the takeover hotkey works.
-2. Add the server to the MCP configuration of your assistant, such as Claude, Codex or Cursor:
-
-   ```json
-   {
-     "mcpServers": {
-       "rubylight": {
-         "command": "rubylight-mcp",
-         "args": ["--target", "auto"]
-       }
-     }
-   }
-   ```
-
-3. Run `rubylight-mcp --doctor` to check the connection.
-
-The assistant gets a virtual display of its own where the display driver is installed. The same server also works with Nightjar on a computer ([setup](../client/README.md)).
-
-What limits it:
-
-- **You approve each session** before it can see the screen or press a key, at the PC or from a paired device with the permissions **Launch apps** and **Host control**.
-- **You always come first.** Your own mouse or keyboard ends its session and lets go of every key and button it held. It has to ask again, 5 seconds later at the earliest by default. After **Take over** or `Ctrl+Alt+Esc`, it can't even ask until someone at the PC, or on such a device, chooses **Reset**.
-- **It is limited to 10 actions a second** by default. The list of its actions says how much it typed or copied, never what.
-- **Diagnostic tools stay out** unless you start the server with `--dev`, which is meant for isolated tests.
+For Rubylight and Nightjar, follow the [AI assistant guide](ai-troubleshooting.md#set-it-up). The sections below document the command-line tools, legacy profiles and isolated developer checks. The combined profile pins one local target, requires a supervised bridge and excludes clipboard, development tools and HTTP.
 
 ## Build & Stage
 
@@ -74,11 +49,12 @@ rubylight-mcp --target auto --dev
 
 ### CLI Flags
 
-#### `rubylight-mcp` binary (`rust/mcp/src/main.rs`)
+#### `rubylight-mcp` binary (`client/protocol/assistant/src/lib.rs`, host entry in `rust/mcp/src/main.rs`)
 
 | Flag | Description |
 | --- | --- |
 | `--dev` | Register the 8 `dev_*` diagnostic tools in addition to the 9 computer-use tools (default: off). |
+| `--assistant --target host` or `--assistant --target nightjar` | Local measurements and screen tools with separate consent for each scope. |
 | `--troubleshoot` | Serve only the [AI troubleshooting](ai-troubleshooting.md#tools) tools, over stdio. Not with `--dev` or `--http`. |
 | `--target auto\|nightjar\|host` | Localhost bridge to connect to (`auto` tries Nightjar first, then Host). |
 | `--socket <path>` | Override the default Unix socket or Windows named-pipe path (when combined with `--manifest`, must match one of the manifest's declared endpoints for `--target` or startup fails closed). |
@@ -106,7 +82,7 @@ rubylight-mcp --target auto --dev
 | `--config-dir <path>` | Isolate host profile directory (never use `C:\ProgramData\Butterpollo\config` for E2E). |
 | `--port <base_port>` | Isolate host base HTTP port (e.g. `48523`, deriving `https = base - 5` through `rtsp = base + 21` inside `48518..=48599`; required for isolated manifest launches). |
 | `--enable-mcp-bridge` | Bind the local MCP IPC socket/pipe (disabled by default unless enabled in settings or CLI). |
-| `--mcp-allow-control` | Permit MCP computer-use control actions without requiring `mcp_computer_use_enabled = true` (human approval still applies unless disabled). |
+| `--mcp-allow-control` | Permit MCP computer-use control actions without requiring `mcp_allow_requests = true` (human approval still applies unless disabled). |
 | `--mcp-allow-dev` | Enable the MCP developer diagnostics profile (`dev_*` operations; off by default). |
 | `--mcp-socket <path>` (alias `--mcp-pipe`) | Override the Rubylight Host MCP IPC socket or Windows named-pipe path. |
 | `RUBYLIGHT_RUN_ID=<run_id>` | Propagate the isolated manifest `run_id` into `bridge_info.run_id` (required for manifest-verified IPC; `RUBYLIGHT_MCP_RUN_ID` is also accepted as a fallback). |
@@ -116,7 +92,7 @@ rubylight-mcp --target auto --dev
 | Flag / Env | Description |
 | --- | --- |
 | `NIGHTJAR_CONFIG_DIR=<path>` | Isolate Nightjar Desktop config/logs directory (Nightjar rejects `--config-dir` / `--profile-dir`; `dev_process` sets `NIGHTJAR_CONFIG_DIR` automatically to the manifest's `profile_dir`). |
-| `--enable-mcp-bridge` | Bind the private localhost MCP IPC socket/pipe (auto-starts from `mcp_computer_use_enabled` setting, or via this flag). |
+| `--enable-mcp-bridge` | Bind the private localhost MCP IPC socket/pipe (auto-starts from `mcp_allow_requests` setting, or via this flag). |
 | `--mcp-allow-control` | Permit agent control lease requests via the MCP bridge (still requires human approval by default). |
 | `--mcp-allow-dev` | Enable the Nightjar Desktop MCP developer diagnostics profile (`dev_telemetry`, `dev_logs`, `dev_watchdogs`; off by default). |
 | `--mcp-socket <path>` | Override the Nightjar Desktop MCP IPC socket or named-pipe path. |
@@ -199,7 +175,7 @@ Linux requires an active, unlocked desktop and cannot provide an isolated specta
 
 ### Current Capabilities & Platform Boundaries
 
-- **Nightjar Desktop** auto-starts its opt-in localhost IPC bridge from `mcp_computer_use_enabled` or `--enable-mcp-bridge` (with `--mcp-allow-control`, `--mcp-allow-dev`, `--mcp-socket`), serves bounded captures so 1440p/4K frames fit cleanly under the 16 MiB IPC ceiling, and renders zero-blur HUD and Work-toolbar controls for **Approve session**, **Deny**, **Pause**, **Take over**, **Reset**, and the 5-row recent actions feed.
+- **Nightjar Desktop** auto-starts its opt-in localhost IPC bridge from `mcp_allow_requests` or `--enable-mcp-bridge` (with `--mcp-allow-control`, `--mcp-allow-dev`, `--mcp-socket`), serves bounded captures so 1440p/4K frames fit cleanly under the 16 MiB IPC ceiling, and renders zero-blur HUD and Work-toolbar controls for **Approve session**, **Deny**, **Pause**, **Take over**, **Reset**, and the 5-row recent actions feed.
 - **Rubylight Host** wires the local IPC bridge (`--enable-mcp-bridge`, `--mcp-allow-control`, `--mcp-allow-dev`, `--mcp-socket` / `--mcp-pipe`) to direct Windows GDI screen capture (zero DXGI/encoder contention, RAII handle guards, fail-closed spectator monitor isolation), direct Win32 `SendInput` mouse/text/hotkey injection (clamped strictly to the verified spectator monitor when leased, verifying foreground-window `HMONITOR` for keyboard input and pointer bounds for coordinate-free scroll, with reverse-order key unwind on partial failure), automatic Windows Raw Input (`RIDEV_INPUTSINK`) physical mouse/keyboard preemption, `Stats::mcp_snapshot`, the opt-in log ring, `WorkstationRuntime::interrupt`, held-input release, Windows clipboard, isolated Spectator virtual display leases (`Arrangement::Isolated`, auto-acquired on control activation when configured and dynamically updating output identity across display recovery), global panic shortcut registration (`Ctrl+Alt+Esc` when available), live host watchdogs, full `--dev` `dev_config` (`get`/`diff`/`patch`/`switch_profile`/`verify_migration` with `mcp_*` guardrails read-only), and honest `--dev` `dev_fault_inject` (`idr_request`, timed `bandwidth_cap_kbps` with full bitrate/FEC/controller restore, `clear_all`).
 - **Remote host AI-agent supervision (Native API v1):** When the host advertises `feature::WORKSTATION_AGENT` (`"workstation_agent"`), both **Nightjar Desktop** and **Nightjar Android** gate remote supervision controls on that capability and communicate with `GET /api/native/v1/workstation/agent` (View, Launch, or Host control; `Cache-Control: no-store`) and `POST /api/native/v1/workstation/agent` (`{"action": "approve" | "deny" | "pause" | "takeover" | "reset"}`, strictly requiring live `Launch` + `Host control` permissions re-verified after reading the request body), alongside the Host Web Console (`/api/workstations`) and host global `Ctrl+Alt+Esc` panic shortcut.
 - **`rubylight-mcp`** implements `--dev`, `--target`, `--socket`, `--manifest`, `--doctor`, `--http` (with a dedicated per-session IPC connection and isolated `DELETE` teardown per authenticated HTTP session), `--token`, and `--token-file`.
@@ -264,10 +240,10 @@ See [`.agents/skills/mcp-e2e/SKILL.md`](../.agents/skills/mcp-e2e/SKILL.md) for 
 Enforced in the bridge via `rubylight_native_api::mcp_ipc::AgentGuard`:
 
 - **Disabled by default**: agent control starts in `Disabled` and rejects lease requests and input until explicitly enabled in the host/client UI.
-- **Explicit session approval**: requesting control transitions to `AwaitingApproval`; input actions fail until the human approves. A request nobody answers expires after 5 minutes. After a denial the agent has to wait as long as after a takeover before it can ask again (`preempted`). Nightjar and the console only approve the request that is on the screen.
+- **Explicit session approval**: requesting control transitions to `AwaitingApproval`; input actions fail until the human approves. A request nobody answers expires after 5 minutes. An approval ends after at most an hour, or earlier on loss of supervision, a target change or disconnection. After a denial the agent has to wait as long as after a takeover before it can ask again (`preempted`). Nightjar and the console only approve the request that is on the screen.
 - **Immediate human preemption**: local human input immediately transitions `Active` → `HumanPaused`, releases all held keys/buttons, and enforces a takeover cooldown (default 5 s). After cooldown expiry, state returns to `Idle` and requires a fresh `request_control`. On the host, human input is the PC's own mouse, keyboard, touch screen and pen, and the keyboard, mouse, text, touch and pen of anyone streaming that desktop, but not controllers. For 2 seconds after an approval, and only until the agent's first action, mouse movement and the release of a key or button don't count, because they belong to the click on Approve. Nightjar types the agent's text in pieces of 64 characters and stops between two of them; the error says how much was typed.
 - **Global panic kill switch**: default `Ctrl+Alt+Esc` immediately enters `Killed`, releases all held keys/buttons, and cannot be cleared by the agent.
-- **Rate limiting**: sliding 1-second window (default 10 actions/s, clamped to `1..=60`).
+- **Rate limiting**: sliding 1-second window (up to 10 actions/s including captures, retaining stricter saved limits).
 - **Stuck-key watchdog & disconnect cleanup**: held keys/buttons are released after inactivity timeout or immediately on IPC disconnect.
 - **Redacted audit log**: bounded 64-entry ring buffer; clipboard contents are stored only as `<redacted N bytes>`.
 

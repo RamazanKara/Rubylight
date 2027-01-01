@@ -104,6 +104,8 @@ jobs:
           python -m unittest -v tools.test_ci 2>&1 | tee tests.log
           if grep -F '... skipped ' tests.log; then echo "::error::a test was skipped on Linux"; exit 1; fi
       # Rubylight Windows runs them on Windows, which a pull request does only when asked.
+      - name: Test the signing queue and login guards offline
+        run: python3 -m unittest discover -s client/scripts -p 'test_signing*.py'
       - name: Test the release scripts
         run: python tools/dev.py test-suite rust/release
   decky:

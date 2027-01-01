@@ -1,8 +1,11 @@
+import sys
 import contextlib, hashlib, io, pathlib, re, tempfile, types, unittest, zipfile
 from unittest.mock import patch
 import signed_files as sf
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.append(str(ROOT / 'client/scripts'))
+import signing_logins
 BUILD, SIGNED, TEST = 100, 200, 300
 COMMIT, VERSION = 'c' * 40, '9.9.9'
 BETA, BETA_VERSION = 400, '9.9.10-beta.1'
@@ -83,7 +86,10 @@ class GitHub:
         stdout.write(self.packed[int(number)])
 
     def call(self, *arguments):
-        with (patch.object(sf, 'api', self.api), patch.object(sf, 'subprocess', types.SimpleNamespace(run=self.run)),
+        def active(repo, workflow):
+            other = None if repo == signing_logins.SIGNING_CHECK[0] else repo
+            return [r for r in self.api(f'actions/workflows/{workflow}/runs', '', other) if r['status'] != 'completed']
+        with (patch.object(signing_logins, 'active', active), patch.object(sf, 'api', self.api), patch.object(sf, 'subprocess', types.SimpleNamespace(run=self.run)),
               contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err):
             code = sf.main(list(arguments))
         return code, out.getvalue(), err.getvalue()
@@ -254,8 +260,6 @@ class BeforeSigning(Case):
     def test_modern_nightjar_builds_do_not_hold_the_host_before_the_queue(self):
         repo, workflow = sf.LOGINS[0]
         self.github.others[repo, workflow] = [dict(id=77, status='in_progress', head_sha='a' * 40)]
-        import sys
-        sys.path.append(str(ROOT / 'client/scripts'))
         with patch('signing_logins.coordinated', return_value=True) as ready:
             self.assertEqual(self.github.call('others'), (0, '', ''))
             ready.assert_called_once_with(repo, workflow, 'a' * 40)

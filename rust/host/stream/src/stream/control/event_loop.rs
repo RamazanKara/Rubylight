@@ -118,6 +118,7 @@ impl Media {
             // The host stops before `h.stop` is set (Ctrl+C): every client hears it, as it
             // would if the maintenance loop had set the flag.
             if m.shutdown_requested.load(Ordering::Acquire) {
+                native_inputs.clear(&h);
                 m.tell_clients_of_shutdown(&h, &mut host, &mut peers);
                 // The clients told above have only `disconnect_later` queued, and a peer
                 // whose session had already stopped was told nothing: end every peer now,
@@ -321,9 +322,10 @@ impl Media {
                     .retain_launches(control_live.iter().map(|(id, key)| (id.as_str(), key)));
             }
             menus.retain(|id| {
-                native_inputs.contains(id) || peers
-                    .values()
-                    .any(|p| p.id == id && p.session.as_ref().is_some_and(|s| !s.stopping()))
+                native_inputs.contains(id)
+                    || peers
+                        .values()
+                        .any(|p| p.id == id && p.session.as_ref().is_some_and(|s| !s.stopping()))
             });
             // A session whose client never connected control, or whose peer
             // this worker lost when it restarted, would otherwise hold the

@@ -23,6 +23,7 @@ pub trait Sink: Send + Sync {
         None
     }
     fn input(&self, _desk: &mut InputDesk<'_>) {}
+    fn stop_input(&self) {}
 
     fn attached(&self, session: &Arc<Session>);
     fn ended(&self, failed: bool);

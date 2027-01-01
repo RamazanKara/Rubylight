@@ -8,18 +8,25 @@ type Switches = std::sync::mpsc::SyncSender<(Arc<Session>, u8)>;
 
 #[derive(Default)]
 pub(super) struct Peers {
-    peers: Vec<ControlPeer>,
+    peers: Vec<(ControlPeer, Arc<dyn native::Sink>)>,
     snapshot: Vec<Arc<dyn native::Sink>>,
 }
 
 impl Peers {
     pub fn clear(&mut self, h: &Shared) {
-        for mut peer in self.peers.drain(..) {
-            dispatch::release_input(h, &mut peer, true);
+        self.remove_from(h, 0);
+    }
+    fn remove_from(&mut self, h: &Shared, start: usize) {
+        for (mut peer, sink) in self.peers.drain(start..) {
+            sink.stop_input();
+            crate::dsu::forget(&peer.id);
+            if !peer.input_released {
+                dispatch::release_input(h, &mut peer, true);
+            }
         }
     }
     pub fn contains(&self, id: &str) -> bool {
-        self.peers.iter().any(|p| p.id == id)
+        self.peers.iter().any(|(p, _)| p.id == id)
     }
     pub fn is_empty(&self) -> bool {
         self.peers.is_empty()
@@ -27,7 +34,7 @@ impl Peers {
     pub fn due(&self, at: Instant) -> Instant {
         self.peers
             .iter()
-            .flat_map(|p| {
+            .flat_map(|(p, _)| {
                 [
                     p.injector.as_ref().and_then(Injector::next_due),
                     p.pads_wait.retry_at(),
@@ -53,7 +60,7 @@ impl Peers {
             let Some(s) = sink.input_session().filter(|s| !s.stopping()) else {
                 continue;
             };
-            if let Some(i) = self.peers[n..].iter().position(|p| {
+            if let Some(i) = self.peers[n..].iter().position(|(p, _)| {
                 p.session
                     .as_ref()
                     .is_some_and(|session| Arc::ptr_eq(session, &s))
@@ -68,9 +75,9 @@ impl Peers {
                     &m.control_seqs,
                 );
                 peer.inputs.reserve(128);
-                self.peers.insert(n, peer);
+                self.peers.insert(n, (peer, sink.clone()));
             }
-            let p = &mut self.peers[n];
+            let p = &mut self.peers[n].0;
             n += 1;
             if let Some(kind) = h.device_guests.take_release(&s) {
                 dispatch::apply_guest_release(p, kind);
@@ -85,11 +92,7 @@ impl Peers {
             };
             sink.input(&mut desk);
         }
-        for mut p in self.peers.drain(n..) {
-            if !p.input_released {
-                dispatch::release_input(h, &mut p, true);
-            }
-        }
+        self.remove_from(h, n);
     }
 }
 

@@ -115,6 +115,9 @@ impl Sockets {
     /// marker is local, so no peer can send one or receive one.
     pub(super) fn wake_readers(&self) {
         self.picture_wake.wake_for_stop();
+        self.wake_sound();
+    }
+    pub(super) fn wake_sound(&self) {
         let _ = self.sound_wake.try_send(Datagram {
             at: 0,
             size: 0,

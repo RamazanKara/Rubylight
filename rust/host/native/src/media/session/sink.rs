@@ -120,6 +120,9 @@ impl Sink for Active {
     fn input(&self, desk: &mut butterpollo_stream::stream::native::InputDesk<'_>) {
         self.poll_input(desk);
     }
+    fn stop_input(&self) {
+        self.silence_pads();
+    }
     fn attached(&self, session: &Arc<Session>) {
         if (!session.launch.sound_only() || session.launch.mic_only())
             && let Some(host) = self.host.upgrade()
@@ -137,6 +140,7 @@ impl Sink for Active {
         }
     }
     fn ended(&self, failed: bool) {
+        self.silence_pads();
         let mut state = self.state.lock().unwrap();
         let reason = if self.host.upgrade().is_some_and(|service| {
             service.h.moves.owner_revision() != state.answer.attachment.owner_revision

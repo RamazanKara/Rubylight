@@ -298,6 +298,13 @@ impl Receiver {
 }
 
 impl Active {
+    pub(super) fn silence_pads(&self) {
+        let mut receiver = self.devices.lock().unwrap();
+        let route = self.input_route.lock().unwrap();
+        if let Some(link) = route.link.upgrade().filter(|l| l.live()) {
+            receiver.motors.follow(&link, &[None; 16], Instant::now());
+        }
+    }
     pub(super) fn poll_input(&self, desk: &mut InputDesk<'_>) {
         let mut receiver = self.devices.lock().unwrap();
         let receiver = &mut *receiver;

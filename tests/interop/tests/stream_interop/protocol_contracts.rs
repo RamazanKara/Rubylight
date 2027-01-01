@@ -414,17 +414,14 @@ async fn direct_input_and_stream_fences_order_live_motion_and_reliable_0x0206() 
 /// twice, over ENet and in the direct datagrams.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn numbered_input_0x5554_reaches_the_game_once_and_in_order() -> Result<()> {
-    use rubylight_protocol::input_repeat::{INPUT_REPEAT_MESSAGE_TYPE, LAUNCH_PARAMETER};
+    use rubylight_protocol::input_repeat::INPUT_REPEAT_MESSAGE_TYPE;
     const TAPS: u16 = 12;
     const BUTTON: u32 = 0x1000;
     let h = Harness::configured(10_000, 1, "").await?;
     h.fixture.record_inputs.store(true, Ordering::Release);
     let client = device(&h, u32::MAX, &[])?;
     let (launch, _session, stream, _recorder) = stream(&h, &client).await?;
-    assert_eq!(
-        launch.options.get(LAUNCH_PARAMETER).map(String::as_str),
-        Some("1")
-    );
+    assert!(launch.options.extensions.input_repeat);
     assert!(
         stream
             .outcome()

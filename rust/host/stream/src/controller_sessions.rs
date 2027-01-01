@@ -568,17 +568,21 @@ impl Drop for PreparedControllers {
 /// Builds an `rlControllers`-format specification from stock Moonlight's `gcmap` /
 /// `remoteControllersBitmap` (and optional `psmap`) launch query parameters so
 /// controllers reported as already attached can be pre-plugged before app startup.
-pub fn stock_bitmap_spec(args: &std::collections::HashMap<String, String>) -> Option<String> {
+pub fn stock_bitmap_spec(
+    gcmap: Option<&str>,
+    remote: Option<&str>,
+    psmap: Option<&str>,
+) -> Option<String> {
     // Reject negative values (e.g. `gcmap=-1`) so a signed sentinel never explodes into 16 pads.
-    let parse_mask = |key: &str| args.get(key).and_then(|v| v.parse::<u16>().ok());
-    let mask = parse_mask("gcmap")
+    let parse_mask = |value: Option<&str>| value.and_then(|v| v.parse::<u16>().ok());
+    let mask = parse_mask(gcmap)
         .filter(|&m| m != 0)
-        .or_else(|| parse_mask("remoteControllersBitmap"))
+        .or_else(|| parse_mask(remote))
         .unwrap_or(0);
     if mask == 0 {
         return None;
     }
-    let ps_mask = parse_mask("psmap").unwrap_or(0) & mask;
+    let ps_mask = parse_mask(psmap).unwrap_or(0) & mask;
     let mut parts = Vec::new();
     for slot in 0..16u8 {
         if mask & (1 << slot) == 0 {
@@ -1254,28 +1258,16 @@ mod tests {
 
     #[test]
     fn stock_bitmap_spec_maps_gcmap_remote_controllers_bitmap_and_psmap() {
-        let mut args = std::collections::HashMap::new();
-        assert_eq!(stock_bitmap_spec(&args), None);
-
-        args.insert("gcmap".into(), "0".into());
-        assert_eq!(stock_bitmap_spec(&args), None);
-
-        // Negative values must be rejected rather than sign-extended into 16 pads.
-        args.insert("gcmap".into(), "-1".into());
-        assert_eq!(stock_bitmap_spec(&args), None);
-
-        // Single Xbox controller via gcmap.
-        args.insert("gcmap".into(), "1".into());
-        let spec = stock_bitmap_spec(&args).unwrap();
+        assert_eq!(stock_bitmap_spec(None, None, None), None);
+        assert_eq!(stock_bitmap_spec(Some("0"), None, None), None);
+        assert_eq!(stock_bitmap_spec(Some("-1"), None, None), None);
+        let spec = stock_bitmap_spec(Some("1"), None, None).unwrap();
         let events = arrivals(&spec).unwrap();
         assert_eq!(events.len(), 1);
         assert!(matches!(events[0], Input::Arrival { id: 0, kind: 1, .. }));
 
         // Fallback to remoteControllersBitmap when gcmap=0, with psmap bit 1 marking PlayStation.
-        args.insert("gcmap".into(), "0".into());
-        args.insert("remoteControllersBitmap".into(), "3".into());
-        args.insert("psmap".into(), "2".into());
-        let spec = stock_bitmap_spec(&args).unwrap();
+        let spec = stock_bitmap_spec(Some("0"), Some("3"), Some("2")).unwrap();
         let events = arrivals(&spec).unwrap();
         assert_eq!(events.len(), 2);
         assert!(matches!(events[0], Input::Arrival { id: 0, kind: 1, .. }));

@@ -239,7 +239,7 @@ mod tests {
     use crate::process::RunningApp;
     use crate::state::test_support::Fixture;
     use butterpollo_session::{
-        session::{SESSION_SWITCH_LAUNCH_PARAMETER, SESSION_SWITCH_TERMINATION},
+        session::SESSION_SWITCH_TERMINATION,
         state::{App, Client},
     };
     use rubylight_wire::input::Input;
@@ -268,9 +268,7 @@ mod tests {
     /// A stream of a device that asks about session switches and came back for `returned`.
     fn stream(f: &Fixture, returned: Option<Option<&str>>) -> Arc<Session> {
         let mut launch = f.launch(tv(), Role::Stream);
-        launch
-            .options
-            .insert(SESSION_SWITCH_LAUNCH_PARAMETER.into(), "1".into());
+        launch.options.extensions.session_switch = true;
         if let Some(account) = returned {
             launch.set_returned(Returned(account.map(Into::into)));
         }
@@ -473,9 +471,7 @@ mod tests {
         let f = Fixture::new();
         let second = tv().second_screen();
         let mut launch = f.launch(second.clone(), Role::Stream);
-        launch
-            .options
-            .insert(SESSION_SWITCH_LAUNCH_PARAMETER.into(), "1".into());
+        launch.options.extensions.session_switch = true;
         let session = Session::new(launch, Default::default());
         used(&session);
         f.host.session_return.remember(&account(ANN));

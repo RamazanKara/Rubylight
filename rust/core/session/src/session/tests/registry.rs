@@ -231,14 +231,10 @@ fn play_consumes_the_current_pending_launch_with_its_preparation() {
         .get_mut("prepared")
         .unwrap()
         .options
-        .insert("server_state".into(), "current".into());
+        .guest_room_output = Some("current".into());
     let session = sessions.start(authorized, Negotiated::default()).unwrap();
     assert_eq!(
-        session
-            .launch
-            .options
-            .get("server_state")
-            .map(String::as_str),
+        session.launch.options.guest_room_output.as_deref(),
         Some("current")
     );
     assert!(session.launch.preparation.lock().unwrap().is_some());

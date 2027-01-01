@@ -1,7 +1,8 @@
 //! Encrypted and plaintext RTSP session handshake server for incoming stream launches.
 
+use crate::launch::negotiate::{self, Refusal, is_superseded, offers_invalidation, takes_mic};
 use crate::state::{Launch, Shared};
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use butterpollo_crypto::crypto;
 use butterpollo_media_policy::rtsp::{self, Negotiated};
 use std::{
@@ -261,47 +262,19 @@ async fn connection(
         let mut audio_check = None;
         let mut probe_failed = None;
         if matches!(req.method.as_str(), "DESCRIBE" | "ANNOUNCE") {
-            use crate::stream::audio_encoder::{check_announce, dolby_codecs, launch_channels};
-            let directory = ffmpeg_directory(&h);
-            let channels = launch_channels(&launch.options);
-            launch_audio_channels = channels;
-            let announced = (req.method == "ANNOUNCE")
-                .then(|| Negotiated::from_sdp(&req.body).ok())
-                .flatten();
-            let host_header = req.headers.get("host").cloned();
-            let isolated = launch.isolated;
-            #[cfg(any(test, feature = "test-support"))]
-            let panics = h
-                .reconnect_fixture()
-                .is_some_and(|fixture| fixture.ffmpeg_probe_panics());
-            let probe = tokio::task::spawn_blocking(move || -> Result<_> {
-                #[cfg(any(test, feature = "test-support"))]
-                if panics {
-                    panic!("the test's FFmpeg probe panics");
-                }
-                let directory = directory?;
-                // A background game's sound is Opus.
-                let dolby = if isolated {
-                    0
-                } else {
-                    dolby_codecs(&directory, channels)
-                };
-                let check = announced.map(|mut n| {
-                    butterpollo_media_policy::audio_passthrough::apply_announce_audio(
-                        &mut n,
-                        dolby,
-                        channels,
-                        host_header.as_deref(),
-                    );
-                    check_announce(&directory, &n)
-                });
-                Ok((dolby, check))
-            })
+            match negotiate::probe_audio(
+                &h,
+                &launch,
+                || {
+                    (req.method == "ANNOUNCE")
+                        .then(|| Negotiated::from_sdp(&req.body).ok())
+                        .flatten()
+                },
+                req.headers.get("host").map(String::as_str),
+            )
             .await
-            .context("FFmpeg's passthrough audio probe did not finish")
-            .and_then(|probed| probed);
-            match probe {
-                Ok(probed) => (dolby, audio_check) = probed,
+            {
+                Ok(probed) => (dolby, launch_audio_channels, audio_check) = probed,
                 Err(error) => {
                     tracing::error!(
                         client = %launch.client.name,
@@ -328,33 +301,13 @@ async fn connection(
                     "OPTIONS, DESCRIBE, SETUP, ANNOUNCE, PLAY, TEARDOWN".to_owned(),
                 )),
                 "DESCRIBE" => {
-                    let config = crate::stream::effective_config(&h, &launch)?;
-                    // HEVC or AV1 turned off for this device or game is not offered, so the
-                    // client takes the next codec it knows.
-                    let flags = crate::extensions::offered_codecs(&h, &config);
-                    let encryption_mode = crate::network::encryption_mode(&config, peer);
-                    let input_capabilities = butterpollo_win_io::input::capabilities(&config);
-                    #[cfg(windows)]
-                    if config.boolean("mouse", true)
-                        && config.boolean("native_pen_touch", true)
-                        && input_capabilities & 1 == 0
-                    {
-                        launch.warnings.set("input_touch_pen", "Touch and pen reach games as a mouse on this stream, because this Windows lacks the input they need. Update Windows, or turn off native pen and touch in Settings, Sound & controls on the PC.");
-                    }
-                    // The console says so for Game Mode, whose every stream is like that.
-                    #[cfg(target_os = "linux")]
-                    if config.boolean("mouse", true)
-                        && !butterpollo_win_io::game_mode::active()
-                        && ((config.boolean("native_pen_touch", true) && input_capabilities & 1 == 0)
-                            || (config.boolean("native_touchpad", true) && input_capabilities & 0x30 == 0))
-                    {
-                        launch.warnings.set("input_touch_pen", butterpollo_win_io::input::pointing_fallback());
-                    } else {
-                        launch.warnings.clear("input_touch_pen");
-                    }
-                    // Video encryption is offered unless turned off for this
-                    // network, and audio and video are required where mandatory.
-                    let mic = !launch.speakers_only() && takes_mic(&config, &media);
+                    let negotiate::Offer {
+                        config,
+                        flags,
+                        encryption_mode,
+                        input_capabilities,
+                        mic,
+                    } = negotiate::offer(&h, &launch, peer, &media)?;
                     // Probes are answered only for sessions offered roaming here.
                     launch
                         .roaming_offered
@@ -387,7 +340,7 @@ async fn connection(
                     if offers_invalidation(flags, backend, &config) {
                         body.extend_from_slice(b"a=x-nv-video[0].refPicInvalidation:1\r\n");
                     }
-                    if let Some(custom) = launch.options.get("surroundParams")
+                    if let Some(custom) = launch.options.surround_params.as_ref()
                         && butterpollo_media_policy::audio::OpusLayout::valid_custom(custom)
                     {
                         let normal_wire =
@@ -434,7 +387,7 @@ async fn connection(
                     // Only opt-in Nightjar launches using the ordinary link controller.
                     if config.link_rate_adaptation()
                         && !crate::stream::congestion_mode(&config).0
-                        && matches!(butterpollo_media_policy::rate_change::launch_choice(&launch.options), Ok(true))
+                        && matches!(butterpollo_media_policy::rate_change::launch_choice(launch.options.rate_change), Ok(true))
                     {
                         body.extend_from_slice(rubylight_protocol::control::PROGRESS_OFFER.as_bytes());
                         body.extend_from_slice(b"\r\n");
@@ -525,280 +478,37 @@ async fn connection(
                         launch_audio_channels,
                         req.headers.get("host").map(String::as_str),
                     );
-                    let config = crate::stream::effective_config(&h, &launch)?;
-                    // A host-wide cap (`max_stream_resolution`) codes a smaller
-                    // picture than the client asked for; the stream's display
-                    // keeps the size it asked for. The device and console say why.
-                    crate::stream::cap_stream_resolution(
-                        &mut negotiated,
-                        &config,
-                        &launch.warnings,
-                    );
-                    // The client's own picks, before host policy turns HDR off.
-                    crate::extensions::stream_offered(&h, &config, dolby, &launch)
-                        .check_announce(&negotiated)?;
-                    audio_check
-                        .take()
-                        .context("the ANNOUNCE's audio codec was not checked")??;
-                    let encryption_mode = crate::network::encryption_mode(&config, peer);
-                    let required_encryption = encryption_mode == 2;
-                    // The FEC and audio share of the client's bitrate is expected;
-                    // only a host cap is worth a warning.
-                    let uncapped = butterpollo_media_policy::stream_policy::uncapped_bitrate_kbps(
-                        &negotiated,
-                        launch.requested_rate,
-                        &config,
-                    );
-                    butterpollo_media_policy::stream_policy::apply(
-                        &mut negotiated,
-                        launch.requested_rate,
-                        &config,
-                    );
-                    butterpollo_media_policy::stream_policy::report_bitrate(
-                        &launch.warnings,
-                        uncapped,
-                        negotiated.bitrate_kbps,
-                        &format!(
-                            "Maximum bitrate (max_bitrate) is {} Kbps",
-                            config.integer("max_bitrate", 0)
-                        ),
-                    );
-                    butterpollo_media_policy::stream_policy::report_packet_size(&launch.warnings, &config);
-                    // A ten-bit format with `hdrMode=0` is ten-bit SDR, packed 4:4:4
-                    // included: its encoder codes SDR ten-bit either way and its
-                    // startup probe asks for `sdr_10bit`.
-                    if butterpollo_media_policy::stream_policy::infer_sdr_10bit(
-                        &mut negotiated,
-                        launch.ten_bit_sdr_requested(),
-                    ) {
-                        tracing::info!(
-                            client = %launch.client.name,
-                            codec = negotiated.codec,
-                            packed = negotiated.chroma_packing != 0,
-                            "ten-bit format requested with hdrMode=0; streaming ten-bit SDR"
-                        );
-                    }
-                    if negotiated.chroma_packing == 0 {
-                        butterpollo_media_policy::stream_policy::apply_color(&mut negotiated, &config);
-                    }
-                    butterpollo_media_policy::stream_policy::packed_drops_dolby_vision(
-                        &mut negotiated,
-                        &launch.warnings,
-                    );
-                    butterpollo_media_policy::stream_policy::packed_drops_hlg(
-                        &mut negotiated,
-                        &launch.warnings,
-                    );
-                    if let Err(err) = negotiated.validate() {
-                        if negotiated.chroma_packing != 0
-                            && format!("{err:#}").to_ascii_lowercase().contains("packed")
-                        {
-                            let detail = format!("{err:#}");
-                            code = 400;
-                            reason = "Packed 4:4:4 unavailable";
-                            body = reason.as_bytes().to_vec();
-                            tracing::warn!(
-                                client = %launch.client.name,
-                                %detail,
-                                "refusing stream: packed 4:4:4 unavailable"
-                            );
-                            h.record_launch_failure(&launch.client.uuid, &detail);
-                            return Ok(());
-                        }
-                        return Err(err);
-                    }
-                    negotiated.mic = mics.lock().unwrap().contains(&launch.id);
-                    if negotiated.mic
-                        && negotiated.encryption & butterpollo_session::mic::ENCRYPTION == 0
-                    {
-                        // As in Apollo: a microphone is never taken in the clear.
-                        negotiated.mic = false;
-                        launch.warnings.set("microphone", "Microphone off: the client sent it unencrypted. Update the client to one that encrypts its microphone.");
-                    }
-                    if !negotiated.mic {
-                        negotiated.mic_single_pkcs7 = false;
-                    }
-                    negotiated.vrr_low_latency |= launch.vrr_requested;
-                    let flags = h.codecs.load(std::sync::atomic::Ordering::Acquire);
-                    if let Some(message) = rtsp::codec_warning(
-                        config.get("encoder", "auto"),
-                        negotiated.codec,
-                        flags & 0x0780_0000 != 0,
-                    ) {
-                        launch.warnings.set("pyrowave_negotiation", message);
-                    } else {
-                        launch.warnings.clear("pyrowave_negotiation");
-                    }
-                    if negotiated.codec == 3 && !negotiated.pyrowave_records {
-                        launch.warnings.set("pyrowave_fec", "PyroWave adaptive FEC was not negotiated by the client; recovery protection is reduced. Use a compatible Nonary Moonlight client, or HEVC/AV1 on a lossy network.");
-                    }
-                    let bit = match (negotiated.codec, negotiated.ten_bit()) {
-                        (0, false) if negotiated.yuv444 => 0x40000,
-                        (1, false) if negotiated.yuv444 => 0x80000,
-                        (1, true) if negotiated.yuv444 => 0x100000,
-                        (2, false) if negotiated.yuv444 => 0x200000,
-                        (2, true) if negotiated.yuv444 => 0x400000,
-                        (0, false) => 1,
-                        (1, false) => 0x100,
-                        (1, true) => 0x200,
-                        (2, false) => 0x10000,
-                        (2, true) => 0x20000,
-                        (3, false) if negotiated.yuv444 => 0x1000000,
-                        (3, true) if negotiated.yuv444 => 0x4000000,
-                        (3, true) => 0x2000000,
-                        (3, false) => 0x800000,
-                        _ => 0,
-                    };
-                    match crate::network::unencrypted_internet_warning(
-                        encryption_mode,
+                    match negotiate::check(
+                        &h,
+                        &launch,
                         peer,
-                        negotiated.encryption,
-                    ) {
-                        Some(message) => launch.warnings.set("stream_unencrypted", message),
-                        None => launch.warnings.clear("stream_unencrypted"),
-                    }
-                    // Remote Input never opens an encoder. Moonlight's first video
-                    // packet comes from a stored 4:2:0 keyframe if it pings for one.
-                    let stored_frame = launch.role == butterpollo_session::session::Role::InputOnly
-                        && !negotiated.yuv444
-                        && negotiated.chroma_packing == 0
-                        && crate::stream::black_idr(negotiated.codec, negotiated.ten_bit()).is_some();
-                    let available = flags & bit != 0 || stored_frame;
-                    if required_encryption
-                        && (!launch.rtsp_encrypted || negotiated.encryption & 7 != 7)
+                        &mut negotiated,
+                        dolby,
+                        audio_check.take(),
+                        || mics.lock().unwrap().contains(&launch.id),
+                    )
+                    .await?
                     {
-                        code = 403;
-                        reason = "Required control, audio and video encryption was not negotiated";
-                        // The device reads why from `/serverinfo`, as for a refused launch.
-                        h.record_launch_failure(&launch.client.uuid, &encryption_refusal(peer));
-                    } else if (negotiated.ten_bit() && negotiated.codec == 0)
-                        || !available
-                        || butterpollo_media_policy::codec_support::turned_off(
-                            &config,
-                            negotiated.codec,
-                        )
-                    {
-                        code = 406;
-                        reason = "Requested codec is unavailable";
-                        // The RTSP reason line is fixed text: put the cause in
-                        // the log and in the launch warning the console shows.
-                        let detail = if available && negotiated.codec != 0 {
-                            butterpollo_media_policy::codec_support::turned_off_reason(
-                                negotiated.codec,
-                            )
-                        } else {
-                            butterpollo_media_policy::codec_support::refusal_for(
-                                &h.codec_missing.lock().unwrap(),
-                                negotiated.codec,
-                                negotiated.ten_bit(),
-                                negotiated.yuv444,
-                            )
-                        };
-                        tracing::warn!(codec = negotiated.codec, ten_bit = negotiated.ten_bit(), %detail, "refusing stream: requested codec is unavailable");
-                        h.record_launch_failure(&launch.client.uuid, &detail);
-                        note_codec_refusal(&launch.warnings, Some(detail));
-                        if negotiated.codec == 3 {
-                            h.stream_asks_pyrowave();
+                        Some(Refusal::Encryption) => {
+                            code = 403;
+                            reason = "Required control, audio and video encryption was not negotiated";
                         }
-                    } else {
+                        Some(Refusal::Codec) => {
+                            code = 406;
+                            reason = "Requested codec is unavailable";
+                        }
                         #[cfg(windows)]
-                        if let Some(detail) = h.display_codec_refusal(&launch, &config, &negotiated).await? {
+                        Some(Refusal::Display) => {
                             code = 406;
                             reason = "Requested codec is unavailable on this display";
-                            tracing::warn!(%detail, "refusing stream on a different graphics card");
-                            h.record_launch_failure(&launch.client.uuid, &detail);
-                            note_codec_refusal(&launch.warnings, Some(detail));
-                            return Ok(());
                         }
-                        let mut packed_refusal: Option<String> = None;
-                        if negotiated.chroma_packing != 0 {
-                            let mode = rubylight_protocol::packed444::mode_bit(
-                                negotiated.codec,
-                                negotiated.ten_bit(),
-                            );
-                            if h.packed_modes.load(std::sync::atomic::Ordering::Acquire) & mode == 0
-                            {
-                                packed_refusal = Some(
-                                    "requested packed codec or bit depth failed the host hardware probe"
-                                        .to_owned(),
-                                );
-                            } else {
-                                // Initialize the requested coded geometry and rate before accepting
-                                // PLAY, serialized against optional probes and active video streams.
-                                let probe_host = h.clone();
-                                let probe_config = config.clone();
-                                let probe_negotiated = negotiated.clone();
-                                #[cfg(windows)]
-                                let prepared = crate::state::display_codec::prepared_output(&launch);
-                                match tokio::task::spawn_blocking(move || {
-                                    #[cfg(windows)]
-                                    let probe_config = {
-                                        let mut selected = crate::win_bridge::probe_config(&probe_config, prepared.as_ref().map(|p| p.0)).into_owned();
-                                        if let Some((_, output)) = prepared {
-                                            selected.values.insert("output_name".into(), output);
-                                        }
-                                        selected
-                                    };
-                                    probe_host.probe_packed_for_announce(
-                                        &probe_config,
-                                        &probe_negotiated,
-                                        |cfg, neg, cancel| {
-                                            butterpollo_win_graphics::codec_probe::packed_with(
-                                                cfg,
-                                                neg,
-                                                cancel,
-                                                &crate::win_bridge::HostUserLauncher,
-                                            )
-                                        },
-                                    )
-                                })
-                                .await
-                                {
-                                    Ok(Ok(())) => {}
-                                    Ok(Err(error)) => {
-                                        packed_refusal = Some(format!(
-                                            "packed 4:4:4 probe failed for {}x{} at {} fps, {}-bit {}: {error:#}",
-                                            negotiated.width,
-                                            negotiated.height,
-                                            negotiated.fps,
-                                            if negotiated.ten_bit() { 10 } else { 8 },
-                                            if negotiated.codec == 2 { "AV1" } else { "HEVC" },
-                                        ));
-                                    }
-                                    Err(error) => {
-                                        packed_refusal = Some(format!(
-                                            "packed 4:4:4 probe did not finish: {error}"
-                                        ));
-                                    }
-                                }
-                            }
-                        }
-                        if let Some(detail) = packed_refusal {
-                            // Keep "packed" in the RTSP status reason so clients recognize
-                            // RtspError::PackedRefused and fall back cleanly without 4:4:4 (nightjar#331).
+                        Some(Refusal::Packed) => {
+                            // Keep "packed" in the RTSP status reason for Nightjar's fallback.
                             code = 400;
                             reason = "Packed 4:4:4 unavailable";
                             body = reason.as_bytes().to_vec();
-                            tracing::warn!(
-                                client = %launch.client.name,
-                                %detail,
-                                "refusing stream: packed 4:4:4 unavailable"
-                            );
-                            if !is_superseded(&h, &launch) {
-                                h.record_launch_failure(&launch.client.uuid, &detail);
-                            }
-                        } else {
-                            // A blocking packed 4:4:4 probe can take seconds: refresh the
-                            // RTSP lease for PLAY and reject if the launch was superseded
-                            // or canceled while probing.
-                            if negotiated.chroma_packing != 0 {
-                                h.sessions.lock().unwrap().claim(&launch.id)?;
-                            }
-                            // A retry that asks for an available codec drops the
-                            // refusal the earlier attempt left on this launch.
-                            note_codec_refusal(&launch.warnings, None);
-                            note_pyrowave_minimum(&launch.warnings, &negotiated);
-                            h.clear_failure(&launch.client.uuid);
+                        }
+                        None => {
                             headers.extend(
                                 butterpollo_media_policy::audio_passthrough::announce_response_headers(
                                     &negotiated,
@@ -816,7 +526,7 @@ async fn connection(
                 "PLAY" if req.target.contains("streamid=mic") => {}
                 "PLAY" => {
                     let config = configs.lock().unwrap().remove(&launch.id);
-                    let Some(mut config) = config else {
+                    let Some(config) = config else {
                         // Pre-GFE-3.22 stock Moonlight clients send separate PLAY requests for
                         // `streamid=video` then `streamid=audio`; answer the follow-up audio
                         // PLAY idempotently once active, while still rejecting duplicate `PLAY /`.
@@ -832,30 +542,10 @@ async fn connection(
                         }
                         anyhow::bail!("ANNOUNCE required before PLAY");
                     };
-                    let check = {
-                        let h = h.clone();
-                        tokio::task::spawn_blocking(move || {
-                            crate::nvhttp::check_streaming_session(&h, "rtsp_play")
-                        })
-                        .await
-                        .context("streaming session check task failed")?
-                    };
-                    if let Err(error) = check {
-                        let canceled = h.sessions.lock().unwrap().pending.remove(&launch.id);
+                    negotiate::start(&h, &launch, &media, config, "rtsp_play", || {
                         mics.lock().unwrap().remove(&launch.id);
-                        // Release only this pending attempt, outside session
-                        // locks and off the async worker. The app accepted by
-                        // HTTP remains resumable; other streams and app-scoped
-                        // leases keep ownership.
-                        if let Some(canceled) = canceled {
-                            tokio::task::spawn_blocking(move || drop(canceled));
-                        }
-                        return Err(error);
-                    }
-                    mics.lock().unwrap().remove(&launch.id);
-                    cap_pyrowave_packets(&mut config, launch.peer);
-                    let session = h.sessions.lock().unwrap().start(launch.clone(), config)?;
-                    media.start(h.clone(), session);
+                    })
+                    .await?;
                 }
                 "TEARDOWN" => {
                     configs.lock().unwrap().remove(&launch.id);
@@ -945,124 +635,10 @@ fn handshake_deadline(h: &Shared) -> Duration {
     let _ = h;
     HANDSHAKE_DEADLINE
 }
-/// The encoder packs PyroWave records on shard boundaries. Give it the same
-/// tunnel limit as the sender, or those boundaries and their parity are lost.
-/// Resolve the route at PLAY, before locking the session table.
-fn cap_pyrowave_packets(config: &mut Negotiated, peer: std::net::IpAddr) {
-    if config.codec == 3 {
-        config.packet_size = crate::video_send::tunnel_capped_packet_size(
-            config.packet_size,
-            config.encryption & 2 != 0,
-            peer,
-        );
-    }
-}
-/// The folder FFmpeg's libraries load from, or the reconnect matrix's failure to find it.
-fn ffmpeg_directory(h: &Shared) -> Result<std::path::PathBuf> {
-    #[cfg(any(test, feature = "test-support"))]
-    if h.reconnect_fixture()
-        .is_some_and(|f| f.ffmpeg_directory_unknown())
-    {
-        bail!("the test host's folder is unknown");
-    }
-    let _ = h;
-    crate::stream::audio_encoder::ffmpeg_directory()
-}
-fn offers_invalidation(
-    flags: u32,
-    backend: &str,
-    config: &butterpollo_config::config::Config,
-) -> bool {
-    flags & 0x40000000 != 0
-        && (backend == "nvenc"
-            || (cfg!(target_os = "linux") && backend == "software")
-            || (matches!(backend, "amf" | "qsv")
-                && butterpollo_media_policy::encoder_policy::amf_offers_invalidation(config)))
-}
-
 /// Whether the host's `DESCRIBE` advertises `0x5538` link notices: only when at least one
 /// host bitrate controller (`link_rate_adaptation` or `congestion_control`) is enabled.
 pub(crate) fn offers_link_notice(config: &butterpollo_config::config::Config) -> bool {
     config.link_rate_adaptation() || config.congestion_control()
-}
-/// Whether the host takes client microphones on this stream.
-fn takes_mic(config: &butterpollo_config::config::Config, media: &crate::stream::Media) -> bool {
-    config.boolean("stream_mic", true) && media.mic.is_some()
-}
-/// Why a stream that must be encrypted was refused, as the device shows it: the words of the
-/// same refusal at launch, for a device that asked for encryption there but not at ANNOUNCE.
-fn encryption_refusal(peer: SocketAddr) -> String {
-    let (network, setting) = if crate::network::peer_reach(peer) <= crate::network::Reach::Lan {
-        ("the local network", "Local network encryption")
-    } else {
-        ("the internet", "Internet encryption")
-    };
-    format!(
-        "this PC requires encrypted streams on {network} and this device did not turn encryption on: update its Moonlight app, or set {setting} to Optional (when supported) in the Rubylight console"
-    )
-}
-/// Whether `launch` was already replaced by a newer pending or live session of the same
-/// client and role, so its late RTSP failure must not overwrite the newer launch's state.
-fn is_superseded(h: &Shared, launch: &Launch) -> bool {
-    let sessions = h.sessions.lock().unwrap();
-    !sessions.pending.contains_key(&launch.id)
-        && !sessions.active.contains_key(&launch.id)
-        && (sessions
-            .pending
-            .values()
-            .any(|p| p.client.uuid == launch.client.uuid && p.role == launch.role)
-            || sessions.active.values().any(|s| {
-                !s.stopping()
-                    && s.launch.client.uuid == launch.client.uuid
-                    && s.launch.role == launch.role
-            }))
-}
-/// Show why a launch was refused for its codec, or drop that refusal once a
-/// later attempt on the same launch asks for something the host has.
-fn note_codec_refusal(warnings: &butterpollo_session::session::Warnings, refusal: Option<String>) {
-    match refusal {
-        Some(detail) => warnings.set("codec_unavailable", detail),
-        None => warnings.clear("codec_unavailable"),
-    }
-}
-/// Notes a PyroWave stream below the bitrate where the project's test scenes kept detail: the
-/// console card and the log say so, and the stream still starts. The floor is the same function
-/// link-rate adaptation stops at, so the two agree, and a client asking exactly the floor is not
-/// below it just because the picture gives up a few Mbps to sound and control.
-pub(crate) fn note_pyrowave_minimum(
-    warnings: &butterpollo_session::session::Warnings,
-    stream: &Negotiated,
-) {
-    if stream.codec != 3 {
-        warnings.clear("pyrowave_minimum");
-        return;
-    }
-    let floor = butterpollo_media_policy::link_rate::pyrowave_floor_kbps(stream);
-    let bitrate = stream.bitrate_kbps;
-    if bitrate >= floor {
-        warnings.clear("pyrowave_minimum");
-        return;
-    }
-    let minimum = butterpollo_media_policy::pyrowave::minimum_kbps(
-        stream.width,
-        stream.height,
-        stream.fps.saturating_mul(1000),
-    );
-    let detail = format!(
-        "PyroWave at {}x{} at {} fps is below the level where the project's test scenes kept detail: {} Mbps or more, and this stream gets {} Mbps. Text and textures may lose detail; raise the client bitrate with network headroom, lower the resolution or frame rate, or use HEVC or AV1.",
-        stream.width,
-        stream.height,
-        stream.fps,
-        minimum.div_ceil(1000),
-        bitrate.div_ceil(1000)
-    );
-    tracing::warn!(
-        bitrate_kbps = bitrate,
-        floor_kbps = floor,
-        minimum_kbps = minimum,
-        "PyroWave bitrate is below the level where the project's test scenes kept detail"
-    );
-    warnings.set("pyrowave_minimum", detail);
 }
 
 #[cfg(test)]

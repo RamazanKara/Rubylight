@@ -36,7 +36,7 @@ struct PreviousDisplay {
     device: String,
     idle: Option<std::time::Instant>,
     stream: butterpollo_media_policy::rtsp::Negotiated,
-    args: crate::nvhttp::Args,
+    display: butterpollo_session::session::DisplayRequest,
 }
 
 impl PreviousDisplay {
@@ -59,9 +59,12 @@ impl PreviousDisplay {
         else {
             return Ok(());
         };
-        let launch = crate::nvhttp::build_launch(
+        let launch = crate::launch::steps::build_launch(
             std::net::Ipv4Addr::LOCALHOST.into(),
-            &self.args,
+            &crate::launch::LaunchRequest {
+                display: self.display,
+                ..Default::default()
+            },
             client,
             app_id,
             butterpollo_session::session::Role::Stream,
@@ -330,13 +333,13 @@ impl<'a> Switch<'a> {
             .iter()
             .filter(|(_, (display, _))| !display.is_joined())
             .map(|(device, (display, idle))| {
-                let (stream, args) = display.paused_request();
+                let (stream, request) = display.paused_request();
                 PreviousDisplay {
                     host: std::sync::Arc::downgrade(h),
                     device: device.clone(),
                     idle: *idle,
                     stream,
-                    args,
+                    display: request,
                 }
             })
             .collect();

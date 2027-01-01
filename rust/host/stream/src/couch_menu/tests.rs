@@ -1146,10 +1146,7 @@ fn guest_rights_cover_an_earlier_monitor_without_disconnecting_the_other_screen(
     assert_eq!(disconnect().unwrap_err().code, ErrorCode::NoSession);
     assert!(!second.stopping());
     let mut pending = f.launch(client.clone(), Role::Stream);
-    pending.options.insert(
-        butterpollo_session::multiclient::LAUNCH_OPTION.into(),
-        "1".into(),
-    );
+    pending.options.guest = Some(1);
     f.host
         .sessions
         .lock()

@@ -1,16 +1,12 @@
 //! GameStream/Moonlight HTTP and HTTPS API routing, pairing, serverinfo, and app launch handlers.
 
 use crate::{
-    state::{AppStop, Launch, PendingPin, Session, Shared},
+    state::{Launch, PendingPin, Shared},
     tls::Connection,
 };
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, bail};
 #[cfg(not(any(test, feature = "test-support")))]
 use butterpollo_win_display::display::virtual_display_available;
-#[cfg(not(any(test, feature = "test-support")))]
-use butterpollo_win_io::process::ensure_streaming_session as ensure_windows_streaming_session;
-#[cfg(any(test, feature = "test-support"))]
-use test_support::ensure_streaming_session as ensure_windows_streaming_session;
 #[cfg(any(test, feature = "test-support"))]
 fn virtual_display_available() -> bool {
     false
@@ -23,17 +19,15 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use butterpollo_config::config::Config;
 use butterpollo_crypto::{crypto, pairing::Pairing};
 use butterpollo_session::{
     remote::{self, Control},
-    session::{Role, Transport},
+    session::Role,
     state::{App, Client, device_uuid},
 };
 use serde_json::json;
 use std::{
     collections::HashMap,
-    ops::ControlFlow,
     sync::Mutex,
     time::{Duration, Instant},
 };
@@ -58,14 +52,31 @@ pub use crate::clipboard_service::{
     ClipboardType, IMAGE_TURNS, ImageTurns, RefusalLog, UNPAIRED_REFUSAL_LOG_INTERVAL,
     UNPAIRED_REFUSAL_LOG_PEERS,
 };
+#[cfg(test)]
+use crate::device_access::CLIENT_NOT_PAIRED;
 pub use crate::device_access::{
     CLIENT_DISABLED, CLIENT_NOT_PERMITTED, VIEW, as_requested, authenticated, authenticated_viewer,
     end_all_devices, end_device, release_all_devices, release_device, remote_owner, same_device,
 };
 use crate::device_access::{
-    CLIENT_NOT_PAIRED, comes_back, mark_second_screen, note_client_agent, paired_connection,
-    switched_off,
+    comes_back, mark_second_screen, note_client_agent, paired_connection, switched_off,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub use crate::launch::keep_background_sound_off_the_pc;
+#[cfg(test)]
+use crate::launch::launch_app_error;
+#[cfg(test)]
+pub(crate) use crate::launch::steps::still_closing;
+pub use crate::launch::steps::{
+    CARD_HUNG, NOTHING_TO_RESUME, RESUME_GAME_CHANGED, STILL_CLOSING, WEBRTC_HELD_BY_OTHER,
+    check_background_mode,
+};
+#[cfg(any(test, feature = "test-support"))]
+pub use crate::launch::steps::{validate_background_launch, validate_launch_client};
+pub use crate::launch::{
+    APPLICATION_NOT_FOUND, WebRtcLaunch, WebRtcLaunchError, check_streaming_session, launch_webrtc,
+};
+use crate::launch::{LaunchRefusal, STARTUP_CODEC_WAIT, names_game, remote_game};
 #[cfg(test)]
 use crate::quit::quit_vacated_background;
 use crate::quit::{QUIT_REFUSED, game_target};
@@ -78,21 +89,15 @@ pub(crate) use crate::quit::{
 use clipboard_route::*;
 #[cfg(any(test, feature = "test-support"))]
 pub use clipboard_route::{clipboard_client, clipboard_write};
+#[cfg(any(test, feature = "test-support"))]
+pub use launch::start;
 use launch::*;
-pub use launch::{WebRtcLaunch, WebRtcLaunchError, check_streaming_session, launch_webrtc};
+pub use launch_steps::build_launch;
 #[cfg(any(test, feature = "test-support"))]
-pub use launch::{keep_background_sound_off_the_pc, start};
-pub(crate) use launch_steps::still_closing;
+pub use launch_steps::resolve_launch_app;
 use launch_steps::*;
-pub use launch_steps::{
-    CARD_HUNG, NOTHING_TO_RESUME, RESUME_GAME_CHANGED, STILL_CLOSING, WEBRTC_HELD_BY_OTHER,
-    build_launch, check_background_mode,
-};
 #[cfg(any(test, feature = "test-support"))]
-pub use launch_steps::{
-    build_launch_session, launch_response, resolve_launch_app, started, validate_background_launch,
-    validate_launch_client, validate_launch_request,
-};
+pub use launch_steps::{build_launch_session, launch_response, started, validate_launch_request};
 #[cfg(any(test, feature = "test-support"))]
 pub use pairing::pairing_id;
 use pairing::*;
@@ -106,11 +111,6 @@ pub(crate) use serverinfo::tests::serverinfo_xml;
 use serverinfo::*;
 
 pub type Args = HashMap<String, String>;
-/// How long discovery and launches wait for the startup encoder probe. Its
-/// standard codecs took 0.6–1.3 s to publish on test PCs; five seconds also
-/// cover a driver still starting with Windows. A probe stuck longer keeps
-/// each request for no more than that, where 2.2.1 waited ten seconds.
-const STARTUP_CODEC_WAIT: Duration = Duration::from_secs(5);
 /// `1` in `/serverinfo` when `currentgame`, and in a launch reply when the stream, is the PC's
 /// desktop: there is no game to quit. `/applist` marks such an app with `IsDesktop`. A client that
 /// finds neither takes the app for a game, as with an older host.
@@ -123,63 +123,9 @@ mod paired_routes_tests;
 mod remote_monitor_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
-#[derive(Debug)]
-struct LaunchFailure(u16, &'static str);
-impl std::fmt::Display for LaunchFailure {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.1)
-    }
-}
-impl std::error::Error for LaunchFailure {}
 /// [`CLIENT_DISABLED`] for a peer that only named the certificate, as plain `/pair` does: a
 /// certificate is no secret, so this doesn't say that the PC knows it.
 const CLIENT_MAY_BE_DISABLED: &str = "This PC did not accept this device. In the Rubylight console, open Devices. If this device is listed there, turn on Allow this device to connect.";
-pub const APPLICATION_NOT_FOUND: &str = "application not found";
-pub(crate) fn remote_game(h: &Shared) -> Option<butterpollo_session::remote::Game> {
-    let (id, name, owner, generation, desktop) =
-        h.current_app.lock().unwrap().as_ref().map(|app| {
-            (
-                app.id,
-                app.name.clone(),
-                app.owner.clone(),
-                app.generation.clone(),
-                app.is_only_desktop(),
-            )
-        })?;
-    // As the devices' app lists have it.
-    let id = h.app_id_now(id);
-    let uuid = h
-        .apps
-        .read()
-        .unwrap()
-        .iter()
-        .find(|app| app.id() == id)
-        .and_then(|app| app.extra.get("uuid"))
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("")
-        .to_owned();
-    Some(butterpollo_session::remote::Game {
-        app: butterpollo_session::remote::Entry {
-            id,
-            title: name,
-            uuid,
-            art_version: id.to_string(),
-            desktop,
-            ..Default::default()
-        },
-        owner,
-        generation,
-    })
-}
-/// Whether `requested` names the running game, also by an id its app had before: a device can have
-/// an older app list, and joining a game asks its owner whatever the device calls it.
-fn names_game(
-    h: &Shared,
-    requested: u32,
-    game: Option<&butterpollo_session::remote::Game>,
-) -> bool {
-    requested != 0 && game.is_some_and(|game| game.app.id == h.app_id_now(requested))
-}
 fn is_xml10_char(c: char) -> bool {
     matches!(
         c as u32,
@@ -217,14 +163,6 @@ pub fn xml(code: u16, fields: &[(&str, String)], error: Option<String>) -> Respo
         s,
     )
         .into_response()
-}
-fn stream_key_id(value: &str) -> Result<u32> {
-    // Android sends Java's signed random int; desktop clients can send the
-    // same 32 bits as an unsigned decimal. Both forms describe the same IV.
-    value
-        .parse::<u32>()
-        .or_else(|_| value.parse::<i32>().map(|id| id as u32))
-        .context("stream key ID must be a signed or unsigned 32-bit decimal integer")
 }
 pub fn router(h: Shared, https: bool) -> Router {
     router_with(h, https, None)
@@ -570,37 +508,11 @@ async fn bitrate(
     else {
         return failed(400, "Missing or invalid bitrate parameter");
     };
-    let matching: Vec<std::sync::Arc<Session>> = {
-        let sessions = h.sessions.lock().unwrap();
-        sessions
-            .active
-            .values()
-            .filter(|s| {
-                !s.stopping()
-                    && s.launch.role != Role::InputOnly
-                    && s.launch.client.uuid == client.uuid
-            })
-            .cloned()
-            .collect()
-    };
-    let fallback_cfg = h.config.read().unwrap().clone();
-    let mut count = 0;
-    let mut applied = 0;
-    for s in &matching {
-        let cfg =
-            crate::stream::effective_config(&h, &s.launch).unwrap_or_else(|_| fallback_cfg.clone());
-        let session_applied = butterpollo_media_policy::stream_policy::runtime_bitrate_kbps_for(
-            &cfg,
-            s.config.codec,
-            requested,
-        );
-        set_client_bitrate(s, requested, session_applied);
-        applied = session_applied;
-        count += 1;
-    }
-    if count == 0 {
+    let Some((applied, count)) =
+        crate::launch::bitrate::set_device_bitrate(&h, &client.uuid, requested)
+    else {
         return failed(404, "No active session for this client");
-    }
+    };
     tracing::info!(client = %client.name, requested, applied, "client set the stream bitrate");
     xml(
         200,
@@ -611,44 +523,7 @@ async fn bitrate(
         None,
     )
 }
-/// Runs a client's bitrate request on its stream, as `/bitrate` does:
-/// `applied` is `requested` capped by `max_bitrate` and the runtime cap
-/// ([`runtime_bitrate_kbps`](butterpollo_media_policy::stream_policy::runtime_bitrate_kbps),
-/// read before the sessions are locked). The stream's card says so, and the
-/// client's bitrate takes over from the host's own controllers.
-pub fn set_client_bitrate(s: &Session, requested: u32, applied: u32) {
-    s.set_client_encoder_bitrate(applied);
-    client_bitrate_set(s, requested, applied);
-}
-/// The stream card's notes once a client's bitrate is in force: `applied` is
-/// `requested` after the caps (Stream Doctor's step-down passes the same twice).
-pub fn client_bitrate_set(s: &Session, requested: u32, applied: u32) {
-    let reason =
-        butterpollo_media_policy::stream_policy::runtime_bitrate_cap_reason(s.config.codec);
-    butterpollo_media_policy::stream_policy::report_bitrate(
-        &s.launch.warnings,
-        requested,
-        applied,
-        &reason,
-    );
-    // The card warns about a PyroWave stream below the level where the project's test
-    // scenes kept detail at launch; a runtime change sets or clears it the same way.
-    // `applied` is the client's new rate itself, not scaled down from a launch setting.
-    let mut stream = s.config.clone();
-    stream.bitrate_kbps = applied;
-    stream.configured_bitrate_kbps = 0;
-    crate::rtsp_server::note_pyrowave_minimum(&s.launch.warnings, &stream);
-    let minimum = butterpollo_media_policy::link_rate::pyrowave_floor_kbps(&stream);
-    let recommended = butterpollo_media_policy::link_rate::pyrowave_recommended_kbps(&stream);
-    if s.config.codec == 3 && applied >= minimum && applied < recommended {
-        tracing::warn!(
-            bitrate_kbps = applied,
-            minimum_kbps = minimum,
-            recommended_kbps = recommended,
-            "PyroWave bitrate is below recommended: text and textures may lose detail. Quality depends on the picture; raise the bitrate in Moonlight with network headroom, or use HEVC or AV1"
-        );
-    }
-}
+pub use crate::launch::bitrate::{client_bitrate_set, set_client_bitrate};
 async fn abr(State(h): State<Shared>, Extension(c): Extension<Connection>) -> Response {
     if authenticated_viewer(&h, &c).is_err() {
         return axum::http::StatusCode::UNAUTHORIZED.into_response();

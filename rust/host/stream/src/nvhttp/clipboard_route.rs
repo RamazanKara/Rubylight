@@ -395,7 +395,7 @@ mod tests {
     use super::*;
     use crate::clipboard_service::FILE_TRANSFER_READS;
     use crate::state::{Session, test_support::Fixture};
-    use butterpollo_session::{multiclient::LAUNCH_OPTION, session::Role};
+    use butterpollo_session::session::Role;
 
     #[tokio::test]
     async fn a_slow_clipboard_upload_rechecks_access_before_writing() {
@@ -437,9 +437,7 @@ mod tests {
         let _monitor = f.session(client.clone(), Role::RemoteMonitor);
         // Guest session without KBM permission (or no matching guest record): refused.
         let mut guest_launch = f.launch(client.clone(), Role::Stream);
-        guest_launch
-            .options
-            .insert(LAUNCH_OPTION.into(), "999".into());
+        guest_launch.options.guest = Some(999);
         let guest_session = Session::new(guest_launch, Default::default());
         f.host
             .sessions

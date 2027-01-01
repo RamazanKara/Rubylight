@@ -1,6 +1,10 @@
 //! Unit tests for RTSP negotiation, error sanitization, and session warnings.
 
 use super::*;
+use crate::launch::{
+    bitrate::{note_codec_refusal, note_pyrowave_minimum},
+    negotiate::cap_pyrowave_packets,
+};
 use butterpollo_session::session::Warnings;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -565,4 +569,59 @@ async fn a_tailnet_launch_is_answered_only_for_its_own_device() {
     let answer = ask(Some(device)).await;
     assert!(answer.starts_with("RTSP/1.0 200 OK"), "{answer}");
     server.abort();
+}
+
+#[tokio::test]
+async fn describe_preserves_custom_surround_and_requires_the_rate_opt_in_for_progress() {
+    use butterpollo_media_policy::{audio::OpusLayout, extensions::LaunchSwitch};
+    use rubylight_protocol::control::PROGRESS_OFFER;
+    for (mode, choice, progress) in [
+        ("on", LaunchSwitch::On, true),
+        ("on", LaunchSwitch::Absent, false),
+        ("off", LaunchSwitch::On, false),
+        ("delay", LaunchSwitch::On, false),
+    ] {
+        let f = crate::state::test_support::Fixture::new();
+        let mut launch = f.launch(f.client(0), butterpollo_session::session::Role::Stream);
+        let custom = "85301456723";
+        launch.options.surround_params = Some(custom.into());
+        launch.options.rate_change = choice;
+        let server = Rtsp::new(&f.host, launch, &format!("bitrate_adaptation = {mode}\n"));
+        let text = server.describe().await;
+        assert!(text.starts_with("RTSP/1.0 200 "), "{text}");
+        let wire = OpusLayout::gfe_wire_surround_params(custom);
+        let prefix =
+            format!("a=fmtp:97 surround-params={wire}\r\na=fmtp:97 surround-params={custom}\r\n");
+        assert!(
+            text[text.find("a=fmtp:97").unwrap()..].starts_with(&prefix),
+            "{text}"
+        );
+        let shadow = crate::stream::congestion_mode(&f.host.config.read().unwrap()).1;
+        assert_eq!(
+            text.contains(PROGRESS_OFFER),
+            progress && !shadow,
+            "{mode} {choice:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_microphone_without_the_required_encryption_is_dropped_before_stream_start() {
+    let f = crate::state::test_support::Fixture::new();
+    f.host.codecs.store(1, std::sync::atomic::Ordering::Release);
+    let launch = f.launch(f.client(0), butterpollo_session::session::Role::Stream);
+    let id = launch.id.clone();
+    let warnings = launch.warnings.clone();
+    let server = Rtsp::new(
+        &f.host,
+        launch,
+        "stream_mic = true\nlan_encryption_mode = 0\n",
+    );
+    let setup = server.ask("SETUP", "streamid=mic", None).await;
+    assert!(setup.starts_with("RTSP/1.0 200 "), "{setup}");
+    let announced = server.announce("a=x-nv-video[0].clientViewportWd:1920\r\na=x-nv-video[0].clientViewportHt:1080\r\na=x-nv-video[0].maxFPS:60\r\na=x-nv-vqos[0].bitStreamFormat:0\r\na=x-ss-general.encryptionEnabled:0\r\n").await;
+    assert!(announced.starts_with("RTSP/1.0 200 "), "{announced}");
+    let streams = server.configs.lock().unwrap();
+    assert!(!streams[&id].mic && !streams[&id].mic_single_pkcs7);
+    assert!(warnings.snapshot().iter().any(|w| w.code == "microphone"));
 }

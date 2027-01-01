@@ -2,9 +2,7 @@
 //! clipboard (`clipboard_sync::tests::FAKE`).
 use super::*;
 use butterpollo_stream::stream::clipboard_sync::{Clipboard, tests::FAKE};
-use rubylight_protocol::clipboard_sync::{
-    CLIPBOARD_SYNC_MESSAGE_TYPE, Frame, KIND_TEXT, LAUNCH_PARAMETER,
-};
+use rubylight_protocol::clipboard_sync::{CLIPBOARD_SYNC_MESSAGE_TYPE, Frame, KIND_TEXT};
 
 /// Asks for clipboard sync on the pending `launch`, from a device of `perm`.
 fn ask(h: &Harness, launch: &Launch, perm: u32) -> Launch {
@@ -14,7 +12,7 @@ fn ask(h: &Harness, launch: &Launch, perm: u32) -> Launch {
         .values_mut()
         .find(|l| l.id == launch.id)
         .expect("launch must be pending");
-    pending.options.insert(LAUNCH_PARAMETER.into(), "1".into());
+    pending.options.extensions.clipboard_sync = true;
     pending.client.perm = perm;
     pending.clone()
 }

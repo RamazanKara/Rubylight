@@ -109,8 +109,7 @@ async fn only_a_stream_of_the_game_is_something_to_come_back_to() {
         |launch| launch.app_id += 1,
         // Its place says it ([`crate::multiclient`]).
         |launch| {
-            let guest = policy::LAUNCH_OPTION.into();
-            launch.options.insert(guest, "1".into());
+            launch.options.guest = Some(1);
         },
     ] {
         let mut launch = f.launch(phone.clone(), Role::Stream);

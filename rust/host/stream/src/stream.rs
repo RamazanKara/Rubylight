@@ -760,7 +760,7 @@ fn configure_video_fec_on_route(
         requested_fec.clamp(0, 80) as usize
     };
     // A client's `rlFecPercentage` was checked at /launch.
-    let choice = butterpollo_media_policy::extensions::fec_choice(&s.launch.options)?;
+    let choice = s.launch.options.extensions.fec.choice()?;
     let maximum = butterpollo_config::config::FEC_MAX_PERCENTAGE;
     let wired_lan_default = wired_lan_fec_default(
         s.config.codec,

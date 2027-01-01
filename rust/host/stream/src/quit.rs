@@ -3,7 +3,7 @@
 
 use crate::{
     device_access::same_device,
-    nvhttp::remote_game,
+    launch::remote_game,
     state::{AppStop, Sessions, Shared},
     workstation::games::IsolatedStart,
 };

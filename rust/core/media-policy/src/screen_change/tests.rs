@@ -53,6 +53,13 @@ fn a_launch_names_two_screens_or_none() {
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect::<std::collections::BTreeMap<_, _>>()
     };
+    let launch_screens = |options: &std::collections::BTreeMap<String, String>, size| {
+        super::launch_screens(
+            options.get(LAUNCH_PARAMETER).map(|s| s == "1"),
+            options.get(OTHER_PARAMETER).and_then(|s| parse_size(s)),
+            size,
+        )
+    };
     let both = [("rlScreenChange", "1"), ("rlOtherScreen", "2448x1848")];
     assert_eq!(launch_screens(&options(&both), COVER), Some([COVER, INNER]));
     assert_eq!(launch_screens(&options(&[]), COVER), None);

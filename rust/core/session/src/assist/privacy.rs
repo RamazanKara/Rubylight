@@ -109,12 +109,14 @@ const OWN_WORDS: [&str; 41] = [
 
 /// The parts of the host whose log lines an assistant may read, by module path. A
 /// new one belongs here only when no sentence of its log statements holds a name.
-const TRUSTED: [&str; 26] = [
+const TRUSTED: [&str; 28] = [
     "butterpollo_media_policy",
     "butterpollo_session::session",
     "butterpollo_stream::display_session",
     "butterpollo_stream::pyrowave_send",
     "butterpollo_stream::rtsp_server",
+    "butterpollo_stream::launch::bitrate",
+    "butterpollo_stream::launch::negotiate",
     "butterpollo_stream::session_control",
     "butterpollo_stream::stall_watch",
     "butterpollo_stream::state::codec_probe",

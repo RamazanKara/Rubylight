@@ -1631,16 +1631,16 @@ mod drop_outside_lock_tests {
             "stop_app must take audio out of app_audio before dropping"
         );
 
-        let launch = include_str!("../nvhttp/launch.rs").replace("\r\n", "\n");
+        let launch = include_str!("../launch.rs").replace("\r\n", "\n");
         assert!(
             !launch.contains("let _ = h.app_display.lock().unwrap().remove("),
-            "nvhttp/launch.rs must bind and drop removed app_display outside the lock"
+            "launch.rs must bind and drop removed app_display outside the lock"
         );
 
-        let launch_steps = include_str!("../nvhttp/launch_steps.rs").replace("\r\n", "\n");
+        let launch_steps = include_str!("../launch/steps.rs").replace("\r\n", "\n");
         assert!(
             !launch_steps.contains("*h.app_audio.lock().unwrap() = Some("),
-            "nvhttp/launch_steps.rs must replace app_audio and drop previous outside the lock"
+            "launch/steps.rs must replace app_audio and drop previous outside the lock"
         );
         let retain = &launch_steps[launch_steps.find("fn retain_display(").unwrap()..];
         let retain = &retain[..retain.find("\n}\n").unwrap()];
@@ -1648,7 +1648,7 @@ mod drop_outside_lock_tests {
             retain.contains("let previous = h\n        .app_display")
                 && retain.contains("drop(previous);")
                 && launch_steps.matches(".insert(launch.client.uuid").count() == 1,
-            "nvhttp/launch_steps.rs must bind app_display.insert return value and drop outside the lock"
+            "launch/steps.rs must bind app_display.insert return value and drop outside the lock"
         );
 
         let setup = include_str!("../stream/video/setup.rs").replace("\r\n", "\n");
@@ -1665,7 +1665,7 @@ mod drop_outside_lock_tests {
         );
 
         // #217: displays must drop strictly before audio in stop_app, reap_paused_display,
-        // runtime::release_displays, and nvhttp/launch_steps.rs (AppStop::Replaced).
+        // runtime::release_displays, and launch/steps.rs (AppStop::Replaced).
         assert!(
             stop_app.contains("drop_displays_then_audio("),
             "stop_app must drop displays before audio via drop_displays_then_audio"
@@ -1681,7 +1681,7 @@ mod drop_outside_lock_tests {
         assert!(
             !launch_steps.contains("drop((audio, displays))")
                 && launch_steps.contains("drop_displays_then_audio("),
-            "nvhttp/launch_steps.rs must drop displays before audio via drop_displays_then_audio"
+            "launch/steps.rs must drop displays before audio via drop_displays_then_audio"
         );
         let reap = &lifecycle[lifecycle.find("pub fn reap_paused_display(").unwrap()
             ..lifecycle.find("fn reap_idle_audio(").unwrap()];

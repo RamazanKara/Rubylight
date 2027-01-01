@@ -13,6 +13,36 @@ use std::{
     time::Duration,
 };
 
+impl crate::launch::LaunchRequest {
+    // Commands parse some of these again and expose the original spelling, including
+    // negative Java speaker masks. Never pass any other client values to a process.
+    pub(crate) fn process_args(&self) -> HashMap<String, String> {
+        let mut args = HashMap::new();
+        for (key, value) in [
+            ("mode", &self.mode),
+            ("scaleFactor", &self.scale_factor),
+            ("surroundAudioInfo", &self.surround_audio_info),
+            ("surroundParams", &self.surround_params),
+            ("gcmap", &self.gcmap),
+            ("psmap", &self.psmap),
+        ] {
+            if let Some(value) = value {
+                args.insert(key.into(), value.clone());
+            }
+        }
+        for (name, enabled) in [
+            ("hdrMode", self.hdr == Some(true)),
+            ("localAudioPlayMode", self.host_audio),
+            ("sops", self.sops),
+        ] {
+            if enabled {
+                args.insert(name.into(), "1".into());
+            }
+        }
+        args
+    }
+}
+
 /// Sanitizes an application display name before placing it in `SUNSHINE_APP_NAME` /
 /// `APOLLO_APP_NAME`, which `expand()` substitutes into `cmd.exe` command templates.
 /// Matches `butterpollo_crypto::pairing::command_device_name` by replacing shell

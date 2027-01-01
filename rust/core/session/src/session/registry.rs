@@ -596,9 +596,7 @@ mod tests {
         let peer = IpAddr::V4(Ipv4Addr::LOCALHOST);
         let owner = test_launch("owner-s", "owner", peer);
         let mut guest = test_launch("guest-s", "guest", peer);
-        guest
-            .options
-            .insert(crate::multiclient::LAUNCH_OPTION.into(), "1".into());
+        guest.options.guest = Some(1);
         let _ = sessions.queue(owner.clone()).unwrap();
         let _ = sessions.queue(guest.clone()).unwrap();
         assert_eq!(sessions.launching_devices(), ["owner".to_owned()].into());
@@ -696,15 +694,11 @@ mod tests {
         let peer = IpAddr::V4(Ipv4Addr::LOCALHOST);
 
         let mut guest = test_launch("guest-s", "guest", peer);
-        guest
-            .options
-            .insert(crate::multiclient::LAUNCH_OPTION.into(), "1".into());
+        guest.options.guest = Some(1);
 
         let mut guest_room = test_launch("room-s", "room-host", peer);
         guest_room.transport = Transport::WebRtc;
-        guest_room
-            .options
-            .insert(super::super::GUEST_ROOM_OPTION.into(), "1".into());
+        guest_room.options.guest_room = true;
 
         let _ = sessions.queue(guest.clone()).unwrap();
         let _ = sessions.queue(guest_room.clone()).unwrap();

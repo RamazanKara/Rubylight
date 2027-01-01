@@ -61,19 +61,13 @@ pub struct LaunchRequest {
     pub scale_factor: Option<String>,
     pub controllers: Option<String>,
     pub gcmap: Option<String>,
-    pub remote_controllers: Option<String>,
+    pub stock_controllers: Option<String>,
+    pub gamepad: Option<&'static str>,
     pub psmap: Option<String>,
     pub options: Args,
     pub log_parameters: Option<LogParameters>,
 }
 impl LaunchRequest {
-    fn stock_bitmap_spec(&self) -> Option<String> {
-        crate::controller_sessions::stock_bitmap_spec(
-            self.gcmap.as_deref(),
-            self.remote_controllers.as_deref(),
-            self.psmap.as_deref(),
-        )
-    }
     // Commands parse some of these again and expose the original spelling, including
     // negative Java speaker masks. Never pass any other client values to a process.
     fn process_args(&self) -> Args {
@@ -1055,7 +1049,7 @@ pub(crate) fn launch_back_half(
                     return Err(error);
                 }
             }
-        } else if let Some(spec) = args.stock_bitmap_spec() {
+        } else if let Some(spec) = args.stock_controllers.as_deref() {
             // Stock Moonlight sends `gcmap` / `remoteControllersBitmap` (and optional `psmap`):
             // pre-attach those controllers best-effort when controller types are unambiguous
             // (explicit `psmap` or fixed host gamepad profile) with a short timeout so launches
@@ -1063,7 +1057,7 @@ pub(crate) fn launch_back_half(
             match crate::controller_sessions::prepare_best_effort(
                 h,
                 &launch,
-                &spec,
+                spec,
                 args.psmap.is_some(),
             ) {
                 Ok(prepared) => prepared,

@@ -399,6 +399,7 @@ pub fn build_launch(
         audio_preparation: Default::default(),
         options: butterpollo_session::session::LaunchOptions {
             display: args.display.clone(),
+            gamepad: args.gamepad,
             mic_only: args.mic_only,
             speakers_only: args.speakers_only,
             audio: args.audio.clone(),
@@ -1250,7 +1251,8 @@ fn two_controllers(args: &LaunchRequest) -> bool {
     if let Some(value) = args.controllers.as_ref() {
         return value.contains(',');
     }
-    args.stock_bitmap_spec()
+    args.stock_controllers
+        .as_deref()
         .is_some_and(|spec| spec.contains(','))
 }
 

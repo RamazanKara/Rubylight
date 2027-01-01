@@ -151,6 +151,7 @@ pub struct DisplayRequest {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LaunchOptions {
     pub display: DisplayRequest,
+    pub gamepad: Option<&'static str>,
     pub mic_only: bool,
     pub speakers_only: bool,
     pub audio: butterpollo_media_policy::audio_dsp::LaunchChoices,

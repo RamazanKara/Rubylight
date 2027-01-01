@@ -66,7 +66,15 @@ pub(crate) fn request(args: &Args) -> LaunchRequest {
         scale_factor: get("scaleFactor"),
         controllers: get("rlControllers"),
         gcmap: get("gcmap"),
-        remote_controllers: get("remoteControllersBitmap"),
+        stock_controllers: crate::controller_sessions::stock_bitmap_spec(
+            args.get("gcmap").map(String::as_str),
+            args.get("remoteControllersBitmap").map(String::as_str),
+            args.get("psmap").map(String::as_str),
+        ),
+        gamepad: rubylight_protocol::gamepad_override::parse_gamepad_choice(
+            args.get(rubylight_protocol::gamepad_override::GAMEPAD_PARAMETER)
+                .map(String::as_str),
+        ),
         psmap: get("psmap"),
         options: args
             .iter()

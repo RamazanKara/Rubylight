@@ -76,6 +76,6 @@ impl Transfer {
             data.seconds.extend_from_slice(&c.seconds);
             data.lost = c.finished.unwrap_or_default();
         }
-        data.archive(i64::from(s.elapsed_ms) * 1000, s.stop)
+        data.archive(i64::from(s.elapsed_ms) * 1000, s.stop, 7)
     }
 }

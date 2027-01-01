@@ -8,7 +8,7 @@ use std::io::{Cursor, Write};
 use zip::{ZipWriter, write::SimpleFileOptions};
 
 impl Data {
-    pub fn archive(&self, elapsed: i64, stop: u8) -> Option<Vec<u8>> {
+    pub fn archive(&self, elapsed: i64, stop: u8, partial: u8) -> Option<Vec<u8>> {
         let header = Device::header();
         let mut csv = Vec::new();
         let mut count = 0;
@@ -31,7 +31,7 @@ impl Data {
             seconds.push_str(&line);
         }
         let manifest=serde_json::json!({
-            "major":MAJOR,"dictionary":1,"device":1,"clock":0,"stop":stop,"partial":6,
+            "major":MAJOR,"dictionary":1,"device":1,"clock":0,"stop":stop,"partial":partial,
             "elapsed_us":elapsed,"duration_us":elapsed.min(WINDOW_US),"quota":u8::from(count<self.pictures.len()),
             "host_lost":0,"device_lost":self.lost,"device_rows":count,"host_rows":0
         }).to_string();
@@ -138,7 +138,7 @@ pub(super) fn run(tap: Arc<Tap>, shared: &Mutex<Ui>, events: &AtomicU8, rx: Rece
                 shared.lock().unwrap().view.saving = true;
                 let file = report
                     .as_ref()
-                    .and_then(|d| d.archive(i64::from(state.elapsed) * 1000, reason))
+                    .and_then(|d| d.archive(i64::from(state.elapsed) * 1000, reason, 6))
                     .and_then(|b| publish(dir, &b).ok());
                 state.failed = file.is_none();
                 shared.lock().unwrap().saved = file;
@@ -150,7 +150,7 @@ pub(super) fn run(tap: Arc<Tap>, shared: &Mutex<Ui>, events: &AtomicU8, rx: Rece
             shared.lock().unwrap().view = state;
             let file = report
                 .as_ref()
-                .and_then(|d| d.archive(i64::from(state.elapsed) * 1000, reason));
+                .and_then(|d| d.archive(i64::from(state.elapsed) * 1000, reason, 6));
             state.bytes = file.as_ref().map_or(0, |f| f.len() as u32);
             state.phase = Some(if file.is_some() {
                 Phase::Ready

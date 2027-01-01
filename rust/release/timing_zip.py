@@ -199,7 +199,8 @@ def display(report):
     print(f"{report['abandoned']} abandoned on the PC, {report['dropped']} device drops, {report['skipped']} skipped, {report['repaired']} needed repair.")
     if m.get('partial'):
         print({1: 'No device consent response.', 2: 'Device declined.', 3: 'PC-only pickup.',
-               4: 'Device joined after recording began.', 5: 'Incomplete device coverage.'}
+               4: 'Device joined after recording began.', 5: 'Incomplete device coverage.',
+               6: 'PC did not participate.', 7: 'Transfer interrupted. Only device timings are included.'}
               .get(m['partial'], 'Incomplete coverage.'))
     if m.get('quota'):
         print('The size limit shortened the window.')

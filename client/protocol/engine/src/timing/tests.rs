@@ -83,7 +83,7 @@ fn timing_report_uses_callback_only_on_confirmed_frames() {
         let rows = w.finish(&[], None, 40);
         assert_eq!(rows.pictures[0].outcome, status);
         assert_eq!(rows.pictures[0].render_us.is_some(), shown);
-        let zip = rows.archive(40, 1).unwrap();
+        let zip = rows.archive(40, 1, 6).unwrap();
         assert!(zip.starts_with(b"PK"));
     }
 }
@@ -191,7 +191,7 @@ fn timing_report_device_zip_contains_only_relative_numbers() {
             },
             base + 13,
         );
-        w.finish(&[], None, base + 20).archive(20, 1).unwrap()
+        w.finish(&[], None, base + 20).archive(20, 1, 6).unwrap()
     };
     let bytes = create(8800471222, 334453);
     assert_eq!(bytes, create(6771147222, 400022));

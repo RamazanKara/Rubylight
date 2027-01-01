@@ -230,6 +230,12 @@ pub fn start_stream<P: DeviceProtocol>(
     let plain = matches!(control, None | Some(Control::Resume | Control::RunningGame))
         && !request.input_only
         && !request.remote_monitor;
+    // A seat beside another person's desktop is not a request to join
+    // their desktop. Bind it before the launch waits for the transition.
+    let returning = (plain
+        && (resume || matches!(control, Some(Control::Resume | Control::RunningGame))))
+    .then(|| held_coop_for(&h, &client, active.as_ref()))
+    .flatten();
     let mut gate_attempts = 0u8;
     let (guest, transition) = loop {
         let active_now = remote_game(&h);
@@ -237,10 +243,11 @@ pub fn start_stream<P: DeviceProtocol>(
             || matches!(control, Some(Control::Resume | Control::RunningGame))
             || names_running(active_now.as_ref());
         // These two tiles only disconnect the caller's own peripheral session.
-        let guest = if matches!(
-            control,
-            Some(Control::DisconnectMonitor | Control::DisconnectInput)
-        ) {
+        let guest = if returning.is_some()
+            || matches!(
+                control,
+                Some(Control::DisconnectMonitor | Control::DisconnectInput)
+            ) {
             None
         } else {
             match h.device_guests.gate(
@@ -265,7 +272,11 @@ pub fn start_stream<P: DeviceProtocol>(
         let joins_now = resume
             || matches!(control, Some(Control::Resume | Control::RunningGame))
             || names_running(remote_game(&h).as_ref());
-        if guest.is_none() && plain && joins_now && h.device_guests.requires_guest_gate(&h, &client)
+        if returning.is_none()
+            && guest.is_none()
+            && plain
+            && joins_now
+            && h.device_guests.requires_guest_gate(&h, &client)
         {
             drop(transition);
             gate_attempts += 1;
@@ -387,9 +398,14 @@ pub fn start_stream<P: DeviceProtocol>(
         let (role, app, app_id, coop) = timed("app lookup", || {
             resolve_launch_app(&h, &request, &client, requested, control, owner, resume)
         })?;
+        if returning.is_some() && returning != held_coop_for(&h, &client, remote_game(&h).as_ref())
+        {
+            bail!(NOTHING_TO_RESUME);
+        }
         // A library reload inside resolve_launch_app can change the target
         // after admission. Never turn that change into an unapproved join.
-        if guest.is_none()
+        if returning.is_none()
+            && guest.is_none()
             && plain
             && role == Role::Stream
             && names_game(&h, app_id, remote_game(&h).as_ref())
@@ -546,6 +562,32 @@ impl std::fmt::Display for LaunchRefusal {
     }
 }
 impl std::error::Error for LaunchRefusal {}
+/// The game this device can resume when its usual game is absent. Never
+/// replace its desktop, a guest's return path, or a remote monitor. The
+/// slot and the launcher use the same permission and lifetime checks.
+pub fn held_coop_for(
+    h: &Shared,
+    client: &Client,
+    game: Option<&remote::Game>,
+) -> Option<(u32, rubylight_native_api::session::GameTarget)> {
+    let seat = h.nucleus.held_coop(client)?;
+    if remote_owner(h, &client.uuid) != remote::Owner::None
+        || crate::invites::invited(client).is_some()
+        || game.is_some_and(|game| {
+            same_device(&game.owner, &client.uuid)
+                || crate::device_access::comes_back(h, client, &game.generation)
+                || h.confirmations.lock().unwrap().active(
+                    &client.uuid,
+                    remote::Confirmation::Replace,
+                    &game.generation,
+                )
+        })
+    {
+        return None;
+    }
+    Some(seat)
+}
+
 pub fn remote_game(h: &Shared) -> Option<butterpollo_session::remote::Game> {
     let (id, name, owner, generation, desktop) =
         h.current_app.lock().unwrap().as_ref().map(|app| {

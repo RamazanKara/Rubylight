@@ -528,6 +528,13 @@ pub fn quit_separate(
         .into_iter()
         .find(|p| p.client == client && p.id == *id && p.app_id == target.app_id)
         .ok_or(Refusal::NoSession)?;
+    if !player.held && !player.background {
+        return h
+            .nucleus
+            .release_held_coop(&player)
+            .then_some(())
+            .ok_or(Refusal::NoSession);
+    }
     stop_player(h, &player, false);
     Ok(())
 }
@@ -572,6 +579,46 @@ pub enum QuitOutcome {
     Busy,
 }
 
+/// For a held co-op game the confirmation names the original stream.
+/// Check it again under the transition, before any foreground side effect.
+fn held_player(h: &Shared, client: &str) -> Option<crate::nucleus::PlayerLaunch> {
+    let player = h
+        .nucleus
+        .player_launches()
+        .into_iter()
+        .find(|p| p.client == client && !p.background && !p.held)?;
+    let paired = h
+        .paired
+        .read()
+        .unwrap()
+        .clients
+        .iter()
+        .find(|c| c.uuid == client)?
+        .clone();
+    let (session, target) = crate::launch::held_coop_for(h, &paired, remote_game(h).as_ref())?;
+    (session == player.session && target.generation == player.id).then_some(player)
+}
+
+pub(crate) fn quit_held(
+    h: &Shared,
+    client: &str,
+    target: &rubylight_native_api::session::GameTarget,
+) -> Option<QuitOutcome> {
+    if target.separate || target.returns != 0 {
+        return None;
+    }
+    let player = held_player(h, client)?;
+    if target.app_id != player.app_id || target.generation != player.id {
+        return None;
+    }
+    let _turn = h.launch_transition.lock().unwrap();
+    Some(if h.nucleus.release_held_coop(&player) {
+        QuitOutcome::Done
+    } else {
+        QuitOutcome::Changed
+    })
+}
+
 /// Ends the one game that `target` names, for the device `client`.
 pub fn quit_named(
     h: &Shared,
@@ -583,6 +630,9 @@ pub fn quit_named(
             Ok(()) => QuitOutcome::Done,
             Err(_) => QuitOutcome::Changed,
         };
+    }
+    if let Some(outcome) = quit_held(h, client, target) {
+        return outcome;
     }
     // Don't cancel a launch that holds the transition. It can already be
     // starting a different game. Compare before any side effects.
@@ -647,6 +697,23 @@ pub fn quit_running(h: &Shared, client: &str, target: Option<QuitTarget>) -> Qui
     let Some(target) = target else {
         return QuitOutcome::Busy;
     };
+    // A legacy /cancel carries no generation. Only the held player in
+    // the receipt snapshot can give up a seat. Never fall through to an
+    // unrelated desktop if it expired while this request waited.
+    if let Some(previous) = target
+        .players
+        .iter()
+        .find(|p| p.client == client && !p.held && !p.background)
+        && target.matches(h)
+        && let Some(player) = held_player(h, client)
+    {
+        let _turn = h.launch_transition.lock().unwrap();
+        return if previous.id == player.id && h.nucleus.release_held_coop(&player) {
+            QuitOutcome::Done
+        } else {
+            QuitOutcome::Changed
+        };
+    }
     if target.quit_isolated(h, client, false) {
         return QuitOutcome::Done;
     }

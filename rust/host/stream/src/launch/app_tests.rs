@@ -346,3 +346,92 @@ fn speakers_only_respects_the_pcs_audio_source_and_mute() {
         assert!(crate::stream::check_speakers(&Config::parse(line).unwrap()).is_err());
     }
 }
+
+/// A retained co-op seat has the ordinary Resume and Quit controls. A
+/// console-started game can even be absent from the device's library.
+#[test]
+fn coop_resume_and_both_quits_can_only_reach_the_devices_held_seat() {
+    use crate::{
+        nucleus::{self, Admission, Game},
+        quit::{self, QuitOutcome, QuitTarget},
+        state::test_support::Fixture,
+    };
+    use butterpollo_session::remote::Owner;
+    for named in [false, true] {
+        let f = Fixture::new();
+        let h = &f.host;
+        let client = f.client(u32::MAX);
+        let mut other = client.clone();
+        other.uuid = "another".into();
+        h.nucleus
+            .use_pc(std::sync::Arc::new(nucleus::fake::Pc::installed()));
+        let mut app = h.apps.read().unwrap()[0].clone();
+        app.name = "Portal 2".into();
+        app.cmd = format!("\"{}\"", nucleus::fake::EXE);
+        app.computed_id = None;
+        *h.apps.write().unwrap() = vec![app.clone()];
+        let coop = h.nucleus.entries(&[app], "").remove(0);
+        let launch = "fedcba98-7654-4321-8123-678901abcdef";
+        let admit = |client, launch, coop| {
+            h.nucleus.admit(Admission {
+                client,
+                launch,
+                game: Game::Coop(coop),
+                size: (1920, 1080),
+                config: &h.config_snapshot(),
+                warnings: Default::default(),
+                release_parked: &|| Ok(()),
+                instances: None,
+            })
+        };
+        let seat = admit(&client, launch, &coop).unwrap();
+        let other_seat = admit(&other, "other", &coop).unwrap();
+        let resume =
+            |client| resolve_launch_app(h, &Default::default(), client, 0, None, Owner::None, true);
+        h.nucleus.leave(seat, launch);
+        let (_, target) = super::held_coop_for(h, &client, None).unwrap();
+        assert_eq!(target.app_id, coop.id());
+        assert_eq!(target.generation, launch);
+        assert!(target.is_valid() && !target.separate);
+        assert!(resume(&other).is_err());
+        let (_, _, id, returned) = resume(&client).unwrap();
+        assert_eq!(id, coop.id());
+        let returned = returned.unwrap();
+        assert_eq!(returned.joined_session, Some(seat.session));
+        let receipt = QuitTarget::capture(h);
+        assert_eq!(admit(&client, "new", &returned).unwrap().slot, seat.slot);
+        assert!(matches!(
+            quit::quit_named(h, &client.uuid, &target),
+            QuitOutcome::Changed
+        ));
+        let _ = quit::quit_running(h, &client.uuid, receipt);
+        assert!(
+            h.nucleus
+                .player_launches()
+                .iter()
+                .any(|p| p.id == "new" && p.held)
+        );
+        h.nucleus.leave(seat, "new");
+        running_app(&f, &client.uuid);
+        assert!(super::held_coop_for(h, &client, super::remote_game(h).as_ref()).is_none());
+        assert!(resume(&client).unwrap().3.is_none());
+        h.current_app.lock().unwrap().take();
+        let (_, target) = super::held_coop_for(h, &client, None).unwrap();
+        let outcome = if named {
+            quit::quit_named(h, &client.uuid, &target)
+        } else {
+            quit::quit_running(h, &client.uuid, QuitTarget::capture(h))
+        };
+        assert!(matches!(outcome, QuitOutcome::Done));
+        assert!(resume(&client).is_err());
+        assert!(admit(&client, "stale", &returned).is_err());
+        assert_eq!(
+            h.nucleus
+                .instance(other_seat.session)
+                .unwrap()
+                .session(|s| s.slot_of(&other.uuid)),
+            Some(other_seat.slot)
+        );
+        assert_eq!(h.nucleus.player_launches().len(), 1);
+    }
+}

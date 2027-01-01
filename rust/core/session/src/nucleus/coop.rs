@@ -230,6 +230,12 @@ impl Session {
             .position(|s| s.seat.as_ref().is_some_and(|seat| seat.device == device))
     }
 
+    /// The owner may return even with Join co-op disabled. This is the
+    /// same permission for the Resume button and the actual admission.
+    pub fn allows_join(&self, device: &str, permitted: bool) -> bool {
+        permitted || self.owner.as_deref() == Some(device)
+    }
+
     /// Take a slot, or return to the device's own. `permitted` is the
     /// device's Join co-op permission; only the session's owner needs none to
     /// return, so taking the permission away also keeps a joined player from
@@ -237,7 +243,7 @@ impl Session {
     /// its title.
     pub fn join(&mut self, device: &str, name: &str, permitted: bool) -> Result<Joined, Refused> {
         let seated = self.slot_of(device);
-        if !permitted && self.owner.as_deref() != Some(device) {
+        if !self.allows_join(device, permitted) {
             return Err(Refused::NotPermitted);
         }
         let title = self.title.clone();

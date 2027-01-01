@@ -297,6 +297,23 @@ pub fn resolve_launch_app(
         "a remote monitor or remote input session needs the launch permission"
     );
     let app_id = if resume {
+        if role == Role::Stream
+            && owner == remote::Owner::None
+            && let Some((session, target)) = held_coop_for(h, client, remote_game(h).as_ref())
+        {
+            let apps = h.apps.read().unwrap().clone();
+            let configured = crate::nucleus::configured(&h.config.read().unwrap());
+            let Some(mut coop) =
+                h.nucleus
+                    .resolve_launch(&apps, &configured, target.app_id, client)
+            else {
+                bail!(NOTHING_TO_RESUME);
+            };
+            // Even a visible library entry must not start a new game when
+            // the seat expires between resolution and admission.
+            coop.joined_session = Some(session);
+            return Ok((role, Some(coop.app.clone()), target.app_id, Some(coop)));
+        }
         let game = h.current_app.lock().unwrap().as_ref().map(|a| a.id);
         if owner == remote::Owner::Monitor {
             role = Role::RemoteMonitor;

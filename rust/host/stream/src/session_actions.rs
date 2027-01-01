@@ -235,6 +235,12 @@ pub fn close_named_game(
     if target.separate {
         return crate::quit::quit_separate(h, &client.uuid, target).map_err(Failure::from);
     }
+    if let Some(outcome) = crate::quit::quit_held(h, &client.uuid, target) {
+        return match outcome {
+            crate::quit::QuitOutcome::Done => Ok(()),
+            _ => Err(butterpollo_session::session_state::Refusal::NoSession.into()),
+        };
+    }
     h.close_game_for(&client.uuid, CloseGame::Confirmed(target))
         .map(drop)
         .map_err(Failure::from)

@@ -270,3 +270,28 @@ fn second_screen_cannot_claim_a_coop_slot_via_registry_join() {
         "second screen must not reserve a free co-op slot"
     );
 }
+
+#[test]
+fn only_an_away_players_previous_stream_can_resume_until_its_deadline() {
+    let (_, registry, _, client, seat) = first_player();
+    let mut second = client.clone();
+    second.uuid = "B".into();
+    assert!(registry.held_coop(&client).is_none());
+    registry.join(seat.session, &second).unwrap();
+    assert!(registry.held_coop(&second).is_none());
+    registry.leave(seat, "a");
+    let held = registry.held_coop(&client).unwrap();
+    assert_eq!(held.0, seat.session);
+    assert_eq!(held.1.generation, "a");
+    let mut revoked = client.clone();
+    revoked.perm = 0;
+    assert!(registry.held_coop(&revoked).is_none());
+    let session = registry.instance(seat.session).unwrap();
+    session.session(|s| {
+        s.slots[seat.slot].seat.as_mut().unwrap().away_since = Some(Instant::now() - coop::GRACE);
+    });
+    assert!(registry.held_coop(&client).is_none());
+    let old = registry.player_launches().remove(0);
+    assert!(!registry.release_held_coop(&old));
+    assert_eq!(session.session(|s| s.slot_of(&second.uuid)), Some(1));
+}

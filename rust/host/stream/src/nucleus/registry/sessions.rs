@@ -34,6 +34,76 @@ impl super::Entry {
 }
 
 impl Registry {
+    /// Only this device's last co-op stream can return to this seat. An
+    /// unplayed Join reservation is not a game to resume. Check the deadline
+    /// here too: the next tick may not have freed the slot yet.
+    pub(crate) fn held_coop(
+        &self,
+        client: &Client,
+    ) -> Option<(u32, rubylight_native_api::session::GameTarget)> {
+        use butterpollo_session::state::{LAUNCH_APPS, VIEW_STREAMS};
+        if !client.allows(LAUNCH_APPS | VIEW_STREAMS) {
+            return None;
+        }
+        self.lock().sessions.values().find_map(|entry| {
+            entry.instance.session(|s| {
+                if s.kind != Kind::Coop
+                    || s.ended()
+                    || !s.allows_join(&client.uuid, client.allows_coop_join())
+                {
+                    return None;
+                }
+                let slot = s.slot_of(&client.uuid)?;
+                let launch = entry.holders.get(slot)?.as_ref()?;
+                if launch.held
+                    || launch.client != client.uuid
+                    || s.rejoin_left(slot, Instant::now())?.is_zero()
+                {
+                    return None;
+                }
+                // Home in Nightjar 8.3.1 accepts only a current-game target.
+                // Its generation here is the retained stream's unique id, never
+                // the foreground game's. Quit binds it to this player below.
+                Some((
+                    s.id,
+                    rubylight_native_api::session::GameTarget {
+                        app_id: entry.app_id,
+                        generation: launch.id.clone(),
+                        returns: 0,
+                        separate: false,
+                    },
+                ))
+            })
+        })
+    }
+
+    /// Give up only the away player's seat. A newer launch, even in the
+    /// same seat, supersedes the confirmation of Quit.
+    pub(crate) fn release_held_coop(&self, player: &super::PlayerLaunch) -> bool {
+        let mut state = self.lock();
+        let Some(entry) = state.sessions.get_mut(&player.session) else {
+            return false;
+        };
+        let Some(slot) = entry.instance.session(|s| {
+            let slot = s.slot_of(&player.client)?;
+            (!s.ended() && !s.rejoin_left(slot, Instant::now())?.is_zero()).then_some(slot)
+        }) else {
+            return false;
+        };
+        if !entry
+            .holders
+            .get(slot)
+            .and_then(Option::as_ref)
+            .is_some_and(|p| {
+                !p.held && !p.background && p.id == player.id && p.client == player.client
+            })
+        {
+            return false;
+        }
+        entry.release_seat(slot, &player.client);
+        true
+    }
+
     /// `seat`'s player plays the game on the PC too, or only on the client:
     /// their instance's device follows. What they should know, if anything.
     pub fn plays_on_pc(&self, seat: Seat, on_pc: bool) -> Option<&'static str> {

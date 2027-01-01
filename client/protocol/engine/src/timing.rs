@@ -209,7 +209,7 @@ impl Report {
     }
     fn start(
         &self,
-        worker: impl FnOnce(Arc<Tap>, &Mutex<Ui>, &AtomicU8, Receiver<Command>) + Send + 'static,
+        worker: impl FnOnce(Arc<Tap>, &Arc<Mutex<Ui>>, &AtomicU8, Receiver<Command>) + Send + 'static,
     ) {
         self.channel.get_or_init(|| {
             let (tx, rx) = mpsc::sync_channel(4);
@@ -385,7 +385,7 @@ fn request(s: &Status, action: Action) -> Request {
 fn run<P>(
     host: Client<P>,
     caps: HostCapabilities,
-    shared: &Mutex<Ui>,
+    shared: &Arc<Mutex<Ui>>,
     events: &AtomicU8,
     rx: Receiver<Command>,
     tap: Arc<Tap>,
@@ -421,6 +421,12 @@ fn run<P>(
         }
     };
     let mut transfer = transfer::Transfer::default();
+    let wake_ui = shared.clone();
+    let on_reset: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+        if let Some(wait) = wake_ui.lock().unwrap().waiting.take() {
+            wait.cancel();
+        }
+    });
     let mut ending = false;
     let stream = status.stream.clone();
     let attachment = status.attachment;
@@ -431,7 +437,7 @@ fn run<P>(
             *shared.lock().unwrap() = Ui::default();
             return;
         }
-        transfer.observe(&status, &tap);
+        transfer.observe(&status, &tap, Some(&on_reset));
         if ending
             && !matches!(
                 status.phase,

@@ -131,7 +131,11 @@ pub(super) struct Collector {
     worker: Option<JoinHandle<Window>>,
 }
 impl Collector {
-    pub fn start(tap: Arc<Tap>, elapsed: u32) -> Option<Self> {
+    pub fn start(
+        tap: Arc<Tap>,
+        elapsed: u32,
+        on_reset: Option<Arc<dyn Fn() + Send + Sync>>,
+    ) -> Option<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = NEXT.fetch_add(1, Relaxed);
         let base = crate::session::now_us() as i64 - i64::from(elapsed) * 1000;
@@ -166,6 +170,9 @@ impl Collector {
                     while let Ok((token, reply, at)) = copy.exchanges.get().unwrap().pop() {
                         if token == id && rows.exchange(reply, at) {
                             copy.reset.store(id, Relaxed);
+                            if let Some(wake) = &on_reset {
+                                wake();
+                            }
                         }
                     }
                     rows.expire(now);
@@ -301,15 +308,27 @@ impl Window {
         }
         self.seconds.push_back(row);
     }
+    // Rule: each picture belongs to the latest origin in its epoch whose wire number is
+    // wrap-safely at or before it (pre-start allowed only when origins[0].at_us == 0), and each
+    // segment emits clocks only at or after its origin, stopping after an in-segment >1 s jump.
     pub fn finish(mut self, origins: &[Origin], bounds: Option<(Key, Key)>, now: i64) -> Data {
         self.expire(now);
         let mut data = Data {
             lost: self.lost,
             ..Default::default()
         };
+        let min_wire = self.rows.front().map_or(0, |(_, first)| {
+            self.rows.iter().fold(first.wire, |min, (_, r)| {
+                if min.wrapping_sub(r.wire) <= i32::MAX as u32 {
+                    r.wire
+                } else {
+                    min
+                }
+            })
+        });
         let local = Origin {
             segment: 0,
-            wire: self.rows.front().map_or(0, |(_, r)| r.wire),
+            wire: min_wire,
             epoch: 0,
             path: 0,
             base_us: 0,
@@ -321,16 +340,32 @@ impl Window {
         } else {
             origins
         };
-        let segment = |t: i64| {
+        let origin_idx_at = |t: i64| {
             origins
                 .iter()
+                .rposition(|o| o.at_us <= t)
+                .or_else(|| (origins[0].at_us == 0 && t >= -2_000_000).then_some(0))
+        };
+        let picture_origin = |t: i64, wire: u32| -> Option<&Origin> {
+            let anchor =
+                origin_idx_at(t).or_else(|| (t >= origins[0].at_us - 2_000_000).then_some(0))?;
+            let epoch = origins[anchor].epoch;
+            let mut lo = anchor;
+            while lo > 0 && origins[lo - 1].epoch == epoch {
+                lo -= 1;
+            }
+            let mut hi = anchor;
+            while hi + 1 < origins.len() && origins[hi + 1].epoch == epoch {
+                hi += 1;
+            }
+            origins[lo..=hi]
+                .iter()
                 .rev()
-                .find(|o| o.at_us <= t)
-                .or_else(|| (t >= -2_000_000).then(|| &origins[0]))
+                .find(|o| wire.wrapping_sub(o.wire) <= i32::MAX as u32)
         };
         for mut summary in self.seconds {
-            if let Some(o) = segment(summary.at_us) {
-                summary.segment = o.segment;
+            if let Some(i) = origin_idx_at(summary.at_us) {
+                summary.segment = origins[i].segment;
                 data.seconds.push(summary);
             }
         }
@@ -341,7 +376,9 @@ impl Window {
         }
         for (now, s) in self.rows {
             let at = stamp(s.first_packet).unwrap_or(now - self.base);
-            let Some(o) = segment(at) else { continue };
+            let Some(o) = picture_origin(at, s.wire) else {
+                continue;
+            };
             let picture = i64::from(s.wire.wrapping_sub(o.wire));
             let key = (o.segment, picture);
             if picture > i64::from(i32::MAX) || bounds.is_some_and(|(a, b)| key < a || key > b) {
@@ -389,12 +426,31 @@ impl Window {
         if !standalone {
             let mut estimate = ClockOffset::default();
             let mut previous = None;
+            let mut seg_offset: Option<i64> = None;
+            let mut jumped = false;
             for (at_us, reply) in self.clocks {
-                let Some(o) = segment(at_us - self.base) else {
+                let Some(i) = origin_idx_at(at_us - self.base) else {
                     continue;
                 };
+                let o = &origins[i];
                 if previous.replace(o.segment) != Some(o.segment) {
                     estimate.clear();
+                    seg_offset = None;
+                    jumped = false;
+                }
+                if jumped {
+                    continue;
+                }
+                let mut probe = ClockOffset::default();
+                if probe.add(&reply, at_us as u64).is_none() {
+                    continue;
+                }
+                if let Some(raw_off) = probe.offset_at(at_us) {
+                    if seg_offset.is_some_and(|prev| prev.abs_diff(raw_off) > 1_000_000) {
+                        jumped = true;
+                        continue;
+                    }
+                    seg_offset = Some(raw_off);
                 }
                 if estimate.add(&reply, at_us as u64).is_none() {
                     continue;

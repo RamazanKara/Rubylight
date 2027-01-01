@@ -100,7 +100,7 @@ fn timing_report_uses_callback_only_on_confirmed_frames() {
 #[test]
 fn timing_report_discards_old_callbacks_and_keeps_real_screen_times() {
     let tap = Arc::new(Tap::default());
-    let collector = Collector::start(tap.clone(), 0).unwrap();
+    let collector = Collector::start(tap.clone(), 0, None).unwrap();
     let token = tap.generation();
     tap.picture_for(token + 1, || panic!("old decoder"));
     let now = crate::session::now_us().max(1);
@@ -272,6 +272,12 @@ fn timing_report_clock_uses_best_exchange_only_within_its_segment() {
                 at_us: 1_500_000,
                 ..origin
             },
+            Origin {
+                segment: 2,
+                at_us: 3_000_000,
+                base_us: 2_999_870,
+                ..origin
+            },
         ],
         None,
         3_000_000,
@@ -281,7 +287,218 @@ fn timing_report_clock_uses_best_exchange_only_within_its_segment() {
     assert_eq!(data.clocks[1].rtt_us, 20);
     assert_eq!(data.clocks[2].offset_us, 145);
     assert_eq!(data.clocks[2].rtt_us, 50);
+    assert_eq!(data.clocks[3].segment, 2);
     assert_eq!(data.clocks[3].rtt_us, 100);
+}
+
+#[test]
+fn timing_report_segments_hold_across_roam_clock_reset_and_rotated_window() {
+    // 1. Rotated 2-minute window: expired segment-0 frames/clocks must not enter segment 1.
+    let mut rotated = Window::new(0);
+    rotated.add(
+        Sample {
+            wire: 499,
+            first_packet: 179_800_000,
+            handoff: 179_805_000,
+            ..Default::default()
+        },
+        179_805_000,
+    );
+    rotated.add(
+        Sample {
+            wire: 500,
+            first_packet: 179_910_000,
+            handoff: 179_915_000,
+            ..Default::default()
+        },
+        179_915_000,
+    );
+    rotated.exchange(
+        rubylight_protocol::control::ClockSyncReply {
+            client_us: 179_799_900,
+            host_receive_us: 179_799_950,
+            host_send_us: 179_799_950,
+            ..Default::default()
+        },
+        179_800_000,
+    );
+    rotated.exchange(
+        rubylight_protocol::control::ClockSyncReply {
+            client_us: 180_049_900,
+            host_receive_us: 180_049_950,
+            host_send_us: 180_049_950,
+            ..Default::default()
+        },
+        180_050_000,
+    );
+    let data = rotated.finish(
+        &[Origin {
+            segment: 1,
+            wire: 500,
+            epoch: 0,
+            path: 1,
+            base_us: 9_000,
+            at_us: 179_900_000,
+        }],
+        None,
+        180_060_000,
+    );
+    assert_eq!(data.pictures.len(), 1);
+    assert_eq!((data.pictures[0].segment, data.pictures[0].picture), (1, 0));
+    assert_eq!(data.clocks.len(), 1);
+    assert_eq!(data.clocks[0].segment, 1);
+
+    // 2. Roam boundary skew: early segment-1 frame and late segment-0 hitch frame.
+    let mut roam = Window::new(0);
+    roam.add(
+        Sample {
+            wire: 500,
+            first_packet: 4_920_000,
+            handoff: 4_925_000,
+            ..Default::default()
+        },
+        4_925_000,
+    );
+    roam.add(
+        Sample {
+            wire: 499,
+            first_packet: 5_080_000,
+            handoff: 5_085_000,
+            ..Default::default()
+        },
+        5_085_000,
+    );
+    let data = roam.finish(
+        &[
+            Origin {
+                segment: 0,
+                wire: 100,
+                epoch: 0,
+                path: 0,
+                base_us: 0,
+                at_us: 0,
+            },
+            Origin {
+                segment: 1,
+                wire: 500,
+                epoch: 0,
+                path: 1,
+                base_us: 0,
+                at_us: 5_000_000,
+            },
+        ],
+        Some(((0, 0), (1, 10))),
+        5_100_000,
+    );
+    assert_eq!(data.pictures.len(), 2);
+    assert_eq!(
+        (data.pictures[0].segment, data.pictures[0].picture),
+        (0, 399)
+    );
+    assert_eq!((data.pictures[1].segment, data.pictures[1].picture), (1, 0));
+
+    // 3. Clock jump > 1 s inside old segment must not be emitted with old base_us.
+    let mut jumped = Window::new(0);
+    jumped.exchange(
+        rubylight_protocol::control::ClockSyncReply {
+            client_us: 999_900,
+            host_receive_us: 999_850,
+            host_send_us: 999_850,
+            ..Default::default()
+        },
+        1_000_000,
+    );
+    jumped.exchange(
+        rubylight_protocol::control::ClockSyncReply {
+            client_us: 1_999_900,
+            host_receive_us: 100,
+            host_send_us: 100,
+            ..Default::default()
+        },
+        2_000_000,
+    );
+    jumped.exchange(
+        rubylight_protocol::control::ClockSyncReply {
+            client_us: 2_599_900,
+            host_receive_us: 600_100,
+            host_send_us: 600_100,
+            ..Default::default()
+        },
+        2_600_000,
+    );
+    let data = jumped.finish(
+        &[
+            Origin {
+                segment: 0,
+                wire: 1,
+                epoch: 0,
+                path: 0,
+                base_us: 0,
+                at_us: 0,
+            },
+            Origin {
+                segment: 1,
+                wire: 50,
+                epoch: 0,
+                path: 0,
+                base_us: 2_000_000,
+                at_us: 2_500_000,
+            },
+        ],
+        None,
+        2_700_000,
+    );
+    assert_eq!(data.clocks.len(), 2);
+    assert_eq!(data.clocks[0].segment, 0);
+    assert_eq!(data.clocks[1].segment, 1);
+
+    // 4. Standalone out-of-order first frame must not wrap > i32::MAX and drop.
+    let mut ooo = Window::new(0);
+    ooo.add(
+        Sample {
+            wire: 11,
+            first_packet: 10_000,
+            handoff: 12_000,
+            ..Default::default()
+        },
+        12_000,
+    );
+    ooo.add(
+        Sample {
+            wire: 10,
+            first_packet: 9_000,
+            handoff: 13_000,
+            ..Default::default()
+        },
+        13_000,
+    );
+    let data = ooo.finish(&[], None, 20_000);
+    assert_eq!(data.pictures.len(), 2);
+    assert_eq!(data.pictures[0].picture, 0);
+    assert_eq!(data.pictures[1].picture, 1);
+
+    // 5. Collector invokes on_reset immediately on a >1 s jump to wake a long wait.
+    let tap = Arc::new(Tap::default());
+    let woke = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = woke.clone();
+    let collector = Collector::start(
+        tap.clone(),
+        0,
+        Some(Arc::new(move || {
+            flag.store(true, Ordering::Release);
+        })),
+    )
+    .unwrap();
+    let now = crate::session::now_us().max(5_000_000);
+    tap.exchange(now - 100, now - 50, now - 50, now, 0);
+    tap.exchange(now + 100_000, 100, 100, now + 100_100, 0);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !woke.load(Ordering::Acquire) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(woke.load(Ordering::Acquire));
+    assert!(tap.take_reset());
+    let _ = collector.stop();
 }
 
 #[test]
@@ -466,7 +683,7 @@ fn timing_report_stalled_upload_exports_local_copy_and_allows_retry() {
         next: 0,
         bytes: 0,
     };
-    transfer.observe(&status, &tap);
+    transfer.observe(&status, &tap, None);
     assert!(tap.enabled());
     let now = crate::session::now_us().max(10_000);
     for i in 0..3u32 {
@@ -480,7 +697,7 @@ fn timing_report_stalled_upload_exports_local_copy_and_allows_retry() {
     status.phase = Phase::Waiting;
     status.first = Some((0, 0));
     status.last = Some((0, 2));
-    transfer.observe(&status, &tap);
+    transfer.observe(&status, &tap, None);
     assert!(!tap.enabled());
     assert!(transfer.pending(&status).is_some());
     for _ in 0..3 {
@@ -567,7 +784,7 @@ fn timing_report_measure_240fps_cost_and_memory() {
 
     // 2b. Live background Collector draining 2,400 frames (10 s at 240 fps, paced at 10x real-time).
     let tap = Arc::new(Tap::default());
-    let collector = Collector::start(tap.clone(), 0).unwrap();
+    let collector = Collector::start(tap.clone(), 0, None).unwrap();
     for batch in 0..10usize {
         for j in 0..240usize {
             let idx = (batch * 240 + j) as u64;

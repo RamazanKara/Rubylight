@@ -74,7 +74,12 @@ fn idle(gone: bool) -> View {
     }
 }
 
-pub(super) fn run(tap: Arc<Tap>, shared: &Mutex<Ui>, events: &AtomicU8, rx: Receiver<Command>) {
+pub(super) fn run(
+    tap: Arc<Tap>,
+    shared: &Arc<Mutex<Ui>>,
+    events: &AtomicU8,
+    rx: Receiver<Command>,
+) {
     let mut collector = None;
     let mut report: Option<Data> = None;
     let mut start = Instant::now();
@@ -118,7 +123,7 @@ pub(super) fn run(tap: Arc<Tap>, shared: &Mutex<Ui>, events: &AtomicU8, rx: Rece
                 state = idle(false);
                 start = Instant::now();
                 stopped = None;
-                collector = Collector::start(tap.clone(), 0);
+                collector = Collector::start(tap.clone(), 0, None);
                 if collector.is_some() {
                     state.phase = Some(Phase::Recording);
                     events.store(2, Ordering::Release);

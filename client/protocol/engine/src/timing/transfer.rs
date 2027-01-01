@@ -11,7 +11,12 @@ pub(super) struct Transfer {
     retries: u8,
 }
 impl Transfer {
-    pub fn observe(&mut self, s: &Status, tap: &Arc<Tap>) {
+    pub fn observe(
+        &mut self,
+        s: &Status,
+        tap: &Arc<Tap>,
+        on_reset: Option<&Arc<dyn Fn() + Send + Sync>>,
+    ) {
         if s.handle != self.id
             || !matches!(s.phase, Phase::Recording | Phase::Draining | Phase::Waiting)
         {
@@ -19,7 +24,7 @@ impl Transfer {
         }
         if s.phase == Phase::Recording && s.consent == Some(true) && self.id == 0 {
             self.id = s.handle;
-            self.collector = Collector::start(tap.clone(), s.elapsed_ms);
+            self.collector = Collector::start(tap.clone(), s.elapsed_ms, on_reset.cloned());
         }
         if s.phase != Phase::Waiting || self.id != s.handle || self.chunks.is_some() {
             return;

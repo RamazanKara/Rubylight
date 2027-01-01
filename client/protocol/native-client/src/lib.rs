@@ -1,6 +1,7 @@
 //! One paired PC page per app. Its worker owns the socket, including during the handshake.
 //! Repeated UI frames do not restart a failed or expired connection. Returning to the page does.
 
+pub mod input;
 pub mod media;
 pub mod play;
 mod push;

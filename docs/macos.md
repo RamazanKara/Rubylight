@@ -132,7 +132,8 @@ The virtual display has the size your device asks for. From 3840 pixels wide mac
 windows at 200%, below at 100%, where they can look small on a MacBook, tablet or phone. For sharp text
 at the usual size, choose **200%** as the virtual display's scale: in Nightjar under **PC display scaling**
 for this Mac, or in the console, for all devices or on one device's own page. Rubylight remembers it. macOS has
-only 100% and 200%; from 150%, Nightjar's other choices give 200%.
+only 100% and 200%; from 150%, Nightjar's other choices give 200%. macOS gives a display 200% from 1600x1050
+pixels, upright or not, so a stream at 1280x720 stays at 100% and one at 1920x1080 can have it.
 
 **Game only** sends sound from the launched application. A game that plays sound in a separate
 helper may be silent. Other apps stay out of the stream even while the game starts or exits.

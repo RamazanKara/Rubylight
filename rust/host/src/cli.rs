@@ -75,10 +75,10 @@ pub struct Args {
     #[cfg(target_os = "macos")]
     #[arg(long, hide = true, exclusive = true, num_args = 1.., value_name = "ID")]
     hold_main_display: Option<Vec<u32>>,
-    /// Displays that still repeat the first one repeat it no longer, for good. After it come pairs:
-    /// a display, and the one it repeated before or 0.
+    /// Displays that still repeat the first one repeat it no longer, for good. Then come the main
+    /// one before the stream or 0, and pairs: a display, and the one it repeated before or 0.
     #[cfg(target_os = "macos")]
-    #[arg(long, hide = true, exclusive = true, num_args = 1.., value_name = "ID")]
+    #[arg(long, hide = true, exclusive = true, num_args = 2.., value_name = "ID")]
     part_from_display: Option<Vec<u32>>,
     /// Switches a virtual display to this mode, in millihertz and pixels per point.
     #[cfg(target_os = "macos")]

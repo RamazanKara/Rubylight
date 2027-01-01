@@ -92,7 +92,9 @@ other stream's display is the main one.
 macOS also remembers the mirroring for a set of displays when one arrives meanwhile, and would bring
 it back with that set. So at the stream's end, and before a virtual display is used in another layout,
 a short helper (`--part-from-display`) ends what is left of it for good. It first looks again which
-displays still mirror the stream's. Mirroring the user set up between real displays stays.
+displays still mirror the stream's. The main display from before the stream is the main one again, and
+mirroring the user set up between real displays stays. Streams that share a display share its layout:
+an exclusive one that joins, or returns to, one with the other displays on leaves them on.
 
 ScreenCaptureKit uses a serial output and keeps the newest complete IOSurface. On Apple
 silicon from macOS 15, HDR sessions on physical displays request canonical HDR with

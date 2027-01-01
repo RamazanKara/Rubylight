@@ -171,6 +171,18 @@ impl Worker {
         lock(&self.0.output).next_poc = next;
     }
 
+    /// Whether the worker takes no more pictures, within a second.
+    #[cfg(test)]
+    pub(super) fn ends(&self) -> bool {
+        let output = lock(&self.0.output);
+        let second = Duration::from_secs(1);
+        let waited = self
+            .0
+            .ended
+            .wait_timeout_while(output, second, |output| !output.ended);
+        waited.unwrap_or_else(PoisonError::into_inner).0.ended
+    }
+
     pub fn backlog(&self) -> usize {
         self.0.backlog.load(Ordering::Acquire)
     }
@@ -403,11 +415,6 @@ impl Ticket {
         if self.keyframe && matches!(answer, Ok(None)) {
             self.shared.owes_keyframe.store(true, Ordering::Release);
         }
-        if matches!(answer, Ok(None))
-            && self.shared.left_out.load(Ordering::Relaxed) + 1 >= MOST_LEFT_OUT
-        {
-            plan::expect_fast(false);
-        }
         self.shared.end(
             answer.map(|picture| {
                 picture.map(|picture| self.asked.output(picture, false, &self.shared))
@@ -479,12 +486,14 @@ fn run(plan: Plan, mut session: Session, shared: &Arc<Shared>) -> Result<()> {
             let keyframe = shared.owes_keyframe.swap(false, Ordering::AcqRel) || idr;
             match plan.control {
                 Control::Streaming => {
+                    let untried = session.untried > 0;
                     let ticket = Ticket {
                         shared: shared.clone(),
                         asked,
                         keyframe,
                         answered: AtomicBool::new(false),
-                        loan,
+                        // After a time limit VideoToolbox may still read an untried one.
+                        loan: loan.clone().filter(|_| !untried),
                     };
                     let held = keyframe_kbps(kbps, cap, plan.fps());
                     let made = std::mem::take(&mut *lock(&shared.made));
@@ -502,30 +511,31 @@ fn run(plan: Plan, mut session: Session, shared: &Arc<Shared>) -> Result<()> {
                     let rate = if keyframe || hold { held } else { kbps };
                     session.set_kbps(rate)?;
                     session.limit_after_idle(asked.submitted, kbps);
-                    if session.untried > 0 {
+                    if untried {
                         session.untried -= 1;
-                        let encode = |session: &mut Session| {
-                            session.set_kbps(rate)?;
+                        let encode = |session: &mut Session, kbps| {
+                            session.set_kbps(kbps)?;
                             let (send, answers) = mpsc::channel();
                             session.encode(
                                 &picture,
                                 keyframe,
                                 asked.repeat,
                                 asked.submitted,
-                                bounded_callback(send, ticket.loan.clone()),
+                                bounded_callback(send, loan.clone()),
                             )?;
                             wait(&answers, Instant::now() + UNTRIED, || shared.stopped())
                         };
-                        let answer = try_picture(&mut session, encode, || {
+                        let slower = || {
                             anyhow::ensure!(!shared.stopped(), "the stream has ended");
-                            plan::expect_fast(false);
-                            Session::open(&plan)
-                        });
-                        if !matches!(answer, Ok(Some(_))) {
-                            // Nor at the lower rate, as while the Mac sleeps.
-                            plan::expect_fast(true);
-                        }
+                            Session::open(&plan, false)
+                        };
+                        // A new session starts with a keyframe.
+                        let rates = (rate, held);
+                        let answer =
+                            try_picture(&mut session, rates, encode, slower, plan::give_up_fast);
+                        let failed = answer.is_err();
                         ticket.answer(answer);
+                        anyhow::ensure!(!failed, "a picture could not be encoded");
                         return Ok(());
                     }
                     session.encode(
@@ -566,20 +576,27 @@ fn run(plan: Plan, mut session: Session, shared: &Arc<Shared>) -> Result<()> {
 
 /// One of the first pictures of a session that expects more than macOS may take. Where it gives none,
 /// what `slower` opens encodes the same picture and goes on with the stream. A session that is gone,
-/// as when the Mac sleeps, is the host's to replace.
+/// as when the Mac sleeps, is the host's to replace. `rates` are the bitrates for the two, and `refused`
+/// hears of it only once the slower one has given the picture.
 fn try_picture<S>(
     session: &mut S,
-    encode: impl Fn(&mut S) -> Answer,
+    rates: (u32, u32),
+    encode: impl Fn(&mut S, u32) -> Answer,
     slower: impl FnOnce() -> Result<S>,
+    refused: impl FnOnce(),
 ) -> Answer {
-    let answer = encode(session);
+    let answer = encode(session, rates.0);
     match &answer {
         Ok(Some(_)) => return answer,
         Err(error) if error.is::<Gone>() => return answer,
         _ => {}
     }
     *session = slower()?;
-    encode(session)
+    let answer = encode(session, rates.1);
+    if matches!(answer, Ok(Some(_))) {
+        refused();
+    }
+    answer
 }
 
 /// Finished pictures, in bytes.
@@ -902,36 +919,35 @@ mod tests {
     }
 
     #[test]
-    fn a_rate_that_macos_does_not_take_costs_no_picture() {
-        let answers = |fast: fn() -> Answer, slow: fn() -> Answer| {
-            let opened = std::cell::Cell::new(0);
-            let mut session = fast;
-            let answer = try_picture(
-                &mut session,
-                |session| session(),
-                || {
-                    opened.set(opened.get() + 1);
-                    Ok(slow)
-                },
-            );
-            (answer.is_ok_and(|picture| picture.is_some()), opened.get())
+    fn a_rate_counts_as_refused_only_once_a_slower_session_gives_the_picture() {
+        type Encodes = fn(u32) -> Answer;
+        // Whether the picture came, and the rate was given up.
+        let tried = |fast: Encodes, slower: Result<Encodes>| {
+            let (mut session, mut refused) = (fast, false);
+            let encode = |session: &mut Encodes, kbps| session(kbps);
+            let answer = try_picture(&mut session, (9, 4), encode, || slower, || refused = true);
+            (answer.is_ok_and(|picture| picture.is_some()), refused)
         };
-        let taken = || {
+        fn made(kbps: u32, wanted: u32) -> Answer {
+            assert_eq!(kbps, wanted);
             Ok(Some(Picture {
                 bytes: vec![1],
                 keyframe: true,
             }))
-        };
-        assert_eq!(answers(taken, || Ok(None)), (true, 0));
-        // Left out, refused, or no answer in time.
-        assert_eq!(answers(|| Ok(None), taken), (true, 1));
-        assert_eq!(answers(|| Err(anyhow!("refused")), taken), (true, 1));
-        // Nor at the lower rate: the host gets the error.
-        let refused = || Err(anyhow!("refused"));
-        assert_eq!(answers(refused, refused), (false, 1));
+        }
+        let slower: Encodes = |kbps| made(kbps, 4);
+        let (none, refused): (Encodes, Encodes) = (|_| Ok(None), |_| Err(anyhow!("refused")));
+        assert_eq!(tried(|kbps| made(kbps, 9), Ok(slower)), (true, false));
+        // Left out, refused, or no answer in time. The new session's keyframe gets its own bitrate.
+        assert_eq!(tried(none, Ok(slower)), (true, true));
+        assert_eq!(tried(refused, Ok(slower)), (true, true));
+        // The stream ended, or the Mac gives no picture at any rate.
+        assert_eq!(tried(none, Err(anyhow!("ended"))), (false, false));
+        assert_eq!(tried(none, Ok(none)), (false, false));
+        assert_eq!(tried(refused, Ok(refused)), (false, false));
         // A Mac that sleeps ends the session, whatever rate it was told.
-        let asleep = || Err(super::super::failure::check(-12903, "asleep").unwrap_err());
-        assert_eq!(answers(asleep, taken), (false, 0));
+        let asleep: Encodes = |_| Err(super::super::failure::check(-12903, "asleep").unwrap_err());
+        assert_eq!(tried(asleep, Ok(slower)), (false, false));
     }
 
     #[test]

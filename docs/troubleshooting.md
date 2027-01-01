@@ -78,7 +78,7 @@ If there is a link on the way to the settings folder (`%PROGRAMDATA%\Butterpollo
 
 Under **Settings → This PC → Updates**, read the current phase and any error; the panel names the stream an update waits for, and **Install now** installs without waiting. Installation needs the installed Windows service and one minute without streams, pending connections, remote monitors or host apps. Quit a retained desktop or game session as well as disconnecting its video. A new connection defers the update.
 
-**Automatic updates** there is on **Notify only** by default; **Install automatically** is opt-in, and **Off** stops the automatic checks. **Beta releases** controls whether the daily beta releases are offered. Manual checks remain available. Portable builds update through the release page.
+**Automatic updates** there is on **Notify only** by default; **Install automatically** is opt-in, and **Off** stops the automatic checks. **Beta releases** controls whether beta releases are offered. Manual checks remain available. Portable builds update through the release page.
 
 On Linux, updates in the console need a release package and the user service. Run the [installation command](linux-install.md) again to update without them.
 

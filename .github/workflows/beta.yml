@@ -1,20 +1,17 @@
-# A signed beta of Rubylight every day, vX.Y.Z-beta.N, for players who turned on Beta releases. It takes main's newest
+# A signed beta of Rubylight, vX.Y.Z-beta.N, for players who turned on Beta releases. Only a maintainer starts it: gh workflow run
+# beta.yml --ref main. Nothing starts it by itself. It takes main's newest
 # green commit, builds its packages again under the beta's own version, has them signed and tested like a full
 # release's, and publishes them as a pre-release. rust/release/beta.py decides and explains, rust/release/README.md
-# ("Beta releases") has the rest. There is none on a day without changes to the host or while a release is under way.
+# ("Beta releases") has the rest. There is none without changes to the host or while a release is under way.
 # Nightjar gets one with the same number from the same commit, unless the app didn't change: its tag starts Nightjar's own
 # release.yml (rust/release/nightjar_beta.py). Neither of the two waits for the other to succeed. A failure of the
 # host's ends the run red with nothing published, and the signed files that were kept are deleted.
-# Only while the repository variable DAILY_BETA is 'true': anything else stops it.
-name: Daily beta
+name: Beta release
 on:
-  schedule:
-    # Early morning in Europe, after the weekly builds of main. Before it signs it waits for Nightjar's runs.
-    - cron: '23 4 * * *'
   workflow_dispatch:
     inputs:
       rehearse:
-        description: Build, sign and test one without its Mac image, also without changes or DAILY_BETA, then publish nothing and delete the signed files
+        description: Build, sign and test one without its Mac image, also without changes, then publish nothing and delete the signed files
         type: boolean
         default: false
 concurrency:
@@ -23,7 +20,7 @@ concurrency:
 permissions: {}
 jobs:
   plan:
-    if: github.ref == 'refs/heads/main' && (vars.DAILY_BETA == 'true' || inputs.rehearse)
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -56,7 +53,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   # Only starts Nightjar's: its own release.yml builds, signs and publishes it. The host's beta waits for that login below.
-  # The plan has a tag also on a day without a change to the host.
+  # The plan has a tag also without a change to the host.
   nightjar:
     needs: plan
     if: needs.plan.outputs.tag != ''

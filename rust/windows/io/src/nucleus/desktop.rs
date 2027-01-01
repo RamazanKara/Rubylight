@@ -159,7 +159,8 @@ fn take_frame(window: u64) -> Result<()> {
 
 /// Make a window layered and wholly opaque: it looks the same, but Windows
 /// keeps its picture apart from the desktop's and so draws it where no
-/// monitor is, too.
+/// monitor is, too. One that is layered already is told its own opacity again:
+/// that makes Windows go on with a picture it stopped while the screens were off.
 fn make_layered(window: u64) -> Result<()> {
     let window = hwnd(window);
     // SAFETY: the handle is a plain value from EnumWindows; a window that closed since makes the
@@ -167,7 +168,10 @@ fn make_layered(window: u64) -> Result<()> {
     unsafe {
         let style = GetWindowLongPtrW(window, GWL_EXSTYLE);
         if style as u32 & WS_EX_LAYERED.0 != 0 {
-            return Ok(());
+            let (mut key, mut alpha) = (COLORREF(0), 0);
+            let mut flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS::default();
+            GetLayeredWindowAttributes(window, Some(&mut key), Some(&mut alpha), Some(&mut flags))?;
+            return Ok(SetLayeredWindowAttributes(window, key, alpha, flags)?);
         }
         SetWindowLongPtrW(window, GWL_EXSTYLE, style | WS_EX_LAYERED.0 as isize);
         // Until it is told how opaque it is, Windows shows nothing of it.

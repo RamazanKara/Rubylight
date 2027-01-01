@@ -1,4 +1,4 @@
-"""The daily beta, vX.Y.Z-beta.N: what beta.yml decides, starts and clears away. README.md in this folder explains it.
+"""The beta, vX.Y.Z-beta.N: what beta.yml decides, starts and clears away. README.md in this folder explains it.
 Nightjar gets one with the same number from the same commit (nightjar_beta.py).
 
   python rust/release/beta.py plan --notes <file> [--rehearse]

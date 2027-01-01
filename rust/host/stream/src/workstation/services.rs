@@ -832,6 +832,7 @@ fn worker_capabilities(
         file_cancel: true,
         window_end: true,
         match_screen,
+        browser_code_expiry: true,
         ..Default::default()
     }
 }
@@ -2617,6 +2618,7 @@ mod tests {
         assert_eq!(apps_only.pen_input, cfg!(windows));
         assert!(apps_only.wheel_input);
         assert!(apps_only.multi_app);
+        assert!(apps_only.browser_code_expiry);
         assert!(!apps_only.microphone);
         assert!(!apps_only.desktop_presentation);
 

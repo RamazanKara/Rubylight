@@ -4,7 +4,7 @@ mod decode;
 mod measure;
 mod output;
 mod pictures;
-mod recovery;
+pub mod recovery;
 mod size;
 
 use super::*;

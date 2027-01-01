@@ -831,6 +831,11 @@ impl WorkstationRuntime {
             .unwrap()
             .pretend(locked, session + u32::from(other_session), idle);
     }
+    /// What a person locking this PC does, without a watch.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn lock_by_person(self: &Arc<Self>, h: &Shared) {
+        self.lock_handler(h)(Lock::Locked(By::Person));
+    }
     fn enter(&self) -> Result<std::sync::RwLockReadGuard<'_, bool>, ErrorCode> {
         let gate = self.retired.read().map_err(|_| Unavailable)?;
         if *gate {
@@ -1983,6 +1988,11 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                 });
                 let result = live.on_local_lock();
                 self.bump_auth_epoch();
+                if let Ok(mut book) = self.book.lock()
+                    && book.preferences.lock_policy() == LockPolicy::DisconnectOnLock
+                {
+                    book.drop_unauthenticated_controllers(h);
+                }
                 // Disconnecting everybody begins a new generation.
                 let (generation, gone) = live.workstation().map_or((0, true), |s| {
                     (s.generation(), s.attachments().next().is_none())

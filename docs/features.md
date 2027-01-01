@@ -39,7 +39,7 @@ Everything the current Rubylight release does, by area, with a link to where eac
 
 ## Network resilience
 
-- **Lost packets are rebuilt.** With Leopard-RS error correction, Nightjar repairs a frame on arrival instead of asking for it again.
+- **Lost packets are rebuilt.** With error correction, a client repairs a frame on arrival instead of asking for it again.
 - **Scene cuts without freezes.** A scene cut too large for its error correction is encoded again as a keyframe that fits. Recovery keyframes keep their full error correction within Moonlight's four FEC blocks.
 - **Recovery without a keyframe.** A short loss on H.264, HEVC or AV1 is repaired with a frame that references an older picture the client still holds, for every client. When the host's own network adapter briefly refuses packets, the host sends a keyframe at once instead of waiting for the client to ask. Long-term references can be turned off for one device whose decoder freezes on them (**Devices → Encoder overrides**).
 - **Link-rate adaptation.** When a client loses frames that error correction cannot repair, the host steps the bitrate down to what the link delivered, shows this on the stream card, probes back up (remembering lower probe ceilings on repeat congestion) and returns to your rate after ten clean seconds. AMF, NVENC, Quick Sync and VA-API all change the bitrate while the stream runs. PyroWave also backs off when frames are lost while sending. A link that carries the stream is unaffected ([Configuration](configuration.md#lower-bitrate-when-the-link-cannot-carry-it)).

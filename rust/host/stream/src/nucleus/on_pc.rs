@@ -258,6 +258,19 @@ impl Instance for OnPcInstance {
     fn still(&self, slot: usize) {
         self.0.still(slot);
     }
+    fn screens(&self) -> ScreensNow {
+        // In this order: screens that are off are counted already.
+        ScreensNow {
+            off: butterpollo_win_io::wake::screens_off(),
+            went_off: butterpollo_win_io::wake::screens_went_off(),
+            locked: butterpollo_win_io::process::session_locked().unwrap_or(false),
+        }
+    }
+    fn wake_screens(&self) {
+        if let Err(error) = butterpollo_win_io::wake::wake_console("co-op stream") {
+            tracing::warn!(error = %format!("{error:#}"), "could not wake the PC's screens for the co-op stream");
+        }
+    }
     fn input(&self, device: &str, event: Input) -> Result<(), Dropped> {
         self.0.input(device, event)
     }

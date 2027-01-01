@@ -263,6 +263,14 @@ pub fn wake_console(reason: &str) -> Result<()> {
     );
     Ok(())
 }
+/// Whether the Mac's screen is off.
+pub fn screens_off() -> bool {
+    awake::state().asleep
+}
+/// How often it went off. Only Windows' co-op streams ask.
+pub fn screens_went_off() -> u64 {
+    0
+}
 /// The idle time says nothing here: a Mac's screen may be off right after its last input.
 pub fn wake_console_if_idle(reason: &str) -> bool {
     if !awake::state().asleep {

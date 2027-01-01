@@ -279,6 +279,8 @@ fn a_faster_stream_request_keeps_only_a_display_that_can_follow_it() {
         framegen: policy.clone(),
         _arrangement: None,
         _activation: None,
+        #[cfg(target_os = "macos")]
+        pause: Default::default(),
         _profile: None,
         _retained: None,
         _vulkan: None,
@@ -538,6 +540,8 @@ fn reconnect_preserves_retained_fractional_limiter_rate_and_detects_framegen_mis
         framegen: policy.clone(),
         _arrangement: None,
         _activation: None,
+        #[cfg(target_os = "macos")]
+        pause: Default::default(),
         _profile: None,
         _retained: None,
         _vulkan: None,

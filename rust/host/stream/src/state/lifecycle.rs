@@ -952,6 +952,7 @@ impl Host {
             nvidia_enhancements: std::sync::atomic::AtomicU8::new(0),
             vdisplay_hardware_cursor: std::sync::atomic::AtomicBool::new(false),
             vdisplay_second_size: std::sync::atomic::AtomicBool::new(false),
+            offers_gf16: std::sync::atomic::AtomicBool::new(false),
             nvidia_enhancement_errors: Mutex::new(Vec::new()),
             packed_publish: Mutex::new(()),
             packed_probe_pending: std::sync::atomic::AtomicU8::new(0),

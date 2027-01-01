@@ -14,7 +14,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Updates: Automatic updates | `updates` | `tell_me` (Notify only) | Notify checks for new releases and alerts you. Install automatically downloads and installs verified updates while idle. |
 | Updates: Update check frequency | `update_check_interval` | `86400` s | How often to check for new releases, or check daily at a set time. |
 | Updates: Daily check time | `update_check_time` | empty | Local time (24-hour clock) for the daily update check when Update check frequency is set to daily. |
-| Updates: Beta releases | `notify_pre_releases` | `false` | Offers the daily beta releases too, for experienced players. New features and fixes arrive early, with a rough edge now and then. |
+| Updates: Beta releases | `notify_pre_releases` | `false` | Offers beta releases too, for experienced players. New features and fixes arrive early, with a rough edge now and then. |
 | Sleep and wake: Sleep after idle | `sleep_after_idle_minutes` | `0` min | Minutes of inactivity before putting this PC to sleep (0 disables). |
 | Sleep and wake: Allow sleep while paused | `sleep_while_suspended` | `false` | Allow idle sleep even while a stream is suspended or a launched app is still running. |
 | Privacy: Lock PC after streaming | `lock_on_last_disconnect` | `false` | Lock Windows 10 seconds after the last device disconnects so the PC is not left unlocked. |

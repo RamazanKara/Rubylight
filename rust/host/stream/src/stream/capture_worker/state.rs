@@ -247,13 +247,21 @@ impl Targets {
 
     /// The capture of a game window got no new picture for a while.
     pub(super) fn still(&self) {
-        let live = {
-            let state = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-            state.attached.iter().find_map(Weak::upgrade)
-        };
-        if let Some(ready) = live {
+        if let Some(ready) = self.live() {
             ready.still();
         }
+    }
+
+    /// It got one.
+    pub(super) fn picture(&self) {
+        if let Some(ready) = self.live() {
+            ready.picture();
+        }
+    }
+
+    fn live(&self) -> Option<Arc<crate::display_session::Ready>> {
+        let state = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        state.attached.iter().find_map(Weak::upgrade)
     }
 
     /// Whether only guests are left, whose player is away.
@@ -593,22 +601,24 @@ mod tests {
             &Default::default(),
             &Config::default(),
             WINDOW.into(),
-            Box::new(move |still| {
-                let _ = told.send(still);
+            Box::new(move |still, pictures| {
+                let _ = told.send((still, pictures));
                 Ok(WINDOW.into())
             }),
             Default::default(),
         )
         .unwrap();
         let targets = Targets::new(&window.display);
-        assert!(!heard.recv_timeout(Duration::from_secs(10)).unwrap());
+        let hear = || heard.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(hear(), (false, 0));
+        targets.picture();
         targets.still();
         let since = Instant::now();
-        while !heard.recv_timeout(Duration::from_secs(10)).unwrap() {
+        while hear() != (true, 1) {
             assert!(since.elapsed() < Duration::from_secs(10), "never told");
         }
         // Once.
-        assert!(!heard.recv_timeout(Duration::from_secs(10)).unwrap());
+        assert_eq!(hear(), (false, 1));
     }
 
     #[cfg(target_os = "macos")]

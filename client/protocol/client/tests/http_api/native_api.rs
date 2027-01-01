@@ -28,7 +28,7 @@ use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../native-api/tests/fixtures");
-const NAMES: [&str; 47] = [
+const NAMES: [&str; 48] = [
     "auto_rate_check",
     "capabilities",
     "library",
@@ -67,6 +67,7 @@ const NAMES: [&str; 47] = [
     "monitor_switch",
     "launch_monitors",
     "workstation_agent",
+    "timing_report",
     "workstation_apps",
     "workstation_browser",
     "workstation_displays",

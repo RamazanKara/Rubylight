@@ -82,6 +82,7 @@ fn raw(len: usize) -> impl Strategy<Value = Vec<u8>> {
 mod extended;
 mod launch_curtain;
 mod motion_cover;
+mod native;
 mod party_audio;
 mod stream_dvr;
 

@@ -299,7 +299,7 @@ public class AppView extends RateCheckPage implements AdapterFragmentCallbacks {
         }
     }
 
-    private void syncHostPage() {
+    void syncHostPage() {
         ComputerManagerService.visibleHostPage(inForeground ? managerBinder : null,
                 computer == null ? null : computer.uuid);
     }

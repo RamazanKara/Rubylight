@@ -30,9 +30,44 @@ import static org.junit.Assert.*;
         instrumentedPackages = "com.limelight.nvstream.jni")
 public class AppViewLifecycleTest {
     public static class Library extends AppView {
+        int pageSyncs;
+        @Override void syncHostPage() {
+            pageSyncs++;
+            super.syncHostPage();
+        }
+
         @Override public boolean bindService(Intent intent, ServiceConnection connection, int flags) {
             return false;
         }
+    }
+
+    @Test
+    public void foregroundPageFollowsItsOwnFirstCapabilityListingAndWithdrawal() {
+        Intent intent = new Intent(RuntimeEnvironment.getApplication(), Library.class)
+                .putExtra(AppView.UUID_EXTRA, "page-host").putExtra(AppView.NAME_EXTRA, "PC");
+        try (ActivityController<Library> controller = Robolectric.buildActivity(Library.class, intent).setup()) {
+            Library screen = controller.get();
+            ComputerDetails host = new ComputerDetails();
+            host.uuid = "page-host";
+            screen.computer = host;
+            int before = screen.pageSyncs;
+            recordCapabilities("other-host", "{}");
+            assertEquals(before, screen.pageSyncs);
+            recordCapabilities(host.uuid, "{}");
+            recordCapabilities(host.uuid, null);
+            assertEquals(before + 2, screen.pageSyncs);
+            controller.pause();
+            int paused = screen.pageSyncs;
+            recordCapabilities(host.uuid, "{}");
+            assertEquals(paused, screen.pageSyncs);
+        }
+    }
+
+    private static void recordCapabilities(String uuid, String listing) {
+        ReflectionHelpers.callStaticMethod(com.limelight.nativeapi.KnownCapabilities.class, "record",
+                ReflectionHelpers.ClassParameter.from(String.class, uuid),
+                ReflectionHelpers.ClassParameter.from(String.class, listing));
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
     }
 
     /** A selected game cannot tint the PC page or leave an old image behind a search. */

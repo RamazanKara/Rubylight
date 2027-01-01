@@ -1498,10 +1498,15 @@ impl App {
                 Event::Consent => streaming.show_toast(tr("Include Nightjar timings?")),
                 Event::Failed => streaming.show_toast(tr("Couldn’t prepare the report.")),
                 Event::Saved(path) => {
-                    #[cfg(any(target_os = "ios", target_os = "tvos"))]
-                    if !crate::ios_bridge::share_file(window, &path) {
+                    #[cfg(target_os = "ios")]
+                    if !crate::ios_bridge::share_file(
+                        crate::ios_bridge::uikit_window(window),
+                        &path,
+                    ) {
                         streaming.show_toast(tr("Couldn’t prepare the report."));
                     }
+                    #[cfg(target_os = "tvos")]
+                    let _ = path;
                     #[cfg(not(any(target_os = "ios", target_os = "tvos")))]
                     if let Some(dir) = path.parent()
                         && crate::logfile::show_folder(dir).is_err()

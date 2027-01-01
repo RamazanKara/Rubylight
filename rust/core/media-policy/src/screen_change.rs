@@ -37,13 +37,14 @@ pub const PICTURE_WAIT: Duration = Duration::from_secs(2);
 /// The two screens a launch names, the one it starts on first. `None` without a valid pair:
 /// the launch goes on as any other.
 pub fn launch_screens(
-    options: &std::collections::BTreeMap<String, String>,
+    enabled: Option<bool>,
+    other: Option<(u16, u16)>,
     launch: Size,
 ) -> Option<[Size; 2]> {
-    if options.get(LAUNCH_PARAMETER).map(String::as_str) != Some("1") {
+    if enabled != Some(true) {
         return None;
     }
-    let other = parse_size(options.get(OTHER_PARAMETER)?)?;
+    let other = other?;
     let first = (u16::try_from(launch.0).ok()?, u16::try_from(launch.1).ok()?);
     fits(first, other).then_some([launch, (u32::from(other.0), u32::from(other.1))])
 }

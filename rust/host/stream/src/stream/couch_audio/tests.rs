@@ -95,9 +95,7 @@ fn the_session_choice_picks_the_capture_channels_per_client_and_setting() {
             butterpollo_session::session::Role::Stream,
         );
         if let Some(value) = option {
-            launch
-                .options
-                .insert(Key::HeadphoneSurround.parameter().into(), value.into());
+            launch.options.audio.headphone_surround = Some(value.into());
         }
         let s = crate::state::Session::new(
             launch,
@@ -152,9 +150,7 @@ fn active_surround_is_logged_and_the_opus_layout_stays_stereo() {
         f.client(u32::MAX),
         butterpollo_session::session::Role::Stream,
     );
-    launch
-        .options
-        .insert(Key::HeadphoneSurround.parameter().into(), "on".into());
+    launch.options.audio.headphone_surround = Some("on".into());
     let s = crate::state::Session::new(
         launch,
         butterpollo_media_policy::rtsp::Negotiated {
@@ -260,9 +256,7 @@ fn a_change_in_a_stream_whose_launch_chose_is_not_the_next_streams() {
     let session = |choice: Option<&str>| {
         let mut launch = f.launch(client.clone(), butterpollo_session::session::Role::Stream);
         if let Some(choice) = choice {
-            launch
-                .options
-                .insert(Key::HeadphoneSurround.parameter().into(), choice.into());
+            launch.options.audio.headphone_surround = Some(choice.into());
         }
         crate::state::Session::new(
             launch,

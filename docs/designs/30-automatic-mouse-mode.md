@@ -87,7 +87,7 @@ In automatic mode the client sends one enable for the whole stream, with bits 0 
 | Host, wiring | `rust/host/stream/src/stream/control/clipboard.rs` → new `control/cursor.rs` | Cursor sends move out of the clipboard handler. The control thread reads the clip and Windows' cursor once per pass for a state session and sends state messages both ways. |
 | Host, frame path | `rust/host/stream/src/stream/video/run/encode.rs` | Passes the existing `separated` bool into the existing note. No other change on the frame path (§6.3). |
 | Host, offer | `rust/core/media-policy/src/extensions.rs` | `CursorShapeVersion` 3 |
-| Client engine | `client/protocol/client/src/control/{messages,session,events}.rs` | Sends bit 1 when wanted; `ControlEvent::CursorState`; the existing seq filter |
+| Client engine | `client/protocol/gamestream/src/control/{messages,session,events}.rs` | Sends bit 1 when wanted; `ControlEvent::CursorState`; the existing seq filter |
 | Shared policy | `client/protocol/policy/src/cursor_mode.rs` (new) | The state machine, echo history and state classification (§4). Pure, explicit `now_ms`, unit tested. |
 | Shared policy | `client/protocol/policy/src/{shortcuts.rs, http/capabilities*}`, `settings.toml` | Hotkeys, `Feature::AutomaticMouse`, the setting |
 | Desktop | `client/protocol/desktop-media/src/stream/{controls,input,cursor,stats}.rs`, `desktop-config` | §5.1 |
@@ -328,7 +328,7 @@ The alternative (uncaptured pointer with `PointerIcon.create`) is described in �
 1. **Protocol.** `client/protocol/core/src/{cursor_shape.rs,fuzz.rs,ids.rs}`, contract tests in `client/protocol/client/tests/control_messages_contract.rs`, `docs/designs/00-protocol-reservations.md`.
 2. **Host.** `rust/core/input-policy/src/client_cursor{.rs,/tests.rs}`, `rust/core/media-policy/src/{display_policy.rs,extensions.rs}`, `rust/windows/io/src/input/display_rect.rs`, `rust/host/stream/src/stream/control/{clipboard.rs,cursor.rs,event_loop.rs}`, `encode.rs`, `monitor_switch.rs`, `tests/host/tests/reconnect_tests/cursor_state_tests.rs` (scaffolded), `extension_tests.rs`, `tests/interop/tests/stream_control.rs`.
 3. **Shared policy.** `client/protocol/policy/src/cursor_mode{.rs,/tests.rs}`, `shortcuts.rs`, `http/capabilities*`, `settings.toml` plus the generated files.
-4. **Client engine.** `client/protocol/client/src/control/*`, Android `extras.rs`/`lib.rs` capability plumbing.
+4. **Client engine.** `client/protocol/gamestream/src/control/*`, Android `extras.rs`/`lib.rs` capability plumbing.
 5. **Desktop.** `client/protocol/desktop-media/src/stream/*`, `desktop-config/src/{config/enums.rs,config/migrate.rs,shortcuts.rs,strings/*}`, `desktop-ui` rows.
 6. **Android.** `client/protocol/android/src/policy_input/*`, `jni_*`, the Java files in §5.2, `res/values*/`, the tests.
 7. **Docs and notes.**

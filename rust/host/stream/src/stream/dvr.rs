@@ -625,7 +625,7 @@ impl OwnerSession {
 /// binds command execution exclusively to that session's replay buffer.
 pub fn owner_session(h: &HostShared, device: &str) -> Option<OwnerSession> {
     let session = owner_stream(h)?;
-    crate::nvhttp::same_device(&session.launch.client.uuid, device).then(|| OwnerSession {
+    crate::device_access::same_device(&session.launch.client.uuid, device).then(|| OwnerSession {
         session_id: session.launch.id.clone(),
         device: session.launch.client.uuid.clone(),
     })
@@ -670,7 +670,7 @@ fn running_for_owner(h: &HostShared, owner: &OwnerSession) -> Result<Arc<Shared>
                 && s.launch.id == owner.session_id
                 && s.launch.guest().is_none()
                 && s.launch.plain_stream()
-                && crate::nvhttp::same_device(&s.launch.client.uuid, &owner.device)
+                && crate::device_access::same_device(&s.launch.client.uuid, &owner.device)
         })
         .cloned();
     let Some(session) = session else {

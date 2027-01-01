@@ -1,9 +1,11 @@
 //! VideoToolbox samples as Annex B NAL units or low-overhead AV1 OBUs.
 
+mod ordering;
+
 use super::plan::Codec;
 use anyhow::{Context, Result, ensure};
 use butterpollo_media_policy::frame_pool;
-use objc2_core_foundation::{CFBoolean, CFDictionary, CFString, CFType};
+use objc2_core_foundation::{CFBoolean, CFDictionary, CFNumber, CFString, CFType};
 use objc2_core_media::{
     CMFormatDescription, CMSampleBuffer, CMVideoFormatDescriptionGetH264ParameterSetAtIndex,
     CMVideoFormatDescriptionGetHEVCParameterSetAtIndex, kCMSampleAttachmentKey_NotSync,
@@ -15,10 +17,11 @@ const START: [u8; 4] = [0, 0, 0, 1];
 pub(super) struct Picture {
     pub bytes: Vec<u8>,
     pub keyframe: bool,
+    pub token: Option<i64>,
 }
 
 pub(super) fn picture(sample: &CMSampleBuffer, codec: Codec) -> Result<Picture> {
-    let keyframe = keyframe(sample);
+    let (keyframe, token) = attachments(sample).unwrap_or((true, None));
     // SAFETY: `sample` is a live sample buffer; both getters retain what they return.
     let (data, format) = unsafe { (sample.data_buffer(), sample.format_description()) };
     let data = data.context("the encoder gave a picture without data")?;
@@ -55,7 +58,11 @@ pub(super) fn picture(sample: &CMSampleBuffer, codec: Codec) -> Result<Picture> 
     } else {
         start_codes(&mut bytes[head..])?;
     }
-    Ok(Picture { bytes, keyframe })
+    Ok(Picture {
+        bytes,
+        keyframe,
+        token,
+    })
 }
 
 /// A client joining on a keyframe must get the sequence in-band. A driver
@@ -111,27 +118,27 @@ fn start_codes(units: &mut [u8]) -> Result<()> {
 }
 
 /// A sample is a keyframe unless its attachments say otherwise.
-fn keyframe(sample: &CMSampleBuffer) -> bool {
-    // SAFETY: `sample` is live. The array holds one dictionary for each sample, with strings as
-    // keys, as CMSampleBuffer.h documents; the borrowed values end before the array does.
+fn attachments(sample: &CMSampleBuffer) -> Option<(bool, Option<i64>)> {
+    // SAFETY: The array holds a dictionary per sample, with string keys. The borrowed
+    // values live no longer than the array. Only the integer token leaves the callback.
     unsafe {
-        let Some(all) = sample.sample_attachments_array(false) else {
-            return true;
-        };
+        let all = sample.sample_attachments_array(false)?;
         if all.count() == 0 {
-            return true;
+            return None;
         }
-        let Some(first) = all
+        let first = all
             .value_at_index(0)
             .cast::<CFDictionary<CFString, CFType>>()
-            .as_ref()
-        else {
-            return true;
-        };
-        !first
+            .as_ref()?;
+        let keyframe = !first
             .get(kCMSampleAttachmentKey_NotSync)
             .and_then(|value| value.downcast::<CFBoolean>().ok())
-            .is_some_and(|value| value.as_bool())
+            .is_some_and(|value| value.as_bool());
+        let token = first
+            .get(objc2_video_toolbox::kVTSampleAttachmentKey_RequireLTRAcknowledgementToken)
+            .and_then(|value| value.downcast::<CFNumber>().ok())
+            .and_then(|number| number.as_i64());
+        Some((keyframe, token))
     }
 }
 
@@ -164,10 +171,11 @@ fn parameter_sets(format: &CMFormatDescription, codec: Codec) -> Result<Vec<Vec<
         ensure!(length == 4, "unexpected {length}-byte unit lengths");
         ensure!(!bytes.is_null() && size > 0, "an empty parameter set");
         // SAFETY: The set belongs to `format`, which outlives this copy.
-        Ok((
-            unsafe { std::slice::from_raw_parts(bytes, size) }.to_vec(),
-            count,
-        ))
+        let mut set = unsafe { std::slice::from_raw_parts(bytes, size) }.to_vec();
+        if codec == Codec::H264 {
+            ordering::restrict(&mut set);
+        }
+        Ok((set, count))
     };
     let (first, count) = read(0)?;
     let mut sets = vec![first];

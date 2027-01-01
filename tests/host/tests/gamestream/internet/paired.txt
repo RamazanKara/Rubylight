@@ -1,0 +1,6 @@
+200 OK
+content-type: application/json
+cache-control: no-store
+content-length: 205
+
+{"enabled":false,"externalIpv4":null,"ipv6":[],"mappedPorts":false,"portMapping":false,"ports":{"audio":48000,"control":47999,"http":47989,"https":47984,"mic":48002,"rtsp":48010,"video":47998},"version":1}

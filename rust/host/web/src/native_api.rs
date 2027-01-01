@@ -53,7 +53,7 @@ pub use butterpollo_stream::session_actions::{
     require_view_or_launch, session_action,
 };
 use butterpollo_stream::{
-    extensions, network, nvhttp, state::Shared, stream, tls::Connection, updater,
+    device_access, extensions, network, state::Shared, stream, tls::Connection, updater,
 };
 use rubylight_native_api as native_api;
 use rubylight_native_api::{
@@ -194,7 +194,7 @@ pub fn router() -> Router<Shared> {
         .route(&path("/radeon/settings"), post(radeon::write))
         .route(&path("/radeon/restore"), post(radeon::restore))
         // An upload streams to disk: the inner limit replaces the 1 MiB one
-        // `nvhttp::router` sets, and the route checks Content-Length itself.
+        // the paired router sets, and the route checks Content-Length itself.
         .route(
             &path("/files"),
             get(files::list).merge(post(files::upload).layer(DefaultBodyLimit::disable())),
@@ -331,7 +331,7 @@ async fn unknown() -> ApiFailure {
 }
 
 /// The paired device behind this connection, as the console has it now; its second screen for a
-/// request of that screen ([`nvhttp::as_requested`]). A device the PC knows but refuses is told
+/// request of that screen ([`device_access::as_requested`]). A device the PC knows but refuses is told
 /// what to turn on, under the same code: pairing again would not help it.
 fn paired_caller(h: &Shared, connection: &Connection) -> Result<Client, Failure> {
     let not_paired = || {
@@ -351,14 +351,14 @@ fn paired_caller(h: &Shared, connection: &Connection) -> Result<Client, Failure>
         if butterpollo_stream::invites::invited_expired(client) {
             return Err(not_paired());
         }
-        return Ok(nvhttp::as_requested(client.clone(), connection));
+        return Ok(device_access::as_requested(client.clone(), connection));
     }
     Err(match state.refused_by_certificate(der) {
         Some(known) if !known.enabled => {
-            Failure::new(ErrorCode::NotPaired, nvhttp::CLIENT_DISABLED)
+            Failure::new(ErrorCode::NotPaired, device_access::CLIENT_DISABLED)
                 .explained("This device is switched off on the PC", None)
         }
-        Some(_) => Failure::new(ErrorCode::NotPaired, nvhttp::CLIENT_NOT_PERMITTED)
+        Some(_) => Failure::new(ErrorCode::NotPaired, device_access::CLIENT_NOT_PERMITTED)
             .explained("This device needs a permission", None),
         None => not_paired(),
     })

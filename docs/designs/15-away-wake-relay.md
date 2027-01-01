@@ -252,7 +252,7 @@ Executed through `orchestrator_core.py`'s staged slice runner with strictly non-
 
 ### Stage 2 — Slice 15D: Nightjar Engine & Desktop Relay/Requester *(runs after Stage 1, parallel with 15C/15E)*
 - `client/protocol/client/src/wake_relay.rs` *(new)*
-- `client/protocol/client/src/http/native.rs`
+- `client/protocol/engine/src/http/native.rs`
 - `client/protocol/desktop/src/hosts/wake_relay.rs` *(new)*
 - `client/protocol/desktop/src/hosts.rs` *(3-line hook)*
 - `client/protocol/desktop-ui/src/ui/settings.rs` *(1 opt-in row under Streaming)*

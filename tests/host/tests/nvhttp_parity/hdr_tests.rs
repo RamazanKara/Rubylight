@@ -1,7 +1,7 @@
 //! HDR mode query parsing parity test extracted from `parity_tests`.
+use butterpollo_gamestream::nvhttp::{Args, build_launch_session};
 use butterpollo_media_policy::{rtsp::Negotiated, stream_policy::infer_sdr_10bit};
 use butterpollo_session::session::Role;
-use butterpollo_stream::nvhttp::{Args, build_launch_session};
 use butterpollo_stream::state::test_support::Fixture;
 
 #[test]

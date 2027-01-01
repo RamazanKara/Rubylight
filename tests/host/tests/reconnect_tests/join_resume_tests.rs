@@ -96,7 +96,7 @@ async fn a_join_never_ends_the_owners_webrtc_stream_and_runs_beside_its_moonligh
     let refused = h.launch_response(1, true).await?;
     assert!(refused.contains("status_code=\"409\""), "{refused}");
     assert!(
-        refused.contains(butterpollo_stream::nvhttp::WEBRTC_HELD_BY_OTHER),
+        refused.contains(butterpollo_stream::launch::WEBRTC_HELD_BY_OTHER),
         "{refused}"
     );
     assert!(!webrtc.stopping(), "the owner's stream goes on");
@@ -114,7 +114,7 @@ async fn a_join_never_ends_the_owners_webrtc_stream_and_runs_beside_its_moonligh
         .await?;
     assert!(refused.contains("status_code=\"409\""), "{refused}");
     assert!(
-        refused.contains(butterpollo_stream::nvhttp::WEBRTC_HELD_BY_OTHER),
+        refused.contains(butterpollo_stream::launch::WEBRTC_HELD_BY_OTHER),
         "{refused}"
     );
     assert!(!webrtc.stopping(), "the owner's stream goes on");
@@ -243,7 +243,7 @@ async fn a_resume_naming_another_game_is_refused_for_a_non_owner_and_gets_the_ga
     let refused = resume(1, "game-x").await?;
     assert!(refused.contains("status_code=\"409\""), "{refused}");
     assert!(
-        refused.contains(butterpollo_stream::nvhttp::RESUME_GAME_CHANGED),
+        refused.contains(butterpollo_stream::launch::RESUME_GAME_CHANGED),
         "{refused}"
     );
     assert!(pending_of(&h, 1).is_none());
@@ -275,7 +275,7 @@ async fn a_game_closed_while_a_resume_prepares_stays_closed() -> Result<()> {
     let refused = h.launch_response(1, true).await?;
     assert!(refused.contains("status_code=\"503\""), "{refused}");
     assert!(
-        refused.contains(butterpollo_stream::nvhttp::NOTHING_TO_RESUME),
+        refused.contains(butterpollo_stream::launch::NOTHING_TO_RESUME),
         "{refused}"
     );
     assert!(h.h.current_app.lock().unwrap().is_none(), "nothing started");

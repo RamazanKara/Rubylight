@@ -1,0 +1,8 @@
+200 OK
+content-type: application/xml; charset=utf-8
+content-length: 314
+
+<?xml version="1.0" encoding="utf-8"?>
+<root status_code="503" status_message="this PC requires encrypted streams on the local network and this device cannot encrypt: update its Moonlight app, or set Local network encryption to Optional (when supported) in the Rubylight console">
+<gamesession>0</gamesession>
+</root>

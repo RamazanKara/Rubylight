@@ -1,5 +1,5 @@
 //! Approve or deny another device's pairing request from a paired device (`docs/native-api.md`).
-//! Holds the pending approval state and strike/cooldown bookkeeping shared between `nvhttp`,
+//! Holds the pending approval state and strike/cooldown bookkeeping shared between Moonlight's pairing,
 //! `butterpollo-webrtc`, and `butterpollo-web`.
 
 use crate::state::Host;

@@ -283,7 +283,8 @@ impl<'a> Host<'a> {
 fn others_stream(h: &Shared, device: Option<&str>) -> bool {
     let other = |launch: &crate::state::Launch| {
         launch.role == butterpollo_session::session::Role::Stream
-            && !device.is_some_and(|own| crate::nvhttp::same_device(own, &launch.client.uuid))
+            && !device
+                .is_some_and(|own| crate::device_access::same_device(own, &launch.client.uuid))
     };
     let sessions = h.sessions.lock().unwrap();
     sessions.pending.values().any(|p| p.live() && other(p))

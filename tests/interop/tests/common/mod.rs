@@ -6,12 +6,10 @@
 
 use anyhow::Result;
 use butterpollo_crypto::crypto;
+use butterpollo_gamestream::reconnect_harness::{Harness, until};
 use butterpollo_media_policy::extensions::FecChoice;
 use butterpollo_session::state::Client as PairedClient;
-use butterpollo_stream::{
-    state::{Launch, Session},
-    stream::reconnect_harness::{Harness, until},
-};
+use butterpollo_stream::state::{Launch, Session};
 use nightjar_core::{
     control::ControlEvent,
     http::{ClientIdentity, HostClient, LaunchRequest},
@@ -265,8 +263,8 @@ pub async fn stream_configured(
     };
     let launched = client.launch(&request, &info)?.expect("a session URL");
     assert_eq!(
-        launched.rtsp_session_url,
-        Some(format!("rtspenc://127.0.0.1:{}", h.ports.rtsp))
+        launched.ticket.rtsp_session_url(),
+        Some(format!("rtspenc://127.0.0.1:{}", h.ports.rtsp).as_str())
     );
     let launch = pending(h);
     assert_eq!(launch.client.uuid, "nightjar");
@@ -296,8 +294,8 @@ pub async fn stream_configured(
     let stream = Stream::start(
         &HostInfo {
             address: "127.0.0.1".into(),
-            app_version: info.app_version.clone().expect("appversion"),
-            rtsp_session_url: launched.rtsp_session_url,
+            app_version: info.game_stream().app_version.clone().expect("appversion"),
+            rtsp_session_url: launched.ticket.rtsp_session_url().map(str::to_owned),
             server_codec_mode_support: info.server_codec_mode_support,
         },
         config,

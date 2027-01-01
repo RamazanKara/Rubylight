@@ -196,3 +196,25 @@ fn steam_is_looked_for_only_when_a_game_has_an_update() {
     });
     assert!(found.is_empty());
 }
+
+#[test]
+fn launch_curtain_never_accepts_an_incomplete_manifest() {
+    let root = steam(&[
+        ("StateFlags", "1542"),
+        ("BytesToDownload", "500"),
+        ("BytesDownloaded", "321"),
+    ]);
+    let path = root.path().join("steamapps/appmanifest_570.acf");
+    let full = std::fs::read_to_string(&path).unwrap();
+    let sample = || launch_update(&[root.path().to_owned()], APP, || true);
+    assert_eq!(sample(), Ok(update(UpdateState::Paused, Some((500, 321)))));
+    for cut in ["\"BytesToDownload\"", "\"BytesDownloaded\"", "1\"\n}"] {
+        std::fs::write(&path, &full[..full.find(cut).unwrap()]).unwrap();
+        assert_eq!(read(&[root.path()], true), None, "{cut}");
+        assert_eq!(sample(), Err(ManifestUnavailable));
+    }
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(sample(), Err(ManifestUnavailable));
+    manifest(&root.path().join("steamapps"), &[("StateFlags", "4")]);
+    assert_eq!(sample(), Ok(None));
+}

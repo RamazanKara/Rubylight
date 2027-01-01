@@ -24,7 +24,7 @@ async fn after_a_wrong_pin_the_address_waits_and_another_one_does_not() {
     // Another address is not held up by it.
     let client = unused_test_identity(&f.host);
     let request = device_request(&client, "Console", None);
-    let host = f.host.clone();
+    let host = f.gamestream.clone();
     let elsewhere: std::net::IpAddr = "192.168.6.9".parse().unwrap();
     tokio::spawn(async move { do_pair(host, &request, elsewhere).await });
     let other = pairing_id("Console", elsewhere);
@@ -68,7 +68,12 @@ async fn an_approvers_revocation_still_counts_after_the_approval_is_dropped() {
     let (client, id) = asking(&f, "TV").await;
     let (_, finished) = tokio::join!(approve(&f, &approver, &id, "1234"), async {
         until("the handshake to start", || {
-            f.host.pairings.lock().unwrap().sessions.contains_key(&id)
+            f.gamestream
+                .pairings
+                .lock()
+                .unwrap()
+                .sessions
+                .contains_key(&id)
         })
         .await;
         pairing::failed(&f.host, &id);
@@ -167,7 +172,7 @@ async fn deny_ends_the_devices_wait_and_answers_the_rest() {
     let approver = other_device(&f, ALL, true);
     let client = test_client_identity();
     let request = device_request(&client, "TV", None);
-    let host = f.host.clone();
+    let host = f.gamestream.clone();
     let waiting = tokio::spawn(async move { do_pair(host, &request, PEER.parse().unwrap()).await });
     let id = pairing_id("TV", PEER.parse().unwrap());
     until("the device's request", || {
@@ -308,7 +313,7 @@ async fn pair_from_the_console(f: &Fixture, name: &str) -> Client {
     };
     f.host.otp.lock().unwrap().typed = Some(one_time_pin("1234", "phrase", None));
     let request = device_request(&client, name, Some(("1234", "phrase")));
-    do_pair(f.host.clone(), &request, PEER.parse().unwrap())
+    do_pair(f.gamestream.clone(), &request, PEER.parse().unwrap())
         .await
         .unwrap();
     finish_pairing(f, &client, name, "1234").await.unwrap();
@@ -424,7 +429,12 @@ async fn approve_new_devices_lost_during_the_handshake_refuses_the_new_device() 
     let _ = tokio::join!(approve(&f, &approver, &id, "1234"), async {
         until("the PIN to reach the handshake", || {
             !f.host.pins.lock().unwrap().contains_key(&id)
-                && f.host.pairings.lock().unwrap().sessions.contains_key(&id)
+                && f.gamestream
+                    .pairings
+                    .lock()
+                    .unwrap()
+                    .sessions
+                    .contains_key(&id)
         })
         .await;
         grant(&f, "other-device", false);
@@ -442,7 +452,7 @@ async fn an_ipv6_prefix_holds_two_pending_requests_whatever_address_it_rotates_t
             _ => test_other_identity(),
         };
         let request = device_request(&client, name, None);
-        let host = f.host.clone();
+        let host = f.gamestream.clone();
         let peer: std::net::IpAddr = address.parse().unwrap();
         tokio::spawn(async move { do_pair(host, &request, peer).await });
         let id = pairing_id(name, peer);
@@ -457,7 +467,7 @@ async fn an_ipv6_prefix_holds_two_pending_requests_whatever_address_it_rotates_t
     let refused = tokio::time::timeout(
         Duration::from_secs(5),
         do_pair(
-            f.host.clone(),
+            f.gamestream.clone(),
             &device_request(&client, "Phone", None),
             rotated,
         ),
@@ -473,7 +483,7 @@ async fn an_ipv6_prefix_holds_two_pending_requests_whatever_address_it_rotates_t
     );
     // Another prefix is not held up by it.
     let request = device_request(&client, "Phone", None);
-    let host = f.host.clone();
+    let host = f.gamestream.clone();
     let elsewhere: std::net::IpAddr = "fd00:1:2:4::3".parse().unwrap();
     tokio::spawn(async move { do_pair(host, &request, elsewhere).await });
     let id = pairing_id("Phone", elsewhere);

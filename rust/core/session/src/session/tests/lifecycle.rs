@@ -330,9 +330,7 @@ fn a_ten_bit_format_is_sdr_only_when_the_query_says_hdr_mode_zero() {
     // Launch and resume carry the same query, so one table covers both.
     for (hdr_mode, sdr) in [(None, false), (Some("0"), true), (Some("1"), false)] {
         let mut launch = launch("color", Role::Stream);
-        if let Some(mode) = hdr_mode {
-            launch.options.insert("hdrMode".into(), mode.into());
-        }
+        launch.options.hdr = hdr_mode.map(|mode| mode == "1");
         assert_eq!(launch.ten_bit_sdr_requested(), sdr, "hdrMode={hdr_mode:?}");
     }
 }

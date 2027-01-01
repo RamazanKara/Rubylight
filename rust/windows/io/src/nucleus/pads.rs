@@ -251,9 +251,12 @@ fn mark_player(player: u8, sid: &str) -> Option<std::os::windows::io::OwnedHandl
     };
     let name = to_wide(&format!(r"Global\Rubylight.Coop.XInput.{player}"));
     // The installed host runs as SYSTEM. Nightjar runs as the person at
-    // the PC. Grant only the right to open for a wait, never to signal.
+    // the PC or an administrator they chose at the elevation prompt.
+    // Grant only the right to open for a wait, never to signal.
     let wait = SYNCHRONIZATION_SYNCHRONIZE.0;
-    let sddl = to_wide(&format!("D:P(A;;{wait:#x};;;SY)(A;;{wait:#x};;;{sid})"));
+    let sddl = to_wide(&format!(
+        "D:P(A;;{wait:#x};;;SY)(A;;{wait:#x};;;BA)(A;;{wait:#x};;;{sid})"
+    ));
     let mut descriptor = Descriptor(PSECURITY_DESCRIPTOR::default());
     // SAFETY: both strings are terminated, the descriptor outlives the
     // creation call, and only the returned handle owns the marker.

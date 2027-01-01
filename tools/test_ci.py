@@ -129,7 +129,7 @@ class Filters(unittest.TestCase):
 
     def test_rust_windows_and_macos_cache_keys_stay_aligned(self):
         rw = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))
-        for job_name in ('test', 'lint', 'windows'):
+        for job_name in ('test-build', 'lint', 'windows'):
             job = rw['jobs'][job_name]
             self.assertIn('-fuse-ld=lld', job['env']['CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS'], job_name)
             steps = job['steps']
@@ -278,6 +278,32 @@ chmod +x "$2"/configure"""
             expected = '1' if name in ('windows', 'linux-package') else '0'
             self.assertEqual(job.get('env', {}).get(key, rw['env'][key]), expected, name)
 
+    def test_archive_reports_must_cover_each_runnable_test_once(self):
+        import runpy
+        verify = runpy.run_path(str(ci.ROOT / CACHE_KEYS).replace('cache_keys.py', 'check_shards.py'))['verify']
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = pathlib.Path(tmp)
+            tests = {name: {'testcases': {'test': {'ignored': False}, 'manual': {'ignored': True}}}
+                     for name in ('one', 'two')}
+            (directory / 'list.json').write_text(json.dumps({'rust-suites': tests}), encoding='utf-8')
+
+            def report(shard, binary, result=''):
+                xml = f'<testcase classname="{binary}" name="test">{result}</testcase>'
+                (directory / f'shard-{shard}.xml').write_text(
+                    f'<testsuites><testsuite>{xml}</testsuite></testsuites>', encoding='utf-8')
+
+            report(1, 'one')
+            with self.assertRaises(FileNotFoundError):
+                verify(directory)
+            report(2, 'one')
+            with self.assertRaises(ValueError):
+                verify(directory)
+            report(2, 'two', '<skipped/>')
+            with self.assertRaises(ValueError):
+                verify(directory)
+            report(2, 'two')
+            self.assertEqual(verify(directory), 2)
+
     def test_rust_windows_web_lint_job_is_parallel_and_blocks_publish(self):
         rw = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))
         jobs = rw['jobs']
@@ -327,7 +353,7 @@ chmod +x "$2"/configure"""
         self.assertEqual(look['with']['jobs'].split(), ['test', 'lint', 'web-lint', 'linux'])
         self.assertEqual(look['with']['jobs'].split(), list(ci.CHECKS['host']))
         self.assertEqual({name for name, job in jobs.items() if 'needs.gate.outputs' in job.get('if', '')},
-                         {'wincheck', 'test', 'lint', 'web-lint', 'linux'})
+                         {'wincheck', 'test-build', 'lint', 'web-lint', 'linux'})
         # main's own package is always built here: a branch's is for validation only.
         self.assertNotIn('gate', jobs['windows']['needs'])
         checks = jobs['checks']
@@ -393,8 +419,12 @@ chmod +x "$2"/configure"""
                          "startsWith(github.event.head_commit.message, 'release(')))) }}")
         self.assertEqual(changes['outputs']['package'], '${{ steps.detect.outputs.package }}')
 
-        # test, lint, and web-lint keep exact names and start immediately without waiting on changes.
-        for fast_job in ('test', 'lint', 'web-lint'):
+        # Compile immediately. The required test job waits for both the build and every shard.
+        self.assertEqual(jobs['test']['needs'], ['test-build', 'test-run'])
+        self.assertEqual(jobs['test-run']['needs'], 'test-build')
+        self.assertEqual(jobs['test-run']['strategy']['matrix']['shard'], [1, 2])
+        self.assertIn('check_shards.py', str(jobs['test']['steps']))
+        for fast_job in ('test-build', 'lint', 'web-lint'):
             self.assertEqual(jobs[fast_job]['needs'], ['tag', 'gate'], fast_job)
 
         # A skipped or failed classifier must start both packages, just as on main.
@@ -576,7 +606,7 @@ chmod +x "$2"/configure"""
 
     def test_rust_windows_shader_cache_key_tracks_d3dcompiler_metadata(self):
         rw = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))
-        for job_name in ('test', 'windows'):
+        for job_name in ('test-build', 'windows'):
             steps = rw['jobs'][job_name]['steps']
             key_idx, key_step = next((i, s) for i, s in enumerate(steps) if s.get('id') == 'shader-cache-key')
             restore_idx, restore_step = next((i, s) for i, s in enumerate(steps) if s.get('id') == 'shader-cache')
@@ -639,7 +669,7 @@ chmod +x "$2"/configure"""
 
     def test_only_complete_shaders_are_kept_and_never_by_a_signpath_build(self):
         jobs = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))['jobs']
-        for name in ('test', 'windows'):
+        for name in ('test-build', 'windows'):
             steps = jobs[name]['steps']
             check = next(s for s in steps if s.get('id') == 'new-shaders')
             save = steps[steps.index(check) + 1]
@@ -2250,7 +2280,7 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
 
     def test_windows_dependency_caches_and_validation_only_codegen(self):
         jobs = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))['jobs']
-        for name in ('test', 'lint', 'windows'):
+        for name in ('test-build', 'lint', 'windows'):
             steps = jobs[name]['steps']
             for cache in (('sdk-cache', 'iddcx-cache') if name == 'windows' else ('sdk-cache',)):
                 restore = next(s for s in steps if s.get('id') == cache)

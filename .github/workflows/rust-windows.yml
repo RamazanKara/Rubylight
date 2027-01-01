@@ -377,7 +377,7 @@ jobs:
   # run in parallel. A signed release waits for tests and clippy before it asks
   # SignPath, and publish needs all four (checks and windows) and the check of the installed
   # package.
-  test:
+  test-build:
     needs: [tag, gate]
     if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && needs.gate.outputs.green != 'true' && !inputs.notes && !inputs.beta && (github.event_name != 'pull_request' || github.event.label.name == 'full checks') }}
     runs-on: windows-2022
@@ -438,7 +438,22 @@ jobs:
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
           Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
-          .\rust\build.ps1 -MsysRoot '${{ steps.msys.outputs.msys2-location }}' -FetchDependencies -Stage Test -TargetDirectory "$env:RUNNER_TEMP\butterpollo-rust-target"
+          .\rust\build.ps1 -MsysRoot '${{ steps.msys.outputs.msys2-location }}' -FetchDependencies -Stage Test -TestArchive "$env:RUNNER_TEMP\suite" -TargetDirectory "$env:RUNNER_TEMP\butterpollo-rust-target"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: host-test-archive
+          path: ${{ runner.temp }}/suite
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: host-test-report-list
+          path: ${{ runner.temp }}/list.json
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
       # Saved by main only, as rust-cache: a branch run must not use up the repository cache.
       - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
         if: github.ref == 'refs/heads/main' && steps.sdk-cache.outputs.cache-hit != 'true'
@@ -457,6 +472,71 @@ jobs:
         with:
           path: ~/AppData/Local/ButterpolloRust/shader-cache
           key: ${{ steps.shader-cache.outputs.cache-primary-key }}
+  test-run:
+    needs: test-build
+    if: ${{ !inputs.beta }}
+    runs-on: windows-2022
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    env:
+      RUST_TEST_THREADS: 8
+      NEXTEST_TEST_THREADS: 8
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: host-test-archive
+          path: ${{ runner.temp }}/suite
+      - name: Run the archived tests
+        shell: pwsh
+        run: |
+          $suite = "$env:RUNNER_TEMP\suite"
+          $env:PATH = "$suite;$env:PATH"
+          $report = 'shard-${{ matrix.shard }}.xml'
+          Copy-Item .config/nextest.toml "$suite\nextest.toml"
+          Add-Content "$suite\nextest.toml" "`n[profile.ci.junit]`npath = '$report'"
+          & "$suite\cargo-nextest.exe" nextest run --archive-file "$suite\tests.tar.zst" --workspace-remap "$env:GITHUB_WORKSPACE" --extract-to "$suite\run" --partition hash:${{ matrix.shard }}/2 --config-file "$suite\nextest.toml" --profile ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $xml = @(Get-ChildItem "$suite\run" -Recurse -Filter $report)
+          if ($xml.Count -ne 1) { throw 'Expected one nextest report' }
+          Copy-Item $xml[0].FullName "$suite\$report"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: host-test-report-${{ matrix.shard }}
+          path: ${{ runner.temp }}/suite/shard-${{ matrix.shard }}.xml
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  # Keep the existing required job name for signing, checks and same-commit reuse.
+  test:
+    needs: [test-build, test-run]
+    if: ${{ !cancelled() && !inputs.beta && needs.test-build.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - run: test "${{ needs.test-build.result }}" = success && test "${{ needs.test-run.result }}" = success
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions/setup-windows-rust
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: host-test-report-*
+          merge-multiple: true
+          path: reports
+      - run: python3 .github/actions/setup-windows-rust/check_shards.py reports
+
   # Clippy and the release tooling tests (web console runs in web-lint).
   lint:
     needs: [tag, gate]

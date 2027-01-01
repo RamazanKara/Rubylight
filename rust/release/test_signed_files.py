@@ -251,6 +251,17 @@ class BeforeSigning(Case):
         self.github.others = dict.fromkeys(sf.LOGINS, [ended])
         self.assertEqual(self.github.call('others'), (0, '', ''))
 
+    def test_modern_nightjar_builds_do_not_hold_the_host_before_the_queue(self):
+        repo, workflow = sf.LOGINS[0]
+        self.github.others[repo, workflow] = [dict(id=77, status='in_progress', head_sha='a' * 40)]
+        import sys
+        sys.path.append(str(ROOT / 'client/scripts'))
+        with patch('signing_logins.coordinated', return_value=True) as ready:
+            self.assertEqual(self.github.call('others'), (0, '', ''))
+            ready.assert_called_once_with(repo, workflow, 'a' * 40)
+            ready.return_value = False
+            self.refused('never two logins at once', 'others')
+
     def test_only_a_nightjar_without_the_new_workflow_has_no_runs_of_it(self):
         gone, later = RuntimeError('[...] ended with 1: gh: Not Found (HTTP 404)'), RuntimeError('[...] ended with 1: gh: HTTP 502')
         build = ('RamazanKara/nightjar', 'release-build.yml')

@@ -52,7 +52,7 @@ jobs:
           path: body.md
           if-no-files-found: error
           retention-days: 7
-  # Only starts Nightjar's: its own release.yml builds, signs and publishes it. The host's beta waits for that login below.
+  # Only starts Nightjar's: its own release.yml builds, signs and publishes it. Both queue only when ready to sign.
   # The plan has a tag also without a change to the host.
   nightjar:
     needs: plan
@@ -140,7 +140,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
-      - name: Wait until nobody else logs in
+      - name: Check for older runs outside the signing queue
         id: quiet
         run: python3 rust/release/beta.py quiet "$TAG" "$COMMIT"
       - id: start
@@ -149,7 +149,7 @@ jobs:
       - if: steps.quiet.outputs.go == 'true'
         env:
           RUN: ${{ steps.start.outputs.run }}
-        run: python3 rust/release/beta.py wait "$RUN" --minutes 90
+        run: python3 rust/release/beta.py wait "$RUN" --minutes 120
   test:
     needs: [plan, sign]
     if: ${{ !cancelled() && needs.sign.result == 'success' && needs.sign.outputs.go == 'true' }}

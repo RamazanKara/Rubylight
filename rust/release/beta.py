@@ -17,8 +17,8 @@ verify   ends with 0 only for a commit on main, or one on top of main that chang
          next one, and takes its workflows from a newer commit of main.
 ready    ends with 0 only while the beta's tag points at its commit and no full release is as new. Also asked right
          before the login (signing-check.yml) and before it is published.
-quiet    asks what ready does, for someone may run failed jobs again after `clean`. Then it waits until no run that may log
-         in to the signing account is going, Nightjar's beta of the same day among them. Then it refuses after a failed login
+quiet    asks what ready does, for someone may run failed jobs again after `clean`. It waits for legacy runs outside the shared
+         signing queue. Then it refuses after a failed login
          that nobody cleared (client/scripts/signing_logins.py), and writes go=false if a release began meanwhile.
 start    starts a workflow on main and writes its run. `wait` ends with 0 only if that run ends green.
 clean    deletes the tag, the draft and the kept signed files of a beta that wasn't published.

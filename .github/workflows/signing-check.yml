@@ -34,7 +34,29 @@ permissions:
   contents: read
   actions: read
 jobs:
+  # Only this job can write the shared queue. The signing runner stays read-only.
+  turn:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 59
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - id: app
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510
+        with:
+          client-id: ${{ vars.PRETRIAGE_CLIENT_ID }}
+          private-key: ${{ secrets.PRETRIAGE_APP_KEY }}
+          owner: RamazanKara
+          repositories: nightjar
+          permission-contents: write
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          QUEUE_TOKEN: ${{ steps.app.outputs.token }}
+        run: python3 client/scripts/signing_turn.py wait
   sign:
+    needs: turn
     runs-on: windows-2022
     timeout-minutes: 30
     environment: release-signing
@@ -87,7 +109,7 @@ jobs:
         run: python rust/release/beta.py ready "v$env:VERSION" $env:COMMIT
       # Without keep a run is the maintainer's way to clear a failed login, but only of one from before it was started.
       - name: No failed login that nobody cleared
-        run: python client/scripts/signing_logins.py @(if ($env:KEEP -ne 'true') { '--run', $env:GITHUB_RUN_ID })
+        run: python client/scripts/signing_logins.py --turn @(if ($env:KEEP -ne 'true') { '--run', $env:GITHUB_RUN_ID })
       - name: Log in to SimplySign
         env:
           CERTUM_USERNAME: ${{ secrets.CERTUM_USERNAME }}

@@ -212,16 +212,20 @@ def before_signing(commit, keep, beta=None):
 
 def others():
     """Refuses while a run is under way that may log in to the same account."""
+    sys.path.append(str(pathlib.Path(__file__).resolve().parents[2] / 'client/scripts'))
+    import signing_logins
     busy = []
     for repository, workflow in LOGINS:
         try:
-            made = api(f'actions/workflows/{workflow}/runs', '.workflow_runs[] | {id, status} | tojson', repository)
+            made = api(f'actions/workflows/{workflow}/runs', '.workflow_runs[] | {id, status, head_sha} | tojson', repository)
         except RuntimeError as reason:
             # Nightjar has no such workflow, and so no run of it, until the mirror brought it over. No other missing answer is a no.
             if workflow != 'release-build.yml' or 'HTTP 404' not in str(reason):
                 raise
             made = []
-        busy += [f'{workflow} run {run["id"]} is {run["status"]}' for run in made if run['status'] != 'completed']
+        busy += [f'{workflow} run {run["id"]} is {run["status"]}' for run in made if run['status'] != 'completed'
+                 and not (workflow == 'release.yml' and run.get('head_sha')
+                          and signing_logins.coordinated(repository, workflow, run['head_sha']))]
     if busy:
         raise Refused(f'never two logins at once: {"; ".join(busy)}. Nothing was sent, no login was used. Wait for the end, then run this again')
 

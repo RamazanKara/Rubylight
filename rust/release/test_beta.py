@@ -505,9 +505,15 @@ class Runs(unittest.TestCase):
         for workflow, job, script, condition in (
                 # Without keep it asks for its own start: it may have waited in line behind the login that failed.
                 ('.github/workflows/signing-check.yml', 'sign',
-                 "client/scripts/signing_logins.py @(if ($env:KEEP -ne 'true') { '--run', $env:GITHUB_RUN_ID })", None),
-                ('client/.github/workflows/release.yml', 'sign-windows', 'scripts/signing_logins.py', sign)):
-            made = yaml.safe_load((ROOT / workflow).read_text(encoding='utf-8'))['jobs'][job]
+                 "client/scripts/signing_logins.py --turn @(if ($env:KEEP -ne 'true') { '--run', $env:GITHUB_RUN_ID })", None),
+                ('client/.github/workflows/release.yml', 'sign-windows', 'scripts/signing_logins.py --turn', sign)):
+            jobs = yaml.safe_load((ROOT / workflow).read_text(encoding='utf-8'))['jobs']
+            made = jobs[job]
+            self.assertIn('turn', made['needs'])
+            self.assertNotIn('environment', jobs['turn'])
+            self.assertNotIn('CERTUM_TOTP_SECRET', str(jobs['turn']))
+            self.assertTrue(jobs['turn']['steps'][-1]['run'].endswith('signing_turn.py wait'))
+            self.assertLessEqual(made['timeout-minutes'], 40)
             steps = made['steps']
             at = [step.get('name') for step in steps].index(beta.signing_logins.STEP)
             before = steps[at - 1]

@@ -75,11 +75,13 @@ struct State {
     /// routed again until they stopped, by how many stops.
     closing: BTreeMap<String, usize>,
     watching: bool,
+    voice_restore: Option<std::thread::Thread>,
 }
 static STATE: Mutex<State> = Mutex::new(State {
     active: BTreeMap::new(),
     closing: BTreeMap::new(),
     watching: false,
+    voice_restore: None,
 });
 
 /// How [`route_unlocked`] left the process.

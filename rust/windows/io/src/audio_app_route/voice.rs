@@ -13,6 +13,10 @@ use windows::Win32::Media::Audio::eCommunications;
 
 mod names;
 pub use names::playing_apps;
+mod recovery;
+#[cfg(test)]
+pub(super) use recovery::restore_pending;
+pub(super) use recovery::watch_pending;
 
 /// Keep the PID alive and check both the desktop session and account. A
 /// program started with "Run as different user" can be on the same desktop.

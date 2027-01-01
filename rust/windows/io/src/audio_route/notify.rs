@@ -278,7 +278,11 @@ impl Drop for SessionWatch {
 /// [`POLL`] passes, then at least [`MIN_GAP`] after `last_round`. A wake
 /// during the gap is kept by the park token and runs one more round after it.
 pub fn park_until_round(last_round: Instant) {
-    thread::park_timeout(POLL);
+    park_until_event(last_round, POLL);
+}
+
+pub(crate) fn park_until_event(last_round: Instant, timeout: Duration) {
+    thread::park_timeout(timeout);
     let since = last_round.elapsed();
     if since < MIN_GAP {
         thread::sleep(MIN_GAP - since);

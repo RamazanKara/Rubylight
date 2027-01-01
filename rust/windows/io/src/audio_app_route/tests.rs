@@ -31,6 +31,7 @@ static LISTED: Mutex<State> = Mutex::new(State {
     active: BTreeMap::new(),
     closing: BTreeMap::new(),
     watching: false,
+    voice_restore: None,
 });
 impl Fake {
     fn exe(&self, pid: u32) -> Result<String> {
@@ -626,6 +627,54 @@ fn voice_chat_routes_the_apps_communications_and_keeps_a_users_later_choice() ->
     assert_eq!(fake.device(GAME, eConsole), "other");
     assert_eq!(fake.device(GAME, eMultimedia), "chosen");
     assert_eq!(fake.device(GAME, eCommunications), "");
+    Ok(())
+}
+
+#[test]
+fn voice_chat_closed_at_disconnect_recovers_on_a_child_audio_session() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (fake, mut state) = (Fake::default(), State::default());
+    started(&fake, 10);
+    fake.set(10, eCommunications, SINK)?;
+    let id = chat(&fake, &mut state, &dir, 10)?;
+    exited(&fake);
+    assert!(stop(&fake, &mut state, &dir, id)?);
+    state.voice_restore = Some(std::thread::current());
+    let state = Mutex::new(state);
+    started(&fake, 11);
+    fake.silent.borrow_mut().insert(11);
+    assert!(voice::restore_pending(&fake, &state, dir.path()));
+    assert!(state.lock().unwrap().voice_restore.is_some());
+    started(&fake, 12);
+    assert!(!voice::restore_pending(&fake, &state, dir.path()));
+    assert!(state.lock().unwrap().voice_restore.is_none());
+    assert_eq!(fake.device(GAME, eCommunications), SINK);
+    assert_eq!(fake.device(GAME, eMultimedia), "");
+    assert_eq!(load(dir.path())?, Journal::default());
+    Ok(())
+}
+
+#[test]
+fn voice_chat_pending_restore_survives_host_restart_in_either_start_order() -> Result<()> {
+    for app_first in [true, false] {
+        let dir = tempfile::tempdir()?;
+        let (fake, mut state) = (Fake::default(), State::default());
+        started(&fake, 10);
+        fake.set(10, eMultimedia, SINK)?;
+        let id = chat(&fake, &mut state, &dir, 10)?;
+        exited(&fake);
+        assert!(stop(&fake, &mut state, &dir, id)?);
+        let restarted = Mutex::new(State::default());
+        if !app_first {
+            assert!(voice::restore_pending(&fake, &restarted, dir.path()));
+        }
+        started(&fake, 15);
+        fake.set(15, eCommunications, "new selection")?;
+        assert!(!voice::restore_pending(&fake, &restarted, dir.path()));
+        assert_eq!(fake.device(GAME, eMultimedia), SINK);
+        assert_eq!(fake.device(GAME, eCommunications), "new selection");
+        assert!(load(dir.path())?.apps.is_empty());
+    }
     Ok(())
 }
 

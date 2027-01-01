@@ -553,9 +553,10 @@ a chat app midstream, its first sound may come through briefly. Don't rely on th
 setting for private calls.
 
 When the stream ends, Rubylight restores the per-app choices in Volume mixer and keeps
-any output you selected during the stream. If an app has closed, Windows needs it to open
-sound again before its output can be restored. This can take around 30 seconds
-after reopening. Recovery also runs after a host restart. To remove an app
+any output you selected during the stream. If you closed a chat app, Rubylight
+restores its output when the app opens sound again. If Rubylight was also closed,
+start it again to finish restoring the output. If Windows misses the notification,
+Rubylight checks again within about 30 seconds. To remove an app
 from the list, uncheck it even if it is closed. Game only, Display app, background
 games and co-op instances use their own audio routing.
 

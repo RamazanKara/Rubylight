@@ -168,6 +168,42 @@ mod tests {
         assert_eq!(pick(&[splash, all[1].clone()], &instance), Some(2));
     }
 
+    #[test]
+    fn only_a_frame_that_still_fits_at_the_parked_position_is_tolerated() {
+        let parked = parking(DESKTOP, 0, (1920, 1080)).unwrap();
+        let framed = Rect {
+            width: 1926,
+            height: 1109,
+            ..parked
+        };
+        assert!(framed_in_place(framed, parked));
+        for other in [
+            parked,
+            Rect {
+                x: parked.x - 1,
+                ..framed
+            },
+            Rect {
+                y: parked.y + 1,
+                ..framed
+            },
+            Rect {
+                width: parked.width - 1,
+                ..framed
+            },
+            Rect {
+                width: parked.width + GAP,
+                ..framed
+            },
+            Rect {
+                height: parked.height + GAP,
+                ..framed
+            },
+        ] {
+            assert!(!framed_in_place(other, parked), "{other:?}");
+        }
+    }
+
     const DESKTOP: Rect = Rect {
         x: -1920,
         y: 0,

@@ -6,6 +6,7 @@ use butterpollo_session::audio_scope::Identity;
 use butterpollo_session::nucleus::window::{self, Rect, Window};
 use butterpollo_session::steam::Process;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::time::{Duration, Instant};
 
 /// What a session reads and changes on the desktop: Win32 on the PC, fakes
 /// in tests.
@@ -37,6 +38,14 @@ pub trait Desktop: Send {
     fn click(&mut self, label: u64) -> Result<()>;
     /// The foreground window and its process.
     fn foreground(&mut self) -> Option<(u64, u32)>;
+    /// Recheck after the asynchronous move. A window on screen retains focus.
+    fn parked(&mut self, game: (u64, u32), monitors: &[Rect]) -> bool {
+        self.windows().is_ok_and(|windows| {
+            windows.iter().any(|w| {
+                (w.id, w.pid) == game && w.visible && !window::on_monitor(w.rect, monitors)
+            })
+        })
+    }
     /// Only while the same game is still in front, give the foreground
     /// back to the PC's last window or, if gone, the Windows desktop.
     fn return_focus(&mut self, game: (u64, u32), previous: Option<(u64, u32)>);
@@ -240,12 +249,42 @@ pub struct Keeper {
 #[derive(Default)]
 struct PcFocus {
     previous: Option<(u64, u32)>,
+    attempted: Option<(u64, u32)>,
+    returns: Vec<Instant>,
+}
+
+impl PcFocus {
+    fn on_pc(&mut self, front: (u64, u32)) {
+        // Our own successful return is not the player choosing another app.
+        if self.previous != Some(front) {
+            self.returns.clear();
+            self.previous = Some(front);
+        }
+        self.attempted = None;
+    }
+
+    fn try_return(&mut self, game: (u64, u32), now: Instant) -> bool {
+        // One try per activation, including when Windows refuses. A game
+        // insisting on focus three times in ten seconds wins until the
+        // player switches apps. Time alone never restarts that fight.
+        if self.attempted == Some(game) || self.returns.len() == 3 {
+            return false;
+        }
+        self.attempted = Some(game);
+        self.returns
+            .retain(|at| now.duration_since(*at) < Duration::from_secs(10));
+        self.returns.push(now);
+        true
+    }
 }
 
 impl Keeper {
     /// Remember the person's window before the helper opens.
     pub fn keep_pc_focus(&mut self, previous: Option<(u64, u32)>) {
-        self.pc = Some(PcFocus { previous });
+        self.pc = Some(PcFocus {
+            previous,
+            ..Default::default()
+        });
     }
 
     pub fn new(players: usize, executables: &[String], content: &str, since: u64) -> Self {
@@ -605,14 +644,17 @@ impl Keeper {
                     })
             };
             if usable(front) {
-                pc.previous = Some(front);
-            } else if pass.windows.contains(&Some(id))
-                && processes_of_instances.contains(&pid)
-                && windows.iter().any(|w| {
-                    (w.id, w.pid) == front && w.visible && !window::on_monitor(w.rect, &monitors)
-                })
+                pc.on_pc(front);
+            } else if !pass.windows.contains(&Some(id)) || !processes_of_instances.contains(&pid) {
+                pc.attempted = None;
+            } else if pc.attempted != Some(front)
+                && desktop.parked(front, &monitors)
+                && pc.try_return(front, Instant::now())
             {
                 desktop.return_focus(front, pc.previous.filter(|&target| usable(target)));
+                if desktop.foreground().is_some_and(|now| now != front) {
+                    pc.attempted = None;
+                }
             }
         }
         desktop.unthrottle(&processes_of_instances);

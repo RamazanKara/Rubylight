@@ -43,8 +43,6 @@ pub struct Win32 {
     /// Cached `csrss.exe` PIDs so `message_boxes` does not enumerate all OS processes
     /// twice every 250 ms (`csrss.exe` lives for the entire Windows session).
     csrss_pids: Option<Vec<u32>>,
-    /// Do not keep nudging Windows on every pass when an app declines focus.
-    refused_focus: Option<(u64, u64)>,
 }
 
 impl Win32 {
@@ -803,6 +801,17 @@ impl Desktop for Win32 {
         let id = unsafe { GetForegroundWindow().0 as usize as u64 };
         self.owner(id).ok().map(|pid| (id, pid))
     }
+    fn parked(&mut self, game: (u64, u32), monitors: &[Rect]) -> bool {
+        let handle = hwnd(game.0);
+        let mut rect = RECT::default();
+        // SAFETY: the handle is rechecked at activation. A window that
+        // closed during the move cannot supply a rectangle.
+        unsafe {
+            IsWindowVisible(handle).as_bool()
+                && GetWindowRect(handle, &mut rect).is_ok()
+                && !butterpollo_session::nucleus::window::on_monitor(rect_of(rect), monitors)
+        }
+    }
     fn return_focus(&mut self, game: (u64, u32), previous: Option<(u64, u32)>) {
         // SAFETY: the foreground, owner and visibility can change since
         // enumeration. Never restore a minimised app or raise a replacement.
@@ -820,17 +829,13 @@ impl Desktop for Win32 {
                 // while this parked game still owns the keyboard.
                 if !restored
                     && let Some((id, pid)) = app
-                    && self.refused_focus != Some((game.0, id))
+                    && pressable(target)
                     && !IsHungAppWindow(target).as_bool()
                     && self.owner(id).ok() == Some(pid)
                     && !IsIconic(target).as_bool()
                     && self.foreground() == Some(game)
                 {
                     restored = self.to_front(id);
-                    self.refused_focus = Some((game.0, id));
-                }
-                if restored {
-                    self.refused_focus = None;
                 }
                 tracing::debug!(
                     window = game.0,

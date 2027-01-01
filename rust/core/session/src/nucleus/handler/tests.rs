@@ -500,6 +500,16 @@ fn supporting_a_keyboard_does_not_reserve_the_pcs_focus_but_locking_input_does()
     };
     assert!(!locks(""));
     assert!(locks("Game.LockMouse = true;"));
+    assert!(locks("Game.ForceFocus = true;"));
+    assert!(locks(
+        "Game.Play = function() {\n Game.LockMouse = true;\n};"
+    ));
+    assert!(locks(
+        "Game.Play = function() {\n Game.ForceFocus = choose();\n};"
+    ));
+    assert!(!locks(
+        "Game.Play = function() {\n Game.ForceFocus = false;\n};"
+    ));
     assert!(locks("Game.LockInputAtStart = true;"));
     assert!(!locks(
         "Game.LockInputAtStart = true;\nGame.LockInputAtStart = false;"

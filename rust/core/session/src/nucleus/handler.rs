@@ -146,11 +146,13 @@ fn depth_change(line: &str) -> i32 {
     change
 }
 
-/// The top-level `Game.X = value` assignments; a value that is no literal is
-/// [`Literal::Other`]. Those inside functions run only when Nucleus calls
-/// them.
-fn literals(text: &str) -> Vec<(String, Literal)> {
+const INPUT_LOCKS: [&str; 3] = ["LockInputAtStart", "LockMouse", "ForceFocus"];
+
+/// Top-level settings and whether a callback may take over the PC's input.
+/// A callback such as Game.Play can run later, after the initial settings.
+fn literals(text: &str) -> (Vec<(String, Literal)>, bool) {
     let mut out = Vec::new();
+    let mut may_lock = false;
     let mut in_comment = false;
     let mut depth = 0;
     for line in text.lines() {
@@ -168,6 +170,14 @@ fn literals(text: &str) -> Vec<(String, Literal)> {
         let top = depth == 0;
         depth = (depth + depth_change(line)).max(0);
         if !top {
+            if let Some(setting) = any_assignment().captures(line)
+                && INPUT_LOCKS.contains(&&setting[1])
+                && assignment()
+                    .captures(line)
+                    .is_none_or(|value| &value[2] != "false")
+            {
+                may_lock = true;
+            }
             continue;
         }
         let Some(found) = assignment().captures(line) else {
@@ -185,7 +195,7 @@ fn literals(text: &str) -> Vec<(String, Literal)> {
         };
         out.push((found[1].to_string(), literal));
     }
-    out
+    (out, may_lock)
 }
 
 /// The account one of Rubylight's own handlers was written for: the SID
@@ -207,7 +217,7 @@ fn owner(text: &str) -> Option<String> {
 
 /// Read a handler's file. An error names what is missing.
 pub fn parse(file: &str, text: &str) -> Result<Handler, String> {
-    let values = literals(text);
+    let (values, may_lock) = literals(text);
     // The last assignment wins, as when the script runs.
     let last = |key: &str| values.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v);
     let get = |key: &str| {
@@ -237,9 +247,10 @@ pub fn parse(file: &str, text: &str) -> Result<Handler, String> {
         executable,
         max_players,
         supports_keyboard: flag("SupportsKeyboard"),
-        locks_input: ["LockInputAtStart", "LockMouse"]
-            .iter()
-            .any(|key| matches!(last(key), Some(Literal::Bool(true) | Literal::Other))),
+        locks_input: may_lock
+            || INPUT_LOCKS
+                .iter()
+                .any(|key| matches!(last(key), Some(Literal::Bool(true) | Literal::Other))),
         hides_taskbar: flag("HideTaskbar"),
         has_steps: text.contains("ShowOptionAsStep") || text.contains("CustomSteps"),
         own: super::generic::owns(text),

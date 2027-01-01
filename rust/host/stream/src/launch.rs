@@ -99,6 +99,7 @@ impl LaunchRequest {
         args
     }
 }
+pub mod bitrate;
 pub(crate) mod steps;
 use crate::{
     nvhttp::{QuitTarget, authenticated, authenticated_viewer},

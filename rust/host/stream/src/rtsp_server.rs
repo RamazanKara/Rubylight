@@ -1,5 +1,6 @@
 //! Encrypted and plaintext RTSP session handshake server for incoming stream launches.
 
+use crate::launch::bitrate::{note_codec_refusal, note_pyrowave_minimum};
 use crate::state::{Launch, Shared};
 use anyhow::{Context, Result, bail};
 use butterpollo_crypto::crypto;
@@ -1017,53 +1018,5 @@ fn is_superseded(h: &Shared, launch: &Launch) -> bool {
                     && s.launch.role == launch.role
             }))
 }
-/// Show why a launch was refused for its codec, or drop that refusal once a
-/// later attempt on the same launch asks for something the host has.
-fn note_codec_refusal(warnings: &butterpollo_session::session::Warnings, refusal: Option<String>) {
-    match refusal {
-        Some(detail) => warnings.set("codec_unavailable", detail),
-        None => warnings.clear("codec_unavailable"),
-    }
-}
-/// Notes a PyroWave stream below the bitrate where the project's test scenes kept detail: the
-/// console card and the log say so, and the stream still starts. The floor is the same function
-/// link-rate adaptation stops at, so the two agree, and a client asking exactly the floor is not
-/// below it just because the picture gives up a few Mbps to sound and control.
-pub(crate) fn note_pyrowave_minimum(
-    warnings: &butterpollo_session::session::Warnings,
-    stream: &Negotiated,
-) {
-    if stream.codec != 3 {
-        warnings.clear("pyrowave_minimum");
-        return;
-    }
-    let floor = butterpollo_media_policy::link_rate::pyrowave_floor_kbps(stream);
-    let bitrate = stream.bitrate_kbps;
-    if bitrate >= floor {
-        warnings.clear("pyrowave_minimum");
-        return;
-    }
-    let minimum = butterpollo_media_policy::pyrowave::minimum_kbps(
-        stream.width,
-        stream.height,
-        stream.fps.saturating_mul(1000),
-    );
-    let detail = format!(
-        "PyroWave at {}x{} at {} fps is below the level where the project's test scenes kept detail: {} Mbps or more, and this stream gets {} Mbps. Text and textures may lose detail; raise the client bitrate with network headroom, lower the resolution or frame rate, or use HEVC or AV1.",
-        stream.width,
-        stream.height,
-        stream.fps,
-        minimum.div_ceil(1000),
-        bitrate.div_ceil(1000)
-    );
-    tracing::warn!(
-        bitrate_kbps = bitrate,
-        floor_kbps = floor,
-        minimum_kbps = minimum,
-        "PyroWave bitrate is below the level where the project's test scenes kept detail"
-    );
-    warnings.set("pyrowave_minimum", detail);
-}
-
 #[cfg(test)]
 mod tests;

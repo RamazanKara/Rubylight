@@ -137,6 +137,7 @@ pub enum MediaFailure {
 
 /// What the decoder, the audio output and the stream's listener share.
 pub struct MediaShared {
+    pub report: nightjar_core::timing::Report,
     /// The legacy NDL v1 path: no HDR, no render buffer, no shared load to unload.
     legacy: bool,
     channels: u8,
@@ -194,6 +195,7 @@ pub struct MediaShared {
 impl MediaShared {
     pub fn new(audio: AudioConfiguration, hdr_asked: bool) -> Arc<Self> {
         Arc::new(Self {
+            report: Default::default(),
             legacy: ndl::media_path() == ndl::MediaPath::Legacy,
             channels: audio.channel_count,
             hdr_asked,
@@ -332,6 +334,14 @@ impl MediaShared {
 
     /// Records one submitted frame's timings and returns the running frame count.
     fn record_frame(&self, frame: &Frame, start: u64, end: u64, bytes: u64) -> u64 {
+        self.report.tap.picture(|| nightjar_core::timing::Sample {
+            wire: frame.number,
+            first_packet: frame.receive_time_us,
+            assembled: frame.enqueue_time_us,
+            input: start,
+            handoff: end,
+            ..Default::default()
+        });
         let frame_count = self.frames.fetch_add(1, Ordering::Relaxed) + 1;
         self.telemetry.record_frame(frame, start, end);
         let mut t = self.timing.lock().unwrap_or_else(|p| p.into_inner());

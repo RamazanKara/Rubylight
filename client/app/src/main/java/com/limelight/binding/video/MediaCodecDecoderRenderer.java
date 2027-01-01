@@ -548,6 +548,10 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     public Boolean getHostHdrReport() { return currentHdrMode; }
     public HdrPolicy.Metadata getHdrMetadataState() { return HdrPolicy.metadata(currentHdrMetadata); }
     public HdrDisplayDiagnostics.StaticMetadataState getHdrStaticMetadataState() { return hdrStaticMetadataState.get(); }
+    public void setTimingGeneration(long token) {
+        frameLatencyStats.timingGeneration = token;
+    }
+
     public void sampleHdrDisplay(Display display, android.view.Window window) { hdrDisplayDiagnostics.sample(display, window); }
     public boolean isVulkanHdrToneMapped() { return vulkanHelper.isVulkanHdrToneMapped(); }
     public boolean isVulkanHdrOutput() { return vulkanHelper.isVulkanHdrOutput(); }

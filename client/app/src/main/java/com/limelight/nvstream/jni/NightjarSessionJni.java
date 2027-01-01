@@ -7,6 +7,12 @@ package com.limelight.nvstream.jni;
 
 public final class NightjarSessionJni {
     /** Local report snapshot or command. Network work stays on the session worker. */
+    public static native long timingGeneration();
+    public static native void timingFrame(long token, int wire, long receiveNs, long enqueueNs,
+            long inputNs, long outputNs, long targetNs, long releaseNs, long handoffNs,
+            long screenNs, int queue, int reason);
+    public static native void timingSecond(long token, int rate, int received, int shown,
+            int late, int jitter, int thermal, int kbps);
     public static native String timingReport(String command, String cache);
     static {
         NightjarJni.ensureLibraryLoaded();

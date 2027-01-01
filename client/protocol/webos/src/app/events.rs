@@ -1349,6 +1349,18 @@ impl<'a> App<'a> {
                 drops.saturating_sub(self.overlay.health_drops),
             )
         });
+        if let Some((_, r, d)) = self.overlay.sample {
+            running.media.report.tap.second(|| {
+                nightjar_core::http::native_api::timing_report::Second {
+                    received: Some(received.saturating_sub(r) as i64),
+                    decoded: Some(decoded.saturating_sub(d) as i64),
+                    rate_mhz: Some(i64::from(running.fps) * 1000),
+                    lost: Some(drops.saturating_sub(self.overlay.health_drops) as i64),
+                    rtt_us: stats.rtt.map(|r| r.0.as_micros() as i64),
+                    ..Default::default()
+                }
+            });
+        }
         self.overlay.sample = Some((now, received, decoded));
         self.overlay.health_drops = drops;
         // Pictures waiting inside the TV (NDL's render buffer), beside the ones in Nightjar's queue.

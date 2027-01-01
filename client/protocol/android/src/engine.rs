@@ -1002,6 +1002,12 @@ pub fn clipboard_sync_received(frame: Frame) -> Option<Received> {
 
 /// A clock sync reply from the control thread (`BridgeClClockSync`).
 pub fn clock_sync(reply: &ClockSyncReply, received_us: u64) {
+    crate::native_api::timing::exchange(
+        reply.client_us,
+        reply.host_receive_us,
+        reply.host_send_us,
+        received_us,
+    );
     if let Some(clock) = lock(&ENGINE.present_clock).as_mut() {
         clock.offset.add(reply, received_us);
     }
@@ -1019,6 +1025,12 @@ pub fn set_capture_timing(enabled: bool) {
 
 /// A Vibepollo / Rubylight capture-clock reply (`0x5511`) from the control thread.
 pub fn capture_clock_reply(reply: &CaptureClockReply, received_us: u64) {
+    crate::native_api::timing::exchange(
+        reply.client_us,
+        reply.host_receive_us,
+        reply.host_send_us,
+        received_us,
+    );
     lock(&ENGINE.capture_latency)
         .clock
         .accept_capture_reply(reply, received_us);

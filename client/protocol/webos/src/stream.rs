@@ -230,7 +230,6 @@ pub enum StartFailure {
 
 /// A running stream, owned by the UI thread.
 pub struct Running {
-    pub timing: nightjar_core::timing::Report,
     pub session_id: u64,
     /// The PC's answer for this exact launch. A guest has no target on a supporting host.
     game_target: Option<GameTarget>,
@@ -733,14 +732,32 @@ impl Listener for EventListener {
             ControlEvent::PipelineRates(report) => {
                 self.media.telemetry.set_pipeline_rates(report);
             }
-            ControlEvent::ClockSync { reply, received } if self.media.telemetry.enabled() => {
+            ControlEvent::ClockSync { reply, received }
+                if self.media.telemetry.enabled() || self.media.report.tap.enabled() =>
+            {
                 let receive_us = nightjar_core::session::now_us()
                     .saturating_sub(received.elapsed().as_micros() as u64);
+                self.media.report.tap.exchange(
+                    reply.client_us,
+                    reply.host_receive_us,
+                    reply.host_send_us,
+                    receive_us,
+                    0,
+                );
                 self.media.telemetry.accept_clock_sync(&reply, receive_us);
             }
-            ControlEvent::CaptureClock { reply, received } if self.media.telemetry.enabled() => {
+            ControlEvent::CaptureClock { reply, received }
+                if self.media.telemetry.enabled() || self.media.report.tap.enabled() =>
+            {
                 let receive_us = nightjar_core::session::now_us()
                     .saturating_sub(received.elapsed().as_micros() as u64);
+                self.media.report.tap.exchange(
+                    reply.client_us,
+                    reply.host_receive_us,
+                    reply.host_send_us,
+                    receive_us,
+                    0,
+                );
                 self.media
                     .telemetry
                     .accept_capture_clock(&reply, receive_us);
@@ -1570,12 +1587,10 @@ fn connect(
     let (game_id, game_uuid) = request
         .app
         .played(info.current_game, info.current_game_uuid.as_deref());
-    let timing = nightjar_core::timing::Report::default();
     if role == AppRole::Stream {
-        timing.connect(&client, info.capabilities.clone());
+        shared.report.connect(&client, info.capabilities.clone());
     }
     Ok(Running {
-        timing,
         session_id,
         game_target: launched.game_target,
         targeted_quit: launched.targeted_quit,

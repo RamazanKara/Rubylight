@@ -443,6 +443,18 @@ impl Shared {
         self.waker.clone()
     }
 
+    pub(crate) fn report_drop(&self, d: &Decoded, reason: u8) {
+        self.timing.tap.picture(|| nightjar_core::timing::Sample {
+            wire: d.number,
+            first_packet: d.receive_us,
+            assembled: d.enqueue_us,
+            input: d.input_us,
+            output: d.ready_us,
+            drop_reason: reason,
+            ..Default::default()
+        });
+    }
+
     /// Frees a GPU plane set when the decoder has none: the oldest picture still waiting for the
     /// presenter goes, first from the pacer (which, scheduling by host times, can hold many
     /// pictures that are not due yet, all older than those in `frames`), then from `frames`. The
@@ -453,7 +465,8 @@ impl Shared {
         let dropped = pending
             .map(|p| p.decoded)
             .or_else(|| lock(&self.frames).pop_front());
-        if dropped.is_some() {
+        if let Some(d) = &dropped {
+            self.report_drop(d, 1);
             self.counters.replaced.fetch_add(1, Ordering::Relaxed);
         }
         dropped.is_some()
@@ -581,6 +594,9 @@ impl Shared {
             self.counters
                 .replaced
                 .fetch_add(replaced, Ordering::Relaxed);
+            for d in from_pool.iter().chain(&from_queue) {
+                self.report_drop(d, 1);
+            }
             drop(from_pool);
             drop(from_queue);
         }

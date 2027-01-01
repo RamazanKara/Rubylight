@@ -43,7 +43,10 @@ public final class TimingReport {
             if (files != null) for (File file : files) {
                 if (file.lastModified() < System.currentTimeMillis() - 1800000L) file.delete();
             }
-            if (client == null) return;
+            if (client == null) {
+                NightjarSessionJni.timingReport("local", null);
+                return;
+            }
             try {
                 client.callJson("timing.connect", "{}");
             } catch (NativeApiException ignored) {

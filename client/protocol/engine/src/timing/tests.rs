@@ -32,7 +32,7 @@ fn timing_report_rotates_reorders_and_rebases_a_wrapped_pair() {
                 clock: Some((920_000, 41)),
                 ..Default::default()
             },
-            at,
+            at as i64,
         );
     }
     let origin = Origin {

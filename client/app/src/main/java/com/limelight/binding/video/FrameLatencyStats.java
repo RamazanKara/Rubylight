@@ -13,6 +13,7 @@ import java.util.Locale;
  * and presentation percentiles, FPS rates, and live CSV traces.
  */
 class FrameLatencyStats {
+    volatile long timingGeneration;
     static final int WINDOW_SIZE = 600;
     /** The two one-second windows Artemis and Moonlight average their overlay's values over. */
     static final long STATISTICS_WINDOW_NS = 2_000_000_000L;
@@ -805,7 +806,7 @@ class FrameLatencyStats {
         if (confirmed) {
             metrics.recordScanout(screenNs - frame.outputNs, screenNs);
         }
-        finish(frame, valid ? "rendered" : "invalid_render_time");
+        finish(frame, valid ? "rendered" : "invalid_render_time", valid && confirmed ? screenNs : 0);
         return valid;
     }
 
@@ -996,6 +997,25 @@ class FrameLatencyStats {
     }
 
     private void finish(Frame frame, String status) {
+        finish(frame, status, 0);
+    }
+
+    private void finish(Frame frame, String status, long screenNs) {
+        long token = timingGeneration;
+        if (token != 0) {
+            int reason;
+            switch (status) {
+                case "replaced": reason = 1; break;
+                case "dropped": reason = 2; break;
+                case "decoder_stall": reason = 3; break;
+                case "release_failed": reason = 4; break;
+                default: reason = 0;
+            }
+            com.limelight.nvstream.jni.NightjarSessionJni.timingFrame(token, frame.number,
+                    frame.receiveNs, frame.enqueueNs, frame.inputNs, frame.outputNs,
+                    frame.schedVsyncNs, frame.releaseNs, frame.handoffNs, screenNs,
+                    frame.queueDepth, reason);
+        }
         pending.remove(frame);
         if (frame.outputIndex != -1) {
             outputTable.remove(frame.outputIndex);

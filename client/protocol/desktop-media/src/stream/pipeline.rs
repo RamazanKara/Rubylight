@@ -1838,6 +1838,16 @@ impl VideoDecoder for Decoder {
     }
 
     fn skip(&mut self, frame: &Frame) {
+        self.shared
+            .timing
+            .tap
+            .picture(|| nightjar_core::timing::Sample {
+                wire: frame.number,
+                first_packet: frame.receive_time_us,
+                assembled: frame.enqueue_time_us,
+                drop_reason: 2,
+                ..Default::default()
+            });
         // The frame arrived: the host's timing and the bitrate count it as they count a decoded one.
         self.shared
             .counters
@@ -1859,6 +1869,18 @@ impl VideoDecoder for Decoder {
             .frame_sizes
             .note(frame.number, frame.data().len());
         let status = self.submit_decode_step(frame);
+        if status == DecodeStatus::NeedIdr {
+            self.shared
+                .timing
+                .tap
+                .picture(|| nightjar_core::timing::Sample {
+                    wire: frame.number,
+                    first_packet: frame.receive_time_us,
+                    assembled: frame.enqueue_time_us,
+                    drop_reason: 3,
+                    ..Default::default()
+                });
+        }
         let decoded_now = self.shared.counters.decoded.load(Ordering::Relaxed);
         let decoded = decoded_now != self.last_seen_decoded;
         self.last_seen_decoded = decoded_now;

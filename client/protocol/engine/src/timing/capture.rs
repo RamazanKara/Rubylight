@@ -55,6 +55,19 @@ impl Tap {
     pub(super) fn lost(&self) -> u32 {
         self.lost.load(Relaxed)
     }
+    /// Android guards the JNI call with the generation sampled by its UI.
+    /// Ignore an old decoder completing frames after a stream switch.
+    pub fn generation(&self) -> u64 {
+        self.active.load(Acquire)
+    }
+    pub fn picture_for(&self, token: u64, build: impl FnOnce() -> Sample) {
+        if token != 0
+            && self.generation() == token
+            && self.pictures.get().unwrap().push((token, build())).is_err()
+        {
+            self.lost.fetch_add(1, Relaxed);
+        }
+    }
     #[inline]
     pub fn enabled(&self) -> bool {
         self.active.load(Acquire) != 0
@@ -64,6 +77,41 @@ impl Tap {
         let id = self.active.load(Acquire);
         if id != 0 && self.pictures.get().unwrap().push((id, build())).is_err() {
             self.lost.fetch_add(1, Relaxed);
+        }
+    }
+    /// Record the existing four timestamps. Never schedule a probe here.
+    pub fn exchange(
+        &self,
+        client: u64,
+        host_in: u64,
+        host_out: u64,
+        received: u64,
+        client_origin: u64,
+    ) {
+        if !self.enabled() {
+            return;
+        }
+        let Some(client_us) = client.checked_sub(client_origin) else {
+            return;
+        };
+        let Some(at) = received.checked_sub(client_origin) else {
+            return;
+        };
+        let mut estimate = rubylight_protocol::present_clock::ClockOffset::default();
+        let reply = rubylight_protocol::control::ClockSyncReply {
+            sequence: 0,
+            client_us,
+            host_receive_us: host_in,
+            host_send_us: host_out,
+        };
+        if let Some(rtt) = estimate.add(&reply, at)
+            && let Some(offset) = estimate.offset_at(at as i64)
+        {
+            self.picture(|| Sample {
+                first_packet: at,
+                clock: Some((offset, rtt)),
+                ..Default::default()
+            });
         }
     }
     /// Invoked by an existing statistics sample, never by a new hardware poll.
@@ -150,6 +198,7 @@ pub(super) struct Window {
     base: i64,
     rows: VecDeque<(i64, Sample)>,
     seconds: VecDeque<Second>,
+    clocks: VecDeque<Clock>,
     lost: u32,
 }
 impl Window {
@@ -158,11 +207,15 @@ impl Window {
             base,
             rows: VecDeque::new(),
             seconds: VecDeque::new(),
+            clocks: VecDeque::new(),
             lost: 0,
         }
     }
     fn expire(&mut self, now: i64) {
         let first = now - WINDOW_US;
+        while self.clocks.front().is_some_and(|r| r.at_us < first) {
+            self.clocks.pop_front();
+        }
         while self.rows.front().is_some_and(|(t, _)| *t < first) {
             self.rows.pop_front();
         }
@@ -176,6 +229,41 @@ impl Window {
     }
     pub fn add(&mut self, r: Sample, now: i64) {
         self.expire(now);
+        if let Some((offset_us, rtt_us)) = r.clock {
+            let at_us = r.first_packet as i64;
+            if self
+                .clocks
+                .back()
+                .is_none_or(|c| at_us - c.at_us >= 250_000)
+            {
+                if self.clocks.len() == MAX_CLOCKS {
+                    self.clocks.pop_front();
+                }
+                self.clocks.push_back(Clock {
+                    at_us,
+                    offset_us,
+                    rtt_us,
+                    ..Default::default()
+                });
+            }
+            if r.handoff == 0 && r.render == 0 {
+                return;
+            }
+        }
+        // A later compositor callback upgrades the already recorded handoff.
+        // Match only the recent presentation queue, never a new track.
+        if r.render != 0 && r.first_packet == 0 {
+            if let Some((_, row)) = self
+                .rows
+                .iter_mut()
+                .rev()
+                .take(512)
+                .find(|(_, s)| s.wire == r.wire && s.handoff != 0 && s.drop_reason == 0)
+            {
+                row.render = r.render;
+            }
+            return;
+        }
         if self.rows.len() >= MAX_PICTURES {
             self.rows.pop_front();
             self.lost += 1;
@@ -204,13 +292,9 @@ impl Window {
             lost: self.lost,
             ..Default::default()
         };
-        let Some((_, first)) = self.rows.front() else {
-            data.seconds.extend(self.seconds);
-            return data;
-        };
         let local = Origin {
             segment: 0,
-            wire: first.wire,
+            wire: self.rows.front().map_or(0, |(_, r)| r.wire),
             epoch: 0,
             path: 0,
             base_us: 0,
@@ -234,7 +318,6 @@ impl Window {
             data.lost += self.rows.len() as u32;
             return data;
         }
-        let mut next_clock = 0;
         for (now, s) in self.rows {
             let at = stamp(s.first_packet).unwrap_or(now - self.base);
             let Some(o) = segment(at) else { continue };
@@ -281,21 +364,15 @@ impl Window {
                 continue;
             }
             data.pictures.push(r);
-            if !standalone
-                && at >= next_clock
-                && data.clocks.len() < MAX_CLOCKS
-                && let Some((offset_us, rtt_us)) = s.clock
-            {
-                let mut clock = Clock {
-                    segment: o.segment,
-                    at_us: at + self.base,
-                    offset_us,
-                    rtt_us,
-                    ..Default::default()
+        }
+        if !standalone {
+            for mut clock in self.clocks {
+                let Some(o) = segment(clock.at_us - self.base) else {
+                    continue;
                 };
+                clock.segment = o.segment;
                 if clock.rebase(o.base_us, self.base).is_some() {
                     data.clocks.push(clock);
-                    next_clock = at + 250_000;
                 }
             }
         }

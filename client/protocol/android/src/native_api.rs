@@ -876,7 +876,7 @@ mod party_audio;
 mod privacy_curtain;
 mod quick_suspend;
 mod stream_doctor;
-mod timing;
+pub(crate) mod timing;
 mod workstation_agent;
 
 #[cfg(test)]

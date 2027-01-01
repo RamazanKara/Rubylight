@@ -509,7 +509,7 @@ fn mark_first_picture(pictured: &mut bool, status: Option<i32>) -> bool {
 /// clock syscalls in [`monotonic_ns_of`].
 static SESSION_TO_MONOTONIC_OFFSET_NS: OnceLock<i64> = OnceLock::new();
 
-fn session_to_monotonic_offset_ns() -> i64 {
+pub(crate) fn session_to_monotonic_offset_ns() -> i64 {
     *SESSION_TO_MONOTONIC_OFFSET_NS.get_or_init(|| {
         let before_ns = platform::monotonic_ns();
         let now_us = session::now_us() as i64;

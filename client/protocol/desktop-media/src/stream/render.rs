@@ -1213,6 +1213,20 @@ impl Streaming {
             p.decoded.ready_us,
             (!at.to_glass).then_some(presented),
         );
+        self.shared.timing.tap.picture(|| {
+            let d = &p.decoded;
+            nightjar_core::timing::Sample {
+                wire: d.number,
+                first_packet: d.receive_us,
+                assembled: d.enqueue_us,
+                input: d.input_us,
+                output: d.ready_us,
+                target: p.present_us,
+                release: at.issued_us,
+                handoff: presented,
+                ..Default::default()
+            }
+        });
         if let Some(csv) = &self.timing_csv {
             let d = &p.decoded;
             csv.row(crate::timing_csv::Row {
@@ -1270,6 +1284,7 @@ impl Streaming {
     }
 
     pub(super) fn handle_upload_failure(&mut self, p: &present::Pending) {
+        self.shared.report_drop(&p.decoded, 4);
         if p.decoded.setup.format & VIDEO_FORMAT_MASK_PYROWAVE != 0 {
             self.end_pyrowave_unshown();
         } else if p.decoded.setup.chroma_packing != 0 {
@@ -1323,6 +1338,14 @@ impl Streaming {
                 continue;
             };
             if let Some(glass_us) = answer.at_us {
+                self.shared
+                    .timing
+                    .tap
+                    .picture(|| nightjar_core::timing::Sample {
+                        wire: shown.frame,
+                        render: glass_us,
+                        ..Default::default()
+                    });
                 self.doctor.shown(0, shown.ready_us, glass_us);
                 self.tips.on_glass(shown.ready_us, glass_us);
                 self.held_clock.shown(shown.frame, glass_us);

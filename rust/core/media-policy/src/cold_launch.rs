@@ -99,7 +99,10 @@ impl DarkScreens {
         if went_off || (!known && screens.off) {
             self.doubt = Some((now, pictures));
         }
-        if std::mem::replace(&mut seen.pictures, pictures) != pictures || screens.locked {
+        // A game may have stood still in a menu before. And news of the count can come a look ahead
+        // of the state, which must not pass for screens that came on again.
+        if std::mem::replace(&mut seen.pictures, pictures) != pictures || screens.locked || went_off
+        {
             seen.at = now;
         }
         if let Some((since, before)) = &mut self.doubt {
@@ -225,8 +228,8 @@ mod tests {
     fn screens_are_woken_half_a_second_after_the_pictures_stop_then_it_is_said() {
         let mut older = Stream::running();
         older.off();
-        let wakes = [5, 15, 35, 65].map(|look| (look - 1, Screens::Wake));
-        assert_eq!(older.run(84, 0), wakes);
+        let wakes = [5, 15, 35, 65].map(|look| (look, Screens::Wake));
+        assert_eq!(older.run(85, 0), wakes);
         assert!(!older.said());
         assert_eq!(older.run(1, 0), []);
         assert!(older.said());
@@ -237,7 +240,7 @@ mod tests {
         // The next time as the first.
         assert_eq!(older.run(30, 6), []);
         older.off();
-        assert_eq!(older.run(10, 0), [(4, Screens::Wake)]);
+        assert_eq!(older.run(10, 0), [(5, Screens::Wake)]);
     }
 
     #[test]
@@ -252,6 +255,17 @@ mod tests {
         assert!(!newer.said());
         newer.screens.off = false;
         assert_eq!(newer.run(50, 0), []);
+    }
+
+    #[test]
+    fn a_game_that_stands_still_as_the_screens_go_off_gets_its_half_second_too() {
+        let mut older = Stream::running();
+        assert_eq!(older.run(50, 0), [], "a menu");
+        // The count comes a look ahead of the state.
+        older.screens.went_off += 1;
+        assert_eq!(older.run(1, 0), []);
+        older.screens.off = true;
+        assert_eq!(older.run(10, 0), [(4, Screens::Wake)]);
     }
 
     #[test]
@@ -301,7 +315,7 @@ mod tests {
     fn a_time_off_between_two_looks_is_not_missed() {
         let mut older = Stream::running();
         older.screens.went_off += 1;
-        assert_eq!(older.run(50, 0), [(4, Screens::CameOn)]);
+        assert_eq!(older.run(50, 0), [(5, Screens::CameOn)]);
         // One picture as they come on doesn't say that it is drawn.
         older.run(30, 6);
         older.screens.went_off += 1;

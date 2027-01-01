@@ -176,6 +176,21 @@ fn persist_epoch_and_seq_guard_against_stale_inflight_writes() {
 }
 
 #[test]
+fn an_unconfirmed_hub_change_leaves_the_outbox_but_an_unreachable_pc_does_not() {
+    let mut engine = SyncEngine::from_cached(None, Vec::new());
+    engine.queue_delete("couch", 1);
+    engine.snapshot_etag = Some("old".into());
+    let offline = HttpError::Io(std::io::ErrorKind::NetworkUnreachable.into());
+    assert!(!classify_replay_error(&mut engine, &offline));
+    assert_eq!(engine.outbox.len(), 1);
+    let lost = nightjar_core::http::page::unknown_outcome();
+    assert!(classify_replay_error(&mut engine, &lost));
+    assert!(engine.outbox.is_empty());
+    assert!(engine.snapshot_etag.is_none());
+    assert_eq!(engine.last_error, Some(lost.to_string()));
+}
+
+#[test]
 fn permanent_4xx_drops_poisoned_op_safely_and_stale_epoch_event_preserves_inflight() {
     // Permanent 422 drops outbox[0], returns true so remaining ops flush, and never panics when empty.
     let mut engine = SyncEngine::from_cached(None, Vec::new());

@@ -8,6 +8,27 @@ use super::{
 };
 use std::sync::OnceLock;
 
+/// An IO failure after dispatch, distinct from a failure to reach the PC. An outbox
+/// must never submit that change again under a fresh operation number.
+#[derive(Debug)]
+struct OutcomeUnknown;
+
+impl std::fmt::Display for OutcomeUnknown {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("The PC did not confirm whether it made the change.")
+    }
+}
+
+impl std::error::Error for OutcomeUnknown {}
+
+pub fn unknown_outcome() -> Error {
+    Error::Io(std::io::Error::other(OutcomeUnknown))
+}
+
+pub fn may_have_changed(error: &Error) -> bool {
+    matches!(error, Error::Io(e) if e.get_ref().is_some_and(|e| e.is::<OutcomeUnknown>()))
+}
+
 /// The complete pairing and destination. Concurrent pool borrowers can share a page only
 /// when both certificates and the screen match.
 #[derive(PartialEq, Eq)]

@@ -195,6 +195,10 @@ public class HubSyncControllerTest {
 
             @Override
             public Json.Obj putProfile(String id, String ifMatch, Json.Obj w) throws NativeApiException {
+                if ("uncertain".equals(id)) {
+                    throw new NativeApiException(NativeApiException.Kind.NETWORK, "PC did not confirm",
+                            0, "outcome_unknown", null, 0L);
+                }
                 throw new NativeApiException(NativeApiException.Kind.API, "Invalid setting", 422, "invalid_value", null, 0L);
             }
 
@@ -207,6 +211,11 @@ public class HubSyncControllerTest {
         assertEquals(HubSyncController.SyncStatus.SYNCED, cleared.status);
         assertTrue(cleared.outbox.isEmpty());
         assertEquals("Invalid setting", cleared.lastError);
+
+        HubSyncController.queueProfilePut(app, HOST_UUID, "uncertain", 0L, null, write, null);
+        HubSyncController.HostState lost = HubSyncController.syncOnce(app, HOST_UUID, permanentErr, Collections.emptyMap());
+        assertTrue(lost.outbox.isEmpty());
+        assertEquals("PC did not confirm", lost.lastError);
 
         // Permission error stops outbox cleanly with PERMISSION_DENIED.
         HubSyncController.queueProfilePut(app, HOST_UUID, "couch2", 0L, null, write, null);

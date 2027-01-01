@@ -427,7 +427,8 @@ pub(crate) fn ok<T: Serialize>(result: Result<T, Error>) -> String {
 }
 
 /// `{"error": {"kind", "message", ...}}`; `code`, `setting` and `retry_after_ms` come from the
-/// host's error body, `http_status` from any answer of the host.
+/// host's error body, `http_status` from any answer of the host. A local `outcome_unknown`
+/// marks a dispatched write that must not be sent again.
 pub fn error_envelope(error: &Error) -> String {
     let kind = match error {
         Error::Io(_) => "network",
@@ -443,6 +444,9 @@ pub fn error_envelope(error: &Error) -> String {
         Error::Cancelled => "cancelled",
     };
     let mut body = json!({ "kind": kind, "message": error.to_string() });
+    if nightjar_core::http::page::may_have_changed(error) {
+        body["code"] = json!("outcome_unknown");
+    }
     if let Some(status) = error.http_status() {
         body["http_status"] = json!(status);
     }

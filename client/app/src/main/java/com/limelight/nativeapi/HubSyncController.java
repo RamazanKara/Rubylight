@@ -803,6 +803,7 @@ public final class HubSyncController {
         int status = e.getHttpStatus();
         String code = e.getCode();
         return status == 400 || status == 413 || status == 422
+                || "outcome_unknown".equals(code)
                 || "malformed_request".equals(code)
                 || "too_large".equals(code)
                 || "invalid_value".equals(code);

@@ -3,7 +3,7 @@
 use super::{CONNECT, Pages, Policy};
 use nightjar_engine::http::{
     Error, crypto,
-    page::{Call, Transport},
+    page::{Call, Transport, unknown_outcome},
     transport::{Cancel, Response},
 };
 use rubylight_native::{
@@ -88,15 +88,9 @@ impl Link {
                 return Err(Error::Cancelled);
             }
             match &*phase {
-                Phase::Closed => {
-                    return Err(if previous.is_some() {
-                        unknown()
-                    } else {
-                        unavailable()
-                    });
-                }
+                Phase::Closed => return Err(unavailable()),
                 Phase::Ready(now) if previous.is_some_and(|p| p.run != now.run) => {
-                    return Err(unknown());
+                    return Err(unavailable());
                 }
                 Phase::Ready(now) if previous.is_none() && now.push.stale() => {
                     return Err(unavailable());
@@ -108,11 +102,7 @@ impl Link {
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return Err(if previous.is_some() {
-                    unknown()
-                } else {
-                    unavailable()
-                });
+                return Err(unavailable());
             }
             phase = self
                 .changed
@@ -291,10 +281,9 @@ fn exchange(
     });
     match receive(rx, deadline, call.cancel) {
         Ok(reply) => Some(Ok(reply)),
+        Err(Error::Cancelled) if id != 0 => Some(Err(unknown_outcome())),
         Err(Error::Cancelled) => {
-            if id == 0 {
-                task.abort();
-            }
+            task.abort();
             Some(Err(Error::Cancelled))
         }
         Err(_) if id == 0 => {
@@ -304,6 +293,7 @@ fn exchange(
         // Only OPERATION may follow a missing answer, once, on this PC run.
         Err(_) => Some(
             link.wait(Some(&live), call.cancel)
+                .map_err(|_| unknown_outcome())
                 .and_then(|next| recover(&next, id, call.peer.second, limit, call.cancel)),
         ),
     }
@@ -330,11 +320,6 @@ fn receive<T>(
             Err(_) => (),
         }
     }
-}
-
-// Do not leak a retryable IO kind to a caller that can try another address.
-fn unknown() -> Error {
-    Error::Io(io::Error::other("native operation outcome unknown"))
 }
 
 fn recover(
@@ -366,11 +351,7 @@ fn recover(
     // The host can spend two seconds waiting for the original handler.
     let result = receive(rx, Instant::now() + Duration::from_secs(4), cancel);
     task.abort();
-    match result {
-        Err(Error::Cancelled) => Err(Error::Cancelled),
-        Err(_) => Err(unknown()),
-        ok => ok,
-    }
+    result.map_err(|_| unknown_outcome())
 }
 
 fn outcome(mut answer: Answer) -> io::Result<Response> {

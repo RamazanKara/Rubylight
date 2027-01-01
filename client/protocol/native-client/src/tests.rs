@@ -572,7 +572,7 @@ async fn page_asks_once_for_the_saved_reply_and_forgets_ids_after_restart() {
             if status == Some(200) {
                 assert_eq!(error.http_status(), Some(409));
             } else {
-                assert!(matches!(error, Error::Io(_)));
+                assert!(nightjar_engine::http::page::may_have_changed(&error));
             }
             assert!(
                 timeout(Duration::from_millis(80), next.accept())
@@ -885,4 +885,25 @@ async fn range_requests_stay_on_https_even_in_required_mode() {
     };
     assert!(matches!(send(&[]), Some(Err(_))));
     assert!(send(&[("Range", "bytes=0-4")]).is_none());
+}
+
+#[tokio::test]
+async fn cancelling_after_dispatch_does_not_make_a_write_safe_to_repeat() {
+    let _guard = installed().await;
+    timeout(Duration::from_secs(6), async {
+        let (server, pc) = pair();
+        GLOBAL.show(&pc);
+        let (conn, _urgent) = accept(&server).await;
+        let cancel = pc.canceller();
+        let worker = tokio::task::spawn_blocking(move || pc.delete_hub_profile("couch", "5"));
+        let (s, delete) = request(&conn).await;
+        assert_ne!(delete.operation, 0);
+        cancel.cancel();
+        let error = worker.await.unwrap().unwrap_err();
+        assert!(nightjar_engine::http::page::may_have_changed(&error));
+        answer_route(s, 200, br#"{"deleted":true,"snapshot_revision":6}"#).await;
+        GLOBAL.hide();
+    })
+    .await
+    .unwrap();
 }

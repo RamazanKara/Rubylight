@@ -93,6 +93,7 @@ public class NativeApiException extends Exception {
 
     /** Whether the host could not be reached at all, as opposed to answering with a refusal. */
     public boolean isUnreachable() {
-        return kind == Kind.NETWORK || kind == Kind.TLS || kind == Kind.UNAVAILABLE;
+        return (kind == Kind.NETWORK && !"outcome_unknown".equals(code))
+                || kind == Kind.TLS || kind == Kind.UNAVAILABLE;
     }
 }

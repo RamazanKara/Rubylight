@@ -728,21 +728,28 @@ fn is_permission_error(err: &HttpError) -> bool {
     }
 }
 
-/// Handles a replay HTTP error; returns `true` when a permanent 4xx op was dropped so remaining ops proceed.
+/// A lost outcome must never put the same change back on the wire. Retire that entry
+/// just like a permanent 4xx, keeping the error and refreshing the snapshot.
 fn classify_replay_error(engine: &mut SyncEngine, err: &HttpError) -> bool {
+    let uncertain = nightjar_core::http::page::may_have_changed(err);
     if is_permission_error(err) {
         engine.on_forbidden(err.to_string());
         false
-    } else if !matches!(
-        err,
-        HttpError::Api {
-            status: 400 | 413 | 422,
-            ..
-        }
-    ) {
+    } else if !uncertain
+        && !matches!(
+            err,
+            HttpError::Api {
+                status: 400 | 413 | 422,
+                ..
+            }
+        )
+    {
         engine.on_offline(Some(err.to_string()));
         false
     } else {
+        if uncertain {
+            engine.snapshot_etag = None;
+        }
         engine.last_error = Some(err.to_string());
         if !engine.outbox.is_empty() {
             engine.outbox.remove(0);

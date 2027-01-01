@@ -306,6 +306,11 @@ impl Device {
         mut stream: Stream,
         commands: tokio::sync::mpsc::Sender<crate::push::Command>,
     ) -> Result<()> {
+        if matches!(stream.kind(), stream::TEXT | stream::STATE)
+            && let Some(link) = &self.link
+        {
+            return link.input_records(stream).await;
+        }
         if stream.kind() != stream::REQUEST {
             stream.reset(close::NOT_ALLOWED);
             return Ok(());
@@ -325,6 +330,7 @@ impl Device {
                             | method::RESUME
                             | method::END
                             | method::PLAN
+                            | method::FETCH
                             | method::TEST
                     )
                 },
@@ -384,7 +390,12 @@ impl Device {
         };
         let before = grant(&caller)?;
         let end = tls::ConnectionEnd::default();
-        let answer = if method == method::ROUTE
+        let answer = if method == method::FETCH {
+            caller
+                .link
+                .as_ref()
+                .map_or_else(|| json_answer(403, json!({})), |link| link.fetch(&request))
+        } else if method == method::ROUTE
             || (caller.link.is_some() && crate::launch::handles(method))
         {
             let device = caller.clone();

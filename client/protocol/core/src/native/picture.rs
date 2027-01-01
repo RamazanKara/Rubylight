@@ -171,7 +171,7 @@ impl Shard {
             // Together at most MAX_SHARDS: what a u8 holds.
             && self.data.checked_add(self.parity).is_some_and(|all| self.index < all)
             && self.block < self.blocks
-            && u64::from(self.padding) < block
+            && usize::from(self.padding) < bytes
             && u64::from(self.offset) + block - u64::from(self.padding) <= MAX_PICTURE as u64
     }
 }
@@ -578,7 +578,7 @@ mod tests {
             Shard { block: 2, ..good },
             Shard { blocks: 0, ..good },
             Shard {
-                padding: 20 * 1144,
+                padding: 1144,
                 ..good
             },
             Shard {

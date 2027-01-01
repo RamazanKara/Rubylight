@@ -39,6 +39,15 @@ const MAX_MOTION_TYPES: usize = 2;
 
 /// The target of a queue poll. The output type chooses the encoder at compile time.
 pub trait InputEncoder<T> {
+    /// Stop before removing the next event when the numbered log is full.
+    fn ready(&self) -> bool {
+        true
+    }
+
+    /// Take a UTF-8 prefix in order. None keeps the original character-at-a-time path.
+    fn text(&mut self, _bytes: &[u8]) -> Option<usize> {
+        None
+    }
     fn encode(&mut self, transport: &mut T, event: &InputEvent, delivery: Delivery);
 }
 

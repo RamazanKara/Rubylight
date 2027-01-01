@@ -134,7 +134,9 @@ fn native(seal: &Sealer, n: u32, key: bool, payload: &[u8]) -> Vec<Vec<u8>> {
     let padding = (size - picture.len()) as u16;
     picture.resize(size, 0);
     picture
-        .chunks_exact(SHARD)
+        .as_chunks::<SHARD>()
+        .0
+        .iter()
         .enumerate()
         .map(|(i, part)| {
             let mut data = vec![0; HEADER_BYTES];

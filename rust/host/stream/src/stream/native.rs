@@ -14,9 +14,16 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub use super::control::InputDesk;
+pub use crate::mic::native::Microphone;
 pub use butterpollo_win_graphics::timing::wait;
 
 pub trait Sink: Send + Sync {
+    fn input_session(&self) -> Option<Arc<Session>> {
+        None
+    }
+    fn input(&self, _desk: &mut InputDesk<'_>) {}
+
     fn attached(&self, session: &Arc<Session>);
     fn ended(&self, failed: bool);
     fn peer(&self) -> SocketAddr;
@@ -34,6 +41,29 @@ pub trait Sink: Send + Sync {
 }
 
 impl Media {
+    pub fn voice(
+        &self,
+        source: std::sync::Weak<dyn Microphone>,
+        track: u16,
+        epoch: u16,
+        position: u32,
+        samples: u32,
+        opus: &[u8],
+    ) {
+        if self
+            .mic
+            .as_ref()
+            .is_some_and(|m| m.enqueue(source, track, epoch, position, samples, opus))
+            && let Some(wake) = &self.mic_wake
+        {
+            let _ = wake.send(&[1]);
+        }
+    }
+    /// Wake the existing input thread, including from an idle socket wait.
+    pub fn input_ready(&self) {
+        let _ = self.control_wake.send(&[1]);
+    }
+
     /// Installed before consuming the pending launch. No media can be looked
     /// up by address and an old teardown cannot remove a new launch.
     pub fn register_native(&self, id: &str, sink: Arc<dyn Sink>) {
@@ -44,6 +74,7 @@ impl Media {
         let sink = self.native.lock().unwrap().remove(id);
         if let Some(sink) = sink {
             sink.ended(failed);
+            self.input_ready();
         }
     }
 
@@ -100,5 +131,80 @@ impl WebRtcVideoSink for Video {
             self.0.video(session, &frame, latency, claims)?;
         }
         Ok(())
+    }
+}
+
+/// Subscribe outside the input pass. OS queries and login manager calls
+/// must never be made from an input packet.
+pub struct Screen {
+    watch: std::sync::OnceLock<butterpollo_win_io::session_lock::SessionLockWatch>,
+    locked: Arc<std::sync::atomic::AtomicBool>,
+    ready: std::sync::atomic::AtomicBool,
+}
+
+impl Screen {
+    pub fn watch(media: &Arc<Media>, _h: &crate::state::Shared) -> Arc<Self> {
+        use butterpollo_win_io::session_lock::{Lock, SessionLockWatch};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(fixture) = _h.reconnect_fixture() {
+            return Arc::new(Self {
+                watch: Default::default(),
+                locked: fixture.screen_locked.clone(),
+                ready: AtomicBool::new(true),
+            });
+        }
+        let screen = Arc::new(Self {
+            watch: Default::default(),
+            // The Linux watcher always reports the initial state. Windows
+            // reports an initial lock only, before start returns.
+            locked: Arc::new(AtomicBool::new(cfg!(target_os = "linux"))),
+            ready: AtomicBool::new(false),
+        });
+        let owner = screen.clone();
+        let wake = Arc::downgrade(media);
+        // Linux's login manager client drives its own runtime. Never start it
+        // inside the QUIC task, or stall the input worker on an OS lookup.
+        let _ = std::thread::Builder::new()
+            .name("input-lock".into())
+            .spawn(move || {
+                let locked = owner.locked.clone();
+                let changed = wake.clone();
+                let watch = SessionLockWatch::start(move |lock| {
+                    locked.store(!matches!(lock, Lock::Unlocked), Ordering::Release);
+                    if let Some(media) = changed.upgrade() {
+                        media.input_ready();
+                    }
+                });
+                if let Ok(watch) = watch {
+                    let _ = owner.watch.set(watch);
+                    owner.ready.store(true, Ordering::Release);
+                    if let Some(media) = wake.upgrade() {
+                        media.input_ready();
+                    }
+                    return;
+                }
+                // macOS has a login query but no event subscription. Keep
+                // the check off the injector and fail closed on query errors.
+                let screen = Arc::downgrade(&owner);
+                drop(owner);
+                while let Some(owner) = screen.upgrade() {
+                    let locked = butterpollo_win_io::process::session_locked().unwrap_or(true);
+                    let previous = owner.locked.swap(locked, Ordering::AcqRel);
+                    let ready = owner.ready.swap(true, Ordering::AcqRel);
+                    if (!ready || previous != locked)
+                        && let Some(media) = wake.upgrade()
+                    {
+                        media.input_ready();
+                    }
+                    drop(owner);
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+            });
+        screen
+    }
+    pub fn locked(&self) -> bool {
+        use std::sync::atomic::Ordering;
+        !self.ready.load(Ordering::Acquire) || self.locked.load(Ordering::Acquire)
     }
 }

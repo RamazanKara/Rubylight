@@ -231,6 +231,9 @@ pub struct Answer {
     pub tracks: Tracks,
     pub game: Option<GameTarget>,
     pub desktop: bool,
+    /// This co-op slot owns gamepads and cannot drive the desktop.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub controllers_only: bool,
     #[serde(default, deserialize_with = "bounded::<_, _, 16>")]
     pub warnings: Vec<Warning>,
 }

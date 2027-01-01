@@ -823,6 +823,11 @@ final class NvConnectionPreflight {
             Thread.currentThread().interrupt();
         } catch (NvConnection.SessionEndedException e) {
             if (!conn.stopRequested) context.connListener.connectionTerminated(MoonBridge.ML_ERROR_GRACEFUL_TERMINATION);
+        } catch (NvHTTP.PlayRefusedException e) {
+            if (!conn.stopRequested) {
+                conn.reportStartupFailure(0, e.getMessage());
+                context.connListener.stageFailed(appName, 0, 0);
+            }
         } catch (NvHTTP.LaunchTimeoutException e) {
             if (!conn.stopRequested) {
                 LimeLog.warning("The PC did not answer the start within " + e.seconds + " s");

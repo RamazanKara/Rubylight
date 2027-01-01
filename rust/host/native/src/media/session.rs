@@ -1,6 +1,11 @@
 //! An attachment is replaceable. The session, display, app, and workers are
 //! held exactly once by the shared host. No return can start or evict a game.
+pub(super) mod desktop;
+pub(super) mod input;
+mod motors;
 mod sink;
+mod translate;
+mod voice;
 use super::{Link, packet};
 use crate::{
     Service,
@@ -120,6 +125,9 @@ impl Book {
             session: OnceLock::new(),
             state: Mutex::new(state),
             wake: Condvar::new(),
+            input_route: Mutex::new(input::Route::new(link, &answer)),
+            devices: Default::default(),
+            screen: Default::default(),
             video: Mutex::default(),
             audio: Mutex::default(),
         });
@@ -209,6 +217,7 @@ impl Book {
             old.closed.store(true, Ordering::Release);
             old.connection.close(close::DONE);
         }
+        *active.input_route.lock().unwrap() = input::Route::new(link, &answer);
         state.answer = answer.clone();
         state.link = Arc::downgrade(link);
         state.lost = None;
@@ -240,6 +249,12 @@ impl Link {
             self.output
                 .configure(1_000, buffer, Duration::from_millis(10));
         }
+        let voice = answer
+            .tracks
+            .microphone
+            .map_or(0, |t| (u32::from(t.id) << 16) | u32::from(t.epoch));
+        self.voice_track.store(voice, Ordering::Release);
+        self.heard(self.output.now());
         // Never hold this lock while configuring the output: each send turn
         // checks the current session before sealing a batch.
         self.window.received(Instant::now());
@@ -273,6 +288,7 @@ impl Link {
     }
     pub(super) fn disconnect(&self) {
         self.closed.store(true, Ordering::Release);
+        self.wake_input();
         let Some(active) = self.current() else { return };
         let mut state = active.state.lock().unwrap();
         if state.ending || !state.on(self) {
@@ -400,7 +416,10 @@ pub(crate) struct Active {
     session: OnceLock<Weak<Session>>,
     state: Mutex<State>,
     wake: Condvar,
+    input_route: Mutex<input::Route>,
     // These are scratch buffers, each used by exactly one producer.
+    devices: Mutex<input::Receiver>,
+    screen: OnceLock<Arc<butterpollo_stream::stream::native::Screen>>,
     video: Mutex<sink::Video>,
     audio: Mutex<packet::Sounds>,
 }
@@ -502,3 +521,6 @@ impl Active {
         }
     }
 }
+
+#[cfg(test)]
+pub(super) mod input_tests;

@@ -44,6 +44,8 @@ pub struct Fixture {
     pub fail_app_preparation: AtomicBool,
     pub apps_prepared: AtomicUsize,
     pub resources_retained: AtomicUsize,
+    pub pad_feedback: Mutex<Vec<(u16, Vec<u8>)>>,
+    pub screen_locked: Arc<AtomicBool>,
     pub input_releases: AtomicUsize,
     /// What the control worker did with the clients' text input requests (0x553B), in place
     /// of starting the desktop's focus watcher.
@@ -668,4 +670,20 @@ pub fn audio_payload(layout: &OpusLayout) -> Vec<u8> {
     payload.extend_from_slice(&layout.mapping);
     payload.extend_from_slice(&((layout.bitrate / 1000) as u16).to_be_bytes());
     payload
+}
+
+/// A small separated pointer, as from a display that reports its shape and place.
+pub fn cursor(s: &Session) {
+    s.client_cursor.note_with_position(
+        Some(butterpollo_input_policy::client_cursor::Pointer {
+            width: 2,
+            height: 2,
+            hotspot: [0, 0],
+            logic: false,
+            pixels: &Arc::from([255; 16]),
+        }),
+        "",
+        Some([30, 20]),
+        (1280, 720),
+    );
 }

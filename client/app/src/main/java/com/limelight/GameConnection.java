@@ -775,6 +775,10 @@ final class GameConnection {
                         game.prefConfig, () -> game.grabbedInput && game.connected && game.conn != null && game.conn.canSendInput()
                                 && !game.isFinishing() && !game.isDestroyed());
             }
+            // The recovery intent copies the running stream's choice, including after a fallback.
+            if (NightjarJni.isAvailable() && com.limelight.nvstream.jni.NightjarHostsJni.nativeConnectionEnabled()) {
+                game.getIntent().putExtra(GameRecovery.EXTRA_RECOVERY_NATIVE, "Native".equals(NightjarJni.connectionRoad()));
+            }
             String connectionNotice = NightjarJni.connectionNotice();
             if (connectionNotice != null) game.messages.alert(connectionNotice, Toast.LENGTH_LONG);
             if (!game.streamRecovery.isRecoveryAttempt()) {

@@ -15,6 +15,8 @@ mod isolated;
 mod joined_pads;
 mod launch_curtain;
 mod monitor_switch;
+mod devices;
+pub use devices::InputDesk;
 mod peer;
 mod ps_speaker;
 mod qos;

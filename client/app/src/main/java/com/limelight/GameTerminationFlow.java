@@ -268,6 +268,8 @@ final class GameTerminationFlow {
     }
 
     static String terminationMessage(Game game, int errorCode) {
+        String nativeFailure = NightjarSessionJni.nativeFailure(errorCode);
+        if (nativeFailure != null) return nativeFailure;
         switch (terminationKeyFor(errorCode)) {
             case "host_gone":
             case "disconnected":

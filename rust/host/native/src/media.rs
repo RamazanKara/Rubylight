@@ -117,6 +117,9 @@ impl Hub {
             active: Default::default(),
             closed: Default::default(),
             output: send::Output::new(self.socket.clone(), peer, sealer),
+            voice_track: Default::default(),
+            inbox: Default::default(),
+            desktop: Default::default(),
             input: Mutex::new(Input {
                 opener,
                 clock_at: None,
@@ -143,7 +146,15 @@ impl Hub {
         });
         reply.cipher = suite.cipher_mask_bit();
         reply.kinds = vec![kind::FEEDBACK, kind::CLOCK, kind::PATH];
-        if link.hello.role != role::SPEAKERS
+        if link.hello.role == role::PLAY {
+            reply.kinds.push(kind::INPUT);
+        }
+        if device
+            .service
+            .pipeline
+            .as_ref()
+            .is_some_and(|p| p.mic.is_some())
+            && link.hello.role != role::SPEAKERS
             && device
                 .service
                 .h
@@ -254,6 +265,9 @@ pub(crate) struct Link {
     active: Mutex<Option<Weak<Active>>>,
     closed: std::sync::atomic::AtomicBool,
     output: send::Output,
+    voice_track: std::sync::atomic::AtomicU32,
+    inbox: session::input::Inbox,
+    desktop: session::desktop::Desktop,
     input: Mutex<Input>,
 }
 
@@ -288,7 +302,7 @@ impl Link {
                     && !butterpollo_stream::invites::invited_expired(client)
             })
     }
-    fn receive(&self, from: SocketAddr, received_us: u64, packet: &mut [u8]) {
+    fn receive(self: &Arc<Self>, from: SocketAddr, received_us: u64, packet: &mut [u8]) {
         let mut input = self.input.lock().unwrap();
         let Ok(opened) = input.opener.open(packet) else {
             return;
@@ -309,9 +323,18 @@ impl Link {
         if from != self.output.peer {
             return;
         }
-        self.window
-            .received(self.output.start + std::time::Duration::from_micros(received_us));
+        self.heard(received_us);
+        let received = self.output.start + std::time::Duration::from_micros(received_us);
+        self.window.received(received);
         match part {
+            Part::Sound(sound) if head.kind == kind::MICROPHONE => {
+                drop(input);
+                self.voice(head, sound);
+            }
+            Part::Input(part) if head.track == 0 => {
+                drop(input);
+                self.enqueue(received, head.epoch, part);
+            }
             Part::Clock(mut clock) if head.flags & dg::CLOCK_ANSWER == 0 => {
                 if input.clock_at.is_some_and(|last| {
                     received_us.saturating_sub(last)

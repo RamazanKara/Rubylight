@@ -9,13 +9,16 @@
 //! microphone with the last stage), its network grace and video receive buffer patches.
 //! Modified 2026-12-24 by RamazanKara and contributors for [Rubylight](https://github.com/RamazanKara/Rubylight)
 //! to read packet and frame counters together. On 2026-12-29, pass the optional retry
-//! interval to both the video and control streams at startup.
+//! interval to both the video and control streams at startup. On 2027-01-01,
+//! support native Play and share watched decoder teardown between transports.
 //!
 //! Applications plug in a [`VideoDecoder`], an [`AudioRenderer`] and a [`Listener`]; the
 //! session never decodes, renders or plays anything itself. It is platform-neutral: the
 //! Android JNI bridge and the desktop clients use the same API.
 
 mod gauges;
+#[cfg(feature = "native-connection")]
+mod native_input;
 mod packets;
 mod usb;
 pub use nightjar_engine::session::*;
@@ -55,8 +58,8 @@ pub struct Session {
 
 #[cfg(feature = "native-connection")]
 struct Native {
-    playback: nightjar_native::play::Playback,
-    input: Arc<std::sync::Mutex<InputQueue>>,
+    source: native_input::Source,
+    input: native_input::Attached,
 }
 
 /// [`Session::input`] from any thread ([`Session::input_handle`]); input sent after the
@@ -68,7 +71,7 @@ pub struct InputHandle(Input);
 enum Input {
     Control(ControlHandle),
     #[cfg(feature = "native-connection")]
-    Unavailable(Arc<std::sync::Mutex<InputQueue>>),
+    Native(native_input::Handle),
 }
 
 impl InputHandle {
@@ -76,7 +79,7 @@ impl InputHandle {
         match &self.0 {
             Input::Control(control) => control.with_input(f),
             #[cfg(feature = "native-connection")]
-            Input::Unavailable(queue) => f(&mut queue.lock().unwrap_or_else(|p| p.into_inner())),
+            Input::Native(handle) => handle.input(f),
         }
     }
 }
@@ -103,7 +106,9 @@ impl Session {
 
     fn teardown(&mut self) -> bool {
         #[cfg(feature = "native-connection")]
-        drop(self.native.take());
+        if let Some(native) = self.native.take() {
+            native.teardown(&mut self.parts);
+        }
         self.parts.teardown()
     }
 
@@ -129,21 +134,24 @@ impl Session {
                 if interrupt.is_interrupted() {
                     return Err(crate::connect::stream::unavailable());
                 }
-                play.start_media(config, video, audio, parts.shared.clone(), parts.audio_shared.clone())
-            });
-            return match launched {
-                Ok(started) => {
-                    parts.remote = Some(started.playback.play.remote_address());
+                let input = native_input::Attached::new(&play)?;
+                parts.remote = Some(play.remote_address());
+                let source = if play.microphone_only() {
+                    let outcome = play.start_microphone(config.stream, &parts.shared)
+                        .ok_or_else(crate::connect::stream::unavailable)?;
+                    parts.outcome = Some(outcome);
+                    native_input::Source::Microphone(play)
+                } else {
+                    let started = play.start_media(config, video, audio, parts.shared.clone(), parts.audio_shared.clone())?;
                     parts.video_receive_buffer = started.playback.receive_buffer;
                     parts.outcome = Some(started.outcome);
                     parts.audio = Some(started.audio);
-                    // Until the native input transport is attached, refuse every offer.
-                    let mut input = InputQueue::new(&Default::default());
-                    input.stop();
-                    let native = Native {
-                        playback: started.playback,
-                        input: Arc::new(std::sync::Mutex::new(input)),
-                    };
+                    native_input::Source::Picture(started.playback)
+                };
+                Ok(Native { source, input })
+            });
+            return match launched {
+                Ok(native) => {
                     parts.shared.started();
                     Ok(Self { parts, native: Some(native), road: "Native" })
                 }
@@ -279,7 +287,7 @@ impl Session {
     pub fn input<R>(&self, f: impl FnOnce(&mut InputQueue) -> R) -> R {
         #[cfg(feature = "native-connection")]
         if let Some(native) = &self.native {
-            return f(&mut native.input.lock().unwrap_or_else(|p| p.into_inner()));
+            return native.input.handle.input(f);
         }
         self.control().with_input(f)
     }
@@ -288,7 +296,7 @@ impl Session {
     pub fn input_handle(&self) -> InputHandle {
         #[cfg(feature = "native-connection")]
         if let Some(native) = &self.native {
-            return InputHandle(Input::Unavailable(native.input.clone()));
+            return InputHandle(Input::Native(native.input.handle.clone()));
         }
         InputHandle(Input::Control(self.control().clone()))
     }
@@ -298,7 +306,7 @@ impl Session {
     pub fn pause_pictures(&self, paused: bool) -> bool {
         #[cfg(feature = "native-connection")]
         if let Some(native) = &self.native {
-            native.playback.play.pause(paused);
+            native.source.play().pause(paused);
             return true;
         }
         let _ = paused;
@@ -308,8 +316,10 @@ impl Session {
     /// `LiRequestIdrFrame`: drops pending invalidations and asks for a key frame.
     pub fn request_idr_frame(&self) {
         #[cfg(feature = "native-connection")]
-        if let Some(native) = &self.native {
-            native.playback.request_idr();
+        if let Some(native) = &self.native
+            && let Some(picture) = native.source.picture()
+        {
+            picture.request_idr();
         }
         if let Some(control) = self.control_opt() {
             control.request_idr_frame();
@@ -323,8 +333,9 @@ impl Session {
         #[cfg(feature = "native-connection")]
         if let Some(native) = &self.native {
             return match message {
+                m @ (ClientMessage::CursorShapeRequest{..}|ClientMessage::ClipboardSync(_))=>native.source.play().desktop(m),
                 ClientMessage::RateChange(rate) =>
-                    native.playback.play.rate_change(rate, self.parts.shared.clone()),
+                    native.source.play().rate_change(rate, self.parts.shared.clone()),
                 _ => Err(SendError::Unsupported),
             };
         }
@@ -346,7 +357,7 @@ impl Session {
     pub fn send_capture_clock_probe(&self, client_us: u64) -> Result<(), SendError> {
         #[cfg(feature = "native-connection")]
         if let Some(native) = &self.native {
-            return native.playback.play.capture_clock_probe(client_us).map_err(|_| SendError::Stopped);
+            return native.source.play().capture_clock_probe(client_us).map_err(|_| SendError::Stopped);
         }
         match self.control_opt() {
             Some(control) => control.send_capture_clock_probe(client_us),
@@ -358,7 +369,7 @@ impl Session {
     pub fn hdr(&self) -> (bool, Option<HdrMetadata>) {
         #[cfg(feature = "native-connection")]
         if let Some(native) = &self.native {
-            return native.playback.play.hdr();
+            return native.source.play().hdr();
         }
         match self.control_opt() {
             Some(control) => control.hdr(),
@@ -368,6 +379,10 @@ impl Session {
 
     /// Whether a microphone stream was negotiated with encryption.
     pub fn microphone_available(&self) -> bool {
+        #[cfg(feature = "native-connection")]
+        if let Some(native) = &self.native {
+            return native.source.play().microphone_available();
+        }
         self.parts
             .microphone
             .lock()
@@ -377,6 +392,10 @@ impl Session {
 
     /// Sends one encoded mono Opus packet on the microphone stream.
     pub fn send_microphone(&self, opus: &[u8]) -> io::Result<()> {
+        #[cfg(feature = "native-connection")]
+        if let Some(native) = &self.native {
+            return native.source.play().send_microphone(opus);
+        }
         let mut guard = self
             .parts
             .microphone
@@ -453,7 +472,7 @@ impl Session {
     pub fn decode_queue_len(&self) -> usize {
         #[cfg(feature = "native-connection")]
         if let Some(native) = &self.native {
-            return native.playback.video.queue.len();
+            return native.source.picture().map_or(0, |p| p.video.queue.len());
         }
         self.parts.video_shared.as_ref().map_or(0, |video| video.queue.len())
     }
@@ -464,7 +483,7 @@ impl Session {
     pub fn incoming_video_timestamp(&self) -> Option<(u32, u32)> {
         #[cfg(feature = "native-connection")]
         if let Some(native) = &self.native {
-            return native.playback.video.incoming_video_timestamp();
+            return native.source.picture()?.video.incoming_video_timestamp();
         }
         self.parts.video_shared.as_ref()?.incoming_video_timestamp()
     }
@@ -473,7 +492,7 @@ impl Session {
     pub fn rtt(&self) -> Option<(Duration, Duration)> {
         #[cfg(feature = "native-connection")]
         if let Some(native) = &self.native {
-            return Some((native.playback.play.rtt(), Duration::ZERO));
+            return Some((native.source.play().rtt(), Duration::ZERO));
         }
         self.control_opt().and_then(|control| control.round_trip_time())
     }
@@ -483,7 +502,7 @@ impl Session {
     pub fn video_gauges(&self) -> Option<VideoGauges> {
         #[cfg(feature = "native-connection")]
         if let Some(native) = &self.native {
-            return Some(VideoGauges::Native(native.playback.video.clone()));
+            return Some(VideoGauges::Native(native.source.picture()?.video.clone()));
         }
         self.parts.video_shared.clone().map(VideoGauges::Moonlight)
     }
@@ -517,8 +536,8 @@ impl Session {
             ..Default::default()
         };
         #[cfg(feature = "native-connection")]
-        if let Some(native) = &self.native {
-            fill_video(&mut stats, &native.playback.video);
+        if let Some(p) = self.native.as_ref().and_then(|n| n.source.picture()) {
+            fill_video(&mut stats, &p.video);
         }
         if let Some(video) = &self.parts.video_shared {
             fill_video(&mut stats, video);

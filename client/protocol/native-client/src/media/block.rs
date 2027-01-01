@@ -9,6 +9,20 @@ use rubylight_native::wire::{
 };
 
 const ABSENT: u32 = u32::MAX;
+pub(super) const REUSE_BYTES: usize = 4 << 20;
+
+// Vec's normal geometric growth can nearly double the picture limit. Keep
+// amortized growth for ordinary frames and stop at the physical bound.
+fn reserve(data: &mut Vec<u8>, needed: usize) -> Option<()> {
+    if needed > MAX_PICTURE {
+        return None;
+    }
+    if data.capacity() < needed {
+        let capacity = needed.max((data.capacity() * 2).min(MAX_PICTURE));
+        data.reserve_exact(capacity - data.len());
+    }
+    Some(())
+}
 
 pub(super) struct Block {
     first: Shard,
@@ -58,6 +72,8 @@ impl Block {
         if self.count == shard.data || self.at[index] != ABSENT {
             return Some(false);
         }
+        let needed = data.len() + bytes.len();
+        reserve(data, needed)?;
         self.at[index] = data.len() as u32;
         data.extend_from_slice(bytes);
         self.count += 1;
@@ -133,7 +149,7 @@ impl Block {
     }
 }
 
-/// One incomplete picture, bounded by 32 MiB plus at most u16 padding per block.
+/// One incomplete picture, bounded by 32 MiB including padding.
 #[derive(Default)]
 pub(super) struct Assembly {
     pub number: u32,
@@ -142,11 +158,20 @@ pub(super) struct Assembly {
     pub gap: bool,
     blocks: Vec<Option<Block>>,
     data: Vec<u8>,
+    padded: usize,
     length: usize,
     finished: u8,
 }
 
 impl Assembly {
+    pub fn retire(&mut self) {
+        self.number = 0;
+        self.data.clear();
+        if self.data.capacity() > REUSE_BYTES {
+            self.data = Vec::new();
+        }
+    }
+
     pub fn reset(&mut self, shard: Shard, epoch: u16, now: u64) {
         self.number = shard.picture;
         self.epoch = epoch;
@@ -154,6 +179,7 @@ impl Assembly {
         self.blocks.clear();
         self.blocks.resize_with(usize::from(shard.blocks), || None);
         self.data.clear();
+        self.padded = 0;
         self.length = 0;
         self.finished = 0;
         self.gap = false;
@@ -166,10 +192,13 @@ impl Assembly {
         let entry = &mut self.blocks[usize::from(shard.block)];
         if entry.is_none() {
             let block = Block::new(shard, bytes.len());
-            self.length += block.length();
-            if self.length > MAX_PICTURE {
+            // A parity shard occupies the slot of the data it can replace.
+            let padded = self.padded + bytes.len() * usize::from(shard.data);
+            if padded > MAX_PICTURE {
                 return None;
             }
+            self.padded = padded;
+            self.length += block.length();
             *entry = Some(block);
         }
         let block = entry.as_mut()?;
@@ -209,7 +238,7 @@ impl Assembly {
         }
         let mut written = 0;
         out.clear();
-        out.reserve(self.length);
+        reserve(out, self.length)?;
         for block in self.blocks.iter().flatten() {
             if written != block.first.offset as usize {
                 return None;
@@ -228,5 +257,61 @@ impl Assembly {
             }
         }
         PictureHead::decode(&header[..head_len]).map(|(head, _)| head)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn padded_blocks_cannot_reserve_more_than_the_picture_limit() {
+        let mut slot = Assembly::default();
+        let mut repair = Repair::default();
+        // 129 full 255-shard blocks of 1024 bytes cross the 32 MiB
+        // physical bound, even with one byte left per final shard.
+        let first = Shard {
+            picture: 1,
+            blocks: 129,
+            data: 255,
+            padding: 1023,
+            ..Default::default()
+        };
+        slot.reset(first, 1, 0);
+        for block in 0..129u8 {
+            let shard = Shard {
+                block,
+                offset: u32::from(block) * (255 * 1024 - 1023),
+                ..first
+            };
+            assert!(shard.fits(1024));
+            let result = slot.add(shard, &[0; 1024], &mut repair);
+            assert_eq!(result, if block == 128 { None } else { Some(false) });
+        }
+    }
+
+    #[test]
+    fn large_slots_are_released_and_growth_stops_at_the_bound() {
+        let mut slot = Assembly::default();
+        reserve(&mut slot.data, MAX_PICTURE / 2 + 1).unwrap();
+        reserve(&mut slot.data, MAX_PICTURE / 2 + 2).unwrap();
+        assert_eq!(slot.data.capacity(), MAX_PICTURE);
+        assert!(reserve(&mut slot.data, MAX_PICTURE + 1).is_none());
+        slot.retire();
+        assert_eq!(slot.data.capacity(), 0);
+        reserve(&mut slot.data, 4096).unwrap();
+        slot.retire();
+        assert_eq!(slot.data.capacity(), 4096);
+    }
+
+    #[test]
+    fn padding_cannot_take_a_whole_shard() {
+        let shard = Shard {
+            picture: 1,
+            blocks: 1,
+            data: 3,
+            padding: 1024,
+            ..Default::default()
+        };
+        assert!(!shard.fits(1024));
     }
 }

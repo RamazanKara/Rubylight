@@ -49,6 +49,8 @@ pub struct LaunchPlan {
     /// Also true for a manual monitor or input-only reconnect, which has neither
     /// an app to resume nor an automatic recovery budget.
     pub reconnecting: bool,
+    /// A reconnect clones the transport actually used, even across a PC restart.
+    pub was_native: bool,
     /// Reconnects clone this plan. A new launch starts with its own notice.
     pub pyrowave_fallback_shown: bool,
     /// As above, for the 4:4:4 the player chose and this stream goes without.

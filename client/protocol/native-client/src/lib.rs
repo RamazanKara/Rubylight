@@ -2,6 +2,7 @@
 //! Repeated UI frames do not restart a failed or expired connection. Returning to the page does.
 
 mod file;
+pub mod input;
 pub mod media;
 pub mod play;
 mod push;
@@ -353,8 +354,11 @@ async fn greet(connection: &Connection, hello: ClientHello) -> io::Result<(Strea
     }
     urgent.write_record(&buf).await?;
     let reply = HostHello::decode(urgent.read_record(&mut buf).await?)
-        .filter(|reply| reply.version == wire::VERSION && reply.run != [0; 16])
+        .filter(|reply| reply.version == wire::VERSION)
         .ok_or(io::ErrorKind::InvalidData)?;
+    if reply.run == [0; 16] {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
     connection.paired();
     Ok((urgent, reply))
 }

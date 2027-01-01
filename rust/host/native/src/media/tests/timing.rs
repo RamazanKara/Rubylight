@@ -257,3 +257,5 @@ fn measure(native: bool) {
         times[n * 99 / 100] as f64 / 1000.
     );
 }
+
+mod input;

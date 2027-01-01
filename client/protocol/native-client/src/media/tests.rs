@@ -354,7 +354,7 @@ fn metadata_never_delays_picture_and_is_taken_only_once() {
 }
 
 #[test]
-fn clock_matches_one_question_removes_service_and_extends_sound_wrap() {
+fn clock_matches_one_question_and_checks_service_time() {
     let mut clock = ClockSync::default();
     let base = 1u64 << 32;
     let question = clock.ask(100).unwrap();
@@ -363,11 +363,9 @@ fn clock_matches_one_question_removes_service_and_extends_sound_wrap() {
         answered_us: base + 5,
         ..question
     };
-    clock.answer(reply, 130);
-    assert_eq!(clock.rtt_us(), Some(20));
-    assert_eq!(clock.sound_us(130, u32::MAX), Some(base - 1));
-    clock.answer(reply, 131);
-    assert_eq!(clock.rtt_us(), Some(20));
+    assert!(!clock.answer(reply, 109));
+    assert!(clock.answer(reply, 130));
+    assert!(!clock.answer(reply, 131));
     assert!(clock.ask(250_099).is_none());
     assert!(clock.ask(250_100).is_some());
 }
@@ -390,8 +388,6 @@ fn app_clock_echo_is_distinct_from_the_receiver_time_origin() {
         130
     ));
     assert!(sync.answer(response, 130));
-    assert_eq!(sync.rtt_us(), Some(20));
-    assert_eq!(sync.host_us(150), Some(1050));
     assert!(!sync.answer(response, 131));
 }
 

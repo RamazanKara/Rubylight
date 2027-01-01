@@ -22,6 +22,7 @@ pub fn now_us() -> u64 {
 /// Termination codes the session itself reports, besides the host's
 /// (`control::events::termination`) and socket errors.
 pub mod error {
+    pub use nightjar_policy::connect_text::NativeFailure;
     pub use crate::control::model::termination::*;
     /// No video packet arrived within [`super::SessionConfig::first_video_wait`]
     /// (`ML_ERROR_NO_VIDEO_TRAFFIC`).

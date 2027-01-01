@@ -1,0 +1,442 @@
+//! Per-attachment inbox, drained by the shared input worker. No request,
+//! sender or picture lock is held by the socket hook while it queues input.
+use super::{
+    Active, Link,
+    translate::{Apply, Devices, Target},
+};
+use butterpollo_stream::stream::native::InputDesk;
+use rubylight_native::{
+    Stream,
+    wire::{
+        datagram::{self as dg, PartHead, kind},
+        feedback::Feedback,
+        input::{Event, InputPart, InputReceiver, LongRead, What},
+        record::{self, Long, State, Urgent},
+        stream::{self, close},
+    },
+};
+use rubylight_native_api::stream::{Answer, Attachment, PictureTrack};
+use rubylight_protocol::input_repeat::Confirm;
+use rubylight_wire::{input::Input, native_budget::Class};
+use std::{
+    collections::VecDeque,
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+// PLAN can change the bitrate but never the surface. Publish the binding
+// once per attachment so input never takes the picture/PLAN state lock.
+#[derive(Clone)]
+pub(super) struct Route {
+    link: Weak<Link>,
+    attachment: Attachment,
+    picture: Option<PictureTrack>,
+}
+impl Route {
+    pub fn new(link: &Arc<Link>, answer: &Answer) -> Self {
+        Self {
+            link: Arc::downgrade(link),
+            attachment: answer.attachment,
+            picture: answer.tracks.pictures.first().copied(),
+        }
+    }
+}
+
+const LIMIT: usize = 32;
+const MAX_AGE: Duration = Duration::from_millis(32);
+
+struct Packet {
+    at: Instant,
+    epoch: u16,
+    number: u32,
+    len: usize,
+    bytes: [u8; dg::FIRST_DATAGRAM],
+}
+
+#[derive(Default)]
+struct Streamed {
+    open: AtomicBool,
+    next: Mutex<Option<(u16, Vec<u8>)>>,
+    taken: tokio::sync::Notify,
+}
+
+pub(in crate::media) struct Inbox {
+    packets: Mutex<VecDeque<Packet>>,
+    last: AtomicU64,
+    text: Streamed,
+    state: Streamed,
+}
+
+impl Default for Inbox {
+    fn default() -> Self {
+        Self {
+            packets: Mutex::new(VecDeque::with_capacity(LIMIT)),
+            last: Default::default(),
+            text: Default::default(),
+            state: Default::default(),
+        }
+    }
+}
+
+impl Inbox {
+    fn discard(&self) {
+        self.packets.lock().unwrap().clear();
+        for slot in [&self.text, &self.state] {
+            if slot.next.lock().unwrap().take().is_some() {
+                slot.taken.notify_one();
+            }
+        }
+    }
+}
+
+impl Link {
+    pub(in crate::media) fn heard(&self, now: u64) {
+        self.inbox.last.store(now, Ordering::Release);
+    }
+    pub(in crate::media) fn wake_input(&self) {
+        if let Some(host) = self.host.upgrade()
+            && let Some(m) = &host.pipeline
+        {
+            m.input_ready();
+        }
+    }
+    pub(in crate::media) fn enqueue(&self, at: Instant, epoch: u16, part: InputPart<'_>) {
+        if self.hello.role != rubylight_native::wire::hello::role::PLAY
+            || self.current().is_none()
+            || part.body.len() > dg::FIRST_DATAGRAM
+        {
+            return;
+        }
+        let mut packets = self.inbox.packets.lock().unwrap();
+        if packets.len() >= LIMIT {
+            return;
+        }
+        let mut packet = Packet {
+            // MAX_AGE includes time in the endpoint's datagram queue.
+            at,
+            epoch,
+            number: part.number,
+            len: part.body.len(),
+            bytes: [0; dg::FIRST_DATAGRAM],
+        };
+        packet.bytes[..packet.len].copy_from_slice(part.body);
+        packets.push_back(packet);
+        if packets.len() == 1 {
+            drop(packets);
+            self.wake_input();
+        }
+    }
+
+    pub(crate) async fn input_records(&self, mut stream: Stream) -> anyhow::Result<()> {
+        let text = stream.kind() == stream::TEXT;
+        let slot = if text {
+            &self.inbox.text
+        } else {
+            &self.inbox.state
+        };
+        if self.hello.role != rubylight_native::wire::hello::role::PLAY
+            || self.current().is_none()
+            || slot.open.swap(true, Ordering::AcqRel)
+        {
+            stream.reset(close::NOT_ALLOWED);
+            return Ok(());
+        }
+        let mut bytes = Vec::new();
+        loop {
+            let item = stream.read_record(&mut bytes).await?;
+            if !text
+                && let Some(state) = State::decode(item)
+                && self.desktop_record(state).await
+            {
+                continue;
+            }
+            let allowed = if text {
+                Long::decode(item).is_some_and(|l| {
+                    Event::decode(l.event).is_some_and(|event| {
+                        event.belongs_to(l.device)
+                            && matches!(event.what, What::Text(_) | What::Attributes(_))
+                    })
+                })
+            } else {
+                matches!(State::decode(item), Some(State::Battery { .. }))
+            };
+            if !allowed {
+                if item.kind & record::ACTION != 0 || text {
+                    stream.reset(close::FORMAT);
+                    return Ok(());
+                }
+                continue;
+            }
+            *slot.next.lock().unwrap() = Some((item.kind, std::mem::take(&mut bytes)));
+            self.wake_input();
+            if tokio::time::timeout(Duration::from_secs(1), slot.taken.notified())
+                .await
+                .is_err()
+            {
+                slot.next.lock().unwrap().take();
+                self.connection.close(close::INPUT_STALLED);
+                return Ok(());
+            }
+        }
+    }
+    #[cfg(test)]
+    pub(in crate::media) fn silence(&self) {
+        self.inbox.last.store(
+            self.output.now().saturating_sub(1_200_000),
+            Ordering::Release,
+        );
+    }
+    pub(super) fn rights(&self) -> u32 {
+        let Some(host) = self.host.upgrade() else {
+            return 0;
+        };
+        let Ok(paired) = host.h.paired.read() else {
+            return 0;
+        };
+        paired
+            .client_by_certificate(&self.certificate)
+            .filter(|c| {
+                c.uuid == self.device
+                    && c.perm & butterpollo_stream::device_access::VIEW != 0
+                    && !butterpollo_stream::invites::invited_expired(c)
+            })
+            .map_or(0, |c| c.perm)
+    }
+}
+
+struct Inject<'a, 'b> {
+    desk: &'a mut InputDesk<'b>,
+    link: &'a Link,
+}
+impl Target for Inject<'_, '_> {
+    fn submit(&mut self, event: Input) -> bool {
+        self.desk.submit(
+            event,
+            self.link.rights(),
+            self.link.hello.kinds.contains(&kind::HAPTICS),
+        )
+    }
+    fn release(&mut self) {
+        self.desk.release();
+    }
+    fn lost(&mut self, lease: u16) {
+        self.desk.release_focus();
+        self.link.notify(Urgent::FocusLost { lease });
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Receiver {
+    log: InputReceiver,
+    devices: Devices,
+    attachment: u32,
+    rights: u32,
+    released: bool,
+    ack: Vec<u8>,
+    last_confirm: Option<Instant>,
+    owed: bool,
+    motors: super::motors::Motors,
+}
+
+impl Receiver {
+    fn release(&mut self, desk: &mut InputDesk<'_>, revoke: bool, link: Option<&Link>) {
+        if revoke
+            && let Some(lease) = self.log.unfocus()
+            && let Some(link) = link
+        {
+            link.notify(Urgent::FocusLost { lease });
+        }
+        if self.released {
+            return;
+        }
+        if let Some(link) = link {
+            self.motors.follow(link, &[None; 16], Instant::now());
+        }
+        desk.release();
+        let dropped = self.devices.dropped;
+        self.devices = Devices::default();
+        self.devices.dropped = dropped;
+        self.log.release();
+        self.released = true;
+    }
+    fn confirm(&mut self, link: &Link) {
+        let (input_round, input_applied) = self.log.applied();
+        if input_round == 0 {
+            return;
+        }
+        self.owed = false;
+        self.last_confirm = Some(Instant::now());
+        let out = &mut self.ack;
+        out.clear();
+        out.resize(dg::HEADER_BYTES, 0);
+        out.extend_from_slice(
+            &PartHead {
+                kind: kind::FEEDBACK,
+                ..Default::default()
+            }
+            .encode(),
+        );
+        let feedback = Feedback {
+            input_round,
+            input_applied,
+            stride: 1,
+            ..Default::default()
+        };
+        if feedback.encode_into(out) {
+            out.resize(out.len() + dg::TAG_BYTES, 0);
+            let _ = link.output.send(Class::Feedback, 0, 0, out);
+        }
+    }
+}
+
+impl Active {
+    pub(super) fn poll_input(&self, desk: &mut InputDesk<'_>) {
+        let mut receiver = self.devices.lock().unwrap();
+        let receiver = &mut *receiver;
+        let route = self.input_route.lock().unwrap().clone();
+        let Some(link) = route.link.upgrade().filter(|l| l.live()) else {
+            receiver.release(desk, false, None);
+            return;
+        };
+        let Some(picture) = route.picture else {
+            return;
+        };
+        let inbox = &link.inbox;
+        let changed = receiver.attachment != route.attachment.id;
+        let rights = link.rights();
+        let blocked_now = || {
+            self.host
+                .upgrade()
+                .is_none_or(|h| h.h.moves.owner_revision() != route.attachment.owner_revision)
+                || self.screen.get().is_none_or(|s| s.locked())
+                || !link.live()
+        };
+        let blocked = rights == 0 || blocked_now();
+        let silent = link
+            .output
+            .now()
+            .saturating_sub(inbox.last.load(Ordering::Acquire))
+            >= 1_000_000;
+        let revoked = blocked || receiver.rights & !rights != 0;
+        receiver.rights = rights;
+        receiver.attachment = route.attachment.id;
+        if changed || revoked || silent {
+            let had_input = !receiver.released;
+            receiver.release(desk, revoked, Some(&link));
+            if had_input {
+                receiver.confirm(&link);
+            }
+        }
+        if blocked || silent {
+            inbox.discard();
+            link.desktop.clear();
+            desk.clipboard(0, None, |_| {});
+            return;
+        }
+        let mut apply = Apply {
+            target: Inject { desk, link: &link },
+            surface: picture.surface,
+            transform: picture.transform,
+            devices: &mut receiver.devices,
+        };
+        let mut received = None;
+        let mut confirm = Confirm::No;
+        for _ in 0..LIMIT {
+            let Some(p) = inbox.packets.lock().unwrap().pop_front() else {
+                break;
+            };
+            if p.at.elapsed() > MAX_AGE {
+                continue;
+            }
+            let part = InputPart {
+                body: &p.bytes[..p.len],
+                number: p.number,
+            };
+            match receiver.log.part(p.epoch, &part, &mut apply) {
+                Ok(Some(when)) => {
+                    receiver.released = false;
+                    confirm = confirm.max(when);
+                }
+                Ok(None) => {
+                    apply.devices.dropped += 1;
+                    confirm = Confirm::Now;
+                }
+                Err(_) => continue,
+            }
+            received.get_or_insert(p.at);
+        }
+        for slot in [&inbox.text, &inbox.state] {
+            let mut next = slot.next.lock().unwrap();
+            let Some((kind, bytes)) = next.as_ref() else {
+                continue;
+            };
+            let item = record::Record {
+                kind: *kind,
+                body: bytes,
+            };
+            if let Some(long) = Long::decode(item) {
+                if receiver.log.long(&long, &mut apply) == LongRead::Early {
+                    continue;
+                }
+                receiver.released = false;
+            } else if let Some(State::Battery {
+                controller,
+                generation,
+                state,
+                percent,
+            }) = State::decode(item)
+            {
+                if apply.devices.pads[controller as usize] == Some(generation) {
+                    if !apply.target.submit(Input::Battery {
+                        id: controller,
+                        state,
+                        percent,
+                    }) {
+                        apply.devices.dropped += 1;
+                    }
+                } else {
+                    apply.devices.dropped += 1;
+                }
+            }
+            next.take();
+            slot.taken.notify_one();
+        }
+        let applied = desk.finish(received, || {
+            let current = link.rights();
+            (rights & !current == 0 && !blocked_now()).then_some(current)
+        });
+        if !applied {
+            receiver.release(desk, true, Some(&link));
+            receiver.confirm(&link);
+        } else {
+            // As on the shared control worker, transitions are confirmed
+            // immediately. Bundle motion on its existing 8 ms feedback turn.
+            receiver.owed |= confirm == Confirm::Soon;
+            if confirm == Confirm::Now
+                || receiver.owed
+                    && receiver
+                        .last_confirm
+                        .is_none_or(|t| t.elapsed() >= Duration::from_millis(8))
+            {
+                receiver.confirm(&link);
+            }
+            if let Ok(state) = self.state.try_lock()
+                && state.on(&link)
+                && let Some(p) = state.answer.tracks.pictures.first()
+            {
+                let track = p.track;
+                drop(state);
+                self.desktop(&link, desk, rights, track);
+            }
+            if link.hello.kinds.contains(&kind::HAPTICS) {
+                receiver
+                    .motors
+                    .follow(&link, &receiver.devices.pads, Instant::now());
+                desk.feedback(|kind, data| receiver.motors.report(&link, kind, data));
+            }
+        }
+    }
+}

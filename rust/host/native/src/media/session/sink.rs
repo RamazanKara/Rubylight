@@ -113,7 +113,24 @@ impl State {
 }
 
 impl Sink for Active {
+    fn input_session(&self) -> Option<Arc<Session>> {
+        self.session()
+            .filter(|s| !s.launch.sound_only() && !s.launch.isolated)
+    }
+    fn input(&self, desk: &mut butterpollo_stream::stream::native::InputDesk<'_>) {
+        self.poll_input(desk);
+    }
     fn attached(&self, session: &Arc<Session>) {
+        if (!session.launch.sound_only() || session.launch.mic_only())
+            && let Some(host) = self.host.upgrade()
+            && let Some(media) = &host.pipeline
+        {
+            let _ = self
+                .screen
+                .set(butterpollo_stream::stream::native::Screen::watch(
+                    media, &host.h,
+                ));
+        }
         let _ = self.session.set(Arc::downgrade(session));
         if self.state.lock().unwrap().ending {
             session.stop();

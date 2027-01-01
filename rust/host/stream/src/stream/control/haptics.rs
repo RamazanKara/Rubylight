@@ -48,6 +48,35 @@ pub(super) fn send_pad_feedback(
     poll_feedback: bool,
     suspended: bool,
 ) {
+    let sends = collect(
+        h,
+        p,
+        s,
+        poll_feedback,
+        suspended,
+        haptics_negotiated(&s.config, host.peer(peer_id).channel_count()),
+    );
+    for (kind, payload) in sends.waveforms {
+        p.send_waveform(host, peer_id, s, kind, &payload);
+    }
+    for (kind, payload) in sends.messages {
+        if let Ok(message) = p.encrypt(s, kind, &payload) {
+            let _ = host.peer_mut(peer_id).send(
+                FEEDBACK_CHANNEL,
+                &Packet::new(message, PacketKind::Reliable),
+            );
+        }
+    }
+}
+
+pub(super) fn collect(
+    h: &Shared,
+    p: &mut ControlPeer,
+    s: &Arc<Session>,
+    poll_feedback: bool,
+    suspended: bool,
+    negotiated: bool,
+) -> PadSends {
     super::ps_speaker::offer_status(h, p, s);
     let mut stop_messages = if suspended && !p.was_suspended {
         p.rumble.stop_all()
@@ -61,7 +90,7 @@ pub(super) fn send_pad_feedback(
         (Some(i), _) => pad_reports(
             i.gamepad_reports(),
             |kind| !suspended && i.feedback_allowed(kind),
-            haptics_negotiated(&s.config, host.peer(peer_id).channel_count()),
+            negotiated,
             &p.controller_audio,
             &mut p.ps_speaker,
             &mut p.controller_pcm,
@@ -71,7 +100,7 @@ pub(super) fn send_pad_feedback(
         (None, Some(player)) if poll_feedback => pad_reports(
             player.feedback(h),
             |kind| !suspended && player.feedback_allowed(kind),
-            haptics_negotiated(&s.config, host.peer(peer_id).channel_count()),
+            negotiated,
             &p.controller_audio,
             &mut p.ps_speaker,
             &mut p.controller_pcm,
@@ -97,16 +126,9 @@ pub(super) fn send_pad_feedback(
         }
     }
     stop_messages.extend(p.rumble.tick_due(Instant::now()));
-    for (kind, payload) in sends.waveforms {
-        p.send_waveform(host, peer_id, s, kind, &payload);
-    }
-    for (kind, payload) in stop_messages {
-        if let Ok(message) = p.encrypt(s, kind, &payload) {
-            let _ = host.peer_mut(peer_id).send(
-                FEEDBACK_CHANNEL,
-                &Packet::new(message, PacketKind::Reliable),
-            );
-        }
+    PadSends {
+        messages: stop_messages,
+        waveforms: sends.waveforms,
     }
 }
 

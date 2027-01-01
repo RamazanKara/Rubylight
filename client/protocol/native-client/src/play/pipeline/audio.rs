@@ -14,7 +14,12 @@ pub(super) fn receive(
     stop: &AtomicBool,
 ) {
     let mut stats = Default::default();
-    while !stop.load(Ordering::Acquire) && live.termination.get().is_none() {
+    let running = || {
+        !stop.load(Ordering::Acquire)
+            && !shared.stopping.load(Ordering::Acquire)
+            && live.termination.get().is_none()
+    };
+    while running() {
         let active = live.current();
         let sockets = &active.sockets;
         let ring = sockets.rest.lock().unwrap();
@@ -27,10 +32,7 @@ pub(super) fn receive(
         );
         audio.stats = stats;
         let mut revision = super::super::sound_id(sound.track.epoch, sound.format);
-        while !stop.load(Ordering::Acquire)
-            && live.termination.get().is_none()
-            && Arc::ptr_eq(&active, &live.current())
-        {
+        while running() && Arc::ptr_eq(&active, &live.current()) {
             let id = active.audio_epoch_format.load(Ordering::Acquire);
             if id != revision {
                 revision = id;
@@ -43,7 +45,8 @@ pub(super) fn receive(
                 audio.stats = stats;
             }
             let wait = if audio.pending() { 10 } else { 50 };
-            let received = ring.recv_timeout(Duration::from_millis(wait));
+            let wait = active.motor_deadline(&live, shared, Duration::from_millis(wait), false);
+            let received = ring.recv_timeout(wait);
             let now = now_us();
             let play = |at, bytes: Option<&[u8]>| {
                 pipe.play(
@@ -54,6 +57,7 @@ pub(super) fn receive(
             };
             let mut play = play;
             match received {
+                Ok(d) if d.size == 0 => break,
                 Ok(mut d) if now.saturating_sub(d.at) <= 50_000 => {
                     let opened = sockets
                         .receive
@@ -61,6 +65,16 @@ pub(super) fn receive(
                         .unwrap()
                         .open(&mut d.bytes[..d.size], d.at);
                     match opened {
+                        Some((_, Part::Feedback(report)))
+                            if Arc::ptr_eq(sockets, &live.current().sockets) =>
+                        {
+                            live.input.ack(report.input_round, report.input_applied);
+                        }
+                        Some((_, Part::Haptics(h)))
+                            if Arc::ptr_eq(sockets, &live.current().sockets) =>
+                        {
+                            active.haptics(&live, h)
+                        }
                         Some((head, Part::Sound(sound))) => {
                             shared.received(d.size);
                             audio.push(head, sound, d.at, |bytes| play(d.at, bytes));
@@ -85,6 +99,7 @@ pub(super) fn receive(
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
                     // A return replaces the endpoint and with it the ring's sender.
                     if Arc::ptr_eq(&active, &live.current()) {
+                        active.motor_deadline(&live, shared, Duration::ZERO, true);
                         return;
                     }
                     break;
@@ -97,5 +112,13 @@ pub(super) fn receive(
             *active.audio_report.lock().unwrap() = Some(audio.state);
             let _ = sockets.clock_probe(now, None);
         }
+        // Only silence motors on an actual detach or end.
+        if !Arc::ptr_eq(sockets, &live.current().sockets) {
+            active.motor_deadline(&live, shared, Duration::ZERO, true);
+        }
     }
+    // Playback drops before the audio handle. Its shared stop (as well
+    // as a stop between loop iterations) must leave no active motors.
+    live.current()
+        .motor_deadline(&live, shared, Duration::ZERO, true);
 }

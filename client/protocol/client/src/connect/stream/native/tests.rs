@@ -22,7 +22,7 @@ fn never() -> Result<Option<Launched>, Error> {
 #[test]
 fn fallback_is_pre_dispatch_automatic_only_and_keeps_a_notice() {
     let key = [42; 16];
-    let result = complete(Mode::Automatic, Err(Failure::Offline), &key, || {
+    let result = complete(Offer::default(), Err(Failure::Offline), &key, || {
         let mut launch = classic()?.unwrap();
         launch.warning = Some(LaunchWarning {
             code: "steam_account_kept".into(),
@@ -37,10 +37,21 @@ fn fallback_is_pre_dispatch_automatic_only_and_keeps_a_notice() {
     assert_eq!(road, TIMEOUT);
     assert!(fallback_notice(Some(road)).is_some());
     assert!(fallback_notice(Some(classic_road(&key))).is_none());
-    assert!(fallback_notice(Some(USB)).is_none());
+    assert_eq!(fallback_notice(Some(USB.road)), Some(USB.road));
     assert!(fallback_notice(None).is_none());
-    assert!(complete(Mode::Native, Err(Failure::Offline), &[0; 16], never).is_err());
-    let unknown = complete(Mode::Automatic, Err(Failure::Unknown), &[0; 16], never).unwrap_err();
+    assert!(
+        complete(
+            Offer {
+                mode: Mode::Native,
+                ..Default::default()
+            },
+            Err(Failure::Offline),
+            &[0; 16],
+            never
+        )
+        .is_err()
+    );
+    let unknown = complete(Offer::default(), Err(Failure::Unknown), &[0; 16], never).unwrap_err();
     assert!(crate::http::page::may_have_changed(&unknown));
     for (status, reason) in [
         (403, Reason::Forbidden),
@@ -57,7 +68,7 @@ fn fallback_is_pre_dispatch_automatic_only_and_keeps_a_notice() {
         };
         let failure = Failure::Refused(status, Box::new(refusal));
         let Err(Error::Status { code, message }) =
-            complete(Mode::Automatic, Err(failure), &[0; 16], never)
+            complete(Offer::default(), Err(failure), &[0; 16], never)
         else {
             panic!()
         };
@@ -68,12 +79,8 @@ fn fallback_is_pre_dispatch_automatic_only_and_keeps_a_notice() {
 
 #[test]
 fn a_missing_offer_or_a_second_screen_cannot_start_native() {
-    let caps =
-        HostCapabilities::from_server_info_xml("<root><PairStatus>1</PairStatus></root>").unwrap();
-    let mut listing:NativeCapabilities=serde_json::from_str(
-        r#"{"api_version":1,"host":{"name":"RL","version":"9","unique_id":"rl"},"features":[],"permissions":{"list":true,"view":true,"launch":true,"host_control":false}}"#
-    ).unwrap();
-    let pc = HostClient::new_unauthenticated("127.0.0.1", 1234, "test").unwrap();
+    let (caps, mut listing, pc) = paired_listing();
+    listing.capabilities.features.clear();
     let req = LaunchRequest::default();
     let launch =
         |mode, listing: &NativeCapabilities, classic: fn() -> Result<Option<Launched>, Error>| {
@@ -125,10 +132,13 @@ fn a_missing_offer_or_a_second_screen_cannot_start_native() {
             RESUME,
         ),
     ] {
-        let result = super::launch(&pc, &req, &caps, Some(&listing), offer, classic)
+        super::launch(&pc, &req, &caps, Some(&listing), offer, classic)
             .unwrap()
             .unwrap();
-        assert_eq!(result.warning.unwrap().message.as_deref(), Some(reason));
+        assert_eq!(
+            fallback_notice(Some(classic_road(&req.ri_key))),
+            Some(reason.road)
+        );
     }
     let req = LaunchRequest {
         other_screen: Some((720, 480)),
@@ -162,8 +172,8 @@ fn plan_requires_a_common_decoder_and_keeps_the_exact_rate() {
     assert_eq!(p.fec_percent, Some(17));
     assert_eq!(p.hdr, hdr::PQ);
     assert_eq!(
-        nightjar_native::play::video_format(p),
-        Some(VIDEO_FORMAT_H265_MAIN10)
+        (p.codec, p.bits, p.chroma),
+        (codec::HEVC, 10, chroma::YUV420)
     );
     assert_eq!(launch.plan.sounds[0].codec, audio::CODEC_OPUS);
     assert!(launch.running.is_none());
@@ -214,4 +224,154 @@ fn existing_desktop_reuses_its_app_id_and_dpi_is_windows_scale() {
             ..
         }
     ));
+}
+
+fn paired_listing() -> (HostCapabilities, NativeCapabilities, HostClient) {
+    let caps =
+        HostCapabilities::from_server_info_xml("<root><PairStatus>1</PairStatus></root>").unwrap();
+    let mut listing:NativeCapabilities=serde_json::from_str(r#"{"api_version":1,"host":{"name":"RL","version":"9","unique_id":"rl"},"features":[],"permissions":{"list":true,"view":true,"launch":true,"host_control":false}}"#).unwrap();
+    listing
+        .capabilities
+        .features
+        .push(rubylight_native_api::feature::NATIVE_CONNECTION.into());
+    (
+        caps,
+        listing,
+        HostClient::new_unauthenticated("127.0.0.1", 1234, "test").unwrap(),
+    )
+}
+
+#[test]
+fn explicit_native_never_sends_special_launches_to_moonlight() {
+    let (caps, listing, pc) = paired_listing();
+    let req = LaunchRequest::default();
+    for (request, offer, feature) in [
+        (
+            req.clone(),
+            Offer {
+                usb: true,
+                ..Default::default()
+            },
+            USB,
+        ),
+        (
+            req.clone(),
+            Offer {
+                guest: true,
+                ..Default::default()
+            },
+            GUEST,
+        ),
+        (
+            req.clone(),
+            Offer {
+                resume: true,
+                ..Default::default()
+            },
+            RESUME,
+        ),
+        (
+            LaunchRequest {
+                other_screen: Some((720, 480)),
+                ..req.clone()
+            },
+            Offer::default(),
+            SCREENS,
+        ),
+        (
+            LaunchRequest {
+                host_display: HostDisplay::ExtendedIsolated,
+                ..req.clone()
+            },
+            Offer::default(),
+            DISPLAY,
+        ),
+        (
+            LaunchRequest {
+                speakers_only: true,
+                ..req
+            },
+            Offer::default(),
+            ROLE,
+        ),
+    ] {
+        let result = super::launch(
+            &pc,
+            &request,
+            &caps,
+            Some(&listing),
+            Offer {
+                mode: Mode::Native,
+                ..offer
+            },
+            never,
+        );
+        assert!(matches!(result,Err(Error::InvalidArgument(why)) if why==feature.reason));
+    }
+}
+
+#[test]
+fn recovery_keeps_native_until_the_pc_answers_without_the_capability() {
+    let (caps, mut listing, pc) = paired_listing();
+    let offer: Offer = serde_json::from_str(r#"{"resume":true,"recover_native":true}"#).unwrap();
+    let req = LaunchRequest {
+        ri_key: [89; 16],
+        ..Default::default()
+    };
+    assert!(super::launch(&pc, &req, &caps, Some(&listing), offer, never).is_err());
+    let timeout = complete(offer, Err(Failure::Offline), &req.ri_key, never).unwrap_err();
+    assert!(crate::connect::launch::is_retryable_http_error(&timeout));
+    assert!(super::launch(&pc, &req, &HostCapabilities::UNKNOWN, None, offer, never).is_err());
+    listing.capabilities.features.clear();
+    assert!(
+        super::launch(
+            &pc,
+            &req,
+            &caps,
+            Some(&listing),
+            Offer {
+                mode: Mode::Native,
+                ..offer
+            },
+            never
+        )
+        .is_err()
+    );
+    assert!(
+        super::launch(&pc, &req, &caps, Some(&listing), offer, classic)
+            .unwrap()
+            .is_some()
+    );
+    let road = classic_road(&req.ri_key);
+    assert_eq!(road, OLDER_PC);
+    assert!(fallback_notice(Some(road)).unwrap().contains("no longer"));
+}
+
+#[test]
+fn native_input_microphone_only_does_not_require_a_decoder_or_an_app() {
+    let caps =
+        HostCapabilities::from_server_info_xml("<root><PairStatus>1</PairStatus></root>").unwrap();
+    let req = LaunchRequest {
+        mic_only: true,
+        small_stream_input_only: true,
+        ..Default::default()
+    };
+    let offer = Offer::default();
+    assert_eq!(needs_classic(&req, &caps, offer), None);
+    let voice = build(&req, &caps, offer).unwrap();
+    assert!(
+        voice.plan.microphone && voice.plan.pictures.is_empty() && voice.plan.sounds.is_empty()
+    );
+    assert_eq!(voice.app_id, 0);
+    assert_eq!(
+        needs_classic(
+            &req,
+            &caps,
+            Offer {
+                guest: true,
+                ..offer
+            }
+        ),
+        Some(GUEST)
+    );
 }

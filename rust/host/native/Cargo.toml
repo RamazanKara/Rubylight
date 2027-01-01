@@ -27,6 +27,7 @@ rand = "0.8"
 sha2 = "0.10"
 
 [dev-dependencies]
+nightjar-gamestream = { path = "../../../client/protocol/gamestream" }
 nightjar-engine = { path = "../../../client/protocol/engine" }
 nightjar-native = { path = "../../../client/protocol/native-client" }
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
@@ -38,7 +39,6 @@ tokio = { version = "1.48", features = ["rt-multi-thread"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 libc = "0.2"
-nightjar-gamestream = { path = "../../../client/protocol/gamestream" }
 
 [lints]
 workspace = true

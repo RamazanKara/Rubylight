@@ -112,14 +112,13 @@ impl Arrivals {
     }
 }
 
-/// The lowest-RTT exchange of the last few seconds. Both stamps use monotonic clocks.
-/// Keep the signed difference wide even for a host that reports nonsense.
+/// Only forward a plausible reply to the outstanding capture clock question.
+/// The app owns the clock estimate and QUIC owns the connection RTT.
 #[derive(Default)]
 pub struct ClockSync {
     pending: Option<(u64, u64)>,
     available: [u64; MAX_CLOCKS_PER_SECOND as usize],
     next: u64,
-    sample: Option<(u64, u64, i128)>,
 }
 
 impl ClockSync {
@@ -159,33 +158,13 @@ impl ClockSync {
         let Some(service) = clock.answered_us.checked_sub(clock.received_us) else {
             return false;
         };
-        let Some(rtt) = now.checked_sub(sent).and_then(|n| n.checked_sub(service)) else {
-            return false;
-        };
-        self.pending = None;
-        if self
-            .sample
-            .is_none_or(|(at, best, _)| now.saturating_sub(at) >= 2_000_000 || rtt <= best)
+        if now
+            .checked_sub(sent)
+            .is_none_or(|elapsed| service > elapsed)
         {
-            let offset = (i128::from(clock.received_us) - i128::from(sent)
-                + i128::from(clock.answered_us)
-                - i128::from(now))
-                / 2;
-            self.sample = Some((now, rtt, offset));
+            return false;
         }
+        self.pending = None;
         true
-    }
-
-    pub fn rtt_us(&self) -> Option<u64> {
-        self.sample.map(|(_, rtt, _)| rtt)
-    }
-
-    pub fn host_us(&self, now: u64) -> Option<u64> {
-        (i128::from(now) + self.sample?.2).try_into().ok()
-    }
-
-    pub fn sound_us(&self, now: u64, captured: u32) -> Option<u64> {
-        let host = self.host_us(now)?;
-        host.checked_add_signed(i64::from(captured.wrapping_sub(host as u32) as i32))
     }
 }

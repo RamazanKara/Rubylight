@@ -1,6 +1,7 @@
 //! Exercise the real two-socket path, request and urgent stream. All sockets are loopback.
 use super::*;
 use crate::play::{Failure, Play};
+use nightjar_engine::session::error::NativeFailure;
 use rubylight_native::{
     Packets,
     wire::{
@@ -221,25 +222,7 @@ async fn play_returns_only_to_its_attachment_and_stops_on_takeover() {
             serde_json::from_slice::<Attachment>(&returning.json).unwrap(),
             answer(2).attachment
         );
-        struct Termination(mpsc::Sender<i32>);
-        impl Listener for Termination {
-            fn connection_terminated(&self, code: i32) {
-                self.0.try_send(code).unwrap();
-            }
-        }
-        let (tx, mut terminated) = mpsc::channel(1);
-        let session = Arc::new(Shared::new(Arc::new(Termination(tx)), false, false));
-        let (output, _rx) = mpsc::channel(1);
-        let started = play
-            .start_media(
-                SessionConfig::default(),
-                Box::new(Output(output.clone())),
-                Box::new(Output(output)),
-                session.clone(),
-                Arc::new(AudioShared::default()),
-            )
-            .unwrap();
-        session.started();
+        let (started, mut terminated) = start_for_termination(play);
         let refusal = api::Refusal {
             reason: api::Reason::Moved,
             message: "moved".into(),
@@ -275,7 +258,33 @@ async fn play_unpaired_hello_cannot_dispatch_or_fallback() {
     let (server, pc) = pair();
     let player = tokio::task::spawn_blocking(move || Play::start(&pc, launch()));
     let (_conn, _urgent) = hello_for(&server, [0; 16]).await;
-    assert!(matches!(player.await.unwrap(), Err(Failure::Invalid)));
+    assert!(matches!(
+        player.await.unwrap(),
+        Err(Failure::Connection(NativeFailure::Denied))
+    ));
+}
+
+fn start_for_termination(play: Play) -> (crate::play::Started, mpsc::Receiver<i32>) {
+    struct Termination(mpsc::Sender<i32>);
+    impl Listener for Termination {
+        fn connection_terminated(&self, code: i32) {
+            self.0.try_send(code).unwrap();
+        }
+    }
+    let (tx, terminated) = mpsc::channel(1);
+    let session = Arc::new(Shared::new(Arc::new(Termination(tx)), false, false));
+    let (output, _rx) = mpsc::channel(1);
+    let started = play
+        .start_media(
+            SessionConfig::default(),
+            Box::new(Output(output.clone())),
+            Box::new(Output(output)),
+            session.clone(),
+            Arc::new(AudioShared::default()),
+        )
+        .unwrap();
+    session.started();
+    (started, terminated)
 }
 
 struct Output(mpsc::Sender<Vec<u8>>);
@@ -317,9 +326,154 @@ impl AudioRenderer for Output {
     }
 }
 
+fn send_samples(
+    socket: &UdpSocket,
+    seal: &native_media::Sealer,
+    pictures: SocketAddr,
+    sound: SocketAddr,
+) {
+    use wire::picture::{Description, KEYFRAME, PictureHead, PictureKind, Shard};
+    let mut data = vec![0; dg::HEADER_BYTES];
+    data.extend_from_slice(
+        &PartHead {
+            track: 4,
+            epoch: 1,
+            kind: kind::PICTURE,
+            flags: KEYFRAME,
+        }
+        .encode(),
+    );
+    data.extend_from_slice(
+        &Shard {
+            picture: 1,
+            data: 1,
+            blocks: 1,
+            ..Default::default()
+        }
+        .encode(),
+    );
+    let (head, len) = PictureHead {
+        captured_us: 15,
+        kind: PictureKind::Keyframe,
+        description: Some(Description {
+            codec: codec::H264,
+            bits: 8,
+            chroma: chroma::YUV420,
+            width: 1280,
+            height: 720,
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+    .encode()
+    .unwrap();
+    data.extend_from_slice(&head[..len]);
+    data.extend_from_slice(&[42; 256]);
+    data.resize(data.len() + dg::TAG_BYTES, 0);
+    let dest = seal.candidate(pictures).unwrap();
+    seal.claim_for(&dest, 1).unwrap().seal(&mut data).unwrap();
+    socket.send_to(&data, pictures).unwrap();
+    send_sound(socket, seal, sound, 0);
+}
+
+fn send_sound(socket: &UdpSocket, seal: &native_media::Sealer, sound: SocketAddr, position: u32) {
+    let mut data = vec![0; dg::HEADER_BYTES];
+    data.extend_from_slice(
+        &PartHead {
+            track: 5,
+            epoch: 1,
+            kind: kind::SOUND,
+            flags: 0,
+        }
+        .encode(),
+    );
+    assert!(
+        dg::Sound {
+            position,
+            captured_us: Some(17),
+            format: 1,
+            piece: 0,
+            pieces: 1,
+            packet: &[23; 80],
+            copies: [None; dg::MAX_SOUND_COPIES]
+        }
+        .encode_into(kind::SOUND, &mut data)
+    );
+    data.resize(data.len() + dg::TAG_BYTES, 0);
+    seal.seal(&mut data).unwrap();
+    socket.send_to(&data, sound).unwrap();
+}
+
+#[tokio::test]
+async fn silent_receivers_release_the_next_connection() {
+    use nightjar_engine::session::error;
+    struct Lost(mpsc::Sender<Instant>);
+    impl Listener for Lost {
+        fn connection_terminated(&self, code: i32) {
+            assert_eq!(code, error::DISCONNECTED);
+            self.0.try_send(Instant::now()).unwrap();
+        }
+    }
+
+    timeout(Duration::from_secs(12), async {
+        let (tx, mut incoming) = mpsc::channel(16);
+        let (server, pc, socket) = pair_with(Arc::new(Hook(tx)));
+        let player = tokio::task::spawn_blocking(move || Play::start(&pc, launch()));
+        let (conn, _urgent, seal, _, pictures) = paths(&server, &socket, &mut incoming).await;
+        let (s, q) = request(&conn).await;
+        s.answer(
+            q.method,
+            &Answer {
+                status: 200,
+                json: serde_json::to_vec(&answer(1)).unwrap(),
+                body: vec![],
+            },
+        )
+        .await
+        .unwrap();
+        let play = player.await.unwrap().unwrap();
+        let (tx, mut lost) = mpsc::channel(1);
+        let session = Arc::new(Shared::new(Arc::new(Lost(tx)), false, false));
+        let (tx, mut rx) = mpsc::channel(2);
+        let started = play
+            .start_media(
+                SessionConfig::default(),
+                Box::new(Output(tx.clone())),
+                Box::new(Output(tx)),
+                session.clone(),
+                Arc::new(AudioShared::default()),
+            )
+            .unwrap();
+        session.started();
+        let (next_server, next_pc) = pair();
+        let next_launch = launch();
+        send_samples(&socket, &seal, pictures, conn.remote_address());
+        rx.recv().await.unwrap();
+        rx.recv().await.unwrap();
+        // Stop at the start of silence, with both readers in their polls.
+        session.terminate(error::DISCONNECTED);
+        let at = lost.recv().await.unwrap();
+        drop(started);
+        // Time to the next start, excluding its own handshake. Stop the
+        // second attempt at hello, before dispatching another launch.
+        let next =
+            tokio::task::spawn_blocking(move || (at.elapsed(), Play::start(&next_pc, next_launch)));
+        let (_conn, _urgent) = hello_for(&next_server, [0; 16]).await;
+        let (elapsed, attempt) = next.await.unwrap();
+        assert!(matches!(
+            attempt,
+            Err(Failure::Connection(NativeFailure::Denied))
+        ));
+        eprintln!("at the start of silence, loss to next Play start {elapsed:?}");
+        // About 101 ms with serialized polls. Leave margin on a busy runner.
+        assert!(elapsed <= Duration::from_millis(75), "{elapsed:?}");
+    })
+    .await
+    .unwrap()
+}
+
 #[tokio::test]
 async fn both_sockets_reach_direct_and_queued_renderers_and_end() {
-    use wire::picture::{Description, KEYFRAME, PictureHead, PictureKind, Shard};
     timeout(Duration::from_secs(8), async {
         for caps in [0, CAPABILITY_DIRECT_SUBMIT] {
             let (tx, mut incoming) = mpsc::channel(16);
@@ -354,71 +508,7 @@ async fn both_sockets_reach_direct_and_queued_renderers_and_end() {
                 )
                 .unwrap();
             session.started();
-            let mut data = vec![0; dg::HEADER_BYTES];
-            data.extend_from_slice(
-                &PartHead {
-                    track: 4,
-                    epoch: 1,
-                    kind: kind::PICTURE,
-                    flags: KEYFRAME,
-                }
-                .encode(),
-            );
-            data.extend_from_slice(
-                &Shard {
-                    picture: 1,
-                    data: 1,
-                    blocks: 1,
-                    ..Default::default()
-                }
-                .encode(),
-            );
-            let (head, len) = PictureHead {
-                captured_us: 15,
-                kind: PictureKind::Keyframe,
-                description: Some(Description {
-                    codec: codec::H264,
-                    bits: 8,
-                    chroma: chroma::YUV420,
-                    width: 1280,
-                    height: 720,
-                    ..Default::default()
-                }),
-                ..Default::default()
-            }
-            .encode()
-            .unwrap();
-            data.extend_from_slice(&head[..len]);
-            data.extend_from_slice(&[42; 256]);
-            data.resize(data.len() + dg::TAG_BYTES, 0);
-            let dest = seal.candidate(pictures).unwrap();
-            seal.claim_for(&dest, 1).unwrap().seal(&mut data).unwrap();
-            socket.send_to(&data, pictures).unwrap();
-            let mut data = vec![0; dg::HEADER_BYTES];
-            data.extend_from_slice(
-                &PartHead {
-                    track: 5,
-                    epoch: 1,
-                    kind: kind::SOUND,
-                    flags: 0,
-                }
-                .encode(),
-            );
-            assert!(
-                dg::Sound {
-                    position: 0,
-                    captured_us: Some(17),
-                    format: 1,
-                    piece: 0,
-                    pieces: 1,
-                    packet: &[23; 80],
-                    copies: [None; dg::MAX_SOUND_COPIES]
-                }
-                .encode_into(kind::SOUND, &mut data)
-            );
-            data.resize(data.len() + dg::TAG_BYTES, 0);
-            seal.seal(&mut data).unwrap();
-            socket.send_to(&data, conn.remote_address()).unwrap();
+            send_samples(&socket, &seal, pictures, conn.remote_address());
             let mut outputs = [rx.recv().await.unwrap(), rx.recv().await.unwrap()];
             outputs.sort_by_key(Vec::len);
             assert_eq!(outputs, [vec![23; 80], vec![42; 256]]);
@@ -463,19 +553,9 @@ async fn both_sockets_reach_direct_and_queued_renderers_and_end() {
                 }
             }
             assert_eq!(rx.recv().await.unwrap(), stamp.to_le_bytes());
-            drop(started);
-            let (s, q) = request(&conn).await;
-            assert_eq!(q.method, method::END);
-            s.answer(
-                q.method,
-                &Answer {
-                    status: 200,
-                    json: vec![],
-                    body: vec![],
-                },
-            )
-            .await
-            .unwrap();
+            let dropped = tokio::task::spawn_blocking(move || drop(started));
+            expect_end(&conn, 1).await;
+            dropped.await.unwrap();
         }
     })
     .await
@@ -502,7 +582,7 @@ async fn rate_change_revises_the_holding_plan_without_restarting_play() {
             request.options.rate_change = Some(true);
             Play::start(&pc, request)
         });
-        let (conn, _urgent) = admit(&server, &socket, &mut incoming).await;
+        let (conn, _urgent, seal, _, _) = paths(&server, &socket, &mut incoming).await;
         let (s, q) = request(&conn).await;
         let mut current = answer(1);
         s.answer(
@@ -518,6 +598,25 @@ async fn rate_change_revises_the_holding_plan_without_restarting_play() {
         let play = player.await.unwrap().unwrap();
         let (tx, mut rx) = mpsc::channel(2);
         let session = Arc::new(Shared::new(Arc::new(Rates(tx)), false, false));
+        let (output, mut played) = mpsc::channel(2);
+        let started = play
+            .start_media(
+                SessionConfig::default(),
+                Box::new(Output(output.clone())),
+                Box::new(Output(output)),
+                session.clone(),
+                Arc::new(AudioShared::default()),
+            )
+            .unwrap();
+        session.started();
+        let play = &started.playback.play;
+        // Two legal forward jumps cross the half-range of the 48 kHz sample
+        // counter. Starting again at zero now treats every packet as old.
+        let hour = 48_000 * 3600;
+        for position in [10 * hour, 13 * hour] {
+            send_sound(&socket, &seal, conn.remote_address(), position);
+            assert_eq!(played.recv().await.unwrap(), vec![23; 80]);
+        }
         play.rate_change(RateChangeRequest::query(4), session.clone())
             .unwrap();
         assert_eq!(rx.recv().await.unwrap().own_kbps, 10_000);
@@ -552,6 +651,208 @@ async fn rate_change_revises_the_holding_plan_without_restarting_play() {
         assert_eq!(reply.fps, Outcome::refused(Reason::Disabled));
         assert_eq!(reply.bitrate, Outcome::APPLIED);
         assert_eq!(play.answer(), current);
+        // The first datagram could already be waiting in a receive call.
+        for position in [13 * hour + 240, 13 * hour + 480] {
+            send_sound(&socket, &seal, conn.remote_address(), position);
+            assert_eq!(played.recv().await.unwrap(), vec![23; 80]);
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_close_or_stream_reset_during_hello_is_not_an_unanswered_dial() {
+    timeout(Duration::from_secs(12), async {
+        for code in [
+            close::REVOKED,
+            close::NOT_ALLOWED,
+            close::FORMAT,
+            close::LIMIT,
+            0x7fff,
+        ] {
+            for reset in [false, true] {
+                let (server, pc) = pair();
+                let player = tokio::task::spawn_blocking(move || Play::start(&pc, launch()));
+                let conn = Connection::new(server.accept().await.unwrap().await.unwrap()).unwrap();
+                let mut stream = conn.accept().await.unwrap();
+                let _ = stream.read_record(&mut Vec::new()).await.unwrap();
+                if reset {
+                    stream.reset(code);
+                } else {
+                    conn.close(code);
+                }
+                let failure = player.await.unwrap().err().unwrap();
+                let expected = match code {
+                    close::REVOKED => NativeFailure::Revoked,
+                    close::NOT_ALLOWED => NativeFailure::Denied,
+                    close::FORMAT => NativeFailure::Format,
+                    close::LIMIT => NativeFailure::Limit,
+                    _ => NativeFailure::Refused,
+                };
+                assert!(
+                    matches!(failure,Failure::Connection(why) if why == expected),
+                    "{code} reset={reset}: {failure:?}"
+                );
+            }
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_wrong_pc_certificate_is_not_an_unanswered_dial() {
+    timeout(Duration::from_secs(5), async {
+        let (server, pc) = pair();
+        pc.pin_server_certificate_der(Some(fixture().certificate_der().to_vec()));
+        let player = tokio::task::spawn_blocking(move || Play::start(&pc, launch()));
+        let handshake = server.accept().await.unwrap();
+        tokio::select! {
+            result=handshake=>assert!(result.is_err()),
+            _=tokio::time::sleep(Duration::from_millis(500))=>{}
+        }
+        let failure = player.await.unwrap().err().unwrap();
+        assert!(
+            matches!(failure, Failure::Connection(NativeFailure::Identity)),
+            "{failure:?}"
+        );
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn revoked_while_reconnecting_ends_play_without_an_app_retry() {
+    timeout(Duration::from_secs(5), async {
+        let (tx, mut incoming) = mpsc::channel(8);
+        let (server, pc, socket) = pair_with(Arc::new(Hook(tx)));
+        let (play, conn, _urgent) = start_for_stop(&server, pc, &socket, &mut incoming).await;
+        let (started, mut terminated) = start_for_termination(play);
+        conn.close(close::AGAIN);
+        let next = Connection::new(server.accept().await.unwrap().await.unwrap()).unwrap();
+        let mut urgent = next.accept().await.unwrap();
+        urgent.read_record(&mut vec![]).await.unwrap();
+        next.close(close::REVOKED);
+        assert_eq!(terminated.recv().await, Some(NativeFailure::Revoked as i32));
+        assert!(started.playback.play.ended());
+    })
+    .await
+    .unwrap()
+}
+
+async fn start_for_stop(
+    server: &Endpoint,
+    pc: HostClient,
+    socket: &UdpSocket,
+    incoming: &mut mpsc::Receiver<(SocketAddr, Vec<u8>)>,
+) -> (Play, Connection, Stream) {
+    let player = tokio::task::spawn_blocking(move || Play::start(&pc, launch()));
+    let (conn, urgent) = admit(server, socket, incoming).await;
+    let (s, q) = request(&conn).await;
+    s.answer(
+        q.method,
+        &Answer {
+            status: 200,
+            json: serde_json::to_vec(&answer(1)).unwrap(),
+            body: vec![],
+        },
+    )
+    .await
+    .unwrap();
+    (player.await.unwrap().unwrap(), conn, urgent)
+}
+
+async fn expect_end(conn: &Connection, id: u32) {
+    let (s, q) = request(conn).await;
+    assert_eq!(q.method, method::END);
+    assert_eq!(
+        serde_json::from_slice::<Attachment>(&q.json).unwrap(),
+        answer(id).attachment
+    );
+    s.answer(
+        q.method,
+        &Answer {
+            status: 200,
+            json: vec![],
+            body: vec![],
+        },
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn dropping_during_resume_ends_the_returned_attachment() {
+    timeout(Duration::from_secs(5), async {
+        let (tx, mut incoming) = mpsc::channel(16);
+        let (server, pc, socket) = pair_with(Arc::new(Hook(tx)));
+        let (play, conn, _urgent) = start_for_stop(&server, pc, &socket, &mut incoming).await;
+        conn.close(close::AGAIN);
+        let (next, _control) = admit(&server, &socket, &mut incoming).await;
+        let (s, q) = request(&next).await;
+        assert_eq!(q.method, method::RESUME);
+        let (stopping, stop) = tokio::sync::oneshot::channel();
+        let dropped = tokio::task::spawn_blocking(move || {
+            stopping.send(()).unwrap();
+            drop(play);
+        });
+        stop.await.unwrap();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        s.answer(
+            q.method,
+            &Answer {
+                status: 200,
+                json: serde_json::to_vec(&answer(2)).unwrap(),
+                body: vec![],
+            },
+        )
+        .await
+        .unwrap();
+        expect_end(&next, 2).await;
+        dropped.await.unwrap();
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_slow_decoder_release_cannot_hold_up_end() {
+    struct Slow(std::sync::mpsc::Receiver<()>);
+    impl VideoDecoder for Slow {
+        fn setup(&mut self, _: &VideoSetup) -> Result<(), i32> {
+            Ok(())
+        }
+        fn submit(&mut self, _: &Frame) -> DecodeStatus {
+            DecodeStatus::Ok
+        }
+        fn stop(&mut self) {
+            self.0
+                .recv_timeout(Duration::from_secs(2))
+                .expect("decoder release waited for END");
+        }
+    }
+    timeout(Duration::from_secs(5), async {
+        let (tx, mut incoming) = mpsc::channel(16);
+        let (server, pc, socket) = pair_with(Arc::new(Hook(tx)));
+        let (play, conn, _urgent) = start_for_stop(&server, pc, &socket, &mut incoming).await;
+        let (release, wait) = std::sync::mpsc::channel();
+        let (output, _) = mpsc::channel(1);
+        let shared = Arc::new(Shared::new(Arc::new(Output(output.clone())), false, false));
+        let started = play
+            .start_media(
+                SessionConfig::default(),
+                Box::new(Slow(wait)),
+                Box::new(Output(output)),
+                shared.clone(),
+                Arc::new(AudioShared::default()),
+            )
+            .unwrap();
+        shared.started();
+        let dropped = tokio::task::spawn_blocking(move || drop(started));
+        expect_end(&conn, 1).await;
+        release.send(()).unwrap();
+        dropped.await.unwrap();
     })
     .await
     .unwrap()

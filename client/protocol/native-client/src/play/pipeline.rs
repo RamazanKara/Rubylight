@@ -19,7 +19,6 @@ use nightjar_engine::{
     video::{Frame, FrameBuffer, FrameType, VideoSink, VideoStats},
 };
 use rubylight_native::wire::datagram::{MAX_DATAGRAM, Part};
-use rubylight_wire::native_budget::Class as Traffic;
 use std::{
     io,
     sync::{
@@ -96,10 +95,21 @@ impl Play {
         audio_shared: Arc<AudioShared>,
     ) -> Result<Started, StartError> {
         let active = self.live.current();
+        let _ = self.live.shared.set(Arc::downgrade(&session));
         let listener = &session.listener;
         let (mut outcome, video_setup, sound) =
             setup::setup(&active.answer.plan, config.stream.clone())
                 .ok_or_else(|| failed(Stage::VideoStreamInit, error::UNUSABLE_ANSWER))?;
+        outcome
+            .host_control_messages
+            .push(rubylight_protocol::cursor_shape::CURSOR_SHAPE_REQUEST_MESSAGE_TYPE);
+        if self.live.clipboard {
+            outcome
+                .host_control_messages
+                .push(rubylight_protocol::clipboard_sync::CLIPBOARD_SYNC_MESSAGE_TYPE);
+        }
+        outcome.host_pen_touch = true;
+        outcome.host_pen_barrel_roll = true;
         if self.live.rate_change {
             outcome
                 .host_control_messages
@@ -213,25 +223,49 @@ impl Playback {
     pub fn request_idr(&self) {
         lock(&self.video.receiver).video.refresh();
     }
-}
 
-impl Drop for Playback {
-    fn drop(&mut self) {
+    /// Wake both socket readers and queued decode before the first join.
+    pub fn signal_stop(&mut self) {
+        self.play.begin_stop();
         self.session.stopping.store(true, Ordering::SeqCst);
+        self.play.live.current().sockets.wake_readers();
         self.video.queue.shutdown();
-        let deadline = Instant::now() + TEARDOWN_JOIN_BUDGET;
+    }
+
+    /// The facade hands the decoder back to Parts for its watched cleanup.
+    pub fn join_until(&mut self, deadline: Instant) -> Option<Box<dyn VideoDecoder>> {
+        let mut returned = None;
         for worker in [self.receive.take(), self.decoder.take()]
             .into_iter()
             .flatten()
         {
             match join_bounded(worker, "native video", deadline, &|s| self.session.warn(s)) {
-                Some(Some(mut decoder)) => {
-                    decoder.stop();
-                    decoder.cleanup();
-                }
+                Some(Some(decoder)) => returned = Some(decoder),
                 None => self.session.video_abandoned.store(true, Ordering::Release),
                 _ => {}
             }
+        }
+        self.play.join_control();
+        returned
+    }
+}
+
+impl Drop for Playback {
+    fn drop(&mut self) {
+        if self.receive.is_none() && self.decoder.is_none() {
+            return;
+        }
+        // Partial startup and standalone Play owners have no facade Parts.
+        self.signal_stop();
+        if let Some(mut decoder) = self.join_until(Instant::now() + TEARDOWN_JOIN_BUDGET) {
+            let session = self.session.clone();
+            let _watch =
+                nightjar_engine::hang::HangWatch::start("closing the video decoder", move |line| {
+                    session.warn(line)
+                });
+            decoder.stop();
+            decoder.cleanup();
+            drop(decoder);
         }
     }
 }
@@ -274,7 +308,18 @@ fn receive(
             && live.termination.get().is_none()
             && Arc::ptr_eq(&active, &live.current())
         {
-            let count = batch.receive(&sockets.pictures)?;
+            let count = sockets.picture_wake.receive(
+                &mut batch,
+                &sockets.pictures,
+                Duration::from_millis(50),
+            )?;
+            if count == 0
+                && (shared.stopping.load(Ordering::Acquire)
+                    || live.termination.get().is_some()
+                    || !Arc::ptr_eq(&active, &live.current()))
+            {
+                break;
+            }
             let now = now_us();
             let mut source = lock(&video.receiver);
             video.returns.take_into(&mut *source);
@@ -329,7 +374,7 @@ fn receive(
             );
             drop(source);
             if send {
-                let _ = sockets.send(&mut packet, Traffic::Feedback, 0);
+                let _ = sockets.send(&mut packet);
             }
             if let Some(decoder) = direct {
                 decoder.submit(video, &mut signals);

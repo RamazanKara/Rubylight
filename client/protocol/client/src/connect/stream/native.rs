@@ -21,17 +21,39 @@ use std::{
 };
 
 const TICKET: &str = "nightjar:play";
-const SCREENS: &str = "Moonlight (second screen)";
-const USB: &str = "Moonlight (USB devices)";
-const GUEST: &str = "Moonlight (shared session)";
-const ROLE: &str = "Moonlight (special session)";
-const DISPLAY: &str = "Moonlight (display settings)";
-const RESUME: &str = "Moonlight (no game identity for Continue here)";
+#[derive(Debug, PartialEq, Eq)]
+struct Unsupported {
+    road: &'static str,
+    reason: &'static str,
+}
 
-fn needs_classic(req: &LaunchRequest, caps: &HostCapabilities, o: Offer) -> Option<&'static str> {
-    if req.role != AppRole::Stream
-        || req.small_stream_input_only
-        || req.mic_only
+const SCREENS: Unsupported = Unsupported {
+    road: "Moonlight (second screen)",
+    reason: "A second screen needs Moonlight.",
+};
+const USB: Unsupported = Unsupported {
+    road: "Moonlight (USB devices)",
+    reason: "Sharing USB devices needs Moonlight.",
+};
+const GUEST: Unsupported = Unsupported {
+    road: "Moonlight (shared session)",
+    reason: "Joining as a guest needs Moonlight.",
+};
+const ROLE: Unsupported = Unsupported {
+    road: "Moonlight (special session)",
+    reason: "This session type needs Moonlight.",
+};
+const DISPLAY: Unsupported = Unsupported {
+    road: "Moonlight (display settings)",
+    reason: "Extending or scaling the display needs Moonlight.",
+};
+const RESUME: Unsupported = Unsupported {
+    road: "Moonlight (no game identity for Continue here)",
+    reason: "The PC did not identify which game to continue on the native connection.",
+};
+
+fn needs_classic(req: &LaunchRequest, caps: &HostCapabilities, o: Offer) -> Option<Unsupported> {
+    if !req.mic_only && (req.role != AppRole::Stream || req.small_stream_input_only)
         || req.speakers_only
     {
         return Some(ROLE);
@@ -44,6 +66,9 @@ fn needs_classic(req: &LaunchRequest, caps: &HostCapabilities, o: Offer) -> Opti
     }
     if o.guest {
         return Some(GUEST);
+    }
+    if req.mic_only {
+        return None;
     }
     if matches!(
         req.host_display,
@@ -161,6 +186,16 @@ fn picture(req: &LaunchRequest, caps: &HostCapabilities, o: Offer) -> Option<Pic
 }
 
 fn build(req: &LaunchRequest, caps: &HostCapabilities, o: Offer) -> Option<Launch> {
+    if req.mic_only {
+        return Some(Launch {
+            app_id: 0,
+            plan: Plan {
+                microphone: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+    }
     let p = picture(req, caps, o)?;
     let channels = req.audio.channel_count;
     let offered = caps
@@ -217,6 +252,7 @@ fn failed(why: Failure) -> Error {
             code: i32::from(status),
             message: body.message,
         },
+        Failure::Connection(reason) => Error::InvalidArgument(reason.message().into()),
         Failure::Unknown => crate::http::page::unknown_outcome(),
         Failure::Stale => Error::InvalidArgument("The stream has moved or ended.".into()),
         Failure::Offline => {
@@ -233,19 +269,13 @@ fn fallback(
     reason: &'static str,
     key: &[u8; 16],
 ) -> Result<Option<Launched>, Error> {
-    let mut launch = classic()?;
-    if let Some(ok) = &mut launch {
+    let launch = classic()?;
+    if launch.is_some() {
         let mut reasons = REASONS.lock().unwrap();
         if reasons.len() == 4 {
             reasons.pop_front();
         }
         reasons.push_back((id(key), reason));
-        if reason != TIMEOUT {
-            ok.warning.get_or_insert_with(|| LaunchWarning {
-                code: "moonlight".into(),
-                message: Some(reason.into()),
-            });
-        }
     }
     Ok(launch)
 }
@@ -258,15 +288,22 @@ pub(super) fn launch(
     o: Offer,
     classic: impl FnOnce() -> Result<Option<Launched>, Error>,
 ) -> Result<Option<Launched>, Error> {
-    if o.mode == Mode::Moonlight
-        || !caps.evidence().is_some_and(|e| e.paired) && o.mode == Mode::Automatic
-    {
+    if o.mode == Mode::Moonlight {
         return classic();
     }
+    if !caps.evidence().is_some_and(|e| e.paired) {
+        return if o.mode == Mode::Native || o.recover_native {
+            Err(Error::NotPaired)
+        } else {
+            classic()
+        };
+    }
+    // A cached listing may predate a PC restart. A failed read is not an
+    // answer from an older PC and cannot authorize a different protocol.
     let read;
     let listing = if listing.is_none() && caps.has(crate::http::Feature::NativeApi) {
-        read = pc.native_capabilities_with_files().ok();
-        read.as_ref()
+        read = pc.native_capabilities_with_files()?;
+        Some(&read)
     } else {
         listing
     };
@@ -274,27 +311,38 @@ pub(super) fn launch(
         if o.mode == Mode::Native {
             return Err(failed(Failure::Invalid));
         }
+        if o.recover_native {
+            return fallback(classic, OLDER_PC, &req.ri_key);
+        }
         return classic();
     }
-    if let Some(reason) = needs_classic(req, caps, o) {
-        return fallback(classic, reason, &req.ri_key);
-    }
-    if pc.page_peer().is_some_and(|p| p.second) {
-        return fallback(classic, SCREENS, &req.ri_key);
+    if let Some(feature) = needs_classic(req, caps, o)
+        .or_else(|| pc.page_peer().is_some_and(|p| p.second).then_some(SCREENS))
+    {
+        if o.mode == Mode::Native || o.recover_native {
+            return Err(Error::InvalidArgument(feature.reason.into()));
+        }
+        return fallback(classic, feature.road, &req.ri_key);
     }
     let launch = build(req, caps, o).ok_or_else(|| failed(Failure::Invalid))?;
-    complete(o.mode, Play::start(pc, launch), &req.ri_key, classic)
+    complete(o, Play::start(pc, launch), &req.ri_key, classic)
 }
 
 fn complete(
-    mode: Mode,
+    offer: Offer,
     started: Result<Play, Failure>,
     key: &[u8; 16],
     classic: impl FnOnce() -> Result<Option<Launched>, Error>,
 ) -> Result<Option<Launched>, Error> {
     let play = match started {
         Ok(play) => play,
-        Err(Failure::Offline) if mode == Mode::Automatic => return fallback(classic, TIMEOUT, key),
+        Err(Failure::Offline) if offer.recover_native => {
+            // Let the app spend its recovery budget on this same transport.
+            return Err(Error::Io(std::io::ErrorKind::TimedOut.into()));
+        }
+        Err(Failure::Offline) if offer.mode == Mode::Automatic => {
+            return fallback(classic, TIMEOUT, key);
+        }
         Err(error) => return Err(failed(error)),
     };
     let answer = play.answer();
@@ -310,7 +358,7 @@ fn complete(
         game_target: answer.game,
         targeted_quit: true,
         desktop: answer.desktop,
-        controllers_only: false,
+        controllers_only: answer.controllers_only,
         stream_address: Some(address),
         ticket: SessionTicket::GameStream {
             rtsp_session_url: Some(TICKET.into()),

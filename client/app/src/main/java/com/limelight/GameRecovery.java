@@ -72,6 +72,7 @@ final class GameRecovery {
 
     // The packet size a reconnect carries and the network that negotiated it (NvConnection.resumePacketSize
     // and resumePacketNetwork): a resume-only start keeps the size only on that network.
+    static final String EXTRA_RECOVERY_NATIVE = "rubylight.recoveryNative";
     static final String EXTRA_RECOVERY_PACKET_SIZE = "rubylight.recoveryPacketSize";
     static final String EXTRA_RECOVERY_PACKET_NETWORK = "rubylight.recoveryPacketNetwork";
 

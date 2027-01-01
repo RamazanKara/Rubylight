@@ -73,6 +73,13 @@ public class NvHTTP implements AutoCloseable {
     private final SnapshotParser snapshotParser;
     private volatile ParsedSnapshotCache parsedSnapshotCache;
 
+    /** Local Play rejection. The player gets the reason, with no transport retry. */
+    public static final class PlayRefusedException extends IOException {
+        PlayRefusedException(String message) {
+            super(message);
+        }
+    }
+
     public static final class LaunchTimeoutException extends IOException {
         public final int seconds;
 

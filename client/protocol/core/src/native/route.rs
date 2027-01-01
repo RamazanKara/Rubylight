@@ -180,6 +180,31 @@ fn bounded(json: String) -> Option<String> {
     (json.len() <= MAX_JSON as usize).then_some(json)
 }
 
+/// FETCH names one current offer on this attachment. Unknown kinds can be
+/// decoded so both sides can refuse them explicitly.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Fetch {
+    pub kind: u16,
+    pub revision: u64,
+}
+impl Fetch {
+    pub fn encode(self) -> Vec<u8> {
+        format!(r#"{{"kind":{},"revision":{}}}"#, self.kind, self.revision).into_bytes()
+    }
+    pub fn decode(data: &[u8]) -> Option<Self> {
+        let (mut kind, mut revision) = (None, None);
+        whole(data, |key, json| match key {
+            "kind" => once(&mut kind, json.parse_u64()?.try_into().ok()),
+            "revision" => once(&mut revision, json.parse_u64()),
+            _ => None,
+        })?;
+        Some(Self {
+            kind: kind?,
+            revision: revision?,
+        })
+    }
+}
+
 impl RouteRequest {
     fn check(&self, range: bool, file: bool) -> Result<(), u32> {
         let path = self.target.split('?').next().unwrap_or_default();

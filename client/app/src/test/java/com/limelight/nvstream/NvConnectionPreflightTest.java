@@ -15,6 +15,16 @@ import static org.junit.Assert.assertEquals;
 
 public class NvConnectionPreflightTest {
     @Test
+    public void recoveryUsesTheRunningStreamAndNotAManualResume() {
+        org.junit.Assert.assertTrue(new StreamConfiguration.Builder().setAutomaticReconnect(true)
+                .setWasNative(true).build().recoveringNative());
+        org.junit.Assert.assertFalse(new StreamConfiguration.Builder().setAutomaticReconnect(true)
+                .build().recoveringNative());
+        org.junit.Assert.assertFalse(new StreamConfiguration.Builder().setWasNative(true)
+                .setResumeOnly(true).build().recoveringNative());
+    }
+
+    @Test
     public void onlyAPersonBringsARemovedGuestBack() {
         StreamConfiguration byItself = new StreamConfiguration.Builder().setAutomaticReconnect(true).build();
         StreamConfiguration pressed = new StreamConfiguration.Builder().setResumeOnly(true).build();

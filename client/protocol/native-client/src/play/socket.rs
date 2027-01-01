@@ -1,4 +1,4 @@
-//! Two receive buffers, one pair of keys and one send lock. Quinn owns the
+//! Two receive buffers and one shared sealer. Quinn owns the
 //! control socket. Its hook only checks the source and posts into a bounded ring.
 
 use super::*;
@@ -11,7 +11,6 @@ use nightjar_engine::{
 };
 use rubylight_native::{
     Packets,
-    quinn::{AsyncUdpSocket, udp::Transmit},
     wire::{
         datagram::{
             self, Class, FIRST_DATAGRAM, HEADER_BYTES, Part, PartHead, Path, Step, TAG_BYTES, kind,
@@ -21,7 +20,6 @@ use rubylight_native::{
 };
 use rubylight_wire::{
     aead_media::{MediaSuite, StreamRole},
-    native_budget::{Budget, Class as Traffic},
     native_media::{self, Handshake, Sealer, Zeroizing},
 };
 use std::sync::mpsc;
@@ -35,7 +33,6 @@ pub(super) struct Datagram {
 struct Rest {
     host: SocketAddr,
     ring: mpsc::SyncSender<Datagram>,
-    send: Arc<Mutex<Budget>>,
 }
 
 impl std::fmt::Debug for Rest {
@@ -60,35 +57,29 @@ impl Packets for Rest {
         d.bytes[..bytes.len()].copy_from_slice(bytes);
         let _ = self.ring.try_send(d);
     }
-
-    fn try_send(&self, socket: &dyn AsyncUdpSocket, tx: &Transmit<'_>) -> io::Result<()> {
-        let mut order = self.send.lock().unwrap();
-        socket.try_send(tx)?;
-        order.quic_sent(now_us(), Traffic::Urgent, tx.contents.len() as u32);
-        Ok(())
-    }
 }
 
 pub(super) struct Sockets {
+    pub inputs: super::input::Records,
+    pub voice: Mutex<super::microphone::Voice>,
+    pub motors: Mutex<super::motors::Motors>,
     pub pictures: UdpSocket,
     pub buffer: Option<ReceiveBuffer>,
     pub rest: Mutex<mpsc::Receiver<Datagram>>,
+    pub picture_wake: net::NextSocket,
+    sound_wake: mpsc::SyncSender<Datagram>,
     pub receive: Mutex<Receiver>,
     socket: UdpSocket,
-    order: Arc<Mutex<Budget>>,
-    seal: Sealer,
-    host: SocketAddr,
+    seal: Mutex<Sealer>,
 }
 
 impl Sockets {
-    pub fn send(&self, packet: &mut [u8], class: Traffic, track: u16) -> io::Result<()> {
-        let mut order = self.order.lock().unwrap();
-        order
-            .media(now_us(), track, 0, class, packet.len() as u32, || {
-                self.seal.seal(packet).map(|p| p.0)
-            })
-            .map_err(|_| io::ErrorKind::NotConnected)?;
-        self.socket.send_to(packet, self.host)?;
+    pub fn send(&self, packet: &mut [u8]) -> io::Result<()> {
+        // Sealer assigns unique numbers. Hold this guard through send_to so
+        // the input, mic, feedback and clock workers also send in that order.
+        let seal = self.seal.lock().unwrap();
+        let (_, destination) = seal.seal(packet).map_err(|_| io::ErrorKind::NotConnected)?;
+        self.socket.send_to(packet, destination)?;
         Ok(())
     }
 
@@ -116,11 +107,24 @@ impl Sockets {
         let (header, bytes) = packet[HEADER_BYTES..].split_at_mut(head.len());
         header.copy_from_slice(&head);
         bytes[..body.len()].copy_from_slice(&body);
-        self.send(&mut packet, Traffic::Feedback, 0)
+        self.send(&mut packet)
+    }
+
+    /// Only after publishing shutdown or replacing this attachment.
+    /// A full sound ring already has work to wake its reader. The empty
+    /// marker is local, so no peer can send one or receive one.
+    pub(super) fn wake_readers(&self) {
+        self.picture_wake.wake_for_stop();
+        let _ = self.sound_wake.try_send(Datagram {
+            at: 0,
+            size: 0,
+            bytes: [0; FIRST_DATAGRAM],
+        });
     }
 
     pub fn stop(&self) {
-        self.seal.stop();
+        self.inputs.closed.store(true, Ordering::Release);
+        self.seal.lock().unwrap().stop();
         self.receive.lock().unwrap().stop();
     }
 }
@@ -150,11 +154,9 @@ pub(super) async fn open(
     let (socket, audio) = bind(256 << 10, Qos::Audio)?;
     // At most 128 datagrams (150 KiB) and 50 ms, enforced again by the consumer.
     let (ring, rest) = mpsc::sync_channel(128);
-    let order = Arc::new(Mutex::new(Budget::new(2048)));
     let hook = Rest {
         host: addr,
-        ring,
-        send: order.clone(),
+        ring: ring.clone(),
     };
     let mut endpoint = endpoint(socket.try_clone()?, None, Arc::new(hook))?;
     let name = transport::tls_server_name(&peer.host, addr)
@@ -163,7 +165,11 @@ pub(super) async fn open(
     endpoint.set_default_client_config(config);
     let pending = endpoint.connect(addr, &name).map_err(io::Error::other)?;
     let connection = Connection::new(pending.await?)?;
+    let microphone_only = offer.role == role::MICROPHONE;
     let (urgent, hello) = greet(&connection, offer).await?;
+    if hello.cipher == 0 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
     let suite = MediaSuite::from_cipher_mask_bit(hello.cipher).ok_or(io::ErrorKind::InvalidData)?;
     let context = Handshake {
         alpn: wire::ALPN,
@@ -180,24 +186,36 @@ pub(super) async fn open(
     connection.export_media(&context, &mut exported)?;
     let (seal, opener) = native_media::connection(exported, suite, StreamRole::Client, addr);
     let mut receive = Receiver::new(opener);
-    let (pictures, buffer) = bind(4 << 20, Qos::Video)?;
-    pictures.connect(addr)?;
-    pictures.set_nonblocking(true)?;
-    let udp = tokio::net::UdpSocket::from_std(pictures)?;
-    check_path(&udp, &seal, &mut receive).await?;
-    let pictures = udp.into_std()?;
-    pictures.set_nonblocking(false)?;
-    pictures.set_read_timeout(Some(Duration::from_millis(50)))?;
+    let picture_wake = net::NextSocket::default();
+    let (pictures, buffer) = if microphone_only {
+        (socket.try_clone()?, None)
+    } else {
+        let (pictures, buffer) = bind(4 << 20, Qos::Video)?;
+        pictures.connect(addr)?;
+        pictures.set_nonblocking(true)?;
+        let udp = tokio::net::UdpSocket::from_std(pictures)?;
+        tokio::select! {
+            biased;
+            error = connection.closed() => return Err(error.into()),
+            checked = check_path(&udp, &seal, &mut receive) => checked?,
+        }
+        let pictures = udp.into_std()?;
+        picture_wake.prepare(&pictures)?;
+        (pictures, buffer)
+    };
     let kib = [buffer, audio].map(|b| b.map_or(0, |b| b.granted_kib()));
     let sockets = Arc::new(Sockets {
+        voice: Default::default(),
+        motors: Default::default(),
+        inputs: super::input::Records::new(&connection, hello.kinds.contains(&kind::INPUT)),
         pictures,
         buffer,
         rest: Mutex::new(rest),
+        picture_wake,
+        sound_wake: ring,
         receive: Mutex::new(receive),
         socket,
-        order,
-        seal,
-        host: addr,
+        seal: Mutex::new(seal),
     });
     Ok(Open {
         endpoint,

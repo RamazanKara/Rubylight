@@ -16,6 +16,18 @@ use windows::{
 };
 
 const PORT: u16 = 3389;
+/// Windows' own switch: 1 refuses connections.
+pub(super) const SWITCH_KEY: PCWSTR = w!(r"SYSTEM\CurrentControlSet\Control\Terminal Server");
+pub(super) const SWITCH: PCWSTR = w!("fDenyTSConnections");
+
+/// The same switch as a policy, which Windows goes by instead. `None`: none is set.
+pub fn policy() -> Option<u32> {
+    setting(
+        w!(r"SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services"),
+        SWITCH,
+    )
+    .ok()
+}
 
 pub(super) fn setting(key: PCWSTR, name: PCWSTR) -> Result<u32> {
     let mut value = 0u32;
@@ -179,11 +191,9 @@ fn inspect(
 /// Require NLA and a loopback listener owned by the Windows Remote Desktop service.
 pub fn check() -> Result<()> {
     ensure!(
-        setting(
-            w!(r"SYSTEM\CurrentControlSet\Control\Terminal Server"),
-            w!("fDenyTSConnections")
-        )
-        .context(RefusalStep::RemoteDesktopOff)?
+        policy()
+            .map_or_else(|| setting(SWITCH_KEY, SWITCH), Ok)
+            .context(RefusalStep::RemoteDesktopOff)?
             == 0,
         at(RefusalStep::RemoteDesktopOff, "Remote Desktop is disabled")
     );

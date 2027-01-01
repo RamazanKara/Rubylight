@@ -72,6 +72,41 @@ fn a_drawing_rate_that_a_crash_left_goes_and_somebody_elses_stays() {
     system::delete_key(root, &scratch);
 }
 #[test]
+fn what_work_changed_in_windows_goes_back_while_the_host_is_still_there() {
+    use butterpollo_session::workstation::windows_changes::NOTE;
+    assert_eq!(WINDOWS_CHANGES, NOTE);
+    let profile = tempfile::tempdir().unwrap();
+    assert_eq!(
+        put_windows_back(profile.path(), |_| panic!("nothing was changed")),
+        None
+    );
+    std::fs::write(profile.path().join(NOTE), "{}").unwrap();
+    let asked = |answer: Result<(i32, String)>| {
+        put_windows_back(profile.path(), |args| {
+            let folder = profile.path().display().to_string();
+            assert_eq!(args, ["--put-windows-back", "--config-dir", &folder]);
+            answer
+        })
+    };
+    assert_eq!(asked(Ok((0, String::new()))), None);
+    let note = asked(Ok((1, "INFO …\r\nLEFT: clipboard sync\r\n".into()))).unwrap();
+    assert!(
+        note.contains("could be put back: clipboard sync."),
+        "{note}"
+    );
+    assert!(asked(Ok((5, String::new()))).unwrap().contains("code 5"));
+    assert!(
+        asked(Err(anyhow::anyhow!("no task.")))
+            .unwrap()
+            .contains("put back: no task. You can")
+    );
+    // The host is asked once it has stopped and before its files go.
+    let code = include_str!("../uninstall.rs").replace("\r\n", "\n");
+    let place = |text: &str| code.rfind(text).unwrap();
+    assert!(place("system::kill(&OWN_PROCESSES);") < place("notes.extend(put_windows_back("));
+    assert!(place("notes.extend(put_windows_back(") < place("remove_package_with("));
+}
+#[test]
 fn side_by_side_removing_drivers_keeps_what_another_host_may_use() {
     assert!(SHARED_DRIVERS_KEPT.contains("gamepad"));
     assert!(SHARED_DRIVERS_KEPT.contains("libvirtualdisplay"));

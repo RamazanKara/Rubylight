@@ -17,6 +17,7 @@ use butterpollo_session::workstation::store_app::Refusal;
 use butterpollo_session::workstation::store_app::Unsupported;
 #[cfg(any(windows, test))]
 use butterpollo_session::workstation::supervisor::RefusalStep;
+use butterpollo_session::workstation::windows_changes::Switch;
 use butterpollo_stream::workstation::services::{self, StartupBlocker};
 use butterpollo_stream::{state::Shared, workstation::runtime::Management};
 #[cfg(windows)]
@@ -190,6 +191,7 @@ struct Discovery {
     listener: Option<bool>,
     /// What about Remote Desktop is not as Work needs it.
     listener_step: Option<RefusalStep>,
+    remote_desktop: RemoteDesktop,
     /// Another program handles Remote Desktop.
     replaced: bool,
     /// How somebody signed in or unlocked last, as far as Windows says.
@@ -199,6 +201,16 @@ struct Discovery {
     controllers: Exposure,
     encoder: Option<&'static str>,
     clipboard: ClipboardPreflight,
+}
+
+/// Looked at only while Remote Desktop is off: what switching it on would mean.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Default)]
+struct RemoteDesktop {
+    /// A policy decides, and Rubylight never changes one.
+    policy: bool,
+    /// The firewall lets other PCs in to it.
+    reachable: Option<bool>,
 }
 
 #[cfg(any(windows, test))]
@@ -237,35 +249,47 @@ impl Discovery {
             .map(|s| s.child_session_id.is_some());
         let at_the_pc = console == Some(true);
         // None of these waits for another, and one of them takes as long as the rest together.
-        let (rdp, routes, sound, controllers, clipboard) = std::thread::scope(|looks| {
-            let rdp = looks.spawn(workstation::rdp::check);
-            let routes = looks.spawn(RouteChecks::observe);
-            let sound = looks.spawn(|| PcSound::observe(&h.directory));
-            let controllers = looks.spawn(move || {
-                if at_the_pc {
-                    controllers::observe()
+        let ((step, remote_desktop), routes, sound, controllers, clipboard) =
+            std::thread::scope(|looks| {
+                let rdp = looks.spawn(|| {
+                    let step = workstation::rdp::check().err().map(|error| {
+                        let fallback =
+                        butterpollo_session::workstation::supervisor::RefusalReason::OwnerConsole;
+                        workstation::refusal::classify(&error, fallback).step
+                    });
+                    let seen = if step == Some(Some(RefusalStep::RemoteDesktopOff)) {
+                        RemoteDesktop {
+                            policy: workstation::rdp::policy().is_some(),
+                            reachable: butterpollo_win_io::firewall::remote_desktop_reachable()
+                                .ok(),
+                        }
+                    } else {
+                        RemoteDesktop::default()
+                    };
+                    (step, seen)
+                });
+                let routes = looks.spawn(RouteChecks::observe);
+                let sound = looks.spawn(|| PcSound::observe(&h.directory));
+                let controllers = looks.spawn(move || {
+                    if at_the_pc {
+                        controllers::observe()
+                    } else {
+                        Exposure::Unknown
+                    }
+                });
+                let clipboard = if at_the_pc {
+                    workstation::supervisor::setup::clipboard_privacy_preflight()
                 } else {
-                    Exposure::Unknown
-                }
+                    ClipboardPreflight::Unknown
+                };
+                (
+                    rdp.join().unwrap(),
+                    routes.join().unwrap(),
+                    sound.join().unwrap(),
+                    controllers.join().unwrap(),
+                    clipboard,
+                )
             });
-            let clipboard = if at_the_pc {
-                workstation::supervisor::setup::clipboard_privacy_preflight()
-            } else {
-                ClipboardPreflight::Unknown
-            };
-            (
-                rdp.join().unwrap(),
-                routes.join().unwrap(),
-                sound.join().unwrap(),
-                controllers.join().unwrap(),
-                clipboard,
-            )
-        });
-        let listener_step = rdp.as_ref().err().and_then(|error| {
-            let fallback =
-                butterpollo_session::workstation::supervisor::RefusalReason::OwnerConsole;
-            workstation::refusal::classify(error, fallback).step
-        });
         // Take the last completed probe result. Opening the page must never
         // start an encoder, steal capacity from a game, or wait for a probe.
         let encoder = if h.probing_codecs.load(Ordering::Acquire) {
@@ -296,8 +320,9 @@ impl Discovery {
             children,
             child_busy,
             own_child,
-            listener: Some(rdp.is_ok()),
-            listener_step,
+            listener: Some(step.is_none()),
+            listener_step: step.flatten(),
+            remote_desktop,
             replaced: workstation::rdp::replacement_configured(),
             sign_in: workstation::sign_in::last_used(),
             routes,
@@ -541,6 +566,9 @@ enum SetupCommand {
         )]
         #[serde(default)]
         speakers: Option<String>,
+        /// The switches the person said yes to, as the page listed them.
+        #[serde(default)]
+        changes: Vec<Switch>,
     },
 }
 
@@ -726,7 +754,7 @@ fn repair(kind: SetupRepairKind, blocker: Option<StartupBlocker>) -> Value {
     json!({"id":kind,"label":action.title,"summary":summary,
         "requires_elevation":action.requires_elevation,"requires_restart":false,
         "requires_sign_out":kind==EnableChildSessions,
-        "automated":matches!(kind, RetryCleanup | EnableChildSessions | DisableClipboardSync | RestorePcSpeakers | AddVirtualSpeakers | RevalidatePolicy)})
+        "automated":matches!(kind, RetryCleanup | EnableChildSessions | DisableClipboardSync | ChangeWindows | RestorePcSpeakers | AddVirtualSpeakers | RevalidatePolicy)})
 }
 
 /// Open Setup only when the last start refused the saved setup itself (an application
@@ -881,9 +909,10 @@ fn enrich(
         unreadable
             .or_else(|| Some(services::readiness(&h.directory)))
             .and_then(services::named)
+            .or_else(|| services::waits_for_sign_out(h).then_some("sign_in_again"))
     };
     let without = services::without(h);
-    value["obstacles"] = json!(obstacles::list(
+    let list = obstacles::list(
         discovery.obstacles,
         &obstacles::Work {
             policy: &policy,
@@ -903,7 +932,10 @@ fn enrich(
                 .collect(),
             folders: services::missing_folders(&policy),
         },
-    ));
+    );
+    value["one_press"] = json!(obstacles::one_press(&list));
+    value["obstacles"] = json!(list);
+    value["changed_in_windows"] = json!(services::changed_in_windows(h));
     if let Some(kind) = guidance {
         let action = repair(kind, blocker);
         value["setup_message"] = action["summary"].clone();
@@ -1204,6 +1236,7 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
             SetupCommand::Repair {
                 repair_id: EnableChildSessions
                     | DisableClipboardSync
+                    | ChangeWindows
                     | VerifyRdpListener
                     | ConfigureVirtualAudio
                     | RestorePcSpeakers
@@ -1234,7 +1267,13 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
             SetupCommand::Repair {
                 repair_id: kind @ (RestorePcSpeakers | AddVirtualSpeakers),
                 speakers,
+                ..
             } => services::repair_sound(&host, kind, speakers.as_deref()),
+            SetupCommand::Repair {
+                repair_id: ChangeWindows,
+                changes,
+                ..
+            } => services::change_windows(&host, &changes),
             SetupCommand::Repair { repair_id, .. } => {
                 services::configure(&host, None, Some(repair_id), None)
             }
@@ -1411,6 +1450,7 @@ mod tests {
             own_child: false,
             listener: None,
             listener_step: None,
+            remote_desktop: RemoteDesktop::default(),
             replaced: false,
             sign_in: "password",
             routes: RouteChecks {
@@ -1643,6 +1683,7 @@ mod tests {
                 child_busy: Some(false),
                 own_child: false,
                 listener: Some(true),
+                remote_desktop: RemoteDesktop::default(),
                 listener_step: None,
                 replaced: false,
                 sign_in: "password",
@@ -1902,6 +1943,7 @@ mod tests {
             child_busy: Some(false),
             own_child: false,
             listener: Some(true),
+            remote_desktop: RemoteDesktop::default(),
             listener_step: None,
             replaced: false,
             sign_in: "password",
@@ -2058,6 +2100,7 @@ mod tests {
                 Discovery {
                     children: Some(false),
                     listener: None,
+                    remote_desktop: RemoteDesktop::default(),
                     ..prepared()
                 },
                 "enable_child_sessions",
@@ -2066,6 +2109,7 @@ mod tests {
             (
                 Discovery {
                     listener: Some(false),
+                    remote_desktop: RemoteDesktop::default(),
                     ..prepared()
                 },
                 "verify_rdp_listener",

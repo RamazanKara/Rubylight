@@ -9,12 +9,15 @@
 
   let {
     obstacles,
+    onePress,
     disabled = false,
     repairing = false,
     onrepair,
     onsetup,
   }: {
     obstacles: WorkstationObstacle[];
+    /** One yes to everything that Rubylight changes by itself. The rows say what that is. */
+    onePress?: WorkstationRepairAction;
     disabled?: boolean;
     repairing?: boolean;
     onrepair?: (action: WorkstationRepairAction) => void;
@@ -22,16 +25,17 @@
     onsetup?: () => void;
   } = $props();
 
-  const blocking = $derived(obstacles.filter((one) => one.blocks));
+  const changes = $derived(obstacles.filter((one) => one.blocks && onePress && one.action.repair?.id === onePress.id));
+  const blocking = $derived(obstacles.filter((one) => one.blocks && !changes.includes(one)));
   const extras = $derived(obstacles.filter((one) => !one.blocks));
   // Only one button is the next thing to do.
-  const next = $derived(blocking.find((one) => one.action.repair) ?? null);
+  const next = $derived(changes.length ? null : blocking.find((one) => one.action.repair) ?? null);
 </script>
 
 {#snippet rows(list: WorkstationObstacle[])}
   <ul>
     {#each list as one (one.id)}
-      {@const repair = one.action.repair}
+      {@const repair = changes.includes(one) ? undefined : one.action.repair}
       <li class:blocks={one.blocks}>
         <span class="mark" aria-hidden="true">
           {#if one.blocks}<Icon name="alert" size={18} />{:else}<span class="ring"></span>{/if}
@@ -61,9 +65,21 @@
   </ul>
 {/snippet}
 
+{#if onePress && changes.length}
+  <div class="group">
+    <h3>Rubylight can change this in Windows</h3>
+    {@render rows(changes)}
+    <div class="yes">
+      <p>{onePress.summary}</p>
+      {#if onrepair}
+        <Button size="sm" variant="primary" disabled={disabled || repairing} busy={repairing} onclick={() => onrepair(onePress)}>{onePress.label}</Button>
+      {/if}
+    </div>
+  </div>
+{/if}
 {#if blocking.length}
   <div class="group">
-    <h3>In the way on this PC</h3>
+    <h3>{changes.length ? 'Also in the way on this PC' : 'In the way on this PC'}</h3>
     {@render rows(blocking)}
   </div>
 {/if}
@@ -96,6 +112,16 @@
   .what { color: var(--ink); }
   a { display: inline-flex; align-items: center; min-height: var(--control-height); font-weight: var(--weight-medium); }
   .act { min-width: 0; }
+  .yes {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-3);
+    padding-block: var(--space-1) var(--space-3);
+    padding-inline-start: calc(18px + var(--space-3));
+    font-size: var(--text-sm);
+  }
   @container (max-width: 560px) {
     li { grid-template-columns: 18px minmax(0, 1fr); align-items: start; }
     .act { grid-column: 2; padding-top: var(--space-1); }

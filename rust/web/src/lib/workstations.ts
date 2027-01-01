@@ -1,7 +1,7 @@
 // Workstations setup, isolation readiness checks, resource profile preference and per-device grants.
 // Uses the console's authenticated same-origin JSON + CSRF protocol; never auto-replays 409 conflicts.
 import { readBackgroundStart, type BackgroundStart } from './background-start';
-import { sourceText } from './i18n';
+import { joinNames, sourceText } from './i18n';
 import { neutral } from './neutral';
 import { linuxHost } from './platform';
 
@@ -17,6 +17,25 @@ export interface WorkstationRepairAction {
   automated?: boolean;
   /** The speakers this repair switches to. The host refuses it for any others. */
   speakers?: string;
+  /** What a yes changes in Windows. The host changes only these. */
+  changes?: WindowsSwitch[];
+}
+
+export type WindowsSwitch = 'child_sessions' | 'remote_desktop' | 'clipboard_history' | 'clipboard_sync';
+const WINDOWS_SWITCHES: Record<WindowsSwitch, string> = {
+  child_sessions: 'the second session',
+  remote_desktop: 'Remote Desktop',
+  clipboard_history: 'the clipboard history',
+  clipboard_sync: 'the clipboard sync',
+};
+
+function windowsSwitches(value: unknown): WindowsSwitch[] {
+  return Array.isArray(value) ? value.filter((one): one is WindowsSwitch => typeof one === 'string' && Object.hasOwn(WINDOWS_SWITCHES, one)) : [];
+}
+
+/** What turning Work off puts back in Windows; empty when nothing was changed. */
+export function putBackNote(changed: readonly WindowsSwitch[]): string {
+  return changed.length ? `If you turn Work off, Rubylight puts back what it changed in Windows: ${joinNames(changed.map((one) => WINDOWS_SWITCHES[one]))}.` : '';
 }
 
 /** One thing that keeps Work from opening (`blocks`), or that Work opens without. */
@@ -433,6 +452,10 @@ export interface WorkstationStatus {
   repair?: WorkstationRepairAction | null;
   /** In the order to settle them. Hosts before 8.3.2 send none. */
   obstacles?: WorkstationObstacle[];
+  /** The one yes to everything in the list that Rubylight changes by itself. */
+  one_press?: WorkstationRepairAction;
+  /** What Rubylight changed in Windows for Work, and puts back with it. */
+  changed_in_windows?: WindowsSwitch[];
 }
 
 export interface WorkstationActionReply {
@@ -1136,8 +1159,6 @@ export function grantAccessLevel(grant: WorkstationGrant): 'none' | 'view' | 'co
   return normalized.control ? 'control' : 'view';
 }
 
-const listFormat = new Intl.ListFormat('en', { style: 'long', type: 'conjunction' });
-
 /** Concise plain-language summary of additional granted rights beyond base view/control. */
 export function extraGrantSummary(grant: WorkstationGrant): string {
   const normalized = normalizeGrant(grant);
@@ -1147,7 +1168,7 @@ export function extraGrantSummary(grant: WorkstationGrant): string {
     if (normalized[key]) labels.push(GRANT_META[key].label);
   }
   if (labels.length === 0) return '';
-  return listFormat.format(labels);
+  return joinNames(labels);
 }
 
 /** What decides how a check reads that has no answer yet. */
@@ -1460,6 +1481,7 @@ function normalizeRepairAction(entry: unknown): WorkstationRepairAction | undefi
     ...(entry.requires_sign_out === true ? { requires_sign_out: true } : {}),
     ...(typeof entry.automated === 'boolean' ? { automated: entry.automated } : {}),
     ...(typeof entry.speakers === 'string' ? { speakers: entry.speakers } : {}),
+    ...(Array.isArray(entry.changes) ? { changes: windowsSwitches(entry.changes) } : {}),
   };
   return repair;
 }
@@ -2363,7 +2385,7 @@ export function repairNeeds(repair: WorkstationRepairAction): string {
     repair.requires_sign_out && 'signing out of Windows',
     repair.requires_restart && 'a Windows restart',
   ].filter((need): need is string => Boolean(need));
-  const listed = needs.length ? `Needs ${needs.join(needs.length > 2 ? ', ' : ' and ').replace(/, (?=[^,]*$)/, ' and ')}.` : '';
+  const listed = needs.length ? `Needs ${joinNames(needs)}.` : '';
   return repair.automated === false ? `A manual step. ${listed}`.trim() : listed;
 }
 
@@ -2910,6 +2932,8 @@ export function normalizeStatus(raw: unknown): WorkstationStatus {
   const peripherals = normalizePeripherals(data.peripherals);
   const repair = normalizeRepairAction(data.repair);
   const obstacles = normalizeObstacles(data.obstacles);
+  const onePress = normalizeRepairAction(data.one_press);
+  const changed = windowsSwitches(data.changed_in_windows);
   const isolatedGame = normalizeIsolatedGame(data.background_game);
   const backgroundStart = readBackgroundStart(data.background_start);
   return {
@@ -2947,6 +2971,8 @@ export function normalizeStatus(raw: unknown): WorkstationStatus {
     ...(peripherals !== undefined ? { peripherals } : {}),
     ...(repair !== undefined ? { repair } : {}),
     ...(obstacles !== undefined ? { obstacles } : {}),
+    ...(onePress !== undefined ? { one_press: onePress } : {}),
+    ...(changed.length ? { changed_in_windows: changed } : {}),
   };
 }
 
@@ -3069,11 +3095,12 @@ export function workstationsEndpoints(call: WorkstationsCall) {
           ? { expected_revision: expectedRevision }
           : {}),
       }),
-    runRepair: (repair: Pick<WorkstationRepairAction, 'id' | 'speakers'>) =>
+    runRepair: (repair: Pick<WorkstationRepairAction, 'id' | 'speakers' | 'changes'>) =>
       postAction({
         action: 'repair',
         repair_id: repair.id,
         ...(repair.speakers !== undefined ? { speakers: repair.speakers } : {}),
+        ...(repair.changes !== undefined ? { changes: repair.changes } : {}),
       }),
     /** With `launch`, the host refuses with 409 when another game runs by now. */
     stopBackgroundGame: async (launch?: string): Promise<void> => {

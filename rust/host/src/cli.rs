@@ -127,6 +127,10 @@ pub struct Args {
     pub restore_nucleus_at_console: bool,
     #[arg(long, hide = true)]
     pub virtual_display_installed: bool,
+    /// The uninstaller's task: put back what Work changed in Windows (service_tasks.rs).
+    #[cfg(windows)]
+    #[arg(long, hide = true, requires = "config_dir")]
+    pub put_windows_back: bool,
     /// Directory for host-side timing records (overrides `BUTTERPOLLO_TIMING_RECORD`
     /// when started through an elevation wrapper that drops caller env vars).
     #[arg(long, hide = true)]
@@ -222,6 +226,10 @@ pub fn run() -> Result<()> {
     }
     if let (true, Some(profile)) = (args.restore_nucleus_at_console, &args.config_dir) {
         std::process::exit(service_tasks::restore_nucleus_exit_code(profile));
+    }
+    #[cfg(windows)]
+    if let (true, Some(profile)) = (args.put_windows_back, &args.config_dir) {
+        std::process::exit(service_tasks::put_windows_back_exit_code(profile));
     }
     if args.virtual_display_installed {
         std::process::exit(service_tasks::virtual_display_installed_exit_code());

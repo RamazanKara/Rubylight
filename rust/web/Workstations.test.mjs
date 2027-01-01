@@ -631,7 +631,7 @@ test('everything in the way of Work stands on the page at once, and what it open
   // A new look asks for no yes, so its press opens no dialog that could stay open.
   const { readFileSync } = await import('node:fs');
   const page = readFileSync(new URL('./src/pages/Workstations.svelte', import.meta.url), 'utf8');
-  assert.match(page, /'revalidate_policy'\) void confirmRepair\(action\);\s*else pendingRepair = action;/);
+  assert.match(page, /'revalidate_policy' \|\| action\.id === 'change_windows'\) void confirmRepair\(action\);\s*else pendingRepair = action;/);
 
   // A yes names the speakers, so the host gets that name back.
   const fetch = globalThis.fetch;
@@ -644,6 +644,48 @@ test('everything in the way of Work stands on the page at once, and what it open
   };
   await api.workstations.runRepair(obstacles[3].action.repair).catch(() => {}); // Only the question counts here.
   assert.deepEqual(body, { action: 'repair', repair_id: 'restore_pc_speakers', speakers: 'Desk speakers' });
+});
+
+test('one press changes what the list names in Windows, and turning Work off says what comes back', async (t) => {
+  const change = (changes) => ({ id: 'change_windows', label: 'Change it', summary: 'All of it comes back.', automated: true, changes });
+  const sent = {
+    access: { revision: 1, profile: 'balanced', devices: [] },
+    obstacles: [
+      { id: 'child_sessions_off', blocks: true, detail: 'No second session yet.', action: { label: 'Rubylight allows it.', repair: change(['child_sessions']) } },
+      { id: 'clipboard', blocks: true, detail: 'There is a history.', action: { label: 'Rubylight switches it off.', repair: change(['clipboard_history']) } },
+      { id: 'encoder', blocks: true, detail: 'No encoder.', action: { label: 'Look for it', repair: { id: 'revalidate_policy', label: 'x', summary: '' } } },
+    ],
+    one_press: change(['child_sessions', 'clipboard_history', 'from_a_newer_host']),
+    changed_in_windows: ['remote_desktop', 'clipboard_sync'],
+  };
+  const status = workstations.normalizeStatus(sent);
+  const panel = (props) => render(ReadinessPanel, {
+    props: { checks: [], obstacles: status.obstacles, onePress: status.one_press, setupState: 'blocked', onrepair() {}, ...props },
+  }).body;
+  const body = panel();
+  const places = ['Rubylight can change this in Windows', 'No second session yet', 'Rubylight allows it', 'There is a history',
+    'Rubylight switches it off', 'All of it comes back', 'Change it', 'Also in the way on this PC', 'No encoder', 'Look for it'].map((text) => body.indexOf(text));
+  assert.ok(places.every((at, i) => at > (places[i - 1] ?? -1)), String(places));
+  assert.equal(body.match(/<button/g).length, 2, 'one for all the changes, one for the rest');
+
+  const fetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = fetch; setCsrfToken(''); });
+  setCsrfToken('csrf');
+  let asked;
+  globalThis.fetch = async (url, init) => {
+    asked = JSON.parse(init.body);
+    return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  await api.workstations.runRepair(status.one_press).catch(() => {}); // Only the question counts here.
+  assert.deepEqual(asked, { action: 'repair', repair_id: 'change_windows', changes: ['child_sessions', 'clipboard_history'] });
+
+  assert.match(workstations.putBackNote(status.changed_in_windows), /Remote Desktop and the clipboard sync\.$/);
+  assert.equal(workstations.putBackNote([]), '');
+  // Turning Work off mostly asks nothing, so it stands beside the button and not in a dialog.
+  const setup = readFileSync(new URL('./src/components/workstations/SetupPanel.svelte', import.meta.url), 'utf8');
+  const footer = setup.slice(setup.indexOf('onclick={handleRequestTurnOff}'), setup.indexOf('</footer>'));
+  assert.match(footer, /putBackNote\(changedInWindows\)/);
+  assert.equal(workstations.normalizeStatus({ access: sent.access }).changed_in_windows, undefined);
 });
 
 test('a passing inventory cannot enable Work and stale details cannot report readiness', () => {

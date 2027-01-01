@@ -16,10 +16,10 @@ Rubylight checks the following requirements on the PC before accepting connectio
 
 - **Windows edition:** verified **Windows Pro**, **Windows Education**, or **Windows Enterprise**. Home editions are not supported.
 - **Installed service and local sign-in:** Rubylight must run as the installed Windows service (`SYSTEM`) while a user is signed in to the local console session. The portable host cannot start Work.
-- **Windows child sessions:** child sessions must be enabled before local sign-in, with no leftover child session active.
+- **Windows child sessions:** child sessions must be enabled before local sign-in, with no leftover child session active. Rubylight can enable them for you.
 - **Password sign-in:** sign in to Windows with your password. After a sign-in with a PIN, face, fingerprint or smart card, Windows may not be able to open the child session.
-- **Loopback RDP listener:** Windows Remote Desktop must own the loopback RDP listener.
-- **Clipboard history and roaming off:** both **Clipboard history** and **Sync across your devices** must stay off under **Windows Settings → System → Clipboard** for isolated clipboard access.
+- **Remote Desktop:** it must be switched on in Windows, on its usual port 3389 and with Network Level Authentication, and Windows itself must own the listener. Rubylight can switch it on for you, and nothing else of it.
+- **Clipboard history and roaming off:** both **Clipboard history** and **Sync across your devices** must stay off under **Windows Settings → System → Clipboard** for isolated clipboard access. Rubylight can switch both off for you.
 - **Dedicated free TCP port:** choose an unused port outside Rubylight's streaming range (`47984–48010` by default). The guided setup defaults to **`55421`**.
 
 Before opening the listener, Rubylight unwinds its recovery journal, opens an empty child session to verify the private display, encoder, input, audio, clipboard and device routes, then signs that child session out and confirms cleanup. If any check fails, Work stays off and **Work** in the console explains what needs attention. An approved application that can't be opened doesn't count as such: Work starts with the others, and **Work** names the one that is missing. After a restart of the PC, Rubylight starts before anybody has signed in, so it runs this check by itself about ten seconds after you sign in, as soon as the PC is unlocked and nothing streams or plays. It does so only for a Windows account that somebody turned Work on with: for anybody else on the same PC, Work waits until **Check again** is pressed while that account is signed in. That is one check for each sign-in: if you signed in with a PIN, face or fingerprint, **Work** then says that Windows needs your password. If Windows closes that empty session later than expected, Rubylight keeps asking until it is gone. Until then the PC counts as busy, so an update waits. While a second account is signed in, or nobody has signed in since a restart, Windows may not confirm it. Rubylight then waits until that account signs out or somebody signs in.
@@ -160,11 +160,25 @@ No. Select **Work → Set up** in the console and choose **Enable & verify Work*
 **What’s in the way, and what does Work open without?**
 **Work** in the console lists everything in the way on this PC at once. Go through the list from top to bottom. What needs a new sign-in comes last, so one sign-out is enough for all of it. If you had turned Work on before, it checks by itself once you have signed in again with the same Windows account, also after a restart.
 
+At the top stands what Rubylight can change in Windows by itself. Each line says what it does, and one press does exactly these:
+
+- It allows a second Windows session beside yours. Windows then needs one new sign-in with your password.
+- It switches Remote Desktop on. The Windows firewall stays as it is, so other PCs still can't connect. If the firewall already lets them, the line says so.
+- It switches the clipboard history and the clipboard sync off for the account at the PC.
+
+Rubylight never changes the firewall. It also never changes a company's policy, another Remote Desktop port or Network Level Authentication: **Work** names these if they are in the way.
+
 Below that stands what Work opens without:
 
 - **Sound.** If this PC can't keep Work's sound apart from its own, Work has none. When Windows plays through Steam's virtual speakers, **Use the PC's speakers again** names the speakers it switches to before it does. When the virtual speakers are missing or switched off and Steam is installed, **Add the virtual speakers** brings them back. Without Steam, Work has no sound.
 - **Microphone, shared folders and single programs.** One that is missing costs only itself.
 - **Games in the background** stay off while Work has no sound, or while a controller is connected to this PC.
+
+<a id="what-goes-back"></a>
+**What happens to Windows when I turn Work off?**
+Rubylight puts back what it changed: the second session, Remote Desktop, the clipboard history and the clipboard sync. The page names them beside **Turn off Work**. Something stays as it is if it was set that way before, if somebody has changed it since, or if somebody needs it by then, for example while a Remote Desktop connection is open or after the firewall was opened for it. The clipboard settings belong to one Windows account, so they go back once that account is signed in at the PC. Uninstalling Rubylight does the same and names what it couldn't put back. Your choice of speakers stays. So does what a version before this one changed, because it kept no note of it.
+
+If you allowed the changes but never turned Work on, they stay until you turn Work on and off again or uninstall Rubylight. After you turn Work off and on again, Windows needs one new sign-in with your password.
 
 **Why do isolation checks fail?**
 Confirm you are on Windows Pro, Education, or Enterprise, running the installed Rubylight service (not portable), signed in locally with your password and with Windows child sessions enabled before sign-in, with no leftover child session, Windows Remote Desktop owning the loopback RDP listener, and both Windows clipboard history and roaming disabled. Use the buttons in the list in **Work** where offered.

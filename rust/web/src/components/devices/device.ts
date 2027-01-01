@@ -1,5 +1,6 @@
 // Paired-device permissions and the editable form of a device's settings.
 import { showField, storeField } from '../../lib/stream-units';
+import { joinNames } from '../../lib/i18n';
 import type { Tristate } from '../TristateField.svelte';
 import { PERM, PERM_ALL, type Client } from '../../lib/api';
 import { joinsCoop, storedCoopJoin } from '../../lib/coop-view';
@@ -242,7 +243,7 @@ export const COUCH_OPEN_WITH_OPTIONS: { value: string; label: string }[] = Array
   { length: 2 ** openWith.options.length - 1 },
   (_, index) => {
     const picked = openWith.options.filter((_option, bit) => ((index + 1) >> bit) & 1);
-    return { value: picked.map((option) => option.value).join(','), label: picked.map((option) => option.label).join(' and ') };
+    return { value: picked.map((option) => option.value).join(','), label: joinNames(picked.map((option) => option.label)) };
   },
 );
 

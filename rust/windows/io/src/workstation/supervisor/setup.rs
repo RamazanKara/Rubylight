@@ -1,4 +1,4 @@
-//! Windows trust checks and explicit local owner repairs for Work setup.
+//! Windows trust checks for Work setup.
 use anyhow::{Result, ensure};
 use std::{
     fs::{File, OpenOptions},
@@ -16,7 +16,7 @@ use windows::{
             *,
         },
         Storage::FileSystem::*,
-        System::{Registry::*, RemoteDesktop::WTSEnableChildSessions},
+        System::Registry::*,
     },
     core::{Owned, PCWSTR, w},
 };
@@ -140,62 +140,6 @@ fn administrators_alone(file: &File) -> Result<()> {
             }
         }
     }
-    Ok(())
-}
-
-pub fn enable_children() -> Result<()> {
-    ensure!(crate::process::is_system());
-    // SAFETY: explicit local repair. Never enable RDP or change NLA or firewall policy.
-    unsafe {
-        WTSEnableChildSessions(true).ok()?;
-    }
-    ensure!(crate::workstation::inventory()?.child_sessions_enabled == Some(true));
-    Ok(())
-}
-
-pub fn disable_clipboard_sync() -> Result<()> {
-    ensure!(crate::process::current_session()? == crate::process::console_session());
-    crate::user_folder::as_user(|| -> Result<()> {
-        // SAFETY: open the impersonated user's hive explicitly. Never use
-        // cached HKCU, the SYSTEM profile, or change machine-wide policy.
-        unsafe {
-            let mut hive = HKEY::default();
-            RegOpenCurrentUser((KEY_READ | KEY_WRITE).0, &mut hive).ok()?;
-            let hive = Owned::new(hive);
-            let mut key = HKEY::default();
-            RegCreateKeyExW(
-                *hive,
-                w!(r"Software\Microsoft\Clipboard"),
-                None,
-                None,
-                REG_OPTION_NON_VOLATILE,
-                KEY_SET_VALUE | KEY_QUERY_VALUE,
-                None,
-                &mut key,
-                None,
-            )
-            .ok()?;
-            let key = Owned::new(key);
-            for name in [w!("EnableCloudClipboard"), w!("EnableClipboardHistory")] {
-                RegSetValueExW(*key, name, None, REG_DWORD, Some(&[0; 4])).ok()?;
-                let mut value = u32::MAX;
-                let mut len = 4;
-                RegGetValueW(
-                    *key,
-                    None,
-                    name,
-                    RRF_RT_REG_DWORD,
-                    None,
-                    Some((&raw mut value).cast()),
-                    Some(&mut len),
-                )
-                .ok()?;
-                ensure!(len == 4 && value == 0);
-            }
-        }
-        Ok(())
-    })??;
-    // The child WinRT privacy watch must independently confirm both values.
     Ok(())
 }
 

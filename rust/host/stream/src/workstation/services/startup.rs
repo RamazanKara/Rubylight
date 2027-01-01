@@ -12,6 +12,7 @@ use butterpollo_session::workstation::child::ChildDesktop;
 use butterpollo_session::workstation::setup::{self, SetupRepairKind, WorkstationProvisioning};
 use butterpollo_session::workstation::store_app::Refusal;
 use butterpollo_session::workstation::supervisor::{RefusalReason, RefusalStep, extras::Missing};
+use butterpollo_session::workstation::windows_changes::Switch;
 #[cfg(windows)]
 use butterpollo_win_io::workstation::Edition;
 #[cfg(windows)]
@@ -280,8 +281,8 @@ pub fn check_opens_child(h: &Shared) -> bool {
 pub(crate) struct Setup {
     // Lives on Host even before first registration. No global peers or host ownership cycle.
     transport: OnceLock<(IpAddr, Arc<dyn BrowserPeers>)>,
-    busy: AtomicBool,
-    sign_out: AtomicBool,
+    pub(super) busy: AtomicBool,
+    pub(super) sign_out: AtomicBool,
     revision: AtomicU64,
     /// Counts the checks, so that waiting for the end of an earlier one stops.
     checks: AtomicU64,
@@ -296,6 +297,11 @@ pub(crate) struct Setup {
     /// Windows' answer in a test: whether the check's child session is gone.
     #[cfg(test)]
     gone: OnceLock<fn(&Shared) -> bool>,
+    /// Windows' switches in a test.
+    #[cfg(test)]
+    pub(super) windows: OnceLock<
+        fn() -> Box<dyn butterpollo_session::workstation::windows_changes::Windows + Send>,
+    >,
     /// The PC a test stands on instead of this one.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) pretended: Mutex<Option<butterpollo_session::nucleus::mode::Facts>>,
@@ -410,7 +416,7 @@ pub(crate) fn cleanup_pending_at(path: &Path) -> bool {
 }
 
 /// Whether the journal holds something to undo, or can't be read.
-fn noted(path: &Path) -> bool {
+pub(super) fn noted(path: &Path) -> bool {
     RecoveryJournalV2::open(path).map_or(true, |journal| journal.checkpoint() > 0)
 }
 
@@ -562,7 +568,8 @@ pub fn start(h: &Shared, bind: IpAddr, browser: Arc<dyn BrowserPeers>) {
         return;
     }
     if h.work_setup.transport.set((bind, browser)).is_ok() {
-        let _ = set_up(h, None, None, None, false);
+        changes::recover(h);
+        let _ = set_up(h, None, None, &[], None, false);
     }
 }
 
@@ -609,7 +616,7 @@ fn note_account(h: &Shared, enabled: bool) {
 #[cfg(not(windows))]
 fn note_account(_: &Shared, _: bool) {}
 
-struct Checking(Shared);
+pub(super) struct Checking(Shared);
 impl Drop for Checking {
     fn drop(&mut self) {
         // A check that broke off without a word, by a panic, must not count as under way for ever:
@@ -621,7 +628,7 @@ impl Drop for Checking {
     }
 }
 
-fn claim_setup(
+pub(super) fn claim_setup(
     h: &Shared,
     expected_revision: Option<u64>,
 ) -> std::result::Result<Checking, &'static str> {
@@ -645,6 +652,12 @@ fn claim_setup(
     Ok(guard)
 }
 
+/// Changes exactly `switches` in Windows, after somebody said yes to them, and checks Work again.
+pub fn change_windows(h: &Shared, switches: &[Switch]) -> std::result::Result<(), &'static str> {
+    let repair = Some(SetupRepairKind::ChangeWindows);
+    set_up(h, None, repair, switches, None, true)
+}
+
 /// What somebody at the console asked for.
 pub fn configure(
     h: &Shared,
@@ -652,13 +665,14 @@ pub fn configure(
     repair: Option<SetupRepairKind>,
     expected_revision: Option<u64>,
 ) -> std::result::Result<(), &'static str> {
-    set_up(h, save, repair, expected_revision, true)
+    set_up(h, save, repair, &[], expected_revision, true)
 }
 
 fn set_up(
     h: &Shared,
     save: Option<WorkstationProvisioning>,
     repair: Option<SetupRepairKind>,
+    switches: &[Switch],
     expected_revision: Option<u64>,
     by_hand: bool,
 ) -> std::result::Result<(), &'static str> {
@@ -682,30 +696,18 @@ fn set_up(
     #[cfg(target_os = "linux")]
     if matches!(
         repair,
-        Some(EnableChildSessions | VerifyRdpListener | DisableClipboardSync)
+        Some(EnableChildSessions | VerifyRdpListener | ChangeWindows | DisableClipboardSync)
     ) {
         return Err(CONFIG);
     }
-    #[cfg(windows)]
-    if matches!(repair, Some(EnableChildSessions))
-        && workstation::inventory()
-            .ok()
-            .and_then(|i| i.child_sessions_enabled)
-            != Some(true)
-    {
-        native::enable_children().map_err(|_| "Windows could not enable child sessions. Check the installed service and Windows edition.")?;
-        setup.sign_out.store(true, Ordering::Release);
-    }
-    #[cfg(windows)]
-    if matches!(repair, Some(DisableClipboardSync)) {
-        native::disable_clipboard_sync().map_err(|_| "Open Windows Settings, System, Clipboard. Turn off history and sync for the signed-in account.")?;
-    }
+    changes::make(h, &changes::of_repair(repair, switches))?;
     if let Some(policy) = save {
         let _dir = native::pin_policy(&h.directory, true).map_err(|_| ACL)?;
         let path = setup::policy_path(&h.directory);
         if native::policy_exists(&path).map_err(|_| ACL)? {
             native::pin_policy(&path, false).map_err(|_| ACL)?;
         }
+        let existing = provisioning(h).ok();
         let mut shares_only = false;
         if let Some(runtime) = h.work_runtime.get() {
             let mut existing = provisioning(h)?;
@@ -715,7 +717,9 @@ fn set_up(
                 runtime.retire(h).map_err(|_| BUSY)?;
             }
         }
+        changes::before_saving(h, existing.as_ref(), &policy, true);
         if setup::save_provisioning(&h.directory, &policy).is_err() {
+            changes::before_saving(h, existing.as_ref(), &policy, false);
             let message =
                 "Work settings could not be saved. Check profile permissions and available space.";
             if h.work_runtime.get().is_none() {
@@ -782,7 +786,7 @@ fn set_up(
                     pause: &settle_pause,
                     gone: &|| confirm_child_gone(&host, &browser),
                     again: &|| {
-                        let _ = set_up(&host, None, None, None, false);
+                        let _ = set_up(&host, None, None, &[], None, false);
                     },
                 },
             );
@@ -998,6 +1002,15 @@ fn in_turn<T>(
     }
 }
 
+pub(super) fn is_off(h: &Shared) -> bool {
+    readiness(&h.directory) == DISABLED
+}
+
+/// Windows allows a second session since this sign-in only, so Work needs a new one.
+pub fn waits_for_sign_out(h: &Shared) -> bool {
+    h.work_setup.sign_out.load(Ordering::Acquire)
+}
+
 fn begin(h: &Shared) -> u64 {
     h.work_setup.asked.store(false, Ordering::Release);
     h.work_setup.signed_in.store(false, Ordering::Release);
@@ -1007,7 +1020,7 @@ fn begin(h: &Shared) -> u64 {
     h.work_setup.checks.fetch_add(1, Ordering::AcqRel) + 1
 }
 
-fn is_last(h: &Shared, check: u64) -> bool {
+pub(super) fn is_last(h: &Shared, check: u64) -> bool {
     !h.stop.load(Ordering::Acquire)
         && !h.restart.load(Ordering::Acquire)
         && h.work_setup.checks.load(Ordering::Acquire) == check
@@ -1036,6 +1049,7 @@ fn end_check(
     };
     report(&h.directory, stopped.now);
     if !cleanup_pending_at(&h.directory) {
+        changes::put_back(h, check);
         return;
     }
     h.work_setup.closing.store(check, Ordering::Release);
@@ -1088,6 +1102,7 @@ fn settle(
                 reason = stopped.after,
                 "Windows confirmed the end of the Work check's child session"
             );
+            changes::put_back(h, check);
             drop(guard);
             // Once only, or a PC that always closes late would open sessions for ever. Never beside
             // a stream or game that starts or runs by now: the check captures and encodes too.
@@ -1207,7 +1222,7 @@ fn provider(
     }
 }
 
-struct NoBrowser;
+pub(super) struct NoBrowser;
 impl BrowserPeers for NoBrowser {
     fn signal(&self, _: u64, _: BrowserSession, _: &Value) -> anyhow::Result<Option<Value>> {
         anyhow::bail!("a background game has no browser")

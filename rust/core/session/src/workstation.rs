@@ -37,6 +37,7 @@ pub mod supervisor;
 pub(crate) mod test_provider;
 pub mod transfer;
 pub mod webauthn;
+pub mod windows_changes;
 
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;

@@ -3,12 +3,16 @@
 //! Every Windows capture and input operation runs in the limited child.
 #[cfg(target_os = "linux")]
 pub(super) mod card;
+mod changes;
 pub(super) mod child;
 mod displays;
 mod files;
 pub use files::browser::{BrowserAccess, BrowserChannel};
 mod startup;
 use butterpollo_session::workstation::setup::WorkstationProvisioning;
+pub use changes::changed_in_windows;
+#[cfg(windows)]
+pub use changes::put_back_for_good;
 pub(super) use startup::for_game;
 #[cfg(windows)]
 pub use startup::repair_sound;
@@ -16,9 +20,10 @@ pub use startup::repair_sound;
 pub(crate) use startup::set_cleanup_pending_for_test;
 pub(super) use startup::settle_pause;
 pub use startup::{
-    STALE_SETUP, StartupBlocker, blocker, check_opens_child, checking, cleanup_pending, configure,
-    got_past_sign_in, host_reserved_ports, left_out, missing_folders, named, provisioning,
-    provisioning_revision, readiness, setup_state, start, without,
+    STALE_SETUP, StartupBlocker, blocker, change_windows, check_opens_child, checking,
+    cleanup_pending, configure, got_past_sign_in, host_reserved_ports, left_out, missing_folders,
+    named, provisioning, provisioning_revision, readiness, setup_state, start, waits_for_sign_out,
+    without,
 };
 pub(crate) use startup::{Setup, cleanup_pending_at, still_closing};
 #[cfg(any(test, feature = "test-support"))]

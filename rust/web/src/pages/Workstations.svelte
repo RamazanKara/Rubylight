@@ -907,13 +907,19 @@
       const nextState = reply.status?.setup_state ?? status?.setup_state;
       notify(
         reply.message ||
-          (isTransitionalSetupState(nextState)
-            ? `Repair "${action.label}" started — re-checking PC readiness…`
-            : `Completed repair: ${action.label}.`),
+          (action.id === 'change_windows'
+            ? 'Windows is changed for Work. Turning Work off puts it back.'
+            : isTransitionalSetupState(nextState)
+              ? `Repair "${action.label}" started — re-checking PC readiness…`
+              : `Completed repair: ${action.label}.`),
         'ok',
       );
     } catch (error) {
-      saveFailed(`Repair "${action.label}" failed`, error);
+      if (action.id === 'change_windows') {
+        saveFailed('Rubylight could not change all of it', error);
+        // Some of it can have worked.
+        void load(true, { preserveDirty: true });
+      } else saveFailed(`Repair "${action.label}" failed`, error);
     } finally {
       repairing = false;
     }
@@ -1112,9 +1118,10 @@
         disabled={actionsLocked}
         listed={!setupOpen}
         obstacles={status.obstacles}
+        onePress={status.one_press}
         onrepair={(action) => {
-          // A new look changes nothing, so there is nothing to confirm.
-          if (action.id === 'revalidate_policy') void confirmRepair(action);
+          // A new look changes nothing, and the list itself asked about the changes in Windows.
+          if (action.id === 'revalidate_policy' || action.id === 'change_windows') void confirmRepair(action);
           else pendingRepair = action;
         }}
         onsetup={() => void openAndScrollToSetup()}
@@ -1131,6 +1138,7 @@
         leftOut={status.left_out}
         repair={status.repair ?? null}
         obstacles={status.obstacles}
+        changedInWindows={status.changed_in_windows}
         activeSessionRunning={Boolean(activeSession)}
         endingSession={sessionBusyAction === 'end_session'}
         bind:open={setupOpen}

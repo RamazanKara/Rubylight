@@ -132,6 +132,35 @@ fn put_back_session_rate(root: HKEY, key: &str, profile: &Path) {
         let _ = std::fs::remove_file(note);
     }
 }
+/// What Work changed in Windows, as the host noted it
+/// (`butterpollo_session::workstation::windows_changes`).
+const WINDOWS_CHANGES: &str = "work-windows-changes.json";
+/// Lets the host, which knows each of these settings, put them back while it is still there. `run`
+/// starts it with the arguments. Without the host's note there is nothing to do.
+fn put_windows_back(
+    profile: &Path,
+    run: impl FnOnce(&[&str]) -> Result<(i32, String)>,
+) -> Option<String> {
+    if !profile.join(WINDOWS_CHANGES).is_file() {
+        return None;
+    }
+    let folder = profile.display().to_string();
+    let reason = match run(&["--put-windows-back", "--config-dir", &folder]) {
+        Ok((0, _)) => return None,
+        Ok((code, output)) => output
+            .lines()
+            .find_map(|line| Some(line.split_once("LEFT: ")?.1.trim().to_owned()))
+            .unwrap_or_else(|| format!("the task exited with code {code}")),
+        Err(error) => format!("{error:#}"),
+    };
+    line(format!(
+        "warning: putting Windows back as it was before Work: {reason}"
+    ));
+    Some(format!(
+        "Not everything that Rubylight changed in Windows for Work could be put back: {}. You can change it in the Windows settings under System, Clipboard and Remote Desktop.",
+        reason.trim_end_matches('.')
+    ))
+}
 /// Remove Rubylight; the notes are problems the user must see, though the
 /// removal itself went through.
 pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
@@ -175,6 +204,11 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
         Some(error) => Err(error),
         None => crate::install::lock_down(&install),
     };
+    notes.extend(put_windows_back(&profile(), |args| {
+        own_folder()?;
+        let host = install.join("butterpollo.exe").display().to_string();
+        system::run_as_system(&install, &host, args, Duration::from_secs(60))
+    }));
     let drivers_trusted = if options.remove_drivers {
         match own_folder().and_then(|()| crate::install::verify_drivers_tree(&install)) {
             Ok(()) => true,

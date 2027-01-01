@@ -1,16 +1,18 @@
 //! Everything that keeps Work from opening, or costs it an extra, in one list: what a look at the
 //! PC finds and what the last check said, each thing once. The order is the order to do them in:
 //! what blocks comes first, what a press here settles before what the person does, and signing out
-//! of Windows last, so that one sign-out is enough for all of it.
+//! of Windows last, so that one sign-out is enough for all of it. Everything that Rubylight can
+//! switch in Windows by itself is one yes together ([`one_press`]).
 
 use super::repair;
 #[cfg(any(windows, test))]
-use super::{Discovery, Exposure};
+use super::{Discovery, Exposure, RemoteDesktop};
 #[cfg(any(windows, test))]
 use butterpollo_session::workstation::supervisor::RefusalStep;
 use butterpollo_session::workstation::{
     setup::{SetupRepairKind, WorkstationProvisioning},
     supervisor::extras::Missing,
+    windows_changes::Switch,
 };
 #[cfg(any(windows, test))]
 use butterpollo_win_io::{
@@ -27,7 +29,7 @@ use serde_json::{Value, json};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Solver {
-    /// Rubylight, as part of turning Work on.
+    /// Rubylight, with the one yes to everything of this kind. Turning Work off puts it back.
     #[cfg_attr(
         not(windows),
         allow(dead_code, reason = "only Windows has such a switch")
@@ -41,13 +43,16 @@ pub(super) enum Solver {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 struct Action {
-    /// The button, or what the person has to do.
+    /// The button, or what the person has to do, or what Rubylight does after the one yes.
     label: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     repair: Option<Value>,
     /// The part of the console that has the answer: `setup` or `encoder`.
     #[serde(skip_serializing_if = "Option::is_none")]
     open: Option<&'static str>,
+    /// What the one yes changes in Windows for it. `repair` has the same, for it alone.
+    #[serde(skip)]
+    changes: Vec<Switch>,
 }
 
 /// The `id` never changes: other pages and Nightjar tell the obstacles apart by it.
@@ -101,6 +106,21 @@ impl Obstacle {
         Self::new(id, true, Solver::Button, detail, press(label, kind))
     }
 
+    /// Part of the one yes. `label` says what it does.
+    fn rubylight(
+        id: &'static str,
+        detail: impl Into<String>,
+        label: &str,
+        changes: &[Switch],
+    ) -> Self {
+        let action = Action {
+            repair: Some(change(changes)),
+            changes: changes.to_vec(),
+            ..tell(label)
+        };
+        Self::new(id, true, Solver::Rubylight, detail, action)
+    }
+
     /// Work opens all the same.
     fn extra(self) -> Self {
         Self {
@@ -131,7 +151,25 @@ fn tell(label: &str) -> Action {
         label: label.to_owned(),
         repair: None,
         open: None,
+        changes: vec![],
     }
+}
+
+/// The repair that changes exactly `switches`: the press sends them back.
+fn change(switches: &[Switch]) -> Value {
+    let mut change = repair(SetupRepairKind::ChangeWindows, None);
+    change["changes"] = json!(switches);
+    change["requires_sign_out"] = json!(switches.contains(&Switch::ChildSessions));
+    change
+}
+
+/// The one yes to everything that Rubylight settles by itself. Each line of `list` says what it is.
+pub(super) fn one_press(list: &[Obstacle]) -> Option<Value> {
+    let changes: Vec<_> = list
+        .iter()
+        .flat_map(|one| one.action.changes.iter().copied())
+        .collect();
+    (!changes.is_empty()).then(|| change(&changes))
 }
 
 fn press(label: impl Into<String>, kind: SetupRepairKind) -> Action {
@@ -139,9 +177,8 @@ fn press(label: impl Into<String>, kind: SetupRepairKind) -> Action {
     let mut repair = repair(kind, None);
     repair["label"] = json!(label);
     Action {
-        label,
         repair: Some(repair),
-        open: None,
+        ..tell(&label)
     }
 }
 
@@ -305,7 +342,7 @@ fn add_refusal(list: &mut Vec<Obstacle>, id: &'static str, message: &str) {
             CHECK_AGAIN,
             SetupRepairKind::RevalidatePolicy,
         ),
-        "clipboard" => clipboard(message),
+        "clipboard" => clipboard(message, &[Switch::ClipboardHistory, Switch::ClipboardSync]),
         _ => again(id),
     });
 }
@@ -354,13 +391,13 @@ fn service(how: Service) -> Obstacle {
 
 /// Not an extra yet: nobody has shown that what is copied in Work stays out of the history of the
 /// person at the PC.
-fn clipboard(detail: &str) -> Obstacle {
-    Obstacle::button(
-        "clipboard",
-        detail,
-        "Switch off clipboard history and sync",
-        SetupRepairKind::DisableClipboardSync,
-    )
+fn clipboard(detail: &str, changes: &[Switch]) -> Obstacle {
+    let label = match changes {
+        [Switch::ClipboardHistory] => "Rubylight switches the clipboard history off.",
+        [Switch::ClipboardSync] => "Rubylight switches the clipboard sync off.",
+        _ => "Rubylight switches the clipboard history and the clipboard sync off.",
+    };
+    Obstacle::rubylight("clipboard", detail, label, changes)
 }
 
 /// What a look at this Windows PC finds. Every look counts, also the ones behind another obstacle,
@@ -389,15 +426,11 @@ pub(super) fn on_windows(d: &Discovery) -> Vec<Obstacle> {
         ));
     }
     if d.children == Some(false) {
-        found.push(Obstacle::new(
+        found.push(Obstacle::rubylight(
             "child_sessions_off",
-            true,
-            Solver::Rubylight,
             "Windows doesn’t allow a second session beside yours yet.",
-            press(
-                "Allow a second session",
-                SetupRepairKind::EnableChildSessions,
-            ),
+            "Rubylight allows it. Windows then needs one new sign-in with your password.",
+            &[Switch::ChildSessions],
         ));
     }
     if d.child_busy == Some(true) && !d.own_child {
@@ -410,7 +443,7 @@ pub(super) fn on_windows(d: &Discovery) -> Vec<Obstacle> {
     if d.replaced {
         found.push(replaced());
     } else if d.listener == Some(false) {
-        found.push(remote_desktop(d.listener_step));
+        found.push(remote_desktop(d.listener_step, d.remote_desktop));
     }
     if matches!(d.sign_in, "pin" | "face" | "fingerprint") {
         found.push(Obstacle::person(
@@ -429,14 +462,16 @@ pub(super) fn on_windows(d: &Discovery) -> Vec<Obstacle> {
             "encoder",
         ));
     }
-    if matches!(
-        d.clipboard,
-        ClipboardPreflight::HistoryEnabled
-            | ClipboardPreflight::RoamingEnabled
-            | ClipboardPreflight::BothEnabled
-    ) {
+    let copies: &[Switch] = match d.clipboard {
+        ClipboardPreflight::HistoryEnabled => &[Switch::ClipboardHistory],
+        ClipboardPreflight::RoamingEnabled => &[Switch::ClipboardSync],
+        ClipboardPreflight::BothEnabled => &[Switch::ClipboardHistory, Switch::ClipboardSync],
+        ClipboardPreflight::Clear | ClipboardPreflight::Unknown => &[],
+    };
+    if !copies.is_empty() {
         found.push(clipboard(
             "Windows keeps a history of what you copy or sends it to your other devices, and what is copied in Work could go along.",
+            copies,
         ));
     }
     found.extend(d.routes.playback.err().and_then(|why| sound(why, &d.sound)));
@@ -445,12 +480,26 @@ pub(super) fn on_windows(d: &Discovery) -> Vec<Obstacle> {
 }
 
 #[cfg(any(windows, test))]
-fn remote_desktop(step: Option<RefusalStep>) -> Obstacle {
+fn remote_desktop(step: Option<RefusalStep>, seen: RemoteDesktop) -> Obstacle {
     match step {
-        Some(RefusalStep::RemoteDesktopOff) => Obstacle::person(
+        Some(RefusalStep::RemoteDesktopOff) if seen.policy => Obstacle::person(
+            "remote_desktop_policy",
+            "A policy on this PC keeps Remote Desktop off, and Work runs on it.",
+            "If someone else manages this PC, ask them to allow it.",
+        ),
+        Some(RefusalStep::RemoteDesktopOff) => Obstacle::rubylight(
             "remote_desktop_off",
             "Remote Desktop is switched off in Windows, and Work runs on it.",
-            "Switch it on in the Windows settings under System, Remote Desktop.",
+            match seen.reachable {
+                Some(false) => {
+                    "Rubylight switches it on. The Windows firewall stays as it is, so other PCs still can’t connect."
+                }
+                Some(true) => {
+                    "Rubylight switches it on. The Windows firewall already lets other PCs connect to it, and Rubylight leaves that as it is."
+                }
+                None => "Rubylight switches it on and leaves the Windows firewall as it is.",
+            },
+            &[Switch::RemoteDesktop],
         ),
         Some(RefusalStep::RemoteDesktopPort) => Obstacle::person(
             "remote_desktop_port",

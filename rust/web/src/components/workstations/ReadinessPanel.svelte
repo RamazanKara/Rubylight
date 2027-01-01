@@ -31,6 +31,7 @@
     disabled = false,
     listed = true,
     obstacles,
+    onePress,
     onrepair,
     onsetup,
   }: {
@@ -47,6 +48,8 @@
     listed?: boolean;
     /** Everything in the way at once. An earlier host sends none and has only its checks. */
     obstacles?: WorkstationObstacle[];
+    /** One yes to everything in that list that Rubylight changes by itself. */
+    onePress?: WorkstationRepairAction;
     onrepair?: (action: WorkstationRepairAction) => void;
     onsetup?: () => void;
   } = $props();
@@ -184,7 +187,7 @@
   {/if}
 
   {#if obstacles?.length && !stale}
-    <ObstacleList {obstacles} {disabled} {repairing} {onrepair} {onsetup} />
+    <ObstacleList {obstacles} {onePress} {disabled} {repairing} {onrepair} {onsetup} />
   {:else if repair && !stale && onrepair}
     {@const needs = repairNeeds(repair)}
     <div class="repair">

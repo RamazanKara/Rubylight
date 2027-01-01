@@ -66,8 +66,8 @@ fn one_look_names_everything_and_one_sign_out_at_the_end_is_enough() {
         ids(&all),
         [
             "!child_sessions_off",
-            "!clipboard",
             "!remote_desktop_off",
+            "!clipboard",
             "!encoder",
             "!sign_in_again",
             "sound",
@@ -80,6 +80,80 @@ fn one_look_names_everything_and_one_sign_out_at_the_end_is_enough() {
         let pressed = one.action.repair.is_some();
         assert_eq!(pressed, one.solver != Solver::Person, "{}", one.id);
     }
+}
+
+/// The page says before the press what it changes, and the press sends exactly that back.
+#[test]
+fn one_yes_changes_exactly_what_the_list_names() {
+    use Switch::*;
+    let policy = on();
+    let mut d = prepared();
+    assert_eq!(one_press(&list(on_windows(&d), &work(&policy))), None);
+    d.listener = Some(false);
+    d.listener_step = Some(RefusalStep::RemoteDesktopOff);
+    for (clipboard, switches, says) in [
+        (
+            ClipboardPreflight::HistoryEnabled,
+            vec![ClipboardHistory],
+            "the clipboard history off",
+        ),
+        (
+            ClipboardPreflight::RoamingEnabled,
+            vec![ClipboardSync],
+            "the clipboard sync off",
+        ),
+        (
+            ClipboardPreflight::BothEnabled,
+            vec![ClipboardHistory, ClipboardSync],
+            "the clipboard history and the clipboard sync off",
+        ),
+    ] {
+        d.clipboard = clipboard;
+        let all = list(on_windows(&d), &work(&policy));
+        assert_eq!(ids(&all), ["!remote_desktop_off", "!clipboard"]);
+        assert!(all[1].action.label.contains(says));
+        assert!(all.iter().all(|one| one.solver == Solver::Rubylight));
+        assert_eq!(
+            all[1].action.repair.as_ref().unwrap()["changes"],
+            json!(switches)
+        );
+        let press = one_press(&all).unwrap();
+        assert_eq!(press["id"], "change_windows");
+        assert_eq!(press["requires_sign_out"], false);
+        let named: Vec<_> = [RemoteDesktop].into_iter().chain(switches).collect();
+        assert_eq!(press["changes"], json!(named));
+    }
+    d.children = Some(false);
+    let press = one_press(&list(on_windows(&d), &work(&policy))).unwrap();
+    assert_eq!(press["requires_sign_out"], true);
+    // A PC that can't open Work is not changed for it.
+    d.edition = Some(Edition::Home);
+    let all = list(on_windows(&d), &work(&policy));
+    assert_eq!(ids(&all), ["!windows_edition"]);
+    assert_eq!(one_press(&all), None);
+}
+
+/// Who can connect from outside is said before the press, and a policy is only named.
+#[test]
+fn remote_desktop_is_switched_on_with_the_firewall_named_and_never_against_a_policy() {
+    let policy = on();
+    let mut d = prepared();
+    d.listener = Some(false);
+    d.listener_step = Some(RefusalStep::RemoteDesktopOff);
+    for (reachable, says) in [
+        (Some(false), "other PCs still can’t connect"),
+        (Some(true), "already lets other PCs connect"),
+        (None, "leaves the Windows firewall as it is"),
+    ] {
+        d.remote_desktop.reachable = reachable;
+        let all = list(on_windows(&d), &work(&policy));
+        assert!(all[0].action.label.contains(says), "{reachable:?}");
+    }
+    d.remote_desktop.policy = true;
+    let all = list(on_windows(&d), &work(&policy));
+    assert_eq!(ids(&all), ["!remote_desktop_policy"]);
+    assert_eq!(all[0].solver, Solver::Person);
+    assert_eq!(one_press(&all), None);
 }
 
 /// RL#332: Steam's speakers were the default, and Work did not open at all.

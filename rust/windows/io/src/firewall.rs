@@ -152,6 +152,20 @@ impl RuleSummary<'_> {
                 .is_none_or(|list| wildcard_field(list) || lists(list, port))
     }
 
+    /// Whether it lets somebody in to Windows' Remote Desktop, from wherever. Its service runs in
+    /// svchost.exe, and a rule for all ports of a service or an app is for that one alone.
+    fn admits_remote_desktop(&self, profiles: i32) -> bool {
+        let named = self.local_ports.is_some_and(|list| !wildcard_field(list));
+        let app = self.app_name.unwrap_or_default().trim().to_lowercase();
+        self.direction == NET_FW_RULE_DIR_IN
+            && self.enabled
+            && self.action == NET_FW_ACTION_ALLOW
+            && self.profiles & profiles != 0
+            && self.covers((NET_FW_IP_PROTOCOL_TCP.0, 3389))
+            && (app.is_empty() && (named || !self.for_others)
+                || named && app.ends_with("\\svchost.exe"))
+    }
+
     /// What this rule does to the program on the networks in `profiles`. None: nothing.
     fn effect(&self, program_lower: &str, profiles: i32, needed: &[(i32, u16)]) -> Option<Effect> {
         let own = names(self.app_name, program_lower);
@@ -466,6 +480,26 @@ impl Policy {
         Ok(where_managed(tracker.finish(), self.managed()))
     }
 
+    fn remote_desktop_reachable(&self) -> Result<bool> {
+        // SAFETY: COM is initialised for as long as `self` lives.
+        let active = unsafe { self.policy.CurrentProfileTypes()? };
+        let [enabled, blocking, block_all] = self.networks()?;
+        // Without a network, a rule for any of them counts.
+        let profiles = if active == 0 {
+            NET_FW_PROFILE2_ALL.0
+        } else if active & !enabled != 0 || enabled & !blocking != 0 {
+            return Ok(true);
+        } else {
+            enabled & !block_all
+        };
+        let mut admitted = false;
+        self.each_rule(|rule| {
+            admitted |= read(rule, |rule| rule.admits_remote_desktop(profiles)) == Some(true);
+            Ok(())
+        })?;
+        Ok(admitted)
+    }
+
     /// Turns off the rules that shut out `program` and nothing else, and adds their names to `off`.
     fn unblock(&self, program: &Path, base_port: u16, off: &mut Vec<String>) -> Result<()> {
         let [enabled, ..] = self.networks()?;
@@ -524,6 +558,11 @@ fn lower(program: &Path) -> String {
 /// with the ports that follow from `base_port`. Nothing when the firewall is off or lets them in.
 pub fn problems(program: &Path, base_port: u16) -> Result<Problems> {
     Policy::open()?.problems(program, base_port)
+}
+
+/// Whether Windows Firewall lets other PCs reach Remote Desktop on the networks this PC is on.
+pub fn remote_desktop_reachable() -> Result<bool> {
+    Policy::open()?.remote_desktop_reachable()
 }
 
 /// Lets `program` through, because somebody asked: the rules that shut out this program and nothing
@@ -598,6 +637,84 @@ mod tests {
             tracker.record(rule, PROGRAM);
         }
         tracker.finish()
+    }
+
+    #[test]
+    fn only_an_open_rule_for_its_port_or_for_everything_lets_others_in_to_remote_desktop() {
+        // As Windows has it, off until somebody allows Remote Desktop from outside.
+        let windows = RuleSummary {
+            enabled: false,
+            protocol: TCP,
+            app_name: Some(r"%SystemRoot%\system32\svchost.exe"),
+            local_ports: Some("3389"),
+            for_others: true,
+            ..whole("Remote Desktop", NET_FW_ACTION_ALLOW)
+        };
+        let on = RuleSummary {
+            enabled: true,
+            ..windows
+        };
+        let everything = RuleSummary {
+            app_name: None,
+            ..whole("All", NET_FW_ACTION_ALLOW)
+        };
+        for (rule, admits) in [
+            (windows, false),
+            (on, true),
+            (
+                RuleSummary {
+                    profiles: PUBLIC,
+                    ..on
+                },
+                false,
+            ),
+            (
+                RuleSummary {
+                    protocol: UDP,
+                    ..on
+                },
+                false,
+            ),
+            (
+                RuleSummary {
+                    action: NET_FW_ACTION_BLOCK,
+                    ..on
+                },
+                false,
+            ),
+            (
+                RuleSummary {
+                    local_ports: Some("3000-4000"),
+                    app_name: None,
+                    ..on
+                },
+                true,
+            ),
+            (
+                RuleSummary {
+                    local_ports: Some("*"),
+                    ..on
+                },
+                false,
+            ),
+            (everything, true),
+            (
+                RuleSummary {
+                    for_others: true,
+                    ..everything
+                },
+                false,
+            ),
+            (whole("Another program", NET_FW_ACTION_ALLOW), false),
+        ] {
+            assert_eq!(
+                rule.admits_remote_desktop(PRIVATE),
+                admits,
+                "{} {:?}",
+                rule.name,
+                rule.local_ports
+            );
+        }
     }
 
     #[test]

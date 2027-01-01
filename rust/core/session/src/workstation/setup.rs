@@ -390,6 +390,9 @@ pub enum SetupRepairKind {
     RestorePcSpeakers,
     /// Switch Steam's virtual speakers on, or install the ones Steam has on this PC.
     AddVirtualSpeakers,
+    /// Set Windows' own switches as the press named them: a second session, Remote Desktop, the
+    /// clipboard history and sync.
+    ChangeWindows,
     /// Disable Windows clipboard history or cloud sync for strict isolation.
     DisableClipboardSync,
     /// Approve an application, or change what a refused setup names.
@@ -470,6 +473,14 @@ impl SetupRepairAction {
                 kind,
                 title: "Add the virtual speakers".into(),
                 detail: "Rubylight adds the virtual speakers that come with Steam. Windows keeps playing through the speakers it uses now.".into(),
+                requires_elevation: false,
+                requires_sign_out: false,
+                automated: true,
+            },
+            SetupRepairKind::ChangeWindows => Self {
+                kind,
+                title: "Let Rubylight change this".into(),
+                detail: "If you turn Work off, Rubylight puts all of this back.".into(),
                 requires_elevation: false,
                 requires_sign_out: false,
                 automated: true,
@@ -1252,6 +1263,7 @@ mod tests {
             SetupRepairKind::EnableChildSessions,
             SetupRepairKind::VerifyRdpListener,
             SetupRepairKind::ConfigureVirtualAudio,
+            SetupRepairKind::ChangeWindows,
             SetupRepairKind::DisableClipboardSync,
             SetupRepairKind::ConfigureApplications,
             SetupRepairKind::RevalidatePolicy,

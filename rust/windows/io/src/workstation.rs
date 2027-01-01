@@ -19,6 +19,7 @@ use windows::Win32::System::RemoteDesktop::{
 use windows::core::{BOOL, PWSTR};
 
 pub mod approval;
+pub mod changes;
 pub mod clipboard;
 pub mod controllers;
 pub mod credential_guard;

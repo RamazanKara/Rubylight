@@ -8,6 +8,11 @@
 //!   1 a part failed.
 //! - `--virtual-display-installed`: 0 the driver is there or switched off,
 //!   1 it is missing (standard output says why), 121 the handshake timed out.
+//!
+//! The uninstaller runs one more (rust/setup/src/uninstall.rs):
+//!
+//! - `--put-windows-back --config-dir PROFILE`: 0 nothing is left to put back, 1 something is, and a
+//!   line `LEFT: ` on standard output names it.
 use std::path::Path;
 
 /// Log lines for the service: without a time (service.log adds its own) or
@@ -48,6 +53,34 @@ pub fn restore_nucleus_exit_code(profile: &Path) -> i32 {
     } else {
         1
     }
+}
+
+/// What Work changed in Windows, put back for good as Rubylight goes.
+#[cfg(windows)]
+pub fn put_windows_back_exit_code(profile: &Path) -> i32 {
+    use butterpollo_session::workstation::windows_changes::Switch;
+    log_to_stderr();
+    let left = match butterpollo_stream::workstation::services::put_back_for_good(profile) {
+        Ok(left) => left,
+        Err(error) => {
+            println!("LEFT: {error}");
+            return 1;
+        }
+    };
+    if left.is_empty() {
+        return 0;
+    }
+    let names: Vec<_> = left
+        .into_iter()
+        .map(|switch| match switch {
+            Switch::ChildSessions => "child sessions",
+            Switch::RemoteDesktop => "Remote Desktop",
+            Switch::ClipboardHistory => "clipboard history",
+            Switch::ClipboardSync => "clipboard sync",
+        })
+        .collect();
+    println!("LEFT: {}", names.join(", "));
+    1
 }
 
 /// Whether the virtual display driver counts as there for the service's
@@ -115,6 +148,23 @@ mod tests {
         );
         // The restore needs the profile.
         assert!(parse(&["butterpollo", "--restore-nucleus-at-console"]).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_uninstallers_task_parses_and_does_nothing_without_a_note() {
+        let uninstaller = include_str!("../../setup/src/uninstall.rs");
+        assert!(uninstaller.contains("\"--put-windows-back\""));
+        assert!(uninstaller.contains("\"LEFT: \""));
+        let args = |args: &[&str]| crate::cli::Args::try_parse_from(args);
+        assert!(args(&["butterpollo", "--put-windows-back"]).is_err());
+        let name = format!("butterpollo-put-back-{}", uuid::Uuid::new_v4());
+        let profile = std::env::temp_dir().join(name);
+        let folder = profile.to_str().unwrap();
+        let parsed = args(&["butterpollo", "--put-windows-back", "--config-dir", folder]).unwrap();
+        assert!(parsed.put_windows_back);
+        assert_eq!(super::put_windows_back_exit_code(&profile), 0);
+        assert!(!profile.exists());
     }
 
     #[cfg(windows)]

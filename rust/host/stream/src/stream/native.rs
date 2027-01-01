@@ -14,6 +14,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub use butterpollo_win_graphics::timing::wait;
+
 pub trait Sink: Send + Sync {
     fn attached(&self, session: &Arc<Session>);
     fn ended(&self, failed: bool);

@@ -60,6 +60,18 @@ impl Hub {
         }))
     }
 
+    /// A page upload may already be running when Play starts. Match the
+    /// paired identity on this listener even across two different sockets.
+    pub fn player(&self, certificate: &[u8]) -> Option<Arc<Link>> {
+        self.routes
+            .lock()
+            .unwrap()
+            .peers
+            .values()
+            .filter_map(Weak::upgrade)
+            .find(|l| l.certificate == certificate && l.current().is_some())
+    }
+
     pub fn admit(
         self: &Arc<Self>,
         device: &Device,
@@ -213,6 +225,13 @@ pub(crate) struct Link {
 }
 
 impl Link {
+    pub fn file_turn(
+        &self,
+        window: &window::Window,
+        limit: usize,
+    ) -> Result<usize, std::time::Duration> {
+        self.output.file_turn(window, limit)
+    }
     /// Check the live certificate entry without allocating a Client for each
     /// audio packet. An invitation can end between two submissions.
     fn viewer(&self) -> bool {

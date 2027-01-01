@@ -80,6 +80,7 @@ pub(super) async fn dispatch(
     end: ConnectionEnd,
 ) -> Result<(), u32> {
     let length = route.bytes;
+    let mut pace = super::pace::Pace::new(device);
     let (request, mut rx) = mpsc::channel(1);
     let source = Upload {
         left: length,
@@ -100,10 +101,12 @@ pub(super) async fn dispatch(
             Some(pull)=rx.recv(), if sent<length=>pull,
             _=tokio::time::sleep(STALL)=>return Err(close::TIME),
         };
-        let next = length.min(sent.saturating_add(CREDIT));
-        if next > granted {
-            progress(file.credit(granted, next - granted)).await?;
-            granted = next;
+        if sent == granted {
+            let n = pace
+                .take(device, (length - sent).min(CREDIT) as usize)
+                .await?;
+            progress(file.credit(sent, n as u64)).await?;
+            granted += n as u64;
         }
         let mut data = vec![0; (granted - sent).min(CHUNK as u64) as usize];
         let mut at = 0;
@@ -113,6 +116,7 @@ pub(super) async fn dispatch(
                 .ok_or(close::FORMAT)?;
         }
         sent += data.len() as u64;
+        pace.received(data.len());
         if sent == length {
             progress(file.eof()).await?;
         }
@@ -157,8 +161,11 @@ pub(super) async fn dispatch(
         if bytes.is_some_and(|n| written > n) {
             return Err(close::FORMAT);
         }
-        for chunk in data.chunks(CHUNK) {
-            progress(file.write(chunk)).await?;
+        let mut left = &data[..];
+        while !left.is_empty() {
+            let n = pace.take(device, left.len().min(CHUNK)).await?;
+            progress(file.write(&left[..n])).await?;
+            left = &left[n..];
         }
     }
     if bytes.is_some_and(|n| n != written) {

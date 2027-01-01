@@ -17,9 +17,11 @@ use std::{
 };
 
 #[derive(Default)]
-pub(super) struct Window {
+pub(crate) struct Window {
     limit: AtomicU64,
     in_flight: AtomicU64,
+    delivered: AtomicU64,
+    delayed: std::sync::atomic::AtomicBool,
 }
 
 impl Window {
@@ -40,6 +42,26 @@ impl Window {
             budget.window(now, Class::Urgent, flight).bytes,
             Ordering::Relaxed,
         );
+    }
+    pub fn delivered(&self, n: u64) {
+        self.delivered.fetch_add(n, Ordering::Relaxed);
+    }
+    pub fn sample(&self) -> (u64, bool) {
+        (
+            self.delivered.swap(0, Ordering::Relaxed),
+            self.delayed.swap(false, Ordering::Relaxed),
+        )
+    }
+    pub fn file_room(&self, budget: &Budget, now: u64) -> u64 {
+        let flight = Flight {
+            in_flight: self.in_flight.load(Ordering::Relaxed),
+            queued: 0,
+        };
+        let room = budget.window(now, Class::File, flight);
+        // ACKs, stream headers and probes must still make progress while
+        // new file payload is stopped. Zero here means unrestricted Cubic.
+        self.limit.store(room.bytes.max(1500), Ordering::Relaxed);
+        room.writable
     }
     pub fn clear(&self) {
         self.limit.store(0, Ordering::Relaxed);
@@ -75,6 +97,10 @@ impl Controller for Play {
         limited: bool,
         rtt: &RttEstimator,
     ) {
+        self.window.delivered(bytes);
+        if rtt.get().saturating_sub(rtt.min()) > std::time::Duration::from_millis(3) {
+            self.window.delayed.store(true, Ordering::Relaxed);
+        }
         self.quic.on_ack(now, sent, bytes, limited, rtt);
     }
     fn on_end_acks(&mut self, now: Instant, flight: u64, limited: bool, largest: Option<u64>) {
@@ -82,6 +108,7 @@ impl Controller for Play {
         self.quic.on_end_acks(now, flight, limited, largest);
     }
     fn on_congestion_event(&mut self, now: Instant, sent: Instant, persistent: bool, lost: u64) {
+        self.window.delayed.store(true, Ordering::Relaxed);
         self.quic.on_congestion_event(now, sent, persistent, lost);
     }
     fn on_mtu_update(&mut self, mtu: u16) {

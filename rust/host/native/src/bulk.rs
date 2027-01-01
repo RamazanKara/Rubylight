@@ -1,6 +1,7 @@
 //! A second TLS connection can name exactly one live, proven parent on this
 //! endpoint. Its only application streams are bounded, cancellable transfers.
 mod body;
+mod pace;
 
 use crate::{
     Service,

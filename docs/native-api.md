@@ -1298,3 +1298,53 @@ Modules (serde shapes as in the examples above, all `snake_case`; the source is 
 7. **Session actions replace Quit.** A client that sees `NativeApiVersion >= 1` offers the native session actions instead of Moonlight's "Quit app". The host keeps serving `/cancel` unchanged for stock Moonlight.
 8. **A separate types crate.** The types live in `rubylight-native-api` rather than `butterpollo-core` or `rubylight-protocol`, for the reasons in [Where the types live](#where-the-types-live).
 9. **Probed settings.** The host's probe of the installed driver decides which Radeon settings are listed and their ranges.
+
+### Stream timing report v1
+
+A participating receiver requests `GET /capabilities?timing_v1=1` and checks
+`stream.timing_v1` through `HostCapabilities`. Without it, send no timing
+requests. The existing capabilities reply without this query stays unchanged.
+Only the paired foreground player with View or Launch can participate. Exclude
+guests, second screens, Work, background, monitor, audio-only and browser sessions.
+The console calls the same host service with its authenticated local identity.
+
+Send [Request](../client/protocol/native-api/src/timing_report.rs) as JSON to
+`POST /stream/timing`. Use the [status fixture](../client/protocol/native-api/tests/fixtures/timing_report.json)
+to discover the caller's single stream or its retained report. Echo the exact
+stream and attachment on start and the returned handle on all subsequent
+operations. Treat them as private. Never save them in an archive. A wait with
+the last revision returns on change or after ten seconds. Keep one outstanding
+wait per device and cancel on exit. Recheck status after any uncertain result.
+
+- Device start includes consent. For PC start, send consent for this stream
+  before contributing rows. Without consent the PC can finish alone.
+- Keep the latest 120 seconds locally. Stop on either end, disconnect or
+  30 minutes. Use the returned origins to map each epoch and path to a segment
+  and subtract its wire number modulo 2³². A clock reset requests a fresh segment
+  with the previous segment number. Hold raw wire numbers locally until the
+  first complete picture of a segment supplies its origin. Never pair segments.
+- Use integer microseconds. The PC uses the report start as H₀. For a clock
+  sample measured at C with client minus host offset O, choose a private
+  device origin C₀, send C−C₀ and O + origin.base_us − C₀, and include RTT,
+  age and uncertainty of at least RTT/2. Keep the same C₀ for device rows in
+  that segment. Time columns may be blank. Zero means observed zero.
+- After draining, only in `waiting`, send indexed chunks to
+  `POST /stream/timing/transfer` by native FILE or paired HTTPS. This endpoint
+  accepts only append and fetch. Keep one request outstanding, at most 16 KiB
+  and 64 numeric rows per request. On a busy response back off and resume
+  from `next`. Start at zero, sorted by segment and picture or sample time,
+  within the inclusive `first` and `last` picture keys. The final chunk sets
+  `finished` to the recorder loss count. A missing acknowledgment can be retried.
+- After 15 seconds the owner can request `host_only` or keep waiting. Once
+  ready, fetch by byte offset until `bytes` is reached. Each reply is at most
+  16 KiB. Failed builds allow retry. Discard and expiry remove the private
+  memory copy. One capture can run at a time, with one job per owner and
+  at most eight outstanding jobs. Pickup expires 30 minutes after stop.
+  Unpairing or withdrawing permissions invalidates the grant.
+
+The ZIP contains only fixed names and numeric timing data. Stop codes 1, 2
+and 3 mean manual, deadline and stream end. Partial codes 1, 2 and 3 mean no
+consent response, declined and PC-only pickup. Codes 4 and 5 indicate a missing
+device prefix or a missing tail. Errors use `permission_required`,
+`invalid_request`, `session_busy` and `temporarily_unavailable`. Use
+`python3 rust/release/timing_report.py stream-timing.zip --json report.json`.

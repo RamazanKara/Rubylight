@@ -424,6 +424,7 @@ impl Host {
             *epoch = epoch.wrapping_add(1);
         }
         drop((agents, state, epochs));
+        self.timing_reports.revoke(client_id);
         // A damaged wake-relay file must never stop unpairing a device.
         if !removed.is_empty()
             && let Err(error) = crate::wake_relay::reconcile_paired(self, true)

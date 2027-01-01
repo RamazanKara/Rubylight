@@ -179,6 +179,7 @@ fn a_pyrowave_picture_yields_host_timing_stages_and_a_record_row() {
     assert_eq!(performance["stages"]["frames"], 1);
     let sample = session.timing_report.drain(7).next().unwrap();
     assert!(sample.stamps.is_some());
+    assert_eq!((sample.bytes, sample.kind), (3000, 1));
     let row = rows.try_recv().unwrap();
     assert_eq!(row.wire_frame, 1);
     assert!(row.rtp_us.abs_diff(494_000) <= 12, "{}", row.rtp_us);

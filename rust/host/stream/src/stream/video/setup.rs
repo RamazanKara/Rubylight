@@ -495,10 +495,11 @@ impl SessionThread<'_> {
         let start_qpc_ms = butterpollo_win_graphics::timing::qpc_ms();
         *s.media_epoch.write().unwrap() = Some(start);
         // Present times come from ETW only if the stamper really has a tracker.
-        let mut present_stamper = (prepared.capture() == "wgc").then(butterpollo_win_graphics::present_timing::Stamper::default);
+        let report_capture = prepared.capture();
+        let mut present_stamper = (report_capture == "wgc").then(butterpollo_win_graphics::present_timing::Stamper::default);
         let tracks_presents = present_stamper.as_ref().is_some_and(|stamper| stamper.tracks_presents());
         s.timing_report.game_present.store(tracks_presents, Ordering::Relaxed);
-        s.timing_report.capture.store(match prepared.capture() {
+        s.timing_report.capture.store(match report_capture.as_str() {
             "wgc"=>1,"dda"|"ddx"|"dxgi"=>2,"idd-push"=>3,_=>0,
         }, Ordering::Relaxed);
         // The opt-in host-side record: off, and no thread or file, unless the
@@ -508,7 +509,7 @@ impl SessionThread<'_> {
             &s.launch.id,
             butterpollo_media_policy::timing_record::Meta {
                 codec: butterpollo_media_policy::timing_record::codec_name(s.config.codec),
-                capture: prepared.capture().to_string(),
+                capture: report_capture,
                 present_source: butterpollo_media_policy::timing_record::present_source(tracks_presents),
                 media_epoch_qpc_ms: start_qpc_ms,
             },

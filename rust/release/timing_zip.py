@@ -1,4 +1,4 @@
-"""Read a bounded timing archive in memory. All deltas except network_last use one clock."""
+"""Read a bounded timing archive in memory. Only the two network estimates cross clocks."""
 import bisect
 import json
 import re
@@ -9,11 +9,13 @@ from collections import defaultdict
 PICTURE_BYTES = 15 << 18
 MEMBERS = {'host.csv': (57600, PICTURE_BYTES), 'device.csv': (57600, PICTURE_BYTES),
            'clock.csv': (480, 512 << 10), 'seconds.csv': (242, 512 << 10), 'manifest.json': (1, 8192)}
-STAGES = dict(game_us='game present', present_us='capture', acquired_us='acquire', published_us='publish',
+HOST_STAGES = dict(game_us='game present', present_us='capture', acquired_us='acquire', published_us='publish',
               claimed_us='claim', submitted_us='encoder submission', encoded_us='encoding',
-              first_sent_us='first send', last_sent_us='last send', first_packet_us='first packet',
+              first_sent_us='first send', last_sent_us='last send')
+DEVICE_STAGES = dict(first_packet_us='first packet',
               assembled_us='assembly', decoder_in_us='decoder input', decoder_out_us='decode',
               release_us='release', handoff_us='handoff', render_us='render callback')
+STAGES = {**HOST_STAGES, **DEVICE_STAGES}
 
 
 def unique(pairs):
@@ -69,13 +71,25 @@ def load(path):
                     raise ValueError('unsupported timing manifest')
             else:
                 tables[name] = list(parse_csv(name, data))
+    for side in ('host', 'device'):
+        n = len(tables.get(side + '.csv', []))
+        if manifest.get(side + '_rows', n) != n:
+            raise ValueError('incomplete picture table')
+    for name in ('seconds.csv', 'clock.csv'):
+        seen = set()
+        for row in tables.get(name, []):
+            key = row.get('side'), row['segment'], row['at_us']
+            if key in seen:
+                raise ValueError('duplicate sample')
+            seen.add(key)
     return manifest, tables
 
 
 def analyze(segment, hosts, devices, seconds, clocks, complete, summarize):
     clocks.sort(key=lambda c: c['at_us'])
     times = [c['at_us'] for c in clocks]
-    intervals, events, delay, bounds = defaultdict(list), [], [], []
+    intervals, events, bounds = defaultdict(list), [], []
+    network_first, network_last, losses = [], [], []
     keys = sorted(hosts.keys() | devices.keys())
     previous, stamps = None, {}
     pairs = absent = unassembled = dropped = skipped = repaired = overlap = 0
@@ -90,17 +104,28 @@ def analyze(segment, hosts, devices, seconds, clocks, complete, summarize):
         overlap += int('first_sent_us' in h and h.get('encoded_us', 0) > h['first_sent_us'])
         if sent and complete and d.get('outcome') == 2 and 'assembled_us' not in d and d.get('missing', 0):
             unassembled += 1
-        if sent and 'assembled_us' in d:
-            at = d['assembled_us']
+            losses.append(dict(picture=n, reason='was sent but never assembled', at_us=h['last_sent_us']))
+        elif d.get('outcome') == 2:
+            checkpoint = next((name for k, name in reversed(DEVICE_STAGES.items()) if k in d), None)
+            reason = 'was dropped by the device' + (f' after {checkpoint}' if checkpoint else '')
+            losses.append(dict(picture=n, reason=reason, at_us=d.get('first_packet_us')))
+        elif h.get('outcome') == 3:
+            losses.append(dict(picture=n, reason='was abandoned by the PC', at_us=h.get('first_sent_us')))
+        for start, end, delays in [('first_sent_us', 'first_packet_us', network_first),
+                                   ('last_sent_us', 'assembled_us', network_last)]:
+            if not sent or start not in h or end not in d:
+                continue
+            at = d[end]
             i = bisect.bisect_right(times, at) - 1
             if i >= 0:
                 c = clocks[i]
                 age = c['age_us'] + at - times[i]
                 if age <= 8_000_000 and max(c['rtt_us'], c['uncertainty_us']) <= 1_000_000:
-                    delay.append(at - c['offset_us'] - h['last_sent_us'])
+                    delays.append(at - c['offset_us'] - h[start])
                     # 50 us/s drift in addition to the estimator's bound.
                     bounds.append(max(c['rtt_us'] / 2, c['uncertainty_us']) + age / 20000)
-        current = {k: source[k] for k, source in zip(STAGES, [h]*9 + [d]*7) if k in source}
+        current = {k: h[k] for k in HOST_STAGES if k in h}
+        current.update({k: d[k] for k in DEVICE_STAGES if k in d})
         if h.get('outcome') in (2, 3) or d.get('outcome') == 5:
             current.clear()
         if d.get('outcome') != 1:
@@ -127,17 +152,18 @@ def analyze(segment, hosts, devices, seconds, clocks, complete, summarize):
         if first:
             hitches.append(dict(picture=n, at_us=current[first], first=first, intervals_us=gaps,
                                 repaired=devices.get(n, {}).get('repaired')))
-    return dict(segment=segment, paired=pairs, pictures=len(keys), no_device_record=absent, unassembled=unassembled,
+    return dict(segment=segment, paired=pairs, abandoned=sum(h['outcome'] == 3 for h in hosts.values()), pictures=len(keys), no_device_record=absent, unassembled=unassembled,
                 dropped=dropped, skipped=skipped, repaired=repaired, overlap=overlap, game='game_us' in intervals,
                 shown_over_median=sum(x > shown_median + 5000 for x in shown) if shown else 0,
                 intervals={k: summarize(v) for k, v in intervals.items()}, events=hitches,
-                network_last=summarize(delay) if delay else None, uncertainty_us=max(bounds, default=None))
+                losses=losses, network_first=summarize(network_first) if network_first else None,
+                network_last=summarize(network_last) if network_last else None, uncertainty_us=max(bounds, default=None))
 
 
 def read(path, summarize):
     try:
         manifest, tables = load(path)
-    except (zipfile.BadZipFile, RuntimeError, EOFError, OverflowError) as error:
+    except (zipfile.BadZipFile, RuntimeError, EOFError, OverflowError, NotImplementedError) as error:
         raise ValueError('invalid timing archive') from error
     grouped = defaultdict(lambda: ({}, {}, [], []))
     ends = []
@@ -146,6 +172,8 @@ def read(path, summarize):
             ends.append(name[:-4])
         for row in tables.get(name, []):
             target = grouped[row['segment']][i]
+            if len(grouped) > 64:
+                raise ValueError('too many timing segments')
             if i >= 2:
                 target.append(row)
             elif row['picture'] in target:
@@ -155,7 +183,7 @@ def read(path, summarize):
     complete = all(manifest.get(k) == 0 for k in ('host_lost', 'device_lost')) and not manifest.get('partial')
     segments = [analyze(k, *v, complete, summarize) for k, v in sorted(grouped.items()) if v[0] or v[1]]
     totals = {k: sum(s[k] for s in segments) for k in ('paired', 'pictures', 'no_device_record', 'unassembled',
-                                                        'dropped', 'skipped', 'repaired', 'overlap')}
+                                                        'dropped', 'skipped', 'repaired', 'overlap', 'abandoned')}
     return dict(manifest=manifest, ends=ends, segments=segments, **totals)
 
 
@@ -164,16 +192,26 @@ def display(report):
     print(f"Included {' and '.join(report['ends'])}. Paired {report['paired']} of {report['pictures']} pictures.")
     print(f"Recorder losses, PC {m.get('host_lost', '?')}, device {m.get('device_lost', '?')}. "
           f"{report['no_device_record']} sent with no device record.")
-    print(f"{report['dropped']} device drops, {report['skipped']} skipped, {report['repaired']} needed repair.")
+    print(f"{report['abandoned']} abandoned on the PC, {report['dropped']} device drops, {report['skipped']} skipped, {report['repaired']} needed repair.")
+    if m.get('partial'):
+        print({1: 'No device consent response.', 2: 'Device declined.', 3: 'PC-only pickup.',
+               4: 'Device joined after recording began.', 5: 'Incomplete device coverage.'}
+              .get(m['partial'], 'Incomplete coverage.'))
+    if m.get('quota'):
+        print('The size limit shortened the window.')
     if report['unassembled']:
         print(f"{report['unassembled']} sent but never assembled.")
     if report['overlap']:
         print('Sending overlapped encoding on some pictures.')
+    if not report['segments']:
+        print('No completed pictures in the window.')
     for s in report['segments']:
         print(f"Segment {s['segment']}.", end=' ')
-        if s['network_last']:
-            print(f"Last send to assembly median {s['network_last']['median_ms']:.2f} ms, "
-                  f"uncertainty up to ±{s['uncertainty_us']/1000:.3f} ms including drift.")
+        if s['uncertainty_us'] is not None:
+            for name, label in [('network_first', 'First send to first arrival'), ('network_last', 'Last send to assembly')]:
+                if s[name]:
+                    print(f"{label} median {s[name]['median_ms']:.2f} ms.", end=' ')
+            print(f"Clock uncertainty up to ±{s['uncertainty_us']/1000:.3f} ms including drift.")
         else:
             print('No bounded clock match. Showing same-clock intervals only.')
         if not s['game']:
@@ -182,6 +220,8 @@ def display(report):
               "A callback does not confirm scanout.")
         for k, values in s['intervals'].items():
             print(f"{STAGES[k]:20} p50 {values['median_ms']:.2f} p95 {values['p95_ms']:.2f} p99 {values['p99_ms']:.2f} ms")
+        for loss in s['losses'][:5]:
+            print(f"Picture {loss['picture']} {loss['reason']}.")
         for event in sorted(s['events'], key=lambda e: -max(e['intervals_us'].values()))[:5]:
             gaps = event['intervals_us']
             print(f"At {event['at_us']/1e6:.3f} s, picture {event['picture']}, first long interval at "

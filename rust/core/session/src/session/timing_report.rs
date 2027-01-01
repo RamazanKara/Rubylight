@@ -1,53 +1,4 @@
 //! Numeric, nonblocking picture tap shared by GameStream and native.
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::hint::black_box;
-
-    #[test]
-    fn timing_report_no_queue_until_start_and_no_wait_for_consumer() {
-        let tap = Tap::default();
-        tap.record(|| panic!("off"));
-        assert!(tap.queue.get().is_none());
-        tap.begin(1);
-        for _ in 0..=CAPACITY {
-            tap.record(|| Sample::test(Instant::now()));
-        }
-        tap.end(1);
-        assert_eq!(tap.lost(), 1);
-        assert_eq!(tap.drain(1).count(), CAPACITY);
-        tap.record(|| panic!("after stop"));
-    }
-
-    #[ignore = "release microbenchmark"]
-    #[test]
-    fn timing_report_tap_cost() {
-        let tap = Tap::default();
-        let sample = Sample::test(Instant::now());
-        for active in [false, true] {
-            if active {
-                tap.begin(1);
-            }
-            let mut timings = vec![];
-            for _ in 0..2000 {
-                let start = Instant::now();
-                for _ in 0..512 {
-                    black_box(&tap).record(|| black_box(sample));
-                }
-                timings.push(start.elapsed().as_nanos());
-                if active {
-                    assert_eq!(tap.drain(1).count(), 512);
-                }
-            }
-            timings.sort_unstable();
-            println!(
-                "active={active} median ns/picture {}",
-                timings[1000] as f64 / 512.
-            );
-        }
-    }
-}
-
 use butterpollo_media_policy::performance::Stamps;
 use concurrent_queue::ConcurrentQueue;
 use std::{
@@ -101,6 +52,9 @@ pub struct Tap {
     generation: AtomicU64,
     lost: AtomicU64,
     pub attachment: AtomicU64,
+    /// Numeric five-second aggregates copied by the existing statistics worker.
+    pub recent: OnceLock<ConcurrentQueue<(Instant, Second)>>,
+    pub consent: AtomicU32,
 
     pub game_present: AtomicBool,
     pub capture: AtomicU32,
@@ -114,6 +68,8 @@ impl Tap {
             .queue
             .get_or_init(|| ConcurrentQueue::bounded(CAPACITY));
         while q.pop().is_ok() {}
+        let recent = self.recent.get_or_init(|| ConcurrentQueue::bounded(2));
+        while recent.pop().is_ok() {}
         self.lost.store(0, Ordering::Relaxed);
         self.generation.store(id, Ordering::Release);
     }
@@ -146,5 +102,127 @@ impl Tap {
         std::iter::from_fn(|| q.pop().ok())
             .take(CAPACITY)
             .filter_map(move |(g, row)| (g == id).then_some(row))
+    }
+}
+
+use rubylight_native_api::timing_report::*;
+
+/// The transport cannot submit CSV bytes or an arbitrary file. Validate the
+/// whole chunk before advancing any cursor, including across a reconnect.
+#[derive(Default)]
+pub struct Upload {
+    pub pictures: Vec<Device>,
+    pub clocks: Vec<Clock>,
+    pub seconds: Vec<Second>,
+    pub lost: u32,
+}
+impl Upload {
+    pub fn append(&mut self, chunk: Chunk, status: &mut Status) -> bool {
+        if chunk.index < status.next {
+            return true;
+        }
+        let size = chunk.pictures.len() + chunk.clocks.len() + chunk.seconds.len();
+        if chunk.index != status.next
+            || size > CHUNK_ROWS
+            || (size == 0 && chunk.finished.is_none())
+            || self.pictures.len() + chunk.pictures.len() > MAX_PICTURES
+            || self.clocks.len() + chunk.clocks.len() > MAX_CLOCKS
+            || self.seconds.len() + chunk.seconds.len() > MAX_SECONDS
+        {
+            return false;
+        }
+        let known = |n| status.origins.iter().any(|o| o.segment == n);
+        let mut last = self.pictures.last().map(|r| (r.segment, r.picture));
+        for r in &chunk.pictures {
+            let k = (r.segment, r.picture);
+            if !r.valid()
+                || !known(r.segment)
+                || last.is_some_and(|p| p >= k)
+                || status.first.is_none_or(|first| k < first)
+                || status.last.is_none_or(|end| k > end)
+                || (r.render_us.is_some() && r.outcome != 1)
+            {
+                return false;
+            }
+            last = Some(k);
+        }
+        let mut last = self.clocks.last().map(|r| (r.segment, r.at_us));
+        for r in &chunk.clocks {
+            let k = (r.segment, r.at_us);
+            if !r.valid()
+                || !known(r.segment)
+                || last.is_some_and(|p| p >= k)
+                || r.uncertainty_us * 2 < r.rtt_us
+            {
+                return false;
+            }
+            last = Some(k);
+        }
+        let mut last = self.seconds.last().map(|r| (r.segment, r.at_us));
+        for r in &chunk.seconds {
+            let k = (r.segment, r.at_us);
+            if !r.valid() || r.side != 1 || !known(r.segment) || last.is_some_and(|p| p >= k) {
+                return false;
+            }
+            last = Some(k);
+        }
+        self.pictures.extend(chunk.pictures);
+        self.clocks.extend(chunk.clocks);
+        self.seconds.extend(chunk.seconds);
+        status.next += 1;
+        if let Some(lost) = chunk.finished {
+            self.lost = lost;
+            status.phase = Phase::Preparing;
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::hint::black_box;
+
+    #[test]
+    fn timing_report_no_queue_until_start_and_no_wait_for_consumer() {
+        let tap = Tap::default();
+        tap.record(|| panic!("off"));
+        assert!(tap.queue.get().is_none());
+        tap.begin(1);
+        for _ in 0..=CAPACITY {
+            tap.record(|| Sample::test(Instant::now()));
+        }
+        tap.end(1);
+        assert_eq!(tap.lost(), 1);
+        assert_eq!(tap.drain(1).count(), CAPACITY);
+        tap.record(|| panic!("after stop"));
+    }
+
+    #[ignore = "release microbenchmark"]
+    #[test]
+    fn timing_report_tap_cost() {
+        let tap = Tap::default();
+        let sample = Sample::test(Instant::now());
+        for active in [false, true] {
+            if active {
+                tap.begin(1);
+            }
+            let mut timings = vec![];
+            for _ in 0..2000 {
+                let start = Instant::now();
+                for _ in 0..512 {
+                    black_box(&tap).record(|| black_box(sample));
+                }
+                timings.push(start.elapsed().as_nanos());
+                if active {
+                    assert_eq!(tap.drain(1).count(), 512);
+                }
+            }
+            timings.sort_unstable();
+            println!(
+                "active={active} median ns/picture {}",
+                timings[1000] as f64 / 512.
+            );
+        }
     }
 }

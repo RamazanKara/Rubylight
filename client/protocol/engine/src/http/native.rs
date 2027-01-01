@@ -38,6 +38,9 @@ use std::time::Duration;
 
 #[path = "native_dvr.rs"]
 mod native_dvr;
+#[path = "native_timing.rs"]
+mod native_timing;
+pub use native_timing::TimingReply;
 
 /// The part of `GET /session` Microphone only reads.
 #[derive(Deserialize)]

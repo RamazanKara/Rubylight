@@ -81,7 +81,7 @@ row!(Second {segment:SEGMENT,side:FLAG,at_us:STAMP}
     jitter_us:COUNT,queue_us:COUNT,grants:COUNT,drops:COUNT,lost:COUNT,unrepaired:COUNT,
     parity:COUNT,resends:COUNT,key_requests:COUNT,audio_block_us:COUNT,buffer_target_us:COUNT,
     buffer_us:COUNT,underruns:COUNT,concealed:COUNT,mute:FLAG,av_drift_us:STAMP,
-    input_p50_us:COUNT,input_p95_us:COUNT,ack_p50_us:COUNT,ack_p95_us:COUNT,
+    input_p50_us:COUNT,input_p95_us:COUNT,input_p99_us:COUNT,ack_p50_us:COUNT,ack_p95_us:COUNT,
     retries:COUNT,applied:COUNT,cpu:(0,100),gpu:(0,100),thermal:CODE,battery:(0,10),
     charging:FLAG,age_us:COUNT,flags:SEGMENT);
 
@@ -93,10 +93,97 @@ impl Clock {
             .offset_us
             .checked_add(host_base)?
             .checked_sub(client_base)?;
-        self.uncertainty_us = self.uncertainty_us.max((self.rtt_us + 1) / 2);
+        self.uncertainty_us = self.uncertainty_us.max(self.rtt_us.checked_add(1)? / 2);
         self.valid().then_some(())
     }
 }
+
+/// Private exchange only. Never a member of the archive.
+pub const MAX_ORIGINS: usize = 64;
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Origin {
+    pub segment: i64,
+    pub wire: u32,
+    pub epoch: u16,
+    pub path: u32,
+    pub base_us: i64,
+    pub at_us: i64,
+}
+
+/// A request on either paired transport. Status can discover the caller's
+/// only foreground stream. Every mutation names that exact stream.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    pub version: u8,
+    pub stream: String,
+    pub attachment: u64,
+    pub handle: u64,
+    pub action: Action,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Action {
+    Status,
+    Wait { revision: u64 },
+    Start,
+    Consent { include: bool },
+    Reset { segment: i64 },
+    Stop,
+    Append(Chunk),
+    HostOnly,
+    Retry,
+    Fetch { offset: u32 },
+    Discard,
+}
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Chunk {
+    pub index: u32,
+    #[serde(default)]
+    pub pictures: Vec<Device>,
+    #[serde(default)]
+    pub clocks: Vec<Clock>,
+    #[serde(default)]
+    pub seconds: Vec<Second>,
+    /// Present only on the last chunk, including a zero-loss transfer.
+    pub finished: Option<u32>,
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    Idle,
+    Recording,
+    Draining,
+    Waiting,
+    Preparing,
+    Ready,
+    Failed,
+    #[serde(other)]
+    Unknown,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Status {
+    pub stream: String,
+    pub attachment: u64,
+    pub revision: u64,
+    pub handle: u64,
+    pub phase: Phase,
+    pub consent: Option<bool>,
+    pub elapsed_ms: u32,
+    pub remaining_ms: u32,
+    pub stop: u8,
+    pub partial: u8,
+    pub host_only: bool,
+    pub origins: Vec<Origin>,
+    pub first: Option<(i64, i64)>,
+    pub last: Option<(i64, i64)>,
+    pub next: u32,
+    pub bytes: u32,
+}
+pub const CONTROL: &str = "/api/native/v1/stream/timing";
+pub const TRANSFER: &str = "/api/native/v1/stream/timing/transfer";
+pub const FETCH_BYTES: usize = 16 * 1024;
 
 #[cfg(test)]
 mod tests {
@@ -124,16 +211,4 @@ mod tests {
     fn serde_json_for_test() -> Result<Device, serde_json::Error> {
         serde_json::from_str(r#"{"segment":0,"picture":0,"outcome":1,"name":"MARKER"}"#)
     }
-}
-
-/// Private exchange only. Never a member of the archive.
-pub const MAX_ORIGINS: usize = 64;
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub struct Origin {
-    pub segment: i64,
-    pub wire: u32,
-    pub epoch: u16,
-    pub path: u32,
-    pub base_us: i64,
-    pub at_us: i64,
 }

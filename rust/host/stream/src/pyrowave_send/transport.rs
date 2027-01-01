@@ -318,8 +318,8 @@ pub(super) fn run(
                     stamps: None,
                     first: first_sent,
                     rtp: Some(frame.timestamp),
-                    bytes: sent,
-                    kind: 1,
+                    bytes: frame.payload_bytes,
+                    kind: frame.kind,
                     abandoned: true,
                     shards: None,
                 });
@@ -379,8 +379,8 @@ pub(super) fn run(
                 stamps,
                 first: first_sent,
                 rtp: Some(frame.timestamp),
-                bytes: sent,
-                kind: 1,
+                bytes: frame.payload_bytes,
+                kind: frame.kind,
                 abandoned: frame_drops.dropped != 0,
                 shards: None,
             });

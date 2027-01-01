@@ -80,7 +80,7 @@ pub use identity::ClientIdentity;
 pub use internet_play::{InternetPlay, MAX_INTERNET_PLAY_BYTES, merge_pending_networks};
 pub use native::{
     AddedGame, FilePermissions, GameExtra, MovedTo, NativeCapabilities, NativeLibrary, PlayingOn,
-    StreamMove,
+    StreamMove, TimingReply,
 };
 pub use network_path::{MAX_NETWORK_PATH_BYTES, NetworkPath};
 pub use pairing::{PairFailure, PairResult, PairStep};

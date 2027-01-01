@@ -29,6 +29,7 @@ mod power;
 mod privacy_curtain;
 mod quick_suspend;
 pub mod radeon;
+mod timing_report;
 mod usb_attach;
 mod usb_setup;
 pub mod wake;
@@ -166,6 +167,11 @@ fn registered(visit: impl FnMut(&str)) -> Router<Shared> {
         .route(&path("/capabilities"), get(capabilities))
         .route(&path("/library"), get(core_routes::library))
         .route(&path("/library/update"), post(game_updates::update))
+        .route(&path("/stream/timing"), post(timing_report::handle))
+        .route(
+            &path("/stream/timing/transfer"),
+            post(timing_report::handle),
+        )
         .route(&path("/session"), get(core_routes::session))
         .route(&path("/session/disconnect"), post(core_routes::disconnect))
         .route(&path("/session/end"), post(core_routes::end))
@@ -482,9 +488,22 @@ pub(super) async fn expect_empty_body(request: Request) -> Result<(), Failure> {
         .map_err(|error| invalid(&format!("The body is not a JSON object: {error}.")))
 }
 
-async fn capabilities(State(h): State<Shared>, Extension(c): Extension<Connection>) -> Reply {
+async fn capabilities(
+    State(h): State<Shared>,
+    Extension(c): Extension<Connection>,
+    uri: axum::http::Uri,
+) -> Reply {
     let client = caller(&h, &c)?;
     let mut caps = build_capabilities(&h, &client).await;
+    if uri
+        .query()
+        .is_some_and(|q| q.split('&').any(|p| p == "timing_v1=1"))
+        && !c.second_screen
+        && !guest(&h, &client)
+        && require_view_or_launch(&client).is_ok()
+    {
+        caps.features.push(feature::TIMING_REPORT.into());
+    }
     if h.workspaces.get().is_some() && client.allows(VIEW) && !c.second_screen {
         let (catalog, control) = tokio::task::spawn_blocking(move || {
             (

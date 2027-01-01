@@ -1,4 +1,11 @@
 2027-01-01 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, formerly
+Butterpollo) added timing report negotiation in client/app/src/main/java/com/limelight/
+nvstream/http/HostCapabilities.java and client/protocol/engine/src/http/mod.rs
+(Moonlight Android, Cameron Gutman and contributors, GPL-3.0), and a timing tap in
+rust/host/stream/src/pyrowave_send/transport.rs (joemossjr16's PyroWave protocol,
+credited below).
+
+2027-01-01 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, formerly
 Butterpollo) shared the semantic input drain with native Play in client/protocol/
 engine/src/input/{queue.rs,queue/poll.rs} and gamestream/src/input/{encoder.rs,queue/tests.rs}.
 The moonlight-common-c credits below (Cameron Gutman and contributors, GPL-3.0) apply.

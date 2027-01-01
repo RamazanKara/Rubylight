@@ -6,13 +6,7 @@ use rubylight_native_api::timing_report::*;
 use std::io::{Cursor, Write};
 use zip::{ZipWriter, write::SimpleFileOptions};
 
-#[derive(Default)]
-pub struct Upload {
-    pub pictures: Vec<Device>,
-    pub clocks: Vec<Clock>,
-    pub seconds: Vec<Second>,
-    pub lost: u32,
-}
+pub use butterpollo_session::session::timing_report::Upload;
 
 #[derive(Default, Clone, Copy)]
 pub struct Meta {
@@ -65,8 +59,8 @@ pub fn build(w: &Window, upload: Option<&Upload>, meta: Meta) -> Result<Vec<u8>>
             .map(|r| ((r.segment, r.picture), r.line()))
     };
     let host = || w.rows.iter().rev().map(|(_, r)| (key(r), r.line()));
-    let (mut h_csv, h_cut, h_lost) = tail(Host::header(), host());
-    let (mut d_csv, d_cut, d_lost) = tail(Device::header(), device());
+    let (mut h_csv, h_cut, _) = tail(Host::header(), host());
+    let (mut d_csv, d_cut, _) = tail(Device::header(), device());
     let cut = h_cut.max(d_cut);
     if cut > h_cut {
         h_csv = tail(Host::header(), host().take_while(|(k, _)| Some(*k) >= cut)).0;
@@ -78,6 +72,10 @@ pub fn build(w: &Window, upload: Option<&Upload>, meta: Meta) -> Result<Vec<u8>>
         )
         .0;
     }
+    let host_rows = h_csv.matches('\n').count() - 1;
+    let device_rows = d_csv.matches('\n').count() - 1;
+    let h_lost = w.rows.len() - host_rows;
+    let d_lost = d.pictures.len() - device_rows;
     let mut seconds = Second::header();
     for s in w.seconds.iter().chain(&d.seconds) {
         seconds.push_str(&s.line());
@@ -102,10 +100,12 @@ pub fn build(w: &Window, upload: Option<&Upload>, meta: Meta) -> Result<Vec<u8>>
         "stop":meta.stop,"partial":meta.partial,"quota":u8::from(cut.is_some()),
         "host_lost":w.lost+meta.overflow+h_lost as u64,"device_lost":u64::from(d.lost)+d_lost as u64,
         "device":u8::from(upload.is_some()),"clock":u8::from(!d.clocks.is_empty()),
-        "host_rows":h_csv.matches('\n').count()-1,"device_rows":d_csv.matches('\n').count()-1
+        "host_rows":host_rows,"device_rows":device_rows
     }))?;
     let mut buffer = Vec::new();
-    buffer.try_reserve_exact(ZIP_BYTES)?;
+    let capacity = h_csv.len() + d_csv.len() + manifest.len() + seconds.len() + clocks.len() + 1024;
+    ensure!(capacity <= ZIP_BYTES);
+    buffer.try_reserve_exact(capacity)?;
     let mut zip = ZipWriter::new(Cursor::new(buffer));
     let options = SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Stored)
@@ -127,4 +127,19 @@ pub fn build(w: &Window, upload: Option<&Upload>, meta: Meta) -> Result<Vec<u8>>
     ensure!(bytes.len() <= ZIP_BYTES);
     bytes.shrink_to_fit();
     Ok(bytes)
+}
+
+#[test]
+fn timing_report_quota_accepts_an_exact_last_line_and_never_part_of_another() {
+    let header = String::from("a\n");
+    let rows = [
+        ((0, 2), "1\n".to_string()),
+        ((0, 1), "2".repeat(PICTURE_BYTES - 5) + "\n"),
+        ((0, 0), "3\n".into()),
+    ];
+    let (csv, cut, lost) = tail(header, rows.into_iter());
+    assert_eq!(csv.len(), PICTURE_BYTES);
+    assert_eq!(cut, Some((0, 1)));
+    assert_eq!(lost, 1);
+    assert!(csv.ends_with("\n1\n"));
 }

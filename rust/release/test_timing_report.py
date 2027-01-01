@@ -711,8 +711,8 @@ class TimingZip(Temporary):
         self.path = self.directory / 'stream-timing.zip'
         self.manifest = dict(major=1, host_lost=0, device_lost=0, stop=1)
         self.files = {
-            'host.csv': 'segment,picture,present_us,last_sent_us,outcome,added\n'
-                        '0,0,0,1000,1,7\n0,1,10000,11000,1,8\n0,2,20000,21000,1,8\n',
+            'host.csv': 'segment,picture,present_us,last_sent_us,outcome,first_sent_us\n'
+                        '0,0,0,1000,1,500\n0,1,10000,11000,1,10500\n0,2,20000,21000,1,20500\n',
             'device.csv': 'segment,picture,first_packet_us,assembled_us,render_us,outcome,repaired,missing\n'
                           '0,0,2100,3100,5000,1,0,0\n0,1,12100,13100,15000,1,0,0\n'
                           '0,2,22100,23100,25000,1,0,0\n',
@@ -739,6 +739,7 @@ class TimingZip(Temporary):
         segment = report['segments'][0]
         self.assertEqual(segment['events'], [])
         self.assertEqual(segment['network_last']['median_ms'], 2)
+        self.assertEqual(segment['network_first']['median_ms'], 1.5)
         self.assertGreater(segment['uncertainty_us'], 100)
         self.files['device.csv'] = self.files['device.csv'].replace('23100,25000,1,0', '43100,45000,1,2')
         s = self.read()['segments'][0]
@@ -750,6 +751,7 @@ class TimingZip(Temporary):
     def test_missing_skipped_dropped_overflow(self):
         self.files['device.csv'] = self.files['device.csv'].replace('22100,23100,25000,1,0,0', '22100,,,2,0,3')
         self.assertEqual(self.read()['unassembled'], 1)
+        self.assertIn('Picture 2 was sent but never assembled', self.text)
         self.manifest['device_lost'] = 1
         self.assertEqual(self.read()['unassembled'], 0)
         self.manifest['device_lost'] = 0
@@ -793,6 +795,10 @@ class TimingZip(Temporary):
         self.write()
         bad()
         self.manifest['major'] = 1
+        self.manifest['host_rows'] = 4
+        self.write()
+        bad()
+        del self.manifest['host_rows']
         for key, data in [('extra', 'x'), ('../host.csv', 'x'), ('device.csv', 'x' * (4 << 20)),
                           ('clock.csv', self.files['clock.csv'] + '0,1,1,2,3,4\n' * 481),
                           ('device.csv', self.files['device.csv'] + '0,2,1,2,3,1,0,0\n'),

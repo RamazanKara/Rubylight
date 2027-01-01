@@ -12,8 +12,10 @@ pub struct Window {
     pub origins: VecDeque<Origin>,
     pub lost: u64,
     pub segment: i64,
+    pub reset: Option<Instant>,
     previous: [u64; 7],
     last_second: i64,
+    sent_in_window: i64,
 }
 
 fn micros(at: Instant, start: Instant) -> i64 {
@@ -33,8 +35,10 @@ impl Window {
             origins: VecDeque::new(),
             lost: 0,
             segment: 0,
+            reset: None,
             previous: [0; 7],
             last_second: 0,
+            sent_in_window: 0,
         }
     }
     pub fn start_counts(&mut self, s: &Session) {
@@ -53,15 +57,21 @@ impl Window {
         }
     }
     pub fn add(&mut self, r: Sample, game: bool) {
-        let us = |i| micros(i, self.start);
+        let origin = self.start;
+        let us = |i| micros(i, origin);
         let at = us(r.at);
         if !(0..=DEADLINE_US).contains(&at) {
             return;
         }
         self.expire(at);
         let base_us = micros(self.start, r.clock);
+        // The worker can drain both sides of a clock reset in one batch.
+        let reset = self.reset.is_some_and(|boundary| r.at >= boundary);
+        if reset {
+            self.reset = None;
+        }
         if let Some(o) = self.origins.back()
-            && (o.epoch != r.epoch || o.path != r.path || o.base_us != base_us)
+            && (reset || o.epoch != r.epoch || o.path != r.path || o.base_us != base_us)
         {
             self.segment += 1;
         }
@@ -132,6 +142,7 @@ impl Window {
             self.rows.pop_front();
             self.lost += 1;
         }
+        self.sent_in_window += i64::from(!r.abandoned);
         self.rows.push_back((at, h));
     }
 
@@ -143,7 +154,9 @@ impl Window {
         }
         let at = micros(now, self.start).min(DEADLINE_US);
         self.expire(at);
-        if at - self.last_second < 1_000_000 && !final_tick {
+        if (at - self.last_second < 1_000_000 && !final_tick)
+            || (at == self.last_second && !self.seconds.is_empty())
+        {
             return;
         }
         let current = counts(s);
@@ -157,6 +170,11 @@ impl Window {
             recovery,
         ] = std::array::from_fn(|i| Some(current[i].saturating_sub(self.previous[i]) as i64));
         self.previous = current;
+        let observed = std::mem::take(&mut self.sent_in_window);
+        let sent = match s.launch.transport {
+            super::Transport::Native => Some(observed),
+            _ => sent,
+        };
         let mode = s.stream_mode();
         let c = &s.config;
         let refresh = s.measured_refresh_mhz.load(Relaxed);
@@ -170,6 +188,15 @@ impl Window {
             "videotoolbox" => Some(6),
             _ => None,
         });
+        let mut recent = Second::default();
+        if let Some(q) = s.timing_report.recent.get() {
+            while let Ok((end, row)) = q.pop() {
+                if end >= self.start && end <= now {
+                    recent = row;
+                    recent.age_us = Some(micros(now, end));
+                }
+            }
+        }
         let row = Second {
             at_us: at,
             segment: self.segment,
@@ -200,7 +227,7 @@ impl Window {
             packet_size: Some(c.packet_size as i64),
             audio_block_us: Some(i64::from(c.audio_packet_ms) * 1000),
             link: s.client_wireless().then_some(1),
-            ..Default::default()
+            ..recent
         };
         if self.seconds.len() == MAX_SECONDS {
             self.seconds.pop_front();

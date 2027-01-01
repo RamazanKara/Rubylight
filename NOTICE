@@ -1021,6 +1021,8 @@ checksum is the standard CRC-32, written independently. Its macOS Bluetooth HID 
 and the Universal macOS .dmg packaging script (client/protocol/desktop/package-macos-universal.py)
 draw on Moonlight V+ PC (https://github.com/qiin2333/moonlight-qt, GPL-3.0, PRs #250, #316,
 #326 and #334). Used here under GPL-3.0.
+2027-01-01 — Rubylight (https://github.com/RamazanKara/Rubylight, formerly Butterpollo)
+also signs Nightjar's local assistant helper in that universal packaging script.
 Its paired haptics for Macs (two blocks in report 0x32, added on 2026-12-31) are Rubylight's own
 code; nothing below was copied. That a Mac's link takes only about 45 reports a second, the
 measurements and the idea to put two blocks into the 142-byte report are Benja444's, whose patch is

@@ -34,7 +34,7 @@ is printed with <=40-line structured failure digests and each check's output in
 <log dir>/<run>/<check>.log with summary.json.
 Stops queueing new checks after failure unless --keep-going. Exits 1 if any check fails.
 """
-import argparse, ast, concurrent.futures, contextlib, dataclasses, datetime, hashlib, itertools, json, os, pathlib, re, shutil, subprocess, sys, tempfile, threading, time, tomllib, uuid
+import argparse, ast, concurrent.futures, contextlib, dataclasses, datetime, hashlib, itertools, json, math, os, pathlib, re, shutil, subprocess, sys, tempfile, threading, time, tomllib, uuid
 import build_lock, code_map, dev_metrics, generated_docs, log_digest
 from build_lock import StageLease, wait_child
 
@@ -1181,7 +1181,7 @@ def claim_slot(lock, root=ROOT, metrics=None):
     owner_file.write_text(os.path.normpath(str(pathlib.Path(root).resolve())), encoding='utf-8')
     claim_target(target, root, previous, since)
     try:
-        build_lock.prune_pool(lock.parent, keep=lock)
+        build_lock.prune_pool(lock.parent, keep=lock, cooldown=build_lock.PRUNE_COOLDOWN_SECONDS)
     except OSError:
         pass
     return target
@@ -1288,6 +1288,33 @@ _SCCACHE_KEEP_ENV = frozenset({
 })
 
 
+LINUX_MIN_SCCACHE_CACHE_SIZE = '80G'
+_LINUX_MIN_SCCACHE_BYTES = 80 * (1024 ** 3)
+_SCCACHE_SIZE_UNITS = {
+    '': 1, 'b': 1,
+    'k': 1024, 'kb': 1000, 'ki': 1024, 'kib': 1024,
+    'm': 1024 ** 2, 'mb': 1000 ** 2, 'mi': 1024 ** 2, 'mib': 1024 ** 2,
+    'g': 1024 ** 3, 'gb': 1000 ** 3, 'gi': 1024 ** 3, 'gib': 1024 ** 3,
+    't': 1024 ** 4, 'tb': 1000 ** 4, 'ti': 1024 ** 4, 'tib': 1024 ** 4,
+}
+
+
+def _sccache_size_bytes(raw):
+    """Parse an sccache size string (e.g. '40G', '80GiB', '120G') into bytes, or None."""
+    if not isinstance(raw, str):
+        return None
+    match = re.fullmatch(r'\s*(\d+(?:\.\d+)?)\s*([A-Za-z]*)\s*', raw)
+    if not match:
+        return None
+    unit = _SCCACHE_SIZE_UNITS.get(match.group(2).lower())
+    if unit is None:
+        return None
+    value = float(match.group(1))
+    if not math.isfinite(value) or value <= 0:
+        return None
+    return int(value * unit)
+
+
 def _ensure_sccache_server(wrapper, env):
     """Best-effort start of the sccache server detached from our process group / Windows job
     object so exiting this dev check never kills a shared sccache server used by concurrent builds.
@@ -1299,7 +1326,9 @@ def _ensure_sccache_server(wrapper, env):
     server_env.setdefault('SCCACHE_IDLE_TIMEOUT', '3600')
     if os.name != 'nt':
         if sys.platform.startswith('linux'):
-            server_env.setdefault('SCCACHE_CACHE_SIZE', '80G')
+            parsed = _sccache_size_bytes(server_env.get('SCCACHE_CACHE_SIZE', ''))
+            if parsed is None or parsed < _LINUX_MIN_SCCACHE_BYTES:
+                server_env['SCCACHE_CACHE_SIZE'] = LINUX_MIN_SCCACHE_CACHE_SIZE
         try:
             subprocess.run([wrapper, '--start-server'], env=server_env, stdin=subprocess.DEVNULL,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

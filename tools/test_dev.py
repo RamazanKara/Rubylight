@@ -728,6 +728,12 @@ class EnvironmentAndNextest(unittest.TestCase):
         self.assertEqual(run_mock.call_args.kwargs['env']['SCCACHE_CACHE_SIZE'], '120G')
         self.assertEqual(run_mock.call_args.kwargs['env']['SCCACHE_IDLE_TIMEOUT'], '600')
 
+        for stale in ('40G', '20G', '512M', 'bogus'):
+            with self.subTest(stale=stale), mock.patch.object(dev.sys, 'platform', 'linux'), \
+                    mock.patch.object(dev.subprocess, 'run') as run_mock:
+                dev._ensure_sccache_server('/usr/bin/sccache', {'SCCACHE_CACHE_SIZE': stale})
+            self.assertEqual(run_mock.call_args.kwargs['env']['SCCACHE_CACHE_SIZE'], '80G')
+
         with mock.patch.object(dev.sys, 'platform', 'darwin'), \
                 mock.patch.object(dev.subprocess, 'run') as run_mock:
             dev._ensure_sccache_server('/opt/homebrew/bin/sccache', {})

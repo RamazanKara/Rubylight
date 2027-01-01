@@ -110,6 +110,13 @@ impl Book {
         let Some(list) = self.devices.get_mut(device_uuid(device)) else {
             return false;
         };
+        if list.iter().any(|s| {
+            s.ticket.seq > seq
+                && same_slot(s.ticket.kind, kind)
+                && !matches!(s.state, State::Opening(_))
+        }) {
+            return false;
+        }
         let Some(start) = list.iter_mut().find(|s| s.ticket.seq == seq) else {
             return false;
         };

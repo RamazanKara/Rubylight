@@ -10,6 +10,7 @@ pub struct Held {
     host: Weak<Host>,
     seat: Seat,
     launch: String,
+    opening: Option<Arc<butterpollo_win_io::process::CommandCancellation>>,
 }
 impl Held {
     pub fn new(host: &Shared, seat: Seat, launch: &str) -> Self {
@@ -17,12 +18,31 @@ impl Held {
             host: Arc::downgrade(host),
             seat,
             launch: launch.into(),
+            opening: host.launch_cancellation(),
         }
     }
 }
 impl Drop for Held {
     fn drop(&mut self) {
         if let Some(h) = self.host.upgrade() {
+            // The helper may already have admitted us when Cancel signals
+            // the start. Do not retain an orphaned seat or private game.
+            if self
+                .opening
+                .as_ref()
+                .is_some_and(|signal| signal.requested())
+                && let Some(player) = h
+                    .nucleus
+                    .player_launches()
+                    .into_iter()
+                    .find(|p| p.session == self.seat.session && p.id == self.launch)
+            {
+                if player.background {
+                    h.nucleus.end(player.session);
+                } else {
+                    h.nucleus.release_coop(&player);
+                }
+            }
             h.nucleus.leave(self.seat, &self.launch);
         }
     }

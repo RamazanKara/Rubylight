@@ -2204,6 +2204,13 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
             .iter()
             .find(|v| v.visit == visit && v.client.uuid == device && !v.fenced)
         {
+            // A newer attachment can have the same device key.
+            if !live
+                .workstation()
+                .is_some_and(|ws| ws.validate_attachment(&v.member).is_ok())
+            {
+                return true;
+            }
             // Leave Work running. Cancel disconnects just this attachment.
             if live.disconnect(&v.member.device).is_err() {
                 return false;

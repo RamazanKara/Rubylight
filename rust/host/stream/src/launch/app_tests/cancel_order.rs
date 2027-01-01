@@ -207,3 +207,34 @@ fn desktop_cancel_preserves_other_devices_and_the_older_second_screen() {
     assert!(!secondary.stopping() && !other.stopping());
     assert!(super::super::remote_game(h).is_none());
 }
+
+#[test]
+fn cancel_after_admission_prevents_publication_and_releases_only_that_seat() {
+    let (f, client, coop) = coop_fixture();
+    let h = &f.host;
+    let mut other = client.clone();
+    other.uuid = "other".into();
+    let previous = admit_coop(h, &other, "other-player", &coop).unwrap();
+    let _turn = h.transition().unwrap();
+    let started = h.launch_started(&client.uuid);
+    let opening = started.opening.as_ref().unwrap();
+    let mut launch = f.launch(client.clone(), Role::Stream);
+    opening.identify(&launch.id);
+    let seat = admit_coop(h, &client, &launch.id, &coop).unwrap();
+    launch.nucleus = Some(seat);
+    launch.held = Some(Arc::new(crate::nucleus::Held::new(h, seat, &launch.id)));
+    assert_eq!(
+        quit::cancel_start(h, &client.uuid, receipt(h, &client.uuid)),
+        QuitOutcome::Done
+    );
+    assert!(!opening.complete(h, &launch, None));
+    drop(started);
+    drop(launch);
+    assert!(h.starts.latest(&client.uuid).is_none());
+    let session = h.nucleus.instance(previous.session).unwrap();
+    assert_eq!(session.session(|s| s.slot_of(&client.uuid)), None);
+    assert_eq!(
+        session.session(|s| s.slot_of(&other.uuid)),
+        Some(previous.slot)
+    );
+}

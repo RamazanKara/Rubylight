@@ -666,7 +666,12 @@ where
         match queued {
             Ok(canceled) => drop(canceled),
             Err(error) => {
-                self.plays().detach(&launch.id);
+                let mut plays = self.plays();
+                if stopped.as_ref().is_some_and(|signal| signal.requested()) {
+                    plays.quit(&client.uuid);
+                } else {
+                    plays.detach(&launch.id);
+                }
                 return Err(error);
             }
         }

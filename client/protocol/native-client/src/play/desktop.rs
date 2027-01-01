@@ -25,7 +25,11 @@ use rubylight_protocol::{
 impl Play {
     pub fn desktop(&self, command: ClientMessage) -> Result<(), SendError> {
         let active = self.live.current();
-        let inputs = &active.sockets.inputs;
+        let inputs = active
+            .sockets
+            .inputs
+            .as_ref()
+            .ok_or(SendError::Unsupported)?;
         let mut bytes = Vec::new();
         let payload;
         let state = match command {
@@ -176,6 +180,9 @@ async fn read(live: &Live, mut stream: Stream) -> io::Result<()> {
 
 pub(super) async fn serve(live: &Live) -> io::Result<()> {
     let active = live.current();
+    let Some(inputs) = &active.sockets.inputs else {
+        return Ok(());
+    };
     let (tx, rx) = tokio::sync::oneshot::channel();
     let mut send = Some(tx);
     let incoming = async {
@@ -186,15 +193,21 @@ pub(super) async fn serve(live: &Live) -> io::Result<()> {
                     let _ = send.take().unwrap().send(s);
                 }
                 stream::REQUEST => {
-                    let request = s
-                        .read_request_if(|method| method == method::FETCH, |_, _| Ok(0))
-                        .await?;
-                    let answer = active
-                        .sockets
-                        .inputs
-                        .offers
-                        .answer(&request, |kind| live.clipboard && kind != body::CURSOR);
-                    s.answer(method::FETCH, &answer).await?;
+                    let reply = async {
+                        let request = s
+                            .read_request_if(|method| method == method::FETCH, |_, _| Ok(0))
+                            .await?;
+                        let answer = inputs
+                            .offers
+                            .answer(&request, |kind| live.clipboard && kind != body::CURSOR);
+                        s.send_answer(method::FETCH, &answer).await
+                    };
+                    if !matches!(
+                        tokio::time::timeout(std::time::Duration::from_secs(3), reply).await,
+                        Ok(Ok(()))
+                    ) {
+                        s.reset(close::FORMAT);
+                    }
                 }
                 _ => s.reset(close::NOT_ALLOWED),
             }

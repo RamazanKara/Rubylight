@@ -1631,10 +1631,10 @@ mod drop_outside_lock_tests {
             "stop_app must take audio out of app_audio before dropping"
         );
 
-        let launch = include_str!("../nvhttp/launch.rs").replace("\r\n", "\n");
+        let launch = include_str!("../launch.rs").replace("\r\n", "\n");
         assert!(
             !launch.contains("let _ = h.app_display.lock().unwrap().remove("),
-            "nvhttp/launch.rs must bind and drop removed app_display outside the lock"
+            "launch.rs must bind and drop removed app_display outside the lock"
         );
 
         let launch_steps = include_str!("../launch/steps.rs").replace("\r\n", "\n");

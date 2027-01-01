@@ -1029,28 +1029,26 @@ fn a_quit_ends_the_devices_own_isolated_game_and_nothing_else() {
 }
 #[test]
 fn a_failed_app_lookup_keeps_its_own_status_and_only_an_unknown_app_is_a_404() {
-    use super::{APPLICATION_NOT_FOUND, LaunchFailure, launch_app_error};
+    use super::{APPLICATION_NOT_FOUND, LaunchRefusal, launch_app_error};
     let status = |error: anyhow::Error| {
         error
-            .downcast_ref::<LaunchFailure>()
-            .map(|failure| failure.0)
+            .downcast_ref::<LaunchRefusal>()
+            .map(super::launch_steps::status)
     };
     assert_eq!(
-        status(launch_app_error(
-            LaunchFailure(404, APPLICATION_NOT_FOUND).into()
-        )),
+        status(launch_app_error(LaunchRefusal::ApplicationNotFound.into())),
         Some(404)
     );
     // The words alone never become a 404: only the typed failure carries the status.
     let words = launch_app_error(anyhow::anyhow!(APPLICATION_NOT_FOUND));
-    assert!(words.downcast_ref::<LaunchFailure>().is_none(), "{words}");
+    assert!(words.downcast_ref::<LaunchRefusal>().is_none(), "{words}");
     assert_eq!(
-        status(launch_app_error(LaunchFailure(503, "busy").into())),
+        status(launch_app_error(LaunchRefusal::Unavailable("busy").into())),
         Some(503)
     );
     let other = launch_app_error(anyhow::anyhow!("remote input is disabled"));
     assert_eq!(other.to_string(), "remote input is disabled");
-    assert!(other.downcast_ref::<LaunchFailure>().is_none());
+    assert!(other.downcast_ref::<LaunchRefusal>().is_none());
 }
 #[test]
 fn a_launch_stops_the_watch_before_it_looks_at_a_display() {
@@ -1065,7 +1063,7 @@ fn a_launch_stops_the_watch_before_it_looks_at_a_display() {
     assert!(
         super::prepare_launch_display(
             &f.host,
-            &args,
+            &super::launch::request(&args),
             &launch,
             &Default::default(),
             &|| false,
@@ -1344,7 +1342,7 @@ async fn a_refused_launch_names_the_other_account_beside_the_words() {
         "{named}"
     );
     // The words alone name nothing.
-    let other = refused(super::LaunchFailure(503, words).into()).await;
+    let other = refused(super::LaunchRefusal::Unavailable(words).into()).await;
     assert!(
         other.ends_with(&format!("{root}<gamesession>0</gamesession></root>")),
         "{other}"

@@ -49,7 +49,10 @@ fn start(f: &Fixture, client: &Client, coop: &CoopApp) -> (String, JoinHandle<Re
             _started: h.launch_started(&launch.client.uuid),
             _transition: transition,
         });
-        let args = Args::from([("mode".to_owned(), "1280x720x60".to_owned())]);
+        let args = LaunchRequest {
+            mode: Some("1280x720x60".into()),
+            ..Default::default()
+        };
         launch_back_half(
             &h,
             &args,

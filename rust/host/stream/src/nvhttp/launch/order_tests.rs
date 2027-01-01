@@ -241,10 +241,10 @@ fn vsync_disabled_ignores_the_display_and_clears_a_previous_warning() {
     f.host.reconnect_fixture().unwrap().prepare(&l);
     // The fixture panics on a native display query.
     l.warnings.set("driver_vsync", "old");
-    let hold = force_vsync(&f.host, &args(&f), None, &l);
+    let hold = force_vsync(&f.host, &request(&args(&f)), None, &l);
     assert!(launch_warning(&l, None).is_none());
     drop(hold);
-    force_vsync(&f.host, &args(&f), None, &l).keep();
+    force_vsync(&f.host, &request(&args(&f)), None, &l).keep();
 }
 
 // The fixture deliberately bypasses native display reads and driver writes.
@@ -304,8 +304,8 @@ fn the_turn_ends_before_unlock_and_guests_never_wait_under_it() {
         .unwrap()
         .0;
     assert!(turn.find("_started:").unwrap() < turn.find("_transition:").unwrap());
-    let mut before = include_str!("../launch.rs")
-        .split_once("fn start_received(")
+    let mut before = include_str!("../../launch.rs")
+        .split_once("fn start_stream<")
         .unwrap()
         .1;
     for step in [
@@ -386,7 +386,7 @@ fn a_pair_without_the_whole_display_refuses_before_changing_a_stream() {
     launch.isolated = true;
     let error = launch_back_half(
         h,
-        &args(&f),
+        &request(&args(&f)),
         launch,
         Some(app),
         None,
@@ -397,7 +397,10 @@ fn a_pair_without_the_whole_display_refuses_before_changing_a_stream() {
     )
     .err()
     .unwrap();
-    assert_eq!(error.downcast_ref::<LaunchFailure>().unwrap().0, 400);
+    assert_eq!(
+        launch_steps::status(error.downcast_ref::<LaunchRefusal>().unwrap()),
+        400
+    );
     assert!(!playing.stopping());
     released(h);
 }

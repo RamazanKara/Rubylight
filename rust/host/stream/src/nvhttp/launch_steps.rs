@@ -1,137 +1,54 @@
-//! The steps of a launch: checking the device and its request, finding the app, building the session,
-//! replacing a running game, and preparing the display and the app.
+//! Translate launch results and remote actions into Moonlight replies.
 
 use super::*;
-pub(crate) use crate::launch::steps::*;
+pub(crate) use crate::launch::steps::{
+    Action, launch_warning, parse_launch_mode_rate, still_closing,
+};
+#[cfg(test)]
+pub(crate) use crate::launch::steps::{
+    ask_before_replacing, force_vsync, prepare_launch_display, replace_launch_app,
+    retain_launch_app, streams_elsewhere,
+};
 use crate::session_return::OtherAccount;
 use rubylight_protocol::session_switch;
+#[cfg(any(test, feature = "test-support"))]
+use std::ops::ControlFlow;
 
-pub fn validate_launch_client(
-    h: &Shared,
-    connection: &Connection,
-    control: Option<Control>,
-    resume: bool,
-) -> Result<Client> {
-    let permission = match control {
-        Some(Control::Terminate) => 1 << 26,
-        Some(Control::Resume | Control::RunningGame) => 1 << 25,
-        _ if resume => 1 << 25,
-        _ => 1 << 26,
+pub(super) fn action_response(action: Action) -> Response {
+    let (status, message) = match action {
+        Action::GameChanged => (409, "The game changed before it could be closed."),
+        Action::Installing => {
+            return xml(
+                503,
+                &[],
+                Some("Rubylight is installing an update. Reconnect shortly.".into()),
+            );
+        }
+        Action::NothingRunning => (409, "No application is running"),
+        Action::QuitRefused => (403, QUIT_REFUSED),
+        Action::ConfirmTerminate => {
+            return xml(410, &[("resume", "0".into()), ("gamesession", "0".into())], Some("This will close the active stream but leave Remote Monitor and Remote Input connected. Launch Terminate again within 60 seconds to confirm this was intentional.".into()));
+        }
+        Action::Terminated => (410, "Application terminated"),
+        Action::MonitorDisconnected => (410, "Remote monitor disconnected"),
+        Action::InputDisconnected => (410, "Remote input disconnected"),
+        Action::RemoteSessionActive => (
+            409,
+            "This device already has a Remote Input or Remote Monitor session. End it first, then try again.",
+        ),
     };
-    if permission == 1 << 25 {
-        authenticated_viewer(h, connection)
-    } else {
-        authenticated(h, connection, permission)
-    }
+    xml(status, &[("gamesession", "0".into())], Some(message.into()))
 }
+#[cfg(any(test, feature = "test-support"))]
 pub fn validate_launch_request(
     h: &Shared,
     client: &Client,
     control: Option<Control>,
 ) -> ControlFlow<Response, remote::Owner> {
-    if crate::updater::installing(h) {
-        return ControlFlow::Break(xml(
-            503,
-            &[],
-            Some("Rubylight is installing an update. Reconnect shortly.".into()),
-        ));
-    }
-    match control {
-        Some(Control::Terminate) => {
-            let Some(game) = remote_game(h) else {
-                return ControlFlow::Break(xml(
-                    409,
-                    &[("gamesession", "0".into())],
-                    Some("No application is running".into()),
-                ));
-            };
-            if !same_device(&game.owner, &client.uuid)
-                && h.device_guests
-                    .quit_restricted_in(&game.generation, &client.uuid)
-            {
-                return ControlFlow::Break(xml(
-                    403,
-                    &[("gamesession", "0".into())],
-                    Some(QUIT_REFUSED.into()),
-                ));
-            }
-            #[cfg(target_os = "linux")]
-            if butterpollo_win_io::process::gamescope::reserved()
-                && !same_device(&game.owner, &client.uuid)
-            {
-                return ControlFlow::Break(xml(
-                    403,
-                    &[("gamesession", "0".into())],
-                    Some(QUIT_REFUSED.into()),
-                ));
-            }
-            let guard = h
-                .config
-                .read()
-                .unwrap()
-                .remote_takeover_confirm()
-                .confirms_quit()
-                && !same_device(&game.owner, &client.uuid);
-            let mut confirmations = h.confirmations.lock().unwrap();
-            if guard
-                && !confirmations.confirm(
-                    &client.uuid,
-                    remote::Confirmation::Terminate,
-                    &game.generation,
-                    game.app.id,
-                    Instant::now(),
-                )
-            {
-                return ControlFlow::Break(xml(410, &[("resume", "0".into()), ("gamesession", "0".into())], Some("This will close the active stream but leave Remote Monitor and Remote Input connected. Launch Terminate again within 60 seconds to confirm this was intentional.".into())));
-            }
-            confirmations.clear(&client.uuid, remote::Confirmation::Terminate);
-            drop(confirmations);
-            // While the stream a move waited for still runs: see `Host::stop_app`.
-            h.settle_move();
-            let canceled = h.sessions.lock().unwrap().stop_host_streams();
-            drop(canceled);
-            h.stop_app(AppStop::Terminate(&client.uuid));
-            return ControlFlow::Break(xml(
-                410,
-                &[("gamesession", "0".into())],
-                Some("Application terminated".into()),
-            ));
-        }
-        Some(Control::DisconnectMonitor) => {
-            crate::remote_display::disconnect(h, Some(&client.uuid));
-            return ControlFlow::Break(xml(
-                410,
-                &[("gamesession", "0".into())],
-                Some("Remote monitor disconnected".into()),
-            ));
-        }
-        Some(Control::DisconnectInput) => {
-            let canceled = h
-                .sessions
-                .lock()
-                .unwrap()
-                .stop_role(Role::InputOnly, Some(&client.uuid));
-            drop(canceled);
-            return ControlFlow::Break(xml(
-                410,
-                &[("gamesession", "0".into())],
-                Some("Remote input disconnected".into()),
-            ));
-        }
-        _ => {}
-    }
-    let owner = remote_owner(h, &client.uuid);
-    if (control == Some(Control::Input) && owner != remote::Owner::None)
-        || (control == Some(Control::Monitor) && owner == remote::Owner::Input)
-    {
-        return ControlFlow::Break(xml(
-            409,
-            &[("gamesession", "0".into())],
-            Some("This device already has a Remote Input or Remote Monitor session. End it first, then try again.".into()),
-        ));
-    }
-    ControlFlow::Continue(owner)
+    crate::launch::steps::validate_launch_request(h, client, control).map_break(action_response)
 }
+
+#[cfg(any(test, feature = "test-support"))]
 pub fn build_launch_session(
     connection: &Connection,
     args: &Args,
@@ -249,8 +166,8 @@ pub fn launch_response(
                 resume,
                 "Moonlight session launch failed"
             );
-            let status = match error.downcast_ref::<LaunchFailure>() {
-                Some(failure) => failure.0,
+            let status = match error.downcast_ref::<LaunchRefusal>() {
+                Some(failure) => status(failure),
                 None => error
                     .downcast_ref::<crate::nucleus::Refusal>()
                     .map_or(503, |refusal| refusal.status),
@@ -271,7 +188,7 @@ pub fn launch_response(
 /// it where Help & diagnostics knows it. The host's own refusals say both already.
 fn launch_failure_text(error: &anyhow::Error) -> String {
     let text = format!("{error:#}");
-    if error.is::<LaunchFailure>()
+    if error.is::<LaunchRefusal>()
         || error.is::<crate::nucleus::Refusal>()
         || error.is::<OtherAccount>()
     {
@@ -288,6 +205,8 @@ fn launch_failure_text(error: &anyhow::Error) -> String {
 #[cfg(test)]
 mod launch_failure_text_tests {
     use super::*;
+    #[cfg(any(test, feature = "test-support"))]
+    use std::ops::ControlFlow;
 
     /// Nightjar compares these word for word (`nightjar_policy::continue_here::resume_refusal`,
     /// `recovery::host_still_closing`), older versions included, so no help text may join them.
@@ -301,7 +220,10 @@ mod launch_failure_text_tests {
             CARD_HUNG,
         ] {
             assert_eq!(launch_failure_text(&anyhow::anyhow!(text)), text);
-            assert_eq!(launch_failure_text(&LaunchFailure(503, text).into()), text);
+            assert_eq!(
+                launch_failure_text(&LaunchRefusal::Unavailable(text).into()),
+                text
+            );
         }
         assert_eq!(
             NOTHING_TO_RESUME,
@@ -317,4 +239,58 @@ mod launch_failure_text_tests {
             "The previous stream is still closing. Try again in a few seconds."
         );
     }
+}
+
+pub(super) fn status(failure: &LaunchRefusal) -> u16 {
+    match failure {
+        LaunchRefusal::Invalid(_) => 400,
+        LaunchRefusal::Unpaired => 401,
+        LaunchRefusal::Forbidden(_) => 403,
+        LaunchRefusal::ApplicationNotFound => 404,
+        LaunchRefusal::Guest(reason) => reason.status(),
+        LaunchRefusal::Conflict(_) => 409,
+        LaunchRefusal::ConfirmReplacement => 410,
+        LaunchRefusal::Unavailable(_) | LaunchRefusal::NoEncoder => 503,
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn resolve_launch_app(
+    h: &Shared,
+    args: &Args,
+    client: &Client,
+    requested: u32,
+    control: Option<Control>,
+    owner: remote::Owner,
+    resume: bool,
+) -> Result<(Role, Option<App>, u32, Option<crate::nucleus::CoopApp>)> {
+    crate::launch::steps::resolve_launch_app(
+        h,
+        &super::launch::request(args),
+        client,
+        requested,
+        control,
+        owner,
+        resume,
+    )
+}
+
+pub fn build_launch(
+    peer: std::net::IpAddr,
+    args: &Args,
+    client: Client,
+    app_id: u32,
+    role: Role,
+    key: [u8; 16],
+    key_id: u32,
+) -> Launch {
+    crate::launch::steps::build_launch(
+        peer,
+        &super::launch::request(args),
+        client,
+        app_id,
+        role,
+        key,
+        key_id,
+    )
 }

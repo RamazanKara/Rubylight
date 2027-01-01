@@ -32,7 +32,6 @@ use butterpollo_win_io::clipboard;
 use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
-    ops::ControlFlow,
     sync::Mutex,
     time::{Duration, Instant},
 };
@@ -58,11 +57,11 @@ pub use crate::launch::keep_background_sound_off_the_pc;
 use crate::launch::launch_app_error;
 pub use crate::launch::steps::{
     CARD_HUNG, NOTHING_TO_RESUME, RESUME_GAME_CHANGED, STILL_CLOSING, WEBRTC_HELD_BY_OTHER,
-    build_launch, check_background_mode,
+    check_background_mode,
 };
 #[cfg(any(test, feature = "test-support"))]
-pub use crate::launch::steps::{resolve_launch_app, validate_background_launch};
-use crate::launch::{LaunchFailure, STARTUP_CODEC_WAIT, names_game, remote_game};
+pub use crate::launch::steps::{validate_background_launch, validate_launch_client};
+use crate::launch::{LaunchRefusal, STARTUP_CODEC_WAIT, names_game, remote_game};
 pub use crate::launch::{WebRtcLaunch, WebRtcLaunchError, check_streaming_session, launch_webrtc};
 use clipboard_route::*;
 #[cfg(any(test, feature = "test-support"))]
@@ -73,12 +72,13 @@ pub use clipboard_route::{
 #[cfg(any(test, feature = "test-support"))]
 pub use launch::start;
 use launch::*;
+pub use launch_steps::build_launch;
+#[cfg(any(test, feature = "test-support"))]
+pub use launch_steps::resolve_launch_app;
 pub(crate) use launch_steps::still_closing;
 use launch_steps::*;
 #[cfg(any(test, feature = "test-support"))]
-pub use launch_steps::{
-    build_launch_session, launch_response, started, validate_launch_client, validate_launch_request,
-};
+pub use launch_steps::{build_launch_session, launch_response, started, validate_launch_request};
 #[cfg(any(test, feature = "test-support"))]
 pub use pairing::pairing_id;
 use pairing::*;

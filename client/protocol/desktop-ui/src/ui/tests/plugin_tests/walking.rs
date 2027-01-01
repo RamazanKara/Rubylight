@@ -64,7 +64,7 @@ const WALKED: [(&str, [f32; 2]); 5] = [
     ("tablet", [750., 832.]),
     ("tv", [960., 540.]),
 ];
-const LOOKS: [&str; 6] = ["", "almanac", "high-score", "ledger", "pebble", "showcase"];
+pub(super) const LOOKS: [&str; 6] = ["", "almanac", "high-score", "ledger", "pebble", "showcase"];
 
 /// From any game Up leads to Play and on to the bar, and Down comes back the same way to the same game. Sideways the focus
 /// stays in its row.

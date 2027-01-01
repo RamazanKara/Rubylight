@@ -37,6 +37,8 @@ pub(in crate::ui) struct Before {
     pub over: f32,
     pub cover: f32,
     pub dock: bool,
+    /// [`Ask::back`].
+    pub back: Option<f32>,
     /// Name and Play stood in one slim line, which has no room for why a start failed.
     pub strip: bool,
     /// The facts under the name.
@@ -85,6 +87,7 @@ impl Before {
             game: self.page,
             cover: self.cover,
             dock: self.dock,
+            back: self.back,
             bar: 0.0,
             details: None,
             fit: &fit,
@@ -109,6 +112,7 @@ impl Before {
             over: 0.0,
             cover: 1.0,
             dock: false,
+            back: None,
             strip: false,
             facts: Vec::new(),
             rest: 1,

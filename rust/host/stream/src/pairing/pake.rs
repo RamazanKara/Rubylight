@@ -103,6 +103,8 @@ fn strike_abandoned_approvals(h: &crate::state::Host, ids: Vec<String>) {
 
 /// What a device sends first.
 pub struct Start {
+    /// Play outside the home requires a valid invitation.
+    pub invite_only: bool,
     pub unique_id: String,
     pub name: Option<String>,
     /// Its SPAKE2 message, or `None` if what it sent could not be read.
@@ -223,7 +225,16 @@ pub async fn start(
     if switched_off(h, client_der) {
         return Err(PakeError::SwitchedOff);
     }
-    let (locked, abandoned) = h.pake_sessions.lock().unwrap().locked_out(peer);
+    let (locked, abandoned) = {
+        let mut store = h.pake_sessions.lock().unwrap();
+        let (locked, mut abandoned) = store.locked_out(peer);
+        if !locked && req.invite_only {
+            // Reserve the attempt atomically, before checking the invitation. A valid
+            // fifth attempt must still be able to issue and finish its challenge.
+            abandoned.extend(store.record_attempt(peer).1);
+        }
+        (locked, abandoned)
+    };
     strike_abandoned_approvals(h, abandoned);
     if locked {
         return Err(PakeError::TooManyAttempts);
@@ -249,6 +260,21 @@ pub async fn start(
     if let Err(e) = butterpollo_crypto::pairing::validate_device_name(&name) {
         return Err(PakeError::InvalidName(e));
     }
+    let invitation = if req.invite_only {
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(50);
+        let matched = crate::invites::matching(
+            h,
+            req.auth.as_deref().unwrap_or(""),
+            req.salt.as_deref().unwrap_or(""),
+        );
+        if matched.is_none() || req.auth.is_none() || req.salt.is_none() {
+            tokio::time::sleep_until(deadline).await;
+            return Err(PakeError::WrongOneTimePin);
+        }
+        matched
+    } else {
+        None
+    };
     let client_fp = cert_fingerprint_der(client_der);
     let pid = super::pairing_id(&req.unique_id, peer);
     // Evict and strike any previously issued, unfinished SPAKE2 session for this pairing ID
@@ -271,7 +297,8 @@ pub async fn start(
     let (pin, final_name, permission, offer, approver, invite) = if let (Some(auth), Some(salt)) =
         (req.auth.as_deref(), req.salt.as_deref())
     {
-        if let Some((invite, pin)) = crate::invites::matching(h, auth, salt) {
+        if let Some((invite, pin)) = invitation.or_else(|| crate::invites::matching(h, auth, salt))
+        {
             tracing::info!(client = %name, invite, %peer, "SPAKE2 pairing from an invite");
             (pin, name, None, None, None, Some(invite))
         } else {
@@ -334,8 +361,10 @@ pub async fn start(
     let (host_msg, host_confirm) = match pake.start_challenge(&client_msg) {
         Ok(res) => res,
         Err(e) => {
-            let (_, abandoned) = h.pake_sessions.lock().unwrap().record_attempt(peer);
-            strike_abandoned_approvals(h, abandoned);
+            if !req.invite_only {
+                let (_, abandoned) = h.pake_sessions.lock().unwrap().record_attempt(peer);
+                strike_abandoned_approvals(h, abandoned);
+            }
             if approver.is_some() {
                 crate::pairing_approvals::failed(h, &pid);
             }
@@ -350,7 +379,7 @@ pub async fn start(
     let (abandoned, start_error) = {
         let mut store = h.pake_sessions.lock().unwrap();
         let (locked, mut abandoned) = store.locked_out(peer);
-        if locked {
+        if locked && !req.invite_only {
             (abandoned, Some(PakeError::TooManyAttempts))
         } else {
             let replacing = store
@@ -363,8 +392,9 @@ pub async fn start(
                 // Count every issued SPAKE2 challenge against the peer's attempt budget immediately so
                 // abandoned /start attempts (e.g. client detects wrong PIN locally and skips /finish)
                 // still trigger the 5-attempt lockout. Cleared on successful /finish.
-                let (_, more) = store.record_attempt(peer);
-                abandoned.extend(more);
+                if !req.invite_only {
+                    abandoned.extend(store.record_attempt(peer).1);
+                }
                 store
                     .sessions
                     .retain(|_, s| !(s.pairing_id == pid && s.client_fp == client_fp));

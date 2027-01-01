@@ -153,13 +153,18 @@ impl Device {
                     return Err(std::io::ErrorKind::PermissionDenied.into());
                 }
                 let request = stream
-                    .read_request(|kind, _| match kind {
-                        method::IDENTIFY
-                        | method::PAIR_START
-                        | method::PAIR_FINISH
-                        | method::PAIR_APPROVAL => Ok(0),
-                        _ => Err(close::NOT_ALLOWED),
-                    })
+                    .read_request_if(
+                        |kind| {
+                            matches!(
+                                kind,
+                                method::IDENTIFY
+                                    | method::PAIR_START
+                                    | method::PAIR_FINISH
+                                    | method::PAIR_APPROVAL
+                            )
+                        },
+                        |_, _| Ok(0),
+                    )
                     .await?;
                 Ok::<_, std::io::Error>((stream, request))
             };
@@ -188,7 +193,18 @@ impl Device {
             } else {
                 self.dispatch(request).await?
             };
-            timeout_at(expires, stream.answer(method, &answer)).await??;
+            // An approval can finish after the unknown device's read deadline.
+            // Deliver even a refusal, without extending its window to start another request.
+            let delivery = stream.delivery();
+            timeout(Duration::from_secs(3), async {
+                stream.answer(method, &answer).await?;
+                ensure!(delivery.await);
+                Ok::<_, anyhow::Error>(())
+            })
+            .await??;
+            if Instant::now() >= expires {
+                return Ok(());
+            }
         }
     }
 

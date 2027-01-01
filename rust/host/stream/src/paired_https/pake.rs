@@ -109,6 +109,7 @@ fn refused(error: PakeError) -> Response {
 pub(super) async fn pake_start(
     State(h): State<Shared>,
     Extension(connection): Extension<Connection>,
+    native: Option<Extension<super::NativePairing>>,
     Json(req): Json<StartRequest>,
 ) -> Response {
     let client_der = match proven(&connection) {
@@ -120,6 +121,8 @@ pub(super) async fn pake_start(
         .then(|| hex::decode(&req.client_msg_hex).ok())
         .flatten();
     let request = Start {
+        invite_only: native.is_some()
+            && !crate::network::peer_at_home(connection.peer, connection.local),
         unique_id: req.unique_id,
         name: req.name,
         client_msg,

@@ -323,3 +323,71 @@ async fn unanswered_initials_trigger_retry_and_leave_room_for_a_proven_address()
     .unwrap();
     drop(pending);
 }
+
+#[tokio::test]
+async fn wan_missing_and_wrong_invites_share_the_https_attempt_budget() {
+    use axum::body::to_bytes;
+    let f = Fixture::new();
+    let mut peer = f.connection(true);
+    peer.peer = "192.0.2.1:42".parse().unwrap();
+    let own = cert_fingerprint_der(&f.host.identity.der);
+    let host = identity_fingerprint(&f.host.identity);
+    let (_, msg) = ClientPairing::begin("1234", &own, &host).unwrap();
+    let router = paired_https::router(f.host.clone(), Router::new());
+    let mut refusal = None;
+    for attempt in 0..=PAKE_MAX_ATTEMPTS {
+        let mut body = json!({"unique_id":"test","client_msg_hex":hex::encode(&msg)});
+        let mut request = Http::post(PAKE_START_PATH).extension(peer.clone());
+        if attempt % 2 == 0 {
+            body["otp_auth"] = json!("00".repeat(32));
+            body["salt_hex"] = json!("aa".repeat(16));
+        }
+        if attempt < PAKE_MAX_ATTEMPTS {
+            request = request.extension(paired_https::NativePairing);
+        }
+        let reply = router
+            .clone()
+            .oneshot(
+                request
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        if attempt == PAKE_MAX_ATTEMPTS {
+            assert_eq!(reply.status(), 429);
+        } else {
+            assert_eq!(reply.status(), 403);
+            let bytes = to_bytes(reply.into_body(), 4096).await.unwrap();
+            assert_eq!(&bytes, refusal.get_or_insert(bytes.clone()));
+        }
+    }
+}
+
+#[tokio::test]
+async fn refusal_after_the_unknown_device_deadline_is_delivered() {
+    let f = Fixture::new();
+    let routes = Router::new().route(
+        PAKE_START_PATH,
+        axum::routing::post(|| async {
+            tokio::time::sleep(Duration::from_millis(15_100)).await;
+            (
+                axum::http::StatusCode::FORBIDDEN,
+                axum::Json(json!({"paired": false})),
+            )
+        }),
+    );
+    let host = listen(f.host.clone(), udp(), Arc::new(()), routes).unwrap();
+    let mut client = endpoint(udp(), None, Arc::new(())).unwrap();
+    client.set_default_client_config(
+        client_config(
+            identity(&f.host).unwrap(),
+            Some(&f.host.identity.der),
+            false,
+        )
+        .unwrap(),
+    );
+    let (c, _urgent, _) = connect(host.endpoint.local_addr().unwrap(), &client).await;
+    assert_eq!(call(&c, method::PAIR_APPROVAL, json!({})).await.status, 403);
+}

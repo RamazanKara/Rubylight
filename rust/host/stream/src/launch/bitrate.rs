@@ -1,6 +1,41 @@
 //! Stream bitrate requests and the codec and PyroWave notices on the stream card.
-use crate::state::Session;
-use butterpollo_media_policy::rtsp::Negotiated;
+use crate::state::{Session, Shared};
+use butterpollo_media_policy::stream_settings::Negotiated;
+use butterpollo_session::session::Role;
+
+/// Apply the device's request to each live video session. Take a snapshot before
+/// reading configuration or changing a stream. Return the last applied rate and count.
+pub fn set_device_bitrate(h: &Shared, client_uuid: &str, requested: u32) -> Option<(u32, usize)> {
+    let matching: Vec<std::sync::Arc<Session>> = {
+        let sessions = h.sessions.lock().unwrap();
+        sessions
+            .active
+            .values()
+            .filter(|s| {
+                !s.stopping()
+                    && s.launch.role != Role::InputOnly
+                    && s.launch.client.uuid == client_uuid
+            })
+            .cloned()
+            .collect()
+    };
+    let fallback_cfg = h.config.read().unwrap().clone();
+    let mut count = 0;
+    let mut applied = 0;
+    for s in &matching {
+        let cfg =
+            crate::stream::effective_config(h, &s.launch).unwrap_or_else(|_| fallback_cfg.clone());
+        let session_applied = butterpollo_media_policy::stream_policy::runtime_bitrate_kbps_for(
+            &cfg,
+            s.config.codec,
+            requested,
+        );
+        set_client_bitrate(s, requested, session_applied);
+        applied = session_applied;
+        count += 1;
+    }
+    (count != 0).then_some((applied, count))
+}
 
 /// Runs a client's bitrate request on its stream, as `/bitrate` does:
 /// `applied` is `requested` capped by `max_bitrate` and the runtime cap

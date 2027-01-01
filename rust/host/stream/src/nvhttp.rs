@@ -1,7 +1,7 @@
 //! GameStream/Moonlight HTTP and HTTPS API routing, pairing, serverinfo, and app launch handlers.
 
 use crate::{
-    state::{AppStop, Launch, PendingPin, Session, Sessions, Shared},
+    state::{AppStop, Launch, PendingPin, Sessions, Shared},
     tls::Connection,
 };
 use anyhow::{Context, Result, bail};
@@ -691,37 +691,11 @@ async fn bitrate(
     else {
         return failed(400, "Missing or invalid bitrate parameter");
     };
-    let matching: Vec<std::sync::Arc<Session>> = {
-        let sessions = h.sessions.lock().unwrap();
-        sessions
-            .active
-            .values()
-            .filter(|s| {
-                !s.stopping()
-                    && s.launch.role != Role::InputOnly
-                    && s.launch.client.uuid == client.uuid
-            })
-            .cloned()
-            .collect()
-    };
-    let fallback_cfg = h.config.read().unwrap().clone();
-    let mut count = 0;
-    let mut applied = 0;
-    for s in &matching {
-        let cfg =
-            crate::stream::effective_config(&h, &s.launch).unwrap_or_else(|_| fallback_cfg.clone());
-        let session_applied = butterpollo_media_policy::stream_policy::runtime_bitrate_kbps_for(
-            &cfg,
-            s.config.codec,
-            requested,
-        );
-        set_client_bitrate(s, requested, session_applied);
-        applied = session_applied;
-        count += 1;
-    }
-    if count == 0 {
+    let Some((applied, count)) =
+        crate::launch::bitrate::set_device_bitrate(&h, &client.uuid, requested)
+    else {
         return failed(404, "No active session for this client");
-    }
+    };
     tracing::info!(client = %client.name, requested, applied, "client set the stream bitrate");
     xml(
         200,

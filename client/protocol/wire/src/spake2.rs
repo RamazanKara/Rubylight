@@ -83,10 +83,11 @@ pub fn hkdf_expand_sha256(prk: &[u8; 32], info: &[&[u8]], out: &mut [u8]) {
             mac.update(part);
         }
         mac.update(&[counter]);
-        let block: [u8; 32] = mac.finalize().into_bytes().into();
+        let mut block: [u8; 32] = mac.finalize().into_bytes().into();
         let take = (out.len() - offset).min(32);
         out[offset..offset + take].copy_from_slice(&block[..take]);
         prev = block;
+        block.zeroize();
         offset += take;
         counter = counter.wrapping_add(1);
     }

@@ -1,4 +1,4 @@
-//! Input: the events, and both ends of the log that repeats them until they are applied.
+//! Input: the events, and in [`log`] both ends that repeat them until they are applied.
 //!
 //! The rules and the code are [`crate::input_repeat`]'s: an *edge* (a key, a click, a finger down)
 //! has the next number of its device and stands at the front of every datagram until the PC
@@ -7,16 +7,28 @@
 //! [`LOG_ENTRIES`](crate::input_repeat::LOG_ENTRIES) and
 //! [`LOG_BYTES`](crate::input_repeat::LOG_BYTES). What differs:
 //!
-//! - There is no second way for edges. The datagram right after one is its first copy, the next
-//!   follow 2 and 4 ms later. With the log full an edge has to wait ([`InputSender::edge`]).
-//! - Its channels are devices: [`KEYBOARD`], [`MOUSE`], [`PEN`], [`TOUCH`], [`TOUCHPAD`], and
-//!   [`CONTROLLER`] + n for everything a controller has.
-//! - The part's `epoch` is the **round**. After 1.0 s of silence the PC releases what is held and
-//!   starts the next round ([`InputReceiver::release`]); its feedback names it. Datagrams of an older
-//!   round are dropped. Nightjar starts afresh with it: first the focus edge with the lease it has,
-//!   then a state of everything held. Nobody else numbers rounds, and 0 is none.
-//! - Long text takes its number here and travels on the text stream ([`super::record::Text`]). The
-//!   keyboard's later edges wait for it.
+//! - There is no second way for edges that fit the log. The datagram right after one is its first
+//!   copy, the next follow 2 and 4 ms later. With the log full an edge has to wait
+//!   ([`InputSender::edge`]), and no state travels while an edge has no room.
+//! - Its channels are devices: [`CONTROLLERS`], [`KEYBOARD`], [`MOUSE`], [`PEN`], [`TOUCH`],
+//!   [`TOUCHPAD`], and [`CONTROLLER`] + n for everything a controller has.
+//! - A long edge (text, a controller's attributes) takes its device's number and travels on the
+//!   text stream ([`super::record::Long`]). The device's later edges wait for it, and it for the
+//!   earlier ones.
+//!
+//! # Rounds
+//!
+//! The part's `epoch` is the **round**: all numbers and the lease decisions start afresh with it.
+//! It begins with [`What::Controllers`], the arrival of every controller that is there, and the
+//! focus; then Nightjar sends a state of everything held. What the first doesn't name is unplugged.
+//! A round ends
+//!
+//! - when the PC heard nothing for 1.0 s and let go of everything held: its feedback names the
+//!   next one, and Nightjar follows;
+//! - when a counter nears its end: Nightjar begins the next, at a moment with nothing unconfirmed,
+//!   and the PC follows. Nothing is let go of.
+//!
+//! Older rounds' datagrams and records are dropped. 0 is none. A change of address is no reason.
 //!
 //! # Part
 //!
@@ -35,36 +47,54 @@
 //! | 2 | [`What::Text`] | edge | UTF-8 to the end |
 //! | 3 | [`What::Button`] | edge | button u8, flags u8 (1 down, 2 has a place), place |
 //! | 4 | [`What::Wheel`] | edge | x i16, y i16 in 1/120 notch, flags u8 (2 has a place), place |
-//! | 5 | [`What::Focus`] | edge | none: lease and surface are the new ones |
+//! | 5 | [`What::Focus`] | edge | keyboard edges before it u32, button u8 (0 none), flags u8 (2 has a place), place |
 //! | 6 | [`What::Contact`] | both | contact u8, action u8, place, pressure, major, minor, rotation u16 each |
 //! | 7 | [`What::Pen`] | both | action u8, tool u8, buttons u8, tilt u8, place, pressure, rotation, roll u16 each |
-//! | 8 | [`What::Touchpad`] | both | buttons u8, width and height in mm u16 each, 5 × (contact u8, x u16, y u16) |
+//! | 8 | [`What::Touchpad`] | both | buttons u8, width and height in mm u16 each, 5 × (contact u8, 255 for none, x u16, y u16) |
 //! | 9 | [`What::Arrival`] | edge | family u8, capabilities u16, buttons u32, vendor u16, product u16 |
 //! | 10 | [`What::Left`] | edge | none |
 //! | 11 | [`What::Pad`] | both | buttons u32, triggers 2 × u8, sticks 4 × i16 |
 //! | 12 | [`What::Motion`] | state | sensor u8, 3 × f32 |
-//! | 13 | [`What::HeldKeys`] | state | 16 × (key u8, flags u8), key 0 for none |
+//! | 13 | [`What::HeldKeys`] | state | 16 × (key u8, flags u8), key 0 for none, flags u8 (1: more are down) |
 //! | 14 | [`What::Pointer`] | state | buttons u8, flags u8 (2 has a place), place |
 //! | 15 | [`What::Move`] | neither | never sent: what the total gained |
+//! | 16 | [`What::Controllers`] | edge | u16, a bit for each controller that is there |
+//! | 17 | [`What::Attributes`] | long edge | [`crate::steam_controller::SteamAttributes`], its packet |
 //!
 //! Numbers that Moonlight's input packets have as well (keys, buttons, actions, tools, families,
-//! capabilities) mean the same here.
+//! capabilities) mean the same here. A contact is a slot, 0 to 15: Nightjar gives each finger that
+//! is down one of its own, whatever number the hardware has for it.
 //!
 //! # Lease
 //!
-//! One lease for keyboard, mouse, pen and touch. A deliberate click elsewhere sends a focus edge on
-//! [`MOUSE`] with the next lease number and the new surface, then the click with it. The PC takes
-//! the edge or refuses it ([`super::record::Urgent::Focus`]), and [`Leases`] drops all that
-//! carries a lease it didn't take. For a controller `lease` is the generation its arrival began, and
-//! `surface` is the touchpad a contact is on, otherwise 0.
+//! One lease for keyboard, mouse, pen and touch. A deliberate click elsewhere is one edge on
+//! [`MOUSE`] with the next lease number, the new surface and the button ([`What::Focus`]). It names
+//! how many keyboard edges came before it and waits for them, so what was typed before the click
+//! lands in the old window. The PC takes it or refuses it, click and all, and says so
+//! ([`super::record::Urgent::Focus`]). Then, for what carries
+//!
+//! - the lease it granted last: applied;
+//! - a newer one than it decided last: the focus is still on its way. It waits, neither counted
+//!   nor confirmed;
+//! - any other, refused or replaced: dropped and confirmed, but for what it lets go of. A release,
+//!   or a state that no longer holds something, still ends that ([`Applies::Releases`]).
+//!
+//! For a controller `lease` is the generation its arrival began, and `surface` is the touchpad a
+//! contact is on, otherwise 0. What carries another generation is dropped: the controller it came
+//! from was unplugged and holds nothing.
 
 use alloc::vec::Vec;
 
-use super::datagram::{PartHead, kind};
 use super::{Fields, MAX_CONTROLLERS};
 use crate::direct_input::StreamKey;
-use crate::input_repeat::{Confirm, DecodeError, MAX_EVENT_BYTES, MAX_LOGGED_BYTES};
-use crate::input_repeat::{Packets, Receiver, Sender};
+use crate::input_repeat::{MAX_LOGGED_BYTES, Packets};
+use crate::steam_controller::SteamAttributes;
+
+mod log;
+pub use self::log::{Applies, Confirmed, InputReceiver, InputSender, LongRead, Pc, Taken};
+
+/// The set of controllers.
+pub const CONTROLLERS: u8 = 0x01;
 
 pub const KEYBOARD: u8 = 0x02;
 pub const MOUSE: u8 = crate::input_repeat::MOUSE_CHANNEL;
@@ -75,20 +105,23 @@ pub const TOUCHPAD: u8 = 0x06;
 /// The first controller's device.
 pub const CONTROLLER: u8 = 0x10;
 
-/// Fingers one surface has.
+/// Fingers one surface has: slots for them.
 pub const MAX_CONTACTS: u8 = 16;
 /// Fingers in a touchpad's frame.
 pub const TOUCHPAD_CONTACTS: usize = 5;
 /// Keys a state holds.
 pub const HELD_KEYS: usize = 16;
-/// Text an edge takes; longer text goes over the text stream.
+/// Text an edge in the log takes; longer text is a long edge.
 pub const MAX_SHORT_TEXT: usize = MAX_LOGGED_BYTES - HEAD_BYTES;
-/// Text one record there takes.
-pub const MAX_LONG_TEXT: usize = MAX_EVENT_BYTES - HEAD_BYTES;
+/// Text or other bytes of one long edge.
+pub const MAX_LONG: usize = 1 << 10;
+/// A whole long edge.
+pub const MAX_LONG_EVENT: usize = HEAD_BYTES + MAX_LONG;
 
 const HEAD_BYTES: usize = 5;
 const DOWN: u8 = 1;
 const PLACED: u8 = 2;
+const MORE: u8 = 1;
 /// [`What::Contact`]'s and [`What::Pen`]'s actions.
 pub mod action {
     pub const HOVER: u8 = 0;
@@ -117,6 +150,8 @@ mod event {
     pub const HELD_KEYS: u8 = 13;
     pub const POINTER: u8 = 14;
     pub const MOVE: u8 = 15;
+    pub const CONTROLLERS: u8 = 16;
+    pub const ATTRIBUTES: u8 = 17;
 }
 
 /// A point on a surface.
@@ -149,7 +184,13 @@ pub enum What<'a> {
         y: i16,
         place: Option<Place>,
     },
-    Focus,
+    /// The lease and the surface are the new ones. With a button it is the click as well.
+    Focus {
+        /// Edges of the keyboard before it.
+        keyboard: u32,
+        button: u8,
+        place: Option<Place>,
+    },
     Contact {
         contact: u8,
         action: u8,
@@ -193,7 +234,12 @@ pub enum What<'a> {
         sensor: u8,
         xyz: [f32; 3],
     },
-    HeldKeys([(u8, u8); HELD_KEYS]),
+    HeldKeys {
+        /// Each with its flags; key 0 for none.
+        keys: [(u8, u8); HELD_KEYS],
+        /// More are down than fit, so one that is missing here may be held as well.
+        more: bool,
+    },
     /// Buttons held, as bits from button 1, and an absolute pointer's place.
     Pointer {
         buttons: u8,
@@ -203,6 +249,9 @@ pub enum What<'a> {
         dx: i16,
         dy: i16,
     },
+    /// The controllers that are there, as bits. The others are unplugged.
+    Controllers(u16),
+    Attributes(&'a [u8]),
 }
 
 /// One event.
@@ -240,7 +289,7 @@ impl<'a> Event<'a> {
             What::Text(_) => event::TEXT,
             What::Button { .. } => event::BUTTON,
             What::Wheel { .. } => event::WHEEL,
-            What::Focus => event::FOCUS,
+            What::Focus { .. } => event::FOCUS,
             What::Contact { .. } => event::CONTACT,
             What::Pen { .. } => event::PEN,
             What::Touchpad { .. } => event::TOUCHPAD,
@@ -248,9 +297,11 @@ impl<'a> Event<'a> {
             What::Left => event::LEFT,
             What::Pad { .. } => event::PAD,
             What::Motion { .. } => event::MOTION,
-            What::HeldKeys(_) => event::HELD_KEYS,
+            What::HeldKeys { .. } => event::HELD_KEYS,
             What::Pointer { .. } => event::POINTER,
             What::Move { .. } => event::MOVE,
+            What::Controllers(_) => event::CONTROLLERS,
+            What::Attributes(_) => event::ATTRIBUTES,
         };
         out.push(kind);
         out.extend_from_slice(&self.lease.to_le_bytes());
@@ -277,7 +328,16 @@ impl<'a> Event<'a> {
                 out.push(placed(place));
                 put_place(out, place);
             }
-            What::Focus | What::Left => {}
+            What::Focus {
+                keyboard,
+                button,
+                place,
+            } => {
+                out.extend_from_slice(&keyboard.to_le_bytes());
+                out.extend_from_slice(&[button, placed(place)]);
+                put_place(out, place);
+            }
+            What::Left => {}
             What::Contact {
                 contact,
                 action,
@@ -355,10 +415,11 @@ impl<'a> Event<'a> {
                     out.extend_from_slice(&value.to_le_bytes());
                 }
             }
-            What::HeldKeys(keys) => {
+            What::HeldKeys { keys, more } => {
                 for (key, flags) in keys {
                     out.extend_from_slice(&[key, flags]);
                 }
+                out.push(u8::from(more));
             }
             What::Pointer { buttons, place } => {
                 out.extend_from_slice(&[buttons, placed(place)]);
@@ -368,6 +429,8 @@ impl<'a> Event<'a> {
                 out.extend_from_slice(&dx.to_le_bytes());
                 out.extend_from_slice(&dy.to_le_bytes());
             }
+            What::Controllers(there) => out.extend_from_slice(&there.to_le_bytes()),
+            What::Attributes(bytes) => out.extend_from_slice(bytes),
         }
     }
 
@@ -403,7 +466,14 @@ impl<'a> Event<'a> {
                     place: place(&mut f).filter(|_| flags & PLACED != 0),
                 }
             }
-            event::FOCUS => What::Focus,
+            event::FOCUS => {
+                let (keyboard, button, flags) = (f.u32()?, f.u8()?, f.u8()?);
+                What::Focus {
+                    keyboard,
+                    button,
+                    place: place(&mut f).filter(|_| flags & PLACED != 0),
+                }
+            }
             event::CONTACT => What::Contact {
                 contact: f.u8()?,
                 action: f.u8()?,
@@ -459,7 +529,10 @@ impl<'a> Event<'a> {
                 for key in &mut keys {
                     *key = (f.u8()?, f.u8()?);
                 }
-                What::HeldKeys(keys)
+                What::HeldKeys {
+                    keys,
+                    more: f.u8()? & MORE != 0,
+                }
             }
             event::POINTER => {
                 let (buttons, flags) = (f.u8()?, f.u8()?);
@@ -472,6 +545,8 @@ impl<'a> Event<'a> {
                 dx: f.i16()?,
                 dy: f.i16()?,
             },
+            event::CONTROLLERS => What::Controllers(f.u16()?),
+            event::ATTRIBUTES => What::Attributes(core::mem::take(&mut f.0)),
             _ => return None,
         };
         let event = Self {
@@ -485,12 +560,28 @@ impl<'a> Event<'a> {
     fn in_range(&self) -> bool {
         match self.what {
             What::Key { key, .. } => key != 0,
+            What::Text(text) => (1..=MAX_LONG).contains(&text.len()),
             What::Button { button, .. } => matches!(button, 1..=5),
+            What::Focus { button, .. } => button <= 5,
             What::Contact {
                 contact, action, ..
             } => contact < MAX_CONTACTS && action <= action::CANCEL_ALL,
             What::Pen { action, tool, .. } => action <= action::CANCEL_ALL && tool <= 2,
-            What::Motion { sensor, .. } => matches!(sensor, 1 | 2),
+            What::Touchpad { contacts, .. } => {
+                let mut seen = 0u16;
+                contacts.iter().flatten().all(|(contact, ..)| {
+                    let slot = 1u16.checked_shl(u32::from(*contact)).unwrap_or(0);
+                    let new = slot != 0 && seen & slot == 0;
+                    seen |= slot;
+                    new
+                })
+            }
+            What::Motion { sensor, xyz } => {
+                matches!(sensor, 1 | 2) && xyz.iter().all(|value| value.is_finite())
+            }
+            What::Attributes(bytes) => {
+                bytes.len() <= MAX_LONG && SteamAttributes::decode(bytes).is_ok()
+            }
             _ => true,
         }
     }
@@ -499,25 +590,28 @@ impl<'a> Event<'a> {
     pub fn belongs_to(&self, device: u8) -> bool {
         let controller = (CONTROLLER..CONTROLLER + MAX_CONTROLLERS).contains(&device);
         match self.what {
-            What::Key { .. } | What::Text(_) | What::HeldKeys(_) => device == KEYBOARD,
+            What::Controllers(_) => device == CONTROLLERS,
+            What::Key { .. } | What::Text(_) | What::HeldKeys { .. } => device == KEYBOARD,
             What::Button { .. }
             | What::Wheel { .. }
-            | What::Focus
+            | What::Focus { .. }
             | What::Pointer { .. }
             | What::Move { .. } => device == MOUSE,
             What::Pen { .. } => device == PEN,
             What::Contact { .. } => device == TOUCH || controller,
             What::Touchpad { .. } => device == TOUCHPAD,
-            What::Arrival { .. } | What::Left | What::Pad { .. } | What::Motion { .. } => {
-                controller
-            }
+            What::Arrival { .. }
+            | What::Left
+            | What::Pad { .. }
+            | What::Motion { .. }
+            | What::Attributes(_) => controller,
         }
     }
 
     fn can_be_edge(&self) -> bool {
         !matches!(
             self.what,
-            What::Motion { .. } | What::HeldKeys(_) | What::Pointer { .. } | What::Move { .. }
+            What::Motion { .. } | What::HeldKeys { .. } | What::Pointer { .. } | What::Move { .. }
         )
     }
 
@@ -529,8 +623,20 @@ impl<'a> Event<'a> {
             What::Touchpad { .. }
             | What::Pad { .. }
             | What::Motion { .. }
-            | What::HeldKeys(_)
+            | What::HeldKeys { .. }
             | What::Pointer { .. } => true,
+            _ => false,
+        }
+    }
+
+    /// Whether something held may end with it, so that it counts under any lease.
+    fn lets_go(&self) -> bool {
+        match self.what {
+            What::Key { down, .. } | What::Button { down, .. } => !down,
+            What::Contact { action, .. } | What::Pen { action, .. } => {
+                !matches!(action, action::HOVER | action::DOWN | action::MOVE)
+            }
+            What::Touchpad { .. } | What::HeldKeys { .. } | What::Pointer { .. } => true,
             _ => false,
         }
     }
@@ -539,22 +645,33 @@ impl<'a> Event<'a> {
 const NO_CONTACT: u8 = 0xFF;
 
 fn float(f: &mut Fields<'_>) -> Option<f32> {
-    f.u32()
-        .map(f32::from_bits)
-        .filter(|value| value.is_finite())
+    f.u32().map(f32::from_bits)
 }
 
 /// What [`crate::input_repeat`] has to know about events.
-static EVENTS: Packets = Packets {
-    key,
-    follow,
-    joins: |_| None,
-    moved: |dx, dy, apply| {
+struct Events;
+
+impl Packets for Events {
+    const STATES_WAIT: bool = true;
+
+    fn key(device: u8, packet: &[u8]) -> StreamKey {
+        key(device, packet)
+    }
+
+    fn follow(device: u8, edge: &[u8], state: StreamKey, packet: &mut [u8]) -> bool {
+        follow(device, edge, state, packet)
+    }
+
+    fn joins(_: &[u8]) -> Option<u8> {
+        None
+    }
+
+    /// The receiver puts in whose it is.
+    fn moved(dx: i16, dy: i16) -> impl AsRef<[u8]> {
         let ([a, b], [c, d]) = (dx.to_le_bytes(), dy.to_le_bytes());
-        // The receiver knows the lease: that of the mouse's last focus edge.
-        apply(&[event::MOVE, 0, 0, 0, 0, a, b, c, d]);
-    },
-};
+        [event::MOVE, 0, 0, 0, 0, a, b, c, d]
+    }
+}
 
 fn key(device: u8, packet: &[u8]) -> StreamKey {
     let Some(&kind) = packet.first() else {
@@ -588,11 +705,13 @@ fn follow(device: u8, edge: &[u8], state: StreamKey, packet: &mut [u8]) -> bool 
         Some(&(event::FOCUS | event::ARRIVAL | event::LEFT)) => false,
         Some(&event::KEY) => {
             let (key, flags, down) = (field(0), field(1), field(3) & DOWN != 0);
-            let (held, _) = packet[HEAD_BYTES..].as_chunks_mut::<2>();
+            let (held, more) = packet[HEAD_BYTES..].as_chunks_mut::<2>();
             if let Some(slot) = held.iter_mut().find(|slot| slot[0] == key) {
                 *slot = if down { [key, flags] } else { [0, 0] };
             } else if down && let Some(slot) = held.iter_mut().find(|slot| slot[0] == 0) {
                 *slot = [key, flags];
+            } else if down {
+                more[0] |= MORE;
             }
             true
         }
@@ -632,342 +751,3 @@ impl<'a> InputPart<'a> {
         Some(Self { number, body: f.0 })
     }
 }
-
-/// What became of an edge or text.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Taken {
-    /// It is in the log.
-    Logged,
-    /// Long text: its record was appended for the text stream.
-    OnStream,
-    /// The log is full. Keep it and all that comes after it, and offer them again after the next
-    /// confirmation.
-    Full,
-    /// Not an edge of that device, or out of range. Never offer it again.
-    Refused,
-}
-
-/// What a confirmation said.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Confirmed {
-    /// The datagrams up to it are done with, or it is an old one.
-    Here,
-    /// The PC released everything: this sender began that round, empty. Send the focus edge with
-    /// the lease there is, then what is held.
-    NewRound,
-}
-
-/// Nightjar's end.
-pub struct InputSender {
-    round: u16,
-    number: u32,
-    log: Sender,
-    /// An edge was logged since the last datagram.
-    edges: bool,
-    packet: Vec<u8>,
-    message: Vec<u8>,
-    body: Vec<u8>,
-}
-
-impl Default for InputSender {
-    fn default() -> Self {
-        Self::start(1)
-    }
-}
-
-impl InputSender {
-    fn start(round: u16) -> Self {
-        Self {
-            round,
-            number: 0,
-            log: Sender::carrying(&EVENTS),
-            edges: false,
-            packet: Vec::with_capacity(MAX_LOGGED_BYTES),
-            message: Vec::new(),
-            body: Vec::with_capacity(256),
-        }
-    }
-
-    /// Numbers an edge and logs it.
-    pub fn edge(&mut self, device: u8, event: &Event<'_>) -> Taken {
-        self.packet.clear();
-        event.encode_into(&mut self.packet);
-        if !event.belongs_to(device)
-            || !event.can_be_edge()
-            || self.packet.len() > MAX_LOGGED_BYTES
-            || Event::decode(&self.packet).is_none()
-        {
-            return Taken::Refused;
-        }
-        if !self.log.log_has_room() {
-            return Taken::Full;
-        }
-        self.message.clear();
-        self.log.transition(device, &self.packet, &mut self.message);
-        self.edges = true;
-        Taken::Logged
-    }
-
-    /// Sets the newest value of a state. `repeat` keeps it in every datagram until it is
-    /// confirmed; a sensor's reading goes without. False for an event that is no state of `device`.
-    pub fn state(&mut self, device: u8, event: &Event<'_>, repeat: bool) -> bool {
-        if !event.belongs_to(device) || !event.can_be_state() {
-            return false;
-        }
-        self.packet.clear();
-        event.encode_into(&mut self.packet);
-        Event::decode(&self.packet).is_some() && self.log.state(device, &self.packet, repeat)
-    }
-
-    /// Adds relative mouse motion.
-    pub fn motion(&mut self, dx: i32, dy: i32) {
-        self.log.motion(dx, dy);
-    }
-
-    /// Typed text: an edge, or with more than [`MAX_SHORT_TEXT`] bytes a record for the text
-    /// stream, appended to `stream`. Cut what is longer than [`MAX_LONG_TEXT`].
-    pub fn text(&mut self, lease: u16, surface: u16, text: &str, stream: &mut Vec<u8>) -> Taken {
-        if text.is_empty() || text.len() > MAX_LONG_TEXT {
-            return Taken::Refused;
-        }
-        let event = Event {
-            lease,
-            surface,
-            what: What::Text(text),
-        };
-        if text.len() <= MAX_SHORT_TEXT {
-            return self.edge(KEYBOARD, &event);
-        }
-        self.packet.clear();
-        event.encode_into(&mut self.packet);
-        self.message.clear();
-        // Too long for the log, so this only numbers it.
-        self.log
-            .transition(KEYBOARD, &self.packet, &mut self.message);
-        super::record::Text {
-            round: self.round,
-            number: self.log.count(KEYBOARD),
-            lease,
-            surface,
-            text,
-        }
-        .encode_into(stream);
-        Taken::OnStream
-    }
-
-    /// Whether something was added that no datagram has carried: send one now.
-    pub fn fresh(&self) -> bool {
-        self.log.fresh()
-    }
-
-    /// How long after the last datagram to send the next; `None` with nothing to repeat.
-    pub fn repeat_after_ms(&self) -> Option<u32> {
-        self.log.repeat_after_ms()
-    }
-
-    /// Appends the next datagram's sealed part, head and all. False, with `out` as it was, when
-    /// there is nothing to send.
-    pub fn write(&mut self, out: &mut Vec<u8>) -> bool {
-        let Some(number) = self.number.checked_add(1) else {
-            return false;
-        };
-        if !self.log.write(number, &mut self.body) {
-            return false;
-        }
-        self.number = number;
-        if core::mem::take(&mut self.edges) {
-            self.log.left_alone();
-        }
-        let head = PartHead {
-            kind: kind::INPUT,
-            epoch: self.round,
-            ..Default::default()
-        };
-        out.extend_from_slice(&head.encode());
-        out.extend_from_slice(&number.to_le_bytes());
-        out.extend_from_slice(&self.body);
-        true
-    }
-
-    /// The PC's feedback: its round and the newest datagram it applied completely.
-    pub fn confirmed(&mut self, round: u16, number: u32) -> Confirmed {
-        if round == self.round {
-            self.log.confirmed(number.min(self.number));
-        } else if super::datagram::newer(round, self.round) && round != 0 {
-            *self = Self::start(round);
-            return Confirmed::NewRound;
-        }
-        Confirmed::Here
-    }
-}
-
-/// What became of a record from the text stream.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TextRead {
-    /// Applied, or of an older round or already there: read on.
-    Done,
-    /// Edges before it are still missing. Keep it, read no further, and offer it again after the
-    /// next datagram.
-    Early,
-}
-
-/// The PC's end.
-pub struct InputReceiver {
-    round: u16,
-    log: Receiver,
-    /// Lease and surface of the last focus edge, taken or not: relative motion since is its.
-    focus: (u16, u16),
-}
-
-impl Default for InputReceiver {
-    fn default() -> Self {
-        Self::start(1)
-    }
-}
-
-impl InputReceiver {
-    fn start(round: u16) -> Self {
-        Self {
-            round,
-            log: Receiver::carrying(&EVENTS),
-            focus: (0, 0),
-        }
-    }
-
-    /// Applies a part that was opened for the first time, `epoch` from its head. `apply` gets each
-    /// device's events in order; ask [`Leases`] about every one. `Ok(None)` for a part of another
-    /// round: send feedback now, it names the round that holds.
-    pub fn part(
-        &mut self,
-        epoch: u16,
-        part: &InputPart<'_>,
-        mut apply: impl FnMut(u8, &Event<'_>),
-    ) -> Result<Option<Confirm>, DecodeError> {
-        if epoch != self.round {
-            return Ok(None);
-        }
-        let focus = &mut self.focus;
-        self.log
-            .datagram_on(part.number, part.body, |device, packet| {
-                hand_over(focus, device, packet, &mut apply);
-            })
-            .map(Some)
-    }
-
-    /// Applies text from the text stream when its turn has come.
-    pub fn text(
-        &mut self,
-        text: &super::record::Text<'_>,
-        mut apply: impl FnMut(u8, &Event<'_>),
-    ) -> TextRead {
-        let count = self.log.count(KEYBOARD);
-        if text.round != self.round {
-            // A round this end hasn't begun can't be: it numbers them.
-            return TextRead::Done;
-        }
-        if text.number <= count {
-            return TextRead::Done;
-        }
-        if text.number - 1 != count {
-            return TextRead::Early;
-        }
-        let event = Event {
-            lease: text.lease,
-            surface: text.surface,
-            what: What::Text(text.text),
-        };
-        let focus = &mut self.focus;
-        let mut packet = Vec::with_capacity(HEAD_BYTES + text.text.len());
-        event.encode_into(&mut packet);
-        self.log.next(KEYBOARD, &packet, &mut |device, packet| {
-            hand_over(focus, device, packet, &mut apply);
-        });
-        TextRead::Done
-    }
-
-    /// Nothing was heard for 1.0 s and the caller let go of everything held: begins the next
-    /// round.
-    pub fn release(&mut self) {
-        *self = Self::start(self.round.checked_add(1).unwrap_or(1));
-    }
-
-    /// For the feedback: the round, and the newest datagram applied completely.
-    pub fn applied(&self) -> (u16, u32) {
-        (self.round, self.log.confirmed())
-    }
-}
-
-fn hand_over(
-    focus: &mut (u16, u16),
-    device: u8,
-    packet: &[u8],
-    apply: &mut impl FnMut(u8, &Event<'_>),
-) {
-    let Some(mut event) = Event::decode(packet).filter(|event| event.belongs_to(device)) else {
-        return;
-    };
-    match event.what {
-        What::Focus => *focus = (event.lease, event.surface),
-        What::Move { .. } => (event.lease, event.surface) = *focus,
-        _ => {}
-    }
-    apply(device, &event);
-}
-
-/// Whether an event counts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Admitted {
-    Yes,
-    /// A focus edge that was refused. Say so on urgent.
-    Refused,
-    /// It belongs to a lease or controller that isn't there (any more).
-    No,
-}
-
-/// Which lease holds, and each controller's generation. They outlive a round.
-#[derive(Clone, Debug, Default)]
-pub struct Leases {
-    lease: u16,
-    controllers: [Option<u16>; MAX_CONTROLLERS as usize],
-}
-
-impl Leases {
-    /// Judges an event in its order. `may_focus` says whether this device may have the surface a
-    /// focus edge names. Lease 0 holds until the first one.
-    pub fn admit(
-        &mut self,
-        device: u8,
-        event: &Event<'_>,
-        may_focus: impl FnOnce(u16) -> bool,
-    ) -> Admitted {
-        let held = match usize::from(device.wrapping_sub(CONTROLLER)) {
-            slot if slot < self.controllers.len() => {
-                let controller = &mut self.controllers[slot];
-                let same = *controller == Some(event.lease);
-                match event.what {
-                    What::Arrival { .. } => {
-                        *controller = Some(event.lease);
-                        true
-                    }
-                    What::Left if same => {
-                        *controller = None;
-                        true
-                    }
-                    _ => same,
-                }
-            }
-            _ if event.what == What::Focus => {
-                if !may_focus(event.surface) {
-                    return Admitted::Refused;
-                }
-                self.lease = event.lease;
-                true
-            }
-            _ => event.lease == self.lease,
-        };
-        if held { Admitted::Yes } else { Admitted::No }
-    }
-}
-
-#[cfg(test)]
-mod tests;

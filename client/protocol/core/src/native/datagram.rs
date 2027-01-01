@@ -5,9 +5,12 @@
 //! | 0 | u8 | [`MAGIC`] |
 //! | 1 | u8 | flags, 0; a reader ignores them |
 //! | 2 | 6 bytes | connection id |
-//! | 8 | u64 | sequence, from 0, over all kinds and tracks of one direction |
+//! | 8 | u64 | sequence plus the connection id's offset, wrapping (`native_media` in `rubylight-wire`) |
 //! | 16 | | the sealed part |
 //! | end − 16 | 16 bytes | tag; the header is the associated data |
+//!
+//! The sequence counts a direction's datagrams from 0, over all kinds and tracks. Before it ends
+//! comes a new connection.
 //!
 //! The part starts with [`PartHead`]: `kind: u8`, `flags: u8` (the kind's own, unknown bits
 //! ignored), `track: u16`, `epoch: u16`. `epoch` is the track's configuration, and for input the
@@ -62,6 +65,7 @@ pub const MAX_DATAGRAM: usize = 8952;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Header {
     pub connection: [u8; CONNECTION_ID_BYTES],
+    /// With the id's offset.
     pub sequence: u64,
 }
 
@@ -223,7 +227,8 @@ pub struct SoundCopy<'a> {
 pub struct Sound<'a> {
     /// The packet's first sample since the epoch began. It wraps, and is compared that way.
     pub position: u32,
-    /// The revision of the format `track ready` or `track changed` named.
+    /// The format's revision: what [`TrackReady`](super::record::Urgent::TrackReady) or
+    /// [`TrackChanged`](super::record::Urgent::TrackChanged) named.
     pub format: u8,
     pub piece: u8,
     pub pieces: u8,
@@ -299,7 +304,14 @@ impl<'a> Sound<'a> {
 
     fn valid(&self) -> bool {
         let size = |packet: &[u8]| (1..=MAX_SOUND_PACKET).contains(&packet.len());
+        // By its own size a piece says how large the whole gets at least.
+        let whole = if self.piece < self.pieces.saturating_sub(1) {
+            (usize::from(self.pieces) - 1) * self.packet.len() + 1
+        } else {
+            self.packet.len()
+        };
         size(self.packet)
+            && whole <= MAX_SOUND_PACKET
             && (1..=MAX_SOUND_PIECES).contains(&self.pieces)
             && self.piece < self.pieces
             && !matches!(self.copies, [None, Some(_)])
@@ -408,16 +420,16 @@ impl<'a> Beside<'a> {
     }
 
     fn valid(&self) -> bool {
-        // By its own size a piece says how large the whole may get.
-        let full = if self.piece < self.pieces.saturating_sub(1) {
-            usize::from(self.pieces) - 1
+        // As a piece of sound.
+        let whole = if self.piece < self.pieces.saturating_sub(1) {
+            (usize::from(self.pieces) - 1) * self.bytes.len() + 1
         } else {
-            1
+            self.bytes.len()
         };
         (1..=MAX_BESIDE_PIECES).contains(&self.pieces)
             && self.piece < self.pieces
             && !self.bytes.is_empty()
-            && full * self.bytes.len() <= MAX_BESIDE
+            && whole <= MAX_BESIDE
     }
 }
 
@@ -573,15 +585,15 @@ impl Path {
 }
 
 /// The longest and the largest speed test.
-pub const MAX_TEST_MS: u16 = 10_000;
-pub const MAX_TEST_BYTES: u32 = 32 << 20;
+pub const MAX_TEST_MS: u16 = 3_000;
+pub const MAX_TEST_BYTES: u32 = 1 << 30;
 pub const TEST_BYTES: usize = 14;
 /// A client's keep-awake datagram has this size as a whole; the host's has [`MIN_DATAGRAM`]. Small
 /// returns alone let some radios sleep ([`crate::wifi_keepawake`]).
 pub const KEEP_AWAKE_RETURN: usize = 96;
 
-/// One packet of a speed test that a request armed. It goes to the address the connection has, and
-/// its receiver stops counting at either limit.
+/// One packet of a speed test that a request armed, with both limits. It goes to the address the
+/// connection has, never to one a peer names, and both ends stop at the limit that comes first.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Test {
     pub test: u32,
@@ -679,6 +691,15 @@ mod tests {
             },
             sound(&[]),
             sound(&[0; MAX_SOUND_PACKET + 1]),
+            // Three more like it, or one byte more, would be too much.
+            Sound {
+                pieces: 4,
+                ..sound(&[0; MAX_SOUND_PACKET])
+            },
+            Sound {
+                pieces: 2,
+                ..sound(&[0; MAX_SOUND_PACKET])
+            },
         ] {
             assert!(!bad.encode_into(&mut Vec::new()), "{bad:?}");
         }
@@ -704,6 +725,15 @@ mod tests {
         assert!(
             !beside(0, 51).encode_into(&mut Vec::new()),
             "50 whole ones before the last"
+        );
+        let last = vec![0; 1024];
+        let last = Beside {
+            bytes: &last,
+            ..beside(0, 49)
+        };
+        assert!(
+            !last.encode_into(&mut Vec::new()),
+            "no room for the last one"
         );
         assert!(!beside(3, 3).encode_into(&mut Vec::new()));
         assert!(!beside(0, 65).encode_into(&mut Vec::new()));

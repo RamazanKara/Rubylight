@@ -4,10 +4,13 @@
 use super::{message, proptest, vec, Index};
 use crate::native::datagram::{Header, Part, PartHead, Side};
 use crate::native::hello::{BulkHello, ClientHello, HostHello};
-use crate::native::input::{Event, InputPart, InputReceiver, InputSender, Leases, TextRead};
+use crate::native::input::{Applies, Event, InputPart, InputReceiver, InputSender, LongRead, Pc};
 use crate::native::picture::PictureHead;
-use crate::native::record::{next, next_usb, Record, State, Text, Urgent, Usb, MAX_STATE, MAX_USB};
-use crate::native::{sort, stream};
+use crate::native::record::{
+    next, next_usb, Long, Record, State, Urgent, Usb, MAX_HELLO, MAX_STATE, MAX_TEXT, MAX_URGENT, MAX_USB,
+};
+use crate::native::route::{RouteAnswer, RouteRequest};
+use crate::native::{route, sort, stream};
 use alloc::vec::Vec;
 use proptest::prelude::*;
 use proptest::sample::select;
@@ -17,15 +20,23 @@ const DATAGRAMS: &str = include_str!("../../tests/native/datagrams.txt");
 const PICTURES: &str = include_str!("../../tests/native/pictures.txt");
 const INPUT: &str = include_str!("../../tests/native/input.txt");
 const STREAMS: &str = include_str!("../../tests/native/streams.txt");
+const ROUTES: &str = include_str!("../../tests/native/routes.txt");
 
-/// The bytes of each of a file's vectors.
-fn seeds(file: &str) -> Vec<Vec<u8>> {
-    let hex = file.lines().filter_map(|line| line.strip_prefix("hex "));
-    hex.map(|hex| {
-        let byte = |i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap();
-        (0..hex.len()).step_by(2).map(byte).collect()
-    })
-    .collect()
+#[path = "../../tests/native/vectors.rs"]
+mod vectors;
+use vectors::seeds;
+
+/// Lets every second surface have the focus.
+struct Evens;
+
+impl Pc for Evens {
+    fn may_focus(&mut self, surface: u16) -> bool {
+        surface.is_multiple_of(2)
+    }
+
+    fn apply(&mut self, device: u8, event: &Event<'_>, _: Applies) {
+        assert!(event.belongs_to(device));
+    }
 }
 
 /// `again` decodes `bytes` to `value` as well.
@@ -103,7 +114,17 @@ proptest! {
         // Whatever length the record claims.
         if let Some((kind, rest)) = bytes.split_first_chunk() {
             let record = Record { kind: u16::from_le_bytes(*kind), body: rest.get(2..).unwrap_or(&[]) };
-            record_round_trip!(record, MAX_STATE, Urgent, State, Text, ClientHello, HostHello);
+            // A body past its stream's limit never comes out of `next`.
+            if record.body.len() <= MAX_URGENT {
+                record_round_trip!(record, MAX_URGENT, Urgent);
+            }
+            if record.body.len() <= MAX_TEXT {
+                record_round_trip!(record, MAX_TEXT, Long);
+            }
+            const { assert!(MAX_HELLO == MAX_STATE) };
+            if record.body.len() <= MAX_STATE {
+                record_round_trip!(record, MAX_STATE, State, ClientHello, HostHello);
+            }
             if let Some(hello) = BulkHello::decode(record) {
                 let mut wire = Vec::new();
                 hello.encode_into(&mut wire);
@@ -142,15 +163,32 @@ proptest! {
             let _ = stream::open(*head);
         }
         if let Some(head) = bytes.first_chunk().and_then(stream::RequestHead::decode) {
-            prop_assert!(head.json <= stream::MAX_JSON);
+            prop_assert!(head.json <= stream::json_limit(head.method));
             same!(head, stream::RequestHead::decode(&head.encode()));
         }
         if let Some(head) = bytes.first_chunk().and_then(|b| stream::AnswerHead::decode(b, method)) {
-            prop_assert!(head.json <= stream::answer_limit(method));
+            prop_assert!(head.json <= stream::json_limit(method));
             same!(head, stream::AnswerHead::decode(&head.encode(), method));
         }
         if let Some(head) = bytes.first_chunk().and_then(stream::FileHead::decode) {
             same!(head, stream::FileHead::decode(&head.encode()));
+        }
+    }
+
+    #[test]
+    fn native_routes(bytes in message(select(seeds(ROUTES)))) {
+        if let Some(request) = RouteRequest::decode(&bytes) {
+            prop_assert!(request.target.starts_with('/') && !request.target.starts_with("//"));
+            // Another writer's JSON may just fit without what ours always names.
+            if let Some(json) = request.encode() {
+                same!(request, RouteRequest::decode(json.as_bytes()));
+            }
+        }
+        if let Some(answer) = RouteAnswer::decode(&bytes) {
+            prop_assert!(answer.headers.iter().all(|(name, _)| route::HEADERS.contains(name)));
+            if let Some(json) = answer.encode() {
+                same!(answer, RouteAnswer::decode(json.as_bytes()));
+            }
         }
     }
 
@@ -164,37 +202,31 @@ proptest! {
         }
     }
 
-    /// A sender that is proven and still sends nonsense: parts, text records and silences in any
+    /// A sender that is proven and still sends nonsense: parts, long edges and silences in any
     /// order. Nothing panics, and the numbers applied stay those that were sent.
     #[test]
     fn native_input_from_a_broken_sender(
         steps in vec((message(select(seeds(INPUT))), 0u8..8, any::<Index>()), 1..12),
     ) {
         let mut receiver = InputReceiver::default();
-        let mut leases = Leases::default();
         for (bytes, step, at) in steps {
-            let mut apply = |device: u8, event: &Event<'_>| {
-                let _ = leases.admit(device, event, |surface| surface % 2 == 0);
-            };
             let (round, before) = receiver.applied();
             match step {
                 0 => receiver.release(),
                 1 => {
-                    let text = Text {
-                        round,
-                        number: at.index(4) as u32,
-                        lease: 0,
-                        surface: 0,
-                        text: "x",
+                    let long = Long {
+                        round: round.max(1),
+                        device: [1, 2, 3, 0x10][at.index(4)],
+                        number: at.index(3) as u32 + 1,
+                        event: &bytes,
                     };
-                    let read = receiver.text(&text, &mut apply);
-                    if read == TextRead::Done {
-                        prop_assert_eq!(receiver.text(&text, &mut apply), TextRead::Done);
+                    if receiver.long(&long, &mut Evens) == LongRead::Done {
+                        prop_assert_eq!(receiver.long(&long, &mut Evens), LongRead::Done);
                     }
                 }
                 _ => {
                     if let Some(part) = bytes.get(6..).and_then(InputPart::decode) {
-                        let _ = receiver.part(round, &part, &mut apply);
+                        let _ = receiver.part(round.max(1), &part, &mut Evens);
                         let (_, applied) = receiver.applied();
                         prop_assert!(applied == before || applied == part.number);
                         // The other end hears any confirmation.

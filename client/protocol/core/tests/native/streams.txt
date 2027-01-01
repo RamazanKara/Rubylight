@@ -1,6 +1,5 @@
-# Stream heads, and the heads of requests, answers and files (native::stream).
-# Each block: a name, its fields, then the bytes. Bytes in fields are hexadecimal, and `-` is none.
-# The stream heads are version 1.
+# Stream heads, and the heads of requests, answers and files (`native::stream`).
+# How to read it: `vectors.rs`. Written by `vectors.py`.
 
 stream-urgent
 type 1
@@ -39,20 +38,43 @@ json 812
 operation 11150031899836022791
 hex 100000002c03000007000000f0debc9a
 
-request-library
+request-route
 method 256
 flags 0
-json 2
+json 61
 operation 0
-hex 00010000020000000000000000000000
+hex 000100003d0000000000000000000000
 
-answer-library
+request-route-largest
+method 256
+flags 0
+json 8192
+operation 0
+hex 00010000002000000000000000000000
+
+request-largest
+method 65535
+flags 0
+json 262144
+operation 18446744073709551615
+hex ffff000000000400ffffffffffffffff
+
+answer-launch-largest
+method 16
 status 200
 flags 0
-json 1048577
-hex c800000001001000
+json 262144
+hex c800000000000400
+
+answer-route-largest
+method 256
+status 599
+flags 0
+json 8192
+hex 5702000000200000
 
 answer-refused
+method 16
 status 409
 flags 0
 json 61

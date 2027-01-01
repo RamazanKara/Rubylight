@@ -1,27 +1,42 @@
 //! The native protocol against its byte vectors in `tests/native/*.txt`: what the fields of each
-//! say encodes to its bytes, and the bytes decode to the fields. `sealed.txt` is checked by
-//! `rubylight-wire`, which has the ciphers.
+//! say encodes to its bytes, and the bytes decode to the fields, through the decoder that reads
+//! them last. `sealed.txt` is checked by `rubylight-wire`, which has the ciphers.
 
+use rubylight_protocol::cursor_shape::CursorState;
+use rubylight_protocol::frame_warp::{Mask, Tags};
+use rubylight_protocol::frame_warp_v2::FrameWarpV2Meta;
+use rubylight_protocol::motion_cover::{self, MOTION_COVER_MESSAGE_TYPE, Moves};
 use rubylight_protocol::native::datagram::{
-    Beside, Class, Clock, Haptics, Header, Levels, Part, PartHead, Path, Side, Sound, SoundCopy,
-    Step, Test, kind as part_kind,
+    Beside, Class, Clock, Haptics, Header, Levels, MAX_BESIDE, Part, PartHead, Path, Side, Sound,
+    SoundCopy, Step, Test, haptic, item, kind as part_kind,
 };
 use rubylight_protocol::native::feedback::{Feedback, Missing, Need, TrackState};
 use rubylight_protocol::native::hello::{BulkHello, ClientHello, CodecOffer, HostHello};
 use rubylight_protocol::native::input::{
-    CONTROLLER, Event, InputPart, InputReceiver, InputSender, KEYBOARD, MOUSE, Place, Taken, What,
+    Applies, CONTROLLER, CONTROLLERS, Event, InputPart, InputReceiver, InputSender, KEYBOARD,
+    LongRead, MOUSE, Pc, Place, Taken, What,
 };
 use rubylight_protocol::native::picture::{Description, PictureHead, PictureKind, Shard};
 use rubylight_protocol::native::record::{
-    self, Cursor, MAX_HELLO, MAX_STATE, MAX_TEXT, MAX_URGENT, Message, Record, State, Text, Urgent,
+    self, Cursor, Long, MAX_HELLO, MAX_STATE, MAX_TEXT, MAX_URGENT, Message, Record, State, Urgent,
     Usb, kind, next, next_usb,
 };
+use rubylight_protocol::native::route::{HEADERS, RouteAnswer, RouteRequest};
 use rubylight_protocol::native::stream::{self, AnswerHead, FileHead, RequestHead};
+use rubylight_protocol::steam_controller::{SteamAttributes, SteamHaptic};
+use rubylight_protocol::text_input::{TEXT_INPUT_MESSAGE_TYPE, TextInputRequest};
+use rubylight_protocol::usb::{USB_MESSAGE_TYPE, UsbMessage};
+use rubylight_protocol::usbip;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
 use std::str::FromStr;
 
+#[path = "native/vectors.rs"]
+mod vectors;
+use vectors::{hex, parts, vectors};
+
+/// An example, and which of its fields were looked at.
 struct Vector {
     name: &'static str,
     fields: BTreeMap<&'static str, &'static str>,
@@ -35,6 +50,12 @@ impl Vector {
         self.fields
             .get(key)
             .unwrap_or_else(|| panic!("{}: no {key}", self.name))
+    }
+
+    /// A text that may be absent, or long and of repeated pieces.
+    fn maybe(&self, key: &'static str) -> Option<String> {
+        let found = self.fields.contains_key(key);
+        found.then(|| parts(self.text(key), '\0').concat())
     }
 
     fn n<T: FromStr<Err: Debug>>(&self, key: &'static str) -> T {
@@ -51,10 +72,8 @@ impl Vector {
 
     /// Groups like `1/2/3,4/5/6`.
     fn rows(&self, key: &'static str) -> Vec<Vec<u64>> {
-        match self.text(key) {
-            "-" => Vec::new(),
-            rows => rows.split(',').map(|row| numbers(row, '/')).collect(),
-        }
+        let rows = parts(self.text(key), ',').into_iter();
+        rows.map(|row| numbers(row, '/')).collect()
     }
 
     fn hex(&self, key: &'static str) -> Vec<u8> {
@@ -71,44 +90,26 @@ impl Vector {
 }
 
 fn numbers<T: FromStr<Err: Debug>>(text: &str, by: char) -> Vec<T> {
-    if text == "-" {
-        return Vec::new();
-    }
-    text.split(by).map(|n| n.parse().unwrap()).collect()
+    let numbers = parts(text, by).into_iter();
+    numbers.map(|n| n.parse().unwrap()).collect()
 }
 
-fn hex(text: &str) -> Vec<u8> {
-    if text == "-" {
-        return Vec::new();
-    }
-    assert!(text.len().is_multiple_of(2));
-    (0..text.len() / 2)
-        .map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap())
-        .collect()
-}
-
-/// Runs `check` on every block of a file, and wants every field looked at.
-fn each(file: &'static str, check: impl Fn(&Vector)) {
-    let mut count = 0;
-    for block in file.split("\n\n") {
-        let mut lines = block.lines().filter(|line| !line.starts_with('#'));
-        let Some(name) = lines.next() else { continue };
-        let mut fields: BTreeMap<_, _> = lines.map(|line| line.split_once(' ').unwrap()).collect();
+/// Runs `check` on every example of a file, and wants every field looked at.
+fn each(file: &'static str, mut check: impl FnMut(&Vector)) {
+    for vector in vectors(file) {
         let vector = Vector {
-            name,
-            bytes: hex(fields.remove("hex").unwrap()),
-            fields,
+            name: vector.name,
+            fields: vector.fields,
+            bytes: vector.bytes,
             read: RefCell::default(),
         };
         check(&vector);
-        let read = vector.read.borrow();
+        let (name, read) = (vector.name, vector.read.borrow());
         assert!(
             vector.fields.keys().eq(read.iter()),
             "{name}: read {read:?}"
         );
-        count += 1;
     }
-    assert!(count > 3);
 }
 
 const RECORDS: &str = include_str!("native/records.txt");
@@ -140,8 +141,8 @@ fn streams() {
             };
             assert_eq!(head.encode(), v.bytes[..], "{}", v.name);
             let bytes = v.bytes[..].try_into().unwrap();
-            let method = stream::method::LIBRARY;
-            assert_eq!(AnswerHead::decode(bytes, method), Some(head));
+            let method = v.n("method");
+            assert_eq!(AnswerHead::decode(bytes, method), Some(head), "{}", v.name);
         } else {
             let head = FileHead {
                 transfer: v.n("transfer"),
@@ -155,6 +156,36 @@ fn streams() {
     });
 }
 
+#[test]
+fn routes() {
+    each(include_str!("native/routes.txt"), |v| {
+        let text = |key| v.maybe(key);
+        let (kind, bytes) = (text("type"), v.n("bytes"));
+        if v.name.starts_with("request-") {
+            let head = RouteRequest {
+                verb: text("verb").unwrap(),
+                target: text("target").unwrap(),
+                kind,
+                bytes,
+            };
+            assert_eq!(head.encode().unwrap().as_bytes(), v.bytes, "{}", v.name);
+            assert_eq!(RouteRequest::decode(&v.bytes), Some(head), "{}", v.name);
+        } else {
+            let mut headers = Vec::new();
+            for name in HEADERS {
+                headers.extend(text(name).map(|value| (name, value)));
+            }
+            let head = RouteAnswer {
+                kind,
+                bytes,
+                headers,
+            };
+            assert_eq!(head.encode().unwrap().as_bytes(), v.bytes, "{}", v.name);
+            assert_eq!(RouteAnswer::decode(&v.bytes), Some(head), "{}", v.name);
+        }
+    });
+}
+
 /// A record of any stream.
 #[derive(Debug, PartialEq)]
 enum Any<'a> {
@@ -163,7 +194,7 @@ enum Any<'a> {
     Bulk(BulkHello),
     Urgent(Urgent<'a>),
     State(State<'a>),
-    Text(Text<'a>),
+    Long(Long<'a>),
     Usb(Usb<'a>),
 }
 
@@ -179,7 +210,7 @@ impl<'a> Any<'a> {
             }
             Self::Urgent(record) => record.encode_into(&mut out),
             Self::State(record) => record.encode_into(&mut out),
-            Self::Text(record) => record.encode_into(&mut out),
+            Self::Long(record) => record.encode_into(&mut out),
             Self::Usb(record) => record.encode_into(&mut out),
         }
         .then_some(out)
@@ -192,7 +223,7 @@ impl<'a> Any<'a> {
             Self::Usb(_) => (next_usb(bytes).unwrap().unwrap(), true),
             Self::Urgent(_) => (take(MAX_URGENT), false),
             Self::State(_) => (take(MAX_STATE), false),
-            Self::Text(_) => (take(MAX_TEXT), false),
+            Self::Long(_) => (take(MAX_TEXT), false),
             _ => (take(MAX_HELLO), false),
         };
         assert_eq!(used, bytes.len());
@@ -203,7 +234,7 @@ impl<'a> Any<'a> {
             Self::Bulk(_) => BulkHello::decode(record).map(Self::Bulk),
             Self::Urgent(_) => Urgent::decode(record).map(Self::Urgent),
             Self::State(_) => State::decode(record).map(Self::State),
-            Self::Text(_) => Text::decode(record).map(Self::Text),
+            Self::Long(_) => Long::decode(record).map(Self::Long),
             Self::Usb(_) => Usb::decode(record).map(Self::Usb),
         }
     }
@@ -211,7 +242,7 @@ impl<'a> Any<'a> {
 
 /// The record `v`'s fields describe; `bytes` keeps what it borrows.
 fn record<'a>(v: &Vector, bytes: &'a mut Vec<u8>) -> Any<'a> {
-    let borrowed = ["json", "payload", "data"];
+    let borrowed = ["json", "payload", "data", "event"];
     if let Some(key) = borrowed.into_iter().find(|key| v.fields.contains_key(key)) {
         *bytes = v.hex(key);
     }
@@ -222,8 +253,10 @@ fn record<'a>(v: &Vector, bytes: &'a mut Vec<u8>) -> Any<'a> {
         id: v.n("id"),
         payload,
     };
+    // What follows a name's kind says which example it is.
+    let is = |kind: &str| v.name.starts_with(kind);
     match v.name {
-        "client-hello" | "client-hello-bare" => Any::Client(ClientHello {
+        _ if is("client-hello") => Any::Client(ClientHello {
             version: v.n("version"),
             role: v.n("role"),
             flags: v.n("flags"),
@@ -247,7 +280,7 @@ fn record<'a>(v: &Vector, bytes: &'a mut Vec<u8>) -> Any<'a> {
                 })
                 .collect(),
         }),
-        "host-hello" => Any::Host(HostHello {
+        _ if is("host-hello") => Any::Host(HostHello {
             version: v.n("version"),
             cipher: v.n("cipher"),
             flags: v.n("flags"),
@@ -264,21 +297,23 @@ fn record<'a>(v: &Vector, bytes: &'a mut Vec<u8>) -> Any<'a> {
             kind: v.n("type"),
             reason: v.n("reason"),
         }),
-        "track-ready" => Any::Urgent(Urgent::TrackReady {
+        _ if is("track-ready") => Any::Urgent(Urgent::TrackReady {
             track: v.n("track"),
             epoch: v.n("epoch"),
             picture: v.n("picture"),
+            format: v.n("format"),
         }),
-        "track-changed" => Any::Urgent(Urgent::TrackChanged {
+        _ if is("track-changed") => Any::Urgent(Urgent::TrackChanged {
             track: v.n("track"),
             epoch: v.n("epoch"),
             reason: v.n("reason"),
+            format: v.n("format"),
         }),
         "track-ended" => Any::Urgent(Urgent::TrackEnded {
             track: v.n("track"),
             reason: v.n("reason"),
         }),
-        "focus" => Any::Urgent(Urgent::Focus {
+        _ if is("focus") => Any::Urgent(Urgent::Focus {
             lease: v.n("lease"),
             surface: v.n("surface"),
             taken: v.n::<u8>("taken") == 1,
@@ -300,9 +335,9 @@ fn record<'a>(v: &Vector, bytes: &'a mut Vec<u8>) -> Any<'a> {
             generation: v.n("generation"),
             counter: v.n("counter"),
         }),
-        "message" => Any::Urgent(Urgent::Message(message(false, bytes))),
         "message-action" => Any::State(State::Message(message(true, bytes))),
-        "cursor-shape" => Any::State(State::CursorShape {
+        _ if is("message") => Any::Urgent(Urgent::Message(message(false, bytes))),
+        _ if is("cursor-shape") => Any::State(State::CursorShape {
             track: v.n("track"),
             cursor: match v.n("shape") {
                 0u8 => Cursor::Hidden,
@@ -316,7 +351,7 @@ fn record<'a>(v: &Vector, bytes: &'a mut Vec<u8>) -> Any<'a> {
             formats: v.n("formats"),
             size: v.n("size"),
         }),
-        "changed" | "changed-too-large" => Any::State(State::Changed {
+        _ if is("changed") => Any::State(State::Changed {
             resource: v.n("resource"),
             flags: v.n("flags"),
             revision: v.n("revision"),
@@ -332,14 +367,13 @@ fn record<'a>(v: &Vector, bytes: &'a mut Vec<u8>) -> Any<'a> {
             state: v.n("state"),
             percent: v.n("percent"),
         }),
-        "text" => Any::Text(Text {
+        _ if is("long-") => Any::Long(Long {
             round: v.n("round"),
+            device: v.n("device"),
             number: v.n("number"),
-            lease: v.n("lease"),
-            surface: v.n("surface"),
-            text: v.text("text"),
+            event: bytes,
         }),
-        "usb-data" => Any::Usb(Usb::Data(bytes)),
+        _ if is("usb-data") => Any::Usb(Usb::Data(bytes)),
         "usb-message" => Any::Usb(Usb::Message(message(false, bytes))),
         other => panic!("{other}"),
     }
@@ -352,7 +386,57 @@ fn records() {
         let value = record(v, &mut bytes);
         assert_eq!(value.encode().as_ref(), Some(&v.bytes), "{}", v.name);
         assert_eq!(value.decode_like(&v.bytes).as_ref(), Some(&value));
+        reads_on(&value, v.name);
     });
+}
+
+/// What a record carries for another module decodes there as well, and is the same again.
+fn reads_on(value: &Any<'_>, name: &str) {
+    let message = match value {
+        Any::Urgent(Urgent::Message(message)) | Any::State(State::Message(message)) => message,
+        Any::Usb(Usb::Message(message)) => message,
+        Any::Usb(Usb::Data(bytes)) if name == "usb-data" => {
+            let (op, _) = bytes.split_first_chunk().unwrap();
+            let op = usbip::OpHeader::decode(op);
+            assert_eq!(
+                (op.version, op.code),
+                (usbip::VERSION, usbip::OP_REQ_IMPORT)
+            );
+            let busid = usbip::decode_import_request((*bytes).try_into().unwrap());
+            assert_eq!(busid.as_deref(), Some("1-4"));
+            return;
+        }
+        Any::Long(long) => {
+            let event = Event::decode(long.event).unwrap();
+            assert!(event.belongs_to(long.device), "{name}");
+            let mut again = Vec::new();
+            event.encode_into(&mut again);
+            assert_eq!(again, long.event, "{name}");
+            return;
+        }
+        Any::State(State::Changed { json, .. }) => {
+            assert!(json.is_ascii(), "{name}");
+            return;
+        }
+        _ => return,
+    };
+    let again = match message.id {
+        TEXT_INPUT_MESSAGE_TYPE => {
+            let request = TextInputRequest::decode(message.payload).unwrap();
+            request.encode().to_vec()
+        }
+        MOTION_COVER_MESSAGE_TYPE => {
+            let request = motion_cover::Request::decode(message.payload).unwrap();
+            request.encode().to_vec()
+        }
+        USB_MESSAGE_TYPE => {
+            let attach = UsbMessage::decode(message.payload).unwrap();
+            attach.encode().unwrap()
+        }
+        other => panic!("{other:#x}"),
+    };
+    // The largest has more than today's fields.
+    assert!(message.payload.starts_with(&again), "{name}");
 }
 
 /// `v`'s record with `body` instead of its own.
@@ -369,11 +453,15 @@ fn with_body(v: &Vector, body: &[u8]) -> Vec<u8> {
 
 #[test]
 fn every_kind_of_record_can_grow_at_its_end_and_not_shrink() {
-    let seen = RefCell::new(BTreeSet::new());
+    let mut seen = BTreeSet::new();
     each(RECORDS, |v| {
         let mut bytes = Vec::new();
         let value = record(v, &mut bytes);
         let body = &v.bytes[if v.name.starts_with("usb-") { 6 } else { 4 }..];
+        seen.insert(u16::from_le_bytes([v.bytes[0], v.bytes[1]]));
+        if v.name.ends_with("-largest") {
+            return;
+        }
         for more in [&[0][..], &[0xFF; 9]] {
             let grown = with_body(v, &[body, more].concat());
             assert_eq!(
@@ -387,8 +475,6 @@ fn every_kind_of_record_can_grow_at_its_end_and_not_shrink() {
             let short = with_body(v, &body[..len]);
             assert_eq!(value.decode_like(&short), None, "{} of {len}", v.name);
         }
-        seen.borrow_mut()
-            .insert(u16::from_le_bytes([v.bytes[0], v.bytes[1]]));
     });
     let all = [
         kind::CLIENT_HELLO,
@@ -404,7 +490,7 @@ fn every_kind_of_record_can_grow_at_its_end_and_not_shrink() {
         kind::CHANGED,
         kind::SUBSCRIPTION_ENDED,
         kind::BATTERY,
-        kind::TEXT,
+        kind::LONG_EDGE,
         kind::MESSAGE,
         kind::USB_DATA,
         kind::CANCEL,
@@ -422,9 +508,8 @@ fn every_kind_of_record_can_grow_at_its_end_and_not_shrink() {
             || BulkHello::decode(record).is_some()
             || Urgent::decode(record).is_some()
             || State::decode(record).is_some()
-            || [0, 1].iter().any(|_| known_by_length(kind))
+            || known_by_length(kind)
     };
-    let seen = seen.into_inner();
     assert!(seen.iter().eq(BTreeSet::from(all).iter()));
     for kind in 0..=u16::MAX {
         assert!(
@@ -434,11 +519,11 @@ fn every_kind_of_record_can_grow_at_its_end_and_not_shrink() {
     }
 }
 
-/// Whether a text or USB decoder takes `kind`, with a body that holds its lengths.
+/// Whether the long edges' or USB's decoder takes `kind`, with a body that holds its lengths.
 fn known_by_length(kind: u16) -> bool {
-    let text = &[0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, b'a'];
+    let long = &[1, 0, 2, 1, 0, 0, 0, 1, 0, b'a'];
     let data = &[1, 0, 0, 0, 7];
-    Text::decode(Record { kind, body: text }).is_some()
+    Long::decode(Record { kind, body: long }).is_some()
         || Usb::decode(Record { kind, body: data }).is_some()
 }
 
@@ -454,7 +539,8 @@ fn an_unknown_action_is_told_from_an_unknown_notice() {
 
 #[test]
 fn datagrams() {
-    let seen = RefCell::new(BTreeSet::new());
+    let mut seen = BTreeSet::new();
+    let mut mask = Vec::new();
     each(DATAGRAMS, |v| {
         if v.name == "header" {
             let header = Header {
@@ -482,7 +568,7 @@ fn datagrams() {
         let (body, packet) = (RefCell::new(Vec::new()), RefCell::new([vec![], vec![]]));
         *body.borrow_mut() = ["shard", "packet", "body", "bytes", "filler"]
             .into_iter()
-            .find(|key| v.fields.contains_key(key) && v.name != "test")
+            .find(|key| v.fields.contains_key(key) && head.kind != part_kind::TEST)
             .map(|key| v.hex(key))
             .unwrap_or_default();
         let bytes = body.borrow().clone();
@@ -492,7 +578,7 @@ fn datagrams() {
         };
         let (read, part) = Part::decode(&v.bytes, from).expect(v.name);
         assert_eq!(read, head, "{}", v.name);
-        seen.borrow_mut().insert(head.kind);
+        seen.insert(head.kind);
         let value = match head.kind {
             part_kind::PICTURE | part_kind::PARITY => {
                 let shard = Shard {
@@ -544,10 +630,15 @@ fn datagrams() {
                 let number: u32 = v.n("number");
                 out.extend_from_slice(&number.to_le_bytes());
                 out.extend_from_slice(&bytes);
-                Part::Input(InputPart {
+                let part = InputPart {
                     number,
                     body: &bytes,
-                })
+                };
+                let mut receiver = InputReceiver::default();
+                let read = receiver.part(head.epoch, &part, &mut Host::default());
+                assert!(matches!(read, Ok(Some(_))), "{}", v.name);
+                assert_eq!(receiver.applied(), (head.epoch, number));
+                Part::Input(part)
             }
             part_kind::FEEDBACK => {
                 let feedback = feedback(v);
@@ -574,6 +665,7 @@ fn datagrams() {
                     bytes: &bytes,
                 };
                 assert!(beside.encode_into(&mut out));
+                reads_item(v.name, &beside, &mut mask);
                 Part::Beside(beside)
             }
             part_kind::HAPTICS => {
@@ -587,6 +679,17 @@ fn datagrams() {
                     bytes: levels.as_ref().map_or(&bytes, |levels| levels),
                 };
                 assert!(haptics.encode_into(&mut out));
+                match haptics.what {
+                    haptic::LEVELS => {
+                        let levels = Levels::decode(haptics.bytes).unwrap();
+                        assert_eq!(levels.encode(), haptics.bytes);
+                    }
+                    haptic::REPORT => {
+                        let report = SteamHaptic::new(2, haptics.bytes).unwrap();
+                        assert_eq!(report.report(), haptics.bytes);
+                    }
+                    _ => {}
+                }
                 assert_eq!(part, Part::Haptics(haptics));
                 assert_eq!(out, v.bytes, "{}", v.name);
                 return;
@@ -631,7 +734,43 @@ fn datagrams() {
         assert_eq!(part, value, "{}", v.name);
         assert_eq!(out, v.bytes, "{}", v.name);
     });
-    assert!((1..=12).all(|kind| seen.borrow().contains(&kind)));
+    assert!((1..=12).all(|kind| seen.contains(&kind)));
+}
+
+/// An item beside a picture, whole or joined from its pieces, decodes in its own module and is the
+/// same again. `mask` gathers the pieces of one.
+fn reads_item(name: &str, beside: &Beside<'_>, mask: &mut Vec<u8>) {
+    let bytes = beside.bytes;
+    let again = match beside.item {
+        item::CURSOR => CursorState::decode(bytes).unwrap().encode().to_vec(),
+        item::WARP_TAGS => Tags::decode(bytes).unwrap().encode().unwrap(),
+        item::WARP_META => {
+            let meta = FrameWarpV2Meta::decode(bytes).unwrap();
+            meta.encode().unwrap().to_vec()
+        }
+        item::WARP_MASK => {
+            if name == "beside-mask-largest-64" {
+                // The last piece of the mask before it.
+                assert_eq!(mask.len(), MAX_BESIDE);
+                assert!(mask.ends_with(bytes));
+                assert_eq!(usize::from(beside.pieces) * bytes.len(), MAX_BESIDE);
+                return;
+            }
+            if beside.piece == 0 {
+                mask.clear();
+            }
+            mask.extend_from_slice(bytes);
+            if beside.piece + 1 < beside.pieces {
+                return;
+            }
+            let again = Mask::decode(mask).unwrap().encode().unwrap();
+            assert_eq!(again, *mask, "{name}");
+            return;
+        }
+        item::MOTION => Moves::decode(bytes).unwrap().encode().unwrap(),
+        other => panic!("{other}"),
+    };
+    assert_eq!(again, bytes, "{name}");
 }
 
 fn feedback(v: &Vector) -> Feedback {
@@ -732,7 +871,7 @@ fn event<'a>(v: &Vector) -> What<'a> {
             modifiers: v.n("modifiers"),
             down: v.n::<u8>("down") == 1,
         },
-        "text" => What::Text(v.text("text")),
+        _ if v.name.starts_with("text") => What::Text(words(v.text("text"))),
         "button" | "button-relative" => What::Button {
             button: v.n("button"),
             down: v.n::<u8>("down") == 1,
@@ -743,7 +882,11 @@ fn event<'a>(v: &Vector) -> What<'a> {
             y: v.n("y"),
             place: v.place(),
         },
-        "focus" => What::Focus,
+        "focus" | "focus-without-click" => What::Focus {
+            keyboard: v.n("keyboard"),
+            button: v.n("button"),
+            place: v.place(),
+        },
         "contact" => What::Contact {
             contact: v.n("contact"),
             action: v.n("action"),
@@ -763,7 +906,7 @@ fn event<'a>(v: &Vector) -> What<'a> {
             rotation: v.n("rotation"),
             roll: v.n("roll"),
         },
-        "touchpad" => {
+        "touchpad" | "touchpad-full" => {
             let mut contacts = [None; 5];
             for (contact, row) in contacts.iter_mut().zip(v.rows("contacts")) {
                 *contact = Some((row[0] as u8, row[1] as u16, row[2] as u16));
@@ -792,12 +935,15 @@ fn event<'a>(v: &Vector) -> What<'a> {
             sensor: v.n("sensor"),
             xyz: v.array("xyz"),
         },
-        "held-keys" => {
+        "held-keys" | "held-keys-and-more" => {
             let mut keys = [(0, 0); 16];
             for (key, row) in keys.iter_mut().zip(v.rows("keys")) {
                 *key = (row[0] as u8, row[1] as u8);
             }
-            What::HeldKeys(keys)
+            What::HeldKeys {
+                keys,
+                more: v.n::<u8>("more") == 1,
+            }
         }
         "pointer" => What::Pointer {
             buttons: v.n("buttons"),
@@ -807,17 +953,48 @@ fn event<'a>(v: &Vector) -> What<'a> {
             dx: v.n("dx"),
             dy: v.n("dy"),
         },
+        "controllers" => What::Controllers(v.n("there")),
+        "attributes" => {
+            let packet = v.hex("packet");
+            let attributes = SteamAttributes::decode(&packet).unwrap();
+            assert_eq!(attributes.encode(), packet[..]);
+            What::Attributes(packet.leak())
+        }
         other => panic!("{other}"),
+    }
+}
+
+/// Text, or a character and how often it comes.
+fn words(text: &'static str) -> &'static str {
+    match text.split_once('*') {
+        Some((character, count)) => character.repeat(count.parse().unwrap()).leak(),
+        None => text,
+    }
+}
+
+/// Writes down what it is told.
+#[derive(Default)]
+struct Host(Vec<String>);
+
+impl Pc for Host {
+    fn may_focus(&mut self, _: u16) -> bool {
+        true
+    }
+
+    fn apply(&mut self, device: u8, event: &Event<'_>, how: Applies) {
+        assert_eq!(how, Applies::Whole);
+        self.0.push(format!("{device} {:?}", event.what));
     }
 }
 
 #[test]
 fn input() {
-    let events = RefCell::new(BTreeMap::new());
+    let mut events = BTreeMap::new();
     each(include_str!("native/input.txt"), |v| {
-        if v.name == "part" {
-            a_whole_part(&events.borrow(), &v.bytes);
-            return;
+        match v.name {
+            "part" => return a_whole_part(&events, &v.bytes),
+            "part-full" => return a_full_part(&events, &v.bytes),
+            _ => {}
         }
         let event = Event {
             lease: v.n("lease"),
@@ -828,38 +1005,124 @@ fn input() {
         event.encode_into(&mut bytes);
         assert_eq!(bytes, v.bytes, "{}", v.name);
         assert_eq!(Event::decode(&bytes), Some(event), "{}", v.name);
-        events.borrow_mut().insert(v.name, event);
+        events.insert(v.name, event.what);
     });
 }
 
-/// A key, motion 10/-2, a click, motion 3/0, then a stick: both ends of the log.
-fn a_whole_part(events: &BTreeMap<&str, Event<'_>>, expected: &[u8]) {
-    let mut sender = InputSender::default();
-    assert_eq!(sender.edge(KEYBOARD, &events["key"]), Taken::Logged);
-    sender.motion(10, -2);
-    assert_eq!(sender.edge(MOUSE, &events["button"]), Taken::Logged);
-    sender.motion(3, 0);
-    assert!(sender.state(CONTROLLER, &events["pad"], true));
+/// The sender's first part is `expected`, and a receiver takes all of it. What it applied.
+fn exchange(sender: &mut InputSender, expected: &[u8]) -> Vec<String> {
     let mut part = Vec::new();
     assert!(sender.write(&mut part));
     assert_eq!(part, expected);
-
     let Some((head, Part::Input(input))) = Part::decode(&part, Side::Client) else {
         panic!("no input");
     };
-    let mut applied = Vec::new();
-    InputReceiver::default()
-        .part(head.epoch, &input, |device, event| {
-            applied.push(format!("{device} {:?}", event.what));
-        })
-        .unwrap();
-    let expected = [
-        (KEYBOARD, events["key"].what),
+    let (mut receiver, mut host) = (InputReceiver::default(), Host::default());
+    let read = receiver.part(head.epoch, &input, &mut host);
+    assert!(matches!(read, Ok(Some(_))));
+    assert_eq!(receiver.applied(), (1, 1));
+    host.0
+}
+
+/// Who is there, the focus, a key, motion 10/-2, a click, a controller, motion 3/0, then the keys
+/// and the stick that are held: both ends of the log.
+fn a_whole_part(events: &BTreeMap<&str, What<'_>>, expected: &[u8]) {
+    let mut sender = InputSender::default();
+    assert_eq!(sender.focus(4, 0, None), Taken::Logged);
+    assert_eq!(sender.edge(KEYBOARD, 4, events["key"]), Taken::Logged);
+    sender.motion(10, -2);
+    assert_eq!(sender.edge(MOUSE, 4, events["button"]), Taken::Logged);
+    sender.motion(3, 0);
+    assert_eq!(sender.edge(CONTROLLER, 0, events["arrival"]), Taken::Logged);
+    assert!(sender.state(CONTROLLER, 0, events["pad"], true));
+    assert!(sender.state(KEYBOARD, 4, events["held-keys"], true));
+    let focus = What::Focus {
+        keyboard: 0,
+        button: 0,
+        place: None,
+    };
+    let expected_events = [
+        (CONTROLLERS, What::Controllers(0)),
+        (MOUSE, focus),
+        (KEYBOARD, events["key"]),
         (MOUSE, What::Move { dx: 10, dy: -2 }),
-        (MOUSE, events["button"].what),
+        (MOUSE, events["button"]),
+        (CONTROLLER, events["arrival"]),
         (MOUSE, What::Move { dx: 3, dy: 0 }),
-        (CONTROLLER, events["pad"].what),
+        (KEYBOARD, events["held-keys"]),
+        (CONTROLLER, events["pad"]),
     ]
     .map(|(device, what)| format!("{device} {what:?}"));
-    assert_eq!(applied, expected);
+    assert_eq!(exchange(&mut sender, expected), expected_events);
+}
+
+/// The log's share of a datagram, full to the last byte.
+fn a_full_part(events: &BTreeMap<&str, What<'_>>, expected: &[u8]) {
+    let mut sender = InputSender::default();
+    assert_eq!(sender.focus(4, 0, None), Taken::Logged);
+    for i in 1..=28 {
+        let What::Key {
+            flags,
+            modifiers,
+            down,
+            ..
+        } = events["key"]
+        else {
+            unreachable!()
+        };
+        let key = What::Key {
+            key: 0x40 + i,
+            flags,
+            modifiers,
+            down,
+        };
+        assert_eq!(sender.edge(KEYBOARD, 4, key), Taken::Logged);
+    }
+    let log = rubylight_protocol::input_repeat::LOG_BYTES;
+    let room = log - 1 - (expected.len() - 10 - 1);
+    assert_eq!(room, 0, "the head and the number are before it");
+    let text = "a".repeat(511 - 46 - 28 * 16 - 12);
+    assert_eq!(sender.edge(KEYBOARD, 4, What::Text(&text)), Taken::Logged);
+    // It has no room any more.
+    assert_eq!(sender.edge(KEYBOARD, 4, events["key"]), Taken::Logged);
+    assert_eq!(exchange(&mut sender, expected).len(), 2 + 28 + 1);
+}
+
+#[test]
+fn long_edges_take_their_turn_in_the_log() {
+    each(RECORDS, |v| {
+        let mut bytes = Vec::new();
+        let Any::Long(long) = record(v, &mut bytes) else {
+            v.read.borrow_mut().extend(v.fields.keys());
+            return;
+        };
+        let event = Event::decode(long.event).unwrap();
+        let mut sender = InputSender::default();
+        assert_eq!(sender.focus(event.surface, 0, None), Taken::Logged);
+        let arrival = What::Arrival {
+            family: 4,
+            capabilities: 0,
+            buttons: 0,
+            vendor: 0,
+            product: 0,
+        };
+        if long.device >= CONTROLLER {
+            assert_eq!(sender.edge(long.device, 0, arrival), Taken::Logged);
+        }
+        let mut stream = Vec::new();
+        let taken = sender.long_edge(long.device, event.surface, event.what, &mut stream);
+        assert_eq!(taken, Taken::OnStream, "{}", v.name);
+        let (mut receiver, mut host) = (InputReceiver::default(), Host::default());
+        let sent = Long::decode(next(&stream, MAX_TEXT).unwrap().unwrap().0).unwrap();
+        assert_eq!(receiver.long(&sent, &mut host), LongRead::Early);
+        let mut part = Vec::new();
+        assert!(sender.write(&mut part));
+        let Some((head, Part::Input(input))) = Part::decode(&part, Side::Client) else {
+            panic!("no input");
+        };
+        receiver.part(head.epoch, &input, &mut host).unwrap();
+        assert_eq!(receiver.long(&sent, &mut host), LongRead::Done);
+        let expected = format!("{} {:?}", long.device, event.what);
+        assert_eq!(host.0.last(), Some(&expected), "{}", v.name);
+    });
 }

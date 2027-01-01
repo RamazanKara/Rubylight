@@ -1,6 +1,5 @@
-# Heads of pictures (native::picture).
-# Each block: a name, its fields, then the bytes. Bytes in fields are hexadecimal, and `-` is none.
-# The last is from a newer version and is only read.
+# Heads of pictures (`native::picture`). `newer` is from a later version and is only read.
+# How to read it: `vectors.rs`. Written by `vectors.py`.
 
 follows
 kind 0
@@ -10,6 +9,15 @@ reference 69998
 timed_picture 69990
 encode_us 1834
 hex 06010000141a99be1c0000006e110100661101002a070000
+
+follows-unknown
+kind 0
+flags 0
+captured_us 0
+reference 0
+timed_picture 0
+encode_us 0
+hex 0601 00*22
 
 recovery
 kind 2
@@ -40,6 +48,48 @@ rate_millihz 119880
 setup 0
 hdr_values 35400,14600,8500,39850,6550,2300,15635,16450,1000,50,1000,400,800
 hex 12010101141a99be1c0000006e110100661101002a070000020a010209100901000f700848d4010000000000488a08393421aa9b9619fc08133d4240e8033200e803900120030000
+
+keyframe-full-range
+kind 1
+flags 1
+captured_us 123456789012
+reference 69998
+timed_picture 69990
+encode_us 1834
+codec 4
+bits 8
+chroma 2
+color_flags 1
+primaries 1
+transfer 13
+matrix 0
+hdr 0
+size 1920,1080
+rate_millihz 60000
+setup 16909060
+hdr_values 0,0,0,0,0,0,0,0,0,0,0,0,0
+hex 12010101141a99be1c0000006e110100661101002a07000004080201010d00008007380460ea000004030201 00*28
+
+keyframe-largest
+kind 1
+flags 1
+captured_us 18446744073709551615
+reference 4294967295
+timed_picture 4294967295
+encode_us 4294967295
+codec 3
+bits 10
+chroma 3
+color_flags 3
+primaries 255
+transfer 255
+matrix 255
+hdr 255
+size 65535,65535
+rate_millihz 4294967295
+setup 4294967295
+hdr_values 65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535
+hex 12010101 ff*20 030a0303 ff*42 0000
 
 newer
 kind 1

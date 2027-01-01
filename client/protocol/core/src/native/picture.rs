@@ -6,15 +6,18 @@
 //!
 //! | Off | Type | Field |
 //! |---|---|---|
-//! | 0 | u32 | picture, counted per track from 1 |
+//! | 0 | u32 | picture, counted per track from 1, on through every epoch |
 //! | 4 | u32 | where the block starts in the picture |
 //! | 8 | u16 | data shards of the block |
-//! | 10 | u16 | parity shards of the block |
+//! | 10 | u16 | parity shards of the block, with the data at most [`MAX_SHARDS`] |
 //! | 12 | u16 | index in the block, data first |
 //! | 14 | u16 | padding: bytes at the block's end that aren't the picture's |
 //! | 16 | u8 | block |
 //! | 17 | u8 | blocks of the picture, known before the first leaves |
 //! | 18 | | the shard |
+//!
+//! A track's numbers never begin again, so what names a picture ([`super::feedback::Missing`]) needs
+//! no epoch.
 //!
 //! Every shard of a block says the same but for its index, so any of them places the block. A
 //! picture is whole when all its blocks are. How long an unfinished one is kept is the receiver's
@@ -59,8 +62,8 @@ use super::datagram::kind;
 
 /// A picture's bytes, its head included.
 pub const MAX_PICTURE: usize = 32 << 20;
-pub const MAX_DATA_SHARDS: u16 = 4096;
-pub const MAX_PARITY_SHARDS: u16 = 4096;
+/// Data and parity of one block together.
+pub const MAX_SHARDS: u16 = 4096;
 pub const MAX_BLOCKS: u8 = 64;
 /// Bytes of [`Shard`] before the shard itself.
 pub const SHARD_BYTES: usize = 18;
@@ -140,8 +143,8 @@ impl Shard {
         let block = u64::from(self.data) * bytes as u64;
         bytes != 0
             && bytes.is_multiple_of(2)
-            && (1..=MAX_DATA_SHARDS).contains(&self.data)
-            && self.parity <= MAX_PARITY_SHARDS
+            && self.data != 0
+            && self.data.saturating_add(self.parity) <= MAX_SHARDS
             && self.index < self.data + self.parity
             && self.block < self.blocks
             && self.blocks <= MAX_BLOCKS
@@ -375,7 +378,11 @@ mod tests {
             Shard { data: 0, ..good },
             Shard { data: 4097, ..good },
             Shard {
-                parity: 4097,
+                parity: 4077,
+                ..good
+            },
+            Shard {
+                parity: u16::MAX,
                 ..good
             },
             Shard { block: 2, ..good },
@@ -394,6 +401,15 @@ mod tests {
             },
         ] {
             assert!(!decode(bad, kind::PICTURE, 1144), "{bad:?}");
+        }
+        for (data, parity) in [(20, 4076), (4096, 0), (1, 4095)] {
+            let most = Shard {
+                data,
+                parity,
+                index: 0,
+                ..good
+            };
+            assert!(decode(most, kind::PICTURE, 1144));
         }
         assert!(decode(Shard { index: 23, ..good }, kind::PARITY, 1144));
         assert!(!decode(Shard { index: 24, ..good }, kind::PARITY, 1144));

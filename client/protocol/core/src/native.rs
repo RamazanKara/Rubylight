@@ -8,6 +8,7 @@
 //! |---|---|
 //! | [`sort`] | What a packet on a shared socket is, by its first bytes |
 //! | [`stream`] | The head of every QUIC stream, of a request, its answer and a file; close codes |
+//! | [`route`] | A route of the HTTPS API as a request: the JSON of both heads |
 //! | [`hello`] | The first record each way |
 //! | [`record`] | The records after it: urgent, text, state, USB |
 //! | [`datagram`] | Our datagram: header, the sealed part's head and its kinds |
@@ -28,6 +29,9 @@
 //!   for memory. Decoders return `None` for bytes to drop.
 //! - What a field's value means and this version doesn't know (a reason, a feature) is passed on as
 //!   it is.
+//! - No counter begins again under the same keys and the same name. Pictures count on when their
+//!   track's epoch changes ([`picture`]), input begins a new round before one of its counters ends
+//!   ([`input`]), and a new connection comes before the sequence of [`datagram`] ends.
 //!
 //! The byte vectors in `tests/native/` are this format's second definition: an accidental change
 //! of a byte fails there.
@@ -38,9 +42,12 @@ pub mod hello;
 pub mod input;
 pub mod picture;
 pub mod record;
+pub mod route;
 pub mod sort;
 pub mod stream;
 
+/// The protocol's name in the TLS handshake.
+pub const ALPN: &[u8] = b"rubylight/1";
 /// Version in both hellos. A host refuses another one.
 pub const VERSION: u16 = 1;
 /// Controllers one connection has.

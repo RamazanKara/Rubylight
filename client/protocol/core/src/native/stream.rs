@@ -88,7 +88,7 @@ pub const fn open(head: [u8; HEAD_BYTES]) -> Result<u16, u32> {
     }
 }
 
-/// What a request asks for. The routes of native API v1 get numbers from [`FIRST_ROUTE`] on.
+/// What a request asks for.
 pub mod method {
     /// Who the PC is and whether it knows this device; with pairing all an unknown one may ask.
     pub const IDENTIFY: u16 = 1;
@@ -106,9 +106,8 @@ pub mod method {
     pub const UNSUBSCRIBE: u16 = 22;
     /// Arms a speed test or keep-awake.
     pub const TEST: u16 = 23;
-    pub const FIRST_ROUTE: u16 = 256;
-    pub const LIBRARY: u16 = 256;
-    pub const FILE_LIST: u16 = 257;
+    /// Any route of the HTTPS API ([`route`](super::super::route)).
+    pub const ROUTE: u16 = 256;
 }
 
 pub const REQUEST_HEAD_BYTES: usize = 16;
@@ -117,17 +116,11 @@ pub const FILE_HEAD_BYTES: usize = 24;
 
 /// JSON of a request or answer whose method names no other limit.
 pub const MAX_JSON: u32 = 256 << 10;
-/// JSON of a route's answer, as over HTTPS.
-pub const MAX_ROUTE_JSON: u32 = 1 << 20;
-pub const MAX_FILE_LIST_JSON: u32 = 4 << 20;
-pub const MAX_LIBRARY_JSON: u32 = 16 << 20;
 
-/// The most JSON an answer to `method` has.
-pub const fn answer_limit(method: u16) -> u32 {
+/// The most JSON a request of `method` and its answer have.
+pub const fn json_limit(method: u16) -> u32 {
     match method {
-        method::LIBRARY => MAX_LIBRARY_JSON,
-        method::FILE_LIST => MAX_FILE_LIST_JSON,
-        _ if method >= method::FIRST_ROUTE => MAX_ROUTE_JSON,
+        method::ROUTE => super::route::MAX_JSON,
         _ => MAX_JSON,
     }
 }
@@ -155,7 +148,7 @@ impl RequestHead {
         out
     }
 
-    /// `None` for JSON past [`MAX_JSON`].
+    /// `None` for JSON past the method's [`json_limit`].
     pub fn decode(bytes: &[u8; REQUEST_HEAD_BYTES]) -> Option<Self> {
         let mut f = Fields(bytes);
         let head = Self {
@@ -164,7 +157,7 @@ impl RequestHead {
             json: f.u32()?,
             operation: f.u64()?,
         };
-        (head.json <= MAX_JSON).then_some(head)
+        (head.json <= json_limit(head.method)).then_some(head)
     }
 }
 
@@ -184,7 +177,7 @@ impl AnswerHead {
         out
     }
 
-    /// The answer to a request of `method`; `None` for JSON past its [`answer_limit`] or a status
+    /// The answer to a request of `method`; `None` for JSON past its [`json_limit`] or a status
     /// outside 100 to 599.
     pub fn decode(bytes: &[u8; ANSWER_HEAD_BYTES], method: u16) -> Option<Self> {
         let mut f = Fields(bytes);
@@ -193,7 +186,7 @@ impl AnswerHead {
             flags: f.u16()?,
             json: f.u32()?,
         };
-        (head.json <= answer_limit(method) && matches!(head.status, 100..=599)).then_some(head)
+        (head.json <= json_limit(method) && matches!(head.status, 100..=599)).then_some(head)
     }
 }
 
@@ -246,20 +239,37 @@ mod tests {
     }
 
     #[test]
+    fn a_file_ends_where_a_number_does() {
+        for (offset, bytes, good) in [
+            (u64::MAX, 0, true),
+            (0, u64::MAX, true),
+            (u64::MAX, 1, false),
+            (1, u64::MAX, false),
+        ] {
+            let head = FileHead {
+                transfer: 1,
+                offset,
+                bytes,
+            };
+            let read = FileHead::decode(&head.encode());
+            assert_eq!(read, good.then_some(head), "{offset} {bytes}");
+        }
+    }
+
+    #[test]
     fn json_is_bounded_by_method() {
-        let head = |json| RequestHead {
-            json,
-            ..Default::default()
-        };
-        assert!(RequestHead::decode(&head(MAX_JSON).encode()).is_some());
-        assert!(RequestHead::decode(&head(MAX_JSON + 1).encode()).is_none());
         for (method, limit) in [
             (method::LAUNCH, 256 << 10),
-            (method::LIBRARY, 16 << 20),
-            (method::FILE_LIST, 4 << 20),
-            (method::FILE_LIST + 1, 1 << 20),
-            (u16::MAX, 1 << 20),
+            (method::ROUTE, 8 << 10),
+            (u16::MAX, 256 << 10),
         ] {
+            let head = |json| RequestHead {
+                method,
+                json,
+                ..Default::default()
+            };
+            assert!(RequestHead::decode(&head(limit).encode()).is_some());
+            assert!(RequestHead::decode(&head(limit + 1).encode()).is_none());
             let head = |json| AnswerHead {
                 status: 200,
                 flags: 0,

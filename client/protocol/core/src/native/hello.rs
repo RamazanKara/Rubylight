@@ -295,6 +295,32 @@ mod tests {
     }
 
     #[test]
+    fn the_hosts_lists_grow_as_well() {
+        let hello = HostHello {
+            version: 1,
+            features: vec![300],
+            kinds: vec![5],
+            ..Default::default()
+        };
+        let mut bytes = Vec::new();
+        assert!(hello.encode_into(&mut bytes));
+        let fixed = bytes.len() - 4 - 7;
+        let read = |lists: &[u8]| {
+            let body = [&bytes[4..4 + fixed], lists].concat();
+            let record = Record {
+                kind: kind::HOST_HELLO,
+                body: &body,
+            };
+            HostHello::decode(record)
+        };
+        assert_eq!(read(&[1, 3, 44, 1, 0xEE, 1, 2, 5, 0xEE]), Some(hello));
+        // Entries too short, none, and more than there are.
+        assert_eq!(read(&[1, 1, 44, 1, 1, 5]), None);
+        assert_eq!(read(&[1, 0, 1, 1, 5]), None);
+        assert_eq!(read(&[255, 255, 44, 1, 1, 1, 5]), None);
+    }
+
+    #[test]
     fn the_largest_hello_keeps_its_limit() {
         let hello = ClientHello {
             features: vec![0; 255],

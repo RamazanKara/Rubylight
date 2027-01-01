@@ -1,19 +1,36 @@
 //! Sealing and opening of the native protocol's datagrams
 //! ([`rubylight_protocol::native::datagram`]), for one packet and for a batch.
 //!
-//! Everything comes from 32 bytes that both ends export from their TLS connection
-//! ([`EXPORTER_LABEL`], [`exporter_context`]): a secret per direction, from it a key and nonce base
-//! for every [`MEDIA_KEY_PACKETS`] datagrams and the connection ids, and the name of the
+//! Everything comes from 32 bytes that both ends export from their TLS connection with
+//! [`EXPORTER_LABEL`] and [`Handshake::exporter_context`]: a secret per direction, from it a key and
+//! nonce base for every [`MEDIA_KEY_PACKETS`] datagrams and the connection ids, and the name of the
 //! connection for its bulk one. Keys and nonces are [`crate::aead_media`]'s; the header is the
 //! associated data. HKDF-Expand with SHA-256, integers in `info` big-endian:
 //!
 //! | From | `info` | Gives |
 //! |---|---|---|
-//! | exported | `rl media h2c`, `rl media c2h` | the direction's secret |
+//! | exported | `rl media h2c` or `rl media c2h` + cipher u8 | the direction's secret |
 //! | exported | `rl bulk` | [`bulk_binding`], 32 bytes |
 //! | direction | `rl key` + period u64 | key, 16 or 32 bytes |
 //! | direction | `rl iv` + period u64 | nonce base, 12 bytes; XOR the sequence into its last 8 |
 //! | direction | `rl id` + counter u64 | connection id, 6 bytes |
+//! | direction | `rl seq` + counter u64 | that id's offset, 8 bytes, a little-endian u64 |
+//!
+//! The cipher is the number the host's hello has for it
+//! ([`cipher`](rubylight_protocol::native::hello::cipher)).
+//!
+//! # Changes of address
+//!
+//! The header carries the sequence plus its id's offset, wrapping. So neither id nor number ties
+//! what a device sends from one address to what it sends from the next. It hides nothing else: on
+//! one address the numbers still count up by one, and who sees both can compare times and sizes,
+//! and the PC's address. Nonce, key period and window use the sequence itself.
+//!
+//! A new address is tried with an id ahead ([`Sealer::claim_ahead`]) while media keeps its own. Once
+//! media moves there, [`Sealer::commit`] makes that id the current one. So no id is ever seen on
+//! two addresses, and the numbers still come from one counter.
+//!
+//! # Ends
 //!
 //! [`Sealer`] is the only source of its direction's numbers: [`Sealer::claim`] gives a run of them
 //! away, and a [`Batch`] uses each once. So threads may seal at the same time, and no number is
@@ -21,48 +38,91 @@
 //!
 //! [`Opener`] asks what costs least first: a known id, a number it hasn't seen, and not one too far
 //! ahead. Then it opens, and only what opened moves the window, the keys or the ids.
+//!
+//! Secrets are wiped when an end stops or is dropped. `ring` doesn't wipe its copies of the keys.
 
 use crate::aead_media::{
-    MEDIA_KEY_PACKETS, MediaKeys, MediaSuite, PacketKey, SlidingReplayWindow, StreamRole, TAG_LEN,
-    media_nonce,
+    MEDIA_KEY_PACKETS, MediaSuite, PacketKey, SlidingReplayWindow, StreamRole, TAG_LEN, media_nonce,
 };
 use crate::spake2::hkdf_expand_sha256;
+use rubylight_protocol::native::ALPN;
 use rubylight_protocol::native::datagram::{
     CONNECTION_ID_BYTES, HEADER_BYTES, Header, MAX_DATAGRAM, MIN_DATAGRAM,
 };
+use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
-use zeroize::Zeroizing;
+use zeroize::Zeroize;
+pub use zeroize::Zeroizing;
 
 pub const EXPORTER_LABEL: &[u8] = b"EXPORTER-Rubylight-Media-v1";
 
 /// Ids after the current one that a receiver takes. A change of address uses the next.
 pub const IDS_AHEAD: usize = 8;
 
+/// Addresses a side may try one after the other before media moves: how far ahead of the current
+/// id it may seal, and how many ids before the newest proven one a receiver still takes.
+pub const CANDIDATES: usize = 3;
+
 /// Numbers end before this one.
 const END: u64 = u64::MAX;
 
 pub type ConnectionId = [u8; CONNECTION_ID_BYTES];
 
-/// The exporter's context: the protocol name with its length as u16, little-endian, SHA-256 of
-/// the client's and of the host's certificate, and the nonce from the host's hello. The exporter
-/// alone doesn't cover the client's certificate.
-pub fn exporter_context(
-    alpn: &[u8],
-    client: &[u8; 32],
-    host: &[u8; 32],
-    nonce: &[u8; 16],
-) -> Vec<u8> {
-    let mut context = crate::spake2::exporter_context(alpn, client, host);
-    context.extend_from_slice(nonce);
-    context
+/// The finished handshake a side is about to export from, and all that has to hold before. The
+/// exporter alone covers neither the client's certificate nor whether it is known, and the PC's
+/// play port lets devices without one in to pair.
+#[derive(Clone, Copy)]
+pub struct Handshake<'a> {
+    /// The client's own certificate as it was sent in this handshake, DER: on the PC the first that
+    /// `peer_certificates` has after the signature was verified. Not a stored one.
+    pub client_leaf: &'a [u8],
+    /// The PC's, likewise.
+    pub host_leaf: &'a [u8],
+    /// The session was resumed, so nobody proved a certificate.
+    pub resumed: bool,
+    /// On the PC: the device with this certificate is paired, and allowed what its hello comes
+    /// for. In Nightjar: this is the PC it paired with, and its hello came.
+    pub admitted: bool,
+    /// What the host's hello says.
+    pub suite: MediaSuite,
+    pub nonce: &'a [u8; 16],
+}
+
+impl Handshake<'_> {
+    /// The exporter's context: [`ALPN`] with its length as u16, little-endian, SHA-256 of the
+    /// client's and of the host's certificate, the nonce, and the cipher u8. `None` when this
+    /// connection gets no keys.
+    pub fn exporter_context(&self) -> Option<Vec<u8>> {
+        const { assert!(ALPN.len() <= u8::MAX as usize) };
+        if self.resumed
+            || !self.admitted
+            || self.client_leaf.is_empty()
+            || self.host_leaf.is_empty()
+        {
+            return None;
+        }
+        let hash = |leaf: &[u8]| -> [u8; 32] { Sha256::digest(leaf).into() };
+        let (client, host) = (hash(self.client_leaf), hash(self.host_leaf));
+        let mut context = crate::spake2::exporter_context(ALPN, &client, &host);
+        context.extend_from_slice(self.nonce);
+        context.push(self.suite.cipher_mask_bit());
+        Some(context)
+    }
 }
 
 /// What the bulk connection's hello names its first connection with.
-pub fn bulk_binding(exported: &[u8; 32]) -> [u8; 32] {
-    let mut out = [0; 32];
-    hkdf_expand_sha256(exported, &[b"rl bulk"], &mut out);
+pub fn bulk_binding(exported: &[u8; 32]) -> Zeroizing<[u8; 32]> {
+    let mut out = Zeroizing::new([0; 32]);
+    hkdf_expand_sha256(exported, &[b"rl bulk"], &mut *out);
     out
+}
+
+/// What the header says for one address: the id, and what is added to the sequence.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Name {
+    id: ConnectionId,
+    offset: u64,
 }
 
 /// One direction of a connection.
@@ -76,24 +136,36 @@ impl Direction {
         PacketKey::derive(self.suite, &self.secret, period)
     }
 
-    fn id(&self, counter: u64) -> ConnectionId {
-        let mut id = [0; CONNECTION_ID_BYTES];
-        hkdf_expand_sha256(&self.secret, &[b"rl id", &counter.to_be_bytes()], &mut id);
-        id
+    fn name(&self, counter: u64) -> Name {
+        let counter = counter.to_be_bytes();
+        let (mut id, mut offset) = ([0; CONNECTION_ID_BYTES], [0; 8]);
+        hkdf_expand_sha256(&self.secret, &[b"rl id", &counter], &mut id);
+        hkdf_expand_sha256(&self.secret, &[b"rl seq", &counter], &mut offset);
+        Name {
+            id,
+            offset: u64::from_le_bytes(offset),
+        }
     }
 }
 
-/// Both ends of a connection's datagrams for `role`.
-pub fn connection(exported: &[u8; 32], suite: MediaSuite, role: StreamRole) -> (Sealer, Opener) {
-    let keys = MediaKeys::derive(exported, suite);
-    let direction = |secret: &[u8; 32]| Direction {
-        suite,
-        secret: Zeroizing::new(*secret),
+/// Both ends of a connection's datagrams for `role`: one pair for the whole connection, which all its
+/// sockets share. A second one would seal with the same numbers again, so this takes the exported
+/// bytes away. Ask for [`bulk_binding`] before.
+pub fn connection(
+    exported: Zeroizing<[u8; 32]>,
+    suite: MediaSuite,
+    role: StreamRole,
+) -> (Sealer, Opener) {
+    let direction = |label: &[u8]| {
+        let mut secret = Zeroizing::new([0; 32]);
+        hkdf_expand_sha256(
+            &exported,
+            &[label, &[suite.cipher_mask_bit()]],
+            &mut *secret,
+        );
+        Direction { suite, secret }
     };
-    let (host, client) = (
-        direction(&keys.host_to_client),
-        direction(&keys.client_to_host),
-    );
+    let (host, client) = (direction(b"rl media h2c"), direction(b"rl media c2h"));
     match role {
         StreamRole::Host => (Sealer::new(host), Opener::new(client)),
         StreamRole::Client => (Sealer::new(client), Opener::new(host)),
@@ -109,32 +181,37 @@ pub enum SealError {
     Used,
     /// The packet is shorter than [`MIN_DATAGRAM`] or longer than [`MAX_DATAGRAM`].
     Size,
+    /// Further ahead than [`CANDIDATES`].
+    Ahead,
 }
 
 /// Gives out a direction's numbers and seals with them.
 pub struct Sealer {
-    direction: Direction,
     state: Mutex<Sealing>,
 }
 
 struct Sealing {
+    direction: Direction,
     next: u64,
     period: u64,
-    key: Arc<PacketKey>,
+    /// None after the end.
+    key: Option<Arc<PacketKey>>,
     counter: u64,
-    id: ConnectionId,
+    name: Name,
 }
 
 impl Sealer {
     fn new(direction: Direction) -> Self {
-        let state = Mutex::new(Sealing {
-            next: 0,
-            period: 0,
-            key: Arc::new(direction.key(0)),
-            counter: 0,
-            id: direction.id(0),
-        });
-        Self { direction, state }
+        Self {
+            state: Mutex::new(Sealing {
+                next: 0,
+                period: 0,
+                key: Some(Arc::new(direction.key(0))),
+                counter: 0,
+                name: direction.name(0),
+                direction,
+            }),
+        }
     }
 
     fn state(&self) -> MutexGuard<'_, Sealing> {
@@ -145,33 +222,22 @@ impl Sealer {
     /// sent looks lost to the other side.
     pub fn claim(&self, count: u16) -> Result<Batch, SealError> {
         let mut state = self.state();
-        let first = state.next;
-        let end = first
-            .checked_add(u64::from(count))
-            .filter(|_| first < END)
-            .ok_or(SealError::Stopped)?;
-        state.next = end;
-        let period = first / MEDIA_KEY_PACKETS;
-        if period != state.period {
-            state.period = period;
-            state.key = Arc::new(self.direction.key(period));
-        }
-        let key = Arc::clone(&state.key);
-        // A batch is far shorter than a period, so it touches two at most.
-        let after = if end.saturating_sub(1) / MEDIA_KEY_PACKETS > period {
-            state.period = period + 1;
-            state.key = Arc::new(self.direction.key(period + 1));
-            Arc::clone(&state.key)
-        } else {
-            Arc::clone(&key)
+        let name = state.name;
+        state.claim(count, name)
+    }
+
+    /// [`Self::claim`] for an address that isn't proven yet, or whose socket moves before the
+    /// connection's other one: with the id `ahead` after the current one, 1 to [`CANDIDATES`].
+    /// Each further address gets one further ahead.
+    pub fn claim_ahead(&self, ahead: u8, count: u16) -> Result<Batch, SealError> {
+        let mut state = self.state();
+        let name = match ahead {
+            1.. if usize::from(ahead) <= CANDIDATES => {
+                state.direction.name(state.counter + u64::from(ahead))
+            }
+            _ => return Err(SealError::Ahead),
         };
-        Ok(Batch {
-            id: state.id,
-            next: first,
-            end,
-            period,
-            keys: [key, after],
-        })
+        state.claim(count, name)
     }
 
     /// Claims a number and seals one packet with it; see [`Batch::seal`].
@@ -180,22 +246,73 @@ impl Sealer {
         self.claim(1)?.seal(packet)
     }
 
-    /// Uses the next connection id from now on, for a new address.
-    pub fn next_connection(&self) {
+    /// All media moves to the address that was tried `ahead` ids after the current one: that is the
+    /// current one from now on.
+    pub fn commit(&self, ahead: u8) -> Result<(), SealError> {
         let mut state = self.state();
-        state.counter += 1;
-        state.id = self.direction.id(state.counter);
+        if state.key.is_none() {
+            return Err(SealError::Stopped);
+        }
+        if ahead == 0 || usize::from(ahead) > CANDIDATES {
+            return Err(SealError::Ahead);
+        }
+        state.counter += u64::from(ahead);
+        state.name = state.direction.name(state.counter);
+        Ok(())
     }
 
-    /// Gives out no more numbers. Packets of batches that were claimed before may still be sealed.
+    /// Gives out no more numbers and wipes the secret. Packets of batches that were claimed before
+    /// may still be sealed; the last of them drops the key.
     pub fn stop(&self) {
-        self.state().next = END;
+        let mut state = self.state();
+        state.next = END;
+        state.direction.secret.zeroize();
+        state.key = None;
+        state.name = Name::default();
+    }
+}
+
+impl Sealing {
+    fn claim(&mut self, count: u16, name: Name) -> Result<Batch, SealError> {
+        let first = self.next;
+        let end = first
+            .checked_add(u64::from(count))
+            .filter(|_| first < END)
+            .ok_or(SealError::Stopped)?;
+        let period = first / MEDIA_KEY_PACKETS;
+        let key = match &self.key {
+            None => return Err(SealError::Stopped),
+            Some(key) if period == self.period => Arc::clone(key),
+            Some(_) => self.turn(period),
+        };
+        // A batch is far shorter than a period, so it touches two at most.
+        let after = if end.saturating_sub(1) / MEDIA_KEY_PACKETS > period {
+            self.turn(period + 1)
+        } else {
+            Arc::clone(&key)
+        };
+        self.next = end;
+        Ok(Batch {
+            name,
+            next: first,
+            end,
+            period,
+            keys: [key, after],
+        })
+    }
+
+    /// Takes the key of `period` as the newest.
+    fn turn(&mut self, period: u64) -> Arc<PacketKey> {
+        let key = Arc::new(self.direction.key(period));
+        self.period = period;
+        self.key = Some(Arc::clone(&key));
+        key
     }
 }
 
 /// A run of numbers, each for one packet.
 pub struct Batch {
-    id: ConnectionId,
+    name: Name,
     next: u64,
     end: u64,
     period: u64,
@@ -214,7 +331,7 @@ impl Batch {
         let first = self.next;
         self.next += count.min(self.left()) as u64;
         Self {
-            id: self.id,
+            name: self.name,
             next: first,
             end: self.next,
             period: self.period,
@@ -236,8 +353,8 @@ impl Batch {
         let (header, rest) = packet.split_at_mut(HEADER_BYTES);
         header.copy_from_slice(
             &Header {
-                connection: self.id,
-                sequence,
+                connection: self.name.id,
+                sequence: sequence.wrapping_add(self.name.offset),
             }
             .encode(),
         );
@@ -287,8 +404,8 @@ pub enum OpenError {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Opened<'a> {
     pub sequence: u64,
-    /// This is the first with an id newer than all before: its sender changed the address, and
-    /// [`Opener::ids`] moved on.
+    /// This is the first with an id newer than all before: its sender uses another address, and
+    /// [`Opener::ids`] moved on. Look at all of them again.
     pub moved: bool,
     pub part: &'a mut [u8],
 }
@@ -301,8 +418,8 @@ pub struct Opener {
     /// They are derived when the period is proven, so no packet costs a derivation before that.
     period: u64,
     keys: [Option<PacketKey>; 3],
-    /// The id before the newest proven one, that one, and [`IDS_AHEAD`] after it.
-    ids: VecDeque<ConnectionId>,
+    /// Up to [`CANDIDATES`] before the newest proven id, that one, and [`IDS_AHEAD`] after it.
+    names: VecDeque<Name>,
     /// The newest proven id's counter.
     counter: u64,
     stopped: bool,
@@ -314,17 +431,19 @@ impl Opener {
             window: SlidingReplayWindow::media(),
             period: 0,
             keys: [None, Some(direction.key(0)), Some(direction.key(1))],
-            ids: (0..=IDS_AHEAD as u64).map(|n| direction.id(n)).collect(),
+            names: (0..=IDS_AHEAD as u64).map(|n| direction.name(n)).collect(),
             counter: 0,
             stopped: false,
             direction,
         }
     }
 
-    /// Ids that are this connection's now. If one is another connection's already, close with
-    /// [`AGAIN`](rubylight_protocol::native::stream::close::AGAIN).
+    /// Ids that are this connection's now: for whoever finds the connection by them, at the start
+    /// and after every [`Opened::moved`]. If one is another connection's already, or is here
+    /// twice, close with [`AGAIN`](rubylight_protocol::native::stream::close::AGAIN). That holds
+    /// for each side.
     pub fn ids(&self) -> impl Iterator<Item = ConnectionId> + '_ {
-        self.ids.iter().copied()
+        self.names.iter().map(|name| name.id)
     }
 
     /// Opens a whole datagram in place.
@@ -334,12 +453,13 @@ impl Opener {
             return Err(OpenError::Stopped);
         }
         let header = Header::decode(packet).ok_or(OpenError::Form)?;
+        // The newest of two that are the same: the other would never let the ids move on.
         let at = self
-            .ids
+            .names
             .iter()
-            .position(|id| *id == header.connection)
+            .rposition(|name| name.id == header.connection)
             .ok_or(OpenError::Connection)?;
-        let sequence = header.sequence;
+        let sequence = header.sequence.wrapping_sub(self.names[at].offset);
         if !self.window.would_accept(sequence) {
             return Err(OpenError::Seen);
         }
@@ -355,9 +475,12 @@ impl Opener {
         let (part, tag) = rest
             .split_last_chunk_mut::<TAG_LEN>()
             .ok_or(OpenError::Form)?;
-        key.cipher
-            .open_in_place(&media_nonce(&key.iv, sequence), clear, tag, part)
-            .map_err(|_| OpenError::Forged)?;
+        if !key
+            .cipher
+            .opens(&media_nonce(&key.iv, sequence), clear, tag, part)
+        {
+            return Err(OpenError::Forged);
+        }
         // Proven from here on.
         self.window.accept(sequence);
         if period > self.period {
@@ -388,27 +511,28 @@ impl Opener {
         }
     }
 
-    /// Opens nothing more and forgets the ids.
+    /// Opens nothing more, forgets the ids and wipes the secret.
     pub fn stop(&mut self) {
         self.stopped = true;
-        self.ids.clear();
+        self.names.clear();
+        self.direction.secret.zeroize();
         self.keys = [None, None, None];
     }
 
     /// Takes the id at `at` as the newest when it is newer.
     fn advance(&mut self, at: usize) -> bool {
         // Before the first change there is no id before the current one.
-        let current = self.ids.len() - 1 - IDS_AHEAD;
+        let current = self.names.len() - 1 - IDS_AHEAD;
         if at <= current {
             return false;
         }
         for _ in current..at {
             self.counter += 1;
-            let ahead = self.direction.id(self.counter + IDS_AHEAD as u64);
-            self.ids.push_back(ahead);
+            let ahead = self.direction.name(self.counter + IDS_AHEAD as u64);
+            self.names.push_back(ahead);
         }
-        while self.ids.len() > 2 + IDS_AHEAD {
-            self.ids.pop_front();
+        while self.names.len() > CANDIDATES + 1 + IDS_AHEAD {
+            self.names.pop_front();
         }
         true
     }

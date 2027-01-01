@@ -8,8 +8,8 @@
 //! |---|---|---|
 //! | 1, 2, 3 | hellos | [`super::hello`] |
 //! | 4 | [`Urgent::Refused`] | type u16, reason u16 |
-//! | 16 | [`Urgent::TrackReady`] | track u16, epoch u16, picture u32 |
-//! | 17 | [`Urgent::TrackChanged`] | track u16, epoch u16, reason u16 |
+//! | 16 | [`Urgent::TrackReady`] | track u16, epoch u16, picture u32, format u8 |
+//! | 17 | [`Urgent::TrackChanged`] | track u16, epoch u16, reason u16, format u8 |
 //! | 18 | [`Urgent::TrackEnded`] | track u16, reason u16 |
 //! | 19 | [`Urgent::Focus`] | lease u16, surface u16, result u8 |
 //! | 32 | [`State::CursorShape`] | track u16, shape u8, id u32 |
@@ -17,7 +17,7 @@
 //! | 34 | [`State::Changed`] | resource u16, flags u8, revision u64, bytes u16, JSON |
 //! | 35 | [`State::SubscriptionEnded`] | resource u16, reason u16 |
 //! | 36 | [`State::Battery`] | controller u8, generation u16, state u8, percent u8 |
-//! | 48 | [`Text`] | round u16, number u32, lease u16, surface u16, bytes u16, UTF-8 |
+//! | 48 | [`Long`] | round u16, device u8, number u32, bytes u16, an event of [`super::input`] |
 //! | 64 | [`Message`] | scope u16, epoch u16, id u16, bytes u16, payload |
 //! | 80 | [`Usb::Data`] | bytes u32, a piece of the USB/IP stream |
 //! | 0x8001 | [`Urgent::Cancel`] | operation u64 |
@@ -31,7 +31,9 @@
 
 use alloc::vec::Vec;
 
+use super::input::MAX_LONG_EVENT;
 use super::{Fields, MAX_CONTROLLERS};
+use crate::input_repeat::CHANNELS;
 
 /// Types with this bit change something. One the reader doesn't know is answered with
 /// [`Urgent::Refused`]; any other unknown type is skipped.
@@ -41,7 +43,7 @@ pub const ACTION: u16 = 0x8000;
 pub const MAX_HELLO: usize = 16 << 10;
 /// Every record after the hello on the urgent stream.
 pub const MAX_URGENT: usize = 1 << 10;
-pub const MAX_TEXT: usize = 1 << 10;
+pub const MAX_TEXT: usize = 1280;
 /// What is larger is fetched with a request.
 pub const MAX_STATE: usize = 16 << 10;
 /// A piece of the USB/IP stream; a transfer may take several.
@@ -67,7 +69,7 @@ pub mod kind {
     pub const CHANGED: u16 = 34;
     pub const SUBSCRIPTION_ENDED: u16 = 35;
     pub const BATTERY: u16 = 36;
-    pub const TEXT: u16 = 48;
+    pub const LONG_EDGE: u16 = 48;
     pub const MESSAGE: u16 = 64;
     pub const USB_DATA: u16 = 80;
     pub const CANCEL: u16 = ACTION | 1;
@@ -247,24 +249,30 @@ pub enum Urgent<'a> {
         kind: u16,
         reason: u16,
     },
-    /// A track's first picture of this epoch is there.
+    /// A track's first picture of this epoch is there, or its sound begins.
     TrackReady {
         track: u16,
         epoch: u16,
+        /// 0 for sound.
         picture: u32,
+        /// A sound track's format revision, which its packets name
+        /// ([`super::datagram::Sound::format`]); 0 for pictures.
+        format: u8,
     },
     /// A new epoch, and why. Its keyframe may be faster than this.
     TrackChanged {
         track: u16,
         epoch: u16,
         reason: u16,
+        /// As in [`Self::TrackReady`].
+        format: u8,
     },
     TrackEnded {
         track: u16,
         reason: u16,
     },
-    /// Whether the focus edge with this lease was taken. What came behind a refused one is
-    /// dropped.
+    /// Whether the focus with this lease was taken, and the click with it
+    /// ([`super::input`]).
     Focus {
         lease: u16,
         surface: u16,
@@ -319,19 +327,23 @@ impl<'a> Urgent<'a> {
                 track,
                 epoch,
                 picture,
+                format,
             } => {
                 out.extend_from_slice(&track.to_le_bytes());
                 out.extend_from_slice(&epoch.to_le_bytes());
                 out.extend_from_slice(&picture.to_le_bytes());
+                out.push(format);
             }
             Self::TrackChanged {
                 track,
                 epoch,
                 reason,
+                format,
             } => {
                 out.extend_from_slice(&track.to_le_bytes());
                 out.extend_from_slice(&epoch.to_le_bytes());
                 out.extend_from_slice(&reason.to_le_bytes());
+                out.push(format);
             }
             Self::TrackEnded { track, reason } => {
                 out.extend_from_slice(&track.to_le_bytes());
@@ -382,11 +394,13 @@ impl<'a> Urgent<'a> {
                 track: f.u16()?,
                 epoch: f.u16()?,
                 picture: f.u32()?,
+                format: f.u8()?,
             },
             kind::TRACK_CHANGED => Self::TrackChanged {
                 track: f.u16()?,
                 epoch: f.u16()?,
                 reason: f.u16()?,
+                format: f.u8()?,
             },
             kind::TRACK_ENDED => Self::TrackEnded {
                 track: f.u16()?,
@@ -581,45 +595,46 @@ impl<'a> State<'a> {
     }
 }
 
-/// The record on the text stream: text too long for the input log, which takes its place among
-/// the keyboard's edges by its number ([`super::input`]).
+/// The record on the text stream: an edge too long for the input log, which takes its place among
+/// its device's edges by its number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Text<'a> {
+pub struct Long<'a> {
     pub round: u16,
+    pub device: u8,
     pub number: u32,
-    pub lease: u16,
-    pub surface: u16,
-    pub text: &'a str,
+    /// The bytes of a [`super::input::Event`]. Longer text takes several, cut between characters.
+    pub event: &'a [u8],
 }
 
-/// Bytes of [`Text::text`] in one record. Longer text takes several, cut between characters.
-pub const MAX_TEXT_BYTES: usize = super::input::MAX_LONG_TEXT;
-
-impl<'a> Text<'a> {
-    /// Appends the record; false, with `out` as it was, for text that is empty or too long.
+impl<'a> Long<'a> {
+    /// Appends the record; false, with `out` as it was, past a limit.
     pub fn encode_into(&self, out: &mut Vec<u8>) -> bool {
-        (1..=MAX_TEXT_BYTES).contains(&self.text.len())
-            && append(out, kind::TEXT, MAX_TEXT, |out| {
+        self.valid()
+            && append(out, kind::LONG_EDGE, MAX_TEXT, |out| {
                 out.extend_from_slice(&self.round.to_le_bytes());
+                out.push(self.device);
                 out.extend_from_slice(&self.number.to_le_bytes());
-                out.extend_from_slice(&self.lease.to_le_bytes());
-                out.extend_from_slice(&self.surface.to_le_bytes());
-                put_sized(out, self.text.as_bytes());
+                put_sized(out, self.event);
             })
     }
 
-    /// `None` for another record, and for text that is empty, too long or not UTF-8.
+    /// `None` for another record. An event this version doesn't know still counts.
     pub fn decode(record: Record<'a>) -> Option<Self> {
         let mut f = Fields(record.body);
-        let text = Self {
+        let long = Self {
             round: f.u16()?,
+            device: f.u8()?,
             number: f.u32()?,
-            lease: f.u16()?,
-            surface: f.u16()?,
-            text: core::str::from_utf8(sized(&mut f)?).ok()?,
+            event: sized(&mut f)?,
         };
-        (record.kind == kind::TEXT && (1..=MAX_TEXT_BYTES).contains(&text.text.len()))
-            .then_some(text)
+        (record.kind == kind::LONG_EDGE && long.valid()).then_some(long)
+    }
+
+    fn valid(&self) -> bool {
+        self.round != 0
+            && usize::from(self.device) < CHANNELS
+            && self.number != 0
+            && (1..=MAX_LONG_EVENT).contains(&self.event.len())
     }
 }
 
@@ -728,14 +743,20 @@ mod tests {
         assert!(!Usb::Message(message).encode_into(&mut out));
         assert!(!Usb::Data(&[]).encode_into(&mut out));
         assert!(!Usb::Data(&vec![0; MAX_USB_DATA + 1]).encode_into(&mut out));
-        let text = Text {
-            round: 1,
-            number: 1,
-            lease: 0,
-            surface: 0,
-            text: "",
-        };
-        assert!(!text.encode_into(&mut out));
+        for (device, number, event) in [
+            (2, 1, &[][..]),
+            (2, 0, &[1]),
+            (CHANNELS as u8, 1, &[1]),
+            (2, 1, &[0; MAX_LONG_EVENT + 1]),
+        ] {
+            let long = Long {
+                round: 1,
+                device,
+                number,
+                event,
+            };
+            assert!(!long.encode_into(&mut out));
+        }
         assert_eq!(out, [1, 2, 3]);
         assert!(State::Message(message).encode_into(&mut out));
     }

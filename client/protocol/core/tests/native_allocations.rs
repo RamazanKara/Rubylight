@@ -3,15 +3,19 @@
 
 use rubylight_protocol::native::datagram::{Header, Part, Side};
 use rubylight_protocol::native::hello::{BulkHello, ClientHello, HostHello};
-use rubylight_protocol::native::input::{Event, InputPart, InputReceiver};
+use rubylight_protocol::native::input::{Applies, Event, InputPart, InputReceiver, Pc};
 use rubylight_protocol::native::picture::PictureHead;
 use rubylight_protocol::native::record::{
-    MAX_STATE, Record, State, Text, Urgent, Usb, next, next_usb,
+    Long, MAX_STATE, Record, State, Urgent, Usb, next, next_usb,
 };
 use rubylight_protocol::native::{sort, stream};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+#[path = "native/vectors.rs"]
+mod vectors;
+use vectors::seeds;
 
 struct Counting;
 static TAKEN: AtomicUsize = AtomicUsize::new(0);
@@ -46,17 +50,6 @@ fn taken(work: impl FnOnce()) -> usize {
     TAKEN.load(Relaxed) - before
 }
 
-fn seeds(file: &str) -> Vec<Vec<u8>> {
-    file.lines()
-        .filter_map(|line| line.strip_prefix("hex "))
-        .map(|hex| {
-            (0..hex.len() / 2)
-                .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
-                .collect()
-        })
-        .collect()
-}
-
 /// Every decoder on `bytes`, as they are and behind a head that names their own length.
 fn decode_all(bytes: &[u8]) {
     for side in [Side::Host, Side::Client] {
@@ -67,6 +60,10 @@ fn decode_all(bytes: &[u8]) {
     black_box((Event::decode(bytes), InputPart::decode(bytes)));
     black_box(bytes.first_chunk().and_then(stream::RequestHead::decode));
     black_box(bytes.first_chunk().and_then(stream::FileHead::decode));
+    for method in [stream::method::LAUNCH, stream::method::ROUTE] {
+        let head = bytes.first_chunk();
+        black_box(head.and_then(|head| stream::AnswerHead::decode(head, method)));
+    }
     let records = [next(bytes, MAX_STATE), next_usb(bytes)];
     let claimed = records
         .into_iter()
@@ -79,10 +76,20 @@ fn decode_all(bytes: &[u8]) {
     });
     for record in claimed.chain(whole) {
         black_box((Urgent::decode(record), State::decode(record)));
-        black_box((Text::decode(record), Usb::decode(record)));
+        black_box((Long::decode(record), Usb::decode(record)));
         black_box((ClientHello::decode(record), HostHello::decode(record)));
         black_box(BulkHello::decode(record));
     }
+}
+
+struct Ignores;
+
+impl Pc for Ignores {
+    fn may_focus(&mut self, surface: u16) -> bool {
+        surface.is_multiple_of(2)
+    }
+
+    fn apply(&mut self, _: u8, _: &Event<'_>, _: Applies) {}
 }
 
 // One test alone: the counter is the process's.
@@ -112,7 +119,7 @@ fn claims_take_no_memory() {
                         let (round, _) = receiver.applied();
                         let took = taken(|| {
                             if let Some(part) = bytes.get(6..).and_then(InputPart::decode) {
-                                let _ = black_box(receiver.part(round, &part, |_, _| {}));
+                                let _ = black_box(receiver.part(round.max(1), &part, &mut Ignores));
                             }
                         });
                         assert!(took <= most, "{took} for input {bytes:02x?}");

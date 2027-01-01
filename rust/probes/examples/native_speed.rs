@@ -10,9 +10,10 @@
 use butterpollo_crypto::crypto::PacketSealer;
 use butterpollo_media_policy::packet::{cauchy_encode, gfni_active};
 use nightjar_core::fec::ReedSolomon;
+use rubylight_protocol::native::picture::MAX_SHARDS;
 use rubylight_wire::aead_media::{ChaChaKey, MediaSuite, StreamRole, VideoPacketCipher};
 use rubylight_wire::fec::{Gf16Decoder, Gf16Encoder};
-use rubylight_wire::native_media::connection;
+use rubylight_wire::native_media::{Zeroizing, connection};
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
@@ -79,13 +80,14 @@ fn packets(size: usize, suite: MediaSuite) -> Packet {
         };
         head[16..].copy_from_slice(&tag.unwrap());
     };
-    let exported = [7; 32];
-    let (sealer, _) = connection(&exported, suite, StreamRole::Host);
-    let (one_sealer, _) = connection(&exported, suite, StreamRole::Host);
-    let (open_sealer, _) = connection(&exported, suite, StreamRole::Host);
-    let (_, mut opener) = connection(&exported, suite, StreamRole::Client);
-    let (single_sealer, _) = connection(&exported, suite, StreamRole::Host);
-    let (_, mut single) = connection(&exported, suite, StreamRole::Client);
+    // A pair per variant, each with keys it shares with the other side alone.
+    let connection = |role| connection(Zeroizing::new([7; 32]), suite, role);
+    let (sealer, _) = connection(StreamRole::Host);
+    let (one_sealer, _) = connection(StreamRole::Host);
+    let (open_sealer, _) = connection(StreamRole::Host);
+    let (_, mut opener) = connection(StreamRole::Client);
+    let (single_sealer, _) = connection(StreamRole::Host);
+    let (_, mut single) = connection(StreamRole::Client);
 
     let mut buffers: [Vec<u8>; 6] = std::array::from_fn(|_| vec![0x5A; size * BATCH]);
     let [a, b, c, d, e, f] = &mut buffers;
@@ -284,7 +286,7 @@ fn pictures(kib: usize, percent: usize, size: usize, packet: Packet) {
     // GF(2^8) parity also covers the 16 bytes of the video header.
     let old = blocks(bytes, size - TODAY_GF8, percent, 255);
     let middle = blocks(bytes, size - TODAY_GF16, percent, 16_384);
-    let new = blocks(bytes, size - NATIVE, percent, 8192);
+    let new = blocks(bytes, size - NATIVE, percent, MAX_SHARDS.into());
     let [old_make, old_fix] = gf8(&old, size - TODAY_GF8 + 16);
     let [middle_make, middle_fix] = gf16(&middle, size - TODAY_GF16);
     let [new_make, new_fix] = gf16(&new, size - NATIVE);

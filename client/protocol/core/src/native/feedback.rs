@@ -29,6 +29,7 @@
 use alloc::vec::Vec;
 
 use super::Fields;
+use super::picture::{MAX_BLOCKS, MAX_SHARDS};
 pub use crate::transport_feedback::{
     INTERVAL_US, MAX_ENTRIES, MAX_OFFSET, MAX_STRIDE, NOT_RECEIVED, TICK_US,
 };
@@ -44,7 +45,7 @@ const FIXED_BYTES: usize = 30;
 const MISSING_BYTES: usize = 11;
 const TRACK_BYTES: usize = 22;
 
-/// Shards of one block that didn't come and that parity didn't bring back.
+/// Shards of one block, below [`MAX_SHARDS`], that didn't come and that parity didn't bring back.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Missing {
     pub track: u16,
@@ -230,7 +231,9 @@ impl Feedback {
                 .checked_add(MAX_ENTRIES as u64 * u64::from(MAX_STRIDE))
                 .is_some()
             && self.missing.iter().all(|range| {
-                range.shards != 0 && range.first.checked_add(range.shards - 1).is_some()
+                range.shards != 0
+                    && range.first.saturating_add(range.shards) <= MAX_SHARDS
+                    && range.block < MAX_BLOCKS
             })
     }
 }
@@ -279,11 +282,20 @@ mod tests {
             assert!(Feedback::decode(&bad).is_none(), "{at} {value}");
         }
         let ends_late = Missing {
-            first: u16::MAX,
+            first: MAX_SHARDS - 1,
             shards: 2,
             ..Default::default()
         };
+        let no_block = Missing {
+            block: MAX_BLOCKS,
+            shards: 1,
+            ..Default::default()
+        };
         for bad in [
+            Feedback {
+                missing: vec![no_block],
+                ..full()
+            },
             Feedback {
                 stride: 0,
                 ..full()

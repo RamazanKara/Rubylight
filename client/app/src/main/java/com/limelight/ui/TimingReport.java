@@ -184,7 +184,8 @@ public final class TimingReport {
         boolean local = view.optBoolean("local");
         boolean gone = view.optBoolean("gone");
         boolean start = view.optBoolean("can_start");
-        group.setVisibility(phase.isEmpty() && !local && !gone ? View.GONE : View.VISIBLE);
+        boolean hide = !gone && !local && (phase.isEmpty() || ("idle".equals(phase) && !start));
+        group.setVisibility(hide ? View.GONE : View.VISIBLE);
         if (group.getVisibility() == View.GONE) {
             group.removeAllViews();
             primary.clear();
@@ -192,7 +193,7 @@ public final class TimingReport {
             clock = null;
             return;
         }
-        boolean consent = !local && view.isNull("consent");
+        boolean consent = start && !local && view.isNull("consent");
         boolean saving = view.optBoolean("saving");
         boolean failed = view.optBoolean("failed");
         boolean solo = view.optBoolean("host_only");

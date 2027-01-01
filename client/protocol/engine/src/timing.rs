@@ -304,7 +304,8 @@ fn run<P>(
         if s.phase == Phase::Recording
             && (ui.view.phase != Some(Phase::Recording) || ui.view.consent != s.consent)
         {
-            events.store(if s.consent.is_none() { 1 } else { 2 }, Ordering::Release);
+            let ask = s.consent.is_none() && ui.view.can_start;
+            events.store(if ask { 1 } else { 2 }, Ordering::Release);
         }
         ui.observe(s);
     };

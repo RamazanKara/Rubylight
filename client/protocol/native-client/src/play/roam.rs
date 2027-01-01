@@ -11,7 +11,7 @@ use nightjar_engine::{
 };
 use std::{net::IpAddr, time::Instant};
 use tokio::sync::Notify;
-pub(super) use window::Route;
+pub use window::Route;
 
 #[derive(Default)]
 pub(super) struct Watch {

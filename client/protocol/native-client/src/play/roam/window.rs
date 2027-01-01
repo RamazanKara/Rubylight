@@ -6,25 +6,62 @@ use quinn_proto::{
     RttEstimator, TransportConfig,
     congestion::{Controller, ControllerFactory, Cubic, CubicConfig},
 };
+use rubylight_native::{quinn::Endpoint, wire::stream::close};
 use std::{
     any::Any,
     sync::{
-        Arc,
+        Arc, Mutex, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
 
 #[derive(Default)]
-pub(in crate::play) struct Route {
+struct Files {
+    punched: bool,
+    endpoint: Weak<Endpoint>,
+}
+
+/// One Play path, optionally shared with a separate file endpoint.
+#[derive(Default)]
+pub struct Route {
+    files: Mutex<Files>,
     generation: AtomicU64,
-    pub silent: AtomicBool,
-    pub checking: tokio::sync::watch::Sender<bool>,
-    pub last_ack: AtomicU64,
+    pub(in crate::play) silent: AtomicBool,
+    pub(crate) checking: tokio::sync::watch::Sender<bool>,
+    pub(in crate::play) last_ack: AtomicU64,
 }
 
 impl Route {
-    pub fn transport(self: &Arc<Self>, file: bool) -> Arc<TransportConfig> {
+    /// Internet Play sets this when it has proven only the shared port.
+    /// Drop the child connection on a transition to a punched path. A
+    /// subsequent file attempt must use the existing Play endpoint.
+    pub fn set_punched(&self, punched: bool) {
+        let separate = {
+            let mut files = self.files.lock().unwrap();
+            files.punched = punched;
+            if !punched {
+                return;
+            }
+            std::mem::take(&mut files.endpoint).upgrade()
+        };
+        if let Some(endpoint) = separate {
+            endpoint.close(close::CANCELLED.into(), &[]);
+        }
+    }
+
+    /// The file pool owns this ordinary-priority endpoint. False means
+    /// the pool must instead use the already punched Play socket.
+    pub fn files(&self, endpoint: &Arc<Endpoint>) -> bool {
+        let mut files = self.files.lock().unwrap();
+        if files.punched {
+            return false;
+        }
+        files.endpoint = Arc::downgrade(endpoint);
+        true
+    }
+
+    pub(crate) fn transport(self: &Arc<Self>, file: bool) -> Arc<TransportConfig> {
         let mut transport = rubylight_native::client_transport();
         if !file {
             // Small requests never need a larger MTU. Leave discovery on
@@ -36,12 +73,12 @@ impl Route {
         transport.congestion_controller_factory(Arc::new(Factory(self.clone(), file)));
         Arc::new(transport)
     }
-    pub fn start(&self, silent: bool) {
+    pub(in crate::play) fn start(&self, silent: bool) {
         self.silent.store(silent, Ordering::Release);
         self.checking.send_replace(true);
         self.generation.fetch_add(1, Ordering::AcqRel);
     }
-    pub fn finish(&self) {
+    pub(in crate::play) fn finish(&self) {
         self.silent.store(false, Ordering::Release);
         self.checking.send_replace(false);
     }
@@ -131,4 +168,38 @@ impl Controller for Path {
     fn into_any(self: Box<Self>) -> Box<dyn Any> {
         self
     }
+}
+
+#[tokio::test]
+async fn roaming_files_only_register_on_an_unpunched_path() {
+    let route = Route::default();
+    let new = || {
+        Arc::new(
+            rubylight_native::endpoint(
+                std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+                None,
+                Arc::new(()),
+            )
+            .unwrap(),
+        )
+    };
+    let first = new();
+    assert!(route.files(&first));
+    assert_eq!(Arc::strong_count(&first), 1);
+    drop(first);
+    assert!(route.files.lock().unwrap().endpoint.upgrade().is_none());
+
+    let separate = new();
+    assert!(route.files(&separate));
+    route.set_punched(true);
+    assert!(route.files.lock().unwrap().endpoint.upgrade().is_none());
+    let next = new();
+    assert!(!route.files(&next));
+    assert!(route.files.lock().unwrap().endpoint.upgrade().is_none());
+    route.set_punched(false);
+    assert!(route.files(&next));
+    assert!(Arc::ptr_eq(
+        &route.files.lock().unwrap().endpoint.upgrade().unwrap(),
+        &next
+    ));
 }

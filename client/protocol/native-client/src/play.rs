@@ -12,6 +12,7 @@ pub use input::Driver;
 mod pipeline;
 mod rate;
 mod roam;
+pub use roam::Route;
 mod setup;
 mod socket;
 use super::{CONNECT, addresses, greet, identity, route};
@@ -530,7 +531,7 @@ async fn drive(
     loop {
         let files = super::file::register(
             dial.peer.clone(),
-            Some(open.sockets.route.checking.subscribe()),
+            Some(open.sockets.route.clone()),
             &open.endpoint,
             &open.connection,
             open.hello.run,

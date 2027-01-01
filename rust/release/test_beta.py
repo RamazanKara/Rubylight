@@ -130,7 +130,7 @@ class Plan(Repository):
         with patch.object(beta, 'under_way', return_value=None), patch.object(beta, 'app_tags', return_value=[]):
             beta.prepare()
         self.assertEqual((self.work / 'rust/RELEASE_NOTES.md').read_bytes(), original)
-        self.assertIn('versionCode 123', (self.work / 'client/app/build.gradle').read_text())
+        self.assertIn('versionCode 123', (self.work / 'client/app/build.gradle').read_text(encoding='utf-8'))
         self.commit('beta-number: 9.8.1-beta.1', 'rust/release/next-version', '0.0.0\n')
         main = self.commit('Sound returns')
         host = [release(f'v{FULL}')]
@@ -145,7 +145,7 @@ class Plan(Repository):
         self.assertEqual(values['commit'], main)
         self.assertEqual(self.git('ls-remote', 'origin', 'refs/tags/' + values['tag']).split()[0], main)
         subprocess.run([os.sys.executable, 'rust/release/bump.py', '9.8.1'], cwd=self.work, check=True)
-        self.assertIn('9.8.1', (self.work / 'rust/RELEASE_NOTES.md').read_text().splitlines()[0])
+        self.assertIn('9.8.1', (self.work / 'rust/RELEASE_NOTES.md').read_text(encoding='utf-8').splitlines()[0])
 
 
     def test_a_beta_has_the_next_version_and_a_commit_that_only_sets_it(self):

@@ -387,6 +387,7 @@ impl super::Pc for Pc {
             session: Mutex::new(session),
             stopped: AtomicBool::new(false),
             sizes: Mutex::new(vec![start.size; start.players]),
+            still: Default::default(),
             inputs: Mutex::new(Vec::new()),
             reports: Mutex::new(Vec::new()),
         });
@@ -451,6 +452,8 @@ pub struct Instance {
     pub session: Mutex<coop::Session>,
     pub stopped: AtomicBool,
     pub sizes: Mutex<Vec<(u32, u32)>>,
+    /// The slots whose streams got no new pictures, in order.
+    pub still: Mutex<Vec<usize>>,
     /// What reached each slot's pad.
     pub inputs: Mutex<Vec<(usize, Input)>>,
     /// The pads' feedback the next read returns.
@@ -496,6 +499,9 @@ impl super::Instance for Arc<Instance> {
             .get_mut(slot)
             .context("no such slot")? = size;
         Ok(())
+    }
+    fn still(&self, slot: usize) {
+        self.still.lock().unwrap().push(slot);
     }
     fn input(&self, device: &str, event: Input) -> Result<(), Dropped> {
         let session = self.session.lock().unwrap();

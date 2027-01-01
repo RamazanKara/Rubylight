@@ -282,6 +282,7 @@ impl Encoder {
                 Job {
                     image: image.clone(),
                     idr,
+                    repeat: self.repeat,
                     kbps: self.kbps,
                     cap: self.cap,
                     cut: self.cut,

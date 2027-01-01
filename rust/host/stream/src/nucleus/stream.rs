@@ -328,7 +328,12 @@ pub fn prepare(
         stream,
         config,
         first,
-        Box::new(move || instance.capture_target(seat.slot, &display)),
+        Box::new(move |still| {
+            if still {
+                instance.still(seat.slot);
+            }
+            instance.capture_target(seat.slot, &display)
+        }),
         launch.warnings.clone(),
     )
 }
@@ -629,6 +634,7 @@ mod tests {
             session: Mutex::new(session),
             stopped: Default::default(),
             sizes: Default::default(),
+            still: Default::default(),
             inputs: Default::default(),
             reports: Default::default(),
         });

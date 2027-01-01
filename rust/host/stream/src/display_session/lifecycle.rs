@@ -210,6 +210,8 @@ pub struct Ready {
     /// One game window's stream (`Ready::window`): never kept for a
     /// reconnect, whose launch prepares and checks the window again.
     game_window: bool,
+    /// Its capture got no new picture of that window for a while.
+    still: Arc<AtomicBool>,
     /// Whether this `Ready` owns an active slot on its bound [`MonitorOverride`]
     /// (`is_owner = true` for primary/shared owners, `false` for joined non-owners/guests).
     override_membership: Mutex<OverrideMembership>,
@@ -379,6 +381,7 @@ impl Ready {
             joined,
             launch_monitor,
             game_window: false,
+            still: Default::default(),
             override_membership,
             framegen: Mutex::new(framegen),
             mode_report,
@@ -397,13 +400,15 @@ impl Ready {
     }
 
     /// A stream of one game window, a Nucleus Co-op player's: no display is
-    /// prepared, changed or kept, and no frame limit is set.
+    /// prepared, changed or kept, and no frame limit is set. `follow` names
+    /// the window, and is told when the capture got no new picture of it for
+    /// a while ([`Self::still`]).
     pub fn window(
         h: &Shared,
         stream: &Negotiated,
         config: &Config,
         first: String,
-        follow: Box<dyn FnMut() -> Result<String> + Send>,
+        follow: Box<dyn FnMut(bool) -> Result<String> + Send>,
         warnings: Arc<Warnings>,
     ) -> Result<StreamPreparation> {
         Self::game_target(h, stream, config, first, Some(follow), warnings)
@@ -416,7 +421,7 @@ impl Ready {
         stream: &Negotiated,
         config: &Config,
         first: String,
-        follow: Option<Box<dyn FnMut() -> Result<String> + Send>>,
+        follow: Option<Box<dyn FnMut(bool) -> Result<String> + Send>>,
         warnings: Arc<Warnings>,
     ) -> Result<StreamPreparation> {
         let mut framegen =
@@ -439,14 +444,15 @@ impl Ready {
             mode_report.clone(),
         );
         let stop = Arc::new(AtomicBool::new(false));
+        let still = Arc::new(AtomicBool::new(false));
         let worker = follow.map(|mut follow| std::thread::Builder::new()
             .name("game-window".into())
             .spawn({
-                let (target, stop) = (target.clone(), stop.clone());
+                let (target, stop, still) = (target.clone(), stop.clone(), still.clone());
                 move || {
                     let mut last = first;
                     while !stop.load(Ordering::Acquire) {
-                        match follow() {
+                        match follow(still.swap(false, Ordering::AcqRel)) {
                             Ok(next) => {
                                 if next != last {
                                     tracing::info!(from = %last, to = %next, "the stream's game window was replaced");
@@ -493,6 +499,7 @@ impl Ready {
             joined: false,
             launch_monitor: Default::default(),
             game_window: true,
+            still,
             override_membership,
             framegen: Mutex::new(framegen),
             mode_report,
@@ -888,6 +895,11 @@ impl Ready {
                 .map(|(key, value)| (key.clone(), value.clone())),
         );
         std::borrow::Cow::Owned(config)
+    }
+
+    /// The capture of its game window got no new picture for a while.
+    pub fn still(&self) {
+        self.still.store(true, Ordering::Release);
     }
 
     pub fn capture_target(&self) -> (String, u64) {

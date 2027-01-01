@@ -259,7 +259,7 @@ pub fn nearest(modes: &[Mode], wanted: Mode) -> Option<Mode> {
         .min_by_key(|mode| mode.refresh_mhz.abs_diff(wanted.refresh_mhz))
         .copied()
 }
-fn from_output(output: &Output) -> Head {
+pub(crate) fn from_output(output: &Output) -> Head {
     let mode = Mode {
         width: output.mode.0,
         height: output.mode.1,

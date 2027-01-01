@@ -42,6 +42,10 @@ use std::{
 /// twice as long, also for seconds after the screen moved again. Films and games from 24 pictures
 /// a second keep their true times.
 const LONGEST_GAP: Duration = Duration::from_millis(50);
+/// A gap counts for at most this much of the usual one in fast streams. At 1.25 a game went on to lose
+/// pictures for a second and a half after macOS slowed the media engine down. At 1.1 it lost hardly
+/// any, and a game at 90 pictures a second in a stream of 120 kept its bitrate.
+const LATE: f64 = 1.1;
 
 /// What became of a picture: `None` when the rate control left it out.
 pub(super) type Answer = Result<Option<Picture>>;
@@ -57,6 +61,46 @@ pub(super) struct Session {
     last: Instant,
     /// The time it was given, in microseconds.
     stamp: i64,
+    /// How far apart pictures count in a fast stream under [`Control::Streaming`].
+    rhythm: Option<Rhythm>,
+}
+
+/// The times of pictures above 60 fps. The rate control counts bits by them, and macOS sets the media
+/// engine's speed. With the true time of a rest it spent the bits it had saved on the first pictures
+/// that moved: up to 1.8 MB for one at 2560x1440, and two thirds of the next ones were passed over.
+/// In steady motion a picture that was passed over made the next one larger and the engine slower,
+/// 15 ms instead of 9.5, and so more were passed over.
+struct Rhythm {
+    period: f64,
+    /// The usual time between two new pictures: a game at 60 fps keeps all of its bits.
+    usual: f64,
+    /// The last picture was an unchanged one, sent again.
+    repeated: bool,
+}
+
+impl Rhythm {
+    fn new(fps: f64) -> Self {
+        let period = 1. / fps;
+        Self {
+            period,
+            usual: period,
+            repeated: false,
+        }
+    }
+
+    fn step(&mut self, gap: Duration, repeat: bool) -> Duration {
+        let gap = gap.min(LONGEST_GAP).as_secs_f64();
+        let rests = repeat || self.repeated;
+        self.repeated = repeat;
+        // Nothing is saved up while the picture stands still.
+        let most = if rests {
+            self.period
+        } else {
+            self.usual += (gap - self.usual) / 8.;
+            self.usual * LATE
+        };
+        Duration::from_secs_f64(gap.min(most))
+    }
 }
 
 // SAFETY: VideoToolbox sessions may be used from any thread, and only the owner calls this one.
@@ -114,6 +158,8 @@ impl Session {
             burst_limit: None,
             last: Instant::now(),
             stamp: -1,
+            rhythm: (plan.control == Control::Streaming && plan.rate_millihz > 60_000)
+                .then(|| Rhythm::new(plan.fps())),
         };
         this.configure(plan)?;
         // SAFETY: The session is live.
@@ -271,17 +317,22 @@ impl Session {
     }
 
     /// Hands a picture over. `answer` is called on a thread of VideoToolbox; if the picture is
-    /// lost it is dropped without a call.
+    /// lost it is dropped without a call. `repeat` tells of an unchanged picture sent again.
     pub fn encode(
         &mut self,
         picture: &CVPixelBuffer,
         keyframe: bool,
+        repeat: bool,
         at: Instant,
         answer: impl Fn(Answer) + Send + Sync + 'static,
     ) -> Result<()> {
         // The rate control counts by these times, so a source below the stream's rate gets the
         // bits its missing pictures left, up to `LONGEST_GAP`. They must rise with every picture.
-        self.stamp += step(self.control, at.saturating_duration_since(self.last));
+        let gap = at.saturating_duration_since(self.last);
+        self.stamp += match &mut self.rhythm {
+            Some(rhythm) => step(self.control, rhythm.step(gap, repeat)),
+            None => step(self.control, gap),
+        };
         self.last = at;
         let options = keyframe.then(|| {
             // SAFETY: This is a constant string of VideoToolbox.
@@ -374,5 +425,49 @@ mod tests {
         assert_eq!(step(Control::Streaming, micros(500_000)), 50_000);
         assert_eq!(step(Control::Bounded, micros(500_000)), 500_000);
         assert_eq!(step(Control::Streaming, Duration::ZERO), 1);
+    }
+
+    /// The seconds that count for pictures so far apart, in milliseconds, each new or sent again.
+    fn counted(rhythm: &mut Rhythm, pictures: impl IntoIterator<Item = (f64, bool)>) -> f64 {
+        pictures
+            .into_iter()
+            .map(|(gap, repeat)| rhythm.step(Duration::from_secs_f64(gap / 1e3), repeat))
+            .sum::<Duration>()
+            .as_secs_f64()
+    }
+
+    #[test]
+    fn a_rest_saves_up_no_bits_for_the_pictures_after_it() {
+        for source in [1., 2., 5.] {
+            let period = 1000. / 120.;
+            let mut rhythm = Rhythm::new(120.);
+            counted(&mut rhythm, [(period * source, false); 60]);
+            let rest = [10., 20., 60., 200., 400., 500., 500.].map(|gap| (gap, true));
+            // And the first picture that moves.
+            let all = counted(&mut rhythm, rest.into_iter().chain([(300., false)]));
+            assert!(all <= 8.1 * period / 1e3, "{source}: {all}");
+        }
+    }
+
+    #[test]
+    fn a_slower_game_keeps_its_bits_and_one_late_picture_gets_few_more() {
+        let period = 1000. / 120.;
+        // 60 and 24 pictures a second, and 90 as they reach a display at 120.
+        for gaps in [
+            vec![period * 2.],
+            vec![period * 5.],
+            vec![period, period, period * 2.],
+        ] {
+            let mut rhythm = Rhythm::new(120.);
+            let game = |count| gaps.iter().cycle().take(count).map(|&gap| (gap, false));
+            counted(&mut rhythm, game(60));
+            let whole: f64 = game(60).map(|(gap, _)| gap / 1e3).sum();
+            let share = counted(&mut rhythm, game(60)) / whole;
+            assert!((0.85..1.001).contains(&share), "{gaps:?}: {share}");
+        }
+        let mut rhythm = Rhythm::new(120.);
+        counted(&mut rhythm, [(period, false); 60]);
+        let late = counted(&mut rhythm, [(period * 2., false)]);
+        assert!(late < 1.3 * period / 1e3, "{late}");
     }
 }

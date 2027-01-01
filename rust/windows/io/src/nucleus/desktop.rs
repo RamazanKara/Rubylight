@@ -7,8 +7,8 @@ use butterpollo_session::nucleus::window::{Rect, Window};
 use butterpollo_session::steam::Process;
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::windows::io::OwnedHandle;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use windows::Win32::{
     Foundation::*, Graphics::Dwm::*, Graphics::Gdi::*, System::Threading::*,
@@ -20,9 +20,9 @@ use windows::core::BOOL;
 const WINDOW_LIMIT: usize = 4096;
 /// `MK_LBUTTON`: the left button is down.
 const LEFT_BUTTON: usize = 0x0001;
-/// How long a pass waits for a game window to take its frame's removal,
+/// How long a pass waits for a game window to take a change of its style,
 /// which waits on the game's message loop: a hung game never runs it.
-const UNFRAME_WAIT: Duration = Duration::from_millis(250);
+const CHANGE_WAIT: Duration = Duration::from_millis(250);
 /// How long `Win32::button` waits for the UI Automation worker before treating
 /// the target window as momentarily unresponsive and retrying on the next pass.
 const UIA_WAIT: Duration = Duration::from_secs(2);
@@ -32,8 +32,8 @@ const UIA_WAIT: Duration = Duration::from_secs(2);
 #[derive(Default)]
 pub struct Win32 {
     unthrottled: BTreeMap<u32, (OwnedHandle, PROCESS_POWER_THROTTLING_STATE)>,
-    /// Whether a frame's removal still waits on its window ([`take_frame`]).
-    unframing: Arc<AtomicBool>,
+    /// The windows that have yet to take a change ([`Win32::change`]).
+    changing: Arc<Mutex<BTreeSet<u64>>>,
     /// Cached UI Automation host on a dedicated COM thread so `button` does not
     /// recreate `CUIAutomation` every tick while keeping `Win32: Send`.
     automation: Option<AutomationClient>,
@@ -43,6 +43,43 @@ pub struct Win32 {
     /// Cached `csrss.exe` PIDs so `message_boxes` does not enumerate all OS processes
     /// twice every 250 ms (`csrss.exe` lives for the entire Windows session).
     csrss_pids: Option<Vec<u32>>,
+}
+
+impl Win32 {
+    /// Make `change`, `what` in an error, to a window's style.
+    fn change(&self, window: u64, what: &str, change: fn(u64) -> Result<()>) -> Result<()> {
+        // The change waits on the game's message loop, so it is made on a
+        // thread of its own: a game that hangs then holds that thread, never
+        // the pass, and no other change of this window starts until it is
+        // taken. Another game's window takes its own meanwhile.
+        ensure!(
+            self.changing.lock().unwrap().insert(window),
+            "the window has not yet taken its last change"
+        );
+        struct Done(Arc<Mutex<BTreeSet<u64>>>, u64);
+        impl Drop for Done {
+            fn drop(&mut self) {
+                self.0.lock().unwrap().remove(&self.1);
+            }
+        }
+        let done = Done(self.changing.clone(), window);
+        let (result_tx, result_rx) = std::sync::mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("nucleus-window".into())
+            .spawn(move || {
+                let _done = done;
+                // As the host's own threads: on the user's desktop.
+                crate::input::follow_input_desktop();
+                let _ = result_tx.send(change(window));
+            })?;
+        match result_rx.recv_timeout(CHANGE_WAIT) {
+            Ok(result) => result,
+            Err(_) => bail!(
+                "the window did not take {what} within {} ms",
+                CHANGE_WAIT.as_millis()
+            ),
+        }
+    }
 }
 
 impl Drop for Win32 {
@@ -120,6 +157,28 @@ fn take_frame(window: u64) -> Result<()> {
     Ok(())
 }
 
+/// Make a window layered and wholly opaque: it looks the same, but Windows
+/// keeps its picture apart from the desktop's and so draws it where no
+/// monitor is, too.
+fn make_layered(window: u64) -> Result<()> {
+    let window = hwnd(window);
+    // SAFETY: the handle is a plain value from EnumWindows; a window that closed since makes the
+    // calls fail.
+    unsafe {
+        let style = GetWindowLongPtrW(window, GWL_EXSTYLE);
+        if style as u32 & WS_EX_LAYERED.0 != 0 {
+            return Ok(());
+        }
+        SetWindowLongPtrW(window, GWL_EXSTYLE, style | WS_EX_LAYERED.0 as isize);
+        // Until it is told how opaque it is, Windows shows nothing of it.
+        if let Err(error) = SetLayeredWindowAttributes(window, COLORREF(0), u8::MAX, LWA_ALPHA) {
+            SetWindowLongPtrW(window, GWL_EXSTYLE, style);
+            return Err(error.into());
+        }
+    }
+    Ok(())
+}
+
 /// Every top-level window, or only those of `processes` when given.
 fn top_level(processes: Option<&BTreeSet<u32>>) -> Result<Vec<Window>> {
     struct Scan<'a> {
@@ -163,6 +222,7 @@ fn top_level(processes: Option<&BTreeSet<u32>>) -> Result<Vec<Window>> {
                 owned: !GetWindow(window, GW_OWNER).unwrap_or_default().is_invalid(),
                 tool: ex & WS_EX_TOOLWINDOW.0 != 0,
                 framed: framed(style),
+                layered: ex & WS_EX_LAYERED.0 != 0,
             });
             true.into()
         }
@@ -616,36 +676,13 @@ impl Desktop for Win32 {
         if !framed(style) {
             return Ok(());
         }
-        // The change waits on the game's message loop, so it is made on a
-        // thread of its own: a game that hangs then holds that thread, never
-        // the pass, and no other change starts until it is taken.
-        ensure!(
-            !self.unframing.swap(true, Ordering::AcqRel),
-            "an earlier window has not yet taken its frame's removal"
-        );
-        struct Done(Arc<AtomicBool>);
-        impl Drop for Done {
-            fn drop(&mut self) {
-                self.0.store(false, Ordering::Release);
-            }
-        }
-        let done = Done(self.unframing.clone());
-        let (result_tx, result_rx) = std::sync::mpsc::sync_channel(1);
-        std::thread::Builder::new()
-            .name("nucleus-unframe".into())
-            .spawn(move || {
-                let _done = done;
-                // As the host's own threads: on the user's desktop.
-                crate::input::follow_input_desktop();
-                let _ = result_tx.send(take_frame(window));
-            })?;
-        match result_rx.recv_timeout(UNFRAME_WAIT) {
-            Ok(result) => result,
-            Err(_) => bail!(
-                "the window did not take its frame's removal within {} ms",
-                UNFRAME_WAIT.as_millis()
-            ),
-        }
+        self.change(window, "its frame's removal", take_frame)
+    }
+    fn layer(&mut self, window: u64) -> Result<()> {
+        // SAFETY: the handle is a plain value from EnumWindows; a closed window is not hung.
+        let hung = unsafe { IsHungAppWindow(hwnd(window)) }.as_bool();
+        ensure!(!hung, "the window is not responding");
+        self.change(window, "being layered", make_layered)
     }
     fn unthrottle(&mut self, processes: &BTreeSet<u32>) {
         self.unthrottled.retain(|pid, (process, previous)| {

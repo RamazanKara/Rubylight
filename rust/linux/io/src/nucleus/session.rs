@@ -79,6 +79,9 @@ impl Running {
     pub fn resize(&self, _slot: usize, _size: (u32, u32)) -> Result<()> {
         match self.0 {}
     }
+    pub fn still(&self, _slot: usize) {
+        match self.0 {}
+    }
     pub fn input(&self, _device: &str, _event: Input) -> Result<(), Dropped> {
         match self.0 {}
     }

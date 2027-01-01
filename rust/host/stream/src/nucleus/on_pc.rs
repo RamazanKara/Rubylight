@@ -255,6 +255,9 @@ impl Instance for OnPcInstance {
     fn resize(&self, slot: usize, size: (u32, u32)) -> Result<()> {
         self.0.resize(slot, size)
     }
+    fn still(&self, slot: usize) {
+        self.0.still(slot);
+    }
     fn input(&self, device: &str, event: Input) -> Result<(), Dropped> {
         self.0.input(device, event)
     }

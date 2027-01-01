@@ -22,6 +22,8 @@ pub trait Desktop: Send {
     /// Take away a window's title bar and sizing border, so its stream
     /// shows only the game.
     fn unframe(&mut self, window: u64) -> Result<()>;
+    /// Have Windows draw a window where no monitor is, too; it looks the same.
+    fn layer(&mut self, window: u64) -> Result<()>;
     /// Keep Windows from throttling these background processes; the ones
     /// no longer listed get their settings back.
     fn unthrottle(&mut self, processes: &BTreeSet<u32>);
@@ -185,6 +187,10 @@ struct Slot {
     tries: u32,
     stuck: bool,
     gone: bool,
+    /// Its stream got no new pictures of this window ([`Keeper::still`]).
+    still: bool,
+    /// In how many passes in a row this window was not layered after that.
+    bare: u32,
 }
 
 /// What one pass found.
@@ -233,8 +239,27 @@ impl Keeper {
                     tries: 0,
                     stuck: false,
                     gone: false,
+                    still: false,
+                    bare: 0,
                 })
                 .collect(),
+        }
+    }
+
+    /// The stream of slot `slot` gets no new pictures of its window. Beside
+    /// the desktop, Windows draws a window only when its game presents with
+    /// the flip model; an older game's (most of Direct3D 9's) it draws there
+    /// only once the window is layered (#516). So from the next pass on it is,
+    /// where it stands and at its size. A game that merely loads loses nothing.
+    pub fn still(&mut self, slot: usize) {
+        if let Some(slot) = self.slots.get_mut(slot)
+            && let Some(window) = slot.window
+            && !std::mem::replace(&mut slot.still, true)
+        {
+            tracing::info!(
+                window,
+                "The stream gets no new pictures of the co-op instance window; it is made layered, so that Windows draws it beside the PC's desktop"
+            );
         }
     }
 
@@ -410,6 +435,8 @@ impl Keeper {
                     tracing::info!(slot = index, window = ?picked, "Co-op instance window");
                     slot.tries = 0;
                     slot.stuck = false;
+                    slot.still = false;
+                    slot.bare = 0;
                 }
                 slot.window = picked;
             }
@@ -422,6 +449,23 @@ impl Keeper {
             else {
                 continue;
             };
+            if !slot.still || window.layered {
+                slot.bare = 0;
+            } else {
+                slot.bare = slot.bare.saturating_add(1);
+                if slot.bare == TRIES + 1 {
+                    tracing::warn!(
+                        slot = index,
+                        "The co-op instance window does not stay layered; made so every {BACKOFF} passes"
+                    );
+                }
+                // A change of its style interrupts the game each time.
+                if (slot.bare <= TRIES || (slot.bare - TRIES - 1).is_multiple_of(BACKOFF))
+                    && let Err(error) = desktop.layer(window.id)
+                {
+                    tracing::debug!(%error, slot = index, "The co-op instance window could not be made layered");
+                }
+            }
             let Some(&(width, height)) = sizes.get(index).or(sizes.first()) else {
                 continue;
             };

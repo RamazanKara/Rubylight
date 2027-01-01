@@ -48,6 +48,24 @@ a device takes a seat (a background stream or a co-op slot), the PC shows a
 notice, "\<device> started playing \<app>.", once per seat: a reconnect to the
 same seat shows nothing. The sections below describe each step in detail.
 
+### Playing at the PC itself
+
+The PC's own player joins like everyone else. Every player's game window waits
+out of sight, so there is no game on the PC's screen to play until a stream
+shows it there:
+
+1. Connect a controller to the PC. Keyboard and mouse don't reach a co-op game.
+   An Xbox (XInput) controller takes one of the PC's four XInput places, as
+   every player does, so with one connected three can play instead of four.
+2. Open Nightjar on the PC, add or open this PC in it, and start the same
+   **(Co-op)** entry. It takes a free slot.
+3. Nightjar fills the screen and holds the PC's mouse and keyboard while it
+   streams. **Ctrl+Alt+Shift+Q** leaves the stream and gives the PC back; the
+   game goes on, and your slot is kept for two minutes. To use the mouse
+   without leaving, press **Ctrl+Alt+Shift+Z**.
+
+Both are Nightjar's default [stream hotkeys](../client/docs/controls.md#stream-hotkeys).
+
 ## Split screen on one device
 
 To share one TV, start one stream and let Nucleus Co-op split the display.
@@ -197,6 +215,14 @@ controller on the PC can reach the game too, and the host log says so. The
 host keeps which way each game gets in `Rubylight-injection-2.json` in
 Nucleus Co-op's folder; if that file can't be read, the launch says so: delete
 it to start over.
+
+When a game is gone before its session is, Nucleus Co-op 2.4.2 looks for it by
+the handler's window title (`Hook.ForceFocusWindowName`) and ends what it finds
+with the session. Without a title, it takes every program of the user without
+a titled window for the game, Explorer and background programs among them. The
+host's handler names a title no window has. A hub handler without a title
+isn't changed: add the line with the game's title to it if a game that ends
+early closes other programs too.
 
 - **The app names the game's .exe, or is a Steam link.** For
   `steam://rungameid/<id>` the host starts the .exe Steam would, with that
@@ -529,6 +555,12 @@ why it can't run from it are under **Advanced → Troubleshoot → Co-op helper*
   do when they lose the focus), is restored for the whole stream, every 2
   seconds after the first 5. One that only keeps a place or size of its own
   away from the monitors is left there.
+  Beside the monitors, Windows stops drawing the window of many older games
+  (most with Direct3D 9). When a window gives its stream no new pictures for 2
+  seconds (10 if its picture had moved before), the host gives it the "layered"
+  window style, opaque as before. Windows then draws it there too. It stays
+  where it is and as large as the stream. A game that was only loading looks
+  the same with it.
 - **Sound.** Each stream carries its own instance's sound. Separate sound per
   player needs Windows build 20348 or later. On older builds the host says so.
   The instances play on a virtual playback device from their start, off the

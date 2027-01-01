@@ -144,7 +144,7 @@ pub(crate) fn prepare_for_launch(
             stream,
             config,
             name.clone(),
-            Box::new(move || configured_window_open(&target).map(|()| name.clone())),
+            Box::new(move |_| configured_window_open(&target).map(|()| name.clone())),
             launch.warnings.clone(),
         );
     }

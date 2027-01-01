@@ -697,7 +697,7 @@ fn a_window_stream_is_not_kept_for_a_reconnect_and_a_display_stream_is() {
         &stream,
         &config,
         r"window:5/9@\\.\DISPLAY1".into(),
-        Box::new(|| Ok(r"window:5/9@\\.\DISPLAY1".into())),
+        Box::new(|_| Ok(r"window:5/9@\\.\DISPLAY1".into())),
         Default::default(),
     )
     .unwrap();

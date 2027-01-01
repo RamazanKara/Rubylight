@@ -159,7 +159,7 @@ enum Source {
     Driver(driver::Display),
     Kwin(VirtualOutput),
     /// Held: dropping it removes the display.
-    Compositor(#[allow(dead_code)] Headless),
+    Compositor(Headless),
 }
 impl Source {
     /// The mode a display asked for in `mode` has: an older KWin's own run at one rate.
@@ -367,11 +367,10 @@ impl VirtualDisplay {
         let shown = desktop::wait_outputs(timeout, |all| {
             let mut own = all.iter().filter(|output| output.name == self.name);
             own.any(|output| {
-                visible(
-                    mode,
-                    (output.mode.0, output.mode.1, output.refresh_mhz),
-                    matches!(self.source, Source::Kwin(_)),
-                )
+                let shown = (output.mode.0, output.mode.1, output.refresh_mhz);
+                visible(mode, shown, matches!(self.source, Source::Kwin(_)))
+                    || (mode.0, mode.1) == output.mode
+                        && matches!(&self.source, Source::Compositor(made) if made.near(mode.2, shown.2))
             })
         })?;
         Ok(shown.is_some())

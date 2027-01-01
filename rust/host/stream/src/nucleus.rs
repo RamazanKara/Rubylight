@@ -217,6 +217,8 @@ pub trait Instance: Send + Sync {
     fn capture_target(&self, slot: usize, display: &str) -> Result<String>;
     /// Park slot `slot`'s window at its player's stream size.
     fn resize(&self, slot: usize, size: (u32, u32)) -> Result<()>;
+    /// Slot `slot`'s stream gets no new pictures of its window.
+    fn still(&self, slot: usize);
     /// A device's input, for its slot's pad.
     fn input(&self, device: &str, event: Input) -> Result<(), Dropped>;
     /// Feedback for each slot's player since the last call.

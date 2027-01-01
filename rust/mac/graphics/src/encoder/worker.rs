@@ -41,6 +41,8 @@ pub(super) struct Job {
     pub image: GpuImage,
     pub metadata: Option<butterpollo_media_policy::hdr::Metadata>,
     pub idr: bool,
+    /// An unchanged picture, sent again.
+    pub repeat: bool,
     pub kbps: u32,
     /// The most bytes the host wants a picture to take.
     pub cap: Option<u64>,
@@ -328,6 +330,7 @@ impl Shared {
 /// What of a job its output needs, once the captured picture is given back.
 #[derive(Clone, Copy)]
 struct Asked {
+    repeat: bool,
     metadata: Option<butterpollo_media_policy::hdr::Metadata>,
     submitted: Instant,
     presentation: Instant,
@@ -436,6 +439,7 @@ fn run(plan: Plan, mut session: Session, shared: &Arc<Shared>) -> Result<()> {
                 job.cut = if job.cut > 0 { job.cut.min(cap) } else { cap };
             }
             let asked = Asked {
+                repeat: job.repeat,
                 metadata: job.metadata,
                 submitted: job.submitted,
                 presentation: job.image.captured,
@@ -472,9 +476,13 @@ fn run(plan: Plan, mut session: Session, shared: &Arc<Shared>) -> Result<()> {
                     };
                     session.set_kbps(rate)?;
                     session.limit_after_idle(asked.submitted, kbps);
-                    session.encode(&picture, keyframe, asked.submitted, move |answer| {
-                        ticket.answer(answer);
-                    })
+                    session.encode(
+                        &picture,
+                        keyframe,
+                        asked.repeat,
+                        asked.submitted,
+                        move |answer| ticket.answer(answer),
+                    )
                 }
                 Control::Bounded => {
                     let made = session.set_kbps(kbps).and_then(|()| {
@@ -572,6 +580,7 @@ fn bounded(
         session.encode(
             &input.picture,
             keyframe,
+            asked.repeat,
             asked.submitted,
             bounded_callback(send, input.loan.clone()),
         )?;

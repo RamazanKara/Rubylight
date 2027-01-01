@@ -68,11 +68,16 @@ fn hyprland(command: &str) -> Result<()> {
     );
     Ok(())
 }
+/// Has Hyprland read its configuration again, and with it make every change it still has to. `None`
+/// for the others.
+pub(crate) fn reload() -> Option<Result<()>> {
+    (kind() == Some(Kind::Hyprland)).then(|| hyprland("reload"))
+}
 /// New windows open on this display from now on.
 pub(crate) fn focus(output: &str) {
     let result = match kind() {
         Some(Kind::Sway) => sway(&format!("focus output \"{output}\"")),
-        Some(Kind::Hyprland) => hyprland(&format!("dispatch focusmonitor {output}")),
+        Some(Kind::Hyprland) => desktop::windows::hyprland_focus(hyprland, "monitor", output),
         None => return,
     };
     if let Err(error) = result {
@@ -103,6 +108,11 @@ impl Headless {
         let name = name.context("the compositor's virtual display did not appear")?;
         Ok(Self { name, kind })
     }
+    /// Hyprland gives a display the mode it lists when that is less than 1 Hz away, such as 60 Hz
+    /// for 59.94.
+    pub fn near(&self, wanted_mhz: u32, shown_mhz: u32) -> bool {
+        self.kind == Kind::Hyprland && wanted_mhz.abs_diff(shown_mhz) < 1000
+    }
 }
 impl Drop for Headless {
     fn drop(&mut self) {
@@ -114,4 +124,18 @@ impl Drop for Headless {
             tracing::warn!(output = %self.name, error = %format!("{error:#}"), "the virtual display could not be removed");
         }
     }
+}
+
+#[test]
+fn only_hyprland_keeps_the_rate_it_lists() {
+    let near = |kind, wanted, shown| {
+        let display = std::mem::ManuallyDrop::new(Headless {
+            name: String::new(),
+            kind,
+        });
+        display.near(wanted, shown)
+    };
+    assert!(near(Kind::Hyprland, 59_940, 60_000));
+    assert!(!near(Kind::Hyprland, 59_000, 60_000));
+    assert!(!near(Kind::Sway, 59_940, 60_000));
 }

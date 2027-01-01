@@ -20,7 +20,7 @@ pub fn show(ui: &mut egui::Ui, v: View, export: Export, focus_first: bool) -> Op
     {
         return None;
     }
-    let key = ui.id().with("timing-report-actions");
+    let key = ui.scope_id().with("timing-report-actions");
     let mut buttons = Targets::new();
     let mut pressed = None;
     let mut action = |response: egui::Response, p| {
@@ -283,7 +283,7 @@ mod tests {
                     }
                     let mut output = ctx.run_ui(input, |ui| {
                         ui.set_width(width);
-                        let id = ui.id().with("timing-report-actions");
+                        let id = ui.scope_id().with("timing-report-actions");
                         show(ui, view, Export::Pc, first);
                         let _ = ui.button("Outside the card");
                         actions = ui.data(|d| d.get_temp::<Targets>(id)).unwrap();

@@ -75,8 +75,13 @@ impl Ui {
         }
     }
     fn forget(&mut self) {
+        let view = if self.view.phase == Some(Phase::Ready) || self.view.gone {
+            Self::missing()
+        } else {
+            View::default()
+        };
         *self = Self {
-            view: Self::missing(),
+            view,
             ending: self.ending,
             ..Default::default()
         };

@@ -158,6 +158,10 @@ impl Registry {
                         s.leave(&device, Instant::now());
                     });
                 }
+                if !holder.background {
+                    let last = (holder.client.clone(), holder.app_id);
+                    state.last_coop.insert(last.0, last.1);
+                }
                 tracing::info!(
                     session = seat.session,
                     slot = seat.slot,
@@ -205,9 +209,19 @@ impl Registry {
         Ok((slot, entry.app_id))
     }
 
+    pub(crate) fn last_coop(&self, device: &str) -> Option<u32> {
+        self.lock().last_coop.get(device).copied()
+    }
+
+    pub(crate) fn playing_elsewhere(&self, device: &str) {
+        self.lock().last_coop.remove(device);
+    }
+
     /// Release even a reservation made before launch. A renewed device may rejoin.
     pub(crate) fn release_device(&self, device: &str) {
-        for entry in self.lock().sessions.values_mut() {
+        let mut state = self.lock();
+        state.last_coop.remove(device);
+        for entry in state.sessions.values_mut() {
             if let Some(slot) = entry.instance.session(|s| s.slot_of(device)) {
                 entry.release_seat(slot, device);
             }
@@ -216,7 +230,9 @@ impl Registry {
 
     /// Unpair all has already cleared the roster. A reservation may have no stream.
     pub(crate) fn release_all_devices(&self) {
-        for entry in self.lock().sessions.values_mut() {
+        let mut state = self.lock();
+        state.last_coop.clear();
+        for entry in state.sessions.values_mut() {
             for player in entry.instance.session(|s| s.players()) {
                 if let Some(device) = player.device {
                     entry.release_seat(player.slot, &device);

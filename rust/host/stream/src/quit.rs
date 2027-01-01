@@ -700,23 +700,27 @@ pub fn quit_running(h: &Shared, client: &str, target: Option<QuitTarget>) -> Qui
     // A legacy /cancel carries no generation. Only the held player in
     // the receipt snapshot can give up a seat. Never fall through to an
     // unrelated desktop if it expired while this request waited.
-    if let Some(previous) = target
+    let previous = target
         .players
         .iter()
-        .find(|p| p.client == client && !p.held && !p.background)
-        && target.matches(h)
-    {
+        .find(|p| p.client == client && !p.background);
+    if previous.map_or_else(|| h.nucleus.last_coop(client).is_some(), |p| !p.held) {
+        if !target.matches(h) {
+            return QuitOutcome::Changed;
+        }
         if let Some(player) = held_player(h, client) {
             let _turn = h.launch_transition.lock().unwrap();
-            return if previous.id == player.id && h.nucleus.release_held_coop(&player) {
+            return if previous.is_some_and(|p| p.id == player.id)
+                && h.nucleus.release_held_coop(&player)
+            {
                 QuitOutcome::Done
             } else {
                 QuitOutcome::Changed
             };
         }
-        // The deadline can pass before the cleanup tick removes the
-        // player. Only the device's own desktop could outrank its seat.
-        if remote_game(h).is_some_and(|game| !same_device(&game.owner, client)) {
+        // Before or after the cleanup tick, an old co-op Cancel cannot
+        // become a Quit of the other desktop or a different device's game.
+        if remote_game(h).is_none_or(|game| !same_device(&game.owner, client)) {
             return QuitOutcome::Changed;
         }
     }

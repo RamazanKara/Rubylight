@@ -58,6 +58,18 @@ pub fn entry_name(name: &str) -> String {
     format!("{name}{ENTRY_SUFFIX}")
 }
 
+pub(crate) fn entry_app(name: &str) -> App {
+    App {
+        name: entry_name(name),
+        cmd: String::new(),
+        working_dir: String::new(),
+        prep: Vec::new(),
+        computed_id: None,
+        aliases: Vec::new(),
+        extra: BTreeMap::new(),
+    }
+}
+
 /// Whether the app lists its co-op entry ([`ENTRY_KEY`], on by default),
 /// read as every app switch is and as the console's game page reads it.
 pub(super) fn entry_shown(app: &App) -> bool {
@@ -109,15 +121,7 @@ pub(super) fn listings(catalog: &Catalog, apps: &[App]) -> Vec<Listing> {
                 Ok(found) => found,
                 Err(missing) => return Listing::Missing(missing),
             };
-            let entry = App {
-                name: entry_name(&app.name),
-                cmd: String::new(),
-                working_dir: String::new(),
-                prep: Vec::new(),
-                computed_id: None,
-                aliases: Vec::new(),
-                extra: BTreeMap::new(),
-            };
+            let entry = entry_app(&app.name);
             let coop = Box::new(CoopApp {
                 entry,
                 app: app.clone(),

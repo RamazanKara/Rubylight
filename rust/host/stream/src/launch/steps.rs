@@ -299,7 +299,8 @@ pub fn resolve_launch_app(
     let app_id = if resume {
         if role == Role::Stream
             && owner == remote::Owner::None
-            && let Some((session, target)) = held_coop_for(h, client, remote_game(h).as_ref())
+            && let Some((session, target)) =
+                resume_seat(h, client, remote_game(h).as_ref(), requested, control)?
         {
             let apps = h.apps.read().unwrap().clone();
             let configured = crate::nucleus::configured(&h.config.read().unwrap());

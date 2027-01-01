@@ -54,6 +54,9 @@ struct Entry {
 pub(super) struct State {
     sessions: BTreeMap<u32, Entry>,
     next: u32,
+    /// An old Resume or untargeted Cancel can arrive after the cleanup
+    /// tick has freed the seat. Remember only the device's last co-op id.
+    last_coop: BTreeMap<String, u32>,
 }
 
 struct Cached {

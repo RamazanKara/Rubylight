@@ -391,6 +391,21 @@ fn coop_resume_and_both_quits_can_only_reach_the_devices_held_seat() {
         let resume =
             |client| resolve_launch_app(h, &Default::default(), client, 0, None, Owner::None, true);
         h.nucleus.leave(seat, launch);
+        let named_resume =
+            |who, id| resolve_launch_app(h, &Default::default(), who, id, None, Owner::None, true);
+        h.nucleus.leave(other_seat, "other");
+        let mut revoked = other.clone();
+        revoked.extra.insert("coop_join".into(), false.into());
+        running_app(&f, &client.uuid);
+        assert!(named_resume(&revoked, coop.id()).is_err());
+        assert!(
+            super::resume_seat(h, &revoked, super::remote_game(h).as_ref(), coop.id(), None)
+                .is_err()
+        );
+        h.current_app.lock().unwrap().take();
+        assert_eq!(admit(&other, "again", &coop).unwrap().slot, other_seat.slot);
+        assert!(named_resume(&client, coop.id()).is_ok());
+        assert!(named_resume(&client, coop.id() + 1).is_err());
         let (_, target) = super::held_coop_for(h, &client, None).unwrap();
         assert_eq!(target.app_id, coop.id());
         assert_eq!(target.generation, launch);
@@ -428,8 +443,35 @@ fn coop_resume_and_both_quits_can_only_reach_the_devices_held_seat() {
                 s.slots[seat.slot].seat.as_mut().unwrap().away_since =
                     Some(std::time::Instant::now() - butterpollo_session::nucleus::coop::GRACE);
             });
+            let stale = || {
+                let game = super::remote_game(h);
+                // The very first check runs before admission as a guest.
+                assert_eq!(
+                    super::resume_seat(h, &client, game.as_ref(), coop.id(), None)
+                        .unwrap_err()
+                        .to_string(),
+                    super::NOTHING_TO_RESUME
+                );
+                assert!(named_resume(&client, coop.id()).is_err());
+                assert!(resume(&client).is_err());
+            };
+            stale();
             let _ = quit::quit_running(h, &client.uuid, receipt);
             assert_eq!(super::remote_game(h).unwrap().owner, other.uuid);
+            h.nucleus.instance(seat.session).unwrap().session(|s| {
+                s.tick(std::time::Instant::now());
+                assert!(s.slot_of(&client.uuid).is_none());
+            });
+            stale();
+            let _ = quit::quit_running(h, &client.uuid, QuitTarget::capture(h));
+            assert_eq!(super::remote_game(h).unwrap().owner, other.uuid);
+            h.nucleus.end(seat.session);
+            stale();
+            h.current_app.lock().unwrap().take();
+            assert!(matches!(
+                quit::quit_running(h, &client.uuid, QuitTarget::capture(h)),
+                QuitOutcome::Changed
+            ));
             continue;
         }
         let outcome = if named {

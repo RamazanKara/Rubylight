@@ -329,3 +329,55 @@ fn native_input_refused_focus_drops_the_key_behind_the_click() {
     assert!(capture.events.is_empty());
     assert!(devices.dropped >= 2);
 }
+
+#[test]
+fn native_input_another_pad_reports_the_departure_and_the_slot_can_return() {
+    let report = |number, active_mask| E::Controller {
+        number,
+        active_mask,
+        buttons: 0,
+        left_trigger: 0,
+        right_trigger: 0,
+        left_stick: (0, 0),
+        right_stick: (0, 0),
+    };
+    let mut sender = Sender::new(1, 1);
+    let mut rx = InputReceiver::default();
+    let mut devices = Devices::default();
+    let mut capture = Capture::default();
+    let mut bytes = Vec::new();
+    for (i, event) in [report(0, 3), report(1, 3), report(0, 1), report(1, 3)]
+        .iter()
+        .enumerate()
+    {
+        sender.event(event, event.default_delivery());
+        bytes.clear();
+        assert!(sender.log.write(i as u64, &mut bytes));
+        take(&mut rx, &mut devices, &mut capture, &bytes);
+        let (round, n) = rx.applied();
+        sender.log.confirmed(i as u64, round, n, &mut sender.text);
+        assert_eq!(devices.pads[0], Some(1));
+        assert_eq!(devices.pads[1], [None, Some(1), None, Some(2)][i]);
+        assert_eq!(devices.pads[1], sender.log.generation(1));
+    }
+}
+
+#[test]
+fn native_input_controllers_only_is_optional_and_round_trips() {
+    use rubylight_native_api::stream::Answer;
+    let mut answer = Answer::default();
+    let before = serde_json::to_value(&answer).unwrap();
+    assert!(before.get("controllers_only").is_none());
+    assert!(
+        !serde_json::from_value::<Answer>(before)
+            .unwrap()
+            .controllers_only
+    );
+    answer.controllers_only = true;
+    let bytes = serde_json::to_vec(&answer).unwrap();
+    assert!(
+        serde_json::from_slice::<Answer>(&bytes)
+            .unwrap()
+            .controllers_only
+    );
+}

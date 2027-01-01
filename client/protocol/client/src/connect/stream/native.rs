@@ -320,7 +320,7 @@ fn complete(
         game_target: answer.game,
         targeted_quit: true,
         desktop: answer.desktop,
-        controllers_only: false,
+        controllers_only: answer.controllers_only,
         stream_address: Some(address),
         ticket: SessionTicket::GameStream {
             rtsp_session_url: Some(TICKET.into()),

@@ -323,6 +323,7 @@ impl Native<'_> {
         let answer = Answer {
             plan,
             desktop: game.as_ref().is_some_and(|game| game.app.desktop),
+            controllers_only: launch.nucleus.is_some(),
             game: game
                 .filter(|game| same_device(&game.owner, &launch.client.uuid))
                 .map(|game| game_target(h, &game)),

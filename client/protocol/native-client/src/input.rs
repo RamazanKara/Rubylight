@@ -395,6 +395,17 @@ impl Sender {
                     [left_trigger, right_trigger],
                     [a, b, c, d],
                 );
+                // A controller can disappear without a final report of its
+                // own. Match the application's active mask on every report.
+                for (id, pad) in self.pads.iter_mut().enumerate() {
+                    if pad.state.is_some() && active_mask & (1 << id) == 0 {
+                        let device = CONTROLLER + id as u8;
+                        if self.log.edge(device, 0, What::Left) == Taken::Full {
+                            self.replay.push_back((device, 0, What::Left));
+                        }
+                        *pad = Pad::default();
+                    }
+                }
             }
             E::ControllerMotion {
                 number: n @ 0..16,

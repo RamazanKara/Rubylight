@@ -930,7 +930,7 @@ impl Host {
             controller_sessions: Default::default(),
             hardware_metrics: Mutex::new(None),
             pairings: Mutex::new(Pairings::default()),
-            pake_sessions: Mutex::new(crate::nvhttp::pake::PakeStore::default()),
+            pake_sessions: Mutex::new(crate::pairing::pake::PakeStore::default()),
             pins: Mutex::new(BTreeMap::new()),
             approvals: Default::default(),
             webrtc_clients_epoch: Arc::new(tokio::sync::watch::channel(0).0),

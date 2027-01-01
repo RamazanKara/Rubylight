@@ -2,6 +2,7 @@
 use crate::{
     Service,
     pairing::{json_answer, pair},
+    route,
 };
 use anyhow::{Result, ensure};
 use butterpollo_session::state::Client;
@@ -22,6 +23,7 @@ use tokio::time::{Instant, interval, timeout, timeout_at};
 const UNKNOWN_TIME: Duration = Duration::from_secs(15);
 const APPROVAL_TIME: Duration = Duration::from_secs(300);
 
+#[derive(Clone)]
 pub(super) struct Device {
     pub service: Arc<Service>,
     pub connection: Connection,
@@ -43,14 +45,16 @@ impl Device {
             && self.peer.peer == self.connection.remote_address()
     }
 
-    async fn revoked(&self) {
+    async fn invalidated(&self) -> u32 {
         let mut tick = interval(Duration::from_millis(200));
         loop {
             tick.tick().await;
-            if self.peer.peer != self.connection.remote_address()
-                || (self.id.is_some() && !self.authorized())
-            {
-                return;
+            if let Some(code) = invalidation(
+                self.peer.peer,
+                self.connection.remote_address(),
+                self.id.is_none() || self.authorized(),
+            ) {
+                return code;
             }
         }
     }
@@ -123,6 +127,19 @@ impl Device {
     }
 
     async fn requests(&self, mut exit: Option<Exit>, mut expires: Instant) -> Result<()> {
+        if self.id.is_some() {
+            let mut active = tokio::task::JoinSet::new();
+            loop {
+                tokio::select! {
+                    _=active.join_next(),if !active.is_empty()=>{},
+                    next=self.connection.incoming(), if active.len()<16=>{
+                        let next=next?;
+                        let device=self.clone();
+                        active.spawn(async move{device.paired_request(next.await?).await});
+                    }
+                }
+            }
+        }
         loop {
             let incoming = async {
                 let mut stream = self.connection.accept().await?;
@@ -131,44 +148,34 @@ impl Device {
                     return Err(std::io::ErrorKind::PermissionDenied.into());
                 }
                 let request = stream
-                    .read_request(|kind, _| {
-                        if self.id.is_none()
-                            && !matches!(
-                                kind,
-                                method::IDENTIFY
-                                    | method::PAIR_START
-                                    | method::PAIR_FINISH
-                                    | method::PAIR_APPROVAL
-                            )
-                        {
-                            Err(close::NOT_ALLOWED)
-                        } else {
-                            Ok(0)
-                        }
+                    .read_request(|kind, _| match kind {
+                        method::IDENTIFY
+                        | method::PAIR_START
+                        | method::PAIR_FINISH
+                        | method::PAIR_APPROVAL => Ok(0),
+                        _ => Err(close::NOT_ALLOWED),
                     })
                     .await?;
                 Ok::<_, std::io::Error>((stream, request))
             };
-            let next = if exit.is_some() {
-                tokio::select! {
-                    result=timeout_at(expires,incoming)=>result?,
-                    _=evicted(&mut exit)=>return Ok(()),
-                }
-            } else {
-                incoming.await
+            let next = tokio::select! {
+                result=timeout_at(expires,incoming)=>result?,
+                _=evicted(&mut exit)=>return Ok(()),
             };
             let Ok((stream, request)) = next else {
+                tokio::task::yield_now().await;
                 continue;
             };
             let method = request.method;
-            let pairing = matches!(method, method::PAIR_START | method::PAIR_APPROVAL);
-            let answer = if self.id.is_none() && pairing {
+            let answer = if matches!(method, method::PAIR_START | method::PAIR_APPROVAL) {
                 match self.service.limits.approvals.try_acquire() {
                     Ok(_slot) => {
                         drop(exit.take());
                         let answer = timeout(APPROVAL_TIME, self.dispatch(request)).await??;
                         exit = Some(self.service.limits.unknown(self.peer.peer.ip()));
-                        expires = Instant::now() + UNKNOWN_TIME;
+                        if answer.status == 200 {
+                            expires = Instant::now() + UNKNOWN_TIME;
+                        }
                         answer
                     }
                     Err(_) => json_answer(429, json!({"paired":false})),
@@ -176,11 +183,70 @@ impl Device {
             } else {
                 self.dispatch(request).await?
             };
-            if self.id.is_some() {
-                ensure!(self.authorized())
-            }
-            let _ = timeout(Duration::from_secs(30), stream.answer(method, &answer)).await;
+            timeout_at(expires, stream.answer(method, &answer)).await??;
         }
+    }
+
+    async fn paired_request(&self, mut stream: Stream) -> Result<()> {
+        if stream.kind() != stream::REQUEST {
+            stream.reset(close::NOT_ALLOWED);
+            return Ok(());
+        }
+        let mut bulk = None;
+        let request = stream
+            .read_request(|kind, json| {
+                if kind != method::ROUTE {
+                    return Ok(0);
+                }
+                let (limit, large) = route::request_limit(json)?;
+                if large {
+                    bulk = Some(Arc::new(
+                        self.service
+                            .limits
+                            .large
+                            .clone()
+                            .try_acquire_owned()
+                            .map_err(|_| close::LIMIT)?,
+                    ));
+                }
+                Ok(limit)
+            })
+            .await?;
+        let method = request.method;
+        let end = tls::ConnectionEnd::default();
+        let answer = if method == method::ROUTE {
+            let device = self.clone();
+            let notify = end.clone();
+            let cancelled = stream.cancelled();
+            let reservation = bulk.clone();
+            // The operation may finish after the connection is lost. A peer explicitly
+            // cancelling this stream instead cancels just its request.
+            let task = tokio::spawn(async move {
+                let _reservation = reservation;
+                tokio::select! {
+                    biased;
+                    _=cancelled=>Ok(None),
+                    answer=device.service.operations.dispatch(&device,request,notify)=>answer.map(Some),
+                }
+            });
+            let Some(answer) = task.await?? else {
+                return Ok(());
+            };
+            answer
+        } else {
+            self.dispatch(request).await?
+        };
+        ensure!(self.authorized());
+        let delivery = stream.delivery();
+        if matches!(
+            timeout(Duration::from_secs(30), stream.answer(method, &answer)).await,
+            Ok(Ok(()))
+        ) {
+            end.finish(delivery.await);
+        } else {
+            end.finish(false);
+        }
+        Ok(())
     }
 
     async fn dispatch(&self, request: Request) -> Result<Answer> {
@@ -189,6 +255,7 @@ impl Device {
             self.peer.peer == self.connection.remote_address() && (!paired || self.authorized())
         );
         Ok(match request.method {
+            method::OPERATION if paired => self.service.operations.status(self, &request)?,
             method::IDENTIFY => json_answer(
                 200,
                 json!({"paired":paired,"id":self.service.h.paired.read().unwrap().unique_id}),
@@ -234,8 +301,31 @@ pub(super) async fn serve(service: Arc<Service>, local: SocketAddr, connection: 
     let code = tokio::select! {
         biased;
         _=device.connection.closed()=>return,
-        _=device.revoked()=>close::REVOKED,
+        code=device.invalidated()=>code,
         _=device.run()=>close::DONE,
     };
     device.connection.close(code);
+}
+
+fn invalidation(initial: SocketAddr, current: SocketAddr, enabled: bool) -> Option<u32> {
+    if initial != current {
+        Some(close::AGAIN)
+    } else if !enabled {
+        Some(close::REVOKED)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn address_changes_request_a_fresh_path_without_revoking_the_pairing() {
+        let a = "127.0.0.1:1".parse().unwrap();
+        let b = "127.0.0.1:2".parse().unwrap();
+        assert_eq!(invalidation(a, b, false), Some(close::AGAIN));
+        assert_eq!(invalidation(a, a, false), Some(close::REVOKED));
+        assert_eq!(invalidation(a, a, true), None);
+    }
 }

@@ -2,12 +2,14 @@
 
 mod admission;
 mod device;
+mod operations;
 mod pairing;
+mod route;
 
 use admission::{HANDSHAKES, Limits};
 use anyhow::{Context, Result};
 use axum::Router;
-use butterpollo_stream::{network, paired_https, state::Shared, tls};
+use butterpollo_stream::{network, state::Shared, tls};
 use rubylight_native::{
     Connection, Identity, Packets, endpoint,
     quinn::{Endpoint, Incoming},
@@ -40,6 +42,7 @@ struct Service {
     h: Shared,
     router: Router,
     limits: Limits,
+    operations: operations::Operations,
     run: [u8; 16],
 }
 
@@ -53,14 +56,20 @@ fn identity(h: &Shared) -> Result<Identity> {
 
 /// The socket owner supplies its packet policy (including proof on a punched socket).
 /// Keep the returned listener alive for as long as this endpoint is enabled.
-pub fn listen(h: Shared, socket: UdpSocket, packets: Arc<dyn Packets>) -> Result<Listener> {
+pub fn listen(
+    h: Shared,
+    socket: UdpSocket,
+    packets: Arc<dyn Packets>,
+    router: Router,
+) -> Result<Listener> {
     let config = server_config(identity(&h)?, tls::native_proof())?;
     let endpoint = endpoint(socket, Some(config), packets)?;
     let address = endpoint.local_addr()?;
     let service = Arc::new(Service {
-        router: paired_https::router(h.clone(), Router::new()),
+        router,
         h,
         limits: Limits::default(),
+        operations: Default::default(),
         run: rand::random(),
     });
     let runtime = Handle::current();

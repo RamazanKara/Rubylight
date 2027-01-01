@@ -5,7 +5,9 @@ use axum::{
     http::{Request as Http, header},
 };
 use butterpollo_crypto::spake2::{ClientPairing, cert_fingerprint_der, identity_fingerprint};
+use butterpollo_stream::paired_https;
 use butterpollo_stream::state::test_support::Fixture;
+use butterpollo_web::native_api;
 use rubylight_native::{
     Answer, Request, Stream, client_config,
     wire::{
@@ -23,7 +25,17 @@ fn udp() -> UdpSocket {
 }
 
 fn setup(f: &Fixture) -> (Listener, Endpoint) {
-    let host = listen(f.host.clone(), udp(), Arc::new(())).unwrap();
+    setup_with(f, native_api::router())
+}
+
+fn setup_with(f: &Fixture, routes: Router<Shared>) -> (Listener, Endpoint) {
+    let host = listen(
+        f.host.clone(),
+        udp(),
+        Arc::new(()),
+        paired_https::router(f.host.clone(), routes),
+    )
+    .unwrap();
     let mut client = endpoint(udp(), None, Arc::new(())).unwrap();
     client.set_default_client_config(
         client_config(
@@ -230,3 +242,6 @@ async fn one_time_pin_requires_both_confirmations_and_a_fresh_connection() {
     let (_c, _urgent, hello) = connect(address, &client).await;
     assert_ne!(hello.permissions, 0);
 }
+
+mod concurrent;
+mod parity;

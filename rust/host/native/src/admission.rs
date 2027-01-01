@@ -16,6 +16,7 @@ pub(crate) struct Limits {
     pub paired: tls::Admission,
     pub handshakes: Arc<Semaphore>,
     pub approvals: Semaphore,
+    pub large: Arc<Semaphore>,
     waiting: Mutex<VecDeque<Entry>>,
 }
 
@@ -30,6 +31,7 @@ impl Default for Limits {
             paired: tls::Admission::listener(),
             handshakes: Arc::new(Semaphore::new(HANDSHAKES)),
             approvals: Semaphore::new(APPROVALS),
+            large: Arc::new(Semaphore::new(2)),
             waiting: Mutex::default(),
         }
     }

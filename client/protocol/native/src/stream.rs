@@ -65,21 +65,31 @@ impl Connection {
 
     /// Cancel safe up to accepting a stream. A slow or unknown head resets only that stream.
     pub async fn accept(&self) -> io::Result<Stream> {
+        self.incoming().await?.await
+    }
+
+    /// Take a stream without waiting on its first bytes. The returned future can run
+    /// independently of later streams, including when a peer stalls the head.
+    pub async fn incoming(
+        &self,
+    ) -> io::Result<impl Future<Output = io::Result<Stream>> + Send + use<>> {
         let (mut send, mut recv) = self.0.accept_bi().await?;
-        let mut head = [0; stream::HEAD_BYTES];
-        let kind = match timeout(READ, recv.read_exact(&mut head)).await {
-            Err(_) => Err(close::TIME),
-            Ok(Err(_)) => Err(close::FORMAT),
-            Ok(Ok(())) => stream::open(head),
-        };
-        match kind {
-            Ok(kind) => Stream::new(send, recv, kind),
-            Err(code) => {
-                let _ = send.reset(code.into());
-                let _ = recv.stop(code.into());
-                Err(invalid())
+        Ok(async move {
+            let mut head = [0; stream::HEAD_BYTES];
+            let kind = match timeout(READ, recv.read_exact(&mut head)).await {
+                Err(_) => Err(close::TIME),
+                Ok(Err(_)) => Err(close::FORMAT),
+                Ok(Ok(())) => stream::open(head),
+            };
+            match kind {
+                Ok(kind) => Stream::new(send, recv, kind),
+                Err(code) => {
+                    let _ = send.reset(code.into());
+                    let _ = recv.stop(code.into());
+                    Err(invalid())
+                }
             }
-        }
+        })
     }
 
     /// The caller sets the overall timeout (approval can take five minutes). max_body is
@@ -315,6 +325,23 @@ impl Stream {
         self.send.write_all(json).await?;
         self.send.write_all(body).await?;
         self.send.finish().map_err(io::Error::other)
+    }
+
+    /// Completes only on explicit peer cancellation, never on loss of the connection.
+    pub fn cancelled(&self) -> impl Future<Output = ()> + Send + use<> {
+        let stopped = self.send.stopped();
+        async move {
+            if !matches!(stopped.await, Ok(Some(_))) {
+                std::future::pending::<()>().await
+            }
+        }
+    }
+
+    /// Completes after FIN and acknowledgement of every response byte, or a peer reset.
+    /// Keep a handle before calling answer for operations that wait for delivery.
+    pub fn delivery(&self) -> impl Future<Output = bool> + Send + use<> {
+        let stopped = self.send.stopped();
+        async move { matches!(stopped.await, Ok(None)) }
     }
 
     pub async fn answer(mut self, method: u16, answer: &Answer) -> io::Result<()> {

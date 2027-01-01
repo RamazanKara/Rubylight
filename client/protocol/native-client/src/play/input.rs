@@ -102,8 +102,11 @@ impl Play {
                     thread::park();
                     continue;
                 }
+                sockets.inputs.driver.get_or_init(thread::current);
                 if id != active.answer.attachment.id {
                     id = active.answer.attachment.id;
+                    sender.text.clear();
+                    sender.state.clear();
                     sender.log.restart(&mut sender.text);
                     sender.restore();
                 }
@@ -171,6 +174,7 @@ impl Play {
 type Batch = (Instant, Vec<u8>);
 pub(super) struct Records {
     enabled: bool,
+    driver: Arc<OnceLock<thread::Thread>>,
     pub closed: AtomicBool,
     text: tokio::sync::mpsc::Sender<Batch>,
     pub state: tokio::sync::mpsc::Sender<Batch>,
@@ -178,18 +182,25 @@ pub(super) struct Records {
 }
 impl Records {
     pub fn new(connection: &Connection, enabled: bool) -> Self {
+        let driver = Arc::new(OnceLock::new());
         Self {
             enabled,
             offers: Default::default(),
             closed: AtomicBool::new(false),
-            text: writer(connection, stream::TEXT),
-            state: writer(connection, stream::STATE),
+            text: writer(connection, stream::TEXT, driver.clone()),
+            state: writer(connection, stream::STATE, driver.clone()),
+            driver,
         }
     }
     fn queue(&self, text: &mut Vec<u8>, state: &mut Vec<u8>) -> bool {
         for (tx, buf) in [(&self.text, text), (&self.state, state)] {
-            if !buf.is_empty() && tx.try_send((Instant::now(), std::mem::take(buf))).is_err() {
-                return false;
+            if buf.is_empty() {
+                continue;
+            }
+            match tx.try_reserve() {
+                Ok(slot) => slot.send((Instant::now(), std::mem::take(buf))),
+                Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {}
+                Err(_) => return false,
             }
         }
         true
@@ -198,12 +209,21 @@ impl Records {
 
 // Separate streams, each with at most eight batches (text <= 10 KiB,
 // battery <= 2 KiB per batch) plus the one being written, for at most 1 s.
-fn writer(connection: &Connection, kind: u16) -> tokio::sync::mpsc::Sender<Batch> {
+fn writer(
+    connection: &Connection,
+    kind: u16,
+    driver: Arc<OnceLock<thread::Thread>>,
+) -> tokio::sync::mpsc::Sender<Batch> {
     let (tx, mut rx) = tokio::sync::mpsc::channel::<Batch>(8);
     let conn = connection.clone();
     tokio::spawn(async move {
         let mut stream = None;
         while let Some((at, bytes)) = rx.recv().await {
+            // A long paste by itself has no UDP confirmation to wake the
+            // input thread. A free slot lets it drain the next UTF-8 prefix.
+            if let Some(thread) = driver.get() {
+                thread.unpark();
+            }
             let send = async {
                 if stream.is_none() {
                     stream = Some(conn.open(kind).await?);

@@ -81,14 +81,18 @@ async fn while_held(stop: Stop) {
         .unwrap();
     let send = Arc::new(AtomicBool::new(true));
     let pending = send.clone();
+    let mut queue = nightjar_gamestream::input::InputQueue::for_events(u32::MAX);
     let driver = play
-        .start_input(move |_, sender| {
+        .start_input(move |now, sender| {
             if pending.swap(false, Ordering::Acquire) {
+                if stop == Stop::Disconnect {
+                    queue.send_text(&"x".repeat(22000)).unwrap();
+                }
                 for event in script(true) {
-                    sender.event(&event, event.default_delivery());
+                    queue.offer_event(event).unwrap();
                 }
             }
-            None
+            queue.poll_into(now, false, false, false, sender).0
         })
         .unwrap()
         .unwrap();
@@ -123,6 +127,18 @@ async fn while_held(stop: Stop) {
         held()
     })
     .await;
+    if stop == Stop::Disconnect {
+        let seen = recorder.forwarded_inputs.lock().unwrap();
+        let size: usize = seen
+            .iter()
+            .take_while(|e| !matches!(e, Input::Keyboard { .. }))
+            .filter_map(|e| match e {
+                Input::Text(text) => Some(text.len()),
+                _ => None,
+            })
+            .sum();
+        assert_eq!(size, 22000);
+    }
     use rubylight_wire::haptics;
     let running = || feedback.motor.load(Ordering::Acquire);
     recorder.pad_feedback.lock().unwrap().extend([

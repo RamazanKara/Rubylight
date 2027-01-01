@@ -263,7 +263,6 @@ fn validate(
 }
 
 struct Active {
-    motors: Mutex<motors::Motors>,
     pub answer: Answer,
     pub sockets: Arc<Sockets>,
     pub connection: Connection,
@@ -295,7 +294,6 @@ impl Active {
         let video = answer.tracks.pictures.first();
         let audio = answer.tracks.sounds.first();
         Arc::new(Self {
-            motors: Default::default(),
             video_epoch: AtomicU16::new(video.map_or(0, |p| p.track.epoch)),
             audio_report: Mutex::new(None),
             hdr: Mutex::new((false, None)),

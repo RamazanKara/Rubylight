@@ -63,7 +63,7 @@ impl Active {
             return;
         };
         let index = usize::from(h.controller);
-        let mut motors = self.motors.lock().unwrap();
+        let mut motors = self.sockets.motors.lock().unwrap();
         let pad = &mut motors.0[index];
         let current = live.input.generations[index].load(Ordering::Acquire);
         if !pad.accept(current, h.generation, h.counter) {
@@ -100,7 +100,7 @@ impl Active {
         ending: bool,
     ) -> Duration {
         let now = Instant::now();
-        for (index, pad) in self.motors.lock().unwrap().0.iter_mut().enumerate() {
+        for (index, pad) in self.sockets.motors.lock().unwrap().0.iter_mut().enumerate() {
             if let Some(at) = pad.off {
                 if ending
                     || now >= at

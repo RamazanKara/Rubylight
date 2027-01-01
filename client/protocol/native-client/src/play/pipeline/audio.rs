@@ -107,6 +107,13 @@ pub(super) fn receive(
             *active.audio_report.lock().unwrap() = Some(audio.state);
             let _ = sockets.clock_probe(now, None);
         }
-        active.motor_deadline(&live, shared, Duration::ZERO, true);
+        // A bitrate change replaces Active but keeps this socket and its
+        // haptics counters. Only silence motors on an actual detach or end.
+        if stop.load(Ordering::Acquire)
+            || live.termination.get().is_some()
+            || !Arc::ptr_eq(sockets, &live.current().sockets)
+        {
+            active.motor_deadline(&live, shared, Duration::ZERO, true);
+        }
     }
 }

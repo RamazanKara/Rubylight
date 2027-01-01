@@ -72,6 +72,7 @@ impl Packets for Rest {
 pub(super) struct Sockets {
     pub inputs: super::input::Records,
     pub voice: Mutex<super::microphone::Voice>,
+    pub motors: Mutex<super::motors::Motors>,
     pub pictures: UdpSocket,
     pub buffer: Option<ReceiveBuffer>,
     pub rest: Mutex<mpsc::Receiver<Datagram>>,
@@ -198,6 +199,7 @@ pub(super) async fn open(
     let kib = [buffer, audio].map(|b| b.map_or(0, |b| b.granted_kib()));
     let sockets = Arc::new(Sockets {
         voice: Default::default(),
+        motors: Default::default(),
         inputs: super::input::Records::new(&connection, hello.kinds.contains(&kind::INPUT)),
         pictures,
         buffer,

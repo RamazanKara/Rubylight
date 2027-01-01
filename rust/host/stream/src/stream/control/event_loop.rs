@@ -321,9 +321,10 @@ impl Media {
                     .retain_launches(control_live.iter().map(|(id, key)| (id.as_str(), key)));
             }
             menus.retain(|id| {
-                native_inputs.contains(id) || peers
-                    .values()
-                    .any(|p| p.id == id && p.session.as_ref().is_some_and(|s| !s.stopping()))
+                native_inputs.contains(id)
+                    || peers
+                        .values()
+                        .any(|p| p.id == id && p.session.as_ref().is_some_and(|s| !s.stopping()))
             });
             // A session whose client never connected control, or whose peer
             // this worker lost when it restarted, would otherwise hold the

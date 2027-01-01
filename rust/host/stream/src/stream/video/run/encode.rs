@@ -320,11 +320,13 @@ pub(super) fn encode_frame(
     } else {
         None
     };
-    if let Some((first, last)) = invalidation {
-        // The client's 0x0350 confirmations since the last repair: after recent loss AMF
-        // anchors the repair on a reference the client confirmed decoding.
+    // Other encoders consume confirmations on loss. VideoToolbox also
+    // needs fresh tokens back while the client is decoding normally.
+    if invalidation.is_some() || (cfg!(target_os = "macos") && active.supports_invalidation()) {
         let repair = s.ltr_acks.lock().unwrap().for_repair(Instant::now());
         active.acknowledge_references(&repair);
+    }
+    if let Some((first, last)) = invalidation {
         if !active.invalidate_ref_frames(first, last) {
             s.request_recovery_keyframe();
         } else if active.needs_recovery_confirmation() {

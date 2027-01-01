@@ -503,9 +503,11 @@ async fn a_codec_turned_off_for_the_device_is_neither_described_nor_accepted() {
 #[test]
 fn software_reference_repair_needs_the_linux_x264_probe() {
     let config = butterpollo_config::config::Config::default();
-    assert!(!offers_invalidation(0, "software", &config));
+    let f = butterpollo_stream::state::test_support::Fixture::new();
+    let launch = f.launch(f.client(0), butterpollo_session::session::Role::Stream);
+    assert!(!offers_invalidation(0, "software", &config, &launch));
     assert_eq!(
-        offers_invalidation(0x40000000, "software", &config),
+        offers_invalidation(0x40000000, "software", &config, &launch),
         cfg!(target_os = "linux")
     );
 }
@@ -624,4 +626,47 @@ async fn a_microphone_without_the_required_encryption_is_dropped_before_stream_s
     let streams = server.configs.lock().unwrap();
     assert!(!streams[&id].mic && !streams[&id].mic_single_pkcs7);
     assert!(warnings.snapshot().iter().any(|w| w.code == "microphone"));
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn videotoolbox_offers_repair_only_for_probed_low_latency_hevc() {
+    use butterpollo_stream::launch::{LaunchRequest, steps::build_launch};
+    for (flags, mode, hdr, offered) in [
+        (0x40000101, "1280x720x0", false, true),
+        (0x40000101, "1280x720x59.94", false, true),
+        (0x40000101, "1280x720x59.940000", false, true),
+        (0x40000101, "1280x720x60", false, true),
+        (0x101, "1280x720x60", false, false),
+        (0x40000201, "1280x720x60", false, false),
+        (0x40000301, "1280x720x60", true, false),
+        (0x40000101, "3840x2160x120", false, false),
+        (0x40000101, "5120x2880x60", false, false),
+    ] {
+        let f = butterpollo_stream::state::test_support::Fixture::new();
+        *f.host.probed_encoder.lock().unwrap() = "videotoolbox";
+        f.host
+            .codecs
+            .store(flags, std::sync::atomic::Ordering::Release);
+        let launch = build_launch(
+            std::net::Ipv4Addr::LOCALHOST.into(),
+            &LaunchRequest {
+                mode: Some(mode.into()),
+                hdr: Some(hdr),
+                ..Default::default()
+            },
+            f.client(0),
+            f.host.apps.read().unwrap()[0].id(),
+            butterpollo_session::session::Role::Stream,
+            [0; 16],
+            1,
+        );
+        let described = Rtsp::new(&f.host, launch, "").describe().await;
+        assert!(described.starts_with("RTSP/1.0 200 "), "{described}");
+        assert_eq!(
+            described.contains("a=x-nv-video[0].refPicInvalidation:1\r\n"),
+            offered,
+            "{mode}, flags={flags:#x}, HDR={hdr}"
+        );
+    }
 }

@@ -30,16 +30,42 @@ fn ffmpeg_directory(h: &Shared) -> Result<std::path::PathBuf> {
     let _ = h;
     crate::stream::audio_encoder::ffmpeg_directory()
 }
-pub fn offers_invalidation(
-    flags: u32,
-    backend: &str,
-    config: &butterpollo_config::config::Config,
-) -> bool {
-    flags & 0x40000000 != 0
-        && (backend == "nvenc"
-            || (cfg!(target_os = "linux") && backend == "software")
-            || (matches!(backend, "amf" | "qsv")
-                && butterpollo_media_policy::encoder_policy::amf_offers_invalidation(config)))
+pub fn offers_invalidation(flags: u32, backend: &str, config: &Config, _launch: &Launch) -> bool {
+    if flags & 0x40000000 == 0 {
+        return false;
+    }
+    #[cfg(target_os = "macos")]
+    if backend == "videotoolbox" {
+        // DESCRIBE precedes the final profile and bitrate in ANNOUNCE.
+        // Offer only with eight-bit HEVC. The encoder rechecks the final session.
+        if flags & 0x100 == 0 || _launch.isolated || _launch.sound_only() {
+            return false;
+        }
+        let (width, height, rate_millihz) = match _launch.requested_size {
+            Some((width, height)) => (width, height, _launch.requested_rate),
+            None => {
+                let mode = config.get("fallback_mode", "1920x1080x60");
+                let Ok((width, height, rate)) = super::parse_launch_mode(mode) else {
+                    return false;
+                };
+                (width, height, rate.0)
+            }
+        };
+        let stream = Negotiated {
+            width,
+            height,
+            rate_millihz,
+            codec: 1,
+            bitrate_kbps: 1,
+            hdr: _launch.options.hdr == Some(true),
+            ..Default::default()
+        };
+        return butterpollo_win_graphics::encoder::offers_invalidation(&stream, config);
+    }
+    backend == "nvenc"
+        || (cfg!(target_os = "linux") && backend == "software")
+        || (matches!(backend, "amf" | "qsv")
+            && butterpollo_media_policy::encoder_policy::amf_offers_invalidation(config))
 }
 
 /// Whether the host takes client microphones on this stream.

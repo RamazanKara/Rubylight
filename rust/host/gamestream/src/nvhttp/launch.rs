@@ -69,6 +69,9 @@ pub(crate) fn request(args: &Args) -> LaunchRequest {
             input_repeat: input_repeat::requested(value(input_repeat::LAUNCH_PARAMETER)),
             clipboard_sync: clipboard_sync::requested(value(clipboard_sync::LAUNCH_PARAMETER)),
             launch_curtain: launch_curtain::requested(value(launch_curtain::LAUNCH_PARAMETER)),
+            launch_curtain_progress: launch_curtain::requested(value(
+                launch_curtain::PROGRESS_PARAMETER,
+            )),
             guests_changed: on(guests_changed::LAUNCH_PARAMETER),
             session_switch: on(butterpollo_session::session::SESSION_SWITCH_LAUNCH_PARAMETER),
             ltr_ack: session_cipher::ltr_ack_requested(value(

@@ -2189,6 +2189,24 @@ impl HostMcpDispatcher {
                             "agent session is awaiting human approval",
                         ));
                     }
+                    if leases.pending_spectator.is_some() {
+                        return Err(McpIpcError::new(
+                            McpErrorCode::Busy,
+                            "a display change is in progress",
+                        ));
+                    }
+                    if cur_state != AgentState::Active {
+                        return Err(McpIpcError::new(
+                            McpErrorCode::AwaitingApproval,
+                            "display selection requires an approved control session",
+                        ));
+                    }
+                    if leases.control != conn_id {
+                        return Err(McpIpcError::new(
+                            McpErrorCode::Busy,
+                            "only the approved connection can select a display",
+                        ));
+                    }
                     ensure_control_owner(leases, cur_state, conn_id)?;
                     if let (Some(cid), Some(spec_owner)) = (conn_id, leases.spectator)
                         && spec_owner != cid
@@ -2196,12 +2214,6 @@ impl HostMcpDispatcher {
                         return Err(McpIpcError::new(
                             McpErrorCode::Busy,
                             "another MCP client holds the active spectator display lease",
-                        ));
-                    }
-                    if leases.pending_spectator.is_some() {
-                        return Err(McpIpcError::new(
-                            McpErrorCode::Busy,
-                            "another MCP client is already acquiring a spectator display lease",
                         ));
                     }
                     Ok(())
@@ -2328,10 +2340,10 @@ impl HostMcpDispatcher {
                                 McpErrorCode::KillSwitch,
                                 "panic kill switch tripped while acquiring spectator display lease",
                             ))
-                        } else if post_state == AgentState::AwaitingApproval {
+                        } else if post_state != AgentState::Active || leases.control != conn_id {
                             Some(McpIpcError::new(
                                 McpErrorCode::Busy,
-                                "agent session entered awaiting-approval while acquiring spectator display lease",
+                                "the approved control session ended during display acquisition",
                             ))
                         } else if let Err(err) =
                             ensure_control_owner(&mut leases, post_state, conn_id)
@@ -5336,6 +5348,48 @@ mod tests {
         assert!(!socket_path.exists());
     }
 
+    /// Test the display backend in isolation, starting just after approval.
+    /// Full approvals acquire a display themselves, before these hooks can run.
+    fn approved_for_display(disp: &HostMcpDispatcher, owner: Option<u64>, now: u64) {
+        let mut guard = disp.lock_guard();
+        guard.request_control(now, Some("display test")).unwrap();
+        if guard.state(now) == AgentState::AwaitingApproval {
+            guard.approve_session(now).unwrap();
+        }
+        assert_eq!(guard.state(now), AgentState::Active);
+        disp.lock_leases().control = owner;
+    }
+
+    #[test]
+    fn only_the_approved_connection_can_choose_a_display() {
+        let backend = FakeBackend::new();
+        backend.state().spectator_supported = true;
+        let disp = HostMcpDispatcher::new(enabled_spectator_cfg(true, 10), backend.clone(), false);
+        let select =
+            |owner, now| disp.handle_request_for_conn(Some(owner), select_spectator_req(now), now);
+        assert_eq!(
+            select(1, 1).error.unwrap().code,
+            McpErrorCode::AwaitingApproval
+        );
+        assert!(
+            disp.handle_request_for_conn(Some(1), request_control_req(2, None), 2)
+                .ok
+        );
+        assert_eq!(select(1, 3).error.unwrap().code, McpErrorCode::Busy);
+        assert!(backend.state().spectator_acquired.is_empty());
+        disp.approve_session(4).unwrap();
+        assert_eq!(select(2, 5).error.unwrap().code, McpErrorCode::Busy);
+        assert!(select(1, 6).ok);
+        assert_eq!(backend.state().spectator_acquired.len(), 1);
+        disp.on_connection_disconnect(1, 7);
+        assert_eq!(
+            select(1, 8).error.unwrap().code,
+            McpErrorCode::AwaitingApproval
+        );
+        assert_eq!(backend.state().spectator_acquired.len(), 1);
+        assert_eq!(backend.state().spectator_released.len(), 1);
+    }
+
     #[test]
     fn spectator_display_lease_is_honest_and_released_on_stop() {
         let backend = FakeBackend::new();
@@ -5355,6 +5409,7 @@ mod tests {
 
         // Backend without virtual display driver returns Unsupported (never fakes isolation).
         let disp = HostMcpDispatcher::new(enabled_spectator_cfg(false, 10), backend.clone(), false);
+        approved_for_display(&disp, None, 9);
         let resp = disp.handle_request(select_spectator_req(3), 20);
         assert_eq!(resp.error.unwrap().code, McpErrorCode::Unsupported);
         assert!(disp.active_spectator_display_id().is_none());
@@ -5391,6 +5446,7 @@ mod tests {
 
         // Re-acquire after kill switch reset, then verify disconnect releases it.
         disp.reset_kill_switch();
+        approved_for_display(&disp, None, 49);
         let acquired2 = disp.handle_request(select_spectator_req(6), 50);
         assert!(acquired2.ok);
         assert_eq!(
@@ -5510,6 +5566,7 @@ mod tests {
         let disp = HostMcpDispatcher::new(enabled_spectator_cfg(false, 10), backend.clone(), false);
 
         // Acquire verified spectator lease.
+        approved_for_display(&disp, None, 9);
         let acquired = disp.handle_request(select_spectator_req(1), 10);
         assert!(acquired.ok);
         assert_eq!(
@@ -5679,6 +5736,7 @@ mod tests {
         // executes backend.release_spectator_display_lease(..., token = 1).
         let disp_for_hook = Arc::clone(&disp);
         backend.state().on_release_held = Some(Box::new(move || {
+            approved_for_display(&disp_for_hook, Some(2), 19);
             let acquired =
                 disp_for_hook.handle_request_for_conn(Some(2), select_spectator_req(4), 20);
             assert!(
@@ -5847,6 +5905,7 @@ mod tests {
         backend.state().on_request_spectator = Some(Box::new(move || {
             let _ = disp_kill.trigger_panic_kill_switch(25);
         }));
+        approved_for_display(&disp, Some(1), 19);
         let mid_kill_resp = disp.handle_request_for_conn(Some(1), select_spectator_req(4), 20);
         assert!(!mid_kill_resp.ok);
         assert_eq!(mid_kill_resp.error.unwrap().code, McpErrorCode::KillSwitch);
@@ -5860,6 +5919,7 @@ mod tests {
         backend.state().on_request_spectator = Some(Box::new(move || {
             let _ = disp_disc.on_connection_disconnect(1, 35);
         }));
+        approved_for_display(&disp, Some(1), 29);
         let mid_disc_resp = disp.handle_request_for_conn(Some(1), select_spectator_req(5), 30);
         assert!(!mid_disc_resp.ok);
         assert_eq!(mid_disc_resp.error.unwrap().code, McpErrorCode::Busy);
@@ -5919,6 +5979,7 @@ mod tests {
             let _ = resume_rx.recv_timeout(std::time::Duration::from_secs(5));
         }));
 
+        approved_for_display(&disp, Some(1), 9);
         let disp1 = Arc::clone(&disp);
         let t1 = std::thread::spawn(move || {
             disp1.handle_request_for_conn(Some(1), select_spectator_req(1), 10)
@@ -5944,6 +6005,7 @@ mod tests {
         assert_eq!(backend.state().spectator_released, vec!["mcp-spec-1"]);
 
         // Now conn 2 succeeds cleanly.
+        approved_for_display(&disp, Some(2), 29);
         let resp2 = disp.handle_request_for_conn(Some(2), select_spectator_req(3), 30);
         assert!(resp2.ok);
         assert_eq!(
@@ -6470,7 +6532,8 @@ mod tests {
         backend.state().spectator_supported = true;
         let disp = Arc::new(HostMcpDispatcher::new(cfg, backend.clone(), false));
 
-        // Conn 1 acquires a spectator display while Idle (without holding control yet).
+        // Only the approved first connection can acquire a spectator display.
+        approved_for_display(&disp, Some(1), 9);
         let spec_resp = disp.handle_request_for_conn(Some(1), select_spectator_req(1), 10);
         assert!(spec_resp.ok);
         assert_eq!(
@@ -6505,6 +6568,7 @@ mod tests {
             let _ = resume_rx.recv_timeout(std::time::Duration::from_secs(5));
         }));
 
+        approved_for_display(&disp, Some(1), 29);
         let disp1 = Arc::clone(&disp);
         let t1 = std::thread::spawn(move || {
             disp1.handle_request_for_conn(Some(1), select_spectator_req(5), 30)
@@ -7039,6 +7103,7 @@ mod tests {
         let disp = HostMcpDispatcher::new(enabled_spectator_cfg(false, 20), backend.clone(), false);
 
         // Acquire initial spectator display (`mcp-spec-1`).
+        approved_for_display(&disp, Some(1), 9);
         let first = disp.handle_request_for_conn(Some(1), select_spectator_req(1), 10);
         assert!(first.ok);
         match first.result.unwrap() {
@@ -7104,6 +7169,7 @@ mod tests {
         backend.state().spectator_isolation_verified = Some(false);
         let disp = HostMcpDispatcher::new(enabled_spectator_cfg(false, 20), backend.clone(), false);
 
+        approved_for_display(&disp, Some(1), 9);
         let err1 = disp.handle_request_for_conn(Some(1), select_spectator_req(1), 10);
         assert!(!err1.ok);
         assert_eq!(err1.error.unwrap().code, McpErrorCode::Internal);
@@ -7161,6 +7227,7 @@ mod tests {
         let disp_hook = Arc::clone(&disp);
         backend.state().on_release_spectator = Some(Box::new(move || {
             disp_hook.reset_kill_local();
+            approved_for_display(&disp_hook, Some(2), 19);
             let r2 = disp_hook.handle_request_for_conn(Some(2), select_spectator_req(2), 20);
             assert!(
                 r2.ok,

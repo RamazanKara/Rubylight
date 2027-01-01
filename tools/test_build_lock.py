@@ -907,6 +907,52 @@ try { 'acquired' } finally { Exit-CheckLocks $held -NoPause }
             self.assertEqual(build_lock.prune_pool(pool=pool, min_free_gb=float('nan')), [])
             self.assertEqual(build_lock.prune_pool(pool=pool, min_free_gb=float('inf')), [])
 
+    def test_min_free_gb_clamps_stale_parent_env_to_environment_d_config(self):
+        with tempfile.TemporaryDirectory() as home:
+            conf = pathlib.Path(home) / '.config' / 'environment.d' / '60-dev-perf.conf'
+            conf.parent.mkdir(parents=True)
+            conf.write_text('# guardrail\nRUBYLIGHT_POOL_MIN_FREE_GB=120\n', encoding='utf-8')
+            with mock.patch.object(build_lock.sys, 'platform', 'linux'), \
+                    mock.patch.object(build_lock.pathlib.Path, 'home', return_value=pathlib.Path(home)):
+                os.environ[build_lock.MIN_FREE_GB_ENV] = '250'
+                self.assertEqual(build_lock._min_free_gb(), 120.0)
+                os.environ[build_lock.MIN_FREE_GB_ENV] = '40'
+                self.assertEqual(build_lock._min_free_gb(), 40.0)
+                self.assertEqual(build_lock._min_free_gb(250), 250.0)
+
+    def test_prune_pool_cooldown_skips_within_window_unless_below_half_floor(self):
+        pool = self.root / 'target-pool'
+        idle_a = self._make_pool_slot(pool, '1', 1000)
+        idle_b = self._make_pool_slot(pool, '2', 2000)
+        idle_c = self._make_pool_slot(pool, '3', 3000)
+        gb = 2 ** 30
+        # 80 GB free vs 120 GB floor: below floor, but >= half floor (60 GB).
+        mid = shutil._ntuple_diskusage(500 * gb, 420 * gb, 80 * gb)
+        # First call prunes idle_a (leaving idle_b, idle_c) and records the stamp.
+        enough = shutil._ntuple_diskusage(500 * gb, 370 * gb, 130 * gb)
+        with mock.patch.object(shutil, 'disk_usage', side_effect=[mid, enough]):
+            pruned = build_lock.prune_pool(pool=pool, min_free_gb=120, cooldown=600)
+        self.assertEqual(pruned, [idle_a])
+        self.assertTrue((pool / build_lock.PRUNE_STAMP_NAME).exists())
+        # Second call within 10 minutes with free >= half floor skips pruning.
+        with mock.patch.object(shutil, 'disk_usage', return_value=mid):
+            self.assertEqual(build_lock.prune_pool(pool=pool, min_free_gb=120, cooldown=600), [])
+        self.assertTrue(idle_b.exists())
+        # Drop below half the floor (50 GB < 60 GB): bypasses cooldown immediately.
+        urgent = shutil._ntuple_diskusage(500 * gb, 450 * gb, 50 * gb)
+        with mock.patch.object(shutil, 'disk_usage', side_effect=[urgent, enough]):
+            pruned = build_lock.prune_pool(pool=pool, min_free_gb=120, cooldown=600)
+        self.assertEqual(pruned, [idle_b])
+        # Age the stamp past 10 minutes: pruning runs again even when free >= half floor.
+        stamp = pool / build_lock.PRUNE_STAMP_NAME
+        old = time.time() - 601
+        os.utime(stamp, (old, old))
+        idle_d = self._make_pool_slot(pool, '4', 4000)
+        with mock.patch.object(shutil, 'disk_usage', side_effect=[mid, enough]):
+            pruned = build_lock.prune_pool(pool=pool, min_free_gb=120, cooldown=600)
+        self.assertEqual(pruned, [idle_c])
+        self.assertTrue(idle_d.exists())
+
 class CargoHint(unittest.TestCase):
     def stderr(self, lane, target, cargo_args=('test',)):
         with tempfile.TemporaryDirectory() as directory, \

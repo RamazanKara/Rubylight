@@ -264,7 +264,7 @@ fn every_way_a_session_ends_resumes_the_game_first() {
         stop_app.find("self.session_teardown(").unwrap() < stop_app.find("self.end_app(").unwrap()
     );
     // A checkout may turn the file's line ends into CRLF.
-    let launch = include_str!("../nvhttp/launch_steps.rs").replace("\r\n", "\n");
+    let launch = include_str!("../launch/steps.rs").replace("\r\n", "\n");
     // Within `prepare_launch_app`: a stream of the game runs it again before
     // the app starts. The launch call may span lines, so anchor on its head.
     let prepare = &launch[launch.find("pub(super) fn prepare_launch_app(").unwrap()..];

@@ -4,13 +4,9 @@ use crate::{
     state::{AppStop, Launch, PendingPin, Session, Sessions, Shared},
     tls::Connection,
 };
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, bail};
 #[cfg(not(any(test, feature = "test-support")))]
 use butterpollo_win_display::display::virtual_display_available;
-#[cfg(not(any(test, feature = "test-support")))]
-use butterpollo_win_io::process::ensure_streaming_session as ensure_windows_streaming_session;
-#[cfg(any(test, feature = "test-support"))]
-use test_support::ensure_streaming_session as ensure_windows_streaming_session;
 #[cfg(any(test, feature = "test-support"))]
 fn virtual_display_available() -> bool {
     false
@@ -25,11 +21,10 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use butterpollo_config::config::Config;
 use butterpollo_crypto::{crypto, pairing::Pairing};
 use butterpollo_session::{
     remote::{self, Control},
-    session::{Role, Transport},
+    session::Role,
     state::{App, Client, device_uuid},
 };
 #[cfg(not(any(test, feature = "test-support")))]
@@ -57,26 +52,32 @@ mod quit;
 mod serverinfo;
 mod slow_list;
 
+#[cfg(any(test, feature = "test-support"))]
+pub use crate::launch::keep_background_sound_off_the_pc;
+#[cfg(test)]
+use crate::launch::launch_app_error;
+pub use crate::launch::steps::{
+    CARD_HUNG, NOTHING_TO_RESUME, RESUME_GAME_CHANGED, STILL_CLOSING, WEBRTC_HELD_BY_OTHER,
+    build_launch, check_background_mode,
+};
+#[cfg(any(test, feature = "test-support"))]
+pub use crate::launch::steps::{resolve_launch_app, validate_background_launch};
+use crate::launch::{LaunchFailure, STARTUP_CODEC_WAIT, names_game, remote_game};
+pub use crate::launch::{WebRtcLaunch, WebRtcLaunchError, check_streaming_session, launch_webrtc};
 use clipboard_route::*;
 #[cfg(any(test, feature = "test-support"))]
 pub use clipboard_route::{
     ClipboardType, IMAGE_TURNS, ImageTurns, RefusalLog, UNPAIRED_REFUSAL_LOG_INTERVAL,
     UNPAIRED_REFUSAL_LOG_PEERS, clipboard_client, clipboard_write,
 };
-use launch::*;
-pub use launch::{WebRtcLaunch, WebRtcLaunchError, check_streaming_session, launch_webrtc};
 #[cfg(any(test, feature = "test-support"))]
-pub use launch::{keep_background_sound_off_the_pc, start};
+pub use launch::start;
+use launch::*;
 pub(crate) use launch_steps::still_closing;
 use launch_steps::*;
-pub use launch_steps::{
-    CARD_HUNG, NOTHING_TO_RESUME, RESUME_GAME_CHANGED, STILL_CLOSING, WEBRTC_HELD_BY_OTHER,
-    build_launch, check_background_mode,
-};
 #[cfg(any(test, feature = "test-support"))]
 pub use launch_steps::{
-    build_launch_session, launch_response, resolve_launch_app, started, validate_background_launch,
-    validate_launch_client, validate_launch_request,
+    build_launch_session, launch_response, started, validate_launch_client, validate_launch_request,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use pairing::pairing_id;
@@ -96,11 +97,6 @@ pub(crate) use serverinfo::tests::serverinfo_xml;
 use serverinfo::*;
 
 pub type Args = HashMap<String, String>;
-/// How long discovery and launches wait for the startup encoder probe. Its
-/// standard codecs took 0.6–1.3 s to publish on test PCs; five seconds also
-/// cover a driver still starting with Windows. A probe stuck longer keeps
-/// each request for no more than that, where 2.2.1 waited ten seconds.
-const STARTUP_CODEC_WAIT: Duration = Duration::from_secs(5);
 /// `1` in `/serverinfo` when `currentgame`, and in a launch reply when the stream, is the PC's
 /// desktop: there is no game to quit. `/applist` marks such an app with `IsDesktop`. A client that
 /// finds neither takes the app for a game, as with an older host.
@@ -111,14 +107,6 @@ mod bandwidth_probe_tests;
 mod remote_monitor_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
-#[derive(Debug)]
-struct LaunchFailure(u16, &'static str);
-impl std::fmt::Display for LaunchFailure {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.1)
-    }
-}
-impl std::error::Error for LaunchFailure {}
 /// This device has no pairing record (or presents another device's certificate).
 pub(crate) const CLIENT_NOT_PAIRED: &str =
     "This PC does not know this device. Pair it again, then start the stream.";
@@ -191,51 +179,6 @@ pub fn remote_owner(h: &Shared, client: &str) -> butterpollo_session::remote::Ow
     } else {
         Owner::None
     }
-}
-fn remote_game(h: &Shared) -> Option<butterpollo_session::remote::Game> {
-    let (id, name, owner, generation, desktop) =
-        h.current_app.lock().unwrap().as_ref().map(|app| {
-            (
-                app.id,
-                app.name.clone(),
-                app.owner.clone(),
-                app.generation.clone(),
-                app.is_only_desktop(),
-            )
-        })?;
-    // As the devices' app lists have it.
-    let id = h.app_id_now(id);
-    let uuid = h
-        .apps
-        .read()
-        .unwrap()
-        .iter()
-        .find(|app| app.id() == id)
-        .and_then(|app| app.extra.get("uuid"))
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("")
-        .to_owned();
-    Some(butterpollo_session::remote::Game {
-        app: butterpollo_session::remote::Entry {
-            id,
-            title: name,
-            uuid,
-            art_version: id.to_string(),
-            desktop,
-            ..Default::default()
-        },
-        owner,
-        generation,
-    })
-}
-/// Whether `requested` names the running game, also by an id its app had before: a device can have
-/// an older app list, and joining a game asks its owner whatever the device calls it.
-fn names_game(
-    h: &Shared,
-    requested: u32,
-    game: Option<&butterpollo_session::remote::Game>,
-) -> bool {
-    requested != 0 && game.is_some_and(|game| game.app.id == h.app_id_now(requested))
 }
 fn is_xml10_char(c: char) -> bool {
     matches!(

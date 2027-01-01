@@ -251,7 +251,7 @@ fn vsync_disabled_ignores_the_display_and_clears_a_previous_warning() {
 // Guard the order around those calls, including the end of the preparation lock.
 #[test]
 fn physical_mode_is_rechecked_after_commands_before_committing_the_vsync_hold() {
-    let mut source = include_str!("../launch.rs")
+    let mut source = include_str!("../../launch.rs")
         .split_once("fn launch_back_half(")
         .unwrap()
         .1;
@@ -295,7 +295,7 @@ fn physical_mode_is_rechecked_after_commands_before_committing_the_vsync_hold() 
 
 #[test]
 fn the_turn_ends_before_unlock_and_guests_never_wait_under_it() {
-    let source = include_str!("../launch.rs");
+    let source = include_str!("../../launch.rs");
     let turn = source
         .split_once("struct Turn<")
         .unwrap()
@@ -304,7 +304,10 @@ fn the_turn_ends_before_unlock_and_guests_never_wait_under_it() {
         .unwrap()
         .0;
     assert!(turn.find("_started:").unwrap() < turn.find("_transition:").unwrap());
-    let mut before = source.split_once("fn start_received(").unwrap().1;
+    let mut before = include_str!("../launch.rs")
+        .split_once("fn start_received(")
+        .unwrap()
+        .1;
     for step in [
         "game_settings::adopt(",
         "remote_game(",

@@ -286,7 +286,10 @@ impl Output {
         let stride = bytes.len().min(MTU);
         let count = (bytes.len() / stride) as u16;
         let mut batch = match &order.pictures {
-            Some(p) if video && p.confirmed => self.sealer.claim_for(&p.candidate, count),
+            // A challenge is the sole reply to an unconfirmed candidate.
+            Some(p) if video && (p.confirmed || class == Class::Feedback) => {
+                self.sealer.claim_for(&p.candidate, count)
+            }
             _ => self.sealer.claim(count),
         }
         .map_err(|_| io::Error::from(io::ErrorKind::NotConnected))?;

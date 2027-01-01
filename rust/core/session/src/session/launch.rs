@@ -3,7 +3,6 @@ use super::{Role, Warnings, session_return::Returned};
 use crate::state::Client;
 use anyhow::{Result, bail};
 use std::{
-    collections::BTreeMap,
     net::IpAddr,
     sync::{
         Arc,
@@ -186,19 +185,7 @@ pub struct LaunchOptions {
     pub resumes_game: bool,
     pub browser_on_this_pc: bool,
     pub confirm_replace: Option<bool>,
-    pub remaining: BTreeMap<String, String>,
-}
-
-impl std::ops::Deref for LaunchOptions {
-    type Target = BTreeMap<String, String>;
-    fn deref(&self) -> &Self::Target {
-        &self.remaining
-    }
-}
-impl std::ops::DerefMut for LaunchOptions {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.remaining
-    }
+    pub rate_change: butterpollo_media_policy::extensions::LaunchSwitch,
 }
 
 /// Set on a WebRTC launch that opens this PC directly to browser guests with no local tab stream.

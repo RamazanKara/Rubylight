@@ -195,7 +195,10 @@ pub(super) fn handle_extension_packet(
 
 fn handle_rate_change(h: &Shared, p: &mut ControlPeer, s: &Arc<Session>, payload: &[u8]) {
     use butterpollo_media_policy::rate_change;
-    if !matches!(rate_change::launch_choice(&s.launch.options), Ok(true)) {
+    if !matches!(
+        rate_change::launch_choice(s.launch.options.rate_change),
+        Ok(true)
+    ) {
         tracing::debug!("rate change not offered");
         return;
     }
@@ -479,9 +482,7 @@ mod tests {
     fn the_answer_to_the_bitrate_question_names_the_streams_own_beside_a_careful_start() {
         use crate::state::test_support::Fixture;
         use butterpollo_media_policy::{
-            rate_change::{LAUNCH_PARAMETER, RateChangeRequest},
-            rtsp::Negotiated,
-            stream_policy,
+            rate_change::RateChangeRequest, rtsp::Negotiated, stream_policy,
         };
         use butterpollo_session::session::Role;
 
@@ -493,7 +494,7 @@ mod tests {
             }
             let config = f.host.config.read().unwrap().clone();
             let mut launch = f.launch(f.client(u32::MAX), Role::Stream);
-            launch.options.insert(LAUNCH_PARAMETER.into(), "1".into());
+            launch.options.rate_change = butterpollo_media_policy::extensions::LaunchSwitch::On;
             let mut stream = Negotiated {
                 width: 1920,
                 height: 1080,
@@ -550,10 +551,8 @@ mod tests {
     fn a_resolution_cap_leaves_the_encoder_the_rate_of_the_smaller_picture() {
         use crate::state::test_support::Fixture;
         use butterpollo_media_policy::{
-            display_policy::MAX_STREAM_RESOLUTION,
-            rate_change::{LAUNCH_PARAMETER, RateChangeRequest},
-            reconfigure::Mode,
-            rtsp::Negotiated,
+            display_policy::MAX_STREAM_RESOLUTION, rate_change::RateChangeRequest,
+            reconfigure::Mode, rtsp::Negotiated,
         };
         use butterpollo_session::session::Role;
 
@@ -564,7 +563,7 @@ mod tests {
             (f.host.config.write().unwrap().values)
                 .insert(MAX_STREAM_RESOLUTION.into(), cap.into());
             let mut launch = f.launch(f.client(u32::MAX), Role::Stream);
-            launch.options.insert(LAUNCH_PARAMETER.into(), "1".into());
+            launch.options.rate_change = butterpollo_media_policy::extensions::LaunchSwitch::On;
             let session = Session::new(
                 launch,
                 Negotiated {

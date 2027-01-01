@@ -66,7 +66,8 @@ pub struct LaunchRequest {
     pub nightjar: bool,
     pub gamepad: Option<&'static str>,
     pub psmap: Option<String>,
-    pub options: Args,
+    pub auto_rate: Option<crate::auto_rate::LaunchCheck>,
+    pub rate_change: butterpollo_media_policy::extensions::LaunchSwitch,
     pub log_parameters: Option<LogParameters>,
 }
 impl LaunchRequest {
@@ -455,7 +456,7 @@ pub fn start_stream<P: DeviceProtocol>(
         // And a refused `rlHdrDynamic`.
         butterpollo_media_policy::extensions::hdr_dynamic_choice(launch.options.hdr_dynamic)?;
         // So does a refused `rlRateChange`, rather than a stream without 0x553C.
-        butterpollo_media_policy::rate_change::launch_choice(&launch.options)?;
+        butterpollo_media_policy::rate_change::launch_choice(launch.options.rate_change)?;
         // And a display scale Windows does not offer (`rlDisplayScale`).
         butterpollo_media_policy::display_policy::client_display_scale(
             launch.options.display.scale.as_ref(),
@@ -506,7 +507,10 @@ pub fn start_stream<P: DeviceProtocol>(
             && !connection.second_screen
             && request.pause_and_play.is_none()
         {
-            auto_rate = crate::auto_rate::launch(&h, &connection, &launch, &request.options);
+            auto_rate = request
+                .auto_rate
+                .as_ref()
+                .and_then(|check| crate::auto_rate::launch(&h, &connection, &launch, check));
         }
         Ok(response)
     })();

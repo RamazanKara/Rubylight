@@ -55,6 +55,8 @@ mod slow_list;
 pub use crate::launch::keep_background_sound_off_the_pc;
 #[cfg(test)]
 use crate::launch::launch_app_error;
+#[cfg(test)]
+pub(crate) use crate::launch::steps::still_closing;
 pub use crate::launch::steps::{
     CARD_HUNG, NOTHING_TO_RESUME, RESUME_GAME_CHANGED, STILL_CLOSING, WEBRTC_HELD_BY_OTHER,
     check_background_mode,
@@ -75,7 +77,6 @@ use launch::*;
 pub use launch_steps::build_launch;
 #[cfg(any(test, feature = "test-support"))]
 pub use launch_steps::resolve_launch_app;
-pub(crate) use launch_steps::still_closing;
 use launch_steps::*;
 #[cfg(any(test, feature = "test-support"))]
 pub use launch_steps::{build_launch_session, launch_response, started, validate_launch_request};

@@ -16,7 +16,8 @@
 //! bitrate also waits a moment for an encoder that may not run at it ([`Settled`]), and then
 //! names the one the encoder really runs at. A stream that
 //! never launched with `rlRateChange` takes none and answers none.
-use std::collections::{BTreeMap, VecDeque};
+use crate::extensions::LaunchSwitch;
+use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -42,11 +43,11 @@ const ENCODER_WAIT: Duration = Duration::from_millis(300);
 
 /// The client's `rlRateChange` launch choice: off when it sent none, an error for a value
 /// other than `0` or `1`.
-pub fn launch_choice(options: &BTreeMap<String, String>) -> Result<bool> {
-    match options.get(LAUNCH_PARAMETER).map(String::as_str) {
-        None | Some("0") => Ok(false),
-        Some("1") => Ok(true),
-        Some(_) => bail!("invalid {LAUNCH_PARAMETER}"),
+pub fn launch_choice(choice: LaunchSwitch) -> Result<bool> {
+    match choice {
+        LaunchSwitch::Absent | LaunchSwitch::Off => Ok(false),
+        LaunchSwitch::On => Ok(true),
+        LaunchSwitch::Invalid => bail!("invalid {LAUNCH_PARAMETER}"),
     }
 }
 

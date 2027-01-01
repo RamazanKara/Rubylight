@@ -110,21 +110,21 @@ pub(crate) fn request(args: &Args) -> LaunchRequest {
                 .map(String::as_str),
         ),
         psmap: get("psmap"),
-        options: args
-            .iter()
-            .filter(|(k, _)| {
-                !matches!(
-                    k.as_str(),
-                    "rikey"
-                        | "rikeyid"
-                        | "rlGuest"
-                        | "rlGuestRoom"
-                        | "rlGuestRoomOutput"
-                        | "rlReturnedFor"
-                )
+        rate_change: LaunchSwitch::parse(value(rubylight_protocol::rate_change::LAUNCH_PARAMETER)),
+        auto_rate: (|| {
+            use crate::auto_rate::{LaunchCheck, Path};
+            Some(LaunchCheck {
+                wanted_kbps: value("rlAutoRateKbps")?.parse().ok()?,
+                link_mbps: value("rlAutoRateLink")?.parse().ok()?,
+                path: match value("rlAutoRatePath")? {
+                    "local" => Path::Local,
+                    "remote" => Path::Remote,
+                    "mobile" => Path::Mobile,
+                    _ => return None,
+                },
+                ticket: get("rlAutoRateTicket"),
             })
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect(),
+        })(),
         log_parameters: None,
     }
 }

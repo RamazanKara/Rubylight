@@ -434,7 +434,7 @@ async fn connection(
                     // Only opt-in Nightjar launches using the ordinary link controller.
                     if config.link_rate_adaptation()
                         && !crate::stream::congestion_mode(&config).0
-                        && matches!(butterpollo_media_policy::rate_change::launch_choice(&launch.options), Ok(true))
+                        && matches!(butterpollo_media_policy::rate_change::launch_choice(launch.options.rate_change), Ok(true))
                     {
                         body.extend_from_slice(rubylight_protocol::control::PROGRESS_OFFER.as_bytes());
                         body.extend_from_slice(b"\r\n");

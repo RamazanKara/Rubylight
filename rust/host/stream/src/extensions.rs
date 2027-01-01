@@ -92,7 +92,7 @@ fn any_stream_offered(h: &Shared, config: &Config, dolby: u8, launch: &Launch) -
     let backend = *h.probed_encoder.lock().unwrap();
     let offered = Offered {
         max_video_packet: max_video_packet(launch.peer),
-        rate_change: rate_change(&launch.options),
+        rate_change: rate_change(launch.options.rate_change),
         clipboard_sync: clipboard_sync(config, launch),
         launch_curtain_stream: launch_curtain_stream(config, launch),
         packed_hdr10_plus: butterpollo_media_policy::extensions::packed_hdr10_plus(
@@ -593,9 +593,9 @@ fn pipeline_rates(_h: &Shared, _config: &Config) -> bool {
 /// Network (B): mid-stream bitrate and rate changes (0x553C), for a stream whose client
 /// asked with `rlRateChange=1`, which /launch and /resume checked. Serverinfo has no
 /// element: a stock client's serverinfo and DESCRIBE stay as they were.
-fn rate_change(options: &std::collections::BTreeMap<String, String>) -> bool {
+fn rate_change(choice: butterpollo_media_policy::extensions::LaunchSwitch) -> bool {
     matches!(
-        butterpollo_media_policy::rate_change::launch_choice(options),
+        butterpollo_media_policy::rate_change::launch_choice(choice),
         Ok(true)
     )
 }

@@ -1,9 +1,7 @@
 //! Translate launch results and remote actions into Moonlight replies.
 
 use super::*;
-pub(crate) use crate::launch::steps::{
-    Action, launch_warning, parse_launch_mode_rate, still_closing,
-};
+pub(crate) use crate::launch::steps::{Action, launch_warning, parse_launch_mode_rate};
 #[cfg(test)]
 pub(crate) use crate::launch::steps::{
     ask_before_replacing, force_vsync, prepare_launch_display, replace_launch_app,
@@ -205,8 +203,6 @@ fn launch_failure_text(error: &anyhow::Error) -> String {
 #[cfg(test)]
 mod launch_failure_text_tests {
     use super::*;
-    #[cfg(any(test, feature = "test-support"))]
-    use std::ops::ControlFlow;
 
     /// Nightjar compares these word for word (`nightjar_policy::continue_here::resume_refusal`,
     /// `recovery::host_still_closing`), older versions included, so no help text may join them.

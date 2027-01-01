@@ -415,12 +415,7 @@ pub fn build_launch(
             hdr_dynamic: args.hdr_dynamic,
             enhancements: args.enhancements,
             confirm_replace: args.confirm_replace,
-            remaining: args
-                .options
-                .iter()
-                .filter(|(k, _)| k.as_str() != "rlAutoRateTicket")
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect(),
+            rate_change: args.rate_change,
             ..Default::default()
         },
         preparing: Default::default(),

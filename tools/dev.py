@@ -34,7 +34,7 @@ is printed with <=40-line structured failure digests and each check's output in
 <log dir>/<run>/<check>.log with summary.json.
 Stops queueing new checks after failure unless --keep-going. Exits 1 if any check fails.
 """
-import argparse, ast, concurrent.futures, contextlib, dataclasses, datetime, hashlib, itertools, json, math, os, pathlib, re, shutil, subprocess, sys, tempfile, threading, time, tomllib, uuid
+import argparse, ast, concurrent.futures, contextlib, dataclasses, datetime, hashlib, importlib.util, itertools, json, math, os, pathlib, re, shutil, subprocess, sys, tempfile, threading, time, tomllib, uuid
 import build_lock, code_map, dev_metrics, generated_docs, log_digest
 from build_lock import StageLease, wait_child
 
@@ -1240,6 +1240,44 @@ def preferred_python(env=None):
     return exe
 
 
+def _python_has_module(python_exe, module_name, env=None):
+    """Return True when python_exe can import module_name."""
+    if os.path.abspath(python_exe) == os.path.abspath(sys.executable):
+        return importlib.util.find_spec(module_name) is not None
+    try:
+        res = subprocess.run([python_exe, '-c', f'import {module_name}'],
+                             env=env, capture_output=True, text=True, timeout=5)
+        return res.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def client_scripts_python(env=None):
+    """Return a Python with jsonschema for client/scripts tests when the default Python lacks it."""
+    py = preferred_python(env)
+    if _python_has_module(py, 'jsonschema', env):
+        return py
+    environ = env if env is not None else os.environ
+    sub = pathlib.Path('Scripts/python.exe') if os.name == 'nt' else pathlib.Path('bin/python3')
+    candidates = []
+    override = (environ.get('RUBYLIGHT_JSONSCHEMA_PYTHON') or '').strip()
+    if override:
+        candidates.append(pathlib.Path(override).expanduser())
+    cache_dirs = [build_lock._user_cache_dir(), pathlib.Path.home() / '.cache']
+    seen_dirs = set()
+    for cache_dir in cache_dirs:
+        key = str(cache_dir)
+        if key in seen_dirs:
+            continue
+        seen_dirs.add(key)
+        candidates.append(cache_dir / 'rubylight-py-venv' / sub)
+        candidates.append(cache_dir / 'claude-tmp' / 'js-venv' / sub)
+    for candidate in candidates:
+        if candidate.is_file() and _python_has_module(str(candidate), 'jsonschema', env):
+            return str(candidate)
+    return py
+
+
 def _python_dir(env):
     return str(pathlib.Path(preferred_python(env)).parent)
 
@@ -1941,10 +1979,10 @@ _DISCOVER_SCRIPT = (
 )
 
 
-def _discover_unittest_targets(root, start_dir, patterns, env=None):
+def _discover_unittest_targets(root, start_dir, patterns, env=None, python_exe=None):
     """Discover runnable `module.TestCase` targets using unittest's own loader (exact handling of
     async tests, conditional classes, load_tests, imported bases, and 0-test helpers)."""
-    py = preferred_python(env)
+    py = python_exe or preferred_python(env)
     child_env = dict(env or os.environ)
     child_env['PYTHONPATH'] = prepend_path(child_env.get('PYTHONPATH', ''), [str(root / start_dir)])
     try:
@@ -1960,10 +1998,11 @@ def _discover_unittest_targets(root, start_dir, patterns, env=None):
     return None
 
 
-def run_unittest_parallel(root, start_dir, patterns, log, env):
+def run_unittest_parallel(root, start_dir, patterns, log, env, python_exe=None):
     """Run discovered unittest TestCase classes across parallel Python subprocesses."""
-    py = preferred_python(env)
-    targets = None if env.get('RUBYLIGHT_SERIAL_PYTEST', '').strip() == '1' else _discover_unittest_targets(root, start_dir, patterns, env)
+    py = python_exe or preferred_python(env)
+    targets = None if env.get('RUBYLIGHT_SERIAL_PYTEST', '').strip() == '1' else _discover_unittest_targets(
+        root, start_dir, patterns, env, python_exe=py)
     if targets is None or len(targets) <= 1:
         return all(run([py, '-m', 'unittest', 'discover', '-s', start_dir, '-p', pat],
                        log, root, env=env) == 0 for pat in patterns)
@@ -2243,7 +2282,8 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
         return run_unittest_parallel(root, 'tools', patterns, log, env)
     if check.kind == 'client_scripts':
         env = tool_env(fast=fast, lock_directory=lock_directory)
-        if not run_unittest_parallel(root, 'client/scripts', ['test_*.py'], log, env):
+        py = client_scripts_python(env)
+        if not run_unittest_parallel(root, 'client/scripts', ['test_*.py'], log, env, python_exe=py):
             return False
         mjs_tests = sorted(p.relative_to(root).as_posix() for p in (root / 'client/scripts').glob('*.test.mjs'))
         if not mjs_tests:

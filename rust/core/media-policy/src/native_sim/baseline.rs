@@ -78,7 +78,15 @@ impl Trace {
     }
 }
 
-fn row(c: Case, dirs: usize, base: &Trace, t: &Trace, legacy: &Trace, gf: &Trace) -> String {
+fn row(
+    c: Case,
+    dirs: usize,
+    base: &Trace,
+    t: &Trace,
+    legacy: &Trace,
+    gf: &Trace,
+    failures: &mut Vec<String>,
+) -> String {
     let loaded = c.changing().then(|| reference(c, false, dirs));
     let comparison = loaded.as_ref().unwrap_or(legacy);
     let (i, ia, il) = direct(&base.input, &t.input);
@@ -88,27 +96,37 @@ fn row(c: Case, dirs: usize, base: &Trace, t: &Trace, legacy: &Trace, gf: &Trace
     let (mid, tail) = (percentile(delta.clone(), 50), percentile(delta, 99));
     let up = if dirs == 2 { t.files[1].0 } else { 0 };
     let gap = t.files[..dirs].iter().map(|x| x.1).max().unwrap_or(0);
-    assert!(
+    // Collect all failures so a bad seed cannot hide the rest of the matrix.
+    let mut check = |ok: bool, what: &str| {
+        if !ok {
+            failures.push(format!("{c:?} files={dirs} {what}"));
+        }
+    };
+    check(
         i <= 1_000 && s <= 1_000 && m <= 1_000 && t.stop <= 2_000,
-        "{c:?}"
+        "send delay",
     );
-    assert!(t.answer <= 50_000 + c.rtt * 1_000, "{c:?}");
-    assert_eq!((t.unsent, base.unsent), (0, 0), "{c:?}");
+    check(t.answer <= 50_000 + c.rtt * 1_000, "answer");
+    check((t.unsent, base.unsent) == (0, 0), "drain");
     // No pressure can be acted on before it has reached the sender.
     // Count and pin those drops separately, even in the warmup interval.
     for run in [t, base] {
-        assert_eq!(run.drops[1], run.initial_drops, "{c:?}");
+        check(
+            run.drops[1] == run.initial_drops,
+            "socket drop after feedback",
+        );
     }
     if c.stress == "recover" {
-        assert!(t.recovered_us <= super::END, "{c:?}");
+        check(t.recovered_us <= super::END, "recovery");
     }
     if c.stress == "fall" {
-        assert!(ia <= 2_000 && sa <= 2_000 && ma <= 2_000, "{c:?}");
+        check(
+            ia <= 2_000 && sa <= 2_000 && ma <= 2_000,
+            "added arrival delay",
+        );
     }
-    // Keep the per-run bound on healthy paths. Include the first
-    // unprotected socket stall in the eight-seed check below as well.
     if t.download == 0 && t.drops == [0, 0] {
-        assert!(gap <= 1_000_000, "{c:?}");
+        check(gap <= 1_000_000, "healthy file gap");
     }
     let mut line = format!(
         "{}-{}-{}-{}-{}-{}-{}-{}\t{}\t{dirs}",
@@ -265,7 +283,7 @@ fn cases() -> Vec<Case> {
     cases
 }
 
-fn table(first: u64) -> String {
+fn table(first: u64, failures: &mut Vec<String>) -> String {
     let mut out = String::from(HEADER);
     for c in cases() {
         for seed in first..first + 2 {
@@ -275,13 +293,23 @@ fn table(first: u64) -> String {
             let gf = reference(case, true, 0);
             assert_eq!(base.answers, case.end() / 50_000, "{case:?}");
             if case.tracks == 0 {
-                write!(out, "\n{}", row(case, 0, base, base, &legacy, &gf)).unwrap();
+                write!(
+                    out,
+                    "\n{}",
+                    row(case, 0, base, base, &legacy, &gf, failures)
+                )
+                .unwrap();
                 continue;
             }
             for dirs in [1, 2] {
                 let t = Run::run(case, dirs);
                 assert_eq!(t.answers, case.end() / 50_000, "{case:?}");
-                write!(out, "\n{}", row(case, dirs, base, &t, &legacy, &gf)).unwrap();
+                write!(
+                    out,
+                    "\n{}",
+                    row(case, dirs, base, &t, &legacy, &gf, failures)
+                )
+                .unwrap();
             }
         }
     }
@@ -289,9 +317,13 @@ fn table(first: u64) -> String {
 }
 
 fn matrix(first: u64) {
-    let got = table(first);
+    let mut failures = Vec::new();
+    let got = table(first, &mut failures);
     if std::env::var_os("NATIVE_SIM_OTHER_SEEDS").is_some() {
-        eprintln!("OTHER TABLE\n{}\nEND TABLE", table(first + 8));
+        eprintln!(
+            "OTHER TABLE\n{}\nEND TABLE",
+            table(first + 8, &mut failures)
+        );
     }
     let saved = include_str!("baseline.tsv");
     let pair = saved.lines().filter(|line| {
@@ -301,8 +333,9 @@ fn matrix(first: u64) {
     });
     if !pair.eq(got.lines()) {
         eprintln!("BEGIN TABLE\n{got}\nEND TABLE");
-        panic!("native simulation changed");
+        failures.push("native simulation changed".into());
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
@@ -355,7 +388,10 @@ fn paired_runs_repeat() {
         assert!(t.answer <= 50_000 + case.rtt * 1000 && t.answers == 400 && t.acks > 0);
         assert!(t.rate() >= legacy.rate());
         assert!(t.hitches() <= base.hitches() && t.hidden() <= legacy.hidden());
-        row(case, 2, &base, &t, &legacy, &gf)
+        let mut failures = Vec::new();
+        let line = row(case, 2, &base, &t, &legacy, &gf, &mut failures);
+        assert!(failures.is_empty(), "{failures:?}");
+        line
     };
     let got = loaded();
     assert_eq!(got, loaded());

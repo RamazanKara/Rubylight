@@ -175,6 +175,7 @@ struct Trace {
 
 struct Frame {
     captured: u64,
+    first: u32,
     track: u16,
     kbps: u32,
     status: Status,
@@ -228,6 +229,14 @@ impl Work {
     }
 }
 
+#[derive(Clone, Default)]
+struct Track {
+    repair: bool,
+    repaired: u32,
+    missing: Option<u32>,
+    debt: u64,
+}
+
 struct Run {
     case: Case,
     mode: Negotiated,
@@ -239,7 +248,8 @@ struct Run {
     sending: usize,
     retries: Vec<u64>,
     trace: Trace,
-    repair: Vec<bool>,
+    tracks: Vec<Track>,
+    newest: Option<(u64, u64)>,
 }
 
 impl Run {
@@ -286,7 +296,13 @@ impl Run {
                         let f = &self.frames[i];
                         self.policy.status(now, &f.status);
                         if f.done.is_none() {
-                            self.repair[f.track as usize] = true;
+                            let track = &mut self.tracks[f.track as usize];
+                            track.repair |= self.policy.invalidated(
+                                now,
+                                f.first,
+                                f.status.frame,
+                                track.repaired,
+                            );
                         }
                     }
                 }
@@ -294,7 +310,18 @@ impl Run {
         }
     }
 
-    fn capture(&mut self, at: u64, scale: u64, debt: &mut [u64]) {
+    fn admit(&mut self, now: u64) {
+        let Some((at, scale)) = self.newest else {
+            return;
+        };
+        let pending = &self.frames[self.sending..];
+        if !Pictures::admit(
+            pending.len() / self.tracks.len(),
+            pending.first().is_some_and(|f| f.captured == 0),
+        ) {
+            return;
+        }
+        self.newest = None;
         let period = self.case.period();
         let key = at == 0;
         let mut pending = self.frames[self.sending..]
@@ -309,9 +336,10 @@ impl Run {
             let kbps = self.policy.kbps(track);
             let budget = u64::from(kbps) * 125 * period / 1_000_000;
             let mut size = budget * 90 / 100 * scale / 100;
-            let owing = &mut debt[track as usize];
+            let state = &mut self.tracks[track as usize];
+            let owing = &mut state.debt;
             // Same initial keyframe, variation and rate-control debt as abr_sim.
-            let recovery = key || std::mem::take(&mut self.repair[track as usize]);
+            let recovery = key || std::mem::take(&mut state.repair);
             if recovery {
                 let large = size.max(budget) * if key { 300 } else { 150 } / 100;
                 *owing += large - size;
@@ -329,7 +357,7 @@ impl Run {
         // All tracks' data precedes the first parity packet.
         let share = self
             .policy
-            .parity(&self.pipe[0].send, at, at + period + LATE_US, pending);
+            .parity(&self.pipe[0].send, now, at + period + LATE_US, pending);
         for (track, kbps, shards, wire, recovery) in blocks {
             let percentage = if recovery { share.max(20) } else { share };
             let (data, parity) = Pictures::shards(shards as usize, percentage);
@@ -337,13 +365,16 @@ impl Run {
             let count = u32::from(data + parity);
             assert!(count <= 4096);
             let frame = self.policy.begin(
-                at,
+                now,
                 at + period + LATE_US,
                 count,
                 count * wire as u32,
                 u32::from(data) * wire as u32,
                 key,
             );
+            if recovery {
+                self.tracks[track as usize].repaired = frame;
+            }
             let status = Status {
                 frame,
                 highest_received: 0,
@@ -359,6 +390,7 @@ impl Run {
             };
             self.frames.push(Frame {
                 captured: at,
+                first: frame,
                 track,
                 kbps,
                 status,
@@ -407,6 +439,14 @@ impl Run {
             }
             f.sent += 1;
             let finished = f.sent == f.status.data + f.status.parity;
+            if finished {
+                let t = &mut self.tracks[f.track as usize];
+                if f.done.is_none() {
+                    f.first = *t.missing.get_or_insert(f.status.frame);
+                } else if f.recovery {
+                    t.missing = None;
+                }
+            }
             let last = arrival.unwrap_or(now + self.case.rtt * 500);
             let report_at = f.done.unwrap_or(last + self.case.period());
             let repair = f.status.received_data < f.status.data;
@@ -582,7 +622,8 @@ impl Run {
             ready: Default::default(),
             incoming: BTreeMap::new(),
             trace: Trace::default(),
-            repair: vec![false; case.tracks as usize],
+            tracks: vec![Track::default(); case.tracks as usize],
+            newest: None,
         };
         if case.stress == "air" {
             run.pipe[1].link = run.pipe[0].link.clone();
@@ -595,7 +636,9 @@ impl Run {
         }
         let mut content = Rng::new(case.seed() ^ 0x434F_4E54);
         let (mut frame, mut next) = (0, 0);
-        let mut debt = vec![0; case.tracks as usize];
+        run.trace
+            .tracks
+            .resize_with(case.tracks as usize, Quality::default);
         for now in (0..case.end() + DRAIN).step_by(STEP as usize) {
             if now == case.end() {
                 run.trace.download = run.pipe[0].download.delivered_bytes;
@@ -617,9 +660,17 @@ impl Run {
                 let pipe = &mut run.pipe[0];
                 run.policy.tick(&mut pipe.send, now, pipe.path);
             }
+            run.admit(now);
             if now < case.end() {
                 if case.tracks > 0 && now >= next {
-                    run.capture(next, 80 + content.below(41), &mut debt);
+                    if let Some((old, _)) = run.newest.replace((next, 80 + content.below(41)))
+                        && old >= START
+                    {
+                        for i in 0..case.tracks {
+                            run.trace.tracks[i as usize].add(old, run.policy.kbps(i), None);
+                        }
+                    }
+                    run.admit(now);
                     frame += 1;
                     next = frame * 1_000_000 / u64::from(case.fps);
                 }
@@ -696,10 +747,13 @@ impl Run {
             }
         }
         let mut trace = run.trace;
-        trace.unsent = run.frames.len() - run.sending;
-        trace
-            .tracks
-            .resize_with(case.tracks as usize, Quality::default);
+        trace.unsent = run.frames.len() - run.sending + usize::from(run.newest.is_some());
+        // Keep a slot for every capture and track, even when it was
+        // skipped before encoding or the track order rotated.
+        let index = |at: u64| {
+            ((at - START) * u64::from(case.fps)).div_ceil(1_000_000) as usize * case.tracks as usize
+        };
+        trace.pictures.resize(index(case.end()), None);
         let mut hidden = vec![false; case.tracks as usize];
         for f in run.frames {
             let waiting = &mut hidden[f.track as usize];
@@ -713,7 +767,7 @@ impl Run {
             }
             let delay = f.done.filter(|_| !*waiting).map(|at| at - f.captured);
             trace.tracks[f.track as usize].add(f.captured, f.kbps, delay);
-            trace.pictures.push(delay);
+            trace.pictures[index(f.captured) + f.track as usize] = delay;
             if f.track == 0 {
                 trace.end_kbps = u64::from(f.kbps) * u64::from(case.tracks);
                 if f.captured >= CLEAN && trace.end_kbps < u64::from(stream.requested_kbps) {

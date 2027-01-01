@@ -123,6 +123,26 @@ impl Pictures {
         (u64::from(self.kbps) * u64::from(weight) / sum) as u32
     }
 
+    /// One capture being sent, one waiting. A keyframe occupies both slots.
+    pub fn admit(queued: usize, keyframe: bool) -> bool {
+        queued.saturating_add(usize::from(keyframe)) < crate::encoder_backlog::DEFAULT_LIMIT
+    }
+
+    /// The client cannot predict from the missing interval. Charge the loss
+    /// even if a newer repair is already in flight on this track.
+    pub fn invalidated(&mut self, now_us: u64, first: u32, last: u32, repaired: u32) -> bool {
+        let Some(end) = self.record(last) else {
+            return false;
+        };
+        let start = self.record(first).unwrap_or(end);
+        let at = self.base + Duration::from_micros(now_us);
+        let network = self.loss.network_request(at);
+        self.link
+            .rate
+            .on_invalidation(u64::from(start.moment), u64::from(end.moment), network, at);
+        !network_pacing::newer_frame(repaired, last)
+    }
+
     /// Highest plan weight first. Rotate ties once per capture.
     pub fn order(&self, tracks: &mut [u16]) {
         if tracks.is_empty() {
@@ -440,6 +460,18 @@ impl Pictures {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_loss_since_the_repair_needs_another() {
+        let mut p = Pictures::new(&Negotiated::default(), Instant::now());
+        let lost = p.begin(0, 1000, 8, 8000, 4000, true);
+        let fixed = p.begin(1, 2000, 8, 8000, 4000, false);
+        assert!(!p.invalidated(2, lost, lost, fixed));
+        assert!(p.invalidated(3, lost, fixed, fixed));
+        assert!(Pictures::admit(1, false));
+        assert!(!Pictures::admit(1, true));
+        assert!(!Pictures::admit(2, false));
+    }
 
     #[test]
     fn weighted_shares_follow_track_lifetime() {

@@ -1,0 +1,1 @@
+- **Mac: choose which microphone input to send on multi-input devices.** Under **Audio**, **Microphone input** lists each input channel on macOS (including unnamed inputs by number and channel position) and keeps **Automatic** free of inputs labelled as loopback so game audio is never mixed in by itself. Switching to a device with fewer inputs falls back cleanly.

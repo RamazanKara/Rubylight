@@ -3,8 +3,12 @@
 //! for its missing line RTT once, before the first TLS bytes reach the server.
 use super::LOCAL;
 use std::{
+    collections::HashMap,
     net::SocketAddr,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 use tokio::{
@@ -29,6 +33,7 @@ pub(super) struct Line {
     pub base: u16,
     server: Arc<Mutex<Option<SocketAddr>>>,
     relay: JoinHandle<()>,
+    sent: Arc<AtomicUsize>,
 }
 
 impl Drop for Line {
@@ -48,11 +53,13 @@ impl Line {
             }
         };
         let server = Arc::new(Mutex::new(None));
-        let relay = tokio::spawn(relay(socket, server.clone(), rtt / 2));
+        let sent = Arc::new(AtomicUsize::new(0));
+        let relay = tokio::spawn(relay(socket, server.clone(), rtt / 2, sent.clone()));
         Self {
             base,
             server,
             relay,
+            sent,
         }
     }
 
@@ -61,47 +68,77 @@ impl Line {
         *self.server.lock().unwrap() = Some(addr);
     }
 
+    pub fn host_packets(&self) -> usize {
+        self.sent.load(Ordering::Acquire)
+    }
+
     pub fn block(&self) {
         *self.server.lock().unwrap() = None;
     }
 }
 
-async fn relay(socket: UdpSocket, server: Arc<Mutex<Option<SocketAddr>>>, latency: Duration) {
-    let mut buffer = [0; 65536];
-    let mut client = None;
-    let (to_client, from_host) = mpsc::channel(256);
-    let (to_host, from_client) = mpsc::channel(256);
-    let transmit = |mut queue: mpsc::Receiver<(Instant, Vec<u8>, SocketAddr)>| {
-        let socket = &socket;
-        async move {
-            while let Some((at, bytes, dst)) = queue.recv().await {
-                delay(at).await;
-                let _ = socket.send_to(&bytes, dst).await;
-            }
+type Datagram = (Instant, Vec<u8>);
+
+async fn transmit(
+    socket: &UdpSocket,
+    mut queue: mpsc::Receiver<Datagram>,
+    destination: SocketAddr,
+) {
+    while let Some((at, bytes)) = queue.recv().await {
+        delay(at).await;
+        let _ = socket.send_to(&bytes, destination).await;
+    }
+}
+
+async fn relay(
+    socket: UdpSocket,
+    server: Arc<Mutex<Option<SocketAddr>>>,
+    latency: Duration,
+    sent: Arc<AtomicUsize>,
+) {
+    // A closing connection can still send ACKs. Never let them redirect the next
+    // connection's handshake to a previous client socket.
+    let socket = Arc::new(socket);
+    let mut buffer = vec![0; 65536];
+    let mut flows = HashMap::new();
+    let mut running = tokio::task::JoinSet::new();
+    while let Ok((len, src)) = socket.recv_from(&mut buffer).await {
+        let Some(host) = *server.lock().unwrap() else {
+            continue;
+        };
+        let at = Instant::now() + latency;
+        let flow = flows.entry((src, host)).or_insert_with(|| {
+            let (send, from_client) = mpsc::channel(256);
+            let client = socket.clone();
+            let packets = sent.clone();
+            let server = server.clone();
+            running.spawn(async move {
+                let upstream = UdpSocket::bind(LOCAL).await.unwrap();
+                let (to_client, from_host) = mpsc::channel(256);
+                let receive = async {
+                    let mut data = vec![0; 65536];
+                    while let Ok((n, source)) = upstream.recv_from(&mut data).await {
+                        if source != host || *server.lock().unwrap() != Some(host) {
+                            continue;
+                        }
+                        packets.fetch_add(1, Ordering::Release);
+                        to_client
+                            .send((Instant::now() + latency, data[..n].to_vec()))
+                            .await
+                            .unwrap();
+                    }
+                };
+                tokio::select! {
+                    _=transmit(&upstream,from_client,host)=>(),
+                    _=transmit(&client,from_host,src)=>(),
+                    _=receive=>(),
+                }
+            });
+            send
+        });
+        if flow.send((at, buffer[..len].to_vec())).await.is_err() {
+            flows.remove(&(src, host));
         }
-    };
-    let receive = async {
-        while let Ok((len, src)) = socket.recv_from(&mut buffer).await {
-            let Some(host) = *server.lock().unwrap() else {
-                continue;
-            };
-            let (queue, dst) = if src == host {
-                let Some(dst) = client else { continue };
-                (&to_client, dst)
-            } else {
-                client = Some(src);
-                (&to_host, host)
-            };
-            queue
-                .send((Instant::now() + latency, buffer[..len].to_vec(), dst))
-                .await
-                .unwrap();
-        }
-    };
-    tokio::select! {
-        _ = receive => (),
-        _ = transmit(from_client) => (),
-        _ = transmit(from_host) => (),
     }
 }
 

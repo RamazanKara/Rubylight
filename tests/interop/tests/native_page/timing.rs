@@ -11,6 +11,7 @@ async fn first_answer() {
         !std::hint::black_box(cfg!(debug_assertions)),
         "use --release"
     );
+    quiet_page_packets().await;
     for ms in [0, 40] {
         let mut h = Host::new(Duration::from_millis(ms)).await;
         h.start();
@@ -51,7 +52,32 @@ async fn first_answer() {
                 );
             }
         }
-        for (road, pair) in ["HTTPS", "native"].into_iter().zip(measurements) {
+        let mut blocked = [Vec::new(), Vec::new()];
+        h.line.block();
+        for _ in 0..SAMPLES {
+            h.pc = HostClient::new("127.0.0.1", h.line.base, common::client_identity())
+                .unwrap()
+                .with_https_port(h.pc.https_port_cached())
+                .with_server_certificate_pem(&h.fixture.host.identity.certificate)
+                .unwrap();
+            h.log.take();
+            let mut start = Instant::now();
+            h.show();
+            for times in &mut blocked {
+                let answer = h.pc.native_capabilities_with_files().unwrap();
+                times.push(start.elapsed());
+                assert!(answer == expected);
+                start = Instant::now();
+            }
+            host_page::hide();
+            let (https, native) = h.log.take();
+            assert_eq!(https.iter().filter(|s| *s == CAPS).count(), 2);
+            assert!(!native.iter().any(|s| s == CAPS));
+        }
+        for (road, pair) in ["HTTPS", "native", "UDP-blocked"]
+            .into_iter()
+            .zip(measurements.into_iter().chain([blocked]))
+        {
             for (state, mut times) in ["cold", "warm"].into_iter().zip(pair) {
                 times.sort_unstable();
                 let median = (times[SAMPLES / 2 - 1] + times[SAMPLES / 2]) / 2;
@@ -64,4 +90,17 @@ async fn first_answer() {
             }
         }
     }
+}
+
+async fn quiet_page_packets() {
+    let mut h = Host::new(Duration::ZERO).await;
+    h.start();
+    h.open();
+    std::thread::sleep(Duration::from_millis(750));
+    let before = h.line.host_packets();
+    std::thread::sleep(Duration::from_secs(6));
+    let count = h.line.host_packets() - before;
+    println!("quiet page: {count} host UDP packets in 6 seconds");
+    assert_eq!(host_page::road(), Some("Native"));
+    assert!((2..=3).contains(&count));
 }

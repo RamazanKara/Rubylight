@@ -47,6 +47,7 @@ enum Stop {
     Takeover,
     Disconnect,
     Quiet,
+    Picture,
 }
 
 async fn while_held(stop: Stop) {
@@ -56,6 +57,9 @@ async fn while_held(stop: Stop) {
         record_inputs: AtomicBool::new(true),
         ..Default::default()
     });
+    recorder
+        .screen_locked
+        .store(stop == Stop::Revoke, Ordering::Release);
     fixture.host.set_reconnect_fixture(recorder.clone());
     fixture
         .host
@@ -82,9 +86,24 @@ async fn while_held(stop: Stop) {
     let send = Arc::new(AtomicBool::new(true));
     let pending = send.clone();
     let mut queue = nightjar_gamestream::input::InputQueue::for_events(u32::MAX);
+    let mut again = false;
     let driver = play
         .start_input(move |now, sender| {
             if pending.swap(false, Ordering::Acquire) {
+                if again && stop == Stop::Lock {
+                    // Same device and generation. A fresh change of its
+                    // controls must work without having to reconnect it.
+                    for e in script(false).into_iter().chain(script(true)) {
+                        queue.offer_event(e).unwrap();
+                    }
+                    return queue.poll_into(now, false, false, false, sender).0;
+                }
+                if again && stop == Stop::Picture {
+                    queue.offer_event(script(false)[0].clone()).unwrap();
+                    queue.offer_event(script(true)[0].clone()).unwrap();
+                    return queue.poll_into(now, false, false, false, sender).0;
+                }
+                again = true;
                 if stop == Stop::Disconnect {
                     queue.send_text(&"x".repeat(22000)).unwrap();
                 }
@@ -160,6 +179,53 @@ async fn while_held(stop: Stop) {
         ),
         (0x5502, vec![0, 0, 1, 2, 3]),
     ]);
+    if stop == Stop::Picture {
+        let link = listener
+            .service
+            .hub
+            .as_ref()
+            .unwrap()
+            .routes
+            .read()
+            .unwrap()
+            .peers
+            .values()
+            .find_map(|l| l.upgrade())
+            .unwrap();
+        link.output.with_picture_turn(|| {
+            // A concurrent route lookup must not discard the incoming key.
+            let _reader = listener
+                .service
+                .hub
+                .as_ref()
+                .unwrap()
+                .routes
+                .read()
+                .unwrap();
+            // The feedback burst must be waiting for this turn by the
+            // time the player presses a key on a different socket.
+            poll();
+            std::thread::sleep(Duration::from_millis(20));
+            recorder.forwarded_inputs.lock().unwrap().clear();
+            send.store(true, Ordering::Release);
+            driver.waker().unpark();
+            let start = std::time::Instant::now();
+            while start.elapsed() < Duration::from_millis(150) {
+                poll();
+                if recorder
+                    .forwarded_inputs
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|e| matches!(e, Input::Keyboard { down: true, .. }))
+                {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            panic!("incoming input waited for the picture sender")
+        });
+    }
     until("pad feedback returns", WAIT, || {
         poll();
         running()
@@ -173,6 +239,44 @@ async fn while_held(stop: Stop) {
         use nightjar_engine::control::ClientMessage;
         use rubylight_protocol::clipboard_sync::{Frame, KIND_PNG, KIND_TEXT};
         let play = &started.playback.play;
+        // The two one-shot preferences can arrive before Windows reports
+        // a player desktop. Hold them across any number of locked passes.
+        let link = listener
+            .service
+            .hub
+            .as_ref()
+            .unwrap()
+            .routes
+            .read()
+            .unwrap()
+            .peers
+            .values()
+            .find_map(|l| l.upgrade())
+            .unwrap();
+        // An aborted FETCH, even before its header is read, must not
+        // close the STATE listener or restart the current attachment.
+        let mut aborted = link
+            .connection
+            .open(rubylight_native::wire::stream::REQUEST)
+            .await
+            .unwrap();
+        aborted.reset(rubylight_native::wire::stream::close::FORMAT);
+        play.desktop(ClientMessage::ClipboardSync(Frame::hello(1)))
+            .unwrap();
+        play.desktop(ClientMessage::CursorShapeRequest {
+            enabled: true,
+            want_position: true,
+            want_state: false,
+        })
+        .unwrap();
+        until("both preferences retained while locked", WAIT, || {
+            poll();
+            link.desktop.setup_pending()
+        })
+        .await;
+        assert!(!feedback.image.load(Ordering::Acquire) && !feedback.text.load(Ordering::Acquire));
+        recorder.screen_locked.store(false, Ordering::Release);
+        poll();
         let png = |v| {
             encode_png(&Image {
                 width: 2,
@@ -208,12 +312,6 @@ async fn while_held(stop: Stop) {
         .await;
         #[cfg(not(target_os = "macos"))]
         {
-            play.desktop(ClientMessage::CursorShapeRequest {
-                enabled: true,
-                want_position: true,
-                want_state: false,
-            })
-            .unwrap();
             let session = fixture
                 .host
                 .sessions
@@ -252,7 +350,7 @@ async fn while_held(stop: Stop) {
             other.uuid = "next-device".into();
             fixture.host.continue_here(&other).unwrap();
         }
-        Stop::Disconnect => {
+        Stop::Disconnect | Stop::Picture => {
             let end = started.take();
             tokio::task::spawn_blocking(move || drop(end))
                 .await
@@ -264,7 +362,7 @@ async fn while_held(stop: Stop) {
             let hub = listener.service.hub.as_ref().unwrap();
             let link = hub
                 .routes
-                .lock()
+                .read()
                 .unwrap()
                 .peers
                 .values()
@@ -287,7 +385,7 @@ async fn while_held(stop: Stop) {
             .as_ref()
             .unwrap()
             .routes
-            .lock()
+            .read()
             .unwrap()
             .peers
             .values()
@@ -301,11 +399,33 @@ async fn while_held(stop: Stop) {
         assert_eq!(link.fetch(&request).status, 403);
     }
     if matches!(stop, Stop::Revoke | Stop::Lock) {
+        // Keep servicing confirmations and the next input round while
+        // FocusLost and MotorZero cross the two sockets. An 80 ms nap
+        // after sending would expire the entire 32 ms inbox.
+        let mut service = async |duration| {
+            let start = std::time::Instant::now();
+            while start.elapsed() < duration {
+                poll();
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        };
+        service(Duration::from_millis(80)).await;
+        assert!(
+            recorder.forwarded_inputs.lock().unwrap().is_empty(),
+            "host released input was replayed before a new press"
+        );
         send.store(true, Ordering::Release);
         driver.waker().unpark();
-        tokio::time::sleep(Duration::from_millis(80)).await;
-        poll();
-        assert!(recorder.forwarded_inputs.lock().unwrap().is_empty());
+        if stop == Stop::Lock {
+            until("new input reaches sign-in", WAIT, || {
+                poll();
+                held()
+            })
+            .await;
+        } else {
+            service(Duration::from_millis(80)).await;
+            assert!(recorder.forwarded_inputs.lock().unwrap().is_empty());
+        }
     }
     drop(poll);
     tokio::task::spawn_blocking(move || drop((driver, started)))
@@ -327,6 +447,7 @@ macro_rules! check {
     };
 }
 check!(native_input_lock_while_held, Lock);
+check!(native_input_while_picture_turn_held, Picture);
 check!(native_input_revoke_while_held, Revoke);
 check!(native_input_takeover_while_held, Takeover);
 check!(native_input_end_while_held, Disconnect);

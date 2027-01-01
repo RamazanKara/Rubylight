@@ -1,4 +1,4 @@
-//! One counter per announced pad across both sockets. Expiry is serviced
+//! Ordered levels and stops per pad, independent of PCM and reports. Expiry is serviced
 //! by the existing sound receive deadline, including during a picture pause.
 use super::{Active, Live};
 use nightjar_engine::{
@@ -21,24 +21,27 @@ pub(super) struct Motors([Pad; 16]);
 #[derive(Default)]
 struct Pad {
     generation: u16,
-    last: Option<u16>,
+    last: [Option<u16>; 3],
     off: Option<Instant>,
     sequence: u32,
 }
 
 impl Pad {
-    fn accept(&mut self, current: u16, generation: u16, counter: u16) -> bool {
+    fn accept(&mut self, current: u16, generation: u16, counter: u16, kind: u8) -> bool {
         if current == 0 || current != generation {
             return false;
         }
         if self.generation != generation {
-            self.last = None;
+            self.last.fill(None);
             self.generation = generation;
         }
-        if self.last.is_some_and(|last| !newer(counter, last)) {
+        let Some(last) = self.last.get_mut(usize::from(kind.wrapping_sub(1))) else {
+            return false;
+        };
+        if last.is_some_and(|last| !newer(counter, last)) {
             return false;
         }
-        self.last = Some(counter);
+        *last = Some(counter);
         true
     }
     fn levels(&mut self, shared: &Shared, controller: u16, levels: Levels) {
@@ -66,10 +69,17 @@ impl Active {
         let mut motors = self.sockets.motors.lock().unwrap();
         let pad = &mut motors.0[index];
         let current = live.input.generations[index].load(Ordering::Acquire);
-        if !pad.accept(current, h.generation, h.counter) {
+        let controller = h.controller.into();
+        // An unplug may be published before the old reliable zero arrives.
+        // Silence the old generation even if the first new packet is PCM.
+        if pad.off.is_some() && pad.generation != current {
+            pad.levels(&shared, controller, Levels::default());
+        }
+        if shared.stopping.load(Ordering::Acquire)
+            || !pad.accept(current, h.generation, h.counter, h.what)
+        {
             return;
         }
-        let controller = h.controller.into();
         match h.what {
             haptic::LEVELS => {
                 if let Some(levels) = Levels::decode(h.bytes) {
@@ -128,7 +138,8 @@ impl Live {
             return;
         };
         let p = m.payload;
-        if m.epoch == 0
+        if shared.stopping.load(Ordering::Acquire)
+            || m.epoch == 0
             || m.epoch != current.load(Ordering::Acquire)
             || !p.starts_with(&controller.to_le_bytes())
         {
@@ -169,12 +180,23 @@ mod tests {
     #[test]
     fn native_input_stale_generation_and_rumble_behind_urgent_zero() {
         let mut p = Pad::default();
-        assert!(!p.accept(0, 0, 1));
-        assert!(p.accept(1, 1, 65534));
-        assert!(p.accept(1, 1, 0));
-        assert!(!p.accept(1, 1, 65535));
-        assert!(!p.accept(2, 1, 1));
-        assert!(p.accept(2, 2, 1));
-        assert!(!p.accept(2, 2, 1));
+        assert!(!p.accept(0, 0, 1, haptic::LEVELS));
+        assert!(p.accept(1, 1, 65534, haptic::LEVELS));
+        assert!(p.accept(1, 1, 0, haptic::LEVELS));
+        assert!(!p.accept(1, 1, 65535, haptic::LEVELS));
+        assert!(!p.accept(2, 1, 1, haptic::LEVELS));
+        assert!(p.accept(2, 2, 1, haptic::LEVELS));
+        assert!(!p.accept(2, 2, 1, haptic::LEVELS));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn native_input_samples_cannot_cancel_urgent_zero() {
+    let mut pad = Pad::default();
+    assert!(pad.accept(1, 1, 7, haptic::LEVELS));
+    assert!(pad.accept(1, 1, 9, haptic::SAMPLES));
+    assert!(pad.accept(1, 1, 10, haptic::REPORT));
+    assert!(pad.accept(1, 1, 8, haptic::LEVELS));
+    assert!(!pad.accept(1, 1, 7, haptic::LEVELS));
 }

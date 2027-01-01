@@ -23,6 +23,7 @@ pub trait Sink: Send + Sync {
         None
     }
     fn input(&self, _desk: &mut InputDesk<'_>) {}
+    fn stop_input(&self) {}
 
     fn attached(&self, session: &Arc<Session>);
     fn ended(&self, failed: bool);
@@ -139,11 +140,15 @@ impl WebRtcVideoSink for Video {
 pub struct Screen {
     watch: std::sync::OnceLock<butterpollo_win_io::session_lock::SessionLockWatch>,
     locked: Arc<std::sync::atomic::AtomicBool>,
-    ready: std::sync::atomic::AtomicBool,
+    #[cfg(windows)]
+    private: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Screen {
     pub fn watch(media: &Arc<Media>, _h: &crate::state::Shared) -> Arc<Self> {
+        media.screen.get_or_init(|| Self::start(media, _h)).clone()
+    }
+    fn start(media: &Arc<Media>, _h: &crate::state::Shared) -> Arc<Self> {
         use butterpollo_win_io::session_lock::{Lock, SessionLockWatch};
         use std::sync::atomic::{AtomicBool, Ordering};
         #[cfg(any(test, feature = "test-support"))]
@@ -151,48 +156,63 @@ impl Screen {
             return Arc::new(Self {
                 watch: Default::default(),
                 locked: fixture.screen_locked.clone(),
-                ready: AtomicBool::new(true),
+                #[cfg(windows)]
+                private: Default::default(),
             });
         }
         let screen = Arc::new(Self {
             watch: Default::default(),
-            // The Linux watcher always reports the initial state. Windows
-            // reports an initial lock only, before start returns.
-            locked: Arc::new(AtomicBool::new(cfg!(target_os = "linux"))),
-            ready: AtomicBool::new(false),
+            locked: Arc::new(AtomicBool::new(true)),
+            #[cfg(windows)]
+            private: Arc::new(AtomicBool::new(true)),
         });
-        let owner = screen.clone();
+        let weak = Arc::downgrade(&screen);
         let wake = Arc::downgrade(media);
         // Linux's login manager client drives its own runtime. Never start it
         // inside the QUIC task, or stall the input worker on an OS lookup.
         let _ = std::thread::Builder::new()
             .name("input-lock".into())
             .spawn(move || {
-                let locked = owner.locked.clone();
-                let changed = wake.clone();
-                let watch = SessionLockWatch::start(move |lock| {
-                    locked.store(!matches!(lock, Lock::Unlocked), Ordering::Release);
-                    if let Some(media) = changed.upgrade() {
-                        media.input_ready();
-                    }
-                });
-                if let Ok(watch) = watch {
+                let install = |owner: &Self| {
+                    let locked = owner.locked.clone();
+                    let changed = wake.clone();
+                    let report = move |lock| {
+                        locked.store(!matches!(lock, Lock::Unlocked), Ordering::Release);
+                        if let Some(media) = changed.upgrade() {
+                            media.input_ready();
+                        }
+                    };
+                    #[cfg(windows)]
+                    let watch = SessionLockWatch::start_known(report, owner.private.clone());
+                    #[cfg(not(windows))]
+                    let watch = SessionLockWatch::start(report);
+                    let Ok(watch) = watch else {
+                        return false;
+                    };
                     let _ = owner.watch.set(watch);
-                    owner.ready.store(true, Ordering::Release);
-                    if let Some(media) = wake.upgrade() {
-                        media.input_ready();
+                    true
+                };
+                #[cfg(windows)]
+                while let Some(owner) = weak.upgrade() {
+                    if install(&owner) {
+                        return;
                     }
+                    // WTS can be unavailable early at boot. Stay private
+                    // and retry registration instead of polling forever.
+                    drop(owner);
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                #[cfg(not(windows))]
+                if weak.upgrade().is_some_and(|owner| install(&owner)) {
                     return;
                 }
                 // macOS has a login query but no event subscription. Keep
                 // the check off the injector and fail closed on query errors.
-                let screen = Arc::downgrade(&owner);
-                drop(owner);
-                while let Some(owner) = screen.upgrade() {
+                #[cfg(not(windows))]
+                while let Some(owner) = weak.upgrade() {
                     let locked = butterpollo_win_io::process::session_locked().unwrap_or(true);
                     let previous = owner.locked.swap(locked, Ordering::AcqRel);
-                    let ready = owner.ready.swap(true, Ordering::AcqRel);
-                    if (!ready || previous != locked)
+                    if previous != locked
                         && let Some(media) = wake.upgrade()
                     {
                         media.input_ready();
@@ -205,6 +225,22 @@ impl Screen {
     }
     pub fn locked(&self) -> bool {
         use std::sync::atomic::Ordering;
-        !self.ready.load(Ordering::Acquire) || self.locked.load(Ordering::Acquire)
+        self.locked.load(Ordering::Acquire)
+    }
+
+    /// Windows also switches to Winlogon for UAC without a WTS lock.
+    /// Only a positively identified player desktop can share private data.
+    pub fn private(&self) -> bool {
+        if self.locked() {
+            return true;
+        }
+        #[cfg(windows)]
+        {
+            self.private.load(std::sync::atomic::Ordering::Acquire)
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
     }
 }

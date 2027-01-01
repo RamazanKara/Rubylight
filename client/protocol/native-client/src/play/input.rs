@@ -146,11 +146,17 @@ impl Play {
                 }
                 sender.replay();
                 let due = drain(now, &mut sender);
+                let mut detached = false;
                 for (id, generation) in live.input.generations.iter().enumerate() {
                     let new = sender.log.generation(id as u8).unwrap_or_default();
-                    if generation.load(Ordering::Relaxed) != new {
+                    let old = generation.load(Ordering::Relaxed);
+                    if old != new {
                         generation.store(new, Ordering::Release);
+                        detached |= old != 0;
                     }
+                }
+                if detached {
+                    sockets.wake_sound();
                 }
                 if sender.log.fresh() || retry.is_some_and(|at| now >= at) {
                     buf.clear();

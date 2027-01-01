@@ -7,9 +7,8 @@ use rubylight_native_api::stream::{Launch, Plan};
 async fn send(only: bool) {
     let fixture = Fixture::new();
     let client = fixture.client(LAUNCH_APPS);
-    fixture
-        .host
-        .set_reconnect_fixture(Arc::new(reconnect_harness::Fixture::default()));
+    let recorder = Arc::new(reconnect_harness::Fixture::default());
+    fixture.host.set_reconnect_fixture(recorder.clone());
     let (app, listener) = desktop(&fixture);
     let id = &fixture.host.identity;
     let device = ClientIdentity::from_pem(client.uuid, &id.certificate, &id.private_pem).unwrap();
@@ -90,6 +89,29 @@ async fn send(only: bool) {
         })
         .await;
     }
+    // Keep the session live so that each check alone rejects playout.
+    let link = listener
+        .service
+        .hub
+        .as_ref()
+        .unwrap()
+        .routes
+        .read()
+        .unwrap()
+        .peers
+        .values()
+        .find_map(|l| l.upgrade())
+        .unwrap();
+    use butterpollo_stream::stream::native::Microphone;
+    assert!(link.speaking(3, 1).is_some());
+    recorder.screen_locked.store(true, Ordering::Release);
+    assert!(link.speaking(3, 1).is_none());
+    recorder.screen_locked.store(false, Ordering::Release);
+    let active = link.current().unwrap();
+    active.change_input_owner();
+    assert!(link.speaking(3, 1).is_none());
+    active.change_input_owner();
+    assert!(link.speaking(3, 1).is_some());
     play.send_microphone(&[0xf0, 0xff, 0xfe]).unwrap();
     if only {
         fixture.host.paired.write().unwrap().clients[0].perm = VIEW_STREAMS;
@@ -101,6 +123,7 @@ async fn send(only: bool) {
             .unwrap()
             .values
             .insert("stream_mic".into(), "false".into());
+        fixture.host.config_version.fetch_add(1, Ordering::Release);
     }
     until("playout rechecks an authenticated packet", WAIT, || {
         poll();

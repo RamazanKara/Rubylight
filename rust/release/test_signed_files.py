@@ -144,6 +144,20 @@ class Prepared(Case):
         self.github.add(sf.PACKAGE, BUILD)
         self.refused('duplicate', *self.args)
 
+    def test_reject_unsafe_and_colliding_artifact_names_before_extraction(self):
+        for name in ('../outside', '/signed', 'subdir/package', 'D:\\path', 'SETUP.EXE'):
+            packed = io.BytesIO()
+            with zipfile.ZipFile(packed, 'w') as archive:
+                archive.writestr('setup.exe', b'one')
+                archive.writestr(name, b'two')
+            data = packed.getvalue()
+            with (tempfile.TemporaryDirectory() as work,
+                  patch.object(sf.subprocess, 'run', lambda *args, stdout, **kwargs: stdout.write(data))):
+                folder = pathlib.Path(work) / 'out'
+                with self.assertRaisesRegex(sf.Refused, 'Unexpected artifact path'):
+                    sf.download({'id': 42, 'digest': 'sha256:' + digest(data)}, folder)
+                self.assertEqual(list(folder.iterdir()), [])
+
     def test_changed_bytes_fail_before_extraction(self):
         self.github.packed[self.github.package['id']] = b'changed'
         with tempfile.TemporaryDirectory() as work:

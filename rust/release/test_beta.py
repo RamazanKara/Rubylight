@@ -93,6 +93,37 @@ class Repository(unittest.TestCase):
 
 
 class Plan(Repository):
+    def test_no_tag_in_either_repository_before_both_versions_and_the_exact_push_pass(self):
+        self.commit('Video', 'client/app/build.gradle', '    versionName "9.8.0"\n')
+        with patch.object(beta, 'under_way', return_value=None), patch.object(beta, 'app_tags', return_value=[]):
+            beta.prepare()
+        self.commit('beta-number: 9.8.1-beta.1', 'rust/release/next-version', '0.0.0\n')
+        main = self.commit('App only', 'client/app/changed.txt')
+        host, tags = [release(f'v{FULL}')], self.tags()
+
+        def refused(runs, message, missing_host=False):
+            with (patch.object(beta.signed_files, 'runs', return_value=iter(runs)),
+                  patch.object(beta.signed_files, 'source') as source):
+                if missing_host:
+                    source.side_effect = beta.Refused('No green main push')
+                with contextlib.redirect_stderr(io.StringIO()) as errors:
+                    values, _, _ = self.plan(host, main, '--cut', main, code=1)
+                self.assertIn(message, errors.getvalue())
+                self.assertNotIn('tag', values)
+                self.assertEqual(self.tags(), tags)
+                if missing_host:
+                    source.assert_called_once_with(main, True)
+                else:
+                    source.assert_not_called()
+
+        for runs in ([], [dict(conclusion='failure')], [dict(conclusion=None)]):
+            refused(runs, 'Developer workflow')
+        green = [dict(conclusion='success')]
+        with patch.dict(os.environ, NVIDIA='true'):
+            refused(green, 'No green main push', missing_host=True)
+        main = self.commit('Mismatched app', 'client/app/build.gradle', '    versionName "9.8.1-beta.2"\n')
+        refused(green, 'in both apps')
+
     def test_number_only_then_tag_the_exact_cut_then_bump_stable(self):
         self.commit('Picture fits', 'client/app/build.gradle', '    versionCode 123\n    versionName "9.8.0"\n')
         original = (self.work / 'rust/RELEASE_NOTES.md').read_bytes()
@@ -105,8 +136,10 @@ class Plan(Repository):
         host = [release(f'v{FULL}')]
         for old in (None, self.git('rev-parse', 'HEAD^')):
             self.plan(host, old, '--cut', main, code=1)
-        with patch.object(beta.signed_files, 'runs', return_value=iter([dict(conclusion='success')])):
+        with (patch.object(beta.signed_files, 'runs', return_value=iter([dict(conclusion='success')])),
+              patch.object(beta.signed_files, 'source') as source):
             values, _, notes = self.plan(host, main, '--cut', main)
+            source.assert_called_once_with(main, os.environ.get('NVIDIA') == 'true')
         self.assertEqual(values['reuse'], 'true')
         self.assertNotIn('beta-number', notes)
         self.assertEqual(values['commit'], main)

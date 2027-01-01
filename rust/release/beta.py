@@ -366,6 +366,10 @@ def plan(file, rehearse, cut=None, rebuild=False):
         tools = next(signed_files.runs('developer-tools.yml', 'push', commit=cut, green=False), None)
         if not tools or tools['conclusion'] != 'success':
             raise Refused(f'Developer workflow checks have not passed on {cut}')
+        if numbered and not rebuild:
+            # A client-only push can inherit host checks but has no packages of its own.
+            # Refuse before either tag is possible. The reuse job checks again before signing.
+            signed_files.source(cut, os.environ.get('NVIDIA') == 'true')
         output(reuse=numbered and not rebuild)
     output(tag=tag, main=commit)  # Nightjar's beta takes both, also on a day without a change to the host.
     previous = last if last and key(last) > key(full) else full

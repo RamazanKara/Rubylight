@@ -188,6 +188,11 @@ def download(artifact, folder):
         raise Refused(f'the download is not what GitHub keeps: {sha256(packed)} instead of {artifact["digest"]}')
     folder.mkdir()
     with zipfile.ZipFile(packed) as files:
+        names = set()
+        for member in files.namelist():
+            if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._+-]*', member) or member.casefold() in names:
+                raise Refused(f'Unexpected artifact path: {member!r}')
+            names.add(member.casefold())
         files.extractall(folder)
     packed.unlink()
 

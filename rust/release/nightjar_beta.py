@@ -16,7 +16,7 @@ must be allowed to write there.
 import argparse, os, pathlib, re, sys
 import beta
 from beta import NIGHTJAR, Refused, git, key, newest
-sys.path.append(str(beta.ROOT / 'tools'))
+sys.path.extend([str(beta.ROOT / 'tools'), str(beta.ROOT / 'client/scripts')])
 import nightjar_notes, beta_packages
 
 PAGE = f'https://github.com/{NIGHTJAR}'

@@ -86,7 +86,10 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $setup = Get-ChildItem build -Filter 'butterpollo-setup-*.exe' | Select-Object -First 1
           $version = $setup.BaseName -replace '^butterpollo-setup-', ''
-          if ([bool]$env:BETA_RUN -ne ($version -match '-beta\.\d+$')) { throw "${version}: only the daily beta signs a beta version, and it signs nothing else" }
+          # A manual login check discards its files, even when main carries the next beta number.
+          if (($env:BETA_RUN -or $env:KEEP -eq 'true') -and ([bool]$env:BETA_RUN -ne ($version -match '-beta\.\d+$'))) {
+            throw "${version}: only the daily beta may keep a beta version, and it signs nothing else"
+          }
           if ($env:KEEP -eq 'true') {
             # A tag alone is no release: its run may have stopped because these files were missing.
             $releases = @(gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')

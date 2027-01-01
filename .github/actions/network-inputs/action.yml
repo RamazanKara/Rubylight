@@ -8,6 +8,7 @@ runs:
     - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       id: sources
       with:
+        lookup-only: ${{ github.job == 'linux-package' && github.ref == 'refs/heads/main' }}
         enableCrossOsArchive: true
         path: |
           .network-inputs/sources.tar.gz
@@ -18,7 +19,7 @@ runs:
       shell: bash
       run: |
         mkdir -p .network-inputs
-        curl --retry 3 -fsSL -o .network-inputs/sources.tar.gz https://github.com/RamazanKara/Rubylight/releases/download/v8.3.2-beta.1/rubylight-network-sdk-sources.tar.gz || exit 0
+        curl --retry 3 -fsSL -o .network-inputs/sources.tar.gz https://github.com/RamazanKara/Rubylight/releases/download/v8.3.1/rubylight-network-sdk-sources.tar.gz
         export GOMODCACHE="$PWD/.network-inputs/go" GOTOOLCHAIN=local GOWORK=off
         cd client/protocol/traverse/tsnet
         go mod download
@@ -26,7 +27,9 @@ runs:
         git diff --exit-code -- go.mod go.sum
         test -n "$(find "$GOMODCACHE/cache/download" -name '*.zip' -size +0 -print -quit)"
         echo "complete=true" >> "$GITHUB_OUTPUT"
-    - if: steps.sources.outputs.cache-hit == 'true' || steps.seed.outputs.complete == 'true'
+    - if: >-
+        steps.seed.outputs.complete == 'true' ||
+        (steps.sources.outputs.cache-hit == 'true' && !(github.job == 'linux-package' && github.ref == 'refs/heads/main'))
       shell: bash
       run: |
         python=python3

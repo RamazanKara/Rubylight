@@ -959,6 +959,12 @@ class Signing(unittest.TestCase):
         self.assertLess(login.index("'(account)'"), login.index("'(number)'"))
         self.assertNotIn('Write-Host $env:CERTUM_TOTP_SECRET', login)
 
+    def test_failed_login_recovery_can_discard_a_numbered_build(self):
+        check = (ROOT / '.github/workflows/signing-check.yml').read_text(encoding='utf-8')
+        guard = r"if (($env:BETA_RUN -or $env:KEEP -eq 'true') -and ([bool]$env:BETA_RUN -ne ($version -match '-beta\.\d+$'))) {"
+        self.assertIn(guard + '\n            throw ', check)
+        self.assertLess(check.index(guard), check.index('Log in to SimplySign'))
+
     def test_the_certum_login_is_tried_on_a_stand_in(self):
         # The stand-in takes SimplySign's place on a runner of its own: no secrets there, nor in the job of the checks.
         text = (ROOT / '.github/workflows/developer-tools.yml').read_text(encoding='utf-8')

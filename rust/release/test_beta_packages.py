@@ -47,6 +47,27 @@ class Prepared(unittest.TestCase):
         with self.assertRaises(ValueError):
             packages.candidate(SHA)
 
+    def test_pin_only_the_matching_preparation_and_a_notes_only_child(self):
+        version = '9.0.0-beta.3'
+        receipt = packages.candidate(SHA)
+        git = {('log', '-1', '--format=%s'): packages.subject(version, receipt),
+               ('rev-parse', 'HEAD^'): SHA, ('log', '-1', '--format=%P'): SHA,
+               ('diff', '--name-only', SHA, 'HEAD'): 'RELEASE_NOTES.md'}
+        with (tempfile.TemporaryDirectory() as work,
+              patch.dict(os.environ, GITHUB_OUTPUT=str(pathlib.Path(work) / 'out')),
+              patch.object(packages.subprocess, 'check_output', lambda cmd, text: git[tuple(cmd[1:])])):
+            out = pathlib.Path(work) / 'out'
+            for args, bad in [(('log', '-1', '--format=%P'), SHA + ' ' + 'b' * 40),
+                              (('diff', '--name-only', SHA, 'HEAD'), 'RELEASE_NOTES.md\napp/build.gradle')]:
+                with patch.dict(git, {args: bad}), self.assertRaisesRegex(ValueError, 'only its release notes'):
+                    packages.pin(version)
+            for changed in [dict(run_attempt=2), dict(status='queued')]:
+                with patch.dict(self.run, changed), self.assertRaisesRegex(ValueError, 'no longer matches'):
+                    packages.pin(version)
+            self.assertFalse(out.exists())
+            packages.pin(version)
+            self.assertEqual(json.loads(out.read_text().removeprefix('prepared=')), receipt)
+
     def test_recheck_pinned_run_and_hash_before_unpacking(self):
         def download(*args, stdout, **kwargs):
             stdout.write(self.data)

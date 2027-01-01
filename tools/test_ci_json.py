@@ -466,15 +466,17 @@ class CiJsonAndDigest(unittest.TestCase):
                        conclusion='success', run_attempt=1)
         gate = dict(name='gate', databaseId=123, conclusion='success')
         local = _jobs('checks', 'windows', 'linux-package', 'installed')
-        jobs = {9: [gate, *_jobs('test', 'lint', 'linux', 'web-lint', conclusion='skipped'), *local], 8: HOST}
+        jobs = {9: [gate, *_jobs('test', 'lint', 'linux', 'web-lint', conclusion='skipped'), *local], 8: HOST, 10: TOOLS}
         url = f'https://github.com/{ci.REPO}/actions/runs/8'
 
         def replay(source, log=(f'##[notice]{sha} already passed in {url}',)):
-            return self.snapshot(host, branch='main', files=['packaging/linux/a'], jobs_by_id=jobs,
+            return self.snapshot(host, _run_item(10, 'Developer workflow checks'), branch='main',
+                                 files=['packaging/linux/a'], jobs_by_id=jobs,
                                  sources={'actions/runs/8': source}, gate_log=log)
         good = replay(earlier)
         self.assertTrue(good['ready'], good)
-        self.assertEqual(good['runs'][0]['reused_from'], dict(database_id=8, branch='wip/test', sha=sha, url=url, attempt=1))
+        windows = next(run for run in good['runs'] if run['workflow'] == 'Rubylight Windows')
+        self.assertEqual(windows['reused_from'], dict(database_id=8, branch='wip/test', sha=sha, url=url, attempt=1))
         for changes in (dict(head_sha='other'), dict(event='pull_request'), dict(head_repository=dict(full_name='fork/r')),
                         dict(path='.github/workflows/developer-tools.yml'), dict(conclusion='failure', run_attempt=2)):
             self.assertEqual(replay(dict(earlier, **changes))['readiness'], 'missing')

@@ -347,6 +347,54 @@ chmod +x "$2"/configure"""
                         if _expression(str(step.get('if', 'true')), values):
                             self.assertTrue(_expression(str(step['with'].get('lookup-only', 'false')), values))
 
+    def test_source_cache_save_and_lookup_are_limited_to_the_main_seed(self):
+        path = ci.ROOT / '.github/actions/network-inputs/action.yml'
+        lookup, seed, prepare, save = yaml.safe_load(path.read_text(encoding='utf-8'))['runs']['steps']
+        self.assertRegex(seed['run'], r'/releases/download/v\d+\.\d+\.\d+/rubylight-network-sdk-sources.tar.gz')
+        self.assertNotIn('|| exit 0', seed['run'])
+        for ref, job in [('refs/heads/main', 'linux-package'), ('refs/heads/wip/x', 'linux-package'),
+                         ('refs/pull/42/merge', 'linux-package'), ('refs/heads/main', 'ios-device')]:
+            values = {'github.ref': ref, 'github.job': job}
+            writer = ref == 'refs/heads/main' and job == 'linux-package'
+            self.assertEqual(_expression(lookup['with']['lookup-only'], values), writer)
+            self.assertEqual(_expression(seed['if'], values), writer)
+            hit = values | {'steps.sources.outputs.cache-hit': 'true'}
+            self.assertFalse(_expression(seed['if'], hit))
+            self.assertEqual(_expression(prepare['if'], hit), not writer)
+            self.assertFalse(_expression(save['if'], values))
+            complete = values | {'steps.seed.outputs.complete': 'true'}
+            self.assertTrue(_expression(prepare['if'], complete))
+            self.assertEqual(_expression(save['if'], complete), ref == 'refs/heads/main')
+
+    def test_network_archive_is_verified_and_never_used_by_a_promotable_linux_package(self):
+        import importlib.util
+        import tarfile
+        spec = importlib.util.spec_from_file_location('prepare', ci.ROOT / '.github/actions/network-inputs/prepare.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory() as work, contextlib.chdir(work):
+            downloads = pathlib.Path('.network-inputs')
+            downloads.mkdir()
+            source = downloads / 'sources.tar.gz'
+            with tarfile.open(source, 'w:gz') as archive:
+                for name, body in [('upstream/REVISIONS', b'revision'), ('build.py', b'REVISION = "abc"')]:
+                    info = tarfile.TarInfo('network-sdk-sources/libzt/' + name)
+                    info.size = len(body)
+                    archive.addfile(info, io.BytesIO(body))
+            with self.assertRaisesRegex(ValueError, 'Wrong network source'):
+                module.prepare(downloads, pathlib.Path(work), io.StringIO())
+            env = pathlib.Path(work) / 'environment'
+            env.touch()
+            with (mock.patch.object(module, 'SOURCE_SHA256', hashlib.sha256(source.read_bytes()).hexdigest()),
+                  mock.patch.dict(os.environ, GITHUB_JOB='linux-package', GITHUB_REF='refs/heads/main',
+                                  GITHUB_ENV=str(env), RUNNER_TEMP=work)):
+                module.main()
+                self.assertEqual(env.read_text(), '')
+                os.environ['GITHUB_REF'] = 'refs/heads/wip/test'
+                module.main()
+                self.assertIn('RUBYLIGHT_CI_LIBZT_REVISION=abc', env.read_text())
+                self.assertIn('GOPROXY=file:', env.read_text())
+
     def test_network_input_cache_is_limited_to_validation_jobs(self):
         action = './.github/actions/network-inputs'
         users = set()
@@ -658,6 +706,11 @@ chmod +x "$2"/configure"""
                         self.assertEqual(run_detect('push', push_before=code_sha)[0], 'true')
                         self.assertEqual(run_detect('push', push_before='0' * 40)[0], 'true')
                         _git(repo, 'update-ref', 'refs/remotes/origin/main', main_sha)
+
+    def test_package_only_cuts_get_both_required_main_checks(self):
+        for path in ('packaging/linux/a', 'packaging/debian/a', 'packaging/dkms/a', 'kernel/rubylight-vdisplay/a',
+                     'third-party/a', '.signpath/a', 'rust/drivers/a'):
+            self.assertLessEqual({'host', 'tools'}, set(ci.expected('main', [path])), path)
 
     def test_developer_tools_watches_workflows_and_caches_pip(self):
         dt = yaml.safe_load((ci.ROOT / '.github/workflows/developer-tools.yml').read_text(encoding='utf-8'))

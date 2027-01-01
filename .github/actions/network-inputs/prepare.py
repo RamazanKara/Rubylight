@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import tarfile
 
-SOURCE_SHA256 = '4e25f8bc6c98012ef73d39bad90daace1762e63054506eb3fd4697078471ba07'
+SOURCE_SHA256 = 'f9ae41528ef30cef8c228902c9fbf371f2e9664e13ab61756fcac011080fac74'
 
 
 def prepare(downloads, temp, env):
@@ -30,10 +30,14 @@ def prepare(downloads, temp, env):
     print(f'RUBYLIGHT_CI_LIBZT_REVISION={revision}', file=env)
 
 
-if __name__ == '__main__':
+def main():
     # A default-branch Linux package can later be promoted. It seeds the
     # source cache but always uses its ordinary build environment.
     seed = os.environ['GITHUB_JOB'] == 'linux-package' and os.environ['GITHUB_REF'] == 'refs/heads/main'
     output = os.devnull if seed else os.environ['GITHUB_ENV']
     with open(output, 'a', encoding='utf-8') as env:
         prepare(Path('.network-inputs'), Path(os.environ['RUNNER_TEMP']), env)
+
+
+if __name__ == '__main__':
+    main()

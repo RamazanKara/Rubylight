@@ -38,6 +38,7 @@ mod private_pad;
 mod touch_pen;
 mod unseen_pads;
 mod usbip_pad;
+mod usbip_started;
 mod vhf_input;
 mod vigem;
 mod virtual_hid;

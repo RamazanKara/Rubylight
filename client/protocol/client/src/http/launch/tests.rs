@@ -13,7 +13,9 @@ fn targeted_quit_is_negotiated_and_separate_streams_keep_their_own_scope() {
         };
         let field = format!("<GameQuitTarget>{identity}</GameQuitTarget>");
         let accepted = reply(&field, true);
-        assert!(accepted.targeted_quit);
+        assert!(accepted.targeted_quit && !accepted.desktop);
+        // A guest of the desktop hears it too, without a target to quit.
+        assert!(reply("<GameIsDesktop>1</GameIsDesktop>", true).desktop);
         assert_eq!(accepted.game_target.unwrap().to_string(), identity);
         for omitted in [
             "",
@@ -349,6 +351,21 @@ fn motion_cover_is_asked_only_by_a_picture_stream_of_a_host_that_offers_it() {
         assert_eq!(asked.query(&caps, false), request().query(&caps, false));
     }
     assert!(!request().query(&offered, false).contains("rlMotionCover"));
+}
+
+#[test]
+fn a_launch_names_the_start_its_usb_devices_came_under() {
+    let caps = rubylight();
+    let brings = LaunchRequest {
+        usb_start: Some("a1b2".into()),
+        ..request()
+    };
+    assert_eq!(
+        brings.query(&caps, false),
+        request()
+            .query(&caps, false)
+            .replace("&corever=1", "&rlUsbStart=a1b2&corever=1")
+    );
 }
 
 #[test]
@@ -830,6 +847,7 @@ fn launch_replies() {
         Some(Launched {
             game_target: None,
             targeted_quit: false,
+            desktop: false,
             stream_address: None,
             rtsp_session_url: Some("rtspenc://10.0.0.2:48010".into()),
             warning: None,

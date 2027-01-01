@@ -38,9 +38,6 @@ use std::{
 pub mod requester;
 pub use requester::{Failure, Progress, RelayInfo, RequestConfig, request_wake};
 
-/// STUN again this often, as the internet play host does.
-const STUN_EVERY: Millis = 5 * 60_000;
-const STUN_RETRY: Millis = 30_000;
 /// Republish a relay record this often, well inside OpenDHT's 10-minute `USER_DATA` expiration.
 pub const PUBLISH_EVERY: Millis = 5 * 60_000;
 const PUBLISH_RETRY: Millis = 60_000;
@@ -233,6 +230,14 @@ pub struct RelayStatus {
     pub published: usize,
     /// The last request's PC, unix time and outcome.
     pub last_wake: Option<(String, u64, Status)>,
+}
+
+impl RelayStatus {
+    /// Whether devices on many other networks, mobile data above all, cannot reach this relay:
+    /// its router gives each destination another port, and it has no IPv6 address either.
+    pub fn hard_to_reach(&self) -> bool {
+        self.nat == Nat::Symmetric && !self.public.iter().any(SocketAddr::is_ipv6)
+    }
 }
 
 struct DeviceState {
@@ -726,19 +731,25 @@ impl WakeRelayPeer {
 
     fn run(&self) {
         let mut next_stun: Millis = 0;
+        let mut stun_failures = 0;
+        let mut quiet = false;
         while !self.stopped() {
             let now = self.shared.node.now();
+            // The internet is back: the public address may be another one now.
+            if std::mem::replace(&mut quiet, self.shared.node.is_quiet()) && !quiet {
+                next_stun = now;
+            }
             if now >= next_stun && !self.shared.config.stun_servers.is_empty() {
-                next_stun = now
-                    + if self.discover() {
-                        STUN_EVERY
-                    } else {
-                        STUN_RETRY
-                    };
+                // As often as the internet play host does.
+                let (delay, failures) =
+                    crate::host::stun_retry_delay(self.discover(), stun_failures);
+                next_stun = now + delay;
+                stun_failures = failures;
+                quiet = self.shared.node.is_quiet();
             }
             self.serve_devices();
             self.drive_paths();
-            thread::sleep(Duration::from_millis(100));
+            thread::sleep(self.shared.node.wait(100));
         }
     }
 
@@ -792,5 +803,7 @@ impl WakeRelayPeer {
 
 mod worker;
 
+#[cfg(test)]
+mod load_tests;
 #[cfg(test)]
 mod tests;

@@ -141,6 +141,7 @@ impl App {
             }
             Command::WantFacts(games) => self.hosts.want_facts(games),
             Command::StoreFacts { id, fetch } => self.hosts.store_lookup(id, fetch),
+            Command::IgdbFacts(game) => self.hosts.igdb_lookup(game),
             Command::Power(offer) => {
                 // One at a time: a second confirm while logind waits on its password is dropped.
                 if self.power_request.is_none() {
@@ -481,6 +482,8 @@ impl App {
             }
             Command::InstallUpdate { host } => self.hosts.install_update(host),
             Command::SetUpUsb { host } => self.hosts.set_up_usb(host),
+            Command::LookAtUsb => self.look_at_usb(),
+            Command::PrepareUsb { at } => self.prepare_usb(at),
             Command::GiveUsbDevicesBack => {
                 #[cfg(windows)]
                 nightjar_desktop_media::usb_windows::give_back_in_background();

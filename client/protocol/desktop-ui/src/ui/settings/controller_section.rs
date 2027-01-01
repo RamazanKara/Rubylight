@@ -920,8 +920,8 @@ fn controller_rows(
             |ui, s| toggle(ui, &mut s.disable_ui_gamepad),
         );
     }
-    // How the stream menu opens and what it holds, as Android's Stream menu group. Android's
-    // floating menu button has no desktop row: a window has a pointer and keys to open the menu.
+    // How the stream menu opens and what it holds, as Android's Stream menu group. The
+    // on-screen menu button is under Streaming here.
     rows.group(en("Control Center"));
     let editor = ui.make_persistent_id("settings-control-center-editor");
     let mut expanded = ui.data(|d| d.get_temp::<bool>(editor).unwrap_or_default());
@@ -981,13 +981,24 @@ fn controller_rows(
         |ui, s| toggle(ui, &mut s.controller_audio),
     );
     rows.always();
+    if rows.layer.is_none() {
+        setting_row(
+            ui,
+            s,
+            rows,
+            &["usb_ask"],
+            "Ask about USB devices",
+            "Asks once whether to use a wheel, pedals, a flight stick or a drawing tablet on the PC when you plug it in. Turn it off to choose only in the list of USB devices.",
+            |ui, s| toggle(ui, &mut s.usb_ask),
+        );
+    }
     setting_row(
         ui,
         s,
         rows,
         &["usb_auto_forwarding"],
         "Automatic USB forwarding",
-        "Attach devices marked Automatic when the stream starts or you plug them in. Turn this off to keep them here and attach them by hand.",
+        "Devices that come along by themselves go to the PC when the stream starts or you plug them in. Turn this off to keep them here and choose in the list of USB devices.",
         |ui, s| toggle(ui, &mut s.usb_auto_forwarding),
     );
 }

@@ -157,8 +157,11 @@ fn a_mapping_left_by_another_host_on_this_pc_is_not_a_conflict() {
     ));
 }
 #[tokio::test]
-#[ignore = "listens on every interface; Windows Firewall asks again for every new test binary"]
 async fn dual_stack_listener_accepts_ipv4_and_ipv6_loopback() {
+    if !crate::state::test_support::may_listen_everywhere() {
+        println!("not listening on every address: Windows Firewall would ask");
+        return;
+    }
     let listener = tcp("[::]:0".parse().unwrap()).unwrap();
     let port = listener.local_addr().unwrap().port();
     for address in [format!("127.0.0.1:{port}"), format!("[::1]:{port}")] {

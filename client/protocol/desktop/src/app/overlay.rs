@@ -4,6 +4,7 @@
 //! Control Center (`control_center.rs` hosts it).
 
 use super::*;
+use nightjar_policy::launch::Leaving;
 
 pub(super) const NATIVE_NOTE: &str = crate::strings::en(
     "Your graphics chip now decodes the video directly. If the picture looks wrong, open the Control Center and turn this off.",
@@ -563,6 +564,8 @@ pub(crate) struct StreamOverlay {
     pub(crate) split_selector: Option<ui::split_screen::SelectorView>,
     /// Its Done was clicked.
     pub(crate) split_selector_done: bool,
+    /// The question about a USB device that was plugged in during the stream (`app::usb_plugged`).
+    pub(crate) usb: super::usb_plugged::OverStream,
     /// What the starting side's PC asks first, and the half that asks it (`app::split`).
     pub(crate) split_question: Option<(SDL_FRect, ui::split_screen::QuestionView)>,
     /// Its answer, clicked.
@@ -593,8 +596,9 @@ pub(crate) struct StreamOverlay {
     pub(crate) session_page_requested: bool,
     pub(crate) pending_exit: Option<page_hosts::PendingExit>,
     pub(crate) session_snapshot: page_hosts::SessionSnapshot,
-    /// The launch option for this game, including CLI and secondary display policy.
-    pub(crate) disconnect_quits: bool,
+    /// What Leave leaves: the PC's desktop, or a game that the launch option (the CLI's and the secondary
+    /// display's policy included) quits too.
+    pub(crate) leaving: Leaving,
     /// The held buttons while the menu is open, for its show/hide combo (`menu_combo::Gate`).
     pub(crate) menu_gate: nightjar_policy::controller::menu_combo::Gate,
     /// The game's cover from the launcher's PC, while the launch curtain is down.
@@ -609,7 +613,7 @@ pub(crate) struct StreamOverlay {
     /// Launcher UI zoom and Control Center scale in percent (0 = Auto), synced from launcher settings.
     pub(crate) ui_zoom: u32,
     pub(crate) control_center_scale: u32,
-    /// Optional draggable translucent ruby orb that opens the Control Center on click.
+    /// Optional draggable translucent orb that opens the Control Center on click.
     pub(crate) floating_orb: ui::stream_hud::FloatingOrbState,
     /// The magnifier's lens. It stays from stream to stream: a reconnect finds it open.
     pub(crate) magnifier: magnifier::StreamMagnifier,
@@ -1779,7 +1783,10 @@ pub(crate) fn draw_overlay(
         overlay.radial_wheel.is_overlay_visible() && !s.menu_visible && curtain.is_none();
     let audio_muted_badge = !s.menu_visible && s.local_audio_available() && s.stream_muted();
     s.set_interactive_hud_visible(
-        overlay.pc_keyboard.visible || radial_visible || overlay.split_panel_shown(),
+        overlay.pc_keyboard.visible
+            || radial_visible
+            || overlay.split_panel_shown()
+            || overlay.usb.asks(),
         agent_banner_shown,
     );
     // The picture is on a connected monitor: this screen says what it is for.
@@ -1808,6 +1815,7 @@ pub(crate) fn draw_overlay(
         && !radial_visible
         && !audio_muted_badge
         && !overlay.split_panel_shown()
+        && !overlay.usb.asks()
         && other_hud.is_none()
         && overlay.split_connecting.is_none()
         && !touchpad_text
@@ -1859,6 +1867,11 @@ pub(crate) fn draw_overlay(
             .map(|touch| nightjar_policy::overlay::Center::on(&on, scale, touch));
         ui::control_center::set_close(&gui.ctx, center.is_some_and(|center| center.close));
         let zoom = gui.follow_overlay_zoom(window, overlay.ui_zoom, center.map(|c| c.zoom));
+        // The round button stays as large as it is over the stream, and where it is.
+        overlay.floating_orb.scale = match center {
+            Some(_) => crate::gui::Gui::overlay_zoom(window, overlay.ui_zoom) / zoom.max(0.1),
+            None => 1.0,
+        };
         overlay.stats_on = Some(on);
         overlay.zoom_key = Some(zoom_key);
         overlay.cached_zoom_factor = Some(zoom);
@@ -1894,12 +1907,19 @@ pub(crate) fn draw_overlay(
     let visible = s.overlay_visible;
 
     // Screen readers get the menu, PC keyboard, Radial Wheel, and Remote Input screen, not every stats frame.
-    gui.set_readable(s.menu_visible || input_only || overlay.pc_keyboard.visible || radial_visible);
+    gui.set_readable(
+        s.menu_visible
+            || input_only
+            || overlay.pc_keyboard.visible
+            || radial_visible
+            || overlay.usb.asks(),
+    );
     // The menu and the screens that take input always run egui. The overlay repaints the shapes it
     // drew while what it shows is unchanged: its lines change once a second, not every present.
     let live = s.menu_visible
         || leaving
         || overlay.split_panel_shown()
+        || overlay.usb.asks()
         || overlay.split_connecting.is_some()
         || audio_only
         || input_only
@@ -1983,6 +2003,7 @@ pub(crate) fn draw_overlay(
                 overlay.split_answer = Some(answer);
             }
         }
+        overlay.usb.draw(&ctx);
         // A screenshot leaves the lens out, as the picture does (`render::lens`).
         if !s.capture_wanted {
             overlay.magnifier.draw(&ctx);
@@ -2077,12 +2098,17 @@ pub(crate) fn draw_overlay(
                 );
             });
         }
+        // The window may have changed its size since the round button opened the Control Center.
+        if s.menu_visible && overlay.menu.center.dropped() {
+            let button = ui::stream_hud::orb_place(&ctx, &mut overlay.floating_orb);
+            overlay.menu.center.drop_from(button);
+        }
         if s.menu_visible && overlay.session_page.is_some() {
             // The page stands in the Control Center's frame, as a page a card opened does.
             let lines = page_hosts::connection_lines(s, &overlay.session_link);
             let hints = overlay.session_snapshot.hints(s.host_id);
             let target = s.quit_target();
-            let disconnect_quits = overlay.disconnect_quits;
+            let leaving = overlay.leaving;
             let mut outcome = session_ui::Outcome::Stay;
             if let Some(mut page) = overlay.session_page.take() {
                 control_center::show_page(
@@ -2095,7 +2121,7 @@ pub(crate) fn draw_overlay(
                     &title,
                     |ui| {
                         outcome =
-                            session_ui::show(ui, &mut page, &lines, hints, &target, disconnect_quits);
+                            session_ui::show(ui, &mut page, &lines, hints, &target, leaving);
                     },
                 );
                 overlay.session_page = Some(page);
@@ -2359,7 +2385,7 @@ pub(crate) fn draw_overlay(
                 controller_mouse_active: pads.mouse_active(),
                 controller_mouse_available: s.controller_mouse_offered(pads),
                 screenshot_available: control_center::screenshot_available(s),
-                disconnect_quits: overlay.disconnect_quits,
+                leaving: overlay.leaving,
                 virtual_keyboard_visible: overlay.pc_keyboard.visible,
                 stats_overlay_visible: s.overlay_visible,
                 dvr_available: s.dvr_menu().is_some_and(|entries| entries[0].enabled),
@@ -2394,6 +2420,10 @@ pub(crate) fn draw_overlay(
         {
             overlay.floating_orb.reset_interaction();
             s.toggle_menu(window, pads);
+            if s.menu_visible {
+                let button = ui::stream_hud::orb_place(&ctx, &mut overlay.floating_orb);
+                overlay.menu.center.drop_from(button);
+            }
         }
     });
     if (!floating_orb_shown && overlay.floating_orb.reset_interaction())
@@ -2402,7 +2432,12 @@ pub(crate) fn draw_overlay(
         gui.pointer_gone();
         s.needs_redraw = true;
     }
-    if s.menu_visible || overlay.menu_was_visible || overlay.pc_keyboard.visible || radial_visible {
+    if s.menu_visible
+        || overlay.menu_was_visible
+        || overlay.pc_keyboard.visible
+        || radial_visible
+        || overlay.usb.asks()
+    {
         gui.platform(window, &output.platform_output);
     }
     if std::mem::take(&mut overlay.open_soft_keyboard) {

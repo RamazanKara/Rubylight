@@ -267,6 +267,12 @@ pub const CAP_DIRECT_RGB: u32 = 1 << 10;
 /// [`InfoReply::caps`]: [`IOCTL_ADD_SIZES`] creates a monitor that lists sizes the host names, so
 /// no further size needs another driver. A host leaves its player's sizes out without this bit.
 pub const CAP_OWN_SIZES: u32 = 1 << 11;
+/// [`InfoReply::caps`]: a ring of converted pictures may skip those a display delivers faster than
+/// the stream (`ring::W_STREAM_RATE_MHZ`), because the driver converts the one on which motion stops
+/// by itself. A driver that skips without this bit asks the host to have it drawn again, which meant
+/// a repaint of every window on the PC. A host leaves such a driver without the stream's rate, and
+/// it converts every picture.
+pub const CAP_LAST_PICTURE: u32 = 1 << 12;
 
 /// [`IOCTL_GET_INFO`] reply.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

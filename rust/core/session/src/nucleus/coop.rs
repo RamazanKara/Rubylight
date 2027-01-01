@@ -291,15 +291,32 @@ impl Session {
         self.kicked.iter().map(String::as_str)
     }
 
-    /// Nucleus started the instances; `windows` in slot order.
-    pub fn running(&mut self, windows: &[Option<u64>]) {
+    /// The instances' `windows` so far, in slot order. A player whose window
+    /// is there plays while Nucleus still starts the others, which takes
+    /// minutes with a slow game (#516).
+    pub fn show(&mut self, windows: &[Option<u64>]) {
         if self.ended() {
             return;
         }
         for (slot, window) in self.slots.iter_mut().zip(windows) {
             slot.window = *window;
         }
+    }
+
+    /// Nucleus started the instances; `windows` in slot order.
+    pub fn running(&mut self, windows: &[Option<u64>]) {
+        if self.ended() {
+            return;
+        }
+        self.show(windows);
         self.phase = Phase::Running;
+    }
+
+    /// Whether a player has their game: seated, with its window there.
+    pub fn plays(&self) -> bool {
+        self.slots
+            .iter()
+            .any(|slot| slot.seat.is_some() && slot.window.is_some())
     }
 
     /// End the session; the first reason stays.

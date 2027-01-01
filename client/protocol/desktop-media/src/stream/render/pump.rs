@@ -270,18 +270,21 @@ impl Streaming {
         if let Some(why) = usb_refused {
             eprintln!("nightjar: no USB devices are offered: {why}");
         }
+        let ahead = shared.take_usb_ahead(offer);
         let usb = if offer.availability.is_supported() {
             lock(&shared.host_client).clone()
         } else {
             None
         }
         .map(|host| {
-            crate::usb::Panel::new(
-                session.usb_forwarder(host, || {}),
-                settings.usb_auto_forwarding,
-                settings.usb_auto.clone(),
-                settings.usb_ignored.clone(),
-            )
+            ahead.unwrap_or_else(|| {
+                crate::usb::Panel::new(
+                    session.usb_forwarder(host, || {}),
+                    settings.usb_auto_forwarding,
+                    settings.usb_auto.clone(),
+                    settings.usb_ignored.clone(),
+                )
+            })
         });
         (usb, usb_refused)
     }

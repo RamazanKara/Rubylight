@@ -162,7 +162,8 @@ All paths start with `/api/native/v1`. "Owner" means the caller owns the current
 | POST | `/stream/doctor/apply` `{"action", "remedy", "trial_id"?}` | Launch, the stream's owner | DoctorSnapshot after it. 409 `no_session` or `not_session_owner`, 422 `not_writable` (`message` says why) or `invalid_value` |
 | GET | `/usb/setup` | any paired device | UsbSetup: where the PC stands with USB devices (see [USB forwarding](#usb-forwarding)) |
 | POST | `/usb/setup`, no body or `{}` | the owner's own device that may use USB devices | UsbSetup: 200 when ready, 202 while the driver is being installed. 403 `usb_disabled`, 409 `host_in_use`, 400 `invalid_request`, 503 `temporarily_unavailable` |
-| GET | `/usb/tunnel` | `usb`, a token from `0x553A` | 101, then USB/IP (feature `usb`, see [USB forwarding](#usb-forwarding)) |
+| POST | `/usb/attach` `{"start", "message"?}` | any paired device; the answer says what it may not | UsbAttachAnswer: a `0x553A` message for the stream this device is about to start (see [USB forwarding](#usb-forwarding)). 409 `host_in_use` |
+| GET | `/usb/tunnel` | `usb`, a token from `0x553A` or `/usb/attach` | 101, then USB/IP (feature `usb`, see [USB forwarding](#usb-forwarding)) |
 
 Permission bits are the existing ones: List `1 << 24`, View `1 << 25`, Launch `1 << 26`, Upload files `1 << 18`, Download files `1 << 19`. Host control and Approve new devices are separate per-device flags (see below).
 
@@ -894,6 +895,8 @@ A paired HTTPS `/serverinfo` reply can offer `GameQuitTarget` to devices with La
 
 Keep the target shown on Home through the confirmation and any PIN prompt. For an active stream use the successful launch or resume reply. A missing or malformed target on a supporting host disables Quit for that stream. For a co-op or isolated game the host returns `42.30e6ba23-1050-46c1-8c28-994183afe3e0.stream`. The middle part identifies the stream that owns the slot. The paired device can quit that game after the stream ends, until a reconnect replaces its launch ID. For native Quit, use that ID as `generation`, set `returns` to zero and include `"separate":true`. A bare `separate` denotes a secondary role and grants no Quit. Use Leave and restore PC only for a verified foreground target. Neither `/session/end` nor `/session/disconnect` closes a background game. Clients with neither a serverinfo offer nor the native capability keep their previous behavior.
 
+An entry that starts nothing, such as Desktop, has no game to quit. A paired HTTPS `/serverinfo` reply then has `<GameIsDesktop>1</GameIsDesktop>` beside a `currentgame` that names it, the successful launch or resume reply has it for the stream, and `/applist` marks the entry with `<IsDesktop>1</IsDesktop>`. The entry's configuration decides: one with a command, a game, its own preparation commands or a PC command with an undo is an app to quit. A detached command makes one too, except in an entry named Desktop, where it is a helper. Without these fields a client treats the app as a game. Quitting it still ends the session, and Nightjar calls that **End session**.
+
 When native capabilities include `session.targeted_quit`, send `{"app_id":42,"generation":"30e6ba23-1050-46c1-8c28-994183afe3e0","returns":2}` to `POST /session/quit-game`. A device with Launch alone can use the paired GameStream HTTPS request `GET /cancel-game?target=<value>`. Success requires both `<cancel>1</cancel>` and the matching `GameQuitTarget` in the reply. A previous game can already be back by the time the reply arrives. Never retry a targeted request as an unconditional `/cancel` or `/session/close-game`. The original endpoints on older hosts ignore additional arguments, so both new operations use distinct paths.
 
 ### Leave and restore PC (`session.targeted_end`)
@@ -1052,7 +1055,7 @@ Feature `usb` is listed while USB devices are on at the host (`usb_forwarding`, 
 
 `usb` is a boolean in `permissions`, missing from older hosts and then `false`. It is not a `perm` bit. It follows the owner's answer for the device, `"allow_usb"` in the device's `extra` map, which only the admin console sets: `/api/clients/update` accepts `true`, `false` or `null`, and only a JSON `true` is a yes. Without an answer (`null` or missing), a device the owner paired has it exactly while it has both Keyboard and Mouse. Devices that came by an invite, guests and browsers never have it without a `true`, and then only together with Keyboard and Mouse. A change that takes it away disconnects the device, as removing `perm` bits does.
 
-**Where the PC stands.** The capabilities have `"usb": {"version": 2, "state": "…"}` on hosts that can take USB devices; older hosts and macOS have no `usb` there. Clients show what is missing by `state`:
+**Where the PC stands.** The capabilities have `"usb": {"version": 3, "state": "…"}` on hosts that can take USB devices; older hosts and macOS have no `usb` there. Clients show what is missing by `state`:
 
 | `state` | Meaning |
 |---|---|
@@ -1080,14 +1083,17 @@ Take an unknown `state` as if it were missing and go by the feature and the perm
 |---|---|---|---|
 | GET | `/usb/setup` | any paired device | UsbSetup |
 | POST | `/usb/setup` | the owner's own device with `usb` | UsbSetup |
+| POST | `/usb/attach` | any paired device | UsbAttachAnswer |
 | GET | `/usb/tunnel` | `usb`, a token | 101, then USB/IP |
 
-- The USB tunnel is a request with `Connection: Upgrade`, `Upgrade: rubylight-usbip/1` and `X-Rubylight-Usb-Token` (32 hex digits). The token comes from control message `0x553A` ([control messages](control-messages.md#0x553a-usb-forwarding)): it is good once, for 30 s, and only for the device that asked for it. After `101 Switching Protocols` the connection carries standard USB/IP, with the client as the USB/IP server. The host relays it to its driver over 127.0.0.1, checking every message against what the driver asked, so no USB/IP port is reachable from the network and a client can't hand the driver malformed USB/IP. It also reads the device's own descriptors on the way: a network adapter ends the attachment with reason `9` unless `usb_network_adapters` is on, whatever the client said about the device. A missing token or `Upgrade` is `invalid_request`, and an unknown, expired, already used or another device's token `not_found`.
+- The USB tunnel is a request with `Connection: Upgrade`, `Upgrade: rubylight-usbip/1` and `X-Rubylight-Usb-Token` (32 hex digits). The token comes from control message `0x553A` ([control messages](control-messages.md#0x553a-usb-forwarding)) or from `POST /usb/attach`: it is good once, for 30 s, and only for the device that asked for it. After `101 Switching Protocols` the connection carries standard USB/IP, with the client as the USB/IP server. The host relays it to its driver over 127.0.0.1, checking every message against what the driver asked, so no USB/IP port is reachable from the network and a client can't hand the driver malformed USB/IP. It also reads the device's own descriptors on the way: a network adapter ends the attachment with reason `9` unless `usb_network_adapters` is on, whatever the client said about the device. A missing token or `Upgrade` is `invalid_request`, and an unknown, expired, already used or another device's token `not_found`.
+- `POST /usb/attach` (`usb.version` 3) attaches devices before the game starts, because many games look for a wheel only once. `start` is a name the client gives this start, 1 to 32 letters or digits, and `/launch` or `/resume` carries it as `rlUsbStart`; `message` is one `0x553A` message as an array of bytes, or missing to ask only for news. `{"messages": [[…]]}` has the host's messages since the last request, the same ones a stream would carry, under the same checks: `TUNNEL_READY`, or a `STATUS` with the reason it is refused. Then the client opens the tunnel as usual and calls `/launch` or `/resume`; the stream of that launch takes over what is attached under the same `request_id`s, and every message after that travels on `0x553A`. A message for the same `start` that arrives once the stream runs belongs to that stream too, and a launch without the name takes nothing over. A new `start` gives back what an older one brought. Without a stream the devices go back 30 seconds after the last request that asked for one, or after the last launch that brought no stream; a launch that is still preparing keeps them. An `ATTACH_REQUEST` from a device that would join another player's game is `host_in_use`, because that player is asked first: the client sends it again on `0x553A` once its stream runs. A client with nothing to bring sends nothing here.
 - An attachment ends with the client's own DETACH, the console's detach (`POST /api/usb/detach`), either end closing the tunnel, the stream ending, or the device disconnecting. The client hears why on `0x553A`, unless it is the one that disconnected.
 
 | HTTP | `code` | When |
 |---|---|---|
 | 403 | `usb_disabled` | USB devices are off at the host, or the device has no `usb` permission |
+| 409 | `host_in_use` | `POST /usb/attach`: the device would join another player's game, who is asked first |
 | 409 | `usb_limit` | The host already forwards as many devices as it allows |
 
 ## Stream DVR (`stream.dvr`)
@@ -1267,7 +1273,7 @@ Modules (serde shapes as in the examples above, all `snake_case`; the source is 
 | `curtain` | `LaunchCurtainSnapshot`, `CurtainPhase`, `CurtainPrompt`, `CurtainDismissRequest` |
 | `hub` | `HubSnapshot`, `HubCapabilitiesSnapshot`, `CoverEntry`, `SyncProfile`, `ProfileScope`, `NetworkMatcher`, `StreamProfileSpec`, `DisplayMatcher`, `InputDeckSummary`, `HostOverrideSummary`, `ProfileWrite`, `ProfileDeleteResult` |
 | `workstation_agent` | `PATH`, `MAX_AUDIT_TAIL`, `WorkstationAgentStatus`, `WorkstationAgentState`, `WorkstationAgentAuditRow`, `WorkstationAgentAction`, `WorkstationAgentActionRequest` |
-| `usb` | `TUNNEL_PATH`, `UPGRADE`, `TOKEN_HEADER`, `TOKEN_BYTES`, `TOKEN_TTL_SECS` |
+| `usb` | `TUNNEL_PATH`, `UPGRADE`, `TOKEN_HEADER`, `TOKEN_BYTES`, `TOKEN_TTL_SECS`, `ATTACH_PATH`, `ATTACH_VERSION`, `AHEAD_SECS`, `START_OPTION`, `UsbAttach`, `UsbAttachAnswer`, `UsbSetup` |
 | `error` | `ErrorBody`, `ApiError`, `ErrorCode` with `ErrorCode::status()`, the table in [Errors](#errors) |
 
 ## Host Hub Sync (`hub.sync`)

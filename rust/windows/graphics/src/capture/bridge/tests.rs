@@ -146,6 +146,7 @@ fn helper_receives_only_capture_settings_and_no_host_secrets_or_commands() {
         wake: 0x1234,
         window: None,
         refused_before: false,
+        gpu: (0x10ae5, 0),
     };
     let encoded = serde_json::to_vec(&message).unwrap();
     assert!(encoded.len() < crate::user_helper::MESSAGE_LIMIT);
@@ -165,6 +166,7 @@ fn a_window_rides_the_start_message_and_displays_send_what_they_did() {
         wake: 7,
         window,
         refused_before: false,
+        gpu: (0x10ae5, 0),
     };
     // A display's start message has no window key, as before.
     let display = serde_json::to_string(&start(None)).unwrap();
@@ -209,6 +211,7 @@ fn shared_descriptors_must_match_the_supported_bounded_texture_contract() {
 #[test]
 fn textures_that_did_not_open_report_the_helpers_own_error() {
     let denied = || anyhow::anyhow!("Access is denied. (0x80070005)");
+    let cards = ("Card A (00000000:00010ae5)", "Card B (00000000:00010b0c)");
     let resized = super::Reply::Error {
         message: "the game window was resized from 1920x1080 to 2400x1080; reopening its capture"
             .into(),
@@ -217,17 +220,23 @@ fn textures_that_did_not_open_report_the_helpers_own_error() {
     assert_eq!(
         format!(
             "{:#}",
-            super::helper_ended(denied(), vec![super::Reply::Alive, resized], true)
+            super::helper_ended(denied(), vec![super::Reply::Alive, resized], true, cards)
         ),
         "WGC helper: the game window was resized from 1920x1080 to 2400x1080; reopening its capture"
     );
     assert_eq!(
-        format!("{:#}", super::helper_ended(denied(), Vec::new(), true)),
+        format!(
+            "{:#}",
+            super::helper_ended(denied(), Vec::new(), true, cards)
+        ),
         "WGC helper exited before its textures were opened: Access is denied. (0x80070005)"
     );
     assert_eq!(
-        format!("{:#}", super::helper_ended(denied(), Vec::new(), false)),
-        "WGC helper textures did not open: Access is denied. (0x80070005)"
+        format!(
+            "{:#}",
+            super::helper_ended(denied(), Vec::new(), false, cards)
+        ),
+        "WGC helper textures did not open (the host is on Card A (00000000:00010ae5), the helper on Card B (00000000:00010b0c)): Access is denied. (0x80070005)"
     );
 }
 #[test]
@@ -268,4 +277,128 @@ fn set_cursor_capture_request_round_trips() {
             Request::SetCursorCapture { enabled: v } if v == enabled
         ));
     }
+}
+
+/// #516: a laptop with two graphics cards. The host names its card, so the helper has none to
+/// choose; the start message of another version is refused by its version, not by its shape.
+#[test]
+fn the_start_message_names_the_hosts_card() {
+    let start = Request::Start {
+        version: VERSION,
+        name: r"\\.\DISPLAY2".into(),
+        hdr: false,
+        config: Config::default(),
+        wake: 7,
+        window: Some(0x2056c),
+        gpu: (0x10ae5, -1),
+        refused_before: false,
+    };
+    let Request::Start { gpu, .. } =
+        serde_json::from_str(&serde_json::to_string(&start).unwrap()).unwrap()
+    else {
+        panic!("not a start message");
+    };
+    assert_eq!(gpu, (0x10ae5, -1));
+    let old =
+        r#"{"type":"Start","version":3,"name":"d","hdr":false,"config":{"values":{}},"wake":7}"#;
+    let Request::Start { version, .. } = serde_json::from_str(old).unwrap() else {
+        panic!("not a start message");
+    };
+    assert_ne!(version, VERSION);
+}
+
+/// One end of a helper pipe inside this process.
+struct End(
+    std::sync::Mutex<std::sync::mpsc::Sender<Vec<u8>>>,
+    std::sync::Mutex<std::sync::mpsc::Receiver<Vec<u8>>>,
+);
+impl End {
+    fn pair() -> (Self, Self) {
+        let (to_helper, from_host) = std::sync::mpsc::channel();
+        let (to_host, from_helper) = std::sync::mpsc::channel();
+        (
+            Self(to_helper.into(), from_helper.into()),
+            Self(to_host.into(), from_host.into()),
+        )
+    }
+}
+impl HelperPipe for End {
+    fn connected(&self, _pid: u32) -> Result<bool> {
+        Ok(true)
+    }
+    fn send_bytes(&self, bytes: &[u8]) -> Result<()> {
+        Ok(self.0.lock().unwrap().send(bytes.to_vec())?)
+    }
+    fn receive_bytes(&self) -> Result<Option<Vec<u8>>> {
+        Ok(self.1.lock().unwrap().try_recv().ok())
+    }
+}
+
+/// #516: the host on another card than the one the helper would choose, as on a laptop with two.
+/// Windows' software card stands in for the second one. The helper's textures open on the host's
+/// card, and a device on the other card is refused them as the report's log says.
+#[test]
+#[ignore = "opens a brief WGC session on the signed-in user's desktop"]
+fn the_helper_captures_on_the_hosts_card() -> Result<()> {
+    let _com = ComGuard::new()?;
+    let name = crate::capture::primary_display().context("no display")?;
+    // SAFETY: the factory is a live COM object; WARP's adapter and its description are owned.
+    let warp = unsafe {
+        CreateDXGIFactory1::<IDXGIFactory4>()?
+            .EnumWarpAdapter::<IDXGIAdapter1>()?
+            .GetDesc1()?
+            .AdapterLuid
+    };
+    let host = Device::for_display_on(&name, (warp.LowPart, warp.HighPart))?;
+    let other = Device::for_display(&name, "", "")?;
+    ensure!(host.luid()? != other.luid()?, "the display is on WARP");
+    // SAFETY: a new event nobody else closes: the helper owns it, as the host's duplicate.
+    let wake =
+        unsafe { windows::Win32::System::Threading::CreateEventW(None, false, false, None)? };
+    let (pipe, helper) = End::pair();
+    pipe.send_json(&Request::Start {
+        version: VERSION,
+        name,
+        hdr: false,
+        config: Config::default(),
+        wake: wake.0 as u64,
+        window: None,
+        refused_before: false,
+        gpu: host.luid()?,
+    })?;
+    let helper = std::thread::spawn(move || super::worker::worker(&helper));
+    let (handles, helper_card) = loop {
+        match pipe.receive_json::<Reply>()? {
+            Some(Reply::Ready { handles, gpu, .. }) => break (handles, gpu),
+            Some(_) => bail!("no textures"),
+            None if helper.is_finished() => {
+                return helper
+                    .join()
+                    .unwrap()
+                    .and_then(|()| bail!("the helper ended"));
+            }
+            None => std::thread::sleep(Duration::from_millis(2)),
+        }
+    };
+    let open = |gpu: &Device| -> windows::core::Result<ID3D11Texture2D> {
+        // SAFETY: the helper keeps its texture's handle open until it is told to stop.
+        unsafe {
+            gpu.device
+                .cast::<ID3D11Device1>()?
+                .OpenSharedResource1(windows::Win32::Foundation::HANDLE(handles[0] as *mut _))
+        }
+    };
+    let (on_host, on_other) = (open(&host), open(&other));
+    pipe.send_json(&Request::Stop)?;
+    helper.join().unwrap()?;
+    println!("host on {}, helper on {helper_card}", card(&host));
+    println!("the host's card: {:?}", on_host.as_ref().err());
+    println!("the other card: {:?}", on_other.as_ref().err());
+    assert_eq!(helper_card, card(&host));
+    on_host?;
+    assert_eq!(
+        on_other.unwrap_err().code(),
+        windows::Win32::Foundation::E_INVALIDARG
+    );
+    Ok(())
 }

@@ -187,6 +187,8 @@ pub enum Notice {
     },
     /// A client start or end command failed or did not finish; the text is the short notice.
     ClientCommand(String),
+    /// The game started without a USB device that comes along; the text says which and why.
+    UsbMissing(String),
 }
 
 #[derive(Default)]
@@ -265,6 +267,8 @@ pub struct Shared {
     pub host_client: Mutex<Option<Arc<nightjar_core::http::HostClient>>>,
     /// The launch reply identifies this stream's game, even after a Home poll finds another.
     pub game_target: Mutex<(bool, Option<GameTarget>)>,
+    /// The launch reply says that this stream shows the PC's desktop, not a game.
+    pub desktop: std::sync::atomic::AtomicBool,
     pub frames: Mutex<VecDeque<Decoded>>,
     pub frame_sizes: FrameSizes,
     /// The pacer's queue (`Pacer::with_backlog`), reachable from the decoder thread for `evict_oldest`.
@@ -309,6 +313,8 @@ pub struct Shared {
     /// Deferred USB capability check (`usb_ask`) so slow hosts never delay the first video frame.
     pub usb_pending: std::sync::atomic::AtomicBool,
     pub usb_native: Mutex<Option<Result<nightjar_core::http::NativeCapabilities, String>>>,
+    /// The devices that were attached before the launch, for the stream to go on with.
+    pub usb_ahead: Mutex<Option<crate::usb::Panel>>,
     /// When the last of the pictures in a row the presenter could not show was ready (session
     /// clock, us; 0 for none): the decoder that made it gives way (`Decoder::presenter_refused`).
     pub present_refused: AtomicU64,
@@ -375,12 +381,19 @@ impl Shared {
         Ok(game)
     }
 
+    /// The devices that were attached before the launch. A PC that takes none after all gives them back at once.
+    pub fn take_usb_ahead(&self, offer: crate::usb::Offer) -> Option<crate::usb::Panel> {
+        let ahead = lock(&self.usb_ahead).take();
+        ahead.filter(|_| offer.availability.is_supported())
+    }
+
     pub fn new(waker: Waker, queue_limit: usize) -> Arc<Self> {
         Arc::new(Self {
             fps_millihz: AtomicU32::new(60_000),
             decode_window: Mutex::new(DecodeWindow::default()),
             host_client: Mutex::new(None),
             game_target: Mutex::new((true, None)),
+            desktop: std::sync::atomic::AtomicBool::new(false),
             frames: Mutex::new(VecDeque::new()),
             frame_sizes: FrameSizes::default(),
             pacer_backlog: Default::default(),
@@ -403,6 +416,7 @@ impl Shared {
             mic_failed_noted: std::sync::atomic::AtomicBool::new(false),
             usb_pending: std::sync::atomic::AtomicBool::new(false),
             usb_native: Mutex::new(None),
+            usb_ahead: Mutex::new(None),
             present_refused: AtomicU64::new(0),
             render_device_lost: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             audio_devices_changed: AtomicU64::new(0),

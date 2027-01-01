@@ -102,6 +102,7 @@ pub mod touch_modes;
 pub mod trace;
 pub mod ui_feedback_contract;
 pub mod update;
+pub mod usb_devices;
 pub mod video_codec;
 pub mod video_pacing;
 pub mod video_queue;

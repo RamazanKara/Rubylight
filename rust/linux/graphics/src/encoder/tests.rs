@@ -96,6 +96,30 @@ fn pictures_come_back_whole_in_order_and_start_with_a_keyframe() {
 }
 
 #[test]
+fn only_intels_first_picture_of_a_size_may_take_longer_than_a_stalled_encoder() {
+    for (backend, slowly) in [("qsv", true), ("amf", false), ("nvenc", false)] {
+        assert_eq!(sets_up_slowly(backend), slowly, "{backend}");
+    }
+    let device = Device::none();
+    let mut encoder =
+        Encoder::new_gpu_options(&stream(0), &picture(&device, 0), &software_settings()).unwrap();
+    encoder.backend = "qsv";
+    for (turn, first) in [(0, true), (1, false)] {
+        encoder
+            .encode_gpu(&picture(&device, turn), first, 0)
+            .unwrap();
+        let mut seen = false;
+        // Opening x264 for the first picture takes long enough to be seen.
+        while encoder.backlog() > 0 {
+            seen |= encoder.worker.setting_up() && encoder.input_pending();
+        }
+        encoder.finish().unwrap();
+        assert_eq!(seen, first);
+        assert!(!encoder.input_pending());
+    }
+}
+
+#[test]
 fn the_event_tells_of_output_and_rests_once_it_is_taken() {
     let device = Device::none();
     let mut encoder =

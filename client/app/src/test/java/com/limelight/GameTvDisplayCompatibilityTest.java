@@ -47,6 +47,9 @@ public class GameTvDisplayCompatibilityTest {
         PreferenceManager.getDefaultSharedPreferences(RuntimeEnvironment.getApplication()).edit().clear().commit();
     }
 
+    /** Runs in place of the connection's own start. */
+    private Runnable atConnect = () -> {};
+
     /** A stream screen whose stream is connecting; the start is the caller's. */
     private Game connecting() {
         Game game = Robolectric.buildActivity(Game.class).get();
@@ -60,6 +63,11 @@ public class GameTvDisplayCompatibilityTest {
         ReflectionHelpers.setField(game, "app", app);
         NvConnection conn = new NvConnection(null, new ComputerDetails.AddressTuple("192.0.2.1", 47989),
                 47984, "test", new StreamConfiguration.Builder().setApp(app).build(), null, null) {
+            @Override public synchronized void start(com.limelight.nvstream.av.audio.AudioRenderer audio,
+                    com.limelight.nvstream.av.video.VideoDecoderRenderer video,
+                    com.limelight.nvstream.NvConnectionListener listener, Runnable beforeConnect) {
+                atConnect.run();
+            }
             @Override public void stop() {}
         };
         ReflectionHelpers.setField(game, "conn", conn);
@@ -348,10 +356,11 @@ public class GameTvDisplayCompatibilityTest {
     }
 
     @Test
-    public void aTclTvWithMediaTeksMt5896KeepsTheLayerFromTheStreamsStartToItsEnd() {
+    public void aTvWithMediaTeksDisplaySoftwareKeepsTheLayerFromTheStreamsStartToItsEnd() {
         String hardware = android.os.Build.HARDWARE, maker = android.os.Build.MANUFACTURER;
         try {
-            for (String device : new String[] {"mt5896 TCL", "mt5896 Hisense", "mt5895 TCL", "mt8696 Amazon", "amlogic TCL"}) {
+            for (String device : new String[] {"mt5896 TCL", "mt5896 Hisense", "mtktv Hisense", "mtktv TCL",
+                    "mt5895 Sony", "mt9653 Xiaomi", "mt8696 Amazon", "mt6991 Xiaomi", "amlogic TCL"}) {
                 for (boolean tv : new boolean[] {true, false}) {
                     org.robolectric.shadows.ShadowBuild.setHardware(device.split(" ")[0]);
                     org.robolectric.shadows.ShadowBuild.setManufacturer(device.split(" ")[1]);
@@ -359,7 +368,7 @@ public class GameTvDisplayCompatibilityTest {
                             .setSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK, tv);
                     Game game = connecting();
                     start(game);
-                    boolean kept = tv && device.equals("mt5896 TCL");
+                    boolean kept = tv && (device.startsWith("mt5896 ") || device.startsWith("mtktv "));
                     assertEquals(device + " tv " + tv, kept, game.videoOutput.compositorHeartbeat != null);
                     assertEquals(device + " tv " + tv, kept, !game.videoOutput.steadyLayerSummary().isEmpty());
                     if (!kept) continue;
@@ -385,7 +394,7 @@ public class GameTvDisplayCompatibilityTest {
                     // Set where the video surface comes up, which this screen never gets to.
                     game.attemptedConnection = true;
                     ReflectionHelpers.callInstanceMethod(game.streamConnection, "stopConnection");
-                    assertTrue("frames stop before the TCL layer goes",
+                    assertTrue("frames stop before the layer goes",
                             (boolean) ReflectionHelpers.getField(game.decoderRenderer, "stopping"));
                     assertNull(game.videoOutput.compositorHeartbeat);
                 }
@@ -400,7 +409,6 @@ public class GameTvDisplayCompatibilityTest {
     public void fixedTclFirmwareLeavesTheStartupLayerOffAndUnreadableKeepsIt() {
         String hardware = android.os.Build.HARDWARE, maker = android.os.Build.MANUFACTURER;
         try {
-            org.robolectric.shadows.ShadowBuild.setHardware("mt5896");
             org.robolectric.shadows.ShadowBuild.setManufacturer("TCL");
             shadowOf(RuntimeEnvironment.getApplication().getPackageManager())
                     .setSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK, true);
@@ -412,14 +420,18 @@ public class GameTvDisplayCompatibilityTest {
                     {"", "true"},
                     {"V8-T653T01-unknown", "true"},
             };
-            for (String[] c : cases) {
-                org.robolectric.shadows.ShadowSystemProperties.override("persist.software.version_id", c[0]);
-                Game game = connecting();
-                start(game);
-                boolean kept = Boolean.parseBoolean(c[1]);
-                assertEquals("firmware '" + c[0] + "'", kept, game.videoOutput.keepsLayerOverVideo());
-                assertEquals("firmware '" + c[0] + "'", kept, game.videoOutput.compositorHeartbeat != null);
-                assertEquals("firmware '" + c[0] + "'", kept, !game.videoOutput.steadyLayerSummary().isEmpty());
+            for (String hw : new String[] {"mt5896", "mtktv"}) {
+                org.robolectric.shadows.ShadowBuild.setHardware(hw);
+                for (String[] c : cases) {
+                    org.robolectric.shadows.ShadowSystemProperties.override("persist.software.version_id", c[0]);
+                    Game game = connecting();
+                    start(game);
+                    boolean kept = Boolean.parseBoolean(c[1]);
+                    String tv = hw + " firmware '" + c[0] + "'";
+                    assertEquals(tv, kept, game.videoOutput.keepsLayerOverVideo());
+                    assertEquals(tv, kept, game.videoOutput.compositorHeartbeat != null);
+                    assertEquals(tv, kept, !game.videoOutput.steadyLayerSummary().isEmpty());
+                }
             }
         } finally {
             org.robolectric.shadows.ShadowBuild.setHardware(hardware);
@@ -487,6 +499,133 @@ public class GameTvDisplayCompatibilityTest {
         } finally {
             org.robolectric.shadows.ShadowBuild.setHardware(hardware);
             org.robolectric.shadows.ShadowBuild.setManufacturer(maker);
+        }
+    }
+
+    /** nightjar#379: smooth in one stream and juddery in the next, with a layer that came six seconds late. */
+    @Test
+    public void aMediaTekTvStartsWithTheLayerAtAnyFrameRateAndTheReportSaysWhatTheWatchSaw() {
+        String hardware = android.os.Build.HARDWARE;
+        try {
+            org.robolectric.shadows.ShadowBuild.setHardware("mtktv");
+            for (int fps : new int[] {60, 90}) {
+                Game game = onATv(fps * 1000, PreferenceConfiguration.FRAME_PACING_MIN_LATENCY);
+                start(game);
+                CompositorHeartbeat layer = game.videoOutput.compositorHeartbeat;
+                assertTrue(fps + " fps, before the first look of the watch", layer.usesSurfaceControl());
+
+                com.limelight.binding.video.CompositorWatch watch =
+                        ReflectionHelpers.getField(game.decoderRenderer, "compositorWatch");
+                long begun = System.nanoTime();
+                watch.poll(begun, false, false);
+                long judged = begun + TimeUnit.SECONDS.toNanos(4);
+                watch.poll(judged, false, false);
+                for (int i = 1; i <= fps; i++) {
+                    long at = judged + TimeUnit.SECONDS.toNanos(1) * i / fps;
+                    watch.onReleased(at, true);
+                    if (i % 2 == 0) watch.onRendered(at, at + 1);
+                }
+                assertEquals("it asks for nothing", com.limelight.binding.video.CompositorWatch.ACTION_NONE,
+                        watch.poll(judged + TimeUnit.SECONDS.toNanos(1), false, false));
+                String seen = watch.takeEvent();
+                assertNotNull(seen);
+                assertTrue(seen, seen.contains("on from the start (rendered=" + fps / 2 + "/" + fps));
+                idle(2_000);
+                assertSame(layer, game.videoOutput.compositorHeartbeat);
+                ReflectionHelpers.callInstanceMethod(game.streamConnection, "stopConnection");
+            }
+        } finally {
+            org.robolectric.shadows.ShadowBuild.setHardware(hardware);
+        }
+    }
+
+    /**
+     * The first pictures decode before the sound and the input are up, and a reconnect's held picture goes with the
+     * first one shown: the layer must be there before the connection starts. No other TV gets one that early.
+     */
+    @Test
+    public void aMediaTekTvHasTheLayerBeforeTheConnectionStartsAndKeepsThatOne() {
+        String hardware = android.os.Build.HARDWARE;
+        try {
+            for (String hw : new String[] {"mtktv", "mt5895", "amlogic"}) {
+                for (boolean reconnect : new boolean[] {false, true}) {
+                    String what = hw + " reconnect " + reconnect;
+                    boolean steady = hw.equals("mtktv");
+                    org.robolectric.shadows.ShadowBuild.setHardware(hw);
+                    Game game = onATv(60_000, PreferenceConfiguration.FRAME_PACING_MIN_LATENCY);
+                    game.prefConfig.muteAudio = true;
+                    if (reconnect) {
+                        game.getIntent().putExtra("RecoveryAttempts", 1);
+                        game.recoveryStartedAt = android.os.SystemClock.elapsedRealtime();
+                    }
+                    ViewGroup window = (ViewGroup) game.renderView.getParent();
+                    int views = window.getChildCount();
+                    CompositorHeartbeat[] before = {null};
+                    int[] starts = {0};
+                    atConnect = () -> {
+                        starts[0]++;
+                        before[0] = game.videoOutput.compositorHeartbeat;
+                    };
+
+                    game.surfaceCreated = false;
+                    game.surfaceChanged(null, 0, 1920, 1080);
+                    assertEquals(what + ", no surface yet", 0, starts[0]);
+                    assertNull(what, game.videoOutput.compositorHeartbeat);
+
+                    game.surfaceCreated = true;
+                    game.surfaceChanged(null, 0, 1920, 1080);
+                    assertEquals(what, 1, starts[0]);
+                    assertTrue(what, game.connecting && !game.connected);
+                    assertEquals(what, steady, before[0] != null);
+                    if (steady) {
+                        assertTrue(what, before[0].running() && before[0].usesSurfaceControl());
+                        assertEquals("nothing in the window, so the connecting screen keeps its focus and look",
+                                views, window.getChildCount());
+                    }
+                    if (reconnect) {
+                        // Paused, a reconnect ends when the player is back.
+                        game.videoOutput.updatePlaybackState();
+                    } else {
+                        game.onPause();
+                        assertNull(what, game.videoOutput.compositorHeartbeat);
+                        game.onResume();
+                    }
+                    CompositorHeartbeat connecting = game.videoOutput.compositorHeartbeat;
+                    assertEquals(what, steady, connecting != null);
+
+                    game.streamConnection.connectionStarted();
+                    shadowOf(Looper.getMainLooper()).idle();
+                    assertTrue(what, game.connected);
+                    assertSame(what + ", the same one goes on", connecting, game.videoOutput.compositorHeartbeat);
+                    game.streamConnection.stopConnection();
+                    assertNull(what, game.videoOutput.compositorHeartbeat);
+                }
+            }
+        } finally {
+            org.robolectric.shadows.ShadowBuild.setHardware(hardware);
+        }
+    }
+
+    /** A start that fails, is cancelled or gives up never reaches connectionStarted; all of them end here. */
+    @Test
+    public void aStartThatDoesNotSucceedTakesTheLayerAway() {
+        String hardware = android.os.Build.HARDWARE;
+        try {
+            org.robolectric.shadows.ShadowBuild.setHardware("mtktv");
+            Game game = onATv(60_000, PreferenceConfiguration.FRAME_PACING_MIN_LATENCY);
+            game.prefConfig.muteAudio = true;
+            game.surfaceChanged(null, 0, 1920, 1080);
+            CompositorHeartbeat layer = game.videoOutput.compositorHeartbeat;
+            assertTrue("while it connects", layer.running());
+            game.streamConnection.stopConnection();
+            assertTrue("pictures stop before the layer goes",
+                    (boolean) ReflectionHelpers.getField(game.decoderRenderer, "stopping"));
+            assertFalse(layer.running());
+            assertNull(game.videoOutput.compositorHeartbeat);
+            game.videoOutput.updatePlaybackState();
+            assertNull("and stays away", game.videoOutput.compositorHeartbeat);
+        } finally {
+            org.robolectric.shadows.ShadowBuild.setHardware(hardware);
         }
     }
 

@@ -49,15 +49,17 @@ fn a_new_bitrate_holds_at_once_and_without_a_keyframe() {
     for codec in [0, 1] {
         let mut encoder = Encoder::new_gpu(&stream(codec, 1280, 720), &images[0]).unwrap();
         encoder.set_frame_cap(120_000, 0);
-        // The encoder climbs to its bitrate over the first second. What it settles at counts.
-        let fast = paced(&mut encoder, &images, 60, 120, |_| false);
+        // The encoder climbs to its bitrate over the first second, on a virtual Mac over two or
+        // three. What it settles at counts.
+        let fast = paced(&mut encoder, &images, 60, 240, |_| false);
+        let climb: Vec<_> = (fast.chunks(30).map(|part| mbps(part, 60).round())).collect();
         encoder.encode_gpu(&images[0], false, 6_000).unwrap();
         let slow = paced(&mut encoder, &images, 60, 60, |_| false);
         assert!(slow.iter().all(|picture| !picture.idr));
-        let (fast, slow) = (mbps(&fast[60..], 60), mbps(&slow[10..], 60));
+        let (fast, slow) = (mbps(&fast[180..], 60), mbps(&slow[10..], 60));
         assert!(
             (15. ..24.).contains(&fast),
-            "codec {codec}: {fast:.1} of 20 Mbps"
+            "codec {codec}: {fast:.1} of 20 Mbps, each half second {climb:?}"
         );
         assert!(
             (4. ..7.5).contains(&slow),

@@ -186,11 +186,20 @@ fn close_on_disconnect_inherits_the_global_default_and_preserves_app_overrides()
                 let mut running =
                     launch_with_environment(&fixture.host, &app, &HashMap::new(), environment)
                         .unwrap();
-                assert!(!running.connection_state(false), "not connected yet");
-                assert!(!running.connection_state(true));
-                assert!(!running.connection_state(true), "still connected");
-                assert_eq!(running.connection_state(false), expected);
-                assert!(!running.connection_state(false), "already disconnected");
+                assert!(
+                    !running.connection_state(false, Instant::now()),
+                    "not connected yet"
+                );
+                assert!(!running.connection_state(true, Instant::now()));
+                assert!(
+                    !running.connection_state(true, Instant::now()),
+                    "still connected"
+                );
+                assert_eq!(running.connection_state(false, Instant::now()), expected);
+                assert!(
+                    !running.connection_state(false, Instant::now()),
+                    "already disconnected"
+                );
                 assert_eq!(serde_json::to_value(&app).unwrap(), saved);
                 if !signed_in {
                     assert_eq!(
@@ -224,7 +233,7 @@ fn stopping_an_app_ends_its_state_commands_and_runs_undo() {
             "undo": format!("echo queued-pause>\"{}\"", pause.display()), "elevated": elevated}]
     })).unwrap();
     let mut running = RunningApp::with_environment(&app, BTreeMap::new()).unwrap();
-    running.connection_state(true);
+    running.connection_state(true, Instant::now());
     let deadline = std::time::Instant::now() + Duration::from_secs(3);
     while !ready.exists() {
         assert!(
@@ -233,8 +242,8 @@ fn stopping_an_app_ends_its_state_commands_and_runs_undo() {
         );
         std::thread::sleep(Duration::from_millis(5));
     }
-    running.connection_state(false);
-    running.connection_state(true);
+    running.connection_state(false, Instant::now());
+    running.connection_state(true, Instant::now());
     running.stop();
     // Pause and resume commands start detached (c094b5c1c), so `state-cmd`
     // writes to its own files to avoid concurrent-append races with `prep-cmd`
@@ -1027,6 +1036,39 @@ fn natural_exit_leaves_foreign_game_running_while_explicit_stop_closes_it() {
                 "{reason:?} must close externally started foreign games"
             );
             std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+proptest::proptest! {
+    /// An app that closes on pause is closed once per absence, at the first look
+    /// that finds its devices gone for the whole delay, and never otherwise.
+    #[test]
+    fn an_app_closes_only_after_its_whole_delay_without_a_device(
+        closes: bool,
+        delay in 0_u64..120,
+        looks in proptest::collection::vec((0_u64..90, proptest::bool::ANY), 0..40),
+    ) {
+        let app: App = serde_json::from_value(json!({"name":"Game"})).unwrap();
+        let mut running = RunningApp::with_environment(&app, BTreeMap::new()).unwrap();
+        running.terminate_on_pause = closes;
+        running.close_delay = Duration::from_secs(delay);
+        let start = Instant::now();
+        let (mut now, mut there, mut left, mut closed) = (0, false, None, false);
+        for (wait, connected) in looks {
+            now += wait;
+            if connected {
+                (left, closed) = (None, false);
+            } else if there {
+                left = Some(now);
+            }
+            there = connected;
+            let due = closes && !closed && left.is_some_and(|left| now - left >= delay);
+            closed |= due;
+            proptest::prop_assert_eq!(
+                running.connection_state(connected, start + Duration::from_secs(now)),
+                due
+            );
         }
     }
 }

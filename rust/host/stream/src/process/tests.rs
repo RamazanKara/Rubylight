@@ -487,6 +487,81 @@ fn a_deferred_start_keeps_its_placeholders_session_and_where_the_game_is() {
     assert_eq!(started.display.as_deref(), Some("phone"));
     assert!(started.streamed_by.contains("phone"));
 }
+/// What the app list calls a desktop is what running it is. An entry whose end undoes something is
+/// none: its own commands may be what starts and closes the game.
+#[test]
+fn only_an_entry_that_starts_nothing_opens_the_desktop() {
+    let named = |name: &str, key: &str, value: serde_json::Value| {
+        let mut app = App::desktop();
+        app.name = name.into();
+        if !key.is_empty() {
+            app.extra.insert(key.into(), value);
+        }
+        app
+    };
+    let prepared = |r#do: &str, undo: &str| {
+        let mut app = App::desktop();
+        app.prep =
+            serde_json::from_value(serde_json::json!([{ "do": r#do, "undo": undo }])).unwrap();
+        app
+    };
+    let menu = |undo: &str| {
+        let command = serde_json::json!([{ "name": "Lamp", "cmd": "lamp on", "undo": undo }]);
+        named("Desktop", "menu-cmd", command)
+    };
+    let nothing = serde_json::Value::Null;
+    for desktop in [
+        App::desktop(),
+        named("Bureau", "", nothing.clone()),
+        named("Virtual Display", "detached", serde_json::json!([" "])),
+        named("Desktop", "detached", serde_json::json!(["helper.exe"])),
+        named("Living room", "playnite-id", serde_json::json!("")),
+        prepared("", " "),
+        menu(""),
+    ] {
+        assert!(opens_desktop(&desktop), "{}", desktop.name);
+        assert!(RunningApp::base(&desktop, BTreeMap::new()).is_only_desktop());
+    }
+    let mut command = App::desktop();
+    command.cmd = "game.exe".into();
+    for game in [
+        command,
+        named("Steam", "detached", serde_json::json!(["steam.exe"])),
+        named("Desktop", "playnite-id", serde_json::json!("7")),
+        named("Desktop", "steam-id", serde_json::json!(620)),
+        named("Desktop", "playnite-fullscreen", serde_json::json!(true)),
+        prepared("start game.exe", "taskkill /im game.exe"),
+        prepared("", "taskkill /im game.exe"),
+        prepared("start game.exe", ""),
+        menu("lamp off"),
+    ] {
+        assert!(!opens_desktop(&game), "{:?}", game.extra);
+        assert!(!RunningApp::base(&game, BTreeMap::new()).is_only_desktop());
+        // Before someone signs in on the PC the game waits, and is not taken for the desktop.
+        let f = crate::state::test_support::Fixture::new();
+        let nobody = Err(anyhow::anyhow!("nobody is signed in"));
+        let waiting =
+            launch::launch_with_environment(&f.host, &game, &Default::default(), nobody).unwrap();
+        assert!(waiting.is_desktop() && !waiting.is_only_desktop());
+    }
+}
+/// The host's preparation commands for every app are no entry's own: the desktop stays one.
+#[test]
+fn preparation_commands_for_every_app_leave_the_desktop_one() {
+    let f = crate::state::test_support::Fixture::new();
+    let global = r#"[{"do":"","undo":"exit 0"}]"#;
+    let mut config = f.host.config.write().unwrap();
+    config
+        .values
+        .insert("global_prep_cmd".into(), global.into());
+    drop(config);
+    let environment = Ok(BTreeMap::new());
+    let args = Default::default();
+    let running =
+        launch::launch_with_environment(&f.host, &App::desktop(), &args, environment).unwrap();
+    assert_eq!(running.undo.len(), 1);
+    assert!(running.is_only_desktop());
+}
 #[test]
 fn a_display_leaving_brings_back_only_a_game_with_processes_to_name() {
     // Desktop or a detached command: nothing to bring back, and no error to log.

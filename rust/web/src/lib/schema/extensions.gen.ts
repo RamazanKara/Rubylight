@@ -112,7 +112,8 @@ export const settings: Setting[] = [
   {
     key: 'nucleus_coop_players',
     label: 'Max co-op players',
-    description: 'Maximum players in a multi-instance co-op session (1 to 4). Actual limit depends on the game handler and available controllers.',
+    description: 'Maximum players in a co-op session (1 to 4). The PC starts one copy of the game per player, even if fewer devices join, so choose as many as play.',
+    details: 'The game handler and the available controllers can lower this number.',
     category: 'library',
     group: 'Play together',
     control: { kind: 'number', min: 1, max: 4, step: 1 },

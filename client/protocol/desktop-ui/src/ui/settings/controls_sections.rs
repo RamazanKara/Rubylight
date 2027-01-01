@@ -1211,8 +1211,8 @@ pub(super) fn draw_controls_sections(
         s,
         rows,
         &["floating_stream_button"],
-        "Floating Control Center button",
-        "Shows a draggable translucent ruby button inside the stream window to open the Control Center on click. Auto-hides in Captured mouse mode or when unfocused.",
+        "On-screen menu button",
+        "Puts a round button over the stream. Press it to open the Control Center; drag it to move it. It hides while a game has the mouse or another window is in front.",
         |ui, s| toggle(ui, &mut s.floating_stream_button),
     );
     setting_row(
@@ -1849,10 +1849,10 @@ fn wake_relay_status_note(status: &WakeRelayView) -> Option<(String, bool)> {
         if let Some(last) = &status.last_wake {
             parts.push(trf("Last wake: {}.", &[&last]));
         }
-        if status.symmetric_nat {
+        if status.hard_to_reach {
             warn = true;
             parts.push(
-                tr("Symmetric NAT: only devices behind a cone NAT can reach this relay.")
+                tr("Devices on mobile data may not reach this relay through your router. Turning on IPv6 in the router can help.")
                     .to_owned(),
             );
         }

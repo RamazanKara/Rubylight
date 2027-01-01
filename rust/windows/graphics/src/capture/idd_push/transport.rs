@@ -12,6 +12,18 @@ pub(super) fn period_to_millihz(period: Duration) -> u32 {
     (1_000_000_000_000u128 / period.as_nanos().max(1)).clamp(1_000, 1_000_000) as u32
 }
 
+/// The stream's rate as a driver with `caps` may know it. A ring of converted pictures lets the
+/// driver skip those that come faster, and the last one before motion stops can be among them. A
+/// driver that doesn't see to that itself converts every picture instead (`0`): the host can only
+/// get it by having every window on the PC drawn again, beside a running game many times a second.
+pub(super) fn rate_hint(rate_mhz: u32, converts: bool, caps: u32) -> u32 {
+    if converts && caps & CAP_LAST_PICTURE == 0 {
+        0
+    } else {
+        rate_mhz
+    }
+}
+
 impl Session {
     pub(in crate::capture) fn set_claim_grid(&mut self, grid: Arc<Mutex<ClaimGrid>>) {
         self.claim_grid = Some(grid);
@@ -24,6 +36,8 @@ impl Session {
             .as_ref()
             .map(|grid| period_to_millihz(grid.lock().unwrap().period))
             .unwrap_or(0);
+        let converts = self.ring.fences.direct.is_some();
+        let rate_mhz = rate_hint(rate_mhz, converts, self.control.caps());
         if force || rate_mhz != self.last_stream_rate_mhz {
             self.last_stream_rate_mhz = rate_mhz;
             self.ring.section.header().set_stream_rate_mhz(rate_mhz);
@@ -176,7 +190,6 @@ impl Session {
         self.compute = self.ring.fences.compute.clone();
         self.consumer = Consumer::new(layout.generation, layout.slot_count);
         self.slow_conversions = false;
-        self.settled_acquired = 0;
         self.copy_times.new_ring();
         self.opened = Instant::now();
         self.next_check = self.opened;

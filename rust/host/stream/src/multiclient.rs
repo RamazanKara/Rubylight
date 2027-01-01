@@ -798,7 +798,7 @@ impl DeviceGuests {
     /// Whether `client` joining the running game right now must go through [`Self::gate`] rather
     /// than proceeding as an un-gated non-guest (used to close the TOCTOU window between `gate`
     /// and acquiring `launch_transition`, e.g. if another device pressed Continue here meanwhile).
-    pub(crate) fn requires_guest_gate(&self, h: &Shared, client: &Client) -> bool {
+    pub fn requires_guest_gate(&self, h: &Shared, client: &Client) -> bool {
         let invited = crate::invites::invited(client);
         let join_policy = if invited.is_some() {
             JoinPolicy::Ask

@@ -1,12 +1,34 @@
-//! USB network adapters known by their numbers: Ethernet, Wi-Fi and mobile adapters whose interfaces
-//! only say "vendor-specific".
+//! Which USB devices are network adapters: by the class of an interface, or by their numbers where
+//! an Ethernet, Wi-Fi or mobile adapter's interfaces only say "vendor-specific". The host refuses
+//! them without its owner's tick, and an app leaves them out of its list: the same table for both.
 //!
 //! Vendor and product numbers of the adapters Linux 7.3 has a network driver for, as its generated
 //! `modules.alias` lists them, without the Xbox Wireless Adapter: it only carries controllers.
-//! Sorted: `is_network_model` in [`super::description`] searches it.
+//! Sorted: [`is_model`] searches it.
+
+/// Whether the interface class makes a system bring up a network: the CDC network models, RNDIS
+/// in its three spellings, and ActiveSync, which is RNDIS as well.
+pub fn is_class(class: u8, subclass: u8, protocol: u8) -> bool {
+    matches!(
+        (class, subclass, protocol),
+        // ECM, ATM, MDLM, EEM, NCM, MBIM.
+        (0x02, 0x06 | 0x07 | 0x0a | 0x0c | 0x0d | 0x0e, _)
+            | (0x02, 0x02, 0xff)
+            | (0xe0, 0x01, 0x03)
+            | (0xef, 0x01, 0x01)
+            | (0xef, 0x04, _)
+    )
+}
+
+/// Whether `vid:pid` is a network adapter Linux has a driver for.
+pub fn is_model(vid: u16, pid: u16) -> bool {
+    MODELS
+        .binary_search(&(u32::from(vid) << 16 | u32::from(pid)))
+        .is_ok()
+}
 
 /// `vendor << 16 | product`.
-pub(super) const NETWORK_MODELS: &[u32] = &[
+const MODELS: &[u32] = &[
     0x00535301, 0x0105145f, 0x03e80008, 0x03eb4102, 0x03eb7603, 0x03eb7604, 0x03eb7605, 0x03eb7606,
     0x03eb7613, 0x03eb7614, 0x03eb7615, 0x03eb7617, 0x03f0011c, 0x03f01f1d, 0x03f0251d, 0x03f0371d,
     0x03f0421d, 0x03f04e1d, 0x03f0581d, 0x03f0811c, 0x03f09d1d, 0x03f0a31d, 0x03f0ca02, 0x04025632,
@@ -248,3 +270,15 @@ pub(super) const NETWORK_MODELS: &[u32] = &[
     0x85162770, 0x85162870, 0x85163070, 0x85163071, 0x85163072, 0x85163572, 0x97107730, 0x97107830,
     0x97107832, 0x98469041, 0xcace0300, 0xcdab8010, 0xf2015370,
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_models_are_sorted_for_the_search() {
+        assert!(MODELS.is_sorted());
+        assert!(is_model(0x0bda, 0x8153), "a common USB Ethernet chip");
+        assert!(!is_model(0x046d, 0xc24f), "a wheel");
+    }
+}

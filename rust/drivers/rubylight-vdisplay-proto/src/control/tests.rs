@@ -236,6 +236,11 @@ fn a_request_with_own_sizes_is_the_pair_request_with_a_list_behind_it() {
     assert_eq!(function_of(IOCTL_ADD_SIZES), 0xB11);
     let caps_before = CAP_DIRECT_RGB | (CAP_DIRECT_RGB - 1);
     assert_eq!((CAP_OWN_SIZES, CAP_OWN_SIZES & caps_before), (1 << 11, 0));
+    let caps_before = CAP_OWN_SIZES | (CAP_OWN_SIZES - 1);
+    assert_eq!(
+        (CAP_LAST_PICTURE, CAP_LAST_PICTURE & caps_before),
+        (1 << 12, 0)
+    );
     let pair = fold_pair();
     let size = |width, height| OwnSize {
         width,

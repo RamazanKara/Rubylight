@@ -467,7 +467,7 @@ impl Guard {
         // A display that is switched on again later gets this state back.
         self.hdr = requested;
         if let Some(display) = &self.virtual_display {
-            crate::lock_unpoisoned(display).finish_hotplug("after an HDR change")?;
+            crate::lock_unpoisoned(display).apply_mode("after an HDR change");
         }
         Ok(true)
     }
@@ -598,7 +598,7 @@ impl Guard {
     /// verified synchronously by the arrangement that changed them.
     pub fn apply_stream_mode(&self, stage: &str) {
         if let Some(display) = &self.virtual_display {
-            crate::lock_unpoisoned(display).apply_mode(stage);
+            crate::lock_unpoisoned(display).apply_mode_after_layout(stage);
         }
     }
 

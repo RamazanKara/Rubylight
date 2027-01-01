@@ -339,16 +339,22 @@ public final class SplitScreenSetup {
                 : (across ? R.string.split_screen_bottom : R.string.split_screen_right));
     }
 
-    /** The screen's own size, the long side first. */
+    /** Whether the screen the two sides will share is upright. A window on it keeps the wide shape. */
+    private boolean upright() {
+        return !activity.isInMultiWindowMode()
+                && SplitScreen.upright(activity, android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+    }
+
+    /** The screen's own size, in the shape the sides share. */
     private int[] screenSize() {
         Display display = activity.getWindowManager().getDefaultDisplay();
         Point size = new Point();
         display.getRealSize(size);
-        return new int[] {Math.max(size.x, size.y), Math.min(size.x, size.y)};
+        return SplitScreen.turned(new int[] {size.x, size.y}, upright());
     }
 
     private int[] fullSize() {
-        return resolution != null ? resolution : screenSize();
+        return resolution != null ? SplitScreen.turned(resolution, upright()) : screenSize();
     }
 
     private String resolutionText() {
@@ -837,6 +843,7 @@ public final class SplitScreenSetup {
                                 .putExtra(SplitScreen.EXTRA_LAYOUT, layout.key)
                                 .putExtra(SplitScreen.EXTRA_SHARE, share)
                                 .putExtra(SplitScreen.EXTRA_FULL_SIZE, fullSize())
+                                .putExtra(SplitScreen.EXTRA_OWN_SIZE, resolution == null)
                                 .putExtra(SplitScreen.EXTRA_BITRATE, bitrateKbps)
                                 .putExtra(SplitScreen.EXTRA_AUDIO_OUTPUT, side.audioOutput)
                                 .putExtra(SplitScreen.EXTRA_MICROPHONE, side.microphone)

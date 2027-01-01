@@ -17,6 +17,17 @@ export const settings: Setting[] = [
     cautionWhen: (values) => (on(values, 'terminate_on_pause', false) ? 'Unsaved game progress may be lost when the last device disconnects.' : undefined),
   },
   {
+    key: 'terminate_on_pause_delay_minutes',
+    label: 'Delay before quitting the game',
+    description: 'Minutes Quit game when everyone leaves waits after the last device disconnects, and a returning device cancels it. Set to 0 to close at once.',
+    details: 'Range 0 to 1440 minutes. Takes effect on the next app launch. Applies to games that have Quit game when everyone leaves on, globally or per game.',
+    category: 'library',
+    group: 'App behavior',
+    control: { kind: 'number', min: 0, max: 1440, step: 1, unit: 'min' },
+    default: 0,
+    advanced: true,
+  },
+  {
     key: 'exit_timeout',
     label: 'App shutdown timeout',
     description: 'Seconds an app gets to exit cleanly when you quit it before Rubylight forces it closed. Set to 0 to force-close immediately.',

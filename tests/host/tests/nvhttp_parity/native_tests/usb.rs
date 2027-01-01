@@ -18,7 +18,9 @@ impl Vhci for Installed {
     fn install(&self, _: &butterpollo_stream::state::Shared) -> anyhow::Result<()> {
         anyhow::bail!("the router tests install nothing")
     }
+    /// Says so later than the host waits for it, as a busy PC does: the device waits a moment.
     fn locked(&self) -> bool {
+        std::thread::sleep(Duration::from_millis(100));
         false
     }
     fn driver(&self) -> Driver {
@@ -76,12 +78,29 @@ fn token(s: &Setup, client: &Client) -> String {
             name: "Flash drive".into(),
         },
     );
-    match &s.host().usb.take(SESSION, Instant::now())[..] {
-        [UsbMessage::TunnelReady { token, .. }] => {
-            token.iter().map(|byte| format!("{byte:02x}")).collect()
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        match &s.host().usb.take(SESSION, Instant::now())[..] {
+            [UsbMessage::TunnelReady { token, .. }] => {
+                return token.iter().map(|byte| format!("{byte:02x}")).collect();
+            }
+            messages if still_asking(messages) && Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            other => panic!("expected a TunnelReady, got {other:?}"),
         }
-        other => panic!("expected a TunnelReady, got {other:?}"),
     }
+}
+
+/// The host does not know yet that the PC is not locked.
+fn still_asking(messages: &[UsbMessage]) -> bool {
+    matches!(
+        messages,
+        [] | [UsbMessage::Status {
+            state: UsbState::Waiting,
+            ..
+        }]
+    )
 }
 
 async fn open(s: &Setup, connection: &Connection, upgrade: &str, token: Option<&str>) -> Reply {
@@ -216,4 +235,125 @@ async fn a_used_usb_tunnel_token_is_not_found_rather_than_over_the_limit() {
     let reply = open(&s, &s.connection, UPGRADE, Some(&token)).await;
     reply.assert_error(404, "not_found");
     assert!(reply.text().contains("already used"), "{}", reply.text());
+}
+
+async fn attach(s: &Setup, connection: &Connection, body: serde_json::Value) -> Reply {
+    send(
+        &s.f,
+        true,
+        connection,
+        "POST",
+        &format!("{PREFIX}/usb/attach"),
+        Some("application/json"),
+        body.to_string(),
+    )
+    .await
+}
+
+fn flash_drive(request_id: u32) -> Vec<u8> {
+    let request = UsbMessage::AttachRequest {
+        request_id,
+        vid: 0x0781,
+        pid: 0x5581,
+        class: 8,
+        speed: 3,
+        busid: "1-1".into(),
+        name: "Flash drive".into(),
+    };
+    request.encode().unwrap()
+}
+
+#[tokio::test]
+async fn a_device_attaches_before_the_launch_under_the_control_streams_rules() {
+    let s = Setup::new();
+    s.host().usb.set_vhci(Arc::new(Installed));
+    let answer = async |connection: &Connection, start: &str, message: Option<Vec<u8>>| {
+        let body = serde_json::json!({"start": start, "message": message});
+        let reply = attach(&s, connection, body).await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+        let answer: rubylight_native_api::usb::UsbAttachAnswer =
+            serde_json::from_slice(&reply.body).unwrap();
+        let messages = answer.messages.iter();
+        messages
+            .map(|bytes| UsbMessage::decode(bytes).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let refused = |messages: &[UsbMessage]| match messages {
+        [
+            UsbMessage::Status {
+                state: UsbState::Refused,
+                reason,
+                ..
+            },
+        ] => *reason,
+        other => panic!("expected a refusal, got {other:?}"),
+    };
+    let ask = Some(flash_drive(1));
+    let off = answer(&s.connection, "a1", ask.clone()).await;
+    assert_eq!(refused(&off), UsbReason::Disabled);
+    set(&s, "usb_forwarding", "enabled");
+    allow_usb(&s, 0, false);
+    let not_allowed = answer(&s.connection, "a1", ask.clone()).await;
+    assert_eq!(refused(&not_allowed), UsbReason::Permission);
+
+    allow_usb(&s, 0, true);
+    let mut ready = answer(&s.connection, "a1", ask.clone()).await;
+    let until = Instant::now() + Duration::from_secs(10);
+    while still_asking(&ready) && Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        ready = answer(&s.connection, "a1", None).await;
+    }
+    assert!(
+        matches!(ready[..], [UsbMessage::TunnelReady { request_id: 1, .. }]),
+        "{ready:?}"
+    );
+    assert!(answer(&s.connection, "a1", None).await.is_empty());
+    assert_eq!(s.host().usb.list()[0].state, "waiting");
+    // Another device's start of that name is its own.
+    let other = other_device(&s.f, ALL, false);
+    allow_usb(&s, 1, true);
+    assert!(answer(&other, "a1", None).await.is_empty());
+    assert_eq!(s.host().usb.list().len(), 1);
+
+    for (start, message) in [
+        ("", None),
+        ("a/1", None),
+        (&*"a".repeat(33), None),
+        ("a1", Some(vec![2, 0, 0])),
+    ] {
+        let body = serde_json::json!({"start": start, "message": message});
+        attach(&s, &s.connection, body)
+            .await
+            .assert_error(400, "invalid_request");
+    }
+}
+
+#[tokio::test]
+async fn a_device_that_joins_another_players_game_brings_nothing_before_that_players_yes() {
+    let s = Setup::new();
+    s.host().usb.set_vhci(Arc::new(Installed));
+    set(&s, "usb_forwarding", "enabled");
+    allow_usb(&s, 0, true);
+    let other = other_device(&s.f, ALL, false);
+    allow_usb(&s, 1, true);
+    s.run_game();
+    let ask = serde_json::json!({"start": "b1", "message": flash_drive(1)});
+
+    set(&s, "guest_join", "ask");
+    attach(&s, &other, ask.clone())
+        .await
+        .assert_error(409, "host_in_use");
+    assert!(s.host().usb.list().is_empty());
+    // It may still ask for news, and the player whose game runs brings their devices.
+    let news = attach(&s, &other, serde_json::json!({"start": "b1"})).await;
+    assert_eq!(news.status, StatusCode::OK, "{}", news.text());
+    let own = attach(&s, &s.connection, ask.clone()).await;
+    assert_eq!(own.status, StatusCode::OK, "{}", own.text());
+    assert_eq!(s.host().usb.list().len(), 1);
+
+    // Nobody has to be asked on this PC.
+    set(&s, "guest_join", "off");
+    let free = attach(&s, &other, ask).await;
+    assert_eq!(free.status, StatusCode::OK, "{}", free.text());
+    assert_eq!(s.host().usb.list().len(), 2);
 }

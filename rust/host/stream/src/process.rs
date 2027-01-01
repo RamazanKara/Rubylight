@@ -8,7 +8,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     path::Path,
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 mod big_picture;
@@ -42,8 +42,8 @@ pub(crate) use launch::launch_after_prep;
 use launch::launch_with_environment;
 #[cfg(windows)]
 pub(crate) use launch::runs_commands;
-pub use launch::{BACKGROUND_ARG, LAUNCH_STOPPED, STEAM_BIG_PICTURE_ARG, launch};
-use launch::{prep_failure, wait_failure};
+pub use launch::{BACKGROUND_ARG, LAUNCH_STOPPED, STEAM_BIG_PICTURE_ARG, launch, opens_desktop};
+use launch::{prep_failure, starts_command, wait_failure};
 pub(crate) use lifecycle::steam_runs;
 
 fn imported_action(app: &App) -> Result<Option<butterpollo_session::library::Launch>> {
@@ -148,6 +148,10 @@ pub struct RunningApp {
     /// The app's menu commands that ran, undone when the app stops.
     menu_undo: butterpollo_input_policy::menu_commands::UndoLog,
     terminate_on_pause: bool,
+    /// How long after the last device leaves such an app is closed.
+    close_delay: Duration,
+    /// When that device left, until the app is told to close or one returns.
+    left: Option<Instant>,
     connected: bool,
     state_events: Option<StateCommands>,
     exit_timeout: Duration,
@@ -198,6 +202,9 @@ pub struct RunningApp {
     /// Whether the app starts a program, and when its own command started, after the
     /// preparation commands (100 ns since 1601, as process creation times).
     launches: bool,
+    /// What the app list says of the entry ([`opens_desktop`]), before the host's preparation
+    /// commands for every app joined its own.
+    opens_desktop: bool,
     #[cfg(any(windows, test))]
     launched_at: u64,
     /// Fullscreen games on the stream's display that another program, such
@@ -317,6 +324,11 @@ impl RunningApp {
     /// shows its own display.
     pub fn is_desktop(&self) -> bool {
         !self.launches && !self.has_game_process()
+    }
+    /// Whether devices may be told that this is the desktop, with no game to quit. A game that
+    /// waits for someone to sign in shows it until then, but is none.
+    pub fn is_only_desktop(&self) -> bool {
+        self.is_desktop() && self.opens_desktop
     }
     /// The verified game processes (pid → creation time) among `processes`
     /// that Quick Suspend starts from; none for Desktop or a detached command.
@@ -485,6 +497,8 @@ impl RunningApp {
             ),
             menu_undo: Default::default(),
             terminate_on_pause: app_bool(app, "terminate-on-pause", false),
+            close_delay: Duration::ZERO,
+            left: None,
             connected: false,
             state_events: None,
             deferred: None,
@@ -503,18 +517,8 @@ impl RunningApp {
             frame_generation_waits: None,
             frame_generation_failed: None,
             frame_generation_asked: false,
-            launches: !app.cmd.trim().is_empty()
-                || (!app.name.eq_ignore_ascii_case("Desktop")
-                    && app
-                        .extra
-                        .get("detached")
-                        .and_then(serde_json::Value::as_array)
-                        .is_some_and(|commands| {
-                            commands
-                                .iter()
-                                .filter_map(serde_json::Value::as_str)
-                                .any(|command| !command.trim().is_empty())
-                        })),
+            launches: starts_command(app),
+            opens_desktop: opens_desktop(app),
             #[cfg(any(windows, test))]
             launched_at: butterpollo_win_io::process::now(),
             foreign: BTreeMap::new(),

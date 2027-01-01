@@ -52,6 +52,8 @@ const CREATE_RETRY: Duration = Duration::from_secs(10);
 const DEPARTURE_WAIT: Duration = Duration::from_secs(3);
 /// How long Windows has to list a mode the driver was asked to offer on a live display.
 const MODE_LIST_WAIT: Duration = Duration::from_secs(2);
+/// `DISPLAYCONFIG_ROTATION_IDENTITY`.
+const UPRIGHT: u32 = 1;
 pub struct VirtualDisplay {
     driver: std::sync::Arc<Control>,
     renewals: renewal::Slot,
@@ -72,6 +74,9 @@ pub struct VirtualDisplay {
     /// Windows showed `mode`'s resolution after it was last set, at that or a
     /// slower refresh it accepted.
     size_applied: std::sync::atomic::AtomicBool,
+    /// How the display stood at the last heartbeat (`DISPLAYCONFIG_ROTATION`): a turn a
+    /// stream runs with is the player's.
+    rotation: std::sync::atomic::AtomicU32,
     /// A change of the display's size is under way ([`resize`]): what Windows shows
     /// meanwhile is neither the stream's mode nor the user's choice.
     changing: Option<std::sync::Arc<resize::Reservation>>,
@@ -176,6 +181,7 @@ impl VirtualDisplay {
             created: (width, height, listed),
             offered: vec![(width, height, listed)],
             size_applied: std::sync::atomic::AtomicBool::new(false),
+            rotation: std::sync::atomic::AtomicU32::new(UPRIGHT),
             changing: None,
             options,
             swap_chain,
@@ -406,6 +412,7 @@ impl VirtualDisplay {
     /// Finish only after virtual HDR settings have settled. Afterwards the
     /// user is free to change displays without a stream overriding them.
     pub(super) fn finish_hotplug(&mut self, stage: &str) -> Result<()> {
+        self.stand_upright(stage);
         if self.startup_protection.is_some() {
             // Refresh the owned display's name first: on a recovery retry it
             // may be stale, and applying the mode under it could retime
@@ -436,7 +443,7 @@ impl VirtualDisplay {
             // clobbering its outcome with an unknown-mode retry.
             let after_settle = current_timing(&self.name).ok();
             if after_settle.is_some() && timing_drifted(before_settle, after_settle) {
-                self.apply_mode(stage);
+                self.apply_mode_after_layout(stage);
             }
         } else {
             self.apply_mode(stage);
@@ -457,6 +464,36 @@ impl VirtualDisplay {
     /// switching between fractional and integer rates or rolling back a retime).
     pub(super) fn apply_mode_exact(&self, stage: &str) -> bool {
         self.apply_mode_with(stage, true)
+    }
+    /// [`Self::apply_mode`] once a layout was applied, which can bring a turn back.
+    pub(super) fn apply_mode_after_layout(&self, stage: &str) {
+        self.stand_upright(stage);
+        self.apply_mode(stage);
+    }
+    /// Windows keeps a rotation for each set of displays, so one turn of this display (in
+    /// Windows' settings, by a driver's hotkey or a game) comes back with every later stream.
+    /// The display is made in the stream's shape: turned, it cannot show the stream's mode.
+    /// Only where Windows can have recalled one: when a display arrives and after a layout, not
+    /// when a live display's refresh or HDR changes, which may find the player's own fresh turn.
+    fn stand_upright(&self, stage: &str) {
+        let held = self.rotation.load(std::sync::atomic::Ordering::Relaxed);
+        let Ok(id) = self.hotplug_monitor().map(|owned| &owned.device_id) else {
+            return;
+        };
+        let Ok(now) = super::rotation(id) else {
+            return;
+        };
+        if !recalled_turn(held, now) {
+            return;
+        }
+        match Topology::turn_alone(id, UPRIGHT) {
+            Ok(()) => {
+                tracing::info!(output = %self.name, stage, rotation = now, "Windows brought the virtual display back turned; it stands upright again")
+            }
+            Err(error) => {
+                tracing::warn!(output = %self.name, stage, rotation = now, error = %format!("{error:#}"), "Windows brought the virtual display back turned, and it could not be set upright")
+            }
+        }
     }
     fn apply_mode_with(&self, stage: &str, exact: bool) -> bool {
         let (width, height, rate) = self.mode;
@@ -666,7 +703,15 @@ impl VirtualDisplay {
         match heartbeat(
             renewed,
             recover,
-            || Topology::query()?.shows(&routes, self.hotplug_monitor()?, device_info),
+            || {
+                let topology = Topology::query()?;
+                let shown = topology.shows(&routes, self.hotplug_monitor()?, device_info)?;
+                if let Some(rotation) = topology.rotation_at(&routes).filter(|_| shown) {
+                    self.rotation
+                        .store(rotation, std::sync::atomic::Ordering::Relaxed);
+                }
+                Ok(shown)
+            },
             || {
                 let path = &self.hotplug_monitor()?.monitor_device_path;
                 Ok(listed_by_path(basic_monitors()?, path).is_some())
@@ -828,6 +873,12 @@ impl Drop for VirtualDisplay {
         rubylight_vdd::unregister_registration(self.registration);
         swap_chain::removed(self.registration);
     }
+}
+
+/// Whether the display was turned while no stream ran on it: it stood upright then (`held`), or
+/// is new, and is turned `now`.
+fn recalled_turn(held: u32, now: u32) -> bool {
+    held == UPRIGHT && now != UPRIGHT
 }
 
 /// Decodes an `AddReply` from `result` and registers `session_id` in `rubylight_vdd`.

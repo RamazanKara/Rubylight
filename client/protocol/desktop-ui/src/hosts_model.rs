@@ -795,6 +795,24 @@ impl Host {
         })
     }
 
+    /// Whether the PC says that what it runs is its desktop: quitting it only ends the session.
+    pub fn runs_desktop(&self) -> bool {
+        self.running_app().is_some()
+            && self
+                .info
+                .as_ref()
+                .is_some_and(|info| info.capabilities.runs_desktop())
+    }
+
+    /// The words for quitting what the PC runs: no game closes when that is its desktop.
+    pub fn quit_label(&self) -> &'static str {
+        if self.runs_desktop() {
+            en("End session")
+        } else {
+            en("Quit game")
+        }
+    }
+
     pub fn sleep_option(&self) -> Option<Result<(), &'static str>> {
         match nightjar_policy::hosts::sleep_option(
             self.reach == Reach::Online,
@@ -869,29 +887,14 @@ impl Host {
         }
     }
 
-    /// "Set up USB devices" for a PC that is not ready for them: Ok to press it, or what it waits
-    /// for. None where nothing is missing, or nothing this device could do about it.
-    pub fn usb_setup_option(&self) -> Option<Result<(), &'static str>> {
-        use rubylight_native_api::usb::UsbHostState;
+    /// Where the PC stands with USB devices. None while it is away, and from one that has nothing to
+    /// say about them.
+    pub fn usb_state(&self) -> Option<rubylight_native_api::usb::UsbHostState> {
         if self.reach != Reach::Online || !self.paired() {
             return None;
         }
-        let usb = self
-            .native
-            .capabilities
-            .as_ref()?
-            .capabilities
-            .usb
-            .as_ref()?;
-        match usb.state {
-            UsbHostState::NeedsSetup => Some(Ok(())),
-            UsbHostState::SettingUp => Some(Err(en("Being set up on the PC…"))),
-            UsbHostState::NeedsRestart => Some(Err(en("Restart the PC once"))),
-            UsbHostState::NeedsAdministrator => {
-                Some(Err(en("The PC’s web UI shows how, under Devices")))
-            }
-            _ => None,
-        }
+        let native = self.native.capabilities.as_ref()?;
+        Some(native.capabilities.usb.as_ref()?.state)
     }
 
     pub fn update_offer(&self) -> Option<&str> {
@@ -926,6 +929,19 @@ pub enum StoreLookup {
     Failed(u32),
 }
 
+/// A player-requested lookup of one game at IGDB, by its lookup key.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum IgdbLookup {
+    #[default]
+    Ready,
+    Pending(String),
+    /// Nothing came; `refused` when IGDB did not accept the client ID or secret.
+    Failed {
+        key: String,
+        refused: bool,
+    },
+}
+
 /// The UI-level hosts list and cached game facts.
 pub struct Hosts {
     pub list: Vec<Host>,
@@ -935,6 +951,9 @@ pub struct Hosts {
     pub facts: Arc<HashMap<String, Facts>>,
     pub facts_asked: Arc<std::collections::HashSet<String>>,
     pub store_lookup: StoreLookup,
+    pub igdb_lookup: IgdbLookup,
+    /// The games a finished lookup got nothing for from IGDB.
+    pub igdb_missing: Arc<std::collections::HashSet<String>>,
     /// The picture an app (its PC, its id) would show without the one chosen for it, while a page
     /// offers both.
     pub automatic_art: Option<(u64, i32, Art)>,
@@ -956,6 +975,8 @@ impl Hosts {
             facts: Arc::new(HashMap::new()),
             facts_asked: Arc::new(std::collections::HashSet::new()),
             store_lookup: StoreLookup::Unavailable,
+            igdb_lookup: IgdbLookup::Ready,
+            igdb_missing: Arc::new(std::collections::HashSet::new()),
             automatic_art: None,
             _waker: waker,
         }
@@ -1126,6 +1147,7 @@ pub fn running_app_unlisted(host: &Host, app_id: i32) -> App {
             .unwrap_or_default(),
         host_index: None,
         art_version: String::new(),
+        desktop: false,
         control: AppControl::None,
         monitor_resume: false,
     }

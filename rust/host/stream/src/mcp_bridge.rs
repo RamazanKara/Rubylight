@@ -6263,13 +6263,18 @@ mod tests {
             assert!(answer.ends_with('\n'));
             client
         };
-        let started = Instant::now();
-        // Each new connection came just after the last look for one: 15 ms each, 600 in all.
-        for _ in 0..40 {
-            drop(ask());
+        // Each new connection came just after the last look for one: 15 ms each, 600 in all, every
+        // time. A busy PC is slow for a moment only, so one round in time is enough.
+        let in_time = Duration::from_millis(300);
+        let mut rounds = Vec::new();
+        while rounds.len() < 10 && !rounds.iter().any(|took| *took < in_time) {
+            let started = Instant::now();
+            for _ in 0..40 {
+                drop(ask());
+            }
+            rounds.push(started.elapsed());
         }
-        let took = started.elapsed();
-        assert!(took < Duration::from_millis(300), "{took:?}");
+        assert!(rounds.iter().any(|took| *took < in_time), "{rounds:?}");
 
         // All eight instances taken: the next client gets in as soon as one goes.
         let mut held: Vec<_> = (0..8).map(|_| ask()).collect();

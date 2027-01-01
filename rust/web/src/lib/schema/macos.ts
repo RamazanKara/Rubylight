@@ -11,7 +11,7 @@ const offered = new Set([
   'enable_dsu_server', 'dsu_server_port', 'dsu_server_lan',
   'couch_menu', 'couch_menu_open_with', 'couch_menu_controller_chord', 'couch_menu_hold_ms',
   'couch_menu_corner_hold_ms', 'couch_menu_keyboard_chord', 'couch_menu_text_scale',
-  'terminate_on_pause', 'remote_takeover_confirm', 'guest_join', 'guest_permission',
+  'terminate_on_pause', 'terminate_on_pause_delay_minutes', 'remote_takeover_confirm', 'guest_join', 'guest_permission',
   'server_cmd', 'global_state_cmd', 'webhooks',
   'updates', 'update_check_interval', 'update_check_time', 'notify_pre_releases',
   'sunshine_name', 'enable_pairing', 'min_log_level', 'log_path',

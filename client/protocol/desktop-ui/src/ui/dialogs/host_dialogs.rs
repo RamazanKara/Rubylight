@@ -255,7 +255,7 @@ impl Launcher {
                             .iter()
                             .enumerate()
                             .map(|(n, a)| {
-                                a.row(
+                                let row = a.row(
                                     keys && n == 0 && *a != GameAction::Library,
                                     keys && *a == GameAction::Unstar
                                         && matches!(
@@ -265,7 +265,14 @@ impl Launcher {
                                                 ..
                                             }
                                         ),
-                                )
+                                );
+                                match a {
+                                    GameAction::End => MenuRow {
+                                        label: host.quit_label(),
+                                        ..row
+                                    },
+                                    _ => row,
+                                }
                             })
                             .collect();
                         let target = match game {
@@ -343,7 +350,8 @@ impl Launcher {
                                     }
                                 }
                                 // The Favourites card goes with its star: the focus goes back to
-                                // its neighbour instead, as Delete on the card does.
+                                // its neighbour instead, as Delete on the card does. Your games
+                                // moves the focus itself.
                                 if let (
                                     GameAction::Unstar,
                                     GameTarget::Library {
@@ -351,6 +359,10 @@ impl Launcher {
                                         favourite: true,
                                     },
                                 ) = (actions[n], game)
+                                    && self
+                                        .focused_key
+                                        .as_deref()
+                                        .is_some_and(|key| key.starts_with("favourite:"))
                                 {
                                     let starred =
                                         console::favourite_games(&sources, &self.favourites);

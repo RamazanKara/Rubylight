@@ -450,7 +450,7 @@ async fn serverinfo_only_gains_native_api_version_and_the_rest_is_byte_identical
 }
 
 #[tokio::test]
-async fn applist_and_cancel_are_byte_identical_to_before_the_native_api() {
+async fn applist_only_marks_the_desktop_and_the_rest_and_cancel_are_byte_identical() {
     let f = Fixture::new();
     let client = f.client(0x071f1f00);
     *f.host.apps.write().unwrap() = [
@@ -462,7 +462,13 @@ async fn applist_and_cancel_are_byte_identical_to_before_the_native_api() {
     .collect();
     let connection = f.connection(true);
     let applist = send(&f, true, &connection, "GET", "/applist", None, vec![]).await;
-    assert_eq!(applist.text(), APPLIST);
+    // The entry that starts nothing is marked, after the fields a stock Moonlight client reads: it ignores the mark.
+    const MARK: &str = "<IsDesktop>1</IsDesktop>";
+    let applist = applist.text();
+    assert_eq!(applist.matches(MARK).count(), 1);
+    let desktop = &applist[..applist.find("</App>").unwrap()];
+    assert!(desktop.contains("<AppTitle>Desktop</AppTitle>") && desktop.ends_with(MARK));
+    assert_eq!(applist.replace(MARK, ""), APPLIST);
     let cancel = send(&f, true, &connection, "GET", "/cancel", None, vec![]).await;
     assert_eq!(cancel.text(), CANCEL);
     // The native API does not need the Moonlight endpoints' permissions

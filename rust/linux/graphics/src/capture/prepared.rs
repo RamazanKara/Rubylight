@@ -32,7 +32,7 @@ impl Preparing {
 pub fn prepare(
     _output: &str,
     config: &Config,
-    _ten_bit: bool,
+    hdr: bool,
     done: impl FnOnce(Instant, Duration) + Send + 'static,
 ) -> Preparing {
     let (making, ready) = mpsc::channel();
@@ -46,7 +46,7 @@ pub fn prepare(
             .name("encoder-prepare".into())
             .spawn(move || {
                 let began = Instant::now();
-                match encoder::prepare(&adapter, &pnp_id, &setting) {
+                match encoder::prepare(&adapter, &pnp_id, &setting, hdr) {
                     Ok(Some(device)) => {
                         let mut state = READY.lock().unwrap_or_else(|e| e.into_inner());
                         if state.0 == generation {

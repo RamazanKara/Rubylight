@@ -626,3 +626,37 @@ async fn stopping_while_opening_waits_for_attach_and_tracks_failed_detach() {
     assert!(forwarding.detach(id).unwrap());
     assert!(forwarding.list().is_empty());
 }
+
+/// The driver has a device before Windows has read it, and a game that looks for its wheel once
+/// would miss it: the client hears of it only then, and the transfers go on meanwhile.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_client_hears_of_a_device_once_programs_can_use_it() {
+    let mut relay = opened_with(Script::default(), true).await;
+    let (driver, client) = (&mut relay.driver, &mut relay.client);
+    assert!(relay_flight_is_empty(driver, client, 1).await, "it is read");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(relay.forwarding.take(SESSION, Instant::now()).is_empty());
+    assert_eq!(relay.forwarding.list()[0].state, "opening");
+    relay.vhci.starting.store(false, Ordering::Relaxed);
+    relay.hears_attached().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_device_the_pc_never_starts_holds_up_nobody_for_long() {
+    let began = Instant::now();
+    let mut relay = opened_with(Script::default(), true).await;
+    relay.hears_attached().await;
+    assert!(began.elapsed() >= Duration::from_secs(2));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_device_that_goes_while_the_pc_starts_it_was_never_there() {
+    let relay = opened_with(Script::default(), true).await;
+    drop(relay.forwarding.end_session(SESSION));
+    tokio::time::timeout(Duration::from_secs(1), relay.served)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(relay.vhci.detached(), [(3, BUSID.to_owned())]);
+    assert!(relay.forwarding.take(SESSION, Instant::now()).is_empty());
+}

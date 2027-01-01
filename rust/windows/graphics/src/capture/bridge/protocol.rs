@@ -11,7 +11,7 @@ use std::{
 use windows::Win32::{Foundation::*, System::StationsAndDesktops::*};
 use windows::core::{HRESULT, Interface};
 
-pub(super) const VERSION: u32 = 3;
+pub(super) const VERSION: u32 = 4;
 pub(super) const SLOTS: usize = 4;
 /// How long a WGC helper's start may take before it is given up.
 pub const START_TIMEOUT: Duration = Duration::from_secs(5);
@@ -44,6 +44,12 @@ pub(super) enum Request {
         /// The host's [`super::super::wgc::REFUSED_BEFORE`], which a new process does not know.
         #[serde(default)]
         refused_before: bool,
+        /// The graphics card (adapter LUID) the host opened, for the helper to open too. Windows
+        /// ranks the cards and lists the displays under them for each process and user apart, so
+        /// on a laptop with two the helper came to the other one by itself, and a card opens no
+        /// texture of another (#516).
+        #[serde(default)]
+        gpu: (u32, i32),
     },
     Release {
         slot: usize,
@@ -65,6 +71,8 @@ pub(super) enum Reply {
         height: u32,
         format: i32,
         compute: bool,
+        /// The graphics card the textures are on ([`card`]).
+        gpu: String,
     },
     Frame {
         slot: usize,
@@ -83,6 +91,14 @@ pub(super) enum Reply {
     ComputeFallback {
         message: String,
     },
+}
+
+/// `gpu`'s graphics card for a message: its name and LUID.
+pub(super) fn card(gpu: &Device) -> String {
+    match gpu.luid() {
+        Ok((low, high)) => format!("{} ({high:08x}:{low:08x})", gpu.display.adapter),
+        Err(error) => format!("{} ({error:#})", gpu.display.adapter),
+    }
 }
 
 /// No desktop mutation. A user capture cannot show Winlogon/UAC; the SYSTEM

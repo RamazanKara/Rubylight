@@ -126,6 +126,12 @@ fn enumerate_vhci_devnodes() -> Result<Devnodes<String>> {
     Ok((set, found.into_iter().map(named).collect()))
 }
 
+/// Where usbip-win2's hubs hang in the device tree.
+pub(crate) fn vhci_nodes() -> Result<Vec<u32>> {
+    let (_set, devices) = enumerate_vhci_devnodes()?;
+    Ok(devices.iter().map(|(device, _)| device.DevInst).collect())
+}
+
 /// The devices of `enumerator` that are present and `wanted` by hardware IDs and service, each with
 /// all its hardware IDs.
 fn enumerate_devnodes(

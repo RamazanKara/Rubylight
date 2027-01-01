@@ -460,7 +460,16 @@ Each app whose game has a handler gets a second library entry, **\<app>
 how many players it seats and can hide the entry (**Show “\<app> (Co-op)” in
 the library**, the app setting `coop-entry`). The first device that launches it starts a session with
 one slot per player: the handler's maximum, capped at 4 and at
-`nucleus_coop_players` (1 to 4, 4 by default). Every other device that
+`nucleus_coop_players` (1 to 4, 4 by default). Nucleus Co-op starts one copy
+of the game per slot, one after another, even if fewer devices join: with two
+players, set it to 2. A player's stream starts as soon as their own copy shows
+its window. A launch that is still waiting after 110 s, before Moonlight and
+Nightjar give up on it, says how many copies are open and keeps the device's
+place, so starting again goes on waiting. Other devices launch, quit and end
+their streams meanwhile, and a Quit or a new launch of the waiting device ends
+its wait at once. If Nucleus Co-op starts nothing more
+for a minute, the session goes on for the players whose game is open, and fails
+only when nobody's is. Every other device that
 launches the same entry joins the running session in a free slot. Any
 Moonlight client can join this way.
 

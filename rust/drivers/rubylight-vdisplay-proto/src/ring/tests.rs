@@ -862,11 +862,4 @@ fn direct_setup_preparing_includes_switching_and_excludes_idle_and_unavailable()
     assert!(DirectSetup::Requested.is_preparing());
     assert!(DirectSetup::Ready.is_preparing());
     assert!(DirectSetup::Switching.is_preparing());
-
-    let ring = words();
-    let header = Header::new(&ring).unwrap();
-    header.set_status(STATUS_STREAMING, STREAMING_SETTLE);
-    assert_eq!(header.status(), (STATUS_STREAMING, STREAMING_SETTLE));
-    header.set_status(STATUS_STREAMING, 0);
-    assert_eq!(header.status(), (STATUS_STREAMING, 0));
 }

@@ -841,11 +841,13 @@ A program that a preparation command, its undo or a PC command's undo starts and
 
 ## Confirm takeover from other devices
 
-`remote_takeover_confirm` asks another paired device to repeat an action within 60 seconds. Choose `always` (the default) for both quitting and replacing the running app, `quit_only` or `replace_only` for one action, or `never` for neither.
+`remote_takeover_confirm` asks another paired device to repeat an action within 60 seconds. Choose `always` (the default) for both quitting and replacing the running app, `quit_only` or `replace_only` for one action, or `never` for neither. Replacing an entry that starts nothing, such as Desktop, asks only while another device streams it: no game closes and no progress is lost.
 
 ## Quit game when everyone leaves
 
 **Settings → Games → App behavior → Quit game when everyone leaves** (`terminate_on_pause`, default `false`) closes the running app after its last streaming device leaves. When off, the app stays running so a device can reconnect. Input-only connections do not keep the app running. The setting takes effect the next time an app starts, including apps started before Windows sign-in.
+
+**Delay before quitting the game** (`terminate_on_pause_delay_minutes`, default `0`, up to `1440`) waits that many minutes first, and a device that returns in time cancels it. It applies to every app that quits when everyone leaves, whether set globally or per app. With a delay, pause commands run when the device leaves, as they do for an app that stays running.
 
 Each app's **Stream settings → Behavior → Quit game when everyone leaves** offers **Use default**, **On** and **Off**. Existing explicit choices, including imported choices, still override the global setting; select **Use default** to make such an app follow it again. Apps without a saved choice follow the global default, including newly added and automatically synced games.
 

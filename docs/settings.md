@@ -224,6 +224,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | --- | --- | --- | --- |
 | App behavior: Confirm takeover from other devices | `remote_takeover_confirm` | `always` (Always (quit and replace)) | Require a second confirmation within 60 seconds before another paired device can quit or replace the running game. |
 | App behavior: Quit game when everyone leaves | `terminate_on_pause` | `false` | Closes the running game when the last device disconnects (unsaved progress may be lost). Keep off to resume later. |
+| App behavior: Delay before quitting the game | `terminate_on_pause_delay_minutes` | `0` min | Minutes Quit game when everyone leaves waits after the last device disconnects, and a returning device cancels it. Set to 0 to close at once. |
 | App behavior: App shutdown timeout | `exit_timeout` | `10` s | Seconds an app gets to exit cleanly when you quit it before Rubylight forces it closed. Set to 0 to force-close immediately. |
 | App behavior: Game exit grace delay | `game_exit_grace_secs` | `5` s | Seconds to wait after a tracked game exits on its own before ending the stream. Set to 0 to end immediately. |
 | App behavior: Pause games | `quick_suspend` | `off` (Off) | Allow devices to pause a running game's process and resume it later, even from another device. Disabled automatically when anti-cheat is detected. |
@@ -255,7 +256,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Covers: SteamGridDB API key | `steamgriddb_api_key` | none | Automatically fetch cover art from SteamGridDB for apps without covers. Sends app names or Steam IDs to SteamGridDB. |
 | Play together: Background game mode | `background_mode` | `workstation` (Work) | How a game plays for a device while someone else uses this PC. Work runs it in a Windows session of its own once set up; Co-op helper plays the games it supports. |
 | Play together: Co-op helper folder | `nucleus_path` | empty | Folder containing the unpacked co-op helper 2.4.2 (under C:\Program Files) required for multi-instance co-op and for background games when you select Co-op helper. |
-| Play together: Max co-op players | `nucleus_coop_players` | `4` | Maximum players in a multi-instance co-op session (1 to 4). Actual limit depends on the game handler and available controllers. |
+| Play together: Max co-op players | `nucleus_coop_players` | `4` | Maximum players in a co-op session (1 to 4). The PC starts one copy of the game per player, even if fewer devices join, so choose as many as play. |
 | Play together: When another device joins the running game | `guest_join` | `off` (Off (join normally)) | Controls whether another paired device joining an active game becomes a guest (`off`, `ask`, or `allow`). |
 | Play together: Default guest permissions | `guest_permission` | `controller` (Controller only) | Default input access for guests unless changed per guest. Controller is safest for co-op; full input allows operating Windows. |
 | Lossless Scaling: Lossless Scaling path | `lossless_scaling_path` | empty | Path to LosslessScaling.exe or its install folder. Leave empty to auto-detect in Steam and standard locations. |

@@ -365,6 +365,7 @@ mod tests {
             uuid: UUID.into(),
             host_index: None,
             art_version: String::new(),
+            desktop: false,
             control: AppControl::None,
             monitor_resume: false,
         }]));

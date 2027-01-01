@@ -210,7 +210,7 @@ impl SessionThread<'_> {
                 let previous = h.app_display.lock().unwrap().remove(&s.launch.client.uuid);
                 drop(previous);
                 match s.launch.nucleus {
-                    Some(_) => crate::nucleus::prepare(&h, &s.launch, &s.config, &c, crate::nucleus::WINDOW_WAIT)?,
+                    Some(_) => crate::nucleus::prepare(&h, &s.launch, &s.config, &c, crate::nucleus::START_WAIT, &|| s.stopping(), &mut || {})?,
                     None => {
                         let ended = || s.stopping() || h.stop.load(Ordering::Acquire);
                         match crate::display_session::prepare_stream(

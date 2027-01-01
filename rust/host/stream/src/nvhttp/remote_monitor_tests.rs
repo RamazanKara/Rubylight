@@ -78,3 +78,40 @@ async fn remote_monitor_switch_keeps_only_the_existing_owner_until_disconnect() 
         );
     }
 }
+
+#[tokio::test]
+async fn the_app_list_marks_only_what_starts_nothing_as_the_desktop() {
+    let f = Fixture::new();
+    f.client(u32::MAX);
+    {
+        let mut apps = f.host.apps.write().unwrap();
+        let mut game = apps[0].clone();
+        game.name = "Desktop Dungeons".into();
+        game.cmd = "dungeons.exe".into();
+        game.computed_id = None;
+        apps.truncate(1);
+        apps.push(game);
+    }
+    let listed = get(&f, "/applist").await;
+    let marked: Vec<_> = listed
+        .children
+        .iter()
+        .filter_map(XMLNode::as_element)
+        .map(|entry| {
+            (
+                entry
+                    .get_child("AppTitle")
+                    .unwrap()
+                    .get_text()
+                    .unwrap()
+                    .into_owned(),
+                entry.get_child("IsDesktop").is_some(),
+            )
+        })
+        .filter(|(title, _)| title.starts_with("Desktop"))
+        .collect();
+    assert_eq!(
+        marked,
+        [("Desktop".into(), true), ("Desktop Dungeons".into(), false)]
+    );
+}

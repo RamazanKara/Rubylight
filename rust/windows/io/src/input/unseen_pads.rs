@@ -276,7 +276,7 @@ fn locate(instance: &str) -> Option<u32> {
     (found == CR_SUCCESS).then_some(node)
 }
 
-fn children(parent: u32) -> Vec<u32> {
+pub(super) fn children(parent: u32) -> Vec<u32> {
     let mut found = Vec::new();
     let mut node = 0;
     // SAFETY: `node` receives the answer, and each node came from Windows.
@@ -292,7 +292,7 @@ fn children(parent: u32) -> Vec<u32> {
     found
 }
 
-fn id(node: u32) -> Option<String> {
+pub(super) fn id(node: u32) -> Option<String> {
     let mut id = [0u16; 201];
     // SAFETY: the buffer is writable for its length, which holds the longest instance ID.
     let read = unsafe { CM_Get_Device_IDW(node, &mut id, 0) };

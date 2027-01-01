@@ -1,6 +1,6 @@
 //! USB forwarding between Nightjar and the Rubylight host over TLS and encrypted ENet control.
 
-use crate::common::{LOADED, Recorder, device, stream};
+use crate::common::{LOADED, Recorder, device, stream, stream_asking};
 use anyhow::{Context, Result};
 use butterpollo_stream::{
     stream::reconnect_harness::{Harness, until},
@@ -8,18 +8,20 @@ use butterpollo_stream::{
 };
 use nightjar_core::{
     control::{ClientMessage, ControlEvent, SendError, ptype},
-    http::HostClient,
+    http::{HostClient, LaunchRequest},
     session::Session as Stream,
     usb::{
         Blocking, Forwarder, Phase, UsbMessage, UsbState,
         fake::{self, FakeDevice},
     },
 };
+use rubylight_native_api::usb::AHEAD_SECS;
 use rubylight_protocol::usbip::{self as wire, Base, Header};
 use std::{
     io::{Read, Write},
     net::TcpStream,
     sync::{Arc, Mutex, mpsc},
+    time::{Duration, Instant},
 };
 
 /// The driver's end of the relay once it imported the device.
@@ -276,5 +278,50 @@ async fn nightjar_forwards_a_usb_device_and_every_ending_detaches_it() -> Result
             ..
         })
     )));
+    Ok(())
+}
+
+/// A device that was on the PC before the launch stays for the whole stream, and goes with it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_device_from_before_the_launch_is_the_streams_until_it_ends() -> Result<()> {
+    let h = Harness::configured_with(
+        10_000,
+        1,
+        "usb_forwarding=enabled\n",
+        Some(butterpollo_web::native_api::router()),
+    )
+    .await?;
+    let (vhci, connections) = FakeVhci::new(true);
+    h.h.usb.set_vhci(vhci.clone());
+    let client = Arc::new(device(&h, u32::MAX, &[("allow_usb", true)])?);
+    let usb = Arc::new(Forwarder::ahead(client.clone(), "a1b2".into(), || {}));
+    let wheel = FakeDevice::new("1-4");
+    let (id, mut driver) = attach(&usb, &connections, &wheel).await?;
+
+    let asked = LaunchRequest {
+        usb_start: Some("a1b2".into()),
+        ..Default::default()
+    };
+    let (_launch, _session, stream, recorder) = stream_asking(&h, &client, asked).await?;
+    recorder.0.lock().unwrap().usb = Some(usb.clone());
+    stream.take_over_usb(&usb);
+    // What the client says on its stream is heard: the stream is this peer's now.
+    let second = FakeDevice::new("1-5");
+    let (_, mut second_driver) = attach(&usb, &connections, &second).await?;
+    let waits = Duration::from_secs(AHEAD_SECS + 1);
+    h.h.usb.sweep_ahead(Instant::now() + waits);
+    let listed = h.h.usb.list();
+    let stands: Vec<_> = listed.iter().map(|d| (d.busid.as_str(), d.state)).collect();
+    assert_eq!(stands, [("1-4", "attached"), ("1-5", "attached")]);
+    assert!(vhci.detached().is_empty());
+
+    stream.stop();
+    let_go(&h, &mut driver, &wheel).await;
+    let_go(&h, &mut second_driver, &second).await;
+    assert!(
+        !usb.list()
+            .iter()
+            .any(|a| a.request_id == id && a.is_active())
+    );
     Ok(())
 }

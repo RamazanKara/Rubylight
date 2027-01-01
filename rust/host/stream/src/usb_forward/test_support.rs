@@ -94,6 +94,10 @@ pub struct FakeVhci {
     pub found: Mutex<UsbipProbe>,
     /// Whether the PC is locked.
     pub locked: AtomicBool,
+    /// Whether the PC still reads the device it took in, before programs can use it.
+    pub starting: AtomicBool,
+    /// What happens once while the PC is asked whether it is locked.
+    pub(crate) while_asked: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Whether the driver runs since its first installation without a restart of the PC.
     pub restart_may_help: AtomicBool,
     /// Whether Rubylight could install the driver on this PC.
@@ -128,6 +132,8 @@ impl FakeVhci {
         let vhci = Arc::new(Self {
             found: Mutex::new(if ready { working_driver() } else { no_driver() }),
             locked: AtomicBool::new(false),
+            starting: AtomicBool::new(false),
+            while_asked: Mutex::default(),
             restart_may_help: AtomicBool::new(false),
             installable: AtomicBool::new(true),
             installs: Mutex::default(),
@@ -179,7 +185,14 @@ impl Vhci for FakeVhci {
         crate::usb_doctor::verdict(&diagnose(&found))
     }
     fn locked(&self) -> bool {
+        let meanwhile = self.while_asked.lock().unwrap().take();
+        if let Some(meanwhile) = meanwhile {
+            meanwhile();
+        }
         self.locked.load(Ordering::Relaxed)
+    }
+    fn started(&self, _: u16, _: u16) -> bool {
+        !self.starting.load(Ordering::Relaxed)
     }
     fn driver(&self) -> Driver {
         self.checks.fetch_add(1, Ordering::Relaxed);

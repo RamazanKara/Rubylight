@@ -383,7 +383,7 @@ fn stun_retry_backs_off_on_failure_and_resets_on_success() {
     assert_eq!(worker::stun_retry_delay(false, 0), (5_000, 1));
     assert_eq!(worker::stun_retry_delay(false, 1), (10_000, 2));
     assert_eq!(worker::stun_retry_delay(false, 2), (20_000, 3));
-    assert_eq!(worker::stun_retry_delay(false, 10), (STUN_EVERY, 11));
+    assert_eq!(worker::stun_retry_delay(false, 10), (30_000, 11));
     assert_eq!(worker::stun_retry_delay(true, 4), (STUN_EVERY, 0));
 }
 
@@ -726,7 +726,8 @@ fn poll_device_finds_previous_window_record_concurrently_without_waiting_on_dead
 
     host.set_devices(vec![device.clone()]);
     let started = std::time::Instant::now();
-    host.poll_device(&device.id, &keys, unix);
+    let queries = keys.lookup_targets(Role::Client, unix, true);
+    host.poll_device(&device.id, &keys, unix, &queries);
     assert!(
         started.elapsed() < Duration::from_secs(5),
         "poll_device serialized or waited on dead current-window query: {:?}",

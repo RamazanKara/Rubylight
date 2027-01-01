@@ -687,6 +687,15 @@ button and motion mapping, and SDL 3's SDL_hidapi_switch2.c
 Lantinga) for the axis scales, stick calibration, the initialisation SDL sends, HD
 rumble and motion timestamps.
 
+SDL (racing wheels, flight sticks and throttles)
+
+The product IDs by which Nightjar knows a racing wheel, a flight stick or a throttle
+(client/protocol/policy/src/usb_devices/models.rs) follow the lists in SDL's
+src/joystick/SDL_joystick.c (https://github.com/libsdl-org/SDL, zlib license,
+Copyright (C) 1997-2026 Sam Lantinga and contributors). The names people know them by were
+checked against the public USB ID list (http://www.linux-usb.org/usb.ids, Stephen J. Gowdy
+and contributors). Added on 2026-12-31.
+
 SDL (Android controller reports)
 
 Nightjar Android's DualSense and Switch Pro report layouts are adapted from SDL:
@@ -1012,6 +1021,15 @@ checksum is the standard CRC-32, written independently. Its macOS Bluetooth HID 
 and the Universal macOS .dmg packaging script (client/protocol/desktop/package-macos-universal.py)
 draw on Moonlight V+ PC (https://github.com/qiin2333/moonlight-qt, GPL-3.0, PRs #250, #316,
 #326 and #334). Used here under GPL-3.0.
+Its paired haptics for Macs (two blocks in report 0x32, added on 2026-12-31) are Rubylight's own
+code; nothing below was copied. That a Mac's link takes only about 45 reports a second, the
+measurements and the idea to put two blocks into the 142-byte report are Benja444's, whose patch is
+in https://github.com/RamazanKara/nightjar/issues/540. Benja444 took the double block from
+P5M for Mac by beecrepaldi-afk (https://github.com/beecrepaldi-afk/P5M-mac, commit a977169,
+gui/src/macDualSenseBluetooth.mm, AGPL-3.0, a fork of chiaki-ng), which sends it in report 0x39. The
+report's layout, a short audio control in front of the two blocks, is a fact read from DS5Dongle
+(https://github.com/awalol/DS5Dongle, commit eccac8c, src/audio.cpp, MIT), Copyright (c) 2026 awalol,
+and the flag for two blocks is described in decky-dualsense-wired's research/FINDINGS.md as well.
 
 NVIDIA driver settings
 

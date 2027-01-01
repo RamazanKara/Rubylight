@@ -103,6 +103,8 @@ int rl_warp_run(struct rl_av *e, const struct rl_dmabuf *image, const struct rl_
 /* Opens what NVENC needs to take GPU buffers from `device`, a render node or NULL, and keeps it for the
  * process: 0.3 s the first time, which the first picture would take otherwise. Nothing after that. */
 int rl_av_prepare(const char *device, char *error, size_t room);
+/* The same, and has the driver translate the shader that converts the first picture of an SDR or HDR stream. */
+int rl_av_prepare_conversion(const char *device, int hdr, char *error, size_t room);
 void *rl_vaapi_open(const char *node, char *error, size_t room);
 void rl_vaapi_close(void *device);
 int rl_vaapi_supports(void *device, const struct rl_settings *s);

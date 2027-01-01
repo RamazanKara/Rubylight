@@ -294,6 +294,7 @@ mod tests {
                 uuid: String::new(),
                 host_index: None,
                 art_version: String::new(),
+                desktop: false,
                 control: nightjar_core::http::AppControl::None,
                 monitor_resume: false,
             },
@@ -350,6 +351,7 @@ mod tests {
             bitrate_before_manual: None,
             resume_quality: None,
             client_commands: Default::default(),
+            usb: Default::default(),
             recovery: None,
             video_shown: false,
         }

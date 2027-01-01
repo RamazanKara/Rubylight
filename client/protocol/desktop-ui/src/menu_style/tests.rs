@@ -678,7 +678,8 @@ fn the_stream_menu_keeps_every_action() {
         "s.set_mode(",
         "pads.set_audio(",
         "pads.set_audio_input(",
-        "show_usb_section(",
+        "self.next = Some(Page::UsbDevices)",
+        "self.usb.page(ui, panel, input.focus_first)",
         "usb_show_refusal(",
         "s.server_command(",
         "session_page_requested = true",
@@ -780,7 +781,7 @@ fn leaving_sits_on_the_row_after_more() {
             .unwrap_or_else(|| panic!("{needle} in the Control Center"))
     };
     assert!(
-        at("menu.page.question(quits)") < at("stream_menu::row("),
+        at("menu.page.question(leaving)") < at("stream_menu::row("),
         "an open question stands in the row's place"
     );
     assert!(
@@ -799,7 +800,7 @@ fn leaving_sits_on_the_row_after_more() {
             .unwrap_or_else(|| panic!("{needle} on the row"))
     };
     assert!(
-        at("right.push(more)") < at("way_out(id, disconnect_quits)"),
+        at("right.push(more)") < at("way_out(id, leaving)"),
         "More, then the ways out"
     );
     assert_eq!(row.matches("way_out(").count(), 1, "one set of ways out");

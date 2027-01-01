@@ -9,7 +9,8 @@
 //! descriptors and refuses a network adapter its owner did not allow. Then it relays the device
 //! to the driver on a loopback port, checking the framing on the way, so a client can't hand the
 //! kernel driver malformed USB/IP. An attachment ends when the client or the console detaches
-//! it, when either end of the relay closes, and with its stream.
+//! it, when either end of the relay closes, and with its stream. A device that comes along
+//! with a stream may be asked for before it ([`ahead`]).
 
 use anyhow::{Context, Result};
 use butterpollo_session::{state::Client, usbip_doctor::Driver};
@@ -28,8 +29,8 @@ use std::{
 };
 use tokio::sync::Notify;
 
+mod ahead;
 mod description;
-mod network_models;
 mod relay;
 mod screen;
 pub use relay::Attached;
@@ -62,6 +63,18 @@ pub struct Rules {
     /// `usb_network_adapters`.
     pub network_adapters: bool,
 }
+impl Rules {
+    /// The PC's settings now, for a client that may (`permitted`).
+    pub fn now(h: &crate::state::Shared, permitted: bool) -> Self {
+        let config = h.config.read().unwrap_or_else(PoisonError::into_inner);
+        Self {
+            enabled: config.usb_forwarding(),
+            permitted,
+            limit: config.usb_max_devices(),
+            network_adapters: config.usb_network_adapters(),
+        }
+    }
+}
 
 /// This PC's USB/IP driver and its lock screen; tests swap in a fake.
 pub trait Vhci: Send + Sync {
@@ -84,6 +97,11 @@ pub trait Vhci: Send + Sync {
     /// Attaches `busid` from the USB/IP server on 127.0.0.1:`tcp_port` and returns the hub
     /// port. Blocks until the driver imported the device or failed.
     fn attach(&self, tcp_port: u16, busid: &str) -> Result<u32>;
+    /// Whether programs can use the attached device of this model. The driver has it a moment
+    /// before the PC has read and started it. True as well when the PC does not say.
+    fn started(&self, _vid: u16, _pid: u16) -> bool {
+        true
+    }
     /// Unplugs hub `port` and stops the driver attaching the device again.
     fn detach(&self, port: u32, tcp_port: u16, busid: &str) -> Result<()>;
     /// Stops the driver attaching the device again when its hub port is unknown.
@@ -118,6 +136,10 @@ impl Vhci for Usbip {
     }
     fn attach(&self, tcp_port: u16, busid: &str) -> Result<u32> {
         usbip()?.attach(tcp_port, busid)
+    }
+    #[cfg(windows)]
+    fn started(&self, vid: u16, pid: u16) -> bool {
+        butterpollo_win_io::input::UsbipDriver::started(vid, pid)
     }
     fn detach(&self, port: u32, tcp_port: u16, busid: &str) -> Result<()> {
         // A seat change can revoke permission to attach. Closing an owned
@@ -196,6 +218,8 @@ struct Registry {
     versions: std::collections::HashMap<String, u8>,
     /// When each client, by its certificate, asked for a device lately.
     attempts: std::collections::HashMap<String, Vec<Instant>>,
+    /// The devices brought before their stream, by the id of the client.
+    ahead: ahead::Table,
 }
 impl Registry {
     /// Notes an attempt of `cert`; false when it had [`ATTEMPTS`] of them lately.
@@ -479,6 +503,17 @@ impl UsbForwarding {
         rules: Rules,
         message: UsbMessage,
     ) {
+        self.message(session, client, (version, rules, message), LOCK_WAIT);
+    }
+
+    /// [`Self::on_message`] for a caller that can wait `lock_wait` to hear whether the PC is locked.
+    fn message(
+        &self,
+        session: &str,
+        client: &Client,
+        (version, rules, message): (u8, Rules, UsbMessage),
+        lock_wait: Duration,
+    ) {
         match message {
             UsbMessage::AttachRequest {
                 request_id,
@@ -500,7 +535,7 @@ impl UsbForwarding {
                 } else {
                     None
                 };
-                let locked = refusal.is_none() && self.screen.locked(self.vhci(), LOCK_WAIT);
+                let locked = refusal.is_none() && self.screen.locked(self.vhci(), lock_wait);
                 let mut registry = self.registry();
                 registry.versions.insert(session.to_owned(), version);
                 if registry
@@ -661,6 +696,7 @@ impl UsbForwarding {
         let mut registry = self.registry();
         let mut messages = registry.outbox.remove(session).unwrap_or_default();
         let version = registry.versions.remove(session).unwrap_or(1);
+        registry.ahead.stream_ended(session);
         registry.attachments.retain_mut(|a| {
             // A device the driver kept already told its client; the console retries it.
             if a.session != session || matches!(a.stage, Stage::Stuck { .. }) {

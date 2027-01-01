@@ -88,18 +88,6 @@ impl Session {
         .is_some()
     }
 
-    /// The driver skipped an over-rate frame on a direct ring and went idle for one stream
-    /// period; nudge DWM once so the final picture is delivered without converting discarded
-    /// intermediate frames.
-    pub(super) fn direct_settle_due(&self) -> bool {
-        if self.ring.fences.direct.is_none() {
-            return false;
-        }
-        let header = self.ring.section.header();
-        header.status() == (ring::STATUS_STREAMING, ring::STREAMING_SETTLE)
-            && header.counters().acquired != self.settled_acquired
-    }
-
     pub(in crate::capture) fn set_direct_rgb(
         &mut self,
         requested: Option<DirectRgb>,
@@ -207,8 +195,8 @@ impl Session {
     fn expect_a_picture(&mut self) {
         self.startup = self.opened;
         self.reshapes = 0;
-        // Windows can stop presenting a static desktop. Ask it to compose a
-        // fresh picture even if the driver has no retained RGB image to seed.
-        crate::capture::window::redraw_all();
+        // Windows can stop presenting a static desktop, and the driver may have
+        // no retained RGB image to seed.
+        self.live.expect(self.opened);
     }
 }

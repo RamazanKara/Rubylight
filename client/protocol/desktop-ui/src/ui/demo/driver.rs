@@ -6,6 +6,7 @@ use super::super::files::Page as FilesPage;
 use super::super::{Command, Dialog};
 use super::*;
 use crate::hosts::Waker;
+use nightjar_policy::launch::Leaving;
 
 /// A page of the stream menu the demo shows, and over what.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,6 +17,15 @@ pub enum DemoMenu {
     Quality,
     More,
     Confirm,
+}
+
+/// Where the question about a USB device stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DemoUsb {
+    Ask,
+    Working,
+    SetUp,
+    Failed,
 }
 
 /// Every page the driver can open.
@@ -29,6 +39,9 @@ pub enum Page {
     AppsEmpty,
     Pc,
     Files,
+    /// The USB devices of the first PC, and the question about one of them over Home.
+    Usb,
+    UsbQuestion(DemoUsb),
     Settings,
     PcSettings,
     GameSettings,
@@ -76,6 +89,7 @@ impl Page {
         matches!(
             self,
             Page::Dialog(_)
+                | Page::UsbQuestion(_)
                 | Page::PinStream
                 | Page::PinChoose
                 | Page::PinLock(_)
@@ -83,7 +97,7 @@ impl Page {
         )
     }
 
-    pub const ALL: [(&'static str, Page); 40] = [
+    pub const ALL: [(&'static str, Page); 45] = [
         ("home", Page::Home),
         ("all-games", Page::AllGames),
         ("game", Page::Game),
@@ -92,6 +106,11 @@ impl Page {
         ("apps-empty", Page::AppsEmpty),
         ("pc", Page::Pc),
         ("files", Page::Files),
+        ("usb", Page::Usb),
+        ("usb-ask", Page::UsbQuestion(DemoUsb::Ask)),
+        ("usb-working", Page::UsbQuestion(DemoUsb::Working)),
+        ("usb-set-up", Page::UsbQuestion(DemoUsb::SetUp)),
+        ("usb-failed", Page::UsbQuestion(DemoUsb::Failed)),
         ("settings", Page::Settings),
         ("pc-settings", Page::PcSettings),
         ("game-settings", Page::GameSettings),
@@ -295,6 +314,37 @@ impl Launcher {
                     waker,
                 ));
                 self.open(Screen::Files(id));
+            }
+            Page::Usb | Page::UsbQuestion(_) => {
+                use crate::ui::usb_devices::{Question, Stage, demo_plugged};
+                let devices = demo_plugged();
+                let wheel = devices[0].clone();
+                self.settings.usb_auto = vec![wheel.key()];
+                self.usb.plugged = Some(devices);
+                let stage = match page {
+                    Page::UsbQuestion(stage) => stage,
+                    _ => {
+                        self.go(Screen::HostDetails(id));
+                        self.open(Screen::UsbDevices(id));
+                        return None;
+                    }
+                };
+                self.go(Screen::Home);
+                self.ask(Dialog::UsbQuestion(Question {
+                    device: wheel,
+                    host: id,
+                    pc: pc.display_name().to_owned(),
+                    stage: match stage {
+                        DemoUsb::Ask => Stage::Ask,
+                        DemoUsb::Working => Stage::Working,
+                        DemoUsb::SetUp => Stage::SetUp,
+                        DemoUsb::Failed => Stage::Failed(
+                            crate::strings::tr("Another driver or program holds the device.")
+                                .to_owned(),
+                        ),
+                    },
+                    once: false,
+                }));
             }
             Page::Settings => self.go(Screen::Settings),
             Page::PcSettings => self.open_host_settings(id, pc),
@@ -508,7 +558,7 @@ impl Launcher {
                 };
                 let row = center::Row {
                     vitals,
-                    ..stream_menu::row(&ctx, &dock, &now, false, Some("B"), "")
+                    ..stream_menu::row(&ctx, &dock, &now, Leaving::Game, Some("B"), "")
                 };
                 center::row(&ctx, &mut state, &frame, &row);
             }
@@ -560,7 +610,7 @@ impl Launcher {
             }
             DemoMenu::Confirm => {
                 let page = stream_menu::Page::Confirm(HostExit::QuitApp);
-                if let Some(question) = page.question(false) {
+                if let Some(question) = page.question(Leaving::Game) {
                     center::question(&ctx, &mut state, &frame, &question.ask(Some("B")));
                 }
             }

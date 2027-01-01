@@ -502,7 +502,8 @@ impl<'a> App<'a> {
             Some((health, now)) => (*health, format!("{now} · {}", running.codec)),
             None => (Health::Unknown, line),
         };
-        let health_dot = match health {
+        let vitals = center::Vitals::new(health, &problems.pc, None, false);
+        let health_dot = match vitals.health {
             Health::Good => Some(*theme::OK),
             Health::Fair => Some(*theme::WARN),
             Health::Poor => Some(*theme::ERROR),
@@ -530,7 +531,7 @@ impl<'a> App<'a> {
         let mut favorites_changed = false;
         let mut row_chosen: Option<&'static str> = None;
         let settings_asked = self.overlay.settings_asked;
-        let disconnect_quits = self.disconnect_quits();
+        let leaving = self.leaving();
         let audio_switches = self.overlay.host_audio.switches();
         let audio_problem = self.overlay.host_audio.problem();
         let mut audio_set: Option<(&'static str, bool)> = None;
@@ -591,19 +592,15 @@ impl<'a> App<'a> {
             self.overlay.edits = Edits::default();
         }
         let edits = &mut self.overlay.edits;
-        let vitals = center::Vitals {
-            health,
-            ..Default::default()
-        };
         let notice = problems.lines.first().map(String::as_str);
         let now = stream_menu::Now {
             picture: runtime_bitrate.then(|| bitrate_label(kbps)),
             ..Default::default()
         };
         let question = match page {
-            MenuPage::Confirm(exit) => stream_menu::Page::Confirm(exit).question(disconnect_quits),
+            MenuPage::Confirm(exit) => stream_menu::Page::Confirm(exit).question(leaving),
             MenuPage::ConfirmDisconnect => {
-                stream_menu::Page::ConfirmDisconnect.question(disconnect_quits)
+                stream_menu::Page::ConfirmDisconnect.question(leaving)
             }
             _ => None,
         };
@@ -628,7 +625,7 @@ impl<'a> App<'a> {
                 shown
             }
             center::View::Row if page == MenuPage::Grid => {
-                let mut row = stream_menu::row(ctx, &dock, &now, disconnect_quits, back, favorites);
+                let mut row = stream_menu::row(ctx, &dock, &now, leaving, back, favorites);
                 (row.notice, row.vitals) = (notice, vitals);
                 center::row(ctx, center, &frame, &row)
             }

@@ -145,6 +145,75 @@ fn the_profile_is_clicked_and_the_session_runs_with_every_window() {
     assert_eq!(runner.step(t0 + 10 * START_TIMEOUT), None);
 }
 
+/// #516: four copies of a slow game take minutes to start, 43 s each. A
+/// player whose window is there plays at once and needs no other's.
+#[test]
+fn a_player_gets_their_window_while_the_other_instances_still_start() {
+    let t0 = Instant::now();
+    let (screen, probe) = (screen(), Probe::default());
+    let mut runner = runner(4, &screen, &probe, t0);
+    label(&screen);
+    assert_eq!(runner.step(t0), None);
+    let windows = |runner: &Runner| {
+        let session = runner.shared.session.lock().unwrap();
+        (
+            session.phase.clone(),
+            session.slots.iter().map(|s| s.window).collect::<Vec<_>>(),
+        )
+    };
+    let mut now = t0 + Duration::from_secs(25);
+    let mut expected = vec![None; 4];
+    for slot in 0..4 {
+        instance(&screen, slot);
+        assert_eq!(runner.step(now), None);
+        expected[slot as usize] = Some(200 + 10 * u64::from(slot));
+        let phase = if slot == 3 {
+            Phase::Running
+        } else {
+            Phase::Starting
+        };
+        assert_eq!(windows(&runner), (phase, expected.clone()));
+        now += Duration::from_secs(43);
+    }
+}
+
+/// #516: Nucleus stops starting the others. Who plays keeps their game, and
+/// an instance that comes late still gets its slot; with nobody in a game
+/// the start fails as before
+/// (`each_step_nucleus_makes_gives_it_the_timeout_again`).
+#[test]
+fn a_start_that_stalls_leaves_the_players_their_games() {
+    let t0 = Instant::now();
+    let (screen, probe) = (screen(), Probe::default());
+    let mut runner = runner(3, &screen, &probe, t0);
+    label(&screen);
+    instance(&screen, 0);
+    assert_eq!(runner.step(t0), None);
+    let phase = |runner: &Runner| runner.shared.session.lock().unwrap().phase.clone();
+    assert_eq!(runner.step(t0 + START_TIMEOUT - PERIOD), None);
+    assert_eq!(phase(&runner), Phase::Starting);
+    assert_eq!(runner.step(t0 + START_TIMEOUT), None);
+    assert_eq!(phase(&runner), Phase::Running);
+    instance(&screen, 1);
+    assert_eq!(runner.step(t0 + 3 * START_TIMEOUT), None);
+    let session = runner.shared.session.lock().unwrap().clone();
+    assert_eq!(session.slots[1].window, Some(210));
+
+    // Player 1 left the slot for good and nobody sits at a game: it fails.
+    let (screen, probe) = (self::screen(), Probe::default());
+    let mut runner = self::runner(2, &screen, &probe, t0);
+    label(&screen);
+    instance(&screen, 0);
+    assert_eq!(runner.step(t0), None);
+    runner.shared.session.lock().unwrap().slots[0].seat = None;
+    assert_eq!(
+        runner.step(t0 + START_TIMEOUT),
+        Some(End::Failed(
+            "The co-op helper started 1 of 2 instances of Game".into()
+        ))
+    );
+}
+
 /// #59: a click Nucleus gets while it still makes its setup screen does
 /// not load the profile. While it lists the profile and no instance
 /// runs, the profile is clicked again; never once it hides the list to

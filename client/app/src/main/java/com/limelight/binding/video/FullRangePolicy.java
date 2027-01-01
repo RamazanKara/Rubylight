@@ -1,6 +1,7 @@
 package com.limelight.binding.video;
 
 import android.media.MediaFormat;
+import android.os.Build;
 
 import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.nvstream.jni.NightjarPolicyJni;
@@ -88,13 +89,25 @@ public final class FullRangePolicy {
         }
     }
 
-    /** Concise output-format summary for problem-report stream rows, including colour range. */
+    /**
+     * Concise output-format summary for problem-report stream rows, including colour range and, where the decoder
+     * names it, the frame rate it works with. MediaTek's TV decoders can replace the stream's rate by a guess from
+     * their first pictures, which the display then follows (Media3 issue 3663).
+     */
     public static String outputDescription(MediaFormat format) {
         return outputKey(format, MediaFormat.KEY_WIDTH) + "x" + outputKey(format, MediaFormat.KEY_HEIGHT) +
                 " color " + outputKey(format, MediaFormat.KEY_COLOR_FORMAT) +
                 " standard " + outputKey(format, MediaFormat.KEY_COLOR_STANDARD) +
                 " transfer " + outputKey(format, MediaFormat.KEY_COLOR_TRANSFER) +
-                " range " + outputKey(format, MediaFormat.KEY_COLOR_RANGE);
+                " range " + outputKey(format, MediaFormat.KEY_COLOR_RANGE) + rate(format);
+    }
+
+    /** Codec2 hands it back as an int, other stacks may use a float. Anything else is left out: getNumber would throw. */
+    private static String rate(MediaFormat format) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return "";
+        int type = format.getValueTypeForKey(MediaFormat.KEY_FRAME_RATE);
+        return type == MediaFormat.TYPE_INTEGER || type == MediaFormat.TYPE_FLOAT
+                ? " rate " + format.getNumber(MediaFormat.KEY_FRAME_RATE) : "";
     }
 
     private static String outputKey(MediaFormat format, String key) {

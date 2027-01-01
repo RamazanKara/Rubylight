@@ -71,7 +71,7 @@ fn application_finished_with(
     let (scan_for, watch_target, adopted_target, big_picture) = {
         let mut current = h.current_app.lock().unwrap();
         let app = current.as_mut()?;
-        if !arriving && app.connection_state(connected) {
+        if !arriving && app.connection_state(connected, Instant::now()) {
             return Some(AppStop::Paused);
         }
         (

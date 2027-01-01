@@ -1004,6 +1004,7 @@ fn the_controller_editor_keeps_every_key_and_default() {
             "control_center_favorites",
             "control_center_scale",
             "controller_audio",
+            "usb_ask",
             "usb_auto_forwarding"
         ]
     );
@@ -1035,6 +1036,7 @@ fn the_controller_editor_keeps_every_key_and_default() {
             && !d.back_opens_menu
             && !d.back_as_guide
             && !d.controller_audio
+            && d.usb_ask
             && d.usb_auto_forwarding
     );
     assert_eq!(d.rumble_feel, nightjar_policy::rumble::RumbleFeel::Standard);

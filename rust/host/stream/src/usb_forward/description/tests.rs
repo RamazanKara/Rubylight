@@ -69,7 +69,6 @@ fn network_interfaces_are_found_and_other_ones_are_not() {
 
 #[test]
 fn known_adapters_are_found_by_their_numbers() {
-    assert!(NETWORK_MODELS.is_sorted());
     for (vid, pid, network) in [
         // Realtek RTL8153, ASIX AX88179, Aquantia AQC111, a Wi-Fi stick.
         (0x0bda, 0x8153, true),

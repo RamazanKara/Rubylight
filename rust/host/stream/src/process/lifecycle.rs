@@ -13,7 +13,10 @@ use butterpollo_session::{
     tray::QuitGame,
 };
 use butterpollo_win_io::process::Process;
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 type Watched = butterpollo_session::game_settings::Watched;
 
@@ -534,19 +537,21 @@ impl RunningApp {
             }
         }
     }
-    /// Return true when the last game transport leaves an app that closes on pause.
-    pub fn connection_state(&mut self, connected: bool) -> bool {
-        if self.connected == connected {
-            return false;
+    /// Return true, once, when an app that closes on pause has had no game
+    /// transport for its close delay.
+    pub fn connection_state(&mut self, connected: bool, now: Instant) -> bool {
+        if self.connected != connected {
+            self.connected = connected;
+            self.left = (!connected && self.terminate_on_pause).then_some(now);
+            // An app closed at once runs no pause command; one that waits does.
+            let closing = self.left.is_some() && self.close_delay.is_zero();
+            if !closing && let Some(events) = &self.state_events {
+                events.send(connected);
+            }
         }
-        self.connected = connected;
-        if !connected && self.terminate_on_pause {
-            return true;
-        }
-        if let Some(events) = &self.state_events {
-            events.send(connected);
-        }
-        false
+        self.left
+            .take_if(|left| now.saturating_duration_since(*left) >= self.close_delay)
+            .is_some()
     }
 }
 

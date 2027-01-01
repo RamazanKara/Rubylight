@@ -210,6 +210,8 @@ impl Runner {
                     tracing::info!(title = self.title, "Co-op session running");
                 }
                 session.running(&pass.windows);
+            } else {
+                session.show(&pass.windows);
             }
             session.phase == Phase::Running
         };
@@ -302,7 +304,18 @@ impl Runner {
         }
         self.failed = 0;
         if !running && now >= self.deadline {
-            return Some(End::Failed(self.timeout()));
+            let why = self.timeout();
+            let mut session = self.shared.session.lock().unwrap();
+            if !session.plays() {
+                return Some(End::Failed(why));
+            }
+            // Players in their game keep it: only a slot whose instance is
+            // missing stays without a picture, until Nucleus starts it.
+            tracing::warn!(
+                title = self.title,
+                "{why}; the co-op session goes on for the players whose game is open"
+            );
+            session.running(&self.windows);
         }
         None
     }

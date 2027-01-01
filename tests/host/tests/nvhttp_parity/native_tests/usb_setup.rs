@@ -44,7 +44,7 @@ async fn state(s: &Setup) -> UsbHostState {
     let caps: Capabilities = serde_json::from_slice(&s.get("/capabilities").await.body).unwrap();
     let setup = read(s).await;
     let told = caps.usb.expect("a PC that takes USB devices says so");
-    assert_eq!((told.version, told.state), (2, setup.state));
+    assert_eq!((told.version, told.state), (3, setup.state));
     setup.state
 }
 /// Presses Set up; the refusal must leave the PC as it was.

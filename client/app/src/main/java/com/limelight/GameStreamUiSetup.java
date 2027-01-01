@@ -197,6 +197,7 @@ final class GameStreamUiSetup {
         if (SplitScreen.isSide(game.getIntent())) {
             SplitScreen.configureSide(game.prefConfig, game.getIntent());
         }
+        game.usb.streamStarts();
         GameDeviceFrameGeneration.apply(game.prefConfig, game.getIntent());
         game.tombstonePrefs = DualScreen.crashRecord(game);
         CrashAccounting.promoteUncleanStreamExit(game.tombstonePrefs, android.os.Process.myPid());
@@ -535,6 +536,7 @@ final class GameStreamUiSetup {
                 game.getApplicationContext().createConfigurationContext(game.getResources().getConfiguration()),
                 new ComputerDetails.AddressTuple(host, port), httpsPort, uniqueId, config,
                 PlatformBinding.getCryptoProvider(game), serverCert);
+        game.conn.setBeforeLaunch(game.usb::bringAhead);
         game.conn.prefetch();
         // From here the stream (connecting) counts as active for the decoder benchmark's
         // deferral, and a call on this device gets the lifecycle's audio/mic watch.
@@ -624,7 +626,7 @@ final class GameStreamUiSetup {
         }
         if (MenuButton.offered(game)) {
             game.menuButton = new MenuButton(game, new MenuButton.Host() {
-                @Override public void open() { game.showStreamMenu(); }
+                @Override public void open() { game.menuActions.showStreamMenuFromButton(); }
                 @Override public float topRowBottom() {
                     return game.modernController != null && game.prefConfig.onscreenController
                             ? game.modernController.topRowBottom() : Float.NaN;

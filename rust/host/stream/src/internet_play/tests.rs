@@ -475,6 +475,10 @@ fn tunnels_reach_the_hosts_ports_where_it_listens() {
     assert_eq!(own_address(Ipv4Addr::UNSPECIFIED.into(), true), (v4, true));
     assert_eq!(own_address(one, true), (one, false));
 
+    if !crate::state::test_support::may_listen_everywhere() {
+        println!("not listening on every address: Windows Firewall would ask");
+        return;
+    }
     // As the host listens then.
     let listener = socket2::Socket::new(socket2::Domain::IPV6, socket2::Type::STREAM, None);
     let Ok(listener) = listener else { return };

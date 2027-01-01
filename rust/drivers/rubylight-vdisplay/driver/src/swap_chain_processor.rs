@@ -254,6 +254,8 @@ impl SwapChainProcessor {
             return;
         };
         let worker_id = worker_guard.worker_id;
+        // For the last picture: an ordinary wait ends with a 15.6 ms tick, up to that much too late.
+        let last_timer = OwnedHandle::high_res_timer();
         let mut rings = RingState12::default();
         let mut pacer = BurstPacer::default();
         let mut logged_frame = false;
@@ -300,6 +302,9 @@ impl SwapChainProcessor {
             }
             in_args.AcquireSystemMemoryBuffer = 0;
             in_args.pD3D12CommandQueue = copier.queue().as_raw().cast();
+            // This call gives the surfaces before it back to Windows. A picture that is skipped
+            // submits nothing, so without this the last converted one would stay referenced here.
+            copier.release_completed();
             let mut buffer = IDARG_OUT_RELEASEANDACQUIREBUFFER2::default();
             buffer.MetaData.Size = size_of_val(&buffer.MetaData) as u32;
             // SAFETY: `swap_chain` is live, in/out point at local storage, and `copier.queue()`
@@ -322,20 +327,27 @@ impl SwapChainProcessor {
                 if rings.retry(&owner, device, d3d12, &mut copier) {
                     break;
                 }
-                let wait_ms = rings.wait_ms();
+                let mut wait_ms = rings.wait_ms();
+                let last_due = rings.direct_cadence.last_due_in(Instant::now());
+                let armed = last_due.and_then(|left| last_timer.as_ref().filter(|t| t.arm(left)));
+                if let Some(left) = last_due
+                    && armed.is_none()
+                {
+                    let left = u32::try_from(left.as_micros().div_ceil(1000)).unwrap_or(wait_ms);
+                    wait_ms = wait_ms.min(left.max(1));
+                }
                 drop(owner);
                 let surface = WHANDLE(available_buffer_event.cast());
-                // SAFETY: `surface` is live for this assignment; `w` outlives this thread.
-                let waited = unsafe {
-                    match wake {
-                        Some(w) => WaitForMultipleObjects(&[w, surface], false, wait_ms),
-                        None => WaitForSingleObject(surface, wait_ms),
-                    }
-                };
-                if waited == WAIT_OBJECT_0
-                    || waited == WAIT_TIMEOUT
-                    || waited.0 == WAIT_OBJECT_0.0 + 1
-                {
+                let timer = armed.map(OwnedHandle::as_raw);
+                let mut events = [surface; 3];
+                let mut count = 0;
+                for event in [wake, Some(surface), timer].into_iter().flatten() {
+                    events[count] = event;
+                    count += 1;
+                }
+                // SAFETY: `surface` is live for this assignment; `wake` and the timer outlive the wait.
+                let waited = unsafe { WaitForMultipleObjects(&events[..count], false, wait_ms) };
+                if waited == WAIT_TIMEOUT || (waited.0 - WAIT_OBJECT_0.0) < count as u32 {
                     continue;
                 }
                 dbglog!(
@@ -345,6 +357,8 @@ impl SwapChainProcessor {
                 break;
             } else if hr_success(hr) {
                 let acquire_at = Instant::now();
+                // Windows took the skipped picture back when it handed over this one.
+                rings.direct_cadence.acquired();
                 let meta = &buffer.MetaData;
                 let frame = Frame {
                     present_qpc: meta.PresentDisplayQPCTime,
@@ -398,7 +412,8 @@ impl SwapChainProcessor {
                         }
                     }
                 }
-                // Release the acquired COM reference before FinishedProcessingFrame.
+                // The copier keeps its own references until the GPU is done, and the cadence keeps
+                // a skipped picture until the next acquisition.
                 drop(surface);
                 // SAFETY: `swap_chain` is live.
                 let hr = unsafe { wdk_iddcx::IddCxSwapChainFinishedProcessingFrame(swap_chain) };
@@ -694,9 +709,17 @@ struct RingState12 {
     readable_source: Option<(u32, u32, u32)>,
     retained: Retained12,
     /// Stream-rate cadence gate used exclusively while `handles` is a direct-conversion ring.
-    direct_cadence: DirectCadence,
+    direct_cadence: DirectCadence<Skipped12>,
     /// Set when `close_open_ring` already spent its bounded drain budget without completing.
     drain_failed: bool,
+}
+
+/// A picture the cadence passed over. The driver owns the swap chain's surface until Windows hands
+/// over a newer one, so it is converted from there if that never happens.
+struct Skipped12 {
+    surface: ID3D12Resource,
+    desc: D3D12_RESOURCE_DESC,
+    frame: Frame,
 }
 
 #[derive(Default)]
@@ -924,6 +947,7 @@ impl RingState12 {
         };
         self.open = None;
         self.handles = None;
+        self.direct_cadence.reset();
         self.retained.texture = None;
         if copier.compiling() || (!drained && !device.is_hardware_removed()) {
             crate::copier::defer_drop(copier, Arc::clone(device), d3d12.clone());
@@ -1061,24 +1085,51 @@ impl RingState12 {
             // The desktop stayed still since the ring changed, so nothing newer is lost.
             self.retained.seed(device, d3d12, copier, open);
         }
-        let result = match self.retained.retry(device, d3d12, copier, open) {
+        match self.retained.retry(device, d3d12, copier, open) {
             Some(Pushed::Published) => {
                 monitor.stats.pushed.fetch_add(1, Ordering::AcqRel);
-                false
             }
             Some(Pushed::DeviceLost) => return true,
-            _ => false,
-        };
-        if let Some(h) = self.handles.as_ref().filter(|h| h.is_direct())
-            && self.direct_cadence.take_settle_due(Instant::now())
-        {
-            h.request_direct_settle();
+            _ => {}
         }
-        result
+        let now = Instant::now();
+        let Some(Skipped12 {
+            surface,
+            desc,
+            frame,
+        }) = self.direct_cadence.take_last(now)
+        else {
+            return false;
+        };
+        // Motion stopped on a skipped picture.
+        match open.last(device, d3d12, copier, &surface, &desc, frame) {
+            Pushed::Published => {
+                monitor.stats.pushed.fetch_add(1, Ordering::AcqRel);
+                self.retained.last_published = Some(now);
+            }
+            // No room for it: keep a copy, which is tried again like any other.
+            Pushed::Dropped | Pushed::Mismatch => {
+                self.direct_cadence.on_not_published();
+                self.retained.direct_eligible = true;
+                self.retained
+                    .keep(d3d12, copier, &surface, &desc, frame, now);
+            }
+            Pushed::DeviceLost => return true,
+        }
+        // Windows was told already that every read of this picture is on the queue, so it waits for
+        // none of these before it draws there again. The desktop stands still: wait for them here.
+        if copier.drain_gpu(d3d12) {
+            return false;
+        }
+        self.drain_failed = true;
+        if !device.is_hardware_removed() {
+            device.retire();
+        }
+        true
     }
 
     fn wait_ms(&self) -> u32 {
-        let mut wait = if self.retained.gate.is_waiting() {
+        if self.retained.gate.is_waiting() {
             self.retained.gate.wait_ms(Instant::now(), IDLE_WAIT_MS)
         } else if self
             .open
@@ -1088,11 +1139,7 @@ impl RingState12 {
             self.retained.pending.wait_ms()
         } else {
             IDLE_WAIT_MS
-        };
-        if self.handles.as_ref().is_some_and(|h| h.is_direct()) {
-            wait = wait.min(self.direct_cadence.wait_ms(Instant::now(), wait));
         }
-        wait
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1165,15 +1212,24 @@ impl RingState12 {
         let force_convert = !self.retained.matches_shape(&desc)
             || self.retained.pending.is_pending()
             || self.retained.last_retained.is_none();
+        let rate_mhz = open.header().stream_rate_mhz();
         if is_direct
             && open.fits(&desc)
-            && !self
-                .direct_cadence
-                .on_acquire(now, open.header().stream_rate_mhz(), force_convert)
+            && !self.direct_cadence.on_acquire(now, rate_mhz, force_convert)
         {
             let header = open.header();
             header.set_surface(width, height, format);
             header.count_acquired();
+            let surface = surface.clone();
+            self.direct_cadence.hold(
+                now,
+                rate_mhz,
+                Skipped12 {
+                    surface,
+                    desc,
+                    frame,
+                },
+            );
             return false;
         }
         let snapshot = if should_retain && open.fits(&desc) && Retained12::can_retain(&desc) {

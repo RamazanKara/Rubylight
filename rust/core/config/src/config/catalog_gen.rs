@@ -654,6 +654,12 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
     if changed(MAX_STREAM_RESOLUTION) {
         parse_max_stream_resolution(&next.values[MAX_STREAM_RESOLUTION])?;
     }
+    if changed("terminate_on_pause_delay_minutes")
+        && !parse_integer(&next.values["terminate_on_pause_delay_minutes"])
+            .is_some_and(|n| (0..=1440).contains(&n))
+    {
+        bail!("terminate_on_pause_delay_minutes must be between 0 and 1440");
+    }
     if changed("exit_timeout")
         && !parse_integer(&next.values["exit_timeout"]).is_some_and(|n| (0..=300).contains(&n))
     {
@@ -966,6 +972,11 @@ impl Config {
                 RemoteTakeoverConfirm::Always
             }
         }
+    }
+    /// Minutes an app that closes on pause waits for a device to return (clamped to 0..=1440, 0 by default).
+    pub fn terminate_on_pause_delay_minutes(&self) -> u64 {
+        self.integer("terminate_on_pause_delay_minutes", 0)
+            .clamp(0, 1440) as u64
     }
     /// Seconds to wait after a tracked game exits on its own before ending the stream (clamped to 0..=60, 5 by default).
     pub fn game_exit_grace_secs(&self) -> u64 {

@@ -492,7 +492,7 @@ pub(super) fn local_guide_menu_allowed(guide_triggered: bool, focused: bool) -> 
 
 /// Tracks temporary pointer/keyboard capture release across nested in-stream overlays
 /// (Control Center menu, built-in PC virtual keyboard, Hold-Start radial wheel / disconnect
-/// countdown, and MCP agent banner cursor release) so closing overlays in any order preserves
+/// countdown, the question about a USB device, and MCP agent banner cursor release) so closing overlays in any order preserves
 /// the exact pre-overlay capture state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OverlayCaptureState {
@@ -500,6 +500,8 @@ pub struct OverlayCaptureState {
     virtual_keyboard_open: bool,
     radial_wheel_open: bool,
     agent_banner_release: bool,
+    /// The question about a USB device.
+    question_open: bool,
     /// Capture state (`streaming.is_captured()`) observed immediately before the first overlay
     /// opened. Kept intact while any other overlay remains open and restored only once all
     /// overlays close.
@@ -514,11 +516,22 @@ impl OverlayCaptureState {
             || self.virtual_keyboard_open
             || self.radial_wheel_open
             || self.agent_banner_release
+            || self.question_open
     }
 
     /// Saved pre-overlay capture state, if an overlay is currently holding capture released.
     pub fn pre_overlay_capture(&self) -> Option<bool> {
         self.pre_overlay_capture
+    }
+
+    /// Whether only the Control Center or the quick wheel has the mouse, which the stream gets
+    /// back once it closes. Not while the PC keyboard or an agent's banner is up as well: there
+    /// the PC's own cursor matters.
+    pub fn menu_has_mouse(&self) -> bool {
+        (self.menu_open || self.radial_wheel_open)
+            && !self.virtual_keyboard_open
+            && !self.agent_banner_release
+            && self.pre_overlay_capture == Some(true)
     }
 
     /// Records an explicit user capture toggle or click-to-capture while an overlay is open so
@@ -598,6 +611,21 @@ impl OverlayCaptureState {
         }
         let prev_any = self.any_open();
         self.radial_wheel_open = open;
+        self.finish_transition(prev_any, current_captured, curtain_down)
+    }
+
+    /// Transitions the question about a USB device and returns the target capture state when it changes.
+    pub fn set_question(
+        &mut self,
+        open: bool,
+        current_captured: bool,
+        curtain_down: bool,
+    ) -> Option<bool> {
+        if self.question_open == open {
+            return None;
+        }
+        let prev_any = self.any_open();
+        self.question_open = open;
         self.finish_transition(prev_any, current_captured, curtain_down)
     }
 

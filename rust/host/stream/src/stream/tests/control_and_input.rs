@@ -495,6 +495,10 @@ fn held_control_datagrams_go_out_in_order_once_released() {
 /// source. Skipped without two such addresses of one family.
 #[test]
 fn enet_control_answers_from_the_address_the_client_reached() {
+    if !crate::state::test_support::may_listen_everywhere() {
+        println!("not listening on every address: Windows Firewall would ask");
+        return;
+    }
     let settings = || HostSettings {
         peer_limit: 1,
         channel_limit: 1,

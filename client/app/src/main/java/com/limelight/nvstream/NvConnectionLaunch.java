@@ -387,6 +387,11 @@ final class NvConnectionLaunch {
                 context.confirmReplace = confirmReplace;
                 rawError.set(null);
                 try {
+                    if (conn != null && conn.beforeLaunch != null && "launch".equals(verb)
+                            && !context.streamConfig.isAutomaticReconnect()) {
+                        context.usbLaunch = conn.beforeLaunch.applyAsLong(() -> conn.stopRequested);
+                        if (conn.stopRequested) return "{\"error\":{\"kind\":\"cancelled\",\"message\":\"stopped\"}}";
+                    }
                     context.autoRate = null;
                     if (conn != null && "launch".equals(verb) && !confirmReplace) {
                         context.startBitrateKbps = startKbps(conn.appContext, context, h::probeLinkMbps);

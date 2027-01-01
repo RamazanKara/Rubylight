@@ -129,6 +129,14 @@ impl Topology {
             })
             .collect()
     }
+    /// The rotation of the active display on one of `routes`.
+    pub(super) fn rotation_at(&self, routes: &[Route]) -> Option<u32> {
+        self.paths
+            .iter()
+            .map(|p| &p.targetInfo)
+            .find(|target| routes.contains(&(target.adapterId, target.id)))
+            .map(|target| target.rotation.0 as u32)
+    }
     pub(super) fn set_rotations(
         &mut self,
         rotations: &std::collections::BTreeMap<String, u32>,
@@ -137,6 +145,16 @@ impl Topology {
             rotations,
             |topology| Ok(topology.identified_monitors(false).monitors),
             Self::restore,
+            Self::commit_rotation,
+        )
+    }
+
+    /// Turns one display. The others keep their timing, as with [`Self::set_mode_rate`].
+    pub(super) fn turn_alone(id: &str, rotation: u32) -> Result<()> {
+        Self::query()?.apply_rotations(
+            &std::collections::BTreeMap::from([(id.to_owned(), rotation)]),
+            |topology| Ok(topology.identified_monitors(false).monitors),
+            |topology| topology.submit(exactly_or_adjusted),
             Self::commit_rotation,
         )
     }

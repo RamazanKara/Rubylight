@@ -66,6 +66,14 @@ impl OwnedHandle {
         Some(Self(h))
     }
 
+    /// Have this waitable timer fire once, `after` from now. Whatever it had left over is gone.
+    /// False when it is not a timer or Windows refused.
+    pub fn arm(&self, after: Duration) -> bool {
+        let ticks = -((after.as_nanos() / 100).clamp(1, i64::MAX as u128) as i64);
+        // SAFETY: an owned live handle, and `ticks` is a live local.
+        unsafe { SetWaitableTimer(self.0, &ticks, 0, None, None, false) }.is_ok()
+    }
+
     // unsafe-fn-no-op-ok: the marker is the transfer. A safe fn would let safe code adopt a
     // borrowed handle and close it a second time.
     /// Adopt `h`: from here on this value alone decides when it closes.
@@ -98,12 +106,10 @@ pub unsafe fn wait_pace(wake: Option<HANDLE>, timer: Option<&OwnedHandle>, durat
     if duration.is_zero() {
         return;
     }
-    let ticks = -((duration.as_nanos() / 100).clamp(1, i64::MAX as u128) as i64);
     let wait_ms_cap = (duration.as_millis().min(u128::from(u32::MAX - 100)) as u32) + 50;
     if let Some(timer) = timer {
         let timer_raw = timer.as_raw();
-        // SAFETY: `timer` is an owned live waitable timer; `ticks` is a live local.
-        if unsafe { SetWaitableTimer(timer_raw, &ticks, 0, None, None, false) }.is_ok() {
+        if timer.arm(duration) {
             match wake {
                 Some(w) => {
                     // SAFETY: `w` is guaranteed live by the caller; `timer_raw` is owned.

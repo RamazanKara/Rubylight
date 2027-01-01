@@ -379,7 +379,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     // Every message of the stream goes through here: one at a time, lasting facts once per PC.
     final com.limelight.ui.StreamMessages messages = new com.limelight.ui.StreamMessages(
             this, () -> prefConfig != null && prefConfig.disableWarnings);
-    // From the first time the user opens USB devices until the stream stops.
+    /** USB devices during the stream: who comes along, the list and the question. */
+    final GameUsb usb = new GameUsb(this);
+    // Once the PC is known to take USB devices, until the stream stops.
     com.limelight.binding.usb.UsbForwarding usbForwarding;
     /** Join requests and guests of this device's game, on hosts that offer them. */
     StreamGuests streamGuests;
@@ -846,7 +848,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     }
 
     @Override public boolean onKeyDown(int keyCode, KeyEvent event) { return handleKeyDown(event) || super.onKeyDown(keyCode, event); }
-    @Override public boolean handleKeyDown(KeyEvent event) { return keyboardInput.handleKeyDown(event); }
+    @Override public boolean handleKeyDown(KeyEvent event) { return usb.key(event) || keyboardInput.handleKeyDown(event); }
 
     @Override
     public boolean onKeyUp(int keyCode, KeyEvent event) {
@@ -861,7 +863,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         }
     }
 
-    @Override public boolean handleKeyUp(KeyEvent event) { return keyboardInput.handleKeyUp(event); }
+    @Override public boolean handleKeyUp(KeyEvent event) { return usb.key(event) || keyboardInput.handleKeyUp(event); }
     @Override public boolean onKeyMultiple(int keyCode, int repeatCount, KeyEvent event) {
         return keyboardInput.handleKeyMultiple(event) || super.onKeyMultiple(keyCode, repeatCount, event);
     }

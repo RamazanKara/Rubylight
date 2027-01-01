@@ -3249,12 +3249,13 @@ advice = "Back by default. Control Center: a handheld's dedicated physical Back 
 
 [[android_setting]]
 key = "checkbox_floating_menu_button"
+search = ["floating button", "overlay button"]
 category = "category_stream_menu"
 tier = "more"
 kind = "bool"
 xml_default = "false"
 scope = "global"
-advice = "Off by default. Shows a round button over the stream that opens the Control Center with a tap; drag it to move it, and it keeps its place across sessions and rotations. **Show menu button** under the menu's More turns it on or off during a stream. Not shown on TVs. Android only: the desktop client opens the menu from the pointer and keys. See [the Control Center](controls.md#the-control-center)."
+advice = "Off by default. Puts a round button over the stream. Tap it to open the Control Center, which drops down from the button on a tablet; drag it to move it, and it keeps its place across sessions and rotations. **Show menu button** under the menu's More turns it on or off during a stream. Not shown on TVs. See [the Control Center](controls.md#the-control-center)."
 
 [[android_setting]]
 key = "list_stream_menu_button_y"
@@ -3810,6 +3811,17 @@ scope = "global"
 advice = "Enable to read a wired Nintendo Switch Pro Controller directly: calibrated sticks, Home and Capture, motion, rumble, player lights and battery. Accept Android's USB permission during a stream; Bluetooth and Joy-Con keep Android's input path. See [Switch Pro over USB](controls.md#switch-pro-over-usb)."
 
 [[android_setting]]
+key = "checkbox_usb_ask"
+search = ["steering wheel", "racing wheel", "flight stick", "usb passthrough"]
+category = "category_usb_controllers"
+tier = "main"
+kind = "bool"
+xml_default = "true"
+scope = "global"
+desktop_key = "usb_ask"
+advice = "Asks once whether to use a wheel, pedals, a flight stick or a drawing tablet on the PC when you plug it in. The answer is kept for that model. Turn it off to choose only in the list of USB devices; see [USB devices](sharing.md#usb-devices)."
+
+[[android_setting]]
 key = "checkbox_usb_auto_forwarding"
 search = ["steering wheel", "racing wheel", "flight stick", "usb passthrough", "auto attach"]
 category = "category_usb_controllers"
@@ -3818,7 +3830,7 @@ kind = "bool"
 xml_default = "true"
 scope = "layer"
 desktop_key = "usb_auto_forwarding"
-advice = "Attach devices marked Automatic when the stream starts or you plug them in. Turn this off to keep them here and attach them by hand under USB devices in the Control Center; see [USB devices](sharing.md#usb-devices)."
+advice = "Devices that come along by themselves go to the PC when the stream starts or you plug them in. Turn this off to keep them here and choose under USB devices in the Control Center; see [USB devices](sharing.md#usb-devices)."
 
 [[android_setting]]
 key = "list_audio_config"
@@ -5693,6 +5705,14 @@ scope = "runtime"
 override_allowed = false
 
 [[desktop_setting]]
+key = "usb_ask"
+rust_type = "bool"
+default_expr = "true"
+scope = "global"
+override_allowed = false
+android_key = "checkbox_usb_ask"
+
+[[desktop_setting]]
 key = "usb_auto_forwarding"
 rust_type = "bool"
 default_expr = "true"
@@ -6194,6 +6214,7 @@ override_allowed = false
 
 [[desktop_setting]]
 key = "floating_stream_button"
+search = ["floating button", "overlay button"]
 rust_type = "bool"
 default_expr = "cfg!(target_os = \"ios\")"
 scope = "layer"

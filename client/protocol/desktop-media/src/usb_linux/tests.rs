@@ -164,7 +164,7 @@ fn the_helpers_failures_read_as_what_to_do() {
     let fake = Fake::new("fail");
     for (code, stderr, expected) in [
         (3, "usbip tool not found", Missing::Usbip.message()),
-        (5, "device_changed", tr("Another device was plugged in there meanwhile. Press Refresh and attach again.").to_owned()),
+        (5, "device_changed", tr("Another device was plugged in there meanwhile. Try again.").to_owned()),
         (126, "", tr("Forwarding this device needs your password, and the prompt was cancelled or failed.").to_owned()),
         (127, "Error executing command as another user: No authentication agent found.", tr("No password prompt could be shown: no polkit authentication agent runs in this desktop session.").to_owned()),
         (1, "usbip: error: device on busid 1-2 is already bound to usbip-host\nlast words", trf("Linux’s USB/IP tools failed: {}", &[&"last words"])),
@@ -545,4 +545,122 @@ fn unattended_polkit_check_gates_automatic_kernel_attach_without_prompting() {
     let failures = crate::usb::password_failures();
     assert!(system.open_for("1-2", 0x046d, 0x0825, false).is_err());
     assert_eq!(crate::usb::password_failures(), failures + 1);
+}
+
+/// A wheel at 1-2: interfaces 0 and 2 have a driver, 1 never had one.
+fn wheel(name: &str) -> (Fake, System, PathBuf) {
+    let fake = Fake::new(name);
+    for interface in 0..3 {
+        std::fs::create_dir_all(fake.sysfs().join(format!("1-2:1.{interface}"))).unwrap();
+    }
+    let system = fake.system(Path::new("/bin/false"));
+    let records = fake.root.join("usb-taken");
+    drivers(&fake, &[0, 2], Some("usbhid"));
+    (fake, system, records)
+}
+
+fn drivers(fake: &Fake, interfaces: &[u8], name: Option<&str>) {
+    for interface in interfaces {
+        let link = fake.sysfs().join(format!("1-2:1.{interface}/driver"));
+        let _ = std::fs::remove_file(&link);
+        if let Some(name) = name { symlink(fake.root.join("drivers").join(name), link).unwrap(); }
+    }
+}
+
+/// What a start gives back, with a kernel that does as it is told.
+fn next_start(fake: &Fake, system: &System, records: &Path) -> Vec<u8> {
+    let mut given = Vec::new();
+    system.give_back_left(records, |busid, left| {
+        assert_eq!((busid, left.busnum, left.devnum), ("1-2", 1, 4));
+        drivers(fake, &left.interfaces, Some("usbhid"));
+        given.extend(&left.interfaces);
+    });
+    given
+}
+
+#[test]
+fn the_next_start_gives_back_what_a_killed_nightjar_had_taken() {
+    let (fake, system, records) = wheel("killed");
+    let taken = system.note_taken(&records, "1-2").unwrap();
+    drivers(&fake, &[0, 2], None);
+    assert!(next_start(&fake, &system, &records).is_empty(), "a running Nightjar has it");
+    // Killed: its lock goes with it, the drivers stay off.
+    drop(taken);
+    // Taken again before a start gave it back, and killed again.
+    drop(system.note_taken(&records, "1-2").unwrap());
+    assert_eq!(next_start(&fake, &system, &records), [0, 2], "what had a driver, and nothing else");
+    drivers(&fake, &[0, 2], None);
+    assert!(next_start(&fake, &system, &records).is_empty(), "given back once; what happens to it later is not Nightjar's");
+}
+
+/// A stream that starts while the start's own giving back is under way.
+#[test]
+fn a_device_taken_while_its_drivers_come_back_is_on_record_with_them() {
+    let (fake, system, records) = wheel("overlap");
+    drop({
+        let taken = system.note_taken(&records, "1-2").unwrap();
+        drivers(&fake, &[0, 2], None);
+        taken
+    });
+    std::thread::scope(|scope| {
+        let mut again = None;
+        system.give_back_left(&records, |_, left| {
+            again = Some(scope.spawn(|| system.note_taken(&records, "1-2").unwrap()));
+            // Long enough for the other to be at the lock, and well within its wait for it.
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            drivers(&fake, &left.interfaces, Some("usbhid"));
+        });
+        let taken = again.expect("given back").join().unwrap();
+        drivers(&fake, &[0, 2], None);
+        drop(taken);
+    });
+    assert_eq!(next_start(&fake, &system, &records), [0, 2]);
+}
+
+#[test]
+fn a_start_leaves_every_other_device_alone() {
+    let (fake, system, records) = wheel("others");
+    let killed = || {
+        drivers(&fake, &[0, 2], Some("usbhid"));
+        drop({
+            let taken = system.note_taken(&records, "1-2").unwrap();
+            drivers(&fake, &[0, 2], None);
+            taken
+        });
+    };
+    let device = fake.sysfs().join("1-2");
+
+    // Let go in the ordinary way.
+    drop(system.note_taken(&records, "1-2").unwrap());
+    drivers(&fake, &[0, 2], None);
+    assert!(next_start(&fake, &system, &records).is_empty());
+
+    // Plugged in again.
+    killed();
+    std::fs::write(device.join("devnum"), "5\n").unwrap();
+    assert!(next_start(&fake, &system, &records).is_empty());
+    std::fs::write(device.join("devnum"), "4\n").unwrap();
+
+    // Lent by the player's own USB/IP setup since.
+    killed();
+    std::fs::remove_file(device.join("driver")).unwrap();
+    symlink(fake.root.join("drivers/usbip-host"), device.join("driver")).unwrap();
+    assert!(next_start(&fake, &system, &records).is_empty());
+    std::fs::remove_file(device.join("driver")).unwrap();
+    symlink(fake.root.join("drivers/usb"), device.join("driver")).unwrap();
+
+    // Another boot.
+    killed();
+    let record = records.join("1-2");
+    let text = std::fs::read_to_string(&record).unwrap();
+    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+    std::fs::write(&record, text.replace(boot.trim(), "another")).unwrap();
+    assert!(next_start(&fake, &system, &records).is_empty());
+
+    // Another program uses one interface: only the other goes back, and the first at a later start.
+    killed();
+    drivers(&fake, &[0], Some("usbfs"));
+    assert_eq!(next_start(&fake, &system, &records), [2]);
+    drivers(&fake, &[0], None);
+    assert_eq!(next_start(&fake, &system, &records), [0]);
 }

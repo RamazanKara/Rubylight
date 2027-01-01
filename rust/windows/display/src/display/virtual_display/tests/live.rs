@@ -178,8 +178,12 @@ fn native_windows_gives_a_monitor_that_was_off_at_a_streams_end_its_place_and_mo
     println!("on again after {:?}: {now:?}", on.elapsed());
     std::thread::sleep(Duration::from_secs(1));
     let settled = shown();
+    // Windows remembers the turn for this display, and a stream would get it back turned.
+    let upright = crate::display::set_rotation(&own.device_id, 1);
+    let saved = Topology::save_current();
     DisplayProvider::remove(&*driver, id);
     assert_eq!(settled?, theirs);
+    upright.and(saved)?;
     Ok(())
 }
 #[test]
@@ -326,5 +330,67 @@ fn native_virtual_display_recovery_restores_the_requested_mode_and_mode_list() -
         serde_json::to_value(Snapshot::capture()?)? == serde_json::to_value(before)?,
         "the pre-test layout was not restored"
     );
+    Ok(())
+}
+/// One turn of the stream's display must not come back with the next stream, and a turn during a
+/// stream stays.
+#[test]
+#[ignore = "creates a virtual display twice and turns it"]
+fn native_virtual_display_that_windows_brings_back_turned_stands_upright() -> Result<()> {
+    let id = format!("turned-test-{}", std::process::id());
+    let _scales = crate::display_recovery::DpiBaseline::acquire();
+    let create = || VirtualDisplay::create(&id, 1280, 720, 60);
+    let shown = |display: &VirtualDisplay| -> Result<_> {
+        let own = &display.hotplug_monitor()?.device_id;
+        let (width, height, _) = current_timing(&display.name)?;
+        Ok((crate::display::rotation(own)?, width, height))
+    };
+    let others = |own: &str| -> Result<Vec<_>> {
+        let topology = Topology::query()?;
+        let rotations = topology.rotations();
+        Ok(topology
+            .nodes()?
+            .into_iter()
+            .filter(|n| n.device_id != own)
+            .map(|n| {
+                let rotation = rotations.get(&n.device_id).copied();
+                let mode = (n.mode.width, n.mode.height, n.mode.refresh_hz);
+                (n.device_id, rotation, n.desired_position, mode)
+            })
+            .collect())
+    };
+    let mut display = create()?;
+    display.finish_hotplug("first stream")?;
+    let own = display.current_monitor()?.device_id;
+    // By hand, during the stream.
+    crate::display::set_rotation(&own, 2)?;
+    Topology::save_current()?;
+    // Before a heartbeat has seen it.
+    display.apply_mode("stream request");
+    let fresh = shown(&display);
+    display.last_feed = Instant::now() - Duration::from_secs(2);
+    display.feed()?;
+    display.apply_mode_after_layout("after a layout");
+    let by_hand = shown(&display);
+    drop(display);
+    std::thread::sleep(Duration::from_millis(1500));
+
+    let mut display = create()?;
+    let arrived = shown(&display);
+    let before = others(&own);
+    display.finish_hotplug("next stream")?;
+    let next = shown(&display);
+    let after = others(&own);
+    println!("by hand {by_hand:?}, arrived {arrived:?}, then {next:?}");
+    // Whatever came out, Windows is not to keep the turn.
+    let upright = crate::display::set_rotation(&own, 1);
+    let saved = Topology::save_current();
+    drop(display);
+    upright.and(saved)?;
+    assert_eq!(fresh?.0, 2, "a refresh change undid the player's turn");
+    assert_eq!(by_hand?, (2, 720, 1280));
+    assert_eq!(arrived?.0, 2, "Windows did not bring the turn back");
+    assert_eq!(next?, (1, 1280, 720));
+    assert_eq!(after?, before?, "the other displays changed");
     Ok(())
 }

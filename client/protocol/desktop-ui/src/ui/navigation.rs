@@ -218,7 +218,8 @@ impl Launcher {
             | Screen::Game { .. }
             | Screen::AllGames
             | Screen::HostDetails(_)
-            | Screen::Files(_) => self.open(Screen::Settings),
+            | Screen::Files(_)
+            | Screen::UsbDevices(_) => self.open(Screen::Settings),
             _ => self.switch(Screen::Settings),
         }
     }
@@ -848,6 +849,7 @@ impl Launcher {
                 | Screen::AllGames
                 | Screen::HostDetails(_)
                 | Screen::Files(_)
+                | Screen::UsbDevices(_)
                 | Screen::SplitScreen
                 | Screen::Help => {
                     let root = self.root();
@@ -1079,6 +1081,7 @@ pub(super) fn page_area(screen: Screen) -> Id {
         Screen::Apps(_) => Id::unique("apps"),
         Screen::HostDetails(_) => Id::unique("host-details"),
         Screen::Files(_) => Id::unique("files"),
+        Screen::UsbDevices(_) => Id::unique("usb-devices"),
         Screen::Profiles => Id::unique("profiles"),
         Screen::Controllers => Id::unique("controller-mapping"),
         Screen::Shortcuts => Id::unique("shortcuts"),

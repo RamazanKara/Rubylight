@@ -411,6 +411,20 @@ pub fn prepare_vulkan(device: Option<&str>) -> Result<(), Error> {
     }
 }
 
+/// [`prepare_vulkan`], and has the driver translate the colour conversion of an SDR or `hdr`
+/// stream, which the first picture would wait for otherwise.
+pub fn prepare_conversion(node: &str, hdr: bool) -> Result<(), Error> {
+    let node = CString::new(node).map_err(|_| Error("invalid render node".into()))?;
+    let mut error = [0; ROOM];
+    // SAFETY: the string and the error output live through the call.
+    match unsafe {
+        ffi::rl_av_prepare_conversion(node.as_ptr(), hdr.into(), error.as_mut_ptr(), ROOM)
+    } {
+        0.. => Ok(()),
+        _ => Err(text(&error)),
+    }
+}
+
 /// A pre-opened VA display on a single render node. The encoder takes its own FFmpeg
 /// reference, so ending a launch never invalidates a live encoder.
 pub struct Vaapi {

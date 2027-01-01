@@ -9,6 +9,7 @@
 use crate::{
     Millis,
     dht::{self, FragmentAssembler, Id, Lookup, Message, StoredValue, Tid},
+    directory::Directory,
     stun, udp,
 };
 use std::{
@@ -34,11 +35,9 @@ pub const LOOKUP_DEADLINE: Millis = 20_000;
 pub const STUN_WAIT: Millis = 3_000;
 /// Once every query in one address family has answered, wait at most this long for the other
 /// family in case it is silently blackholed rather than failing immediately with unreachable.
-const STUN_FAMILY_GRACE: Duration = Duration::from_millis(400);
+const STUN_FAMILY_GRACE: Millis = 400;
 /// How long a put waits for the nodes' confirmations after its lookup.
 pub const PUT_WAIT: Millis = 3_000;
-/// The responsive DHT nodes kept to start later lookups from.
-const KEPT_NODES: usize = 64;
 /// The bootstrap names' addresses are kept this long: hostnames of DHT routers change rarely, and
 /// a lookup that reached no node resolves them again at once.
 const BOOTSTRAP_KEPT: Millis = 30 * 60_000;
@@ -244,6 +243,12 @@ struct Shared {
     /// How many times the bootstrap names were resolved.
     #[cfg(test)]
     resolutions: AtomicU64,
+    /// What this node sent and got from the DHT and STUN servers.
+    #[cfg(test)]
+    pub(crate) traffic: crate::dht_sim::Traffic,
+    /// The simulated internet this node is on instead of its socket.
+    #[cfg(test)]
+    net: Option<Arc<crate::dht_sim::Net>>,
     /// How many poll waits the receive thread went through, for idle-spin tests.
     #[cfg(test)]
     receive_polls: AtomicU64,
@@ -256,7 +261,7 @@ struct State {
     stun: HashMap<[u8; 12], mpsc::Sender<([u8; 12], SocketAddr)>>,
     dht: HashMap<(Tid, SocketAddr), mpsc::Sender<DhtAnswer>>,
     next_tid: Tid,
-    known: Vec<SocketAddr>,
+    directory: Directory,
     handler: Option<Arc<Handler>>,
 }
 
@@ -289,6 +294,8 @@ impl Node {
             && socket2::SockRef::from(&socket)
                 .only_v6()
                 .is_ok_and(|only| !only);
+        #[cfg(test)]
+        let net = crate::dht_sim::Net::of(&bootstrap);
         let shared = Arc::new(Shared {
             socket,
             ipv6,
@@ -308,6 +315,10 @@ impl Node {
             #[cfg(test)]
             resolutions: AtomicU64::new(0),
             #[cfg(test)]
+            traffic: Default::default(),
+            #[cfg(test)]
+            net,
+            #[cfg(test)]
             receive_polls: AtomicU64::new(0),
         });
         let receiver = shared.clone();
@@ -319,7 +330,34 @@ impl Node {
 
     /// Milliseconds since the node started.
     pub fn now(&self) -> Millis {
+        #[cfg(test)]
+        if let Some(net) = &self.shared.net {
+            return net.now();
+        }
         self.shared.clock.elapsed().as_millis() as Millis
+    }
+
+    /// Unix time in seconds, as this node's records and windows take it.
+    pub(crate) fn unix(&self) -> u64 {
+        #[cfg(test)]
+        if let Some(net) = &self.shared.net {
+            return net.unix();
+        }
+        unix_now()
+    }
+
+    /// How long to wait for `millis` of this node's clock, which runs faster in the simulation.
+    pub(crate) fn wait(&self, millis: Millis) -> Duration {
+        #[cfg(test)]
+        if let Some(net) = &self.shared.net {
+            return net.real(millis);
+        }
+        Duration::from_millis(millis)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn traffic(&self) -> &crate::dht_sim::Traffic {
+        &self.shared.traffic
     }
 
     pub fn local_addr(&self) -> io::Result<SocketAddr> {
@@ -351,6 +389,14 @@ impl Node {
     pub(crate) fn try_send(&self, to: SocketAddr, datagram: &[u8]) -> io::Result<usize> {
         if crate::overlay::is_virtual(to) {
             return crate::overlay::send(to, datagram);
+        }
+        #[cfg(test)]
+        {
+            self.shared.traffic.sent(self.now(), to, datagram);
+            if let Some(net) = &self.shared.net {
+                net.send(self.shared.id, to, datagram);
+                return Ok(datagram.len());
+            }
         }
         let to = self.map_destination(to);
         let result = self.shared.socket.send_to(datagram, to);
@@ -444,6 +490,15 @@ impl Node {
     }
 
     fn resolve(&self, entry: &str) -> Vec<SocketAddr> {
+        #[cfg(test)]
+        if self
+            .shared
+            .net
+            .as_ref()
+            .is_some_and(|net| net.is_nameless())
+        {
+            return Vec::new();
+        }
         // A dual-stack socket is bound at the unspecified IPv6 address with `IPV6_V6ONLY=0`:
         // it resolves both families (two per family, so one dead address never hides the other).
         // Any other socket resolves only its own family, as before; an IPv4-mapped IPv6 bind
@@ -524,7 +579,7 @@ impl Node {
             }
         }
         drop(sender);
-        let mut deadline = Instant::now() + Duration::from_millis(STUN_WAIT);
+        let mut deadline = Instant::now() + self.wait(STUN_WAIT);
         let mut grace_applied = false;
         let mut found: HashMap<[u8; 12], SocketAddr> = HashMap::new();
         let mut next_send = Instant::now();
@@ -547,11 +602,11 @@ impl Node {
                 if found.len() >= asked.len() {
                     break;
                 }
-                next_send = Instant::now() + Duration::from_millis(500);
+                next_send = Instant::now() + self.wait(500);
             }
             let wait = deadline
                 .saturating_duration_since(Instant::now())
-                .min(Duration::from_millis(100));
+                .min(self.wait(100));
             if let Ok((transaction, address)) = answers.recv_timeout(wait) {
                 found.insert(transaction, address);
                 if !grace_applied && found.len() < asked.len() {
@@ -569,7 +624,7 @@ impl Node {
                         total > 0 && answered == total
                     };
                     if family_complete(false) || family_complete(true) {
-                        deadline = deadline.min(Instant::now() + STUN_FAMILY_GRACE);
+                        deadline = deadline.min(Instant::now() + self.wait(STUN_FAMILY_GRACE));
                         grace_applied = true;
                     }
                 }
@@ -586,16 +641,23 @@ impl Node {
             .collect()
     }
 
-    fn seeds(&self) -> Vec<SocketAddr> {
-        self.seeds_at(self.now())
+    /// Whether a service that runs for days may look `targets` up now ([`Directory::may_ask`]).
+    pub(crate) fn may_ask(&self, targets: &[Id], spare: u64) -> bool {
+        let now = self.now();
+        let mut state = self.shared.state.lock().unwrap();
+        state.directory.may_ask(targets, spare, now)
     }
 
-    /// The nodes a lookup starts from: those that answered before, and the bootstrap names'
-    /// addresses. The names resolve once and are kept ([`BOOTSTRAP_KEPT`]): resolving them for
+    /// Whether nobody on the internet answered the last lookup, nor since.
+    pub(crate) fn is_quiet(&self) -> bool {
+        self.shared.state.lock().unwrap().directory.is_quiet()
+    }
+
+    /// The bootstrap names' addresses, which a lookup asks once too few nodes that answered
+    /// before do. The names resolve once and are kept ([`BOOTSTRAP_KEPT`]): resolving them for
     /// every lookup put a DNS query on every poll of every device, which cannot help a lookup
     /// that the known nodes serve.
-    fn seeds_at(&self, now: Millis) -> Vec<SocketAddr> {
-        let mut seeds = self.shared.state.lock().unwrap().known.clone();
+    fn bootstrap_at(&self, now: Millis) -> Vec<SocketAddr> {
         let kept = {
             let resolved = self.shared.resolved.lock().unwrap();
             resolved.as_ref().and_then(|(at, addresses)| {
@@ -608,7 +670,7 @@ impl Node {
                 (age < keep).then(|| addresses.clone())
             })
         };
-        let bootstrap = kept.unwrap_or_else(|| {
+        kept.unwrap_or_else(|| {
             // Resolved with no lock held: a slow DNS answer holds no other lookup back.
             #[cfg(test)]
             self.shared.resolutions.fetch_add(1, Ordering::Relaxed);
@@ -622,21 +684,16 @@ impl Node {
             }
             *self.shared.resolved.lock().unwrap() = Some((now, addresses.clone()));
             addresses
-        });
-        for address in bootstrap {
-            if !seeds.contains(&address) {
-                seeds.push(address);
-            }
-        }
-        seeds
+        })
     }
 
     /// Runs one lookup towards `target`, sending `make(tid)` to each node, and hands every
-    /// decoded value (inline or reassembled from `ValueData` fragments) to `on_value`, stopping
-    /// early if `should_stop` returns `true`.
+    /// decoded value (inline or reassembled from `ValueData` fragments) to `on_value`, until
+    /// `deadline` at the latest, stopping early if `should_stop` returns `true`.
     fn lookup_until(
         &self,
         target: Id,
+        deadline: Millis,
         make: impl Fn(Tid) -> Vec<u8>,
         mut on_value: impl FnMut(StoredValue),
         should_stop: impl Fn() -> bool,
@@ -645,17 +702,18 @@ impl Node {
             return Lookup::new(target, &[], 0);
         }
         let (sender, answers) = mpsc::channel::<DhtAnswer>();
-        let first = {
+        let start = self.now();
+        let bootstrap = self.bootstrap_at(start);
+        let mut lookup = {
             let mut state = self.shared.state.lock().unwrap();
-            let first = state.next_tid;
+            let mut lookup = state.directory.lookup(target, &bootstrap, start);
+            lookup.set_first_tid(state.next_tid);
             state.next_tid = state.next_tid.wrapping_add(dht::MAX_LOOKUP_QUERIES as u32);
-            first
+            lookup
         };
-        let mut lookup = Lookup::new(target, &self.seeds(), first);
         let mut assembler = FragmentAssembler::default();
         let mut parts_deadline: Option<Millis> = None;
         let mut registered: Vec<(Tid, SocketAddr)> = Vec::new();
-        let start = self.now();
         let mut cancelled = false;
         loop {
             if self.is_stopped() || should_stop() {
@@ -678,7 +736,7 @@ impl Node {
             for (to, tid) in queries {
                 self.send(to, &make(tid));
             }
-            if now - start > LOOKUP_DEADLINE {
+            if now > deadline {
                 break;
             }
             if lookup.done() {
@@ -694,7 +752,7 @@ impl Node {
                 cancelled = true;
                 break;
             }
-            match answers.recv_timeout(Duration::from_millis(100)) {
+            match answers.recv_timeout(self.wait(100)) {
                 Ok((tid, from, Message::Reply { reply, .. }))
                     if lookup.on_reply(tid, from, &reply) =>
                 {
@@ -744,16 +802,10 @@ impl Node {
         self.shared
             .dht_pending
             .store(state.dht.len(), Ordering::Release);
-        let responsive = lookup.responsive();
-        for &address in &responsive {
-            if !state.known.contains(&address) {
-                state.known.push(address);
-            }
-        }
-        let excess = state.known.len().saturating_sub(KEPT_NODES);
-        state.known.drain(..excess);
+        cancelled |= self.is_stopped() || should_stop();
+        state.directory.learn(&mut lookup, cancelled, self.now());
         drop(state);
-        if responsive.is_empty() && !cancelled && !self.is_stopped() && !should_stop() {
+        if lookup.answered().is_empty() && !cancelled {
             // Nothing answered: the kept addresses may be stale, so the next lookup resolves
             // the names again.
             *self.shared.resolved.lock().unwrap() = None;
@@ -776,6 +828,7 @@ impl Node {
         let mut values: Vec<StoredValue> = Vec::new();
         let mut lookup = self.lookup_until(
             *target,
+            self.now() + LOOKUP_DEADLINE,
             |tid| dht::get(tid, &id, target),
             |value| {
                 if !values.iter().any(|known| known.id == value.id) {
@@ -849,7 +902,20 @@ impl Node {
         if self.is_stopped() {
             return 0;
         }
-        let (_, writable) = self.get(target);
+        let deadline = self.now() + LOOKUP_DEADLINE;
+        let id = self.shared.id;
+        let get = |tid| dht::get(tid, &id, target);
+        let mut lookup = self.lookup_until(*target, deadline, get, |_| {}, || false);
+        let mut writable = lookup.writable();
+        if lookup.interrupted() {
+            // Whoever looks for the value asks the closest nodes, not those that happened to
+            // answer once the connection was back.
+            let mut again = self.lookup_until(*target, deadline, get, |_| {}, || false);
+            let closest = again.writable();
+            if !closest.is_empty() {
+                writable = closest;
+            }
+        }
         if self.is_stopped() || writable.is_empty() {
             return 0;
         }
@@ -884,10 +950,10 @@ impl Node {
                 &dht::put(*tid, &self.shared.id, target, token, value),
             );
         }
-        let deadline = Instant::now() + Duration::from_millis(PUT_WAIT);
+        let deadline = Instant::now() + self.wait(PUT_WAIT);
         let mut confirmed = 0;
         while confirmed < registered.len() && Instant::now() < deadline && !self.is_stopped() {
-            match answers.recv_timeout(Duration::from_millis(100)) {
+            match answers.recv_timeout(self.wait(100)) {
                 Ok((tid, from, Message::Reply { reply, .. }))
                     if expected.get(&tid) == Some(&from) && reply.value_id == Some(value.id) =>
                 {
@@ -1097,6 +1163,18 @@ fn receive(shared: Arc<Shared>) {
             version = current;
         }
     };
+    #[cfg(test)]
+    if let Some(net) = &shared.net {
+        while !shared.stop.load(Ordering::Acquire) {
+            refresh(&mut handler);
+            for (from, mut datagram) in net.receive(shared.id) {
+                shared.traffic.received(datagram.len());
+                dispatch(&shared, handler.as_ref(), &mut datagram, from);
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+        return;
+    }
     while !shared.stop.load(Ordering::Acquire) {
         #[cfg(test)]
         shared.receive_polls.fetch_add(1, Ordering::Relaxed);
@@ -1141,44 +1219,56 @@ fn receive(shared: Arc<Shared>) {
             if crate::overlay::is_virtual(from) {
                 continue;
             }
-            let datagram = batch.datagram_mut(index);
-            if crate::wire::is_wire(datagram) {
-                if let Some(handler) = &handler {
-                    handler(datagram, from);
-                }
-            } else if stun::is_stun(datagram) {
-                let Some(transaction) = stun::transaction(datagram) else {
-                    continue;
-                };
-                let Some(address) = stun::mapped_address(datagram, &transaction) else {
-                    continue;
-                };
-                if let Some(sender) = shared.state.lock().unwrap().stun.remove(&transaction) {
-                    let _ = sender.send((transaction, address));
-                }
-            } else if dht::is_krpc(datagram) {
-                if shared.dht_pending.load(Ordering::Acquire) == 0 {
-                    continue;
-                }
-                let message = match dht::parse(datagram) {
-                    Some(
-                        message @ (Message::Reply { .. }
-                        | Message::ValueData { .. }
-                        | Message::Error { .. }),
-                    ) => message,
-                    _ => continue,
-                };
-                let tid = match &message {
-                    Message::Reply { tid, .. }
-                    | Message::ValueData { tid, .. }
-                    | Message::Error { tid, .. } => *tid,
-                    Message::Query => continue,
-                };
-                let sender = shared.state.lock().unwrap().dht.get(&(tid, from)).cloned();
-                if let Some(sender) = sender {
-                    let _ = sender.send((tid, from, message));
-                }
-            }
+            dispatch(&shared, handler.as_ref(), batch.datagram_mut(index), from);
+        }
+    }
+}
+
+/// Sorts one datagram by its first bytes, for whoever waits for it.
+fn dispatch(
+    shared: &Shared,
+    handler: Option<&Arc<Handler>>,
+    datagram: &mut [u8],
+    from: SocketAddr,
+) {
+    if crate::wire::is_wire(datagram) {
+        if let Some(handler) = handler {
+            handler(datagram, from);
+        }
+    } else if stun::is_stun(datagram) {
+        let Some(transaction) = stun::transaction(datagram) else {
+            return;
+        };
+        let Some(address) = stun::mapped_address(datagram, &transaction) else {
+            return;
+        };
+        let mut state = shared.state.lock().unwrap();
+        if let Some(sender) = state.stun.remove(&transaction) {
+            state.directory.heard();
+            let _ = sender.send((transaction, address));
+        }
+    } else if dht::is_krpc(datagram) {
+        if shared.dht_pending.load(Ordering::Acquire) == 0 {
+            return;
+        }
+        let message = match dht::parse(datagram) {
+            Some(
+                message @ (Message::Reply { .. }
+                | Message::ValueData { .. }
+                | Message::Error { .. }),
+            ) => message,
+            _ => return,
+        };
+        let tid = match &message {
+            Message::Reply { tid, .. }
+            | Message::ValueData { tid, .. }
+            | Message::Error { tid, .. } => *tid,
+            Message::Query => return,
+        };
+        let mut state = shared.state.lock().unwrap();
+        if let Some(sender) = state.dht.get(&(tid, from)).cloned() {
+            state.directory.heard();
+            let _ = sender.send((tid, from, message));
         }
     }
 }
@@ -1317,11 +1407,11 @@ mod tests {
         let resolutions = |node: &Node| node.shared.resolutions.load(Ordering::Relaxed);
         let dead: SocketAddr = "127.0.0.1:9".parse().unwrap();
         let node = Node::bind("127.0.0.1:0".parse().unwrap(), vec![dead.to_string()]).unwrap();
-        assert_eq!(node.seeds_at(0), vec![dead]);
-        assert_eq!(node.seeds_at(1_000), vec![dead]);
-        assert_eq!(node.seeds_at(BOOTSTRAP_KEPT - 1), vec![dead]);
+        assert_eq!(node.bootstrap_at(0), vec![dead]);
+        assert_eq!(node.bootstrap_at(1_000), vec![dead]);
+        assert_eq!(node.bootstrap_at(BOOTSTRAP_KEPT - 1), vec![dead]);
         assert_eq!(resolutions(&node), 1);
-        assert_eq!(node.seeds_at(BOOTSTRAP_KEPT), vec![dead]);
+        assert_eq!(node.bootstrap_at(BOOTSTRAP_KEPT), vec![dead]);
         assert_eq!(resolutions(&node), 2);
         // A lookup that reached nobody (nothing listens there) makes the next one resolve again,
         // while one that is served by the kept addresses does not resolve at all.
@@ -1329,7 +1419,7 @@ mod tests {
         let (values, _) = node.get(&[1; 20]);
         assert!(values.is_empty());
         assert_eq!(resolutions(&node), before);
-        node.seeds();
+        node.bootstrap_at(node.now());
         assert_eq!(resolutions(&node), before + 1);
         node.stop();
 
@@ -1339,10 +1429,10 @@ mod tests {
             vec!["no port in this name".into()],
         )
         .unwrap();
-        assert!(node.seeds_at(0).is_empty());
-        assert!(node.seeds_at(BOOTSTRAP_RETRY - 1).is_empty());
+        assert!(node.bootstrap_at(0).is_empty());
+        assert!(node.bootstrap_at(BOOTSTRAP_RETRY - 1).is_empty());
         assert_eq!(resolutions(&node), 1);
-        assert!(node.seeds_at(BOOTSTRAP_RETRY).is_empty());
+        assert!(node.bootstrap_at(BOOTSTRAP_RETRY).is_empty());
         assert_eq!(resolutions(&node), 2);
         node.stop();
     }

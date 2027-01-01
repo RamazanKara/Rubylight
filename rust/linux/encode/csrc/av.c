@@ -789,7 +789,19 @@ static int shared_vulkan(struct rl_av *e)
 	return acquire_vulkan(i < 8 ? &known[i] : NULL, e, create_vulkan);
 }
 
-static int prepare(const char *device, int require_high, char *error, size_t room)
+/* Mesa takes 0.8 s to translate the conversion for an Intel GPU. Its cache on disk has it for the first picture. */
+static int translate(AVBufferRef *vulkan, int hdr, char *error, size_t room)
+{
+	const struct rl_settings s = { .width = 64, .height = 64, .ten_bit = hdr,
+		.matrix = hdr ? AVCOL_SPC_BT2020_NCL : AVCOL_SPC_BT709, .transfer = hdr ? AVCOL_TRC_SMPTE2084 : AVCOL_TRC_BT709 };
+	struct rl_convert *c = rl_convert_open(vulkan, &s, gpu_format(&s), RL_BUFFER, 0, error, room);
+	if (!c) return -1;
+	rl_convert_close(c);
+	return 0;
+}
+
+/* `hdr`: the stream whose conversion is made ready too, or -1 */
+static int prepare(const char *device, int require_high, int hdr, char *error, size_t room)
 {
 	RL_GPU_SCOPE(rl_gpu_node(device));
 	if (rl_gpu_stopped()) return stopped(error, room);
@@ -801,20 +813,26 @@ static int prepare(const char *device, int require_high, char *error, size_t roo
 	ret = av_hwdevice_ctx_create(&e.drm, AV_HWDEVICE_TYPE_DRM, device, NULL, 0);
 	if (ret >= 0) ret = shared_vulkan(&e);
 	if (ret >= 0 && require_high && !rl_priority_high(e.vulkan)) ret = AVERROR(EACCES);
+	int ready = ret < 0 || hdr < 0 ? 0 : translate(e.vulkan, hdr, error, room);
 	release_vulkan(&e);
 	av_buffer_unref(&e.drm);
-	return ret < 0 ? fail(error, room, "opening the GPU with Vulkan", ret) : 0;
+	return ret < 0 ? fail(error, room, "opening the GPU with Vulkan", ret) : ready;
 }
 
 int rl_av_prepare(const char *device, char *error, size_t room)
 {
-	return prepare(device, 0, error, room);
+	return prepare(device, 0, -1, error, room);
+}
+
+int rl_av_prepare_conversion(const char *device, int hdr, char *error, size_t room)
+{
+	return prepare(device, 0, !!hdr, error, room);
 }
 
 int rl_prepare_high(const char *node)
 {
 	char reason[256];
-	return prepare(node, 1, reason, sizeof(reason));
+	return prepare(node, 1, -1, reason, sizeof(reason));
 }
 
 static enum AVPixelFormat wave_format(const struct rl_settings *s)

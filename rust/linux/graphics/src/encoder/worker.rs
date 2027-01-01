@@ -66,6 +66,8 @@ struct Shared {
     backlog: AtomicUsize,
     /// The oldest picture is not drawn yet: its compositor is late, not the encoder.
     drawing: AtomicBool,
+    /// The oldest picture is the first of its size: the driver may still build what converts it.
+    setting_up: AtomicBool,
     recording: Option<Arc<super::interrupted::Recording>>,
     amd_warnings: Option<Arc<dyn WarningSink>>,
     card: native::Card,
@@ -159,6 +161,7 @@ impl Worker {
                     // A change of source size can build the downscale shader.
                     // Keep the first use lazy without compiling on a realtime thread.
                     let size = (job.image.width, job.image.height);
+                    state.setting_up.store(last_size != Some(size), Ordering::Release);
                     if last_size != Some(size) || encoding.reopens(&job) {
                         priority = None;
                     }
@@ -177,6 +180,7 @@ impl Worker {
                         }
                         result
                     });
+                    state.setting_up.store(false, Ordering::Release);
                     let failed = result.is_err();
                     if failed {
                         priority = None;
@@ -268,6 +272,9 @@ impl Worker {
     }
     pub fn amd(&self) -> Option<&super::amd::Lease> {
         self.amd.as_deref()
+    }
+    pub fn setting_up(&self) -> bool {
+        self.shared.setting_up.load(Ordering::Acquire)
     }
     pub fn drawing(&self) -> bool {
         self.shared.drawing.load(Ordering::Acquire)
@@ -420,6 +427,7 @@ impl Shared {
             signal: Signal::new()?,
             backlog: AtomicUsize::new(0),
             drawing: AtomicBool::new(false),
+            setting_up: AtomicBool::new(false),
             recording: None,
             amd_warnings: None,
             card: native::Card::default(),
@@ -495,6 +503,7 @@ impl Shared {
         let mut output = lock(&self.output);
         output.ready.push(piece);
         if ends {
+            self.setting_up.store(false, Ordering::Release);
             self.backlog.fetch_sub(1, Ordering::AcqRel);
         }
         drop(output);

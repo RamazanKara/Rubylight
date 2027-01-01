@@ -563,6 +563,9 @@ pub struct Streaming {
     /// Unified capture restoration state across nested overlays (Control Center, PC virtual
     /// keyboard, and MCP agent banner cursor release).
     overlay_capture: OverlayCaptureState,
+    /// A menu has the mouse and the PC was not told that the stream gave it up: it leaves its
+    /// cursor out of the video until the menu closes ([`mouse_mode::keeps_cursor_out`]).
+    cursor_kept_out: bool,
     /// The pictures on a display plane when Nightjar draws straight to the display.
     #[cfg(target_os = "linux")]
     pub kms: Option<kms_scanout::Scanout>,
@@ -1309,6 +1312,18 @@ impl Streaming {
         } else if changed && visible {
             self.direct_motion
                 .set_active(false, self.settings.mouse_speed);
+        }
+    }
+
+    /// The question about a USB device is up over the picture: the pointer and the keyboard answer it,
+    /// and go back to the PC with it. Controllers play on.
+    pub fn set_question_open(&mut self, window: *mut SDL_Window, open: bool) {
+        let target = self
+            .overlay_capture
+            .set_question(open, self.captured, self.curtain_down());
+        if let Some(target) = target {
+            self.raise_all_keys();
+            self.set_capture(window, target);
         }
     }
 

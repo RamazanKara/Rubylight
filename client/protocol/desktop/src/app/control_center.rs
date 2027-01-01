@@ -9,6 +9,7 @@
 use super::*;
 use nightjar_desktop_ui::ui::control_center as center;
 use nightjar_policy::control_center::{Dock, Gates, Live, Module, Surface};
+use nightjar_policy::launch::Leaving;
 use nightjar_policy::stream_menu::Hotkey;
 use stream_menu::{Chosen, Leave, Page};
 
@@ -40,8 +41,8 @@ pub(crate) struct Navigation {
 }
 
 impl Navigation {
-    fn title(&self, disconnect_quits: bool) -> &'static str {
-        if self.page == Page::ConfirmDisconnect && disconnect_quits {
+    fn title(&self, leaving: Leaving) -> &'static str {
+        if self.page == Page::ConfirmDisconnect && leaving == Leaving::QuitsGame {
             tr("Quit game")
         } else {
             self.page.title()
@@ -118,6 +119,11 @@ impl Navigation {
             ctx.memory_mut(|m| m.surrender_focus(m.focused().unwrap_or(egui::Id::NULL)));
         }
         self.page = next;
+    }
+
+    /// The list of USB devices, where a question about one leads.
+    pub(crate) fn show_usb(&mut self, ctx: &egui::Context) {
+        self.change(ctx, Page::UsbDevices);
     }
 
     /// A shortcut can open a particular module without first visiting More.
@@ -378,13 +384,18 @@ fn dock_now(
     .expect("the desktop offers only tiles the model knows")
 }
 
-/// Builds the compact live telemetry line from structured `Measures` fields and optional health dot.
-fn telemetry_header(s: &Streaming, mode_line: &str) -> (String, Option<[u8; 3]>) {
+/// Builds the compact live telemetry line from structured `Measures` fields and optional health dot,
+/// in the colour of `health`.
+fn telemetry_header(
+    s: &Streaming,
+    mode_line: &str,
+    health: nightjar_policy::overlay::Health,
+) -> (String, Option<[u8; 3]>) {
     let compact = s.overlay.compact.text.trim();
     if compact.is_empty() {
         return (mode_line.to_owned(), None);
     }
-    let dot = Some(stream::overlay::health_rgb(s.overlay.compact.health));
+    let dot = Some(stream::overlay::health_rgb(health));
     let m = &s.last_measures;
     let mut parts = vec![compact.to_owned()];
     if let Some(codec) = m.codec {
@@ -509,9 +520,15 @@ pub(crate) fn show(
     }
     let dock = dock_now(s, overlay, pads, shortcuts.data.len());
     let was_party_audio = overlay.menu.page == Page::PartyAudio;
+    let vitals = center::Vitals::new(
+        s.overlay.compact.health,
+        &s.pc_problems(pads).problems,
+        s.battery_percent(),
+        tuning::can_ease(s),
+    );
     let (heading, line, telemetry_dot) = if overlay.menu.page == Page::Grid {
         let (game, mode_line) = s.menu_header();
-        let (telemetry, dot) = telemetry_header(s, &mode_line);
+        let (telemetry, dot) = telemetry_header(s, &mode_line, vitals.health);
         let heading = match overlay.menu.center.view() {
             center::View::More => tr("More").to_owned(),
             center::View::Module => center::tab_label(overlay.menu.center.tab).to_owned(),
@@ -520,7 +537,7 @@ pub(crate) fn show(
         (heading, telemetry, dot)
     } else {
         (
-            overlay.menu.title(overlay.disconnect_quits).to_owned(),
+            overlay.menu.title(overlay.leaving).to_owned(),
             title.to_owned(),
             None,
         )
@@ -557,16 +574,12 @@ pub(crate) fn show(
         now: now(s),
         // They cannot open over split screen's other side, which plays on.
         app_settings: cfg!(target_os = "ios") && !s.closes_app && overlay.split_card.is_none(),
-        vitals: center::Vitals {
-            health: s.overlay.compact.health,
-            battery: s.battery_percent(),
-            can_ease: tuning::can_ease(s),
-        },
+        vitals,
         notice: notice(ctx, s, pads, overlay.host_update_version.as_deref()),
         settings: &settings,
         can_undo: edits.any_left(s, &overlay.frame_generation),
         swap,
-        disconnect_quits: overlay.disconnect_quits,
+        leaving: overlay.leaving,
     };
     let mut host = pages::Host {
         ctx,
@@ -595,6 +608,7 @@ pub(crate) fn show(
         split_card: overlay.split_card.as_ref(),
         split_add: overlay.split_add.as_mut(),
         split_action: &mut overlay.split_action,
+        usb: &overlay.usb,
         next: None,
         select: None,
         shortcuts_changed: false,
@@ -752,7 +766,7 @@ struct Around<'a> {
     settings: &'a [(&'static str, &'static str)],
     can_undo: bool,
     swap: bool,
-    disconnect_quits: bool,
+    leaving: Leaving,
 }
 
 /// What the drawer asks its caller to draw.
@@ -795,7 +809,7 @@ fn drawer(
 ) -> Done {
     menu.hotkeys.clear();
     menu.hotkeys.extend(dock.buttons.keys().copied());
-    let quits = around.disconnect_quits;
+    let leaving = around.leaving;
     let back = glyphs::spoken(&frame.input.back(around.swap));
     let back = (!back.is_empty()).then_some(back.as_str());
     // Both a queued shortcut and an open question can outlive the permission for that exit.
@@ -812,7 +826,7 @@ fn drawer(
         ctx.request_repaint();
         return done;
     }
-    if let Some(question) = menu.page.question(quits) {
+    if let Some(question) = menu.page.question(leaving) {
         let (shown, answer) = center::question(ctx, &mut menu.center, frame, &question.ask(back));
         done.side = shown.side;
         match answer {
@@ -859,7 +873,7 @@ fn drawer(
     let mut next = None;
     let shown = match menu.center.view() {
         center::View::Row if on_module => {
-            let mut row = stream_menu::row(ctx, dock, &around.now, quits, back, &around.favorites);
+            let mut row = stream_menu::row(ctx, dock, &around.now, leaving, back, &around.favorites);
             if let Some((card, coverage)) = &around.curtain
                 && let Some(pin) = row
                     .left
@@ -950,7 +964,7 @@ fn drawer(
         Some(center::Press::Item(stream_menu::PICTURE)) => menu.tune(ctx),
         Some(center::Press::Item(stream_menu::MORE)) => menu.center.go(ctx, center::View::More),
         Some(center::Press::Item(id)) => match stream_menu::row_leave(id) {
-            Some(way) => asked = Some((way, quits)),
+            Some(way) => asked = Some((way, leaving == Leaving::QuitsGame)),
             None => done.act = Some(Act::Card(Chosen::Tile(id))),
         },
         None => {}

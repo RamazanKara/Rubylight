@@ -2057,6 +2057,7 @@ mod device_loss_tests {
                 uuid: String::new(),
                 host_index: None,
                 art_version: String::new(),
+                desktop: false,
                 control: nightjar_core::http::AppControl::None,
                 monitor_resume: false,
             },
@@ -2115,6 +2116,7 @@ mod device_loss_tests {
             resume_bitrate_kbps: None,
             resume_quality: None,
             client_commands: Default::default(),
+            usb: Default::default(),
         };
         let mut pending = Some(Box::new(plan));
         let mut dialog = Dialog::ConfirmReplace {

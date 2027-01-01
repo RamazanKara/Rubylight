@@ -4,9 +4,9 @@
 use std::ops::RangeInclusive;
 
 /// Total Android settings rows documented in `settings.toml`.
-pub const ANDROID_SETTING_COUNT: usize = 241;
+pub const ANDROID_SETTING_COUNT: usize = 242;
 /// Total Desktop `Settings` fields declared in `settings.toml`.
-pub const DESKTOP_SETTING_COUNT: usize = 217;
+pub const DESKTOP_SETTING_COUNT: usize = 218;
 
 /// Default Hold Guide to open the Control Center duration in milliseconds.
 pub const DEFAULT_GUIDE_MENU_HOLD_MS: u32 = 1000;
@@ -685,6 +685,12 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
         scope: "global",
     },
     SharedSetting {
+        android_key: "checkbox_usb_ask",
+        desktop_key: "usb_ask",
+        tier: "main",
+        scope: "global",
+    },
+    SharedSetting {
         android_key: "checkbox_usb_auto_forwarding",
         desktop_key: "usb_auto_forwarding",
         tier: "more",
@@ -1141,6 +1147,7 @@ pub const ANDROID_SEARCH_WORDS: &[(&str, &[&str])] = &[
     ("controller_shortcut_combos", &["button combo", "key combo", "windows key"]),
     ("control_center_favorites", &["pins", "compact", "favorites"]),
     ("list_guide_menu_hold", &["button combo", "ps button"]),
+    ("checkbox_floating_menu_button", &["floating button", "overlay button"]),
     ("seekbar_mouse_speed", &["mouse sensitivity", "cursor speed", "pointer speed", "dpi"]),
     ("checkbox_local_mouse_cursor", &["mouse lag", "invisible cursor", "two cursors"]),
     ("checkbox_pinch_to_zoom", &["magnify", "small text", "zoom in"]),
@@ -1152,6 +1159,7 @@ pub const ANDROID_SEARCH_WORDS: &[(&str, &[&str])] = &[
         "checkbox_usb_dualsense_haptics",
         &["ps5 controller", "adaptive triggers", "controller speaker"],
     ),
+    ("checkbox_usb_ask", &["steering wheel", "racing wheel", "flight stick", "usb passthrough"]),
     (
         "checkbox_usb_auto_forwarding",
         &["steering wheel", "racing wheel", "flight stick", "usb passthrough", "auto attach"],
@@ -1326,6 +1334,7 @@ pub const DESKTOP_SEARCH_WORDS: &[(&str, &[&str])] = &[
         &["away from home", "remote access", "vpn", "port forwarding", "outside network"],
     ),
     ("wake_on_lan", &["wake up pc", "turn on pc", "magic packet", "start computer", "sleeping pc"]),
+    ("usb_ask", &["steering wheel", "racing wheel", "flight stick", "usb passthrough"]),
     (
         "usb_auto_forwarding",
         &["steering wheel", "racing wheel", "flight stick", "usb passthrough", "auto attach"],
@@ -1363,6 +1372,7 @@ pub const DESKTOP_SEARCH_WORDS: &[(&str, &[&str])] = &[
     ("wake_relay", &["relay", "wake from away"]),
     ("minimize_to_tray", &["background", "close to tray"]),
     ("pointer_region_lock", &["mouse leaves window", "second monitor", "confine cursor"]),
+    ("floating_stream_button", &["floating button", "overlay button"]),
     ("touch_mode", &["touchscreen", "direct touch", "trackpad"]),
     ("pinch_to_zoom", &["magnify", "small text", "zoom in"]),
     (

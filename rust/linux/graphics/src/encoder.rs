@@ -197,8 +197,15 @@ fn takes_buffer(image: &GpuImage) -> bool {
     })
 }
 /// Keep AMD's original preparation and device lifetime. On Intel warm up
-/// Vulkan for explicit DMA-BUF conversion alongside the launch's VA device.
-pub(crate) fn prepare(adapter: &str, pnp_id: &str, setting: &str) -> Result<Option<native::Vaapi>> {
+/// Vulkan for explicit DMA-BUF conversion alongside the launch's VA device, with the shader: its
+/// translation took 0.8 of the 0.83 seconds Intel's first picture needed. The launch waits for it
+/// (`wait_for_conversion`).
+pub(crate) fn prepare(
+    adapter: &str,
+    pnp_id: &str,
+    setting: &str,
+    hdr: bool,
+) -> Result<Option<native::Vaapi>> {
     use butterpollo_media_policy::encoder_gpu::{is_intel, is_nvidia};
     let device = Device::for_probe("", adapter, pnp_id)?;
     let backend = encoder_policy::backend(setting, device.vendor, &device.display.adapter)?;
@@ -212,7 +219,7 @@ pub(crate) fn prepare(adapter: &str, pnp_id: &str, setting: &str) -> Result<Opti
     }
     let vaapi = native::Vaapi::open(node)?;
     if is_intel(device.vendor)
-        && let Err(error) = native::prepare_vulkan(Some(node))
+        && let Err(error) = native::prepare_conversion(node, hdr)
     {
         tracing::debug!(%error, "could not prepare Vulkan conversion");
     }
@@ -605,6 +612,11 @@ fn vbv(kbps: u32, rate_millihz: u32, increase: u32) -> u32 {
         u64::from(kbps) * 1000 * u64::from(100 + increase) / (100 * u64::from(rate_millihz.max(1)));
     share.clamp(1, u64::from(u32::MAX)) as u32
 }
+/// Whether a picture of a new size may take longer than a stalled encoder is given: Mesa translates
+/// the conversion for an Intel GPU in 0.8 s. A new encoder would only wait for the same.
+fn sets_up_slowly(backend: &str) -> bool {
+    backend == "qsv"
+}
 /// Mesa hands Strix Halo's AV1 encoder an uncleared buffer of an earlier encoder in the process,
 /// and its firmware follows what is in it (github.com/ideaconnect/clipra-desktop/pull/83).
 fn resets_the_gpu(backend: &str, pci_device: u32, codec: u8) -> bool {
@@ -899,9 +911,14 @@ impl Encoder {
     }
     /// Whether the oldest picture is still on its way through the encoder's own work, not lost in
     /// a driver. The CPU is only slow with it: a new encoder would start the same picture over.
-    /// So would one while the compositor still draws the picture.
+    /// So would one while the compositor still draws the picture, or while Intel's driver
+    /// translates the conversion for the first picture of a size.
     pub fn input_pending(&self) -> bool {
-        self.worker.drawing() || self.backend == "software" && self.worker.backlog() > 0
+        self.worker.drawing()
+            || match self.backend {
+                "software" => self.worker.backlog() > 0,
+                backend => sets_up_slowly(backend) && self.worker.setting_up(),
+            }
     }
     pub fn log_stall(&self) {
         tracing::warn!(

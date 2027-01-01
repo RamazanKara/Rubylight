@@ -33,6 +33,9 @@ pub struct Fixture {
     pub webrtc_input: Mutex<Option<Arc<dyn std::any::Any + Send + Sync>>>,
     pub session_disconnected: AtomicBool,
     pub disconnect_during_preparation: AtomicBool,
+    /// Co-op launches wait for their player's window as on a real PC, instead of getting this
+    /// fixture's stream at once.
+    pub coop_waits_for_window: AtomicBool,
     pub session_checks: AtomicUsize,
     /// The app fails to start after the display was prepared, as a bad app
     /// entry or config does.

@@ -292,6 +292,8 @@ Every message starts with an 8-byte header: `0 version u8` (2; 1 from peers befo
 
 **Waiting** (version 2): the PC is locked and holds the request; it answers TUNNEL_READY or refuses it once somebody signed in. The client keeps the request open and shows it, and DETACH takes it back. Meanwhile the client uses the device for the stream again, because it may be what signs in, and opens it anew on TUNNEL_READY, within the token's 30 s. A version 1 client gets neither the state nor the reasons 8 to 10: its request is refused at once instead, without a reason. Reason 11 reaches it as 4.
 
+**Before the stream**, `POST /usb/attach` ([native API](native-api.md#usb-forwarding)) carries the same messages with the same answers. The stream whose launch names the same start (`rlUsbStart`) takes over what is attached, under the `request_id`s it has.
+
 Every attachment ends with the session or the connection.
 
 ### 0x553B text input
@@ -628,6 +630,7 @@ Each is absent until the host offers it.
 | `/launch` | `rlRtxHdr`, `rlRtxVideo` | `1` turns RTX HDR or RTX Video enhancement on for this stream and `0` off, over the app's setting; anything else or absent follows the app. Send each only when its `NvidiaEnhancements` bit is set |
 | `/launch`, `/resume` | `rlHdrDynamic` | `0` leaves HDR10+ and HDR Vivid metadata out of this stream, over `hdr_dynamic_metadata`; `1` or absent keeps the host's setting; anything else is refused. Dolby Vision RPUs still carry per-frame values. Send it only with `HdrDynamicControl` |
 | `/launch`, `/resume` | `rlSessionSwitch` | `1`: the client can start its game again by itself. When Windows moves the console to another session, for example after "I forgot my PIN", the host restarts there, and this client's `0x0109` then carries the reason `0x80030124` in place of `0x80030023`. It hears that only if the device was used in the last two minutes and the new session belongs to nobody yet or to the account that was signed in before; for two minutes, and for as long as the game it came back to is open, the next host refuses the device's launch with 503 and the field `<launchRefusal>other_account</launchRefusal>` when somebody else is signed in (hosts before 8.1.1 send no such field; show the answer's words for any value you don't know), and ends its stream when somebody else signs in. Send it only from a client that starts the game again; any other value or absent keeps the reason stock Moonlight knows |
+| `/launch`, `/resume` | `rlUsbStart` | the `start` the client gave `POST /usb/attach`: this launch's stream takes over the USB devices attached under it, and only those. 1 to 32 letters or digits; anything else, or absent, takes nothing over |
 | `/launch` | `rlConfirmReplace` | `1` closes the running game for this launch, as the user's answer to the host's 410 prompt; any other value never closes it and asks again. Absent keeps Vibepollo's rule: the same launch again within 60 seconds confirms |
 
 A host refuses an `ANNOUNCE` that picks something it did not offer, with 400 and the attribute's name.

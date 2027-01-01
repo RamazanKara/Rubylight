@@ -2,8 +2,11 @@
 //! USB/IP driver hears of it, and checked again in every answer the driver gets later. The
 //! client's word for it (0x553A) and its import reply are not evidence.
 
-use super::{Requested, network_models::NETWORK_MODELS};
+use super::Requested;
 use anyhow::{Context, Result, bail, ensure};
+use rubylight_protocol::usb::network::{
+    is_class as is_network_class, is_model as is_network_model,
+};
 use rubylight_protocol::usbip::{self as wire, Header};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -34,26 +37,6 @@ impl std::fmt::Display for NetworkAdapter {
     }
 }
 impl std::error::Error for NetworkAdapter {}
-
-/// Whether the interface class makes a system bring up a network: the CDC network models, RNDIS
-/// in its three spellings, and ActiveSync, which is RNDIS as well.
-fn is_network_class(class: u8, subclass: u8, protocol: u8) -> bool {
-    matches!(
-        (class, subclass, protocol),
-        // ECM, ATM, MDLM, EEM, NCM, MBIM.
-        (0x02, 0x06 | 0x07 | 0x0a | 0x0c | 0x0d | 0x0e, _)
-            | (0x02, 0x02, 0xff)
-            | (0xe0, 0x01, 0x03)
-            | (0xef, 0x01, 0x01)
-            | (0xef, 0x04, _)
-    )
-}
-
-fn is_network_model(vid: u16, pid: u16) -> bool {
-    NETWORK_MODELS
-        .binary_search(&(u32::from(vid) << 16 | u32::from(pid)))
-        .is_ok()
-}
 
 /// The classes a configuration's interfaces and associations name.
 fn classes(configuration: &[u8]) -> impl Iterator<Item = (u8, (u8, u8, u8))> + '_ {

@@ -197,6 +197,8 @@ struct App {
     network_query: Option<Receiver<network::Network>>,
     /// The network as the launcher shows and uses it between starts.
     network_watch: network::Watch,
+    /// The USB devices plugged in here.
+    usb: app::usb_plugged::Usb,
     /// What this PC's power allows, being asked once at start.
     power_probe: Option<Receiver<Vec<power::Offer>>>,
     /// A shut down, restart or sleep under way, and the system's answer to it.
@@ -1095,6 +1097,11 @@ fn init_app_inner(
     if !second_screen::this_process() && !store.is_read_only() {
         nightjar_desktop_media::usb_windows::check_in_background();
     }
+    // A device a killed or crashed Nightjar had taken: Linux leaves it without a driver.
+    #[cfg(target_os = "linux")]
+    if !second_screen::this_process() && !store.is_read_only() {
+        nightjar_desktop_media::usb_linux::give_back_in_background();
+    }
     stream::scan_sync::restore(&store.scan_untrusted().displays);
     let profiles = store.profiles();
     let mappings = store.controller_mappings();
@@ -1507,6 +1514,7 @@ fn init_app_inner(
         choosing,
         network_query: None,
         network_watch: network::Watch::start(waker.clone()),
+        usb: app::usb_plugged::Usb::new(waker.clone()),
         power_probe: Some(power::probe(waker.clone())),
         power_request: None,
         network_test: None,

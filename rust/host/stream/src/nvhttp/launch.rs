@@ -209,6 +209,9 @@ fn start_received(
             return xml(401, &[], Some(error.to_string()));
         }
     };
+    // The USB devices it brought ahead stay for as long as this takes.
+    let usb_start = args.get(rubylight_native_api::usb::START_OPTION);
+    let _usb = h.usb.launching(&client.uuid, usb_start.map(String::as_str));
     if let Some(generation) = args.get("rlPauseAndPlay")
         && (resume
             || control.is_some()
@@ -539,9 +542,12 @@ fn start_received(
         }
         Ok(response)
     })();
-    if result.is_ok() {
+    // Without its turn, a failed launch leaves a press of Continue here alone: it may be newer, and
+    // one whose stream never comes ends by itself.
+    if result.is_ok() || turn.is_none() {
         attempt.succeeded();
-    } else {
+    }
+    if result.is_err() {
         own_gpu.failed(turn.is_some());
     }
     timing.0.mark("reply");
@@ -575,7 +581,8 @@ struct Turn<'a> {
 /// Moonlight and a WebRTC launch: end the sessions it replaces, wait for their resources, begin
 /// the session state, queue the launch, prepare the display, controllers and app, and keep the
 /// app. The caller holds `launch_transition` in `turn`, which a game in a Windows session of its
-/// own gives back as soon as it needs nothing of the PC's. The launch stays queued until its
+/// own gives back as soon as it needs nothing of the PC's, and a co-op launch before it waits for
+/// its player's game window. The launch stays queued until its
 /// transport starts it.
 /// Co-op and private background games leave the host's own app running.
 #[allow(
@@ -705,6 +712,9 @@ fn launch_back_half(
             .insert(crate::display_session::RESUMES_GAME.into(), "1".into());
     }
     keep_background_sound_off_the_pc(&mut launch);
+    if !in_nucleus {
+        ask_before_replacing(h, &launch, resume, owner)?;
+    }
     // Stopping streams can still own displays shared with this launch.
     // Read both maps under one lock so a worker moving into teardown
     // cannot disappear from the wait before releasing its resources.
@@ -797,7 +807,7 @@ fn launch_back_half(
             // or replacement, or the end of its stream gives it back.
             launch.held = Some(std::sync::Arc::new(crate::nucleus::Held::new(h, seat, &id)));
         }
-        None => replace_launch_app(h, &launch, resume, owner)?,
+        None => replace_launch_app(h, &launch, resume)?,
     }
     #[cfg(target_os = "linux")]
     if let Some(game) = gamescope {
@@ -850,9 +860,31 @@ fn launch_back_half(
     if let Some(switch) = &switch {
         switch.prepare_stream(h);
     }
+    // This launch's own, also once its turn is over: `Host::launch_stopped` is the next one's then.
+    let cancellation = h.launch_cancellation();
+    // A host that stops tells only the launch whose turn it is.
+    let stopped = || {
+        h.stop.load(std::sync::atomic::Ordering::Acquire)
+            || cancellation
+                .as_ref()
+                .is_some_and(|cancel| cancel.requested())
+    };
+    // A co-op stream takes nothing of the PC's display, sound or app once it waits for its player's
+    // game, for minutes if that starts slowly. Others launch, quit and end meanwhile, and what is
+    // meant for this launch removes it from the pending ones.
+    let mut turn_over = || {
+        if switch.is_none() {
+            drop(turn.take());
+        }
+    };
     if role != Role::InputOnly {
         #[cfg(any(test, feature = "test-support"))]
-        if let Some(fixture) = h.reconnect_fixture() {
+        if let Some(fixture) = h.reconnect_fixture()
+            && (launch.nucleus.is_none()
+                || !fixture
+                    .coop_waits_for_window
+                    .load(std::sync::atomic::Ordering::Acquire))
+        {
             let output = crate::display_session::launch_monitor::fixture_output(h, &launch);
             fixture.prepare(&launch);
             fixture.prepare_monitor(h, &launch, output.as_deref());
@@ -860,7 +892,14 @@ fn launch_back_half(
         }
         if !after_commands && launch.preparation.lock().unwrap().is_none() {
             let prepared = timed("display preparation", || {
-                prepare_launch_display(h, args, &launch, &pre_display_audio)
+                prepare_launch_display(
+                    h,
+                    args,
+                    &launch,
+                    &pre_display_audio,
+                    &stopped,
+                    &mut turn_over,
+                )
             });
             match prepared {
                 Ok(prepared) => *launch.preparation.lock().unwrap() = Some(Box::new(prepared)),
@@ -1015,7 +1054,7 @@ fn launch_back_half(
     }
     // Stopped meanwhile (Quit, End session, the device's next launch): the game this launch
     // started is closed again, and nothing of it is kept.
-    if h.launch_stopped() {
+    if stopped() {
         let canceled = h.sessions.lock().unwrap().pending.remove(&id);
         drop(prepared_app);
         drop(canceled);
@@ -1067,7 +1106,9 @@ fn launch_back_half(
     if let Some(session) = &mut session {
         session.succeed();
     }
-    if role == Role::Stream && launch.guest().is_none() {
+    // Without a turn the device's next launch, or an End, may have come since: the profile is theirs.
+    let wanted = !stopped() && h.sessions.lock().unwrap().pending.contains_key(&id);
+    if wanted && role == Role::Stream && launch.guest().is_none() {
         // Off the launch path: the profile's settings are written on a thread of their own.
         crate::radeon_profile::launched(
             h,
@@ -1318,9 +1359,11 @@ pub fn launch_webrtc(
             h, &args, launch, app, coop, continuing, owner, None, &mut turn,
         )
     })();
-    if outcome.is_ok() {
+    // See [`start_received`].
+    if outcome.is_ok() || turn.is_none() {
         attempt.succeeded();
-    } else {
+    }
+    if outcome.is_err() {
         own_gpu.failed(turn.is_some());
     }
     outcome.map_err(|error| match error.downcast_ref::<LaunchFailure>() {
@@ -1469,6 +1512,8 @@ pub(super) fn launch_app_error(error: anyhow::Error) -> anyhow::Error {
     error
 }
 
+#[cfg(test)]
+mod coop_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1883,5 +1928,61 @@ mod tests {
         .expect("the fake opens nothing");
         assert_eq!(error.to_string(), "given up");
         assert!(turn.is_none() && h.launch_transition.try_lock().is_ok());
+    }
+
+    /// A desktop in another device's browser is asked for like one in its app, and keeps its stream
+    /// while the player decides. The device's own browser stream ends without a question.
+    #[test]
+    fn a_desktop_in_another_devices_browser_is_asked_for_before_its_stream_ends() {
+        use crate::state::test_support::Fixture;
+        use butterpollo_session::session::Transport;
+
+        for (uuid, asks) in [("another", true), ("parity-device", false)] {
+            let f = Fixture::new();
+            let h = &f.host;
+            let client = f.client(u32::MAX);
+            let desktop = App::desktop();
+            let mut running =
+                crate::process::RunningApp::with_environment(&desktop, Default::default()).unwrap();
+            running.owner = uuid.into();
+            assert!(running.is_only_desktop());
+            *h.current_app.lock().unwrap() = Some(running);
+            let mut shows = client.clone();
+            shows.uuid = uuid.into();
+            let mut browser = f.launch(shows, Role::Stream);
+            browser.transport = Transport::WebRtc;
+            browser.app_id = desktop.id();
+            let browser = f.stream(browser);
+            let game = {
+                let mut apps = h.apps.write().unwrap();
+                apps[0].name = "Duck".into();
+                apps[0].cmd = r"C:\Games\Duck\Duck.exe".into();
+                apps[0].clone()
+            };
+            let mut launch = f.launch(client, Role::Stream);
+            launch.app_id = desktop.id() + 1;
+            launch.options.insert("rlConfirmReplace".into(), "0".into());
+            let args = Args::from([("mode".to_owned(), "1280x720x60".to_owned())]);
+            let error = launch_back_half(
+                h,
+                &args,
+                launch,
+                Some(game),
+                None,
+                false,
+                remote::Owner::None,
+                Some(1 << 26),
+                &mut None,
+            )
+            .err()
+            .expect("nobody ends the browser's stream here");
+            assert_eq!(
+                error.to_string().contains("already running"),
+                asks,
+                "{error}"
+            );
+            assert_eq!(browser.stopping(), !asks);
+            assert!(h.current_app.lock().unwrap().is_some());
+        }
     }
 }

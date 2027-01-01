@@ -203,12 +203,9 @@ const _: () = assert!(HEADER_BYTES <= SECTION_BYTES);
 
 /// [`W_STATUS`]: attached, no frame composed yet.
 pub const STATUS_WAITING: u32 = 0;
-/// Frames are being pushed.
+/// Frames are being pushed. The detail is 0. Drivers without `control::CAP_LAST_PICTURE` that know the
+/// stream's rate set it to 1 to have a skipped picture drawn again, so they are not told that rate.
 pub const STATUS_STREAMING: u32 = 1;
-/// Detail for [`STATUS_STREAMING`] when a direct-conversion ring skipped an over-rate frame
-/// and then went idle for one stream period, asking the host to nudge DWM once so the final
-/// picture is delivered without converting discarded intermediate frames.
-pub const STREAMING_SETTLE: u32 = 1;
 /// The surface is not the ring's size; [`W_SURFACE_SIZE`] has the real one.
 pub const STATUS_SIZE_MISMATCH: u32 = 2;
 /// The surface is not the ring's format; [`W_SURFACE_FORMAT`] has the real one.

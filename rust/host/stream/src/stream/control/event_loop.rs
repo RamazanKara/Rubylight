@@ -777,6 +777,16 @@ fn poll_peer(
         }
         return true;
     };
+    // The devices its client brought before the launch are this stream's now. Every peer comes by
+    // here, whether its session was up when it connected or came after that.
+    if !std::mem::replace(&mut p.usb_joined, true) && h.device_guests.usb_allowed(&s) {
+        let start = s
+            .launch
+            .options
+            .get(rubylight_native_api::usb::START_OPTION);
+        h.usb
+            .join(&s.launch.client.uuid, &p.id, start.map(String::as_str));
+    }
     if p.session.is_none() {
         p.session = Some(s.clone());
         register_direct_input(host, direct_input_replays, peer_id, p);

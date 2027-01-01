@@ -342,7 +342,7 @@ fn the_first_window_is_waited_for_and_its_absence_is_refused() {
     let instance = registry.instance(seat.session).unwrap();
     let none = first_window(instance.as_ref(), 0, "d", Duration::ZERO).unwrap_err();
     assert!(
-        format!("{none:#}").contains("showed no window for Player 1 within 0 s"),
+        format!("{none:#}").contains("0 of 2 games are open, Player 1's is not yet"),
         "{none:#}"
     );
     assert_eq!(none.downcast_ref::<Refusal>().unwrap().status, 503);

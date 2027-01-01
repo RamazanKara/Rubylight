@@ -130,8 +130,9 @@ impl Session {
             refused_before: super::wgc::REFUSED_BEFORE.load(Ordering::Relaxed),
             wake: process.duplicate_into(frame.raw().0 as usize)?,
             window: window.map(|window| window as u64),
+            gpu: gpu.luid()?,
         })?;
-        let (handles, width, height, format, worker_compute) = loop {
+        let (handles, width, height, format, worker_compute, worker_card) = loop {
             match pipe.receive_json::<Reply>()? {
                 Some(Reply::Ready {
                     version,
@@ -140,12 +141,13 @@ impl Session {
                     height,
                     format,
                     compute,
+                    gpu,
                 }) => {
                     ensure!(version == VERSION, "WGC helper version mismatch");
                     if window.is_none() {
                         super::wgc::REFUSED_BEFORE.store(false, Ordering::Relaxed);
                     }
-                    break (handles, width, height, format, compute);
+                    break (handles, width, height, format, compute, gpu);
                 }
                 Some(Reply::Error {
                     message,
@@ -176,18 +178,20 @@ impl Session {
             "WGC helper ready"
         );
         let device: ID3D11Device1 = gpu.device.cast()?;
+        let host_card = card(&gpu);
+        let cards = (host_card.as_str(), worker_card.as_str());
         let mut owned = GpuPool::with_warnings(warnings.clone());
         let mut opened = Vec::with_capacity(SLOTS);
         for handle in handles {
             let handle = process
                 .duplicate_resource(usize::try_from(handle)?)
-                .map_err(|error| startup_failure(error, &*pipe, &*process))?;
+                .map_err(|error| startup_failure(error, &*pipe, &*process, cards))?;
             // SAFETY: `handle` is the helper's shared texture duplicated into this process; `desc`
             // is checked below.
             let texture: windows::core::Result<ID3D11Texture2D> =
                 unsafe { device.OpenSharedResource1(raw(&handle)) };
             let texture =
-                texture.map_err(|error| startup_failure(error.into(), &*pipe, &*process))?;
+                texture.map_err(|error| startup_failure(error.into(), &*pipe, &*process, cards))?;
             let mut desc = D3D11_TEXTURE2D_DESC::default();
             // SAFETY: `texture` is a live texture and `desc` a live local.
             unsafe { texture.GetDesc(&mut desc) };
@@ -236,6 +240,7 @@ impl Session {
         tracing::info!(
             pid,
             output = %gpu.display.display_name,
+            gpu = %host_card,
             window = window.is_some(),
             width,
             height,

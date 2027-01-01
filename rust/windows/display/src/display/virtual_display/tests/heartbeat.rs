@@ -365,3 +365,15 @@ fn only_an_accepted_removal_triggers_verification_if_recreation_fails() {
         assert_eq!(verified, code.is_none());
     }
 }
+
+#[test]
+fn only_a_turn_windows_recalled_is_undone() {
+    // A new display, or one that stood upright while a stream ran on it.
+    for turned in 2..=4 {
+        assert!(recalled_turn(UPRIGHT, turned));
+        // Turned during the stream: the player's.
+        assert!(!recalled_turn(turned, turned));
+        assert!(!recalled_turn(turned, UPRIGHT));
+    }
+    assert!(!recalled_turn(UPRIGHT, UPRIGHT));
+}

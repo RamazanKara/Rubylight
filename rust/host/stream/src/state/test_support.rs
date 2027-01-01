@@ -20,6 +20,13 @@ pub(crate) fn test_temp_dir() -> std::path::PathBuf {
     dir
 }
 
+/// Windows Firewall asks about each new test program that listens beyond this PC, over the dimmed
+/// screen. At a person's PC such a test stays away; on CI nobody is asked.
+#[cfg(test)]
+pub(crate) fn may_listen_everywhere() -> bool {
+    !cfg!(windows) || std::env::var_os("CI").is_some()
+}
+
 /// Scratch storage for tests that do not need a full host.
 #[cfg(test)]
 pub(crate) struct TestFolder(pub(crate) std::path::PathBuf);
@@ -159,8 +166,12 @@ impl Fixture {
     /// stopped, so End session and Close game wait only briefly for it, and from then on for every
     /// stream of this host.
     pub fn session(&self, client: Client, role: Role) -> Arc<Session> {
+        self.stream(self.launch(client, role))
+    }
+    /// As [`Self::session`], of a launch the test made.
+    pub fn stream(&self, launch: Launch) -> Arc<Session> {
         *self.host.teardown_wait.lock().unwrap() = Some(Duration::from_millis(300));
-        let session = Session::new(self.launch(client, role), Negotiated::default());
+        let session = Session::new(launch, Negotiated::default());
         self.host
             .sessions
             .lock()

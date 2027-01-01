@@ -242,6 +242,10 @@ impl UsbipDriver {
     pub fn attach(&self, tcp_port: u16, busid: &str) -> Result<u32> {
         attach(&self.exe, &tcp_port.to_string(), busid)
     }
+    /// Whether programs on this PC can use the attached device of this model, or never will.
+    pub fn started(vid: u16, pid: u16) -> bool {
+        super::usbip_started::started(vid, pid)
+    }
     /// Unplugs hub `port` and stops the driver attaching the device again. A port the driver
     /// already unplugged counts as detached.
     pub fn detach(&self, port: u32, tcp_port: u16, busid: &str) -> Result<()> {

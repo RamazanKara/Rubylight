@@ -131,15 +131,7 @@ pub(super) fn handle_extension_packet(
         rubylight_protocol::usb::USB_MESSAGE_TYPE if encrypted => {
             match rubylight_protocol::usb::UsbMessage::decode(payload) {
                 Some(message) => {
-                    let rules = {
-                        let config = h.config.read().unwrap();
-                        crate::usb_forward::Rules {
-                            enabled: config.usb_forwarding(),
-                            permitted: h.device_guests.usb_allowed(s),
-                            limit: config.usb_max_devices(),
-                            network_adapters: config.usb_network_adapters(),
-                        }
-                    };
+                    let rules = crate::usb_forward::Rules::now(h, h.device_guests.usb_allowed(s));
                     let version = rubylight_protocol::usb::UsbMessage::version(payload);
                     h.usb
                         .on_message(&p.id, &s.launch.client, version, rules, message);

@@ -593,6 +593,24 @@ fn climbs_above_the_first_bitrate_on_the_gpu(codec: Codec) {
 /// `RUBYLIGHT_TEST_VAAPI=/dev/dri/renderD128 cargo test --release -p rubylight-linux-encode vaapi_ -- --ignored --nocapture`
 #[test]
 #[ignore = "set RUBYLIGHT_TEST_VAAPI to a render node"]
+fn vaapi_conversion_made_ready_ahead_is_there_for_the_first_picture() {
+    let node = std::env::var("RUBYLIGHT_TEST_VAAPI").expect("a render node");
+    prepare_vulkan(Some(&node)).unwrap();
+    for hdr in [false, true] {
+        let took = [(); 2].map(|()| {
+            let started = Instant::now();
+            prepare_conversion(&node, hdr).unwrap();
+            let took = started.elapsed();
+            // Mesa writes its cache just after, and long before a stream has its first picture.
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            took
+        });
+        println!("hdr {hdr}: translated in {:?}, then {:?}", took[0], took[1]);
+        assert!(took[1] < std::time::Duration::from_millis(50), "{took:?}");
+    }
+}
+#[test]
+#[ignore = "set RUBYLIGHT_TEST_VAAPI to a render node"]
 fn vaapi_changes_the_bitrate_of_h264() {
     changes_the_bitrate_on_the_gpu(Codec::H264);
 }

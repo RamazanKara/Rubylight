@@ -101,6 +101,10 @@ pub type Args = HashMap<String, String>;
 /// cover a driver still starting with Windows. A probe stuck longer keeps
 /// each request for no more than that, where 2.2.1 waited ten seconds.
 const STARTUP_CODEC_WAIT: Duration = Duration::from_secs(5);
+/// `1` in `/serverinfo` when `currentgame`, and in a launch reply when the stream, is the PC's
+/// desktop: there is no game to quit. `/applist` marks such an app with `IsDesktop`. A client that
+/// finds neither takes the app for a game, as with an older host.
+const GAME_IS_DESKTOP: &str = "GameIsDesktop";
 #[cfg(test)]
 mod bandwidth_probe_tests;
 #[cfg(test)]
@@ -189,14 +193,16 @@ pub fn remote_owner(h: &Shared, client: &str) -> butterpollo_session::remote::Ow
     }
 }
 fn remote_game(h: &Shared) -> Option<butterpollo_session::remote::Game> {
-    let (id, name, owner, generation) = h.current_app.lock().unwrap().as_ref().map(|app| {
-        (
-            app.id,
-            app.name.clone(),
-            app.owner.clone(),
-            app.generation.clone(),
-        )
-    })?;
+    let (id, name, owner, generation, desktop) =
+        h.current_app.lock().unwrap().as_ref().map(|app| {
+            (
+                app.id,
+                app.name.clone(),
+                app.owner.clone(),
+                app.generation.clone(),
+                app.is_only_desktop(),
+            )
+        })?;
     // As the devices' app lists have it.
     let id = h.app_id_now(id);
     let uuid = h
@@ -215,6 +221,7 @@ fn remote_game(h: &Shared) -> Option<butterpollo_session::remote::Game> {
             title: name,
             uuid,
             art_version: id.to_string(),
+            desktop,
             ..Default::default()
         },
         owner,
@@ -556,6 +563,7 @@ async fn applist(
                 .unwrap_or("")
                 .into(),
             art_version: app.id().to_string(),
+            desktop: crate::process::opens_desktop(app),
         })
         .chain(coop.iter().map(|coop| remote::Entry {
             id: coop.id(),
@@ -563,6 +571,7 @@ async fn applist(
             index: 0,
             uuid: String::new(),
             art_version: coop.id().to_string(),
+            desktop: false,
         }))
         .enumerate()
         .map(|(index, entry)| remote::Entry { index, ..entry })
@@ -601,7 +610,13 @@ async fn applist(
     let hdr = u8::from(supports_hdr(codecs));
     let mut s = "<?xml version=\"1.0\"?><root status_code=\"200\">".to_owned();
     for entry in &entries {
-        s.push_str(&format!("<App><AppTitle>{}</AppTitle><UUID>{}</UUID><IDX>{}</IDX><ID>{}</ID><ArtVersion>{}</ArtVersion><IsHdrSupported>{hdr}</IsHdrSupported></App>", escape(&entry.title), escape(&entry.uuid), entry.index, entry.id, escape(&entry.art_version)));
+        // Additive: a client that does not know the tag offers to quit the desktop as a game.
+        let desktop = if entry.desktop {
+            "<IsDesktop>1</IsDesktop>"
+        } else {
+            ""
+        };
+        s.push_str(&format!("<App><AppTitle>{}</AppTitle><UUID>{}</UUID><IDX>{}</IDX><ID>{}</ID><ArtVersion>{}</ArtVersion><IsHdrSupported>{hdr}</IsHdrSupported>{desktop}</App>", escape(&entry.title), escape(&entry.uuid), entry.index, entry.id, escape(&entry.art_version)));
     }
     s.push_str("</root>");
     list.answered();

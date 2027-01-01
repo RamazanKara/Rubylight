@@ -352,7 +352,9 @@ fn each_step_nucleus_makes_gives_it_the_timeout_again() {
     assert_eq!(runner.step(clicked), None);
     // Past the first deadline, but the click came since.
     let first = clicked + START_TIMEOUT / 2 + PERIOD;
+    // Without a window yet: nobody plays, so the start may fail.
     instance(&screen, 0);
+    screen.0.lock().unwrap().windows.clear();
     assert_eq!(runner.step(first), None);
     assert_eq!(runner.step(first + START_TIMEOUT - PERIOD), None);
     assert_eq!(

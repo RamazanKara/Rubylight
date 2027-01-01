@@ -163,6 +163,10 @@ fn parse_launch_request(v: &Value) -> Result<LaunchRequest, Error> {
         auto_rate: serde_json::from_value(v["auto_rate"].clone()).ok(),
         party_audio: v["party_audio"].as_bool().unwrap_or(false),
         motion_cover: v["motion_cover"].as_bool().unwrap_or(false),
+        usb_start: v["usb_launch"]
+            .as_u64()
+            .filter(|launch| *launch != 0)
+            .map(crate::usb::start_name),
         headphone_surround: v["headphone_surround"].as_bool(),
         other_screen,
         display_luminance,
@@ -229,6 +233,7 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarHttpJni_launchApp
                 "session_url": launched.rtsp_session_url,
                 "stream_address": launched.stream_address,
                 "targeted_quit": launched.targeted_quit,
+                "game_is_desktop": launched.desktop,
                 // Only a foreground game can also match the PC's current app for End session.
                 "game_quit_app_id": launched.game_target.as_ref().filter(|t| !t.separate).map(|t| t.app_id),
                 "game_quit_target": launched.game_target.map(|target| target.to_string()),
@@ -403,6 +408,12 @@ mod tests {
                 parse_launch_request(&surround).unwrap().headphone_surround,
                 Some(on)
             );
+        }
+        assert_eq!(parse_launch_request(&older).unwrap().usb_start, None);
+        for (launch, name) in [(0, None), (0xa1b2, Some("a1b2"))] {
+            let usb = json!({"ri_key_hex": key, "usb_launch": launch});
+            let request = parse_launch_request(&usb).unwrap();
+            assert_eq!(request.usb_start.as_deref(), name);
         }
         assert_eq!(parse_launch_request(&older).unwrap().other_screen, None);
         for (size, read) in [

@@ -131,6 +131,7 @@ export const SEARCH_WORDS: Readonly<Record<string, readonly string[]>> = {
   hdr_peak_brightness: ['hdr too dark', 'nits', 'dim screen'],
   max_stream_resolution: ['4k', 'limit resolution'],
   terminate_on_pause: ['quit stream', 'game keeps running', 'close game'],
+  terminate_on_pause_delay_minutes: ['idle close', 'close after disconnect', 'quit after disconnect'],
   quick_suspend: ['pause game', 'pause and play', 'quick suspend', 'freeze game', 'quick resume'],
   launch_curtain: ['hide desktop', 'splash', 'loading screen'],
   gamescope_provider: ['system gamescope', 'distribution package'],

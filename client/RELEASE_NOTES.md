@@ -15,7 +15,7 @@ When `release.yml` publishes a tag `vX.Y.Z`, `scripts/extract_release_notes.py` 
 - **Playing in three steps.** The first page shows what your PC needs, pairing says where the PIN goes, and when no picture comes, you read why.
 - **Pair again.** A PC that was set up again comes back with one press and a new PIN, and keeps its settings.
 - **Your Steam controller layouts** can follow the game you stream, on a Steam Deck and on computers.
-- **USB devices:** one press on **Set up USB devices** in the PC’s menu gets the PC ready for them.
+- **Your wheel on the PC, with one tap.** Plug in a wheel, pedals or a flight stick and choose **Use on PC**. From then on it comes along by itself and is there before the game starts.
 - **Five looks, one tidy grid:** Almanac, High Score, Ledger, Pebble and Showcase line up on every screen and use both halves of a foldable. Showcase turns to the game you stop at, with sharp artwork up to 4K.
 - **iPhone and iPad:** the widget works, scrolling runs on after a flick, and the Control Center has buttons for the Home Screen and the settings.
 - **LG TVs:** the Magic Remote moves the pointer again on newer models, and rooted TVs get **Nightjar Root**, an app of its own.
@@ -28,6 +28,12 @@ Thanks to **JustAnotherPU** (@JustAnotherPU) for three changes at once for iPhon
 
 Thanks to **Randy Kim** (@rhkim1292) for **Scroll speed** ([#494](https://github.com/RamazanKara/Rubylight/pull/494)) and for bringing back a row of the settings ([#493](https://github.com/RamazanKara/Rubylight/pull/493)).
 
+The stream menu now opens right at its button on the picture, the PC's desktop has one clear **Leave**, and only one mouse pointer shows while the Control Center is open. Thanks to **Jason** (@jtsorlinis, [#512](https://github.com/RamazanKara/Rubylight/pull/512)).
+
+Thanks to **BorkforceOne** (@BorkforceOne, [#539](https://github.com/RamazanKara/nightjar/issues/539)), who found out why Dual screen mode left the lower screen of an AYN Thor dark, and offered a fix.
+
+Thanks to **Benja444** (@Benja444, [#540](https://github.com/RamazanKara/nightjar/issues/540)), who found out why DualSense haptics stuttered over Bluetooth on a Mac, measured it and wrote a first version of the fix.
+
 Thanks to **harleybong** (@harleybong, [#531](https://github.com/RamazanKara/nightjar/pull/531)), whose change clears old PCs out of the list.
 
 Thanks to **Kamil Postrożny** (@KamilPostrozny), who gives rooted LG TVs more: a TV game mode ([#468](https://github.com/RamazanKara/Rubylight/pull/468)) and more room for high bitrates ([#472](https://github.com/RamazanKara/Rubylight/pull/472)), and a steadier **Display phase lock** for every LG TV ([#489](https://github.com/RamazanKara/Rubylight/pull/489)).
@@ -36,7 +42,7 @@ Thanks to **Cliwen21** (@cliwen21), who made the Apple TV keyboard ([#477](https
 
 Thanks to **NickMagic25** (@NickMagic25), who repaired the widget ([#488](https://github.com/RamazanKara/Rubylight/pull/488)) and gave the iPad its exact size ([#480](https://github.com/RamazanKara/Rubylight/pull/480)).
 
-**Your reports and ideas made this version better:** [@kinland](https://github.com/RamazanKara/nightjar/issues/254) asked for Steam layouts for each game, [@Lropss](https://github.com/RamazanKara/nightjar/issues/526) for a screen that may go off, for profiles beside the presets ([#524](https://github.com/RamazanKara/nightjar/issues/524)) and for settings that show what counts ([#525](https://github.com/RamazanKara/nightjar/issues/525)), and [@Gershy13](https://github.com/RamazanKara/nightjar/issues/532) for a compact overlay of your choice. [@nickcst](https://github.com/RamazanKara/nightjar/issues/491) told us about the Magic Remote, [@razz2234](https://github.com/RamazanKara/nightjar/issues/497) about dead zones, [@dnewlu1-commits](https://github.com/RamazanKara/nightjar/issues/534) about HDR on Windows, [@Senescento](https://github.com/RamazanKara/nightjar/issues/446) about 8BitDo receivers, [@ObsoleteSavior](https://github.com/RamazanKara/nightjar/issues/471) about Steam’s menu, [@drauziooppenheimer](https://github.com/RamazanKara/nightjar/issues/379) about smooth TVs, [@Niz09090](https://github.com/RamazanKara/Rubylight/issues/454) about HEVC, [@Loyola-London](https://github.com/RamazanKara/nightjar/issues/535) about Windows Server, [@yangzz05](https://github.com/RamazanKara/Rubylight/issues/497) about scrolling from a Mac, and [@ludipraxa](https://github.com/RamazanKara/nightjar/issues/520) about Showcase, with a picture that showed two faults at once.
+**Your reports and ideas made this version better:** [@kinland](https://github.com/RamazanKara/nightjar/issues/254) asked for Steam layouts for each game, [@Lropss](https://github.com/RamazanKara/nightjar/issues/526) for a screen that may go off, for profiles beside the presets ([#524](https://github.com/RamazanKara/nightjar/issues/524)) and for settings that show what counts ([#525](https://github.com/RamazanKara/nightjar/issues/525)), and [@Gershy13](https://github.com/RamazanKara/nightjar/issues/532) for a compact overlay of your choice. [@nickcst](https://github.com/RamazanKara/nightjar/issues/491) told us about the Magic Remote, [@hoangnk5641](https://github.com/RamazanKara/nightjar/issues/499) about USB mice on LG TVs, [@razz2234](https://github.com/RamazanKara/nightjar/issues/497) about dead zones, [@dnewlu1-commits](https://github.com/RamazanKara/nightjar/issues/534) about HDR on Windows, [@Senescento](https://github.com/RamazanKara/nightjar/issues/446) about 8BitDo receivers, [@BuddaBob](https://github.com/RamazanKara/Rubylight/issues/518) about vibrating triggers, [@ObsoleteSavior](https://github.com/RamazanKara/nightjar/issues/471) about Steam’s menu, [@drauziooppenheimer](https://github.com/RamazanKara/nightjar/issues/379) about smooth TVs, [@Niz09090](https://github.com/RamazanKara/Rubylight/issues/454) about HEVC, [@Loyola-London](https://github.com/RamazanKara/nightjar/issues/535) about Windows Server, [@yangzz05](https://github.com/RamazanKara/Rubylight/issues/497) about scrolling from a Mac, [@jun182](https://github.com/RamazanKara/nightjar/issues/545) about split screen on an upright tablet and [the light in the Control Center](https://github.com/RamazanKara/nightjar/issues/548), [@joseluisametller](https://github.com/RamazanKara/nightjar/issues/520) about game info that Steam's replaced, and [@ludipraxa](https://github.com/RamazanKara/nightjar/issues/520) about Showcase, with a picture that showed two faults at once.
 
 ### What’s new
 
@@ -44,7 +50,9 @@ Thanks to **NickMagic25** (@NickMagic25), who repaired the widget ([#488](https:
 - When a game starts but no picture comes, Nightjar shows the PC’s own reason and what to do.
 - Your first game says once how to open the menu and leave, for the controller, keyboard, remote or touch you are using.
 - **Pair again** on every device: when a PC was set up again, Nightjar says so. Choose its card and enter a new PIN, and it keeps its settings. Before, you had to remove the PC and add it again. **Unpair** works for such a PC too on computers, Apple devices and LG TVs.
-- USB devices: press **Set up USB devices** once in the PC’s menu under **Manage PC**, on Android and on computers. Some PCs need one restart. On Windows, Linux and Mac, the USB device itself can need [one step more](https://github.com/RamazanKara/Rubylight/blob/main/docs/usb-forwarding.md#set-it-up-once). The master switch in Settings is gone. Needs the new Rubylight on the PC.
+- **One clear Leave for your PC's desktop.** While you stream the desktop, a red **Leave** replaces **Leave** and **Quit game**, because there is no game to quit. A desktop you left running says **End session** in the library. This needs Rubylight 8.3.1 on the PC.
+- **The stream menu opens where you press.** On computers and tablets, the Control Center drops down from the round button over the stream. The button shows the Nightjar logo, lets more of the picture through and, on computers, stays where you drag it. Its setting is now called **On-screen menu button**.
+- **USB devices with one question and one list.** Plug in a wheel, pedals or a flight stick, and Nightjar asks once whether to use it on the PC. Drives, webcams and everything else are under **USB devices**, in the PC’s menu and in the Control Center, with one button each. **Set up** for the PC is there too, needed once. On Windows, Linux and Mac, the USB device itself can need [one step more](https://github.com/RamazanKara/Rubylight/blob/main/docs/usb-forwarding.md#set-it-up-once). The master switch in Settings is gone. Needs the new Rubylight on the PC.
 - Your Steam controller layout for each game now works while you stream it: back buttons, trackpads, gyro and menus as you set them up for that game, instead of one layout for all of Nightjar. Start Nightjar through Steam and turn on **Use the game's Steam controller layout** under **Settings → Controller → More Controller settings**. It is for games from Steam, with Steam Input on for Nightjar. The layout follows when the game changes on a PC with this version's Rubylight. If a layout has no gamepad buttons, Nightjar's layout stays on and a message says so. For Steam Deck, Linux, Windows and Mac.
 - New setting "Screen during a stream" under Display & image on Android, Android TV, Windows, macOS, Linux and Steam Deck: the screen stays on as before, or after 5, 10, 20 or 30 minutes without input your device's own screen timeout or screensaver takes over. Any key, touch, mouse or controller input keeps the screen on again.
 - On computers, Apple devices and LG TVs, your own profiles now stand beside the built-in presets, in Quick settings too, each with its resolution and frame rate. One press puts a profile in use, another press on it turns it off again. "Save as a profile…" keeps your current values as a new one.
@@ -100,8 +108,16 @@ Thanks to **NickMagic25** (@NickMagic25), who repaired the widget ([#488](https:
 
 ### Fixes
 
+- Getting a game's info from Steam no longer replaces what IGDB knew: ratings and play times stay, and with your IGDB key you can go back to IGDB at any time. If IGDB doesn't accept your key, the game's page now tells you.
+- **Remote wake relay:** the device at home that wakes your PC now puts far less load on your router. If the router keeps devices on mobile data from reaching it, Nightjar says so and tells you what can help.
+
 #### Android and Android TV
 
+- **Dual screen mode** uses the lower screen of handhelds with two screens, also on models like the AYN Thor where it stayed dark until now. A connected TV or monitor is still left alone. Thanks to **BorkforceOne** (@BorkforceOne, [#539](https://github.com/RamazanKara/nightjar/issues/539)).
+- **Split screen on a foldable:** open or close it while you play, and both games take the size of the screen in front of you.
+- When the game window you stream closes on the PC, the stream page says so and what to do.
+- Split screen on a tablet, phone or foldable held upright: each game now has the shape of its half. Before, it was a thin strip with a lot of black around it. Turn the device while you play and both games follow.
+- Turning off the stream's sound no longer reads **Stream struggling** in the Control Center. Its light now follows the connection and the picture alone. When those really get weak, you see it there, with **Use Auto bitrate** beside it.
 - On TVs and Fire TV sticks with a MediaTek chip, Dolby Vision no longer stays black or falls back to SDR on Android 7 to 11.
 - Screens at 59.94 or 119.88 Hz now count as 60 and 120 Hz, so 60 and 120 fps run evenly and **Battery-saving refresh rate** finds the lower one.
 - Split screen keeps running when the screen’s color mode, the font weight or the system’s form of address changes.
@@ -110,7 +126,8 @@ Thanks to **NickMagic25** (@NickMagic25), who repaired the widget ([#488](https:
 - An imported **Custom GPU driver** stays selected when Android or a task manager ends Nightjar in the middle of a stream.
 - With HDR turned on, a TV on Android 14 or later switches to a mode that shows it, at a lower refresh rate if need be. HDR also starts when only the TV's menu runs without it.
 - More devices play HDR when you turn it on.
-- TVs that need Nightjar's help to keep the picture smooth now get it from the first second of a stream, after it has helped twice. This now also works above the refresh rate the TV reports and after a change of frame rate or frame pacing.
+- **Newer TVs with a MediaTek chip** get Nightjar's help for an even picture from the first second of every stream. Before, it came about six seconds in, and the same game could run smoothly in one stream and unevenly in the next ([#379](https://github.com/RamazanKara/nightjar/issues/379)).
+- Other TVs that need this help get it from the first second too, once it has helped twice. It now also works above the refresh rate the TV reports and after a change of frame rate or frame pacing.
 - HEVC from a PC with an Intel Arc card shows a picture, also if the PC’s Rubylight is older.
 - A second controller you connect while the first one is in use stays connected and keeps its type.
 - Controllers on the USB driver stop vibrating when you open the menu or leave the stream, also with vibration made from sound.
@@ -129,6 +146,9 @@ Thanks to **NickMagic25** (@NickMagic25), who repaired the widget ([#488](https:
 
 #### iPhone, iPad, Apple TV and Mac
 
+- iPhone Duo: HDR pictures now use all the brightness the screen has at the moment. Before, they stayed at what it had when Nightjar started, so white was darker and highlights were flat.
+- When the PC has no picture to send, the Control Center now reads **Stream struggling** instead of what it measured before, and doesn't offer **Use Auto bitrate**, which can't bring the picture back.
+- On a Mac, a game's DualSense haptics over Bluetooth run on without breaks instead of arriving as separate pulses, as long as the controller's own speaker is silent.
 - Two-finger scrolling on iPhone and iPad runs on after a flick, about as far as a page on the device. A touch, a click or a key stops it. In a game that holds the pointer it ends with your fingers.
 - From Nightjar on a Mac to a Mac, a trackpad scrolls the page as far as your fingers go, instead of three times as far. Needs this version's Rubylight on the other Mac.
 - When Nightjar fills the iPad's own screen, streams at the display's resolution now ask for the screen's exact pixel size, also with Display Zoom set to More Space. Before, the picture could come out slightly larger than the screen. Thanks to **NickMagic25** (@NickMagic25, [#480](https://github.com/RamazanKara/Rubylight/pull/480)).
@@ -139,6 +159,15 @@ Thanks to **NickMagic25** (@NickMagic25), who repaired the widget ([#488](https:
 
 #### Windows, Linux and Steam Deck
 
+- Linux: when Nightjar is killed or crashes while your PC has your wheel, the wheel works on this computer again as soon as you start Nightjar. Before, you had to end another stream or plug it in again.
+- Linux: a USB device that is several things at once, such as a wheel with a serial port, works completely again on this computer after the stream. Before, a part of it could stay off until you plugged it in again.
+- Windows: the picture of a webcam your PC uses waits until the camera is ready for it, and starts again when the camera's video breaks off.
+- Windows: when you turn HDR off in Windows during an HDR stream, or move Nightjar to another screen first, the menu and the statistics no longer stay too bright until the stream ends, and screenshots look like the picture.
+- An 8-bit picture on a screen with HDR on is no longer too bright and washed out with FSR or SGSR.
+- Windows: highlights stay bright with software decoding when Windows' SDR brightness slider is above what the screen says it can show.
+- When the PC has no picture to send, the Control Center now reads **Stream struggling** instead of what it measured before, and doesn't offer **Use Auto bitrate**, which can't bring the picture back.
+- With the Control Center open, the PC's mouse pointer no longer shows as a second one in the picture. That was so on Mac, too.
+- The triggers of an Xbox One or Xbox Series controller on a Windows computer now vibrate when the game on the PC asks for it.
 - Closing Steam's menu with B in Game Mode no longer presses B on the PC. What you hold while Steam has the controller counts once you press it again.
 - **BenQ GR10 dock VRR recovery** for the Steam Deck is gone from the settings. If variable refresh rate is missing after waking the Deck, unplug the dock and plug it in again: that does the same.
 - With Beta releases on and no beta for your device, Nightjar now offers the latest full version.
@@ -147,7 +176,9 @@ Thanks to **NickMagic25** (@NickMagic25), who repaired the widget ([#488](https:
 
 #### LG TVs
 
+- When the PC has no picture to send, the Control Center now reads **Stream struggling** instead of what it measured before, and doesn't offer **Use Auto bitrate**, which can't bring the picture back.
 - The Magic Remote moves the PC's pointer again on newer LG TVs.
+- With a USB mouse in **Captured** mode, newer LG TVs no longer show their own pointer over the picture when you move it.
 - On LG TVs, controllers rest while the Control Center is open. Back in the game, they go on with what the game wants by then.
 - On LG TVs, Display phase lock stays on through short pauses of the TV. Before, it could switch itself off for the rest of the stream. Thanks to **Kamil Postrożny** (@KamilPostrozny, [#489](https://github.com/RamazanKara/Rubylight/pull/489)).
 - LG TVs find PCs on the home network more reliably: every address a PC announces is tried, the most likely first. Before, the TV picked one of them by chance.

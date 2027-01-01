@@ -65,6 +65,8 @@ pub(in crate::stream) struct ControlPeer {
     pub(super) roaming: bool,
     /// Whether the session is in the control socket's direct-UDP input table.
     pub(super) direct_input: bool,
+    /// Whether the USB devices its client brought before the launch were handed to the session.
+    pub(super) usb_joined: bool,
     /// Numbered input, for a stream whose launch asked, and what keeps a press that came
     /// together with its release long enough for a game to see.
     pub(super) repeat: Option<Box<super::input_repeat::PeerRepeat>>,
@@ -164,6 +166,7 @@ impl ControlPeer {
             command_at: None,
             roaming: false,
             direct_input: false,
+            usb_joined: false,
             repeat: None,
             pad_taps: None,
             couch: Default::default(),

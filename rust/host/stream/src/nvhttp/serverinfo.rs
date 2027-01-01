@@ -497,6 +497,14 @@ pub fn serverinfo_response(
                 .unwrap_or_else(|| "none".into());
             fields.push(("GameQuitTarget", target));
         }
+        // What `currentgame` names is the desktop: there is no game to quit or lose.
+        if current != 0
+            && game
+                .as_ref()
+                .is_some_and(|game| current == game.app.id && game.app.desktop)
+        {
+            fields.push((super::GAME_IS_DESKTOP, "1".into()));
+        }
         fields.extend([
             (
                 "PowerActionVersion",

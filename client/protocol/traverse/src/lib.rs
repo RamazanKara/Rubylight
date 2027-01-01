@@ -25,6 +25,7 @@
 pub mod client;
 pub mod crypto;
 pub mod dht;
+mod directory;
 pub mod host;
 pub mod invite;
 pub mod msgpack;
@@ -44,6 +45,8 @@ pub mod wake_relay;
 pub mod wake_relay_node;
 pub mod wire;
 
+#[cfg(test)]
+mod dht_sim;
 #[cfg(test)]
 mod sim;
 

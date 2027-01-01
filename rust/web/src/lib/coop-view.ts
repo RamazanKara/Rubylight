@@ -213,7 +213,7 @@ export function playTogether(status: CoopStatus, app: string): PlayTogetherView 
         kind: 'ready',
         players: `Up to ${players} ${players === 1 ? 'player' : 'players'}.`,
         entry: game.entry,
-        start: `Start “${game.entry}” from Nightjar or Moonlight. Each device that starts it next joins as the next player.`,
+        start: `Start “${game.entry}” from Nightjar or Moonlight. One copy of the game starts for each possible player, even if fewer devices join: Max co-op players in the settings lowers that. Each device that starts it next joins as the next player.`,
         // The hub handler runs it, and a hub handler always runs elevated.
         runs: refusal || !helper ? null : RUNS_ELEVATED,
         refusal,

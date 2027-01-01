@@ -9,6 +9,7 @@ use tokio::{
     net::TcpStream,
 };
 
+mod ahead;
 mod checks;
 mod relay;
 
@@ -518,7 +519,30 @@ async fn attached() -> Relay {
 }
 
 async fn attached_with(script: Script) -> Relay {
+    let mut relay = opened_with(script, false).await;
+    relay.hears_attached().await;
+    relay
+}
+
+impl Relay {
+    async fn hears_attached(&mut self) {
+        assert!(matches!(
+            next(&self.forwarding).await[..],
+            [UsbMessage::Status {
+                request_id: 5,
+                state: UsbState::Attached,
+                reason: UsbReason::None
+            }]
+        ));
+        let listed = &self.forwarding.list()[0];
+        assert_eq!((listed.state, listed.port), ("attached", Some(3)));
+    }
+}
+
+/// A device the driver took in, which the PC is still `starting` or not.
+async fn opened_with(script: Script, starting: bool) -> Relay {
     let (vhci, connections) = FakeVhci::scripted(true, script);
+    vhci.starting.store(starting, Ordering::Relaxed);
     let forwarding = forwarding(vhci.clone());
     let token = asked(&forwarding, 5);
     let opened = forwarding
@@ -530,16 +554,6 @@ async fn attached_with(script: Script) -> Relay {
         async move { forwarding.serve(opened, tunnel, |_| ()).await }
     });
     serve_flash_drive(&mut client).await;
-    assert!(matches!(
-        next(&forwarding).await[..],
-        [UsbMessage::Status {
-            request_id: 5,
-            state: UsbState::Attached,
-            reason: UsbReason::None
-        }]
-    ));
-    let listed = &forwarding.list()[0];
-    assert_eq!((listed.state, listed.port), ("attached", Some(3)));
     let driver = connections.recv_timeout(Duration::from_secs(5)).unwrap();
     driver.set_nonblocking(true).unwrap();
     Relay {

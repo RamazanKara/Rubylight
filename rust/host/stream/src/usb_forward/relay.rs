@@ -29,6 +29,11 @@ const OPEN_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long a stop while opening waits for an in-flight driver attach to finish after closing the
 /// loopback listener, so we learn any hub port it allocated before unplugging.
 const STOP_ATTACH_WAIT: Duration = Duration::from_secs(5);
+/// How long the client waits at most to hear that its device is there while Windows still starts
+/// it: the launch of its game waits for that too.
+const START_TIMEOUT: Duration = Duration::from_secs(2);
+/// How often the PC is asked whether it started the device.
+const START_LOOK: Duration = Duration::from_millis(20);
 /// Transfers in flight on one device; a driver keeps a few per endpoint.
 const MAX_IN_FLIGHT: usize = 512;
 /// Ceiling for relayed bytes, as the file-transfer pacer applies it: far above a
@@ -54,6 +59,25 @@ async fn unplug_blocking(
     tokio::task::spawn_blocking(move || unplug(&*vhci, port, tcp_port, &busid))
         .await
         .context("the driver's detach stopped")?
+}
+
+/// Returns once programs on this PC can use the device the driver took in, or after
+/// [`START_TIMEOUT`]. The PC reads the device to start it, so the relay has to run meanwhile.
+async fn started(vhci: Arc<dyn Vhci>, device: &Requested) {
+    let (vid, pid) = (device.vid, device.pid);
+    let looks = async {
+        loop {
+            let vhci = vhci.clone();
+            let look = tokio::task::spawn_blocking(move || vhci.started(vid, pid));
+            if look.await.unwrap_or(true) {
+                return;
+            }
+            tokio::time::sleep(START_LOOK).await;
+        }
+    };
+    if tokio::time::timeout(START_TIMEOUT, looks).await.is_err() {
+        tracing::warn!(device = %device.name, "this PC has not started the USB device yet");
+    }
 }
 
 impl UsbForwarding {
@@ -124,13 +148,21 @@ impl UsbForwarding {
                 return self.finish(&opened, notice);
             }
         };
-        self.attached(&opened, port);
-        attached(&Attached {
-            vid: opened.device.vid,
-            pid: opened.device.pid,
-            name: &opened.device.name,
-        });
-        let outcome = pump(&mut driver, tunnel, &opened.stop, check).await;
+        let outcome = {
+            let mut pump = std::pin::pin!(pump(&mut driver, tunnel, &opened.stop, check));
+            tokio::select! {
+                outcome = &mut pump => outcome,
+                () = started(vhci.clone(), &opened.device) => {
+                    self.attached(&opened, port);
+                    attached(&Attached {
+                        vid: opened.device.vid,
+                        pid: opened.device.pid,
+                        name: &opened.device.name,
+                    });
+                    pump.await
+                }
+            }
+        };
         // The driver's connection stays open until it detached: closing it first would have
         // the driver drop the device on its own and the detach find no port.
         let mut held = Some(port);

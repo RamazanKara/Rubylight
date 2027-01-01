@@ -50,6 +50,8 @@ pub struct Entry {
     pub title: String,
     pub index: usize,
     pub art_version: String,
+    /// The app starts nothing: a stream of it shows the PC's desktop, and there is no game to quit.
+    pub desktop: bool,
 }
 #[derive(Clone)]
 pub struct Game {

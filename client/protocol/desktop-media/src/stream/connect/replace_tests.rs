@@ -17,6 +17,7 @@ pub(super) fn launch_plan() -> LaunchPlan {
             uuid: String::new(),
             host_index: None,
             art_version: String::new(),
+            desktop: false,
             control: nightjar_core::http::AppControl::None,
             monitor_resume: false,
         },
@@ -75,6 +76,7 @@ pub(super) fn launch_plan() -> LaunchPlan {
         resume_bitrate_kbps: None,
         resume_quality: None,
         client_commands: Default::default(),
+        usb: Default::default(),
     }
 }
 

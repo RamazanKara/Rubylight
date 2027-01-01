@@ -790,4 +790,58 @@ mod tests {
         assert_eq!(out, [1, 2, 3]);
         assert!(State::Message(message).encode_into(&mut out));
     }
+
+    #[test]
+    fn native_stream_attachment_and_track_lifetime() {
+        use Urgent::*;
+        let cases: &[(Urgent<'_>, &[u8])] = &[
+            (
+                TrackReady {
+                    track: 1,
+                    epoch: 1,
+                    picture: 1,
+                    format: 0,
+                },
+                &[16, 0, 9, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0],
+            ),
+            (
+                TrackPause {
+                    track: 1,
+                    paused: true,
+                },
+                &[5, 128, 3, 0, 1, 0, 1],
+            ),
+            (
+                TrackChanged {
+                    track: 1,
+                    epoch: 2,
+                    reason: reason::RESUMED,
+                    format: 0,
+                },
+                &[17, 0, 7, 0, 1, 0, 2, 0, 12, 0, 0],
+            ),
+            (
+                TrackEnded {
+                    track: 1,
+                    reason: reason::ASKED,
+                },
+                &[18, 0, 4, 0, 1, 0, 4, 0],
+            ),
+            (
+                Stop {
+                    what: target::ATTACHMENT,
+                    id: 77,
+                },
+                &[2, 128, 5, 0, 2, 77, 0, 0, 0],
+            ),
+        ];
+        for (event, bytes) in cases {
+            let mut encoded = Vec::new();
+            assert!(event.encode_into(&mut encoded));
+            assert_eq!(encoded.as_slice(), *bytes);
+            let (record, used) = next(bytes, MAX_URGENT).unwrap().unwrap();
+            assert_eq!(used, bytes.len());
+            assert_eq!(Urgent::decode(record), Some(*event));
+        }
+    }
 }

@@ -304,19 +304,23 @@ pub(crate) fn darken(display: CGDirectDisplayID) {
 
 /// Whether a display repeats another one and is black, as [`darken`] makes it.
 pub(crate) fn dark_mirror(display: CGDirectDisplayID) -> bool {
+    // SAFETY: The id is only looked up.
+    unsafe { CGDisplayMirrorsDisplay(display) != 0 && dark(display) }
+}
+
+/// Whether a display is black, as [`darken`] makes it.
+pub(crate) fn dark(display: CGDirectDisplayID) -> bool {
     let (mut low, mut gamma, mut brightest) = ([0.0; 3], [0.0; 3], [1.0; 3]);
     let [low_r, low_g, low_b] = &mut low;
     let [gamma_r, gamma_g, gamma_b] = &mut gamma;
     let [red, green, blue] = &mut brightest;
     // SAFETY: The id is only looked up, and every pointer is to a live, writable float.
     let read = unsafe {
-        CGDisplayMirrorsDisplay(display) != 0
-            && CGGetDisplayTransferByFormula(
-                display, low_r, red, gamma_r, low_g, green, gamma_g, low_b, blue, gamma_b,
-            )
-            .0 == K_CG_ERROR_SUCCESS
+        CGGetDisplayTransferByFormula(
+            display, low_r, red, gamma_r, low_g, green, gamma_g, low_b, blue, gamma_b,
+        )
     };
-    read && brightest == [0.0; 3]
+    read.0 == K_CG_ERROR_SUCCESS && brightest == [0.0; 3]
 }
 
 /// -1 as in `display_active`.

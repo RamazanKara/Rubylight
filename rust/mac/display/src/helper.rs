@@ -9,7 +9,7 @@ use objc2_core_graphics::{
     CGConfigureOption, CGDisplayConfigRef, CGError,
 };
 use std::{
-    io::{Read, Write},
+    io::Read,
     os::fd::AsRawFd,
     process::{Child, Command, Stdio},
     ptr,
@@ -28,6 +28,25 @@ pub(crate) fn answer(done: Result<()>) -> Result<()> {
         Err(error) => println!("{error:#}"),
     }
     done
+}
+
+/// The helper's side: waits until the host closes this process's standard input, and looks every
+/// `often` meanwhile.
+pub(crate) fn until_the_host_ends(often: Option<Duration>, mut look: impl FnMut()) {
+    let often = often.map_or(-1, |often| often.as_millis() as i32);
+    let mut input = libc::pollfd {
+        fd: libc::STDIN_FILENO,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    loop {
+        // SAFETY: `input` is one live pollfd.
+        match unsafe { libc::poll(&mut input, 1, often) } {
+            0 => look(),
+            -1 if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted => {}
+            _ => return,
+        }
+    }
 }
 
 /// Makes the changes `set` asks for in one transaction, for as long as `option` says. Only in a
@@ -108,13 +127,6 @@ impl Helper {
         Ok(helper)
     }
 
-    /// Writes to its standard input. A helper that can't read any more has ended, which is noticed.
-    pub(crate) fn nudge(&mut self) {
-        if let Some(input) = self.0.as_mut().and_then(|child| child.stdin.as_mut()) {
-            let _ = input.write_all(b".");
-        }
-    }
-
     /// Only a particular successful wait result can signal a deliberate dismissal.
     pub(crate) fn exited_with(&mut self, code: i32) -> bool {
         self.0
@@ -172,18 +184,29 @@ mod tests {
         assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
     }
 
+    /// The test runs itself as the helper: standard input is the whole process's.
     #[test]
-    fn a_nudged_helper_hears_it() {
-        let mut held = script("echo done; head -c 2 > /dev/null", PLENTY).unwrap();
-        held.nudge();
-        assert!(!held.ended());
-        held.nudge();
-        let until = Instant::now() + PLENTY;
-        while !held.ended() {
-            assert!(Instant::now() < until);
-            std::thread::sleep(Duration::from_millis(5));
+    fn a_helper_looks_again_and_again_until_the_host_ends() {
+        const CHILD: &str = "RUBYLIGHT_TEST_LOOKS";
+        if std::env::var_os(CHILD).is_some() {
+            let mut looks = 0;
+            until_the_host_ends(Some(Duration::from_millis(10)), || looks += 1);
+            assert!(looks > 1, "{looks}");
+            return;
         }
-        held.nudge();
+        let name = std::thread::current().name().unwrap().to_owned();
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([&name, "--exact"])
+            .env(CHILD, "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(child.try_wait().unwrap().is_none());
+        // As when the host dies.
+        drop(child.stdin.take());
+        assert!(child.wait().unwrap().success());
     }
 
     #[test]

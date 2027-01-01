@@ -216,11 +216,25 @@ fn news(
     }
 }
 
+/// Whether this WTS event for `session` moved the user off the active desktop
+/// (`Some(true)`) or brought them back (`Some(false)`).
+fn session_away(session: u32, kind: usize, about: isize) -> Option<bool> {
+    if about as u32 != session {
+        return None;
+    }
+    match kind as u32 {
+        WTS_CONSOLE_DISCONNECT | WTS_REMOTE_DISCONNECT | WTS_SESSION_LOGOFF => Some(true),
+        WTS_CONSOLE_CONNECT | WTS_REMOTE_CONNECT => Some(false),
+        _ => None,
+    }
+}
+
 type Handler = Box<dyn FnMut(Lock) + Send>;
+type AwayHandler = Box<dyn FnMut(bool) + Send>;
 
 thread_local! {
     /// The session and the handler of the window on this thread.
-    static WATCH: RefCell<Option<(u32, Handler)>> = const { RefCell::new(None) };
+    static WATCH: RefCell<Option<(u32, Handler, Option<AwayHandler>)>> = const { RefCell::new(None) };
     /// Windows can say it again of a session that is locked already. That locks nothing.
     static LOCKED: Cell<bool> = const { Cell::new(false) };
     static UNATTENDED: Cell<Unattended> = const {
@@ -313,14 +327,21 @@ unsafe extern "system" fn window(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
         // A handler shows no window and dispatches no message, so it is never called again
         // while it runs.
         if let Ok(mut watch) = watch.try_borrow_mut()
-            && let Some((session, handler)) = watch.as_mut()
-            && let Some(lock) = news(*session, w.0, l.0, LOCKED.get(), who)
+            && let Some((session, handler, away)) = watch.as_mut()
         {
-            LOCKED.set(lock != Lock::Unlocked);
-            if lock == Lock::Unlocked {
-                desktop::refresh();
+            if let Some(lock) = news(*session, w.0, l.0, LOCKED.get(), who) {
+                LOCKED.set(lock != Lock::Unlocked);
+                if lock == Lock::Unlocked {
+                    desktop::refresh();
+                }
+                handler(lock);
             }
-            handler(lock);
+            if let Some(left) = session_away(*session, w.0, l.0) {
+                desktop::refresh();
+                if let Some(away) = away {
+                    away(left);
+                }
+            }
         }
     });
     LRESULT(0)
@@ -335,26 +356,29 @@ pub struct SessionLockWatch {
 impl SessionLockWatch {
     /// `tell` runs on the watch's thread, once for each change and in their order.
     pub fn start(tell: impl FnMut(Lock) + Send + 'static) -> Result<Self> {
-        Self::open(tell, None)
+        Self::open(tell, None, None)
     }
 
-    /// Require a known WTS state and a desktop-switch subscription.
+    /// Require a known WTS state, desktop-switch subscription, and session
+    /// disconnect/connect notifications (`away(true)` when switched away).
     pub fn start_known(
         tell: impl FnMut(Lock) + Send + 'static,
         private: Arc<AtomicBool>,
+        away: impl FnMut(bool) + Send + 'static,
     ) -> Result<Self> {
-        Self::open(tell, Some(private))
+        Self::open(tell, Some(private), Some(Box::new(away)))
     }
 
     fn open(
         tell: impl FnMut(Lock) + Send + 'static,
         private: Option<Arc<AtomicBool>>,
+        away: Option<AwayHandler>,
     ) -> Result<Self> {
         let session = current_session()?;
         let (ready, started) = mpsc::sync_channel(1);
         let thread = thread::Builder::new()
             .name("session-lock".into())
-            .spawn(move || run(session, Box::new(tell), &ready, private))?;
+            .spawn(move || run(session, Box::new(tell), &ready, private, away))?;
         let window = started
             .recv_timeout(Duration::from_secs(10))
             .context("the lock watch did not start")??;
@@ -482,6 +506,7 @@ fn run(
     mut tell: Handler,
     ready: &mpsc::SyncSender<Result<isize>>,
     private: Option<Arc<AtomicBool>>,
+    away: Option<AwayHandler>,
 ) {
     let window = match Window::open() {
         Ok(window) => window,
@@ -513,7 +538,7 @@ fn run(
         }
         Err(error) => tracing::debug!("the lock state could not be read: {error:#}"),
     }
-    WATCH.with(|watch| *watch.borrow_mut() = Some((session, tell)));
+    WATCH.with(|watch| *watch.borrow_mut() = Some((session, tell, away)));
     if ready.send(Ok(window.hwnd.0 as isize)).is_ok() {
         // SAFETY: `message` is a live local for every call. WM_CLOSE only comes from Drop and
         // ends the loop before the window is destroyed.
@@ -552,6 +577,19 @@ mod tests {
         ] {
             assert_eq!(news(other, 2), None);
         }
+    }
+
+    #[test]
+    fn session_switch_events_only_count_for_the_own_session() {
+        let away = |kind: u32, about| session_away(2, kind as usize, about);
+        assert_eq!(away(WTS_CONSOLE_DISCONNECT, 2), Some(true));
+        assert_eq!(away(WTS_REMOTE_DISCONNECT, 2), Some(true));
+        assert_eq!(away(WTS_SESSION_LOGOFF, 2), Some(true));
+        assert_eq!(away(WTS_CONSOLE_CONNECT, 2), Some(false));
+        assert_eq!(away(WTS_REMOTE_CONNECT, 2), Some(false));
+        assert_eq!(away(WTS_CONSOLE_DISCONNECT, 3), None);
+        assert_eq!(away(WTS_SESSION_LOCK, 2), None);
+        assert_eq!(away(WTS_SESSION_UNLOCK, 2), None);
     }
 
     #[test]

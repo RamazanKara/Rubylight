@@ -1386,3 +1386,134 @@ async fn review_h2_outage_drops_queued_events_and_restores_only_held_controls() 
     drop(driver);
     run.stop().await;
 }
+
+async fn outage_security_event(user_switch: bool) {
+    let fixture = Fixture::new();
+    fixture
+        .host
+        .config
+        .write()
+        .unwrap()
+        .values
+        .insert("ping_timeout".into(), "1000".into());
+    let mut line = Line::default();
+    let run = start_on(&fixture, 1, Output::default(), |addr| line.listen(addr)).await;
+    let play = &run.started.playback.play;
+    let old = play.answer().attachment;
+    let media = run.host.service.pipeline.clone().unwrap();
+    let mut poll = media.recorded_input(&fixture.host);
+    let (driver, send) = run.controls(true);
+    let held_reports = || {
+        run.recorder
+            .forwarded_inputs
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e,
+                    rubylight_wire::input::Input::Controller { buttons: 1, .. }
+                )
+            })
+            .count()
+    };
+
+    send.send(true).unwrap();
+    driver.waker().unpark();
+    until("key and pad held before cut", WAIT, || {
+        poll();
+        run.edges() == [true] && held_reports() > 0
+    })
+    .await;
+
+    let releases = || run.recorder.input_releases.load(Ordering::Acquire);
+    let before = releases();
+    line.generation.store(usize::MAX, Ordering::Release);
+    let cut = Instant::now();
+    until(
+        "workers released into Entry::Lost",
+        Duration::from_secs(4),
+        || {
+            poll();
+            fixture.host.sessions.lock().unwrap().idle()
+        },
+    )
+    .await;
+    assert!(
+        releases() > before,
+        "host must release held input on silence"
+    );
+
+    // PC locks+unlocks or switches user and returns while the session is in Entry::Lost.
+    if user_switch {
+        run.recorder
+            .session_disconnected
+            .store(true, Ordering::Release);
+    } else {
+        run.recorder.screen_locked.store(true, Ordering::Release);
+    }
+    let event_wait = Instant::now();
+    while event_wait.elapsed() < Duration::from_millis(400) {
+        poll();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    if user_switch {
+        run.recorder
+            .session_disconnected
+            .store(false, Ordering::Release);
+    } else {
+        run.recorder.screen_locked.store(false, Ordering::Release);
+    }
+    run.recorder.forwarded_inputs.lock().unwrap().clear();
+
+    // Keep line cut past Nightjar's ~3.65 s migrate window so it reconnects via RESUME.
+    while cut.elapsed() < Duration::from_millis(4300) {
+        poll();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    let video = run.out.video.load(Ordering::Relaxed);
+    let audio = run.out.audio.load(Ordering::Relaxed);
+    line.generation.store(1, Ordering::Release);
+    until(
+        "session resumed after outage security event",
+        Duration::from_secs(8),
+        || {
+            poll();
+            run.out.video.load(Ordering::Relaxed) > video + 10
+                && run.out.audio.load(Ordering::Relaxed) > audio + 10
+        },
+    )
+    .await;
+    let returned = play.answer().attachment;
+    assert_eq!((old.run, old.session), (returned.run, returned.session));
+    assert_ne!(returned.id, old.id, "must recover through RESUME");
+
+    let mark = Instant::now();
+    while mark.elapsed() < Duration::from_millis(250) {
+        poll();
+        tokio::time::sleep(Duration::from_millis(4)).await;
+    }
+    assert!(
+        run.recorder.forwarded_inputs.lock().unwrap().is_empty(),
+        "pre-outage held key/pad must not replay after {} during outage: {:?}",
+        if user_switch {
+            "user switch"
+        } else {
+            "lock+unlock"
+        },
+        *run.recorder.forwarded_inputs.lock().unwrap()
+    );
+    drop(driver);
+    run.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn review_m5_lock_unlock_during_outage_revokes_saved_lease() {
+    outage_security_event(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn review_m5_user_switch_during_outage_revokes_saved_lease() {
+    outage_security_event(true).await;
+}

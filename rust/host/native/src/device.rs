@@ -1,6 +1,7 @@
 //! A completed TLS proof identifies one certificate. A new pairing takes effect only on reconnect.
 use crate::{
     Service,
+    operations::grant,
     pairing::{json_answer, pair},
     route,
 };
@@ -209,6 +210,15 @@ impl Device {
         }
     }
 
+    async fn grant_changed(&self, before: [u8; 32]) {
+        loop {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            if grant(self).ok() != Some(before) {
+                return;
+            }
+        }
+    }
+
     async fn paired_request(
         &self,
         mut stream: Stream,
@@ -242,9 +252,37 @@ impl Device {
             }
             return Ok(());
         }
+        let mut caller = self.clone();
+        caller.peer.second_screen = match method {
+            method::ROUTE => {
+                let meta = rubylight_native::wire::route::RouteRequest::decode(&request.json)
+                    .ok_or_else(|| anyhow::anyhow!("invalid route"))?;
+                butterpollo_stream::paired_https::second_screen_query(
+                    meta.target.split_once('?').map(|(_, q)| q),
+                )
+            }
+            method::OPERATION => {
+                #[derive(serde::Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Query {
+                    #[serde(default)]
+                    second_screen: bool,
+                }
+                let Ok(query) = serde_json::from_slice::<Query>(&request.json) else {
+                    return Ok(timeout(
+                        Duration::from_secs(3),
+                        stream.answer(method, &json_answer(400, json!({}))),
+                    )
+                    .await??);
+                };
+                query.second_screen
+            }
+            _ => false,
+        };
+        let before = grant(&caller)?;
         let end = tls::ConnectionEnd::default();
         let answer = if method == method::ROUTE {
-            let device = self.clone();
+            let device = caller.clone();
             let notify = end.clone();
             let cancelled = stream.cancelled();
             let reservation = bulk.clone();
@@ -255,6 +293,7 @@ impl Device {
                 tokio::select! {
                     biased;
                     _=cancelled=>Ok(None),
+                    _=device.grant_changed(before)=>Ok(None),
                     answer=device.service.operations.dispatch(&device,request,notify)=>answer.map(Some),
                 }
             });
@@ -263,15 +302,23 @@ impl Device {
             };
             answer
         } else {
-            self.dispatch(request).await?
+            caller.dispatch(request).await?
         };
-        ensure!(self.authorized());
+        if grant(&caller)? != before {
+            stream.reset(close::REVOKED);
+            end.finish(false);
+            return Ok(());
+        }
         let delivery = stream.delivery();
-        let sent = timeout(Duration::from_secs(30), async {
-            stream.answer(method, &answer).await.is_ok() && delivery.await
-        })
-        .await
-        .unwrap_or(false);
+        let sent = tokio::select! {
+            biased;
+            _ = caller.grant_changed(before) => false,
+            _ = tokio::time::sleep(Duration::from_secs(30)) => false,
+            sent = async {stream.send_answer(method, &answer).await.is_ok() && delivery.await} => sent,
+        };
+        if !sent {
+            stream.reset(close::CANCELLED);
+        }
         end.finish(sent);
         Ok(())
     }
@@ -284,7 +331,7 @@ impl Device {
                 && (!paired || self.authorized())
         );
         Ok(match request.method {
-            method::OPERATION if paired => self.service.operations.status(self, &request)?,
+            method::OPERATION if paired => self.service.operations.status(self, &request).await?,
             method::IDENTIFY => json_answer(
                 200,
                 json!({"paired":paired,"id":self.service.h.paired.read().unwrap().unique_id}),

@@ -374,6 +374,11 @@ impl Stream {
     }
 
     pub async fn answer(mut self, method: u16, answer: &Answer) -> io::Result<()> {
+        self.send_answer(method, answer).await
+    }
+
+    /// Retain the stream for a reset if permission changes before the peer acknowledges FIN.
+    pub async fn send_answer(&mut self, method: u16, answer: &Answer) -> io::Result<()> {
         if self.kind != stream::REQUEST || !(100..=599).contains(&answer.status) {
             return Err(invalid());
         }

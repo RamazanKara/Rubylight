@@ -7,19 +7,15 @@ use axum::{
     http::{Request, StatusCode, header},
 };
 use butterpollo_stream::tls::ConnectionEnd;
+use rubylight_native::routes::lookup;
 use rubylight_native::{
     Answer, Request as Call,
     wire::{
-        route::{HEADERS, MAX_BYTES, REQUEST_HEADERS, RouteAnswer, RouteRequest},
+        route::{HEADERS, REQUEST_HEADERS, RouteAnswer, RouteRequest},
         stream::close,
     },
 };
-use rubylight_protocol::session_cipher::{PAKE_FINISH_PATH, PAKE_START_PATH};
 use tower::ServiceExt;
-
-fn path(target: &str) -> &str {
-    target.split('?').next().unwrap_or_default()
-}
 
 pub fn request_limit(json: &[u8]) -> Result<(usize, bool), u32> {
     let route = RouteRequest::decode(json).ok_or(close::FORMAT)?;
@@ -38,37 +34,8 @@ pub fn request_limit(json: &[u8]) -> Result<(usize, bool), u32> {
     {
         return Err(close::NOT_ALLOWED);
     }
-    let path = path(&route.target);
-    if matches!(path, PAKE_START_PATH | PAKE_FINISH_PATH) && route.verb == "POST" {
-        return Err(close::NOT_ALLOWED);
-    }
-    let max = match path {
-        "/api/native/v1/files" | "/api/v1/clipboard/blob" => MAX_BYTES as usize,
-        p if p.starts_with("/api/v1/file-transfer/chunk/")
-            || p.starts_with("/api/native/v1/folders/") && p.ends_with("/content") =>
-        {
-            MAX_BYTES as usize
-        }
-        // Existing extractors retain their individual (often much smaller) limits.
-        _ => 1 << 20,
-    };
-    Ok((max, route.bytes > 1 << 20 || reply_limit(path) > 1 << 20))
-}
-
-fn reply_limit(target: &str) -> usize {
-    match path(target) {
-        "/api/native/v1/library" | "/api/native/v1/library/add" => 16 << 20,
-        "/api/native/v1/files" | "/api/native/v1/folders" | "/bandwidth-probe" => 4 << 20,
-        p if p.ends_with("/entries") => 4 << 20,
-        p if p.starts_with("/api/native/v1/hub/covers/") => 16 << 20,
-        p if p.ends_with("/content")
-            || p.starts_with("/api/v1/clipboard/blob/")
-            || p.starts_with("/api/v1/file-transfer/") =>
-        {
-            MAX_BYTES as usize
-        }
-        _ => 1 << 20,
-    }
+    let limits = lookup(&route.verb, &route.target).ok_or(close::NOT_ALLOWED)?;
+    Ok((limits.request_limit, limits.reply_limit > 1 << 20))
 }
 
 pub fn refuse(status: StatusCode) -> Answer {
@@ -81,7 +48,9 @@ pub fn refuse(status: StatusCode) -> Answer {
 
 pub async fn dispatch(device: &Device, request: Call, end: ConnectionEnd) -> Result<Answer> {
     let route = RouteRequest::decode(&request.json).context("invalid route")?;
-    let limit = reply_limit(&route.target);
+    let limit = lookup(&route.verb, &route.target)
+        .context("unregistered route")?
+        .reply_limit;
     let mut builder = Request::builder()
         .method(route.verb.as_str())
         .uri(&route.target)

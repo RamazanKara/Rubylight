@@ -109,6 +109,14 @@ async fn registered_routes_match_https_for_owner_guest_and_restricted_device() {
                 if verb == "POST" && matches!(path.as_str(), PAKE_START_PATH | PAKE_FINISH_PATH) {
                     continue;
                 }
+                if rubylight_native::routes::lookup(verb, &target).is_none() {
+                    let refused = request(verb, &target, vec![], 1);
+                    assert!(
+                        c.request(&refused, 32).await.is_err(),
+                        "{role} {verb} {path}"
+                    );
+                    continue;
+                }
                 // Malformed input for changes, including every power action. No valid token,
                 // file name, game target or other effect can escape this isolated fixture.
                 let body = if verb == "GET" { vec![] } else { vec![b'!'] };
@@ -170,7 +178,7 @@ async fn repeated_changes_bind_the_device_body_target_and_rights_across_reconnec
     let effects = Arc::new(AtomicUsize::new(0));
     let count = effects.clone();
     let routes = Router::new().route(
-        "/change",
+        "/api/native/v1/session/close-game",
         axum::routing::post(
             move || async move { count.fetch_add(1, Ordering::Relaxed).to_string() },
         ),
@@ -178,7 +186,12 @@ async fn repeated_changes_bind_the_device_body_target_and_rights_across_reconnec
     let (h, client) = setup_with(&f, routes);
     let addr = h.endpoint.local_addr().unwrap();
     let (c, _urgent, hello) = connect(addr, &client).await;
-    let change = request("POST", "/change", b"{}".to_vec(), 42);
+    let change = request(
+        "POST",
+        "/api/native/v1/session/close-game",
+        b"{}".to_vec(),
+        42,
+    );
     let answer = c.request(&change, 32).await.unwrap();
     assert_eq!(answer.status, 200);
     c.close(close::DONE);
@@ -186,8 +199,18 @@ async fn repeated_changes_bind_the_device_body_target_and_rights_across_reconnec
     assert_eq!(hello.run, again.run);
     assert_eq!(c.request(&change, 32).await.unwrap(), answer);
     for changed in [
-        request("POST", "/other", b"{}".to_vec(), 42),
-        request("POST", "/change", b"[]".to_vec(), 42),
+        request(
+            "POST",
+            "/api/native/v1/session/restore-pc",
+            b"{}".to_vec(),
+            42,
+        ),
+        request(
+            "POST",
+            "/api/native/v1/session/close-game",
+            b"[]".to_vec(),
+            42,
+        ),
     ] {
         assert_eq!(c.request(&changed, 32).await.unwrap().status, 409);
     }
@@ -197,11 +220,22 @@ async fn repeated_changes_bind_the_device_body_target_and_rights_across_reconnec
         operation: 42,
         ..Default::default()
     };
-    assert_eq!(c.request(&status, 0).await.unwrap().status, 200);
+    let recovered = c.request(&status, 32).await.unwrap();
+    assert_eq!(recovered.status, 200);
+    assert_eq!(recovered.body, answer.body);
+    let mut screen = status.clone();
+    screen.json = br#"{"second_screen":true}"#.to_vec();
+    assert_eq!(c.request(&screen, 32).await.unwrap().status, 403);
+    let second = super::second_device(&f);
+    let (other, _other_urgent, _) = connect(addr, &second).await;
+    assert_eq!(other.request(&status, 32).await.unwrap().status, 404);
+    assert_eq!(other.request(&change, 32).await.unwrap().body, b"1");
+    assert_eq!(other.request(&status, 32).await.unwrap().body, b"1");
+    assert_eq!(c.request(&status, 32).await.unwrap().body, b"0");
     f.host.paired.write().unwrap().clients[0].perm = 1;
     assert_eq!(c.request(&change, 32).await.unwrap().status, 403);
     assert_eq!(c.request(&status, 0).await.unwrap().status, 403);
-    assert_eq!(effects.load(Ordering::Relaxed), 1);
+    assert_eq!(effects.load(Ordering::Relaxed), 2);
 }
 
 #[tokio::test]
@@ -321,4 +355,45 @@ async fn hub_conditions_and_the_conflicting_revision_round_trip() {
             .status,
         200
     );
+}
+
+#[tokio::test]
+async fn all_changes_require_a_number_and_bulk_is_refused_before_buffering() {
+    let f = role_fixture("owner");
+    let (h, client) = setup(&f);
+    let (c, _urgent, _) = connect(h.endpoint.local_addr().unwrap(), &client).await;
+    for (verb, path) in [
+        ("PUT", "/api/native/v1/hub/profiles/one"),
+        ("POST", "/api/native/v1/audio/settings"),
+        ("POST", "/api/native/v1/radeon/settings"),
+        ("POST", "/api/native/v1/session/auto-rate-check"),
+    ] {
+        assert_eq!(
+            c.request(&request(verb, path, vec![], 0), 32)
+                .await
+                .unwrap()
+                .status,
+            400
+        );
+    }
+    for path in [
+        "/api/native/v1/files",
+        "/api/native/v1/folders/one/content",
+        "/api/v1/clipboard/blob",
+        "/api/v1/file-transfer/chunk/one",
+    ] {
+        for verb in ["GET", "POST", "PUT"] {
+            assert_eq!(
+                route::request_limit(&request(verb, path, vec![], 1).json),
+                Err(close::NOT_ALLOWED)
+            );
+        }
+    }
+    let too_large = request(
+        "POST",
+        "/api/native/v1/session/end",
+        vec![0; (256 << 10) + 1],
+        5,
+    );
+    assert!(c.request(&too_large, 32).await.is_err());
 }

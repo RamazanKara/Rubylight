@@ -3,6 +3,7 @@
 //! speaking is decoded as its packets arrive and sent to a virtual
 //! microphone by a render thread that runs only while it speaks;
 //! a second client is heard once the first has been quiet for a second.
+pub(crate) mod native;
 use crate::state::{Session, Shared};
 use anyhow::{Context, Result};
 use butterpollo_config::config::Config;
@@ -25,6 +26,7 @@ use std::{
 /// Packets accepted for a session and refused, for tests and diagnostics.
 #[derive(Default)]
 pub struct Counters {
+    queue: native::Queue,
     pub accepted: AtomicU64,
     pub refused: AtomicU64,
 }
@@ -140,6 +142,7 @@ fn open_packet<'a>(
     }
 }
 struct Receiver {
+    origin: native::Clock,
     h: Shared,
     counters: Arc<Counters>,
     /// Off in the GPU-free reconnect tests, which only count packets.
@@ -175,6 +178,7 @@ impl Receiver {
             h,
             counters,
             native,
+            origin: Default::default(),
             directory,
             speaker: None,
             cbc_openers: std::collections::HashMap::new(),
@@ -226,6 +230,7 @@ impl Receiver {
             } else {
                 true
             };
+            self.receive_native();
             if should_recv {
                 match butterpollo_win_io::net::receive_datagram(socket, &mut datagram) {
                     Ok((n, peer)) => {
@@ -504,6 +509,9 @@ impl Receiver {
             };
             (session, packet.sequence)
         };
+        self.voice(session, sequence);
+    }
+    fn voice(&mut self, session: Arc<Session>, sequence: u16) {
         // Feed every authenticated party participant's voice into its lock-free slot ring
         // before single-speaker Windows virtual-mic handover refusal.
         self.party_tap.on_packet(

@@ -5,6 +5,7 @@ pub(super) mod input;
 mod motors;
 mod sink;
 mod translate;
+mod voice;
 use super::{Link, packet};
 use crate::{
     Service,
@@ -220,6 +221,11 @@ impl Link {
             self.output
                 .configure(1_000, buffer, Duration::from_millis(10));
         }
+        let voice = answer
+            .tracks
+            .microphone
+            .map_or(0, |t| (u32::from(t.id) << 16) | u32::from(t.epoch));
+        self.voice_track.store(voice, Ordering::Release);
         self.heard(self.output.now());
         *current = Arc::downgrade(active);
         Ok(())

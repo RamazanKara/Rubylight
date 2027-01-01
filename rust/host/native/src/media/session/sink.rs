@@ -121,7 +121,7 @@ impl Sink for Active {
         self.poll_input(desk);
     }
     fn attached(&self, session: &Arc<Session>) {
-        if !session.launch.sound_only()
+        if (!session.launch.sound_only() || session.launch.mic_only())
             && let Some(host) = self.host.upgrade()
             && let Some(media) = &host.pipeline
         {

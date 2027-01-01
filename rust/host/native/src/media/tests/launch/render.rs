@@ -126,3 +126,5 @@ async fn native_stream_both_sockets_reach_nightjar_and_audio_survives_pause() {
 }
 
 mod input;
+
+mod voice;

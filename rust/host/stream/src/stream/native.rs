@@ -15,6 +15,7 @@ use std::{
 };
 
 pub use super::control::InputDesk;
+pub use crate::mic::native::Microphone;
 
 pub trait Sink: Send + Sync {
     fn input_session(&self) -> Option<Arc<Session>> {
@@ -39,6 +40,24 @@ pub trait Sink: Send + Sync {
 }
 
 impl Media {
+    pub fn voice(
+        &self,
+        source: std::sync::Weak<dyn Microphone>,
+        track: u16,
+        epoch: u16,
+        position: u32,
+        samples: u32,
+        opus: &[u8],
+    ) {
+        if self
+            .mic
+            .as_ref()
+            .is_some_and(|m| m.enqueue(source, track, epoch, position, samples, opus))
+            && let Some(wake) = &self.mic_wake
+        {
+            let _ = wake.send(&[1]);
+        }
+    }
     /// Wake the existing input thread, including from an idle socket wait.
     pub fn input_ready(&self) {
         let _ = self.control_wake.send(&[1]);

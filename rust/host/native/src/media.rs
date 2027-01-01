@@ -101,6 +101,7 @@ impl Hub {
             active: Default::default(),
             closed: Default::default(),
             output: send::Output::new(self.socket.clone(), peer, sealer),
+            voice_track: Default::default(),
             inbox: Default::default(),
             desktop: Default::default(),
             input: Mutex::new(Input {
@@ -122,7 +123,12 @@ impl Hub {
         if link.hello.role == role::PLAY {
             reply.kinds.push(kind::INPUT);
         }
-        if link.hello.role != role::SPEAKERS
+        if device
+            .service
+            .pipeline
+            .as_ref()
+            .is_some_and(|p| p.mic.is_some())
+            && link.hello.role != role::SPEAKERS
             && device
                 .service
                 .h
@@ -214,6 +220,7 @@ pub(crate) struct Link {
     active: Mutex<Weak<Active>>,
     closed: std::sync::atomic::AtomicBool,
     output: send::Output,
+    voice_track: std::sync::atomic::AtomicU32,
     inbox: session::input::Inbox,
     desktop: session::desktop::Desktop,
     input: Mutex<Input>,
@@ -237,7 +244,7 @@ impl Link {
                     && !butterpollo_stream::invites::invited_expired(client)
             })
     }
-    fn receive(&self, from: SocketAddr, bytes: &[u8]) {
+    fn receive(self: &Arc<Self>, from: SocketAddr, bytes: &[u8]) {
         let received_us = self.output.now();
         if bytes.len() > dg::FIRST_DATAGRAM || from.ip() != self.output.peer.ip() {
             return;
@@ -264,6 +271,10 @@ impl Link {
         }
         self.heard(received_us);
         match part {
+            Part::Sound(sound) if head.kind == kind::MICROPHONE => {
+                drop(input);
+                self.voice(head, sound);
+            }
             Part::Input(part) if head.track == 0 => {
                 drop(input);
                 self.enqueue(head.epoch, part);

@@ -65,3 +65,24 @@ impl Drop for Attached {
             .disable();
     }
 }
+
+use nightjar_native::play::{Play, Playback};
+
+pub(super) enum Source {
+    Picture(Playback),
+    Microphone(Play),
+}
+impl Source {
+    pub fn play(&self) -> &Play {
+        match self {
+            Self::Picture(p) => &p.play,
+            Self::Microphone(play) => play,
+        }
+    }
+    pub fn picture(&self) -> Option<&Playback> {
+        match self {
+            Self::Picture(p) => Some(p),
+            Self::Microphone(_) => None,
+        }
+    }
+}

@@ -548,7 +548,7 @@ impl Media {
             ping_wake: None,
             mic_wake: None,
             workers_stop: Arc::new(AtomicBool::new(false)),
-            mic: None,
+            mic: Some(Default::default()),
             peers: Mutex::default(),
             native: Mutex::default(),
             captures: Mutex::new(HashMap::new()),

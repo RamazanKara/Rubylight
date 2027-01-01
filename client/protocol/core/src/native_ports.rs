@@ -1,13 +1,10 @@
 //! Native protocol v1 UDP port gate (`NATIVE-V1.md` §2) and checked Play-port derivation.
 //!
-//! While [`ENABLED`] is `false`, nothing in host or Nightjar opens, checks, maps, advertises or
-//! reads the native UDP port. Once `native-connection-1` lands the host capability and console
-//! switch, callers switch from [`ENABLED`] to that capability; until then, every port place reads
-//! this one constant.
+//! This rollout gate controls the configured listener and the optional wire hints.
+//! Once enabled, the host advertises Play only while its accept thread is running.
+//! Clients still check the host capability before choosing the connection.
 
-/// Whether Rubylight's native protocol v1 UDP port is active.
-///
-/// Stays `false` until the native connection capability is enabled.
+/// Whether the native Play listener and port hints are available in this build.
 pub const ENABLED: bool = false;
 
 /// Checked Play / Nightjar native UDP port for `base_port` (`base_port - 5`).

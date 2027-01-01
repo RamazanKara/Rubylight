@@ -854,14 +854,16 @@ fn native_input_second_microphone_cannot_advance_or_evict_the_first() {
     packet(&a, 480);
     rx.receive_native();
     assert_eq!(counters.accepted.load(Ordering::Relaxed), 2);
-    assert_eq!(
-        rx.speaker.as_mut().unwrap().sequencer.arrive(3),
-        Arrival::Next
-    );
     packet(&a, 960);
     for n in 1..=16 {
         packet(&b, n * 480);
     }
     rx.receive_native();
     assert_eq!(counters.accepted.load(Ordering::Relaxed), 3);
+    let restored: Arc<dyn native::Microphone> = Arc::new(Device(a.speaking(1, 1).unwrap()));
+    counters.enqueue(Arc::downgrade(&restored), 1, 2, 0, 480, &[1, 2, 3]);
+    rx.receive_native();
+    let speaker = rx.speaker.as_mut().unwrap();
+    assert_eq!(speaker.stats.late, 0);
+    assert_eq!(speaker.sequencer.arrive(5), Arrival::Next);
 }

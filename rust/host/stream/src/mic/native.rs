@@ -25,14 +25,36 @@ const LIMIT: usize = 8;
 struct Voice {
     source: Weak<dyn Microphone>,
     packets: VecDeque<Packet>,
-    clock: Clock,
 }
 #[derive(Default)]
 pub(super) struct Queue(Mutex<Vec<Voice>>);
-pub(super) struct Batch(VecDeque<Packet>);
+pub(super) struct Batch {
+    packets: VecDeque<Packet>,
+    clocks: Vec<Clock>,
+}
 impl Default for Batch {
     fn default() -> Self {
-        Self(VecDeque::with_capacity(LIMIT))
+        Self {
+            packets: VecDeque::with_capacity(LIMIT),
+            clocks: Vec::new(),
+        }
+    }
+}
+impl Batch {
+    // A resumed attachment gets a new source queue and a new position
+    // epoch. The decoder still belongs to the same session.
+    fn advance(&mut self, session: &Arc<Session>, p: &Packet) -> Option<u16> {
+        let id = Arc::downgrade(session);
+        self.clocks.retain(|c| c.session.strong_count() != 0);
+        let index = self
+            .clocks
+            .iter()
+            .position(|c| c.session.ptr_eq(&id))
+            .unwrap_or_else(|| {
+                self.clocks.push(Clock::default());
+                self.clocks.len() - 1
+            });
+        self.clocks[index].advance(session, p)
     }
 }
 impl Counters {
@@ -56,7 +78,6 @@ impl Counters {
                 voices.push(Voice {
                     source,
                     packets: VecDeque::with_capacity(LIMIT),
-                    clock: Default::default(),
                 });
                 voices.len() - 1
             });
@@ -120,20 +141,20 @@ impl Receiver {
             voices.len()
         };
         for index in 0..count {
-            let (source, mut clock) = {
+            let source = {
                 let mut voices = self.counters.queue.0.lock().unwrap();
                 let voice = &mut voices[index];
                 // Leave an empty queue so a packet arriving during decode
                 // always wakes the worker for another pass.
-                std::mem::swap(&mut voice.packets, &mut self.batch.0);
-                (voice.source.upgrade(), std::mem::take(&mut voice.clock))
+                std::mem::swap(&mut voice.packets, &mut self.batch.packets);
+                voice.source.upgrade()
             };
-            while let Some(p) = self.batch.0.pop_front() {
+            while let Some(p) = self.batch.packets.pop_front() {
                 if p.at.elapsed() <= Duration::from_millis(60)
                     && let Some(s) = source
                         .as_ref()
                         .and_then(|src| src.speaking(p.track, p.epoch))
-                    && let Some(seq) = clock.advance(&s, &p)
+                    && let Some(seq) = self.batch.advance(&s, &p)
                 {
                     self.opus.clear();
                     self.opus.extend_from_slice(&p.data[..p.size]);
@@ -142,7 +163,6 @@ impl Receiver {
                     self.counters.refused.fetch_add(1, Ordering::Relaxed);
                 }
             }
-            self.counters.queue.0.lock().unwrap()[index].clock = clock;
         }
     }
 }

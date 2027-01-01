@@ -381,14 +381,15 @@ export function headcount(session: CoopSession): string {
 export interface Invitee {
   uuid: string;
   name: string;
+  accessEnded: boolean;
   /** Already allowed: it only has to start the game. */
   canJoin: boolean;
 }
 
 /**
- * Paired devices that could take a free slot: on, allowed to launch apps (a watch-only device can't
- * start the co-op entry), not seated in this game (an away device keeps its slot and comes back
- * by itself) and not removed from it (the host refuses its return). Empty while the game has no free slot.
+ * Show enabled devices with launch permission, except players already seated or removed.
+ * A device whose access ended stays labelled until the owner renews it on Devices.
+ * Empty while the game has no free slot.
  */
 export function invitees(session: CoopSession, clients: Client[]): Invitee[] {
   if (!session.players.some((player) => !player.device)) return [];
@@ -402,7 +403,12 @@ export function invitees(session: CoopSession, clients: Client[]): Invitee[] {
         !seated.has(client.uuid) &&
         !removed.has(client.uuid),
     )
-    .map((client) => ({ uuid: client.uuid, name: client.name, canJoin: joinsCoop(client.perm ?? 0, client.coop_join) }));
+    .map((client) => ({
+      uuid: client.uuid,
+      name: client.name,
+      accessEnded: !!client.access_ended,
+      canJoin: !client.access_ended && joinsCoop(client.perm ?? 0, client.coop_join),
+    }));
 }
 
 /** The session, not the configured limit, says how many players fit. */

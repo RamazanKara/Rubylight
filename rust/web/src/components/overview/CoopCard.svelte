@@ -130,7 +130,9 @@
             {#each invite as device (device.uuid)}
               <li>
                 <span class="name">{device.name}</span>
-                {#if device.canJoin}
+                {#if device.accessEnded}
+                  <span class="muted">Access ended</span>
+                {:else if device.canJoin}
                   <span class="muted can"><Icon name="check" size={15} />Can join</span>
                 {:else}
                   <Button

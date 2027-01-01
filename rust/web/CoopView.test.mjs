@@ -927,3 +927,14 @@ test('one unsaved-change hint covers both Start co-op and split screen when hidd
   assert.match(result, /Set up split screen/);
   assert.equal(result.split('Save or discard this game’s changes first.').length - 1, 1);
 });
+
+test('Home shows Access ended instead of offering a co-op slot to an expired device', () => {
+  for (const coop_join of [false, true]) {
+    const clients = [device('phone', 'Phone', PLAY, { access_ended: true, coop_join })];
+    const out = card(running, clients);
+    assert.match(out, /Phone/);
+    assert.match(out, /Access ended/);
+    assert.doesNotMatch(out, /Can join|Let Phone join/);
+    assert.equal(home.invitees(running, clients)[0].canJoin, false);
+  }
+});

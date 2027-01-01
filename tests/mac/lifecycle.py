@@ -54,6 +54,19 @@ def verify_curtain(web, session, video):
     print('PASS local screens covered, receiving a non-black picture')
 
 
+def crash_during_playback(host, receiver, log):
+    # The first picture can arrive while ScreenCaptureKit still opens sound. Killing the host
+    # then can leave replayd starting a capture for an already dead client (macOS 27.3.1).
+    def sound_arrived():
+        if receiver.poll() is not None:
+            raise RuntimeError(f'receiver stopped before the crash test: {log}')
+        return b'Received first audio packet' in log.read_bytes()
+
+    until(sound_arrived, 'first audio packet before the crash')
+    host.kill()
+    host.wait(10)
+
+
 def exercise(args, work, launch_host, motion):
     """Restart even on a failed kill test, so the recovery journal gets its reader."""
     profile = work / 'config'
@@ -89,8 +102,7 @@ def exercise(args, work, launch_host, motion):
                         # First compressed frame arrival, verified below by the receiver's decoder.
                         print(f'{name} first_picture_ms={(time.monotonic() - began) * 1000:.1f}', flush=True)
                     if kill:
-                        host.kill()
-                        host.wait(10)
+                        crash_during_playback(host, receiver, log)
                         host = launch_host()
                         assert device.info().findtext('PairStatus') == '1'
                         print('PASS restarted after SIGKILL during playback', flush=True)

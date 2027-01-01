@@ -20,6 +20,18 @@ use rebuild::{
 };
 use timings::TimingsWindow;
 
+/// Match Nightjar's count at the socket, including parity and excluding audio.
+/// A zero port means that no video ping established a destination.
+fn log_video_start(due: &mut Option<Instant>, now: Instant, s: &Session, peer: Option<SocketAddr>) {
+    if due.take_if(|until| now >= *until).is_some() {
+        tracing::info!(
+            client_port = peer.map_or(0, |p| p.port()),
+            sent = s.stats.packets.load(Ordering::Relaxed),
+            "video datagrams in the first 5 s"
+        );
+    }
+}
+
 // The moved code still borrows `m`, `h`, `s` and the other values it now receives by
 // reference, as it did when it owned them.
 #[allow(clippy::needless_borrow)]
@@ -295,6 +307,8 @@ impl SessionThread<'_> {
         let mut first_seen: Option<(usize, Instant, Option<Duration>, Option<Instant>)> = None;
         let mut video_qos = crate::stream::qos::Tagged::default();
         let mut cached_peer: Option<SocketAddr> = None;
+        let mut video_start_due = (webrtc_sender.is_none() && pyrowave_sender.is_none())
+            .then_some(start + Duration::from_secs(5));
         let mut cached_peer_roams = s.roams();
         let mut peer_checked_at: Option<Instant> = None;
         let mut admission_trace = trace_send.then(AdmissionTrace::default);
@@ -358,7 +372,9 @@ impl SessionThread<'_> {
             })?;
             #[cfg(target_os = "linux")]
             crate::stream::client_refresh::steer(s, &stream);
-            if Instant::now() >= live_at {
+            let now = Instant::now();
+            log_video_start(&mut video_start_due, now, s, cached_peer);
+            if now >= live_at {
                 live_at = Instant::now() + Duration::from_millis(250);
                 // Release retained GPU work whose fences completed since
                 // teardown, without waiting for session teardown: encoder
@@ -1356,6 +1372,34 @@ fn drain_encoder_before_park<E: EncoderOutput>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn video_start_logs_the_packet_count_and_client_port_once_without_an_address() {
+        use crate::state::test_support::Fixture;
+        use butterpollo_session::session::Role;
+
+        let f = Fixture::new();
+        let s = f.session(f.client(u32::MAX), Role::Stream);
+        let peer = Some("192.0.2.1:53123".parse().unwrap());
+        let at = Instant::now();
+        let mut due = Some(at);
+        let path = f.host.directory.join("video-start.log");
+        let subscriber = tracing_subscriber::fmt()
+            .without_time()
+            .with_ansi(false)
+            .with_writer(std::sync::Mutex::new(std::fs::File::create(&path).unwrap()))
+            .finish();
+        crate::test_log::capture_during(subscriber, || {
+            log_video_start(&mut due, at - Duration::from_millis(1), &s, None);
+            s.stats.packets.store(123, Ordering::Relaxed);
+            log_video_start(&mut due, at, &s, peer);
+            log_video_start(&mut due, at + Duration::from_secs(1), &s, peer);
+        });
+        let text = std::fs::read_to_string(path).unwrap();
+        assert_eq!(text.matches("video datagrams in the first 5 s").count(), 1);
+        assert!(text.contains("client_port=53123") && text.contains("sent=123"));
+        assert!(!text.contains("192.0.2.1"));
+    }
 
     struct FakePendingEncoder {
         outputs: std::collections::VecDeque<Vec<butterpollo_win_graphics::encoder::Encoded>>,

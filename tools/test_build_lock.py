@@ -921,7 +921,8 @@ try { 'acquired' } finally { Exit-CheckLocks $held -NoPause }
                 self.assertEqual(build_lock._min_free_gb(250), 250.0)
 
     def test_prune_pool_cooldown_skips_within_window_unless_below_half_floor(self):
-        pool = self.root / 'target-pool'
+        # prune_pool resolves the pool: a Windows temp path may be a short 8.3 name.
+        pool = (self.root / 'target-pool').resolve()
         idle_a = self._make_pool_slot(pool, '1', 1000)
         idle_b = self._make_pool_slot(pool, '2', 2000)
         idle_c = self._make_pool_slot(pool, '3', 3000)

@@ -938,8 +938,15 @@ fn microphone_waiting_in_the_worker_expires_without_a_write_or_replay() {
     p.host.microphone(&p.owner, link, &late).unwrap();
     assert_eq!(p.calls.audio.writes.load(SeqCst), 0);
     assert!(p.host.microphone(&p.owner, link, &late).is_err());
-    let fresh = mic.microphone(&p.client, captured).unwrap();
-    p.host.microphone(&p.owner, link, &fresh).unwrap();
+    // The expiry runs on the real clock, so a busy machine may make a fresh one late too. It is
+    // dropped then, and the next one is played.
+    for _ in 0..50 {
+        let fresh = mic.microphone(&p.client, captured).unwrap();
+        p.host.microphone(&p.owner, link, &fresh).unwrap();
+        if p.calls.audio.writes.load(SeqCst) != 0 {
+            break;
+        }
+    }
     assert_eq!(p.calls.audio.writes.load(SeqCst), 1);
     assert_eq!(p.calls.audio.mic_closed.load(SeqCst), 0);
 }

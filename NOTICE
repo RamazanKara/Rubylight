@@ -1,4 +1,10 @@
 2027-01-01 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, formerly
+Butterpollo) added timing controls to client/app/src/main/java/com/limelight/
+{Game,GameConnection,GameMenuActions,GameAdaptation}.java and client/protocol/
+{client/src/session/mod,engine/src/session/shared}.rs. The Moonlight Android and
+moonlight-common-c credits below (Cameron Gutman and contributors, GPL-3.0) apply.
+
+2027-01-01 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, formerly
 Butterpollo) added timing report negotiation in client/app/src/main/java/com/limelight/
 nvstream/http/HostCapabilities.java and client/protocol/engine/src/http/mod.rs
 (Moonlight Android, Cameron Gutman and contributors, GPL-3.0), and a timing tap in

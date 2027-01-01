@@ -104,6 +104,7 @@ public final class StreamMenu {
 
     /** What this stream and its host offer right now; the stream activity fills it each time the menu opens. */
     public static final class Options {
+        public TimingReport timing;
         public final NvApp.Role role;
         public final ComputerDetails host;
         /** The launch or resume that owns this stream, independent of the PC's current foreground app. */
@@ -1131,6 +1132,7 @@ public final class StreamMenu {
             customizeButton.setOnClickListener(v -> o.overlayCustomize.run());
         }
         addRows(rest);
+        if (o.timing != null) o.timing.show(view);
         view.setFirstAction(rows.get(firstFocus(list)));
     }
 

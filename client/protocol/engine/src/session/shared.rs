@@ -17,6 +17,7 @@ type AudioThread = JoinHandle<Option<Box<dyn AudioRenderer>>>;
 
 /// State every session thread shares.
 pub struct Shared {
+    pub timing: std::sync::OnceLock<Arc<crate::timing::Report>>,
     pub packet_trial: Mutex<Option<super::packet_trial::Trial>>,
     pub listener: Arc<dyn Listener>,
     pub stopping: Arc<AtomicBool>,
@@ -86,6 +87,7 @@ enum StartGate {
 impl Shared {
     pub fn new(
         listener: Arc<dyn Listener>,
+            timing: Default::default(),
         network_priority: bool,
         decode_priority: bool,
     ) -> Self {

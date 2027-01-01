@@ -2,6 +2,8 @@
 
 [Rubylight docs](README.md) › [For developers](README.md#for-developers)
 
+For a stutter during play, follow [Send a timing report](troubleshooting.md#send-a-timing-report-for-a-stutter). Run `python3 rust/release/timing_report.py stream-timing.zip` for a summary or add `--json` for tools. The reader works in memory and accepts one-sided reports. It pairs pictures by segment and relative number, estimates cross-clock intervals only with bounded clock evidence, and distinguishes missing measurements from reported loss. The [paired API](native-api.md) describes the exchange. The flags and CSV workflows below remain available for repeatable measurements.
+
 The record of each frame's times on the host and the device, made for Rubylight 3.0 and in use since. Nothing here changes how a frame is captured, encoded, sent, decoded or shown. No `PROTOCOL_VERSION` change; stock Moonlight sees no difference.
 
 Section 2 is the reference for the record's format, the join and the report (`rust/release/timing_report.py` and code comments cite it). Sections 1 and 3 record what was missing on 2026-10-22 and what was decided then. [Performance](../rust/performance/2026-10.md#october-23-per-frame-timing-record-baselines) has the measured baselines.

@@ -221,13 +221,14 @@ async fn the_paired_routes_without_a_recording_answer_as_ever() {
             if paired && (line.contains("metrics") || line.contains("network-path")) {
                 let (head, body) = answer.rsplit_once(" | ").unwrap();
                 let value: serde_json::Value = serde_json::from_str(body).unwrap();
-                answer = head.split(" | content-length").next().unwrap().to_owned();
+                let head = head.split(" | content-length").next().unwrap();
                 // A busy PC may measure for longer than the route waits.
-                if value["error"] == "Hardware metrics timed out" {
-                    answer = answer.replacen("503", "200", 1);
+                answer = if value["error"] == "Hardware metrics timed out" {
+                    head.replacen("503", "200", 1)
                 } else {
                     assert_eq!(value["version"], 1, "{body}");
-                }
+                    head.to_owned()
+                };
             }
             out.push_str(&line);
             out.push_str(&answer);

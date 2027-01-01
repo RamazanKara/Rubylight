@@ -199,11 +199,7 @@ pub(crate) fn plays_game(h: &Shared, device: &str) -> bool {
 }
 /// Admission and launch must pick the same entry, including an old list's
 /// alias or a shortcut carrying both a number and a UUID.
-pub(crate) fn launch_entry<'a>(
-    apps: &'a [App],
-    id: u32,
-    uuid: Option<&String>,
-) -> Option<&'a App> {
+pub(crate) fn launch_entry<'a>(apps: &'a [App], id: u32, uuid: Option<&String>) -> Option<&'a App> {
     apps.iter().find(|app| {
         (id != 0 && (app.id() == id || app.aliases.contains(&id)))
             || uuid.is_some_and(|uuid| {

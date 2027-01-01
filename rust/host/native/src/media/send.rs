@@ -186,6 +186,11 @@ impl Output {
         applied
     }
 
+    pub fn repeat_sound(&self) -> bool {
+        let order = self.order.lock().unwrap();
+        self.now() < order.reports.sound_loss_until
+    }
+
     pub fn retry_fits(&self, deadline: Instant) -> bool {
         let order = self.order.lock().unwrap();
         order.budget.clear(self.now())

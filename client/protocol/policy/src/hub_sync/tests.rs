@@ -41,7 +41,7 @@ fn merges_disjoint_three_way_edits_and_flags_same_field_collisions() {
             assert_eq!(merged.stream.fps, Some(90));
             assert_eq!(merged.stream.resolution_scale_pct, Some(75));
         }
-        MergeOutcome::Conflict(c) => panic!("unexpected conflict: {c:?}"),
+        other => panic!("expected disjoint edits to merge, got {other:?}"),
     }
 
     // Same field changed differently -> Conflict.
@@ -52,7 +52,7 @@ fn merges_disjoint_three_way_edits_and_flags_same_field_collisions() {
             assert_eq!(c.server_revision, 8);
             assert_eq!(c.conflicting_fields, vec!["stream.fps"]);
         }
-        MergeOutcome::Merged(_) => panic!("expected conflict on fps"),
+        other => panic!("expected conflict on fps, got {other:?}"),
     }
 }
 
@@ -210,22 +210,66 @@ fn save_as_copy_keeps_remote_create_and_prunes_remote_delete() {
 }
 
 #[test]
-fn an_accepted_profile_is_not_replayed_or_assigned_a_made_up_revision() {
+fn a_fresh_snapshot_confirms_only_edits_that_reached_the_pc() {
     let mut engine = SyncEngine::default();
-    engine.apply_snapshot_200(
-        HubSnapshot {
-            profiles: vec![profile(5, 60, 1000, None)],
-            ..Default::default()
-        },
-        None,
-    );
-    engine.queue_put("couch".into(), ProfileWrite::default(), 1);
+    let base = profile(5, 60, 1000, None);
+    let saved = profile(6, 120, 1000, None);
+    let snapshot = |profile| HubSnapshot {
+        profiles: vec![profile],
+        ..Default::default()
+    };
+    engine.apply_snapshot_200(snapshot(base.clone()), None);
+    let mut write = profile_to_write(&saved);
+    write.owner_device_uuid = None;
+    engine.queue_put("couch".into(), write, 1);
     engine.queue_delete("other", 2);
-    engine.on_change_accepted("couch");
-    assert_eq!(engine.outbox.len(), 1);
+    assert!(!engine.confirm_saved_head());
+    engine.apply_snapshot_200(snapshot(profile(6, 90, 1000, None)), None);
+    assert!(!engine.confirm_saved_head());
+    engine.apply_snapshot_200(snapshot(saved), None);
+    assert!(engine.confirm_saved_head());
     assert_eq!(engine.outbox[0].id(), "other");
-    assert_eq!(engine.snapshot.as_ref().unwrap().profiles[0].revision, 5);
-    assert!(engine.snapshot_etag.is_none());
-    engine.on_change_accepted("other");
-    assert!(engine.outbox.is_empty());
+    assert!(engine.confirm_saved_head());
+    assert_eq!(engine.status, SyncStatus::Synced);
+    assert!(engine.conflict.is_none() && engine.outbox.is_empty());
+}
+
+#[test]
+fn another_devices_fps_edit_does_not_repeat_an_acknowledged_bitrate_write() {
+    let base = profile(5, 60, 10_000, None);
+    let mut local = profile_to_write(&base);
+    local.stream.bitrate_kbps = Some(35_000);
+    let saved = profile(7, 90, 35_000, None);
+    let snapshot = |profile| HubSnapshot {
+        profiles: vec![profile],
+        ..Default::default()
+    };
+    let mut engine = SyncEngine::default();
+    engine.apply_snapshot_200(snapshot(base), None);
+    engine.queue_put("couch".into(), local, 1);
+    engine.apply_snapshot_200(snapshot(saved.clone()), None);
+    let mut conflict = engine.clone();
+    assert!(engine.confirm_saved_head());
+    assert!(conflict.reconcile_conflict("couch", Some(&saved)).is_none());
+    for confirmed in [engine, conflict] {
+        assert!(confirmed.outbox.is_empty() && confirmed.conflict.is_none());
+        assert_eq!(confirmed.snapshot.unwrap().profiles, [saved.clone()]);
+    }
+}
+
+#[test]
+fn created_profiles_need_a_full_match_after_host_normalization() {
+    let mut saved = profile(1, 60, 10_000, None);
+    let mut local = profile_to_write(&saved);
+    local.name = "  Couch ".into();
+    local.owner_device_uuid = Some("dev-1#screen2".into());
+    assert_eq!(merge_three_way(None, &local, &saved), MergeOutcome::Applied);
+    saved.stream.hdr = Some(true);
+    assert_ne!(merge_three_way(None, &local, &saved), MergeOutcome::Applied);
+    saved.stream.hdr = None;
+    saved.owner_device_uuid = "other".into();
+    assert!(matches!(
+        merge_three_way(None, &local, &saved),
+        MergeOutcome::Conflict(_)
+    ));
 }

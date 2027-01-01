@@ -68,6 +68,36 @@ fn merge_opt<T: Clone + PartialEq>(
     }
 }
 
+/// Mirror the name and owner stored by HubState::put_profile. An unspecified
+/// device owner is resolved by the PC, which knows the paired caller.
+fn normalized_fields<'a>(
+    scope: ProfileScope,
+    owner: Option<&'a str>,
+    name: &'a str,
+) -> (Option<&'a str>, &'a str) {
+    let owner = owner
+        .map(|id| id.strip_suffix("#screen2").unwrap_or(id))
+        .filter(|id| !id.is_empty())
+        .or_else(|| (scope == ProfileScope::Shared).then_some("shared"));
+    (owner, name.trim())
+}
+
+fn saved_fields(p: &SyncProfile) -> (Option<&str>, &str) {
+    normalized_fields(p.scope, Some(&p.owner_device_uuid), &p.name)
+}
+
+fn matches_saved_profile(write: &ProfileWrite, saved: &SyncProfile) -> bool {
+    let (owner, name) =
+        normalized_fields(write.scope, write.owner_device_uuid.as_deref(), &write.name);
+    let (saved_owner, saved_name) = saved_fields(saved);
+    write.scope == saved.scope
+        && (owner.is_none() || owner == saved_owner)
+        && name == saved_name
+        && write.network_matcher == saved.network_matcher
+        && write.stream == saved.stream
+        && write.input_deck_id == saved.input_deck_id
+}
+
 /// Performs field-level 3-way merge of a profile write against a newer server `remote`.
 pub fn merge_three_way(
     base: Option<&SyncProfile>,
@@ -75,10 +105,10 @@ pub fn merge_three_way(
     remote: &SyncProfile,
 ) -> MergeOutcome {
     let mut conflicts = Vec::new();
-    let base_owner: Option<Option<String>> =
-        base.map(|b| (!b.owner_device_uuid.is_empty()).then(|| b.owner_device_uuid.clone()));
-    let remote_owner =
-        (!remote.owner_device_uuid.is_empty()).then(|| remote.owner_device_uuid.clone());
+    let base_fields = base.map(saved_fields);
+    let (remote_owner, remote_name) = saved_fields(remote);
+    let (local_owner, local_name) =
+        normalized_fields(local.scope, local.owner_device_uuid.as_deref(), &local.name);
 
     let scope = merge_field(
         "scope",
@@ -87,24 +117,31 @@ pub fn merge_three_way(
         &remote.scope,
         &mut conflicts,
     );
-    let owner_device_uuid = if scope == ProfileScope::Device && local.owner_device_uuid.is_none() {
-        remote_owner.clone()
+    let owner_device_uuid = if local.scope == ProfileScope::Device && local_owner.is_none() {
+        // A shared owner is not a device id when moving back to Device.
+        if scope == ProfileScope::Device && remote.scope == ProfileScope::Shared {
+            None
+        } else {
+            remote_owner
+        }
     } else {
         merge_opt(
             "owner_device_uuid",
-            base_owner.as_ref(),
-            &local.owner_device_uuid,
+            base_fields.as_ref().map(|(owner, _)| owner),
+            &local_owner,
             &remote_owner,
             &mut conflicts,
         )
-    };
+    }
+    .map(str::to_owned);
     let name = merge_field(
         "name",
-        base.map(|b| &b.name),
-        &local.name,
-        &remote.name,
+        base_fields.as_ref().map(|(_, name)| name),
+        &local_name,
+        &remote_name,
         &mut conflicts,
-    );
+    )
+    .to_owned();
     let network_matcher: Option<NetworkMatcher> = merge_opt(
         "network_matcher",
         base.map(|b| &b.network_matcher),
@@ -211,14 +248,22 @@ pub fn merge_three_way(
     };
 
     if conflicts.is_empty() {
-        MergeOutcome::Merged(ProfileWrite {
+        let merged = ProfileWrite {
             scope,
             owner_device_uuid,
             name,
             network_matcher,
             stream,
             input_deck_id,
-        })
+        };
+        // A create has no base to tell a later edit from a different profile.
+        if matches_saved_profile(&merged, remote)
+            && (base.is_some() || matches_saved_profile(local, remote))
+        {
+            MergeOutcome::Applied
+        } else {
+            MergeOutcome::Merged(merged)
+        }
     } else {
         MergeOutcome::Conflict(Box::new(ProfileConflict {
             id: remote.id.clone(),

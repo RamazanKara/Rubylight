@@ -1,7 +1,7 @@
 //! Join wide native packet numbers to the existing delay and rate controller.
 use butterpollo_media_policy::congestion::{self, ClientClock, Congestion, PacketResult, Usage};
-use rubylight_native::wire::feedback::{Feedback, MAX_ENTRIES, NOT_RECEIVED, TICK_US};
-use rubylight_wire::native_budget::{Budget, Path};
+use rubylight_native::wire::feedback::{Feedback, INTERVAL_US, MAX_ENTRIES, NOT_RECEIVED, TICK_US};
+use rubylight_wire::native_budget::{Budget, Class, Path};
 use std::time::Duration;
 
 #[derive(Default)]
@@ -11,6 +11,7 @@ pub(super) struct Reports {
     last: Option<(u32, u64)>,
     rtt: Duration,
     variation: Duration,
+    pub sound_loss_until: u64,
 }
 
 impl Reports {
@@ -70,6 +71,9 @@ impl Reports {
             let Some(sent) = budget.lookup(seq) else {
                 continue;
             };
+            if tick == NOT_RECEIVED && sent.class == Class::Sound {
+                self.sound_loss_until = now.saturating_add(INTERVAL_US);
+            }
             let t = *base.get_or_insert_with(|| self.clock.unwrap(report.base_arrival_us));
             packets[count] = PacketResult {
                 sent_us: sent.at_us,

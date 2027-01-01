@@ -417,6 +417,12 @@ impl Host {
         revisions[resource::GUESTS as usize] = revisions[resource::GUESTS as usize]
             .wrapping_add(version)
             .wrapping_add(changes);
+        // A reconnect fixture supplies its own monitor list and calls page_changed
+        // when that list changes. Physical monitor notifications belong to the desktop.
+        #[cfg(any(test, feature = "test-support"))]
+        if self.reconnect_fixture().is_some() {
+            return revisions;
+        }
         revisions[resource::DISPLAYS as usize] = revisions[resource::DISPLAYS as usize]
             .wrapping_add(butterpollo_win_io::tray::display_changes());
         revisions

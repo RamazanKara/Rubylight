@@ -96,7 +96,10 @@ impl Sockets {
         let question = {
             let mut receiver = self.receive.lock().unwrap();
             match stamp {
-                Some(app) => receiver.clock.probe(now, app),
+                Some(app) => receiver
+                    .clock
+                    .probe(now, app)
+                    .ok_or(io::ErrorKind::WouldBlock)?,
                 None => match receiver.clock.ask(now) {
                     Some(c) => c,
                     None => return Ok(()),

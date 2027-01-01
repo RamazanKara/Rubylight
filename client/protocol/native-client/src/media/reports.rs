@@ -2,7 +2,7 @@
 //! so reordering before then does not count as loss.
 
 use rubylight_native::wire::{
-    datagram::{Clock, FIRST_DATAGRAM, MIN_DATAGRAM},
+    datagram::{Clock, FIRST_DATAGRAM, MAX_CLOCKS_PER_SECOND, MIN_DATAGRAM},
     feedback::{
         Feedback, INTERVAL_US, MAX_ENTRIES, MAX_MISSING, MAX_OFFSET, MAX_STRIDE, NOT_RECEIVED,
         SKIPPED, TICK_US, TrackState,
@@ -117,6 +117,7 @@ impl Arrivals {
 #[derive(Default)]
 pub struct ClockSync {
     pending: Option<(u64, u64)>,
+    available: [u64; MAX_CLOCKS_PER_SECOND as usize],
     next: u64,
     sample: Option<(u64, u64, i128)>,
 }
@@ -126,18 +127,29 @@ impl ClockSync {
         if now < self.next {
             return None;
         }
-        Some(self.probe(now, now))
+        self.next = now.saturating_add(1_000_000 / u64::from(MAX_CLOCKS_PER_SECOND));
+        self.question(now, now)
     }
 
-    /// The app matches its own stamp, which on Android is CLOCK_MONOTONIC
-    /// since boot. Measure elapsed time and host offset on the session clock.
-    pub(crate) fn probe(&mut self, now: u64, client_us: u64) -> Clock {
-        self.next = now.saturating_add(250_000);
+    /// Let the app schedule the questions while it tracks capture latency.
+    /// Android echoes CLOCK_MONOTONIC since boot. Measure the exchange on
+    /// the session timeline, even when the app has a different time origin.
+    pub(crate) fn probe(&mut self, now: u64, client_us: u64) -> Option<Clock> {
+        use rubylight_protocol::capture_latency::{REPLY_TIMEOUT_US, STEADY_PERIOD_US};
+        self.next = now.saturating_add(STEADY_PERIOD_US + REPLY_TIMEOUT_US);
+        self.question(now, client_us)
+    }
+
+    fn question(&mut self, now: u64, client_us: u64) -> Option<Clock> {
+        // Cold app probes can be just 200 ms apart. Both callers share the
+        // four slots and each slot takes one second to become available.
+        let slot = self.available.iter_mut().find(|t| **t <= now)?;
+        *slot = now.saturating_add(1_000_000);
         self.pending = Some((client_us, now));
-        Clock {
+        Some(Clock {
             asked_us: client_us,
             ..Default::default()
-        }
+        })
     }
 
     pub fn answer(&mut self, clock: Clock, now: u64) -> bool {

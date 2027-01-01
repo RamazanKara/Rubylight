@@ -68,13 +68,15 @@ pub(super) fn receive(
                         Some((head, Part::Clock(c)))
                             if head.flags & CLOCK_ANSWER != 0 && c.answered_us >= c.received_us =>
                         {
+                            let received = Instant::now();
+                            let queued = Duration::from_micros(now_us().saturating_sub(d.at));
                             shared.listener.control_event(ControlEvent::CaptureClock {
                                 reply: CaptureClockReply {
                                     client_us: c.asked_us,
                                     host_receive_us: c.received_us,
                                     host_send_us: c.answered_us,
                                 },
-                                received: Instant::now(),
+                                received: received.checked_sub(queued).unwrap_or(received),
                             });
                         }
                         _ => {}

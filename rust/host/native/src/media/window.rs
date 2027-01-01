@@ -68,7 +68,7 @@ impl ControllerFactory for Factory {
                 received_us: AtomicU64::new(0),
                 limit: AtomicU64::new(0),
                 in_flight: AtomicU64::new(0),
-                files: Default::default(),
+                files: Arc::new(rubylight_native::file::pace::Delivery::download()),
             }),
         })
     }

@@ -17,7 +17,25 @@ const MTU: u64 = 1200;
 // Leave space for QUIC headers, authentication and control frames. A
 // 1200-byte write can cost two queue slots on a path with a 1200-byte MTU.
 const PAYLOAD: u64 = MTU - 80;
-const TARGET_US: u64 = 1_500;
+const FLIGHT_US: u64 = 1_500;
+
+// Input travels with uploads. A download competes with picture batches
+// lasting up to a millisecond and sees their serialization delay too.
+// Use the same control law, with tighter delay tolerance for input.
+#[derive(Clone, Copy, Default)]
+enum Direction {
+    #[default]
+    Upload,
+    Download,
+}
+impl Direction {
+    fn target_us(self) -> u64 {
+        match self {
+            Self::Upload => 1_000,
+            Self::Download => 2_500,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Pressure {
@@ -30,6 +48,7 @@ pub enum Pressure {
 
 #[derive(Default)]
 pub struct Delivery {
+    direction: Direction,
     bytes: AtomicU64,
     rtt: AtomicU64,
     smoothed: AtomicU64,
@@ -38,6 +57,12 @@ pub struct Delivery {
     rate: Mutex<Option<Rate>>,
 }
 impl Delivery {
+    pub fn download() -> Self {
+        Self {
+            direction: Direction::Download,
+            ..Self::default()
+        }
+    }
     pub fn ack(&self, bytes: u64, rtt: Duration, smoothed: Duration) {
         self.smoothed
             .store((smoothed.as_micros() as u64).clamp(1, 2_000_000), Relaxed);
@@ -82,12 +107,12 @@ impl Delivery {
         let now = Instant::now();
         let all = self.bytes.load(Relaxed);
         let generation = self.generation.load(Relaxed);
-        let rate = state.get_or_insert_with(|| Rate::start(now, all));
+        let rate = state.get_or_insert_with(|| Rate::start(now, all, self.direction));
         if generation != rate.generation
             || all < rate.last
             || now.saturating_duration_since(rate.active) > Duration::from_secs(1)
         {
-            *rate = Rate::start(now, all);
+            *rate = Rate::start(now, all, self.direction);
             rate.generation = generation;
         }
         rate.active = now;
@@ -107,7 +132,7 @@ impl Delivery {
         // Give Quinn room for one baseline flight and a small queue.
         // Using the current queue-inflated RTT to size the window would
         // make each delay spike permit an even longer queue.
-        let window = bps * (base + TARGET_US) / 8_000_000;
+        let window = bps * (base + FLIGHT_US) / 8_000_000;
         // Until an ACK has crossed this path, use Cubic's starting
         // window. A guessed LAN window could throttle a long path for
         // a whole credit when all of the bytes are already in flight.
@@ -130,6 +155,7 @@ impl Delivery {
 }
 
 struct Rate {
+    target_us: u64,
     bps: u64,
     start: Instant,
     last: u64,
@@ -143,8 +169,9 @@ struct Rate {
     measuring: bool,
 }
 impl Rate {
-    fn start(now: Instant, all: u64) -> Self {
+    fn start(now: Instant, all: u64, direction: Direction) -> Self {
         Self {
+            target_us: direction.target_us(),
             bps: FIRST,
             start: now,
             last: all,
@@ -206,15 +233,15 @@ impl Rate {
             self.sampled = now;
             let next = if busy {
                 self.bps.min(FIRST)
-            } else if delay > 2 * TARGET_US {
+            } else if delay > 2 * self.target_us {
                 self.bps * 7 / 8
-            } else if delay > TARGET_US {
+            } else if delay > self.target_us {
                 self.bps * 15 / 16
             } else {
                 // Add no more than a few packets per round trip. A
                 // multiplicative jump alone can fill a long path's
                 // entire queue before the next ACK reports the change.
-                let packets = if delay > TARGET_US / 2 { 4 } else { 8 };
+                let packets = if delay > self.target_us / 2 { 2 } else { 5 };
                 let step = packets * MTU * 8_000_000 / base.max(1);
                 self.bps + step.min(self.bps * 3 / 8)
             };
@@ -274,7 +301,7 @@ mod tests {
     fn bounded_by_delivery_and_forgets_baseline_shifts() {
         for shift in [3000, 8000] {
             let start = Instant::now();
-            let mut r = Rate::start(start, 0);
+            let mut r = Rate::start(start, 0, Direction::Download);
             let mut all = 0;
             for step in 0..=300 {
                 let delivered = if step <= 30 {
@@ -303,7 +330,7 @@ mod tests {
     #[test]
     fn first_ack_and_sparse_delayed_acks_do_not_cut_delivery() {
         let start = Instant::now();
-        let mut r = Rate::start(start, 0);
+        let mut r = Rate::start(start, 0, Direction::Download);
         let first = start + Duration::from_secs(1);
         r.update(first, 1200, 400, 400, Pressure::Playing);
         assert_eq!(r.bps, FIRST);
@@ -320,7 +347,7 @@ mod tests {
     #[test]
     fn a_long_rtt_bounds_the_extra_flight_even_with_fast_delivery() {
         let start = Instant::now();
-        let mut r = Rate::start(start, 0);
+        let mut r = Rate::start(start, 0, Direction::Download);
         r.bps = 15_000_000;
         r.update(start, 1200, 60000, 60000, Pressure::Playing);
         r.update(
@@ -331,7 +358,27 @@ mod tests {
             Pressure::Playing,
         );
         assert!(r.bps > 15_000_000);
-        assert!((r.bps - 15_000_000) * 60_000 <= 8 * MTU * 8_000_000);
+        assert!((r.bps - 15_000_000) * 60_000 <= 5 * MTU * 8_000_000);
+    }
+
+    #[test]
+    fn input_gets_the_tighter_delay_target() {
+        let start = Instant::now();
+        for direction in [Direction::Upload, Direction::Download] {
+            let mut r = Rate::start(start, 0, direction);
+            r.update(start, 1000, 60_000, 60_000, Pressure::Playing);
+            r.update(
+                start + Duration::from_millis(61),
+                101_000,
+                61_500,
+                61_500,
+                Pressure::Playing,
+            );
+            match direction {
+                Direction::Upload => assert!(r.bps < FIRST),
+                Direction::Download => assert!(r.bps > FIRST),
+            }
+        }
     }
 
     #[test]
@@ -349,13 +396,13 @@ mod tests {
     #[test]
     fn separate_directions_and_foreground_pressure() {
         let up = Delivery::default();
-        let down = Delivery::default();
+        let down = Delivery::download();
         assert!(up.take(65536, Pressure::Hold, 1024).is_err());
         assert_eq!(down.take(65536, Pressure::Idle, 1024), Ok(65536));
         assert!(down.take(65536, Pressure::Playing, 1024).unwrap() > 0);
         assert!(up.window(1 << 20) < down.window(1 << 20));
         let t = Instant::now();
-        let mut r = Rate::start(t, 0);
+        let mut r = Rate::start(t, 0, Direction::Upload);
         r.bps = 500_000_000;
         r.update(t, 0, 500, 500, Pressure::Busy);
         assert_eq!(r.bps, FIRST);

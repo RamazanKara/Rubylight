@@ -3,6 +3,7 @@
 use super::*;
 use crate::config::Theme;
 
+mod grid;
 mod one_row;
 mod placing;
 mod trial_pages;

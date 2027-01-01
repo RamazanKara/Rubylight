@@ -1,4 +1,5 @@
 import contextlib, io, json, pathlib, shutil, tempfile, unittest
+import zipfile, warnings
 import timing_report
 from soak_result import percentile
 from timing_report import (WRAP_US, build_report, cadence, case_report, check_bound, drop_warmup, main, read_host_record,
@@ -702,6 +703,105 @@ class Formats(Temporary):
     def test_fixtures_keep_lf_endings(self):
         for path in FIXTURES.glob('*.csv'):
             self.assertNotIn(b'\r', path.read_bytes(), path.name)
+
+
+class TimingZip(Temporary):
+    def setUp(self):
+        super().setUp()
+        self.path = self.directory / 'stream-timing.zip'
+        self.manifest = dict(major=1, host_lost=0, device_lost=0, stop=1)
+        self.files = {
+            'host.csv': 'segment,picture,present_us,last_sent_us,outcome,added\n'
+                        '0,0,0,1000,1,7\n0,1,10000,11000,1,8\n0,2,20000,21000,1,8\n',
+            'device.csv': 'segment,picture,first_packet_us,assembled_us,render_us,outcome,repaired,missing\n'
+                          '0,0,2100,3100,5000,1,0,0\n0,1,12100,13100,15000,1,0,0\n'
+                          '0,2,22100,23100,25000,1,0,0\n',
+            'seconds.csv': 'segment,side,at_us,rate_mhz\n0,0,0,100000\n',
+            'clock.csv': 'segment,at_us,offset_us,rtt_us,age_us,uncertainty_us\n0,0,100,200,0,100\n'}
+
+    def write(self):
+        with zipfile.ZipFile(self.path, 'w') as archive:
+            archive.writestr('manifest.json', json.dumps(self.manifest))
+            for name, data in self.files.items():
+                archive.writestr(name, data)
+
+    def read(self):
+        self.write()
+        out = self.directory / 'out.json'
+        with contextlib.redirect_stdout(io.StringIO()) as text:
+            self.assertEqual(main([str(self.path), '--json', str(out)]), 0)
+        self.text = text.getvalue()
+        return json.loads(out.read_text())
+
+    def test_perfect_and_delayed_repaired(self):
+        report = self.read()
+        self.assertEqual(report['paired'], 3)
+        segment = report['segments'][0]
+        self.assertEqual(segment['events'], [])
+        self.assertEqual(segment['network_last']['median_ms'], 2)
+        self.assertGreater(segment['uncertainty_us'], 100)
+        self.files['device.csv'] = self.files['device.csv'].replace('23100,25000,1,0', '43100,45000,1,2')
+        s = self.read()['segments'][0]
+        self.assertEqual(s['events'][0]['first'], 'assembled_us')
+        self.assertEqual(s['shown_over_median'], 1)
+        self.assertIn('assembly', self.text)
+        self.assertIn('repair', self.text)
+
+    def test_missing_skipped_dropped_overflow(self):
+        self.files['device.csv'] = self.files['device.csv'].replace('22100,23100,25000,1,0,0', '22100,,,2,0,3')
+        self.assertEqual(self.read()['unassembled'], 1)
+        self.manifest['device_lost'] = 1
+        self.assertEqual(self.read()['unassembled'], 0)
+        self.manifest['device_lost'] = 0
+        self.files['host.csv'] = self.files['host.csv'].replace('21000,1', ',2')
+        self.assertEqual(self.read()['unassembled'], 0)
+        self.files['device.csv'] = self.files['device.csv'].split('\n0,1,')[0] + '\n'
+        self.assertEqual(self.read()['no_device_record'], 1)
+        self.assertIn('no device record', self.text)
+
+    def test_reorder_wrap_relative_ordinals_reset_and_unsynced(self):
+        # Wire fffffffe, ffffffff and 0 have already become 0,1,2.
+        header, *rows = self.files['device.csv'].splitlines()
+        self.files['device.csv'] = '\n'.join([header, *reversed(rows)]) + '\n1,0,0,1,2,1,0,0\n'
+        self.files['clock.csv'] = self.files['clock.csv'].replace('200,0,100', '200,9000000,100')
+        s, new = self.read()['segments']
+        self.assertIsNone(s['network_last'])
+        self.assertEqual(s['events'] + new['events'], [])
+        self.assertIn('same-clock', self.text)
+
+    def test_one_sided(self):
+        host = self.files.pop('host.csv')
+        self.assertEqual(self.read()['ends'], ['device'])
+        self.files['host.csv'] = host
+        del self.files['device.csv'], self.files['clock.csv']
+        self.files['host.csv'] = host.replace('21000', '61000')
+        self.assertEqual(self.read()['segments'][0]['events'][0]['first'], 'last_sent_us')
+
+    def test_malformed_and_oversized(self):
+        def bad():
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(main([str(self.path)]), 2)
+        self.write()
+        self.path.write_bytes(self.path.read_bytes()[:-2])
+        bad()
+        self.write()
+        with warnings.catch_warnings(), zipfile.ZipFile(self.path, 'a') as z:
+            warnings.simplefilter('ignore')
+            z.writestr('host.csv', '')
+        bad()
+        self.manifest['major'] = 2
+        self.write()
+        bad()
+        self.manifest['major'] = 1
+        for key, data in [('extra', 'x'), ('../host.csv', 'x'), ('device.csv', 'x' * (4 << 20)),
+                          ('clock.csv', self.files['clock.csv'] + '0,1,1,2,3,4\n' * 481),
+                          ('device.csv', self.files['device.csv'] + '0,2,1,2,3,1,0,0\n'),
+                          ('host.csv', self.files['host.csv'] + '0,3,not-numeric,4,1,2\n')]:
+            before = self.files.copy()
+            self.files[key] = data
+            self.write()
+            bad()
+            self.files = before
 
 
 if __name__ == '__main__':

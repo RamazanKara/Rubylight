@@ -396,7 +396,7 @@ pub use apps::{
     names_executable, starts_exe, starts_launcher,
 };
 pub(crate) use registry::PlayerLaunch;
-pub use registry::Registry;
+pub use registry::{Registry, start_on_pc};
 pub use stream::{Held, Player, Watch, audio, end_streams, isolate, prepare, resize};
 
 pub(crate) use apps::command;

@@ -22,6 +22,7 @@ fn coop(f: &Fixture) -> (Arc<fake::Pc>, CoopApp) {
     app.cmd = format!("\"{}\"", fake::EXE);
     app.computed_id = None;
     let coop = CoopApp {
+        joined_session: None,
         entry: app.clone(),
         app,
         handler: pc.catalog.lock().unwrap().handlers[0].clone(),

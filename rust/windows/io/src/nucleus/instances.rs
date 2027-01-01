@@ -184,12 +184,14 @@ struct Slot {
     /// The instance's processes at the last pass.
     tree: BTreeSet<Identity>,
     window: Option<u64>,
+    /// The last one there was: on a locked PC none is seen.
+    last: Option<u64>,
     tries: u32,
     stuck: bool,
     gone: bool,
-    /// Its stream got no new pictures of this window ([`Keeper::still`]).
+    /// Its stream got no new pictures of its last window ([`Keeper::still`]).
     still: bool,
-    /// It was layered by then: it is told so once more.
+    /// If it is layered already, it is told so once more.
     again: bool,
     /// In how many passes in a row this window was not layered after that.
     bare: u32,
@@ -238,6 +240,7 @@ impl Keeper {
                     root: None,
                     tree: BTreeSet::new(),
                     window: None,
+                    last: None,
                     tries: 0,
                     stuck: false,
                     gone: false,
@@ -255,15 +258,17 @@ impl Keeper {
     /// only once the window is layered (#516). So from the next pass on it is,
     /// where it stands and at its size. A game that merely loads loses nothing.
     /// Said again, its window is layered anew: Windows stops its picture with the
-    /// PC's screens, and goes on only then.
+    /// PC's screens, and goes on only then. One that needed it and isn't seen now,
+    /// as the PC is locked, gets it once it is back.
     pub fn still(&mut self, slot: usize) {
         if let Some(slot) = self.slots.get_mut(slot)
-            && let Some(window) = slot.window
+            && (slot.still || slot.window.is_some())
         {
+            slot.again = true;
             if std::mem::replace(&mut slot.still, true) {
-                slot.again = true;
                 return;
             }
+            let window = slot.window;
             tracing::info!(
                 window,
                 "The stream gets no new pictures of the co-op instance window; it is made layered, so that Windows draws it beside the PC's desktop"
@@ -443,6 +448,9 @@ impl Keeper {
                     tracing::info!(slot = index, window = ?picked, "Co-op instance window");
                     slot.tries = 0;
                     slot.stuck = false;
+                }
+                if picked.is_some() && picked != slot.last {
+                    slot.last = picked;
                     slot.still = false;
                     slot.again = false;
                     slot.bare = 0;
@@ -466,6 +474,7 @@ impl Keeper {
                     tracing::debug!(%error, slot = index, "The co-op instance window could not be layered anew");
                 }
             } else {
+                slot.again = false;
                 slot.bare = slot.bare.saturating_add(1);
                 if slot.bare == TRIES + 1 {
                     tracing::warn!(

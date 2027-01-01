@@ -29,6 +29,15 @@ pub fn wake_now(waited: Duration, sent: usize, swap_chain: Option<bool>) -> bool
     swap_chain != Some(true) && WAKES.get(sent).is_some_and(|after| waited >= *after)
 }
 
+/// The PC's screens at one moment.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ScreensNow {
+    pub off: bool,
+    pub locked: bool,
+    /// How often they went off so far, so that a short time off is not missed.
+    pub went_off: u64,
+}
+
 /// What [`DarkScreens::look`] asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screens {
@@ -39,16 +48,28 @@ pub enum Screens {
 
 /// What the stream of a game's window does about the PC's screens (issue #516). While they are
 /// off, Windows goes on with the pictures of a game that presents with the flip model, but draws
-/// no older game's window. The first-frame wait above doesn't notice: a window gives one picture
-/// even then. So only a stream whose window stood still once has the screens woken.
+/// no older game's window, and goes on with it afterwards only once told to. The first-frame wait
+/// above doesn't notice: a window gives one picture even then. So each time the screens go off,
+/// the window is in doubt until its pictures go on; only one whose pictures stop has the screens
+/// woken. On a locked PC nothing is done until it is unlocked.
 #[derive(Debug, Default)]
 pub struct DarkScreens {
-    needed: bool,
-    since: Option<Instant>,
+    seen: Option<Seen>,
+    /// Since when the window is in doubt, and the stream's pictures that don't count for it.
+    doubt: Option<(Instant, u64)>,
+    /// Since when the screens are asked for, and how often they were woken.
+    asked: Option<Instant>,
     sent: usize,
 }
+#[derive(Debug)]
+struct Seen {
+    first: u64,
+    pictures: u64,
+    at: Instant,
+    went_off: u64,
+}
 impl DarkScreens {
-    /// How long the screens have been off for each wake.
+    /// How long the screens have been asked for at each wake.
     const WAKES: [Duration; 4] = [
         Duration::ZERO,
         Duration::from_secs(1),
@@ -57,30 +78,63 @@ impl DarkScreens {
     ];
     /// Screens that are still off now stay off.
     const STAY_OFF: Duration = Duration::from_secs(8);
+    /// Pictures stopped after this long without one; those of a game that only starts come later.
+    const STOPPED: Duration = Duration::from_millis(500);
+    const STARTS: Duration = Duration::from_secs(2);
+    /// A window that gives this many pictures is drawn. The first second doesn't count: pictures
+    /// from before may still arrive.
+    const DRAWN: u64 = 30;
+    const SETTLE: Duration = Duration::from_secs(1);
 
-    /// The stream got no new pictures of its window: from now on it needs the screens.
-    pub fn still(&mut self) {
-        self.needed = true;
-    }
-
-    /// What to do about the screens now, which are `off` or not.
-    pub fn look(&mut self, off: bool, now: Instant) -> Option<Screens> {
-        if !(off && self.needed) {
-            self.sent = 0;
-            return self.since.take().map(|_| Screens::CameOn);
+    /// What to do about the `screens` now that the stream got `pictures` of its window so far.
+    pub fn look(&mut self, screens: ScreensNow, pictures: u64, now: Instant) -> Option<Screens> {
+        let known = self.seen.is_some();
+        let seen = self.seen.get_or_insert(Seen {
+            first: pictures,
+            pictures,
+            at: now,
+            went_off: screens.went_off,
+        });
+        let went_off = std::mem::replace(&mut seen.went_off, screens.went_off) != screens.went_off;
+        if went_off || (!known && screens.off) {
+            self.doubt = Some((now, pictures));
         }
-        let dark = now.saturating_duration_since(*self.since.get_or_insert(now));
+        if std::mem::replace(&mut seen.pictures, pictures) != pictures || screens.locked {
+            seen.at = now;
+        }
+        if let Some((since, before)) = &mut self.doubt {
+            if now.saturating_duration_since(*since) < Self::SETTLE {
+                *before = pictures;
+            } else if pictures.saturating_sub(*before) >= Self::DRAWN {
+                self.doubt = None;
+            }
+        }
+        if !screens.off || screens.locked || went_off {
+            self.asked = None;
+            self.sent = 0;
+        }
+        let starts = screens.off && pictures.saturating_sub(seen.first) < Self::DRAWN;
+        let wait = if starts { Self::STARTS } else { Self::STOPPED };
+        if self.doubt.is_none() || now.saturating_duration_since(seen.at) < wait {
+            self.asked = None;
+            return None;
+        }
+        if !screens.off {
+            self.doubt = None;
+            return Some(Screens::CameOn);
+        }
+        let asked = now.saturating_duration_since(*self.asked.get_or_insert(now));
         let due = Self::WAKES
             .get(self.sent)
-            .is_some_and(|after| dark >= *after);
+            .is_some_and(|after| asked >= *after);
         self.sent += usize::from(due);
         due.then_some(Screens::Wake)
     }
 
-    /// Whether the screens stayed off although they were woken.
+    /// Whether the screens stayed off although they were woken, and the pictures away.
     pub fn stay_off(&self, now: Instant) -> bool {
-        self.since
-            .is_some_and(|since| now.saturating_duration_since(since) >= Self::STAY_OFF)
+        self.asked
+            .is_some_and(|asked| now.saturating_duration_since(asked) >= Self::STAY_OFF)
     }
 }
 
@@ -128,33 +182,135 @@ mod tests {
         assert_eq!(sent, WAKES.len());
     }
 
-    #[test]
-    fn dark_screens_are_woken_at_once_then_a_few_times_then_it_is_said() {
-        let start = Instant::now();
-        let mut screens = DarkScreens::default();
-        assert_eq!(screens.look(true, start), None, "the game's pictures come");
-        screens.still();
-        assert_eq!(screens.look(false, start), None);
-        let dark = start + Duration::from_secs(60);
-        let sent: Vec<_> = (0..200)
-            .filter(|tenth| screens.look(true, dark + *tenth * 100 * MS) == Some(Screens::Wake))
-            .collect();
-        assert_eq!(sent, [0, 10, 30, 60]);
-        assert!(!screens.stay_off(dark + 7999 * MS));
-        assert!(screens.stay_off(dark + 8000 * MS));
+    /// A stream that looks every 100 ms, as the host's does.
+    struct Stream {
+        dark: DarkScreens,
+        screens: ScreensNow,
+        pictures: u64,
+        now: Instant,
+    }
+    impl Stream {
+        /// One whose game has run for a while.
+        fn running() -> Self {
+            let mut stream = Self {
+                dark: DarkScreens::default(),
+                screens: ScreensNow::default(),
+                pictures: 0,
+                now: Instant::now(),
+            };
+            assert_eq!(stream.run(50, 6), []);
+            stream
+        }
+        fn off(&mut self) {
+            self.screens.off = true;
+            self.screens.went_off += 1;
+        }
+        /// What was asked for in so many looks, and at which, with so many pictures in each.
+        fn run(&mut self, looks: u32, pictures: u64) -> Vec<(u32, Screens)> {
+            (0..looks)
+                .filter_map(|look| {
+                    self.now += 100 * MS;
+                    self.pictures += pictures;
+                    let asked = self.dark.look(self.screens, self.pictures, self.now);
+                    asked.map(|asked| (look, asked))
+                })
+                .collect()
+        }
+        fn said(&self) -> bool {
+            self.dark.stay_off(self.now)
+        }
     }
 
     #[test]
-    fn screens_that_came_on_are_woken_again_the_next_time() {
-        let start = Instant::now();
-        let mut screens = DarkScreens::default();
-        screens.still();
-        assert_eq!(screens.look(true, start), Some(Screens::Wake));
-        let on = start + 500 * MS;
-        assert_eq!(screens.look(false, on), Some(Screens::CameOn));
-        assert_eq!(screens.look(false, on + 100 * MS), None, "once");
-        assert!(!screens.stay_off(start + Duration::from_secs(60)));
-        let again = screens.look(true, start + Duration::from_secs(60));
-        assert_eq!(again, Some(Screens::Wake));
+    fn screens_are_woken_half_a_second_after_the_pictures_stop_then_it_is_said() {
+        let mut older = Stream::running();
+        older.off();
+        let wakes = [5, 15, 35, 65].map(|look| (look - 1, Screens::Wake));
+        assert_eq!(older.run(84, 0), wakes);
+        assert!(!older.said());
+        assert_eq!(older.run(1, 0), []);
+        assert!(older.said());
+        // Somebody turns them on: drawn again at once, and once.
+        older.screens.off = false;
+        assert_eq!(older.run(30, 0), [(0, Screens::CameOn)]);
+        assert!(!older.said());
+        // The next time as the first.
+        assert_eq!(older.run(30, 6), []);
+        older.off();
+        assert_eq!(older.run(10, 0), [(4, Screens::Wake)]);
+    }
+
+    #[test]
+    fn a_game_whose_pictures_go_on_in_the_dark_needs_no_screens() {
+        let mut newer = Stream::running();
+        // It loads with the screens on, which says nothing about the dark.
+        assert_eq!(newer.run(150, 0), []);
+        newer.off();
+        assert_eq!(newer.run(40, 6), []);
+        // Nor does it need them as it loads in the dark, now that its pictures came there.
+        assert_eq!(newer.run(150, 0), []);
+        assert!(!newer.said());
+        newer.screens.off = false;
+        assert_eq!(newer.run(50, 0), []);
+    }
+
+    #[test]
+    fn a_notice_goes_as_soon_as_pictures_come() {
+        let mut stream = Stream::running();
+        stream.off();
+        stream.run(100, 0);
+        assert!(stream.said());
+        assert_eq!(stream.run(1, 6), []);
+        assert!(!stream.said());
+    }
+
+    #[test]
+    fn a_game_that_starts_in_the_dark_gets_two_seconds() {
+        let mut stream = Stream {
+            dark: DarkScreens::default(),
+            screens: ScreensNow::default(),
+            pictures: 1,
+            now: Instant::now(),
+        };
+        stream.screens.off = true;
+        assert_eq!(stream.run(25, 0), [(20, Screens::Wake)]);
+    }
+
+    #[test]
+    fn a_locked_pc_is_left_alone_and_the_game_is_drawn_again_once_it_is_unlocked() {
+        let mut older = Stream::running();
+        older.screens.locked = true;
+        older.off();
+        assert_eq!(older.run(200, 0), []);
+        assert!(!older.said());
+        older.screens.off = false;
+        assert_eq!(older.run(50, 0), [], "the lock screen shows");
+        older.screens.locked = false;
+        assert_eq!(older.run(50, 0), [(4, Screens::CameOn)]);
+        // Locked only once they are off: no notice either.
+        older.run(30, 6);
+        older.off();
+        older.run(100, 0);
+        assert!(older.said());
+        older.screens.locked = true;
+        assert_eq!(older.run(100, 0), []);
+        assert!(!older.said());
+    }
+
+    #[test]
+    fn a_time_off_between_two_looks_is_not_missed() {
+        let mut older = Stream::running();
+        older.screens.went_off += 1;
+        assert_eq!(older.run(50, 0), [(4, Screens::CameOn)]);
+        // One picture as they come on doesn't say that it is drawn.
+        older.run(30, 6);
+        older.screens.went_off += 1;
+        older.run(1, 1);
+        assert_eq!(older.run(50, 0), [(4, Screens::CameOn)]);
+        // A newer game is left as it is.
+        older.run(30, 6);
+        older.screens.went_off += 1;
+        assert_eq!(older.run(30, 6), []);
+        assert_eq!(older.run(50, 0), []);
     }
 }

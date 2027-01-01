@@ -94,6 +94,15 @@ impl Parents {
         parent.child = Some(device.connection.clone());
         Ok(Binding::Child(link, hello.receive_kib))
     }
+
+    #[cfg(test)]
+    pub(crate) fn close_children(&self) {
+        for parent in self.0.lock().unwrap().values() {
+            if let Some(child) = &parent.child {
+                child.close(close::DONE);
+            }
+        }
+    }
 }
 
 pub(super) async fn serve(device: &Device, mut urgent: Stream, receive_kib: u32) -> Result<()> {

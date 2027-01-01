@@ -176,6 +176,18 @@ impl ui::DvrClipSource for HostClientPage {
             .map_err(|e| e.to_string())
     }
 
+    fn download_with_cancel(
+        &self,
+        id: &str,
+        dest: &Path,
+        cancel: &nightjar_policy::http::TransferCancel,
+        progress: &mut dyn FnMut(u64, u64),
+    ) -> Result<(std::path::PathBuf, u64), String> {
+        self.0
+            .download_dvr_clip_unique_with_cancel(id, dest, cancel, progress)
+            .map_err(|e| e.to_string())
+    }
+
     fn delete(&self, id: &str) -> Result<(), String> {
         self.0.delete_dvr_clip(id).map_err(|e| e.to_string())
     }

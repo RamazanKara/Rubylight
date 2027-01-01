@@ -336,11 +336,12 @@ fn start_transfer(
     + Send
     + 'static,
 ) {
+    let stop = Arc::new(TransferCancel::new());
     let transfer = Transfer {
         upload,
         name,
-        progress: Arc::default(),
-        stop: Arc::new(TransferCancel::new()),
+        progress: Arc::new(Progress::with_cancel(stop.clone())),
+        stop,
     };
     let progress = transfer.progress.clone();
     progress.set(0, 0);

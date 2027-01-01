@@ -33,17 +33,21 @@ impl PageBinding {
     }
 }
 
+fn host_page_target(screen: &Screen, has_clips: impl FnOnce(u64) -> bool) -> Option<u64> {
+    // Shared folders and the clips browser live inside PC details.
+    // A game page can also have its own clips browser.
+    match *screen {
+        Screen::Apps(id) | Screen::HostDetails(id) | Screen::Files(id) => Some(id),
+        Screen::Game { host, .. } if has_clips(host) => Some(host),
+        _ => None,
+    }
+}
+
 impl App {
     pub(super) fn sync_host_page(&mut self, shown: bool) {
-        // Shared folders and the clips browser live inside PC details.
-        // A game page can also have its own clips browser.
-        let page = match self.launcher.screen {
-            Screen::Apps(id) | Screen::HostDetails(id) | Screen::Files(id) => Some(id),
-            Screen::Game { host, .. } if self.launcher.dvr_clips.state_for(host).is_some() => {
-                Some(host)
-            }
-            _ => None,
-        };
+        let page = host_page_target(&self.launcher.screen, |host| {
+            self.launcher.dvr_clips.state_for(host).is_some()
+        });
         if shown
             && !self.attempts.is_connecting()
             && let Some(id) = page
@@ -112,5 +116,16 @@ mod tests {
         assert!(!binding.matches(1, "pc", &pc, &[1], Mode::Native, false));
         pc.server_certificate = Some("new".into());
         assert!(!binding.matches(1, "pc", &pc, &[1], mode, false));
+    }
+
+    #[test]
+    fn sync_host_page_keeps_connection_on_files_details_and_game_clips() {
+        assert_eq!(host_page_target(&Screen::Apps(7), |_| false), Some(7));
+        assert_eq!(host_page_target(&Screen::HostDetails(7), |_| false), Some(7));
+        assert_eq!(host_page_target(&Screen::Files(7), |_| false), Some(7));
+        let game = Screen::Game { host: 7, app: 42 };
+        assert_eq!(host_page_target(&game, |_| false), None);
+        assert_eq!(host_page_target(&game, |h| h == 7), Some(7));
+        assert_eq!(host_page_target(&Screen::Home, |_| true), None);
     }
 }

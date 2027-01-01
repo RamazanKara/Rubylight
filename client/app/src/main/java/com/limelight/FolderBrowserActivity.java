@@ -369,7 +369,6 @@ public final class FolderBrowserActivity extends NightjarActivity {
         final TransferCancel cancel = new TransferCancel();
         volatile long done, total;
         volatile boolean waitingForData;
-        private long advancedAt = android.os.SystemClock.elapsedRealtime();
         private long shownAt;
         /** What it does on the transfer thread, with the folder and file it was asked for; set before it is queued. */
         Runnable job;
@@ -718,8 +717,7 @@ public final class FolderBrowserActivity extends NightjarActivity {
 
         private void progress(Transfer run, long done, long total) {
             long now = android.os.SystemClock.elapsedRealtime();
-            if (done != run.done) run.advancedAt = now;
-            boolean waiting = now - run.advancedAt >= 1000;
+            boolean waiting = run.cancel.isWaiting();
             boolean changed = waiting != run.waitingForData;
             run.waitingForData = waiting;
             run.done = done;

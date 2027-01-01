@@ -23,6 +23,10 @@ public final class TransferCancel implements AutoCloseable {
         return NightjarHttpJni.transferCancelIsCancelled(handle);
     }
 
+    public boolean isWaiting() {
+        return NightjarHttpJni.transferCancelIsWaiting(handle);
+    }
+
     long handle() {
         return handle;
     }

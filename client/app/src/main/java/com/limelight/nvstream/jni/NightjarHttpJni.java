@@ -52,6 +52,7 @@ public final class NightjarHttpJni {
     public static native void transferCancelDestroy(long handle);
     public static native void transferCancelCancel(long handle);
     public static native boolean transferCancelIsCancelled(long handle);
+    public static native boolean transferCancelIsWaiting(long handle);
 
     // ServerInfo, Pairing, AppList
     public static native String getServerInfo(long handle, boolean likelyOnline);

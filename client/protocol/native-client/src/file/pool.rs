@@ -125,26 +125,115 @@ impl Pool {
         if self.parent.close_reason().is_some() {
             return Err(io::ErrorKind::NotConnected.into());
         }
-        if let Some(child) = slot
+        let cached = slot
             .as_ref()
             .filter(|c| c.connection.close_reason().is_none())
-        {
-            match child.connection.open_file().await {
-                Ok(stream) => return Ok((child.connection.clone(), stream)),
-                Err(error)
-                    if child.connection.close_reason().is_none()
-                        || self.parent.close_reason().is_some() =>
-                {
-                    return Err(error);
-                }
-                Err(_) => {} // Expired between the check and open. No ROUTE bytes sent.
-            }
+            .map(|c| c.connection.clone());
+        let parent = &self.parent;
+        open_cached(
+            cached.is_some(),
+            || async {
+                let conn = cached.as_ref().unwrap();
+                let stream = conn.open_file().await?;
+                Ok((conn.clone(), stream))
+            },
+            || cached.as_ref().is_some_and(|c| c.close_reason().is_some()),
+            || parent.close_reason().is_some(),
+            || async {
+                *slot = None;
+                let child = self.dial().await?;
+                let connection = child.connection.clone();
+                *slot = Some(child);
+                let stream = connection.open_file().await?;
+                Ok((connection, stream))
+            },
+        )
+        .await
+    }
+}
+
+async fn open_cached<T, Fut, Dial, DialFut>(
+    has_cached: bool,
+    try_cached: impl FnOnce() -> Fut,
+    child_closed: impl Fn() -> bool,
+    parent_closed: impl Fn() -> bool,
+    dial: Dial,
+) -> io::Result<T>
+where
+    Fut: std::future::Future<Output = io::Result<T>>,
+    Dial: FnOnce() -> DialFut,
+    DialFut: std::future::Future<Output = io::Result<T>>,
+{
+    if has_cached {
+        match try_cached().await {
+            Ok(ready) => return Ok(ready),
+            Err(error) if !child_closed() || parent_closed() => return Err(error),
+            Err(_) => {} // Expired between the check and open. No ROUTE bytes sent.
         }
-        *slot = None;
-        let child = self.dial().await?;
-        let connection = child.connection.clone();
-        *slot = Some(child);
-        let stream = connection.open_file().await?;
-        Ok((connection, stream))
+    }
+    dial().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    #[tokio::test]
+    async fn cached_child_retries_once_when_child_closes_during_open() {
+        // 1. Cached child closes during open_file() while parent is open -> redials once.
+        let child_closed = AtomicBool::new(false);
+        let dials = AtomicUsize::new(0);
+        let got = open_cached(
+            true,
+            || async {
+                child_closed.store(true, Ordering::Relaxed);
+                Err::<u32, _>(io::ErrorKind::ConnectionReset.into())
+            },
+            || child_closed.load(Ordering::Relaxed),
+            || false,
+            || async {
+                dials.fetch_add(1, Ordering::Relaxed);
+                Ok(42)
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(got, 42);
+        assert_eq!(dials.load(Ordering::Relaxed), 1);
+
+        // 2. Cached child fails while still open -> returns error without redialing.
+        let dials = AtomicUsize::new(0);
+        let err = open_cached(
+            true,
+            || async { Err::<u32, _>(io::ErrorKind::WouldBlock.into()) },
+            || false,
+            || false,
+            || async {
+                dials.fetch_add(1, Ordering::Relaxed);
+                Ok(1)
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(dials.load(Ordering::Relaxed), 0);
+
+        // 3. Cached child closes AND parent also closed -> returns error without redialing.
+        let dials = AtomicUsize::new(0);
+        let err = open_cached(
+            true,
+            || async { Err::<u32, _>(io::ErrorKind::ConnectionReset.into()) },
+            || true,
+            || true,
+            || async {
+                dials.fetch_add(1, Ordering::Relaxed);
+                Ok(1)
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::ConnectionReset);
+        assert_eq!(dials.load(Ordering::Relaxed), 0);
     }
 }

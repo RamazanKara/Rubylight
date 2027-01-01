@@ -434,7 +434,6 @@ public final class DvrClipsActivity extends NightjarActivity {
         String activeDownloadClipId;
         String activeDownloadTitle;
         long activeDownloadDoneBytes;
-        private long advancedAt;
         private boolean waitingForData;
         long activeDownloadTotalBytes;
         boolean activeDownloadCancelling;
@@ -670,7 +669,6 @@ public final class DvrClipsActivity extends NightjarActivity {
             activeDownloadTitle = clip.displayTitle();
             activeDownloadDoneBytes = 0L;
             activeDownloadTotalBytes = Math.max(0L, clip.sizeBytes);
-            advancedAt = android.os.SystemClock.elapsedRealtime();
             waitingForData = false;
             activeDownloadCancelling = false;
             CancellationBox cancelBox = new CancellationBox(getApplication());
@@ -696,18 +694,19 @@ public final class DvrClipsActivity extends NightjarActivity {
                         throw new NativeApiException(NativeApiException.Kind.CANCELLED, "Download cancelled");
                     }
                     downloadStarted = true;
-                    client.downloadDvrClip(clip.id, temp.getAbsolutePath(), handle, (done, total) ->
-                            main.post(() -> {
-                                if (cleared || seq != downloadSeq || activeDownloadTitle == null) return;
-                                long now = android.os.SystemClock.elapsedRealtime();
-                                if (activeDownloadDoneBytes != done) advancedAt = now;
-                                waitingForData = now - advancedAt >= 1000;
-                                activeDownloadDoneBytes = Math.max(0L, done);
-                                if (total > 0L) {
-                                    activeDownloadTotalBytes = total;
-                                }
-                                notifyProgressChanged();
-                            }));
+                    final NativeApiTransport.DvrDownloadHandle downloadHandle = handle;
+                    client.downloadDvrClip(clip.id, temp.getAbsolutePath(), handle, (done, total) -> {
+                        boolean waiting = downloadHandle.isWaiting();
+                        main.post(() -> {
+                            if (cleared || seq != downloadSeq || activeDownloadTitle == null) return;
+                            waitingForData = waiting;
+                            activeDownloadDoneBytes = Math.max(0L, done);
+                            if (total > 0L) {
+                                activeDownloadTotalBytes = total;
+                            }
+                            notifyProgressChanged();
+                        });
+                    });
                     if (cancelBox.isCancelled()) {
                         throw new NativeApiException(NativeApiException.Kind.CANCELLED, "Download cancelled");
                     }

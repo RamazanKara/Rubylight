@@ -295,6 +295,15 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarHttpJni_transferC
     jbool(CANCELS.get(handle).is_some_and(|c| c.is_cancelled()))
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarHttpJni_transferCancelIsWaiting(
+    _: JNIEnv,
+    _: JClass,
+    handle: jlong,
+) -> jboolean {
+    jbool(CANCELS.get(handle).is_some_and(|c| c.waiting_since().is_some()))
+}
+
 // --- ServerInfo, Pairing, AppList ---
 
 /// [`HostClient::server_info_with_cert_check`], except that the other certificate stays the error

@@ -30,6 +30,18 @@ public final class JniNativeApiTransport implements NativeApiTransport {
         public boolean isCancelled() {
             return cancelled.get();
         }
+
+        @Override
+        public boolean isWaiting() {
+            if (transferId <= 0L || !NativeApiBridge.isAvailable()) {
+                return false;
+            }
+            try {
+                return NativeApiBridge.dvrDownloadIsWaiting(transferId);
+            } catch (UnsatisfiedLinkError ignored) {
+                return false;
+            }
+        }
     }
 
     @Override

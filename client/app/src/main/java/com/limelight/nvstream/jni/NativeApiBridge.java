@@ -72,6 +72,12 @@ public final class NativeApiBridge {
         return NightjarJni.dvrDownloadCancel(transferId);
     }
 
+    /** Whether one in-flight DVR clip download is waiting on its shared transfer clock. */
+    public static boolean dvrDownloadIsWaiting(long transferId) {
+        NightjarJni.ensureLoaded();
+        return NightjarJni.dvrDownloadIsWaiting(transferId);
+    }
+
     /** Streams a DVR clip to {@code destPath} with throttled progress and per-transfer cancel. */
     public static String dvrDownloadRun(long transferId, String address, int httpPort, int httpsPort,
                                         String serverCertificatePem, String uniqueId,

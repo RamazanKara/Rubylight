@@ -529,3 +529,27 @@ async fn bulk_fifth_call_waits_and_drains_after_hide() {
     }
     assert_eq!(count.load(Ordering::Relaxed), 5);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bulk_cached_child_reconnects_after_child_close() {
+    let f = Fixture::new();
+    f.client(u32::MAX);
+    let (host, _) = setup_with(
+        &f,
+        Router::new().route("/api/native/v1/files/content", get(|| async { [7u8; 4].to_vec() })),
+    );
+    let (_pages, client) = open(&f, host.endpoint.local_addr().unwrap().port()).await;
+    let run = |pc: HostClient| {
+        tokio::task::spawn_blocking(move || {
+            pc.download_file("x", 4, &mut io::sink(), &mut |_, _| {}, &TransferCancel::new())
+        })
+    };
+    assert_eq!(timeout(WAIT, run(client.clone())).await.unwrap().unwrap().unwrap(), 4);
+    // Close only the cached bulk child while keeping the parent open; the pool
+    // must dial a replacement child and complete the next transfer.
+    host.service.parents.close_children();
+    assert_eq!(timeout(WAIT, run(client.clone())).await.unwrap().unwrap().unwrap(), 4);
+    host.service.parents.close_children();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(timeout(WAIT, run(client)).await.unwrap().unwrap().unwrap(), 4);
+}

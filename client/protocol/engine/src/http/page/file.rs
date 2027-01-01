@@ -283,3 +283,67 @@ impl<P> Client<P> {
             .map(drop)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::http::{HostClient, transport::Timeouts};
+
+    struct PreHeadTransport;
+
+    impl Transport for PreHeadTransport {
+        fn send(&self, call: Call<'_, '_>) -> Result<Response, Error> {
+            // Waiting progress fires before Head arrives (total = None).
+            (call.progress)(0, None);
+            (call.progress)(50, Some(100));
+            let response = Response {
+                status: 200,
+                reason: "OK".into(),
+                headers: vec![],
+                body: vec![],
+            };
+            (call.check)(&response, Some(100))?;
+            if let Some(chunk) = call.chunk {
+                chunk(&[1u8; 4])?;
+            }
+            Ok(response)
+        }
+    }
+
+    #[test]
+    fn bulk_download_preserves_listed_total_before_head() {
+        let identity = Arc::new(crate::http::identity::tests::fixture());
+        let cert = identity.certificate_der().to_vec();
+        let client = HostClient::new("127.0.0.1", 47989, identity).unwrap();
+        client.set_server_cert_der(cert);
+        client.state.lock().unwrap().https_port = 47984;
+        let peer = Arc::new(client.page_peer().unwrap());
+        let _guard = register(peer, false, Arc::new(PreHeadTransport));
+        let tls = client.tls().unwrap();
+        let request = Request {
+            host: &client.host,
+            port: 47984,
+            target: "api/native/v1/files/content?name=a.bin",
+            tls: Some(tls),
+            timeouts: Timeouts {
+                connect: std::time::Duration::from_secs(1),
+                read: Some(std::time::Duration::from_secs(1)),
+            },
+            body_limit: 1024,
+        };
+        let mut sink = Vec::new();
+        let mut seen = Vec::new();
+        let cancel = Cancel::default();
+        let resp = client
+            .bulk_download(
+                &request,
+                100,
+                &mut sink,
+                &mut |done, total| seen.push((done, total)),
+                &cancel,
+            )
+            .unwrap();
+        assert_eq!(resp.status, 200);
+        assert_eq!(seen, [(0, 100), (50, 100)]);
+    }
+}

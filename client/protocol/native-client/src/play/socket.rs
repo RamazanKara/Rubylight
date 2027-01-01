@@ -60,10 +60,10 @@ impl Packets for Rest {
 }
 
 pub(super) struct Sockets {
-    pub inputs: super::input::Records,
+    pub inputs: Option<super::input::Records>,
     pub voice: Mutex<super::microphone::Voice>,
     pub motors: Mutex<super::motors::Motors>,
-    pub pictures: UdpSocket,
+    pub pictures: Option<UdpSocket>,
     pub buffer: Option<ReceiveBuffer>,
     pub rest: Mutex<mpsc::Receiver<Datagram>>,
     pub picture_wake: net::NextSocket,
@@ -123,7 +123,9 @@ impl Sockets {
     }
 
     pub fn stop(&self) {
-        self.inputs.closed.store(true, Ordering::Release);
+        if let Some(inputs) = &self.inputs {
+            inputs.closed.store(true, Ordering::Release);
+        }
         self.seal.lock().unwrap().stop();
         self.receive.lock().unwrap().stop();
     }
@@ -188,7 +190,7 @@ pub(super) async fn open(
     let mut receive = Receiver::new(opener);
     let picture_wake = net::NextSocket::default();
     let (pictures, buffer) = if microphone_only {
-        (socket.try_clone()?, None)
+        (None, None)
     } else {
         let (pictures, buffer) = bind(4 << 20, Qos::Video)?;
         pictures.connect(addr)?;
@@ -201,13 +203,14 @@ pub(super) async fn open(
         }
         let pictures = udp.into_std()?;
         picture_wake.prepare(&pictures)?;
-        (pictures, buffer)
+        (Some(pictures), buffer)
     };
     let kib = [buffer, audio].map(|b| b.map_or(0, |b| b.granted_kib()));
     let sockets = Arc::new(Sockets {
         voice: Default::default(),
         motors: Default::default(),
-        inputs: super::input::Records::new(&connection, hello.kinds.contains(&kind::INPUT)),
+        inputs: (!microphone_only && hello.kinds.contains(&kind::INPUT))
+            .then(|| super::input::Records::new(&connection)),
         pictures,
         buffer,
         rest: Mutex::new(rest),

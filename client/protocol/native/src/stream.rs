@@ -308,13 +308,20 @@ impl Stream {
         let max = self.record_limit(self.first_read)?;
         let mut head = [0; 6];
         let usb = self.kind == stream::USB;
-        self.read(&mut head[..if usb { 6 } else { 4 }]).await?;
-        let n = u32::from_le_bytes([head[2], head[3], head[4], head[5]]) as usize;
-        if n > max {
-            self.reset(close::LIMIT);
-            return Err(limit());
-        }
-        self.fill(buf, n).await?;
+        // An idle channel can be perfectly healthy. Bound the whole record
+        // once the first byte has arrived, including a partial header.
+        self.read(&mut head[..1]).await?;
+        timeout(READ, async {
+            self.read(&mut head[1..if usb { 6 } else { 4 }]).await?;
+            let n = u32::from_le_bytes([head[2], head[3], head[4], head[5]]) as usize;
+            if n > max {
+                self.reset(close::LIMIT);
+                return Err(limit());
+            }
+            self.fill(buf, n).await
+        })
+        .await
+        .map_err(|_| io::ErrorKind::TimedOut)??;
         self.first_read = false;
         Ok(record::Record {
             kind: u16::from_le_bytes([head[0], head[1]]),
@@ -449,14 +456,25 @@ impl UrgentReader {
         buf: &'a mut Vec<u8>,
     ) -> io::Result<record::Record<'a>> {
         let mut head = [0; 4];
-        self.0.read_exact(&mut head).await.map_err(read_error)?;
-        let n = usize::from(u16::from_le_bytes([head[2], head[3]]));
-        if n > record::MAX_URGENT {
-            let _ = self.0.stop(close::LIMIT.into());
-            return Err(limit());
-        }
-        buf.resize(n, 0);
-        self.0.read_exact(buf).await.map_err(read_error)?;
+        self.0
+            .read_exact(&mut head[..1])
+            .await
+            .map_err(read_error)?;
+        timeout(READ, async {
+            self.0
+                .read_exact(&mut head[1..])
+                .await
+                .map_err(read_error)?;
+            let n = usize::from(u16::from_le_bytes([head[2], head[3]]));
+            if n > record::MAX_URGENT {
+                let _ = self.0.stop(close::LIMIT.into());
+                return Err(limit());
+            }
+            buf.resize(n, 0);
+            self.0.read_exact(buf).await.map_err(read_error)
+        })
+        .await
+        .map_err(|_| io::ErrorKind::TimedOut)??;
         Ok(record::Record {
             kind: u16::from_le_bytes([head[0], head[1]]),
             body: buf,
@@ -515,6 +533,22 @@ mod tests {
         assert_eq!(buf.capacity(), 0);
     }
 
+    #[tokio::test]
+    async fn native_input_partial_record_has_a_deadline() {
+        let (server, client) = pair(false);
+        let (host, device) = connect(&server, &client).await;
+        let mut s = device.open(stream::TEXT).await.unwrap();
+        s.send.write_all(&[1]).await.unwrap();
+        let mut t = host.accept().await.unwrap();
+        tokio::time::pause();
+        let mut buf = vec![];
+        let (result, ()) = tokio::join!(
+            t.read_record(&mut buf),
+            tokio::time::advance(READ + Duration::from_secs(1))
+        );
+        assert_eq!(result.err().unwrap().kind(), io::ErrorKind::TimedOut);
+        assert!(buf.is_empty());
+    }
     #[tokio::test]
     async fn slow_request_cannot_extend_the_read_deadline() {
         let (server, client) = pair(false);

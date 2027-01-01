@@ -440,10 +440,10 @@ impl Play {
     pub fn begin_stop(&mut self) {
         let Some(stop) = self.stop.take() else { return };
         let (done, wait) = mpsc::sync_channel(1);
+        if let Some(session) = self.live.listener() {
+            session.stopping.store(true, Ordering::SeqCst);
+        }
         if stop.send(done).is_ok() {
-            if let Some(session) = self.live.listener() {
-                session.stopping.store(true, Ordering::SeqCst);
-            }
             let _ = wait.recv_timeout(END_WAIT);
         }
     }
@@ -659,7 +659,7 @@ async fn drive(
             }
             result = command => result.map_or_else(ended, |_| Some(error::GRACEFUL)),
             _ = planning => Some(error::GRACEFUL),
-            result = desktop::serve(live) => result.map_or_else(ended, |_| Some(error::GRACEFUL)),
+            result = desktop::serve(live), if open.sockets.inputs.is_some() => result.map_or_else(ended, |_| Some(error::GRACEFUL)),
             error = open.connection.closed() => Cause::connection(&error).termination(),
             result = listen => result.map_or_else(ended, Some),
         };

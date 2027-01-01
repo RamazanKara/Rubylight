@@ -391,3 +391,87 @@ async fn bulk_parent_binding_checks_identity_address_and_route() {
     }
     assert_eq!(call(&parent, method::IDENTIFY, json!({})).await.status, 200);
 }
+
+#[tokio::test]
+async fn bulk_file_routes_match_paired_https_for_each_role() {
+    use rubylight_native::wire::route::HEADERS;
+    let targets = [
+        ("GET", "/appasset"),
+        ("GET", "/api/native/v1/files/content"),
+        ("POST", "/api/native/v1/files"),
+        ("GET", "/api/native/v1/folders/invalid/content"),
+        ("PUT", "/api/native/v1/folders/invalid/content"),
+        ("GET", "/api/native/v1/dvr/clips/invalid/content"),
+        ("GET", "/api/native/v1/hub/covers/invalid"),
+        ("GET", "/api/v1/clipboard/blob/invalid"),
+        ("POST", "/api/v1/clipboard/blob"),
+        ("POST", "/api/v1/file-transfer/chunk/invalid"),
+        ("GET", "/api/v1/file-transfer/invalid/0"),
+        ("GET", "/actions/clipboard?type=invalid"),
+        ("POST", "/actions/clipboard?type=invalid"),
+    ];
+    for role in ["owner", "guest", "restricted"] {
+        let f = super::parity::role_fixture(role);
+        let (h, client) = setup(&f);
+        let (parent, _guard, hello) = connect(h.endpoint.local_addr().unwrap(), &client).await;
+        let (child, _urgent) = child(&parent, &client, hello.run).await;
+        let https = paired_https::router(f.host.clone(), native_api::router());
+        let long = format!(
+            "/api/native/v1/folders/invalid/content?path={}",
+            "%E8%89%B2".repeat(230)
+        );
+        for (index, (verb, target)) in targets
+            .into_iter()
+            .chain([("GET", long.as_str())])
+            .enumerate()
+        {
+            let route = RouteRequest {
+                verb: verb.into(),
+                target: target.into(),
+                ..Default::default()
+            };
+            assert!(rubylight_native::file::supported(verb, target));
+            assert!(rubylight_native::routes::lookup(verb, target).is_none());
+            let request = Http::builder()
+                .method(verb)
+                .uri(target)
+                .extension(f.connection(true))
+                .extension(tls::ConnectionEnd::default())
+                .header(header::CONTENT_LENGTH, 0)
+                .body(Body::empty())
+                .unwrap();
+            let (parts, expected) = https.clone().oneshot(request).await.unwrap().into_parts();
+            let expected = axum::body::to_bytes(expected, 1 << 20).await.unwrap();
+            let mut file = child.file(&route).await.unwrap();
+            let Response::Answer(status, meta) = file.response().await.unwrap() else {
+                panic!("unexpected credit")
+            };
+            assert_eq!(status, parts.status.as_u16(), "{role} case {index}");
+            let field = |key: &str| parts.headers.get(key).map(|v| v.to_str().unwrap());
+            assert!(
+                meta.kind.as_deref() == field("content-type"),
+                "{role} case {index}"
+            );
+            for name in HEADERS {
+                assert!(
+                    meta.headers
+                        .iter()
+                        .find(|(k, _)| *k == name)
+                        .map(|(_, v)| v.as_str())
+                        == field(name),
+                    "{role} case {index}"
+                );
+            }
+            let mut at = 0;
+            let mut buf = [0; 4096];
+            while let Some(n) = file.read(&mut buf).await.unwrap() {
+                assert!(
+                    expected.get(at..at + n) == Some(&buf[..n]),
+                    "{role} case {index}"
+                );
+                at += n;
+            }
+            assert_eq!(at, expected.len(), "{role} case {index}");
+        }
+    }
+}

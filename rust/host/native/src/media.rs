@@ -1,7 +1,7 @@
 //! Play datagrams on the endpoint socket, scoped to a paired connection.
 mod feedback;
 mod session;
-pub(crate) use session::{Active, Book};
+pub(crate) use session::{Active, Book, Recovery};
 mod packet;
 mod send;
 pub(crate) mod window;

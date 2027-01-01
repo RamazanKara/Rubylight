@@ -2,7 +2,12 @@
 //! attachment on the held session and never replays launch side effects.
 pub(crate) mod plan;
 
-use crate::{device::Device, media::Link, operations::device_key, pairing::json_answer};
+use crate::{
+    device::Device,
+    media::{Link, Recovery},
+    operations::device_key,
+    pairing::json_answer,
+};
 use anyhow::{Context, Result, ensure};
 use butterpollo_media_policy::stream_settings::Negotiated;
 use butterpollo_session::{
@@ -139,23 +144,7 @@ fn run(device: &Device, request: Request) -> Result<Option<Answer>, Failure> {
                     "This action is not a game or desktop launch.",
                 ));
             }
-            let (request, settings) = plan::prepare(&link.hello, &launch)?;
-            let resume = launch.running.is_some();
-            let protocol = Native {
-                device,
-                link,
-                launch,
-                settings,
-            };
-            launch::start_stream(
-                service.h.clone(),
-                device.peer.clone(),
-                request,
-                resume,
-                None,
-                protocol,
-            )
-            .map(Some)
+            play(device, link, launch, None).map(Some)
         }
         method::RESUME => service
             .sessions
@@ -170,11 +159,58 @@ fn run(device: &Device, request: Request) -> Result<Option<Answer>, Failure> {
     }
 }
 
+/// After the shared loss timeout, rejoin only the saved generation. Do
+/// not repeat a replace, a pause request or any other one-shot launch action.
+pub(crate) fn recover(
+    device: &Device,
+    link: &Arc<Link>,
+    saved: Arc<Recovery>,
+) -> Result<Answer, Failure> {
+    let mut launch = api::Launch {
+        app_id: saved.game.as_ref().map_or(0, |g| g.app_id),
+        running: saved.game.clone(),
+        plan: saved.answer.plan.clone(),
+        options: saved.options.clone(),
+        ..Default::default()
+    };
+    launch.plan.revision = 0;
+    launch.options.pause_and_play = None;
+    launch.options.confirm_replace = None;
+    play(device, link, launch, Some(saved))
+}
+
+fn play(
+    device: &Device,
+    link: &Arc<Link>,
+    launch: api::Launch,
+    returning: Option<Arc<Recovery>>,
+) -> Result<Answer, Failure> {
+    let service = &device.service;
+    let (request, settings) = plan::prepare(&link.hello, &launch)?;
+    let resume = launch.running.is_some();
+    let protocol = Native {
+        device,
+        link,
+        launch,
+        settings,
+        returning,
+    };
+    launch::start_stream(
+        service.h.clone(),
+        device.peer.clone(),
+        request,
+        resume,
+        None,
+        protocol,
+    )
+}
+
 struct Native<'a> {
     device: &'a Device,
     link: &'a Arc<Link>,
     launch: api::Launch,
     settings: Negotiated,
+    returning: Option<Arc<Recovery>>,
 }
 
 // The native track receives sealed microphone data under its attachment.
@@ -196,7 +232,7 @@ impl DeviceProtocol for Native<'_> {
     fn transport(&self) -> Transport {
         Transport::Native
     }
-    fn check_turn(&self, h: &Shared, _client: &Client) -> Result<()> {
+    fn check_turn(&self, h: &Shared, client: &Client) -> Result<()> {
         ensure!(
             self.device.viewer() && self.link.live(),
             LaunchRefusal::Unpaired
@@ -207,6 +243,33 @@ impl DeviceProtocol for Native<'_> {
             self.link.current().is_none(),
             LaunchRefusal::Conflict("This connection already has a stream.")
         );
+        if let Some(saved) = &self.returning {
+            let service = &self.device.service;
+            ensure!(
+                service.sessions.holds(saved)
+                    && saved.answer.attachment.owner_revision == h.moves.owner_revision()
+                    && !*service.stopping.borrow(),
+                LaunchRefusal::Conflict(launch::RESUME_GAME_CHANGED)
+            );
+            let sessions = h.sessions.lock().unwrap();
+            let overlaps = |l: &Launch| {
+                if self.launch.plan.pictures.is_empty() {
+                    l.client.uuid == client.uuid
+                        && l.sound_only()
+                        && l.mic_only() == self.launch.plan.microphone
+                } else {
+                    l.role == butterpollo_session::session::Role::Stream
+                }
+            };
+            ensure!(
+                !sessions.pending.values().any(overlaps)
+                    && !sessions
+                        .active
+                        .values()
+                        .any(|s| !s.stopping() && overlaps(&s.launch)),
+                LaunchRefusal::Conflict("Another stream already took this place.")
+            );
+        }
         if let Some(target) = &self.launch.running {
             let current = launch::remote_game(h).map(|game| game_target(h, &game));
             ensure!(
@@ -335,7 +398,8 @@ impl Native<'_> {
             device_key(self.device)?,
             self.link,
             answer,
-            n.client_recv_buf_kib,
+            &self.launch.options,
+            self.returning.as_deref(),
         )?;
         media.register_native(&launch.id, active);
         negotiate::start(h, launch, media, n, "native_play", || {}).await?;

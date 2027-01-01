@@ -36,6 +36,7 @@ pub use discovery::Discovery;
 use forward_loop::{Held, RENEWAL, renew, until_renewal_or_stop};
 pub use forward_loop::{PortForward, port_forward};
 use leases::Mapping;
+pub use leases::WEBRTC_DISCOVERY_PORT;
 #[cfg(test)]
 use leases::{
     GUEST_LEASES, GuestLease, LeaseMethod, LeaseRecord, guest_mappings, mapped_ports, mappings,

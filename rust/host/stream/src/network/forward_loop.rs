@@ -236,6 +236,7 @@ pub fn port_forward(h: Shared, bind: IpAddr) -> Option<PortForward> {
                     upnp,
                     h.guest_net.open(),
                     h.guest_net.internet_wanted(),
+                    h.native_play_port(),
                 );
                 // The cleanup deletes guest ports this host held: a guest link's map requests
                 // wait for it, so its deletes never race them.
@@ -294,7 +295,7 @@ pub fn port_forward(h: Shared, bind: IpAddr) -> Option<PortForward> {
                         next_search = Instant::now();
                     }
                 }
-                // A link made or revoked for the internet: map or unmap the guest ports now.
+                // A guest link or the Play listener changed: renew the desired ports now.
                 () = h.guest_net.mapping_changed() => next_search = Instant::now(),
                 // The start cleanup finished: a guest link asked for meanwhile goes now.
                 () = cleanup_done.notified() => next_search = Instant::now(),

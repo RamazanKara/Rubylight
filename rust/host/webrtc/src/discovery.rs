@@ -16,7 +16,7 @@ use std::{
 };
 
 /// The port every TV sends its broadcast to.
-pub const PORT: u16 = 8000;
+pub use butterpollo_stream::network::WEBRTC_DISCOVERY_PORT as PORT;
 
 /// A datagram longer than this is not a `discover` message.
 const MAX_DATAGRAM: usize = 512;

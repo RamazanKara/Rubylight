@@ -60,6 +60,44 @@ impl HostService {
     }
 }
 
+#[test]
+fn native_play_changes_republish_without_changing_the_rendezvous() {
+    let net = Net::new(2);
+    let play = Arc::new(AtomicU16::new(0));
+    let host = HostService::start_with_play(
+        HostConfig {
+            ports: Ports {
+                http: 47989,
+                ..Ports::default()
+            },
+            service: "127.0.0.1".parse().unwrap(),
+            per_device_source: true,
+            bind: "127.0.0.1:0".parse().unwrap(),
+            local_ipv6: Vec::new(),
+            stun_servers: STUN.iter().map(|s| (*s).to_owned()).collect(),
+            bootstrap: net.bootstrap(),
+        },
+        play.clone(),
+    )
+    .unwrap();
+    host.set_devices(vec![device(&[7; 16], 0)]);
+    for port in [0, 47984, 0] {
+        play.store(port, Ordering::Release);
+        let expected = port != 0;
+        assert_eq!(host.shared.advertised_ports().native, expected);
+        assert!(
+            host.took(
+                20_000,
+                |state| { state.published.as_ref().is_some_and(|p| p.3 == expected) },
+                "0"
+            )
+            .is_some(),
+            "no publication after port changed to {port}"
+        );
+    }
+    host.stop();
+}
+
 /// A device away from home looks up the host's record and stores its own; how long the lookup
 /// took, whether it found the record, and how long after that the host had found the device's.
 fn connect(host: &HostService, bootstrap: Vec<String>, id: &str) -> (Millis, bool, Option<Millis>) {

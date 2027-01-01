@@ -18,6 +18,7 @@ fn ports(held: &Held) -> Ports {
         audio: udp[1],
         control: udp[2],
         mic: udp[3],
+        native: false,
     }
 }
 

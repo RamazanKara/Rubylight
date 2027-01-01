@@ -134,6 +134,9 @@ impl Keys {
     }
 }
 
+/// Trailing TLV extension tag for the native protocol v1 Play UDP port (`base - 5`).
+const EXT_NATIVE_PORT: u8 = 1;
+
 /// The host's ports, which a device binds on loopback for the tunnel.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Ports {
@@ -144,9 +147,16 @@ pub struct Ports {
     pub audio: u16,
     pub control: u16,
     pub mic: u16,
+    /// Whether the host advertises its native protocol v1 Play UDP endpoint (`http - 5`).
+    pub native: bool,
 }
 
 impl Ports {
+    /// Whether the seven Moonlight tunnel ports match, ignoring the native availability hint.
+    pub fn same_tunnel(&self, other: &Self) -> bool {
+        self.list() == other.list()
+    }
+
     fn list(&self) -> [u16; 7] {
         [
             self.http,
@@ -168,6 +178,7 @@ impl Ports {
             audio,
             control,
             mic,
+            native: false,
         }
     }
 }
@@ -221,6 +232,11 @@ pub struct Record {
 
 impl Record {
     pub fn encode(&self) -> Vec<u8> {
+        self.encode_with(rubylight_protocol::native_ports::ENABLED)
+    }
+
+    /// [`Self::encode`] with the native-ports gate toggled explicitly.
+    pub fn encode_with(&self, native_enabled: bool) -> Vec<u8> {
         let mut out = vec![VERSION, self.role as u8];
         out.extend_from_slice(&self.time.to_be_bytes());
         out.extend_from_slice(&self.session);
@@ -248,6 +264,14 @@ impl Record {
                     .list()
                     .iter()
                     .for_each(|port| out.extend_from_slice(&port.to_be_bytes()));
+                if native_enabled
+                    && ports.native
+                    && let Some(port) = rubylight_protocol::native_ports::play_port(ports.http)
+                {
+                    out.push(EXT_NATIVE_PORT);
+                    out.push(2);
+                    out.extend_from_slice(&port.to_be_bytes());
+                }
             }
             None => out.push(0),
         }
@@ -255,6 +279,11 @@ impl Record {
     }
 
     pub fn decode(bytes: &[u8]) -> Option<Self> {
+        Self::decode_with(bytes, rubylight_protocol::native_ports::ENABLED)
+    }
+
+    /// [`Self::decode`] with the native-ports gate toggled explicitly.
+    pub fn decode_with(bytes: &[u8], native_enabled: bool) -> Option<Self> {
         let mut reader = Reader { bytes, at: 0 };
         if reader.byte()? != VERSION {
             return None;
@@ -286,7 +315,7 @@ impl Record {
             }
             endpoints.push(endpoint);
         }
-        let ports = match reader.byte()? {
+        let mut ports = match reader.byte()? {
             0 => None,
             1 => {
                 let mut list = [0u16; 7];
@@ -297,7 +326,37 @@ impl Record {
             }
             _ => return None,
         };
-        // Later versions may append fields; this one reads what it knows.
+        // While off, ignore trailing bytes exactly as older decoders do. While on, accept
+        // exactly one well-formed native TLV matching `http - 5`; any ambiguity or trailing
+        // damage clears native availability while preserving the legacy record.
+        if native_enabled && let Some(ref mut p) = ports {
+            let mut seen_native = 0u8;
+            let mut native_ok = false;
+            let mut damaged = false;
+            while let Some(tag) = reader.byte() {
+                let Some(len) = reader.byte() else {
+                    damaged = true;
+                    break;
+                };
+                let Some(value) = reader.take(usize::from(len)) else {
+                    damaged = true;
+                    break;
+                };
+                if tag == EXT_NATIVE_PORT {
+                    seen_native = seen_native.saturating_add(1);
+                    if len == 2 {
+                        let advertised = u16::from_be_bytes([value[0], value[1]]);
+                        native_ok = seen_native == 1
+                            && rubylight_protocol::native_ports::matches_play_port(
+                                p.http, advertised,
+                            );
+                    } else {
+                        damaged = true;
+                    }
+                }
+            }
+            p.native = !damaged && seen_native == 1 && native_ok;
+        }
         Some(Self {
             role,
             time,
@@ -393,7 +452,78 @@ mod tests {
                 audio: 48000,
                 control: 47999,
                 mic: 48001,
+                native: false,
             }),
+        }
+    }
+
+    #[test]
+    fn native_udp_port_tlv_is_gated_and_strictly_validated() {
+        let off = host_record();
+        let off_bytes = off.encode();
+        // Exact legacy wire tail: flag 1 + 7 big-endian u16 ports (15 bytes), no trailing TLV.
+        let expected_tail: [u8; 15] = [
+            1, // ports present
+            0xbb, 0x75, // http 47989
+            0xbb, 0x70, // https 47984
+            0xbb, 0x8a, // rtsp 48010
+            0xbb, 0x7e, // video 47998
+            0xbb, 0x80, // audio 48000
+            0xbb, 0x7f, // control 47999
+            0xbb, 0x81, // mic 48001
+        ];
+        assert!(off_bytes.ends_with(&expected_tail));
+        assert_eq!(Record::decode(&off_bytes), Some(off.clone()));
+
+        let mut on = off.clone();
+        on.ports.as_mut().unwrap().native = true;
+        // While off: encoder omits the TLV even if native is true, and decoder ignores it.
+        assert_eq!(on.encode(), off_bytes);
+        let on_bytes = on.encode_with(true);
+        assert_eq!(&on_bytes[..off_bytes.len()], off_bytes.as_slice());
+        assert_eq!(&on_bytes[off_bytes.len()..], &[1, 2, 0xbb, 0x70]); // tag=1, len=2, 47984
+        assert_eq!(Record::decode(&on_bytes), Some(off.clone()));
+        assert_eq!(Record::decode_with(&on_bytes, true), Some(on.clone()));
+        assert!(off.ports.unwrap().same_tunnel(&on.ports.unwrap()));
+
+        // Changed base port (48989 -> Play UDP 48984 = 0xbf58).
+        let mut moved = off;
+        moved.ports = Some(Ports {
+            http: 48989,
+            https: 48984,
+            rtsp: 49010,
+            video: 48998,
+            audio: 49000,
+            control: 48999,
+            mic: 49002,
+            native: true,
+        });
+        let moved_bytes = moved.encode_with(true);
+        assert!(moved_bytes.ends_with(&[1, 2, 0xbf, 0x58]));
+        assert_eq!(Record::decode_with(&moved_bytes, true), Some(moved.clone()));
+
+        // Well-formed unknown trailing TLV tags are skipped without clearing native availability.
+        let mut with_unknown = moved_bytes.clone();
+        with_unknown.extend_from_slice(&[99, 3, 1, 2, 3]);
+        assert!(Record::decode_with(&with_unknown, true).unwrap().ports.unwrap().native);
+
+        // Duplicates, mismatch, zero, wrong TLV length, and trailing truncation all clear native
+        // availability while keeping the legacy record intact.
+        let cases: &[(&str, &[u8])] = &[
+            ("duplicate", &[1, 2, 0xbb, 0x70, 1, 2, 0xbb, 0x70]),
+            ("mismatch", &[1, 2, 0x30, 0x39]), // 12345 != 47984
+            ("zero", &[1, 2, 0x00, 0x00]),
+            ("wrong_len", &[1, 1, 0x42]),
+            ("valid_then_wrong_len", &[1, 2, 0xbb, 0x70, 1, 1, 0x42]),
+            ("valid_then_truncated_tag", &[1, 2, 0xbb, 0x70, 99]),
+            ("valid_then_truncated_val", &[1, 2, 0xbb, 0x70, 99, 4, 1, 2]),
+        ];
+        for (name, tail) in cases {
+            let mut buf = off_bytes.clone();
+            buf.extend_from_slice(tail);
+            let decoded = Record::decode_with(&buf, true).expect(name);
+            assert!(!decoded.ports.unwrap().native, "{name}");
+            assert_eq!(decoded.ports.unwrap().http, 47989, "{name}");
         }
     }
 

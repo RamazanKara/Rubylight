@@ -760,22 +760,9 @@ async fn run_logged(
         Arc::new(WebRtcRuntime::install(&h, Some(media.clone())));
     let mut tasks = tokio::task::JoinSet::new();
     let gamestream = GamestreamState::new(h.clone());
-    let _native = butterpollo_native::configured_port(&h, ports.http).and_then(|port| {
-        let start = || {
-            let socket = network::udp((bind, port).into())?;
-            let routes = native_api::router().merge(nvhttp::native_page_routes(gamestream.clone()));
-            butterpollo_native::listen(
-                h.clone(),
-                socket,
-                Arc::new(()),
-                paired_https::router(h.clone(), routes),
-            )
-        };
-        start()
-            .inspect_err(|error| {
-                tracing::warn!(%error, port, "Nightjar will use HTTPS on this PC");
-            })
-            .ok()
+    let native = butterpollo_native::start_play(&h, bind, ports.http, || {
+        let routes = native_api::router().merge(nvhttp::native_page_routes(gamestream.clone()));
+        paired_https::router(h.clone(), routes)
     });
     for (port, https, web) in [
         (ports.http, false, false),
@@ -886,6 +873,13 @@ async fn run_logged(
             host_warnings::watch_firewall(
                 &h.warnings,
                 || {
+                    #[cfg(not(target_os = "macos"))]
+                    let found = butterpollo_win_io::firewall::problems_with_play(
+                        &program,
+                        ports.http,
+                        h.native_play_port() == Some(ports.https),
+                    )?;
+                    #[cfg(target_os = "macos")]
                     let found = butterpollo_win_io::firewall::problems(&program, ports.http)?;
                     #[cfg(windows)]
                     let warnings = host_warnings::firewall(
@@ -1054,6 +1048,7 @@ async fn run_logged(
     // peer still held; the clients told above detach theirs already.
     h.usb.disable();
     h.stop.store(true, Ordering::Release);
+    drop(native);
     h.rehearsal_note.host_stops();
     h.encoder_starts.host_stops();
     // A background game closes with its own Windows session, which can take longer than the

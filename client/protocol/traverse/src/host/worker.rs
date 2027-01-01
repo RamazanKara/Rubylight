@@ -178,6 +178,7 @@ impl HostService {
             let published = state.published.as_ref();
             published.is_none_or(|(at_window, ..)| at_window + 1 < window)
         });
+        let native = self.shared.advertised_ports().native;
         let publish: Vec<(String, Keys)> = devices
             .iter()
             .filter(|state| {
@@ -185,11 +186,12 @@ impl HostService {
                     && state.publish_retry_at.is_none_or(|at| now >= at)
                     && match &state.published {
                         None => true,
-                        Some((at_window, at, endpoints)) => {
+                        Some((at_window, at, endpoints, advertised)) => {
                             // Saturating: a publication that ended after `now` was taken.
                             *at_window != window
                                 || now.saturating_sub(*at) > PUBLISH_EVERY
                                 || *endpoints != public
+                                || *advertised != native
                         }
                     }
             })
@@ -302,6 +304,7 @@ impl HostService {
             let unix = node.unix();
             let window = record::window(unix);
             let now = node.now();
+            let ports = self.shared.advertised_ports();
             let record = Record {
                 role: Role::Host,
                 time: unix,
@@ -309,14 +312,14 @@ impl HostService {
                 peer_session: [0; 16],
                 nat,
                 endpoints: public.clone(),
-                ports: Some(self.shared.config.ports),
+                ports: Some(ports),
             };
             let value = record.stored_value(&keys, crate::crypto::random());
             let confirmed = node.put(&target(unix), &value);
             let mut devices = self.shared.devices.lock().unwrap();
             if let Some(state) = devices.iter_mut().find(|state| state.device.id == id) {
                 if confirmed > 0 {
-                    state.published = Some((window, now, public.clone()));
+                    state.published = Some((window, now, public.clone(), ports.native));
                     state.publish_retry_at = None;
                     state.publish_failures = 0;
                 } else {

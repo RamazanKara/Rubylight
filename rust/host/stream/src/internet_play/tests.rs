@@ -533,3 +533,118 @@ fn the_network_reply_says_when_joined_networks_are_still_pending() {
     add_network_status(&mut only_online, ready.clone(), joined, false);
     assert_eq!(only_online, json!({"networks": ready}));
 }
+
+#[test]
+fn native_port_in_internet_play_records_requires_bound_matching_port() {
+    for (cfg, expected_native) in [("", 47984u16), ("port = 48989\n", 48984u16)] {
+        let config = Config::parse(cfg).unwrap();
+        // Unbound (None) never advertises native even when the gate is on.
+        let unbound = ports(&config, None).unwrap();
+        assert!(!unbound.native);
+        assert!(ports_json(unbound).get("native").is_none());
+        if cfg.is_empty() {
+            let legacy = json!({
+                "http": 47989, "https": 47984, "rtsp": 48010, "video": 47998,
+                "audio": 48000, "control": 47999, "mic": 48002
+            });
+            assert_eq!(ports_json(unbound).to_string(), legacy.to_string());
+        }
+
+        // Mismatched port is ignored.
+        let mismatch = ports(&config, Some(12345)).unwrap();
+        assert!(!mismatch.native);
+        assert!(ports_json(mismatch).get("native").is_none());
+
+        // Bound matching port advertises native at base - 5.
+        let bound = ports(&config, Some(expected_native)).unwrap();
+        assert!(bound.native);
+        assert_eq!(ports_json(bound)["native"], json!(expected_native));
+    }
+}
+
+#[test]
+fn failed_or_renumbered_native_udp_does_not_hide_moonlight_route() {
+    let moonlight = [
+        ("TCP", 47989u16),
+        ("TCP", 47984),
+        ("TCP", 48010),
+        ("UDP", 47998),
+        ("UDP", 47999),
+        ("UDP", 48000),
+    ]
+    .into_iter()
+    .map(|(protocol, port)| PortState {
+        protocol: protocol.into(),
+        port,
+        external: Some(port),
+        reason: None,
+    })
+    .collect::<Vec<_>>();
+
+    // All Moonlight ports + Play UDP mapped 1:1 -> both Moonlight and native are reachable.
+    let mut all_ok = moonlight.clone();
+    all_ok.push(PortState {
+        protocol: "UDP".into(),
+        port: 47984,
+        external: Some(47984),
+        reason: None,
+    });
+    let both_ok = MappingStatus {
+        mapped: all_ok,
+        ..Default::default()
+    };
+    assert!(mapped_ports(&both_ok, 47984));
+    assert!(native_mapped_port(&both_ok, Some(47984)));
+    assert!(!native_mapped_port(&both_ok, None));
+
+    // Play UDP refused while all Moonlight ports succeeded -> Moonlight stays reachable,
+    // native reports false, and the console MappingStatus keeps the failure visible.
+    let refused = MappingStatus {
+        mapped: moonlight.clone(),
+        failed: vec![PortState {
+            protocol: "UDP".into(),
+            port: 47984,
+            external: None,
+            reason: Some("the router refused the mapping".into()),
+        }],
+        ..Default::default()
+    };
+    assert!(mapped_ports(&refused, 47984));
+    assert!(!native_mapped_port(&refused, Some(47984)));
+    assert_eq!(refused.failed.len(), 1);
+
+    // Play UDP renumbered while all Moonlight ports kept their numbers -> Moonlight stays
+    // reachable, native reports false, and the console sees the renumbered external port.
+    let mut renumbered_list = moonlight.clone();
+    renumbered_list.push(PortState {
+        protocol: "UDP".into(),
+        port: 47984,
+        external: Some(57984),
+        reason: None,
+    });
+    let renumbered = MappingStatus {
+        mapped: renumbered_list,
+        ..Default::default()
+    };
+    assert!(mapped_ports(&renumbered, 47984));
+    assert!(!native_mapped_port(&renumbered, Some(47984)));
+
+    // A Moonlight port failure still clears mapped_ports even if Play UDP succeeded.
+    let moonlight_failed = MappingStatus {
+        mapped: vec![PortState {
+            protocol: "UDP".into(),
+            port: 47984,
+            external: Some(47984),
+            reason: None,
+        }],
+        failed: vec![PortState {
+            protocol: "TCP".into(),
+            port: 47989,
+            external: None,
+            reason: Some("the router refused the mapping".into()),
+        }],
+        ..Default::default()
+    };
+    assert!(!mapped_ports(&moonlight_failed, 47984));
+    assert!(native_mapped_port(&moonlight_failed, Some(47984)));
+}

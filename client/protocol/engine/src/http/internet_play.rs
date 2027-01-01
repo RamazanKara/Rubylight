@@ -31,6 +31,8 @@ pub struct InternetPlay {
     pub external_ipv4: Option<Ipv4Addr>,
     /// Every streaming port is forwarded under its own number.
     pub mapped_ports: bool,
+    /// Native protocol v1 Play UDP port (`http - 5`) is forwarded under its own number.
+    pub native_mapped_port: bool,
     /// The host's global IPv6 addresses, when it listens on IPv6.
     pub ipv6: Vec<Ipv6Addr>,
     pub ports: Ports,
@@ -86,6 +88,10 @@ fn optional_port(ports: &Value, name: &str) -> Result<u16, HostApiError> {
 /// no longer says so, the fresh reply replaces them, including when a network was removed. An
 /// older host without the fields replaces as before.
 pub fn merge_pending_networks(previous: Option<&str>, fresh: String) -> String {
+    merge_pending_with(previous, fresh, rubylight_protocol::native_ports::ENABLED)
+}
+
+fn merge_pending_with(previous: Option<&str>, fresh: String, native_enabled: bool) -> String {
     let Ok(Value::Object(mut next)) = serde_json::from_str::<Value>(&fresh) else {
         return fresh;
     };
@@ -133,8 +139,35 @@ pub fn merge_pending_networks(previous: Option<&str>, fresh: String) -> String {
             }
         }
     }
+    // A Value keeps the last duplicate. Never turn ambiguous raw input into a valid
+    // advertisement by writing that last value back to the device store.
+    if native_enabled && !has_native_play(&fresh) {
+        if let Some(Value::Object(ports)) = next.get_mut("ports") {
+            ports.remove("native");
+        }
+        next.remove("nativeMappedPort");
+    }
     next.insert("networks".into(), Value::Array(old));
     Value::Object(next).to_string()
+}
+
+/// Derive rejects duplicate known fields while ignoring unrelated extensions.
+/// This second read only decides native availability, never legacy acceptance.
+fn has_native_play(json: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Reply {
+        ports: Play,
+        #[serde(rename = "nativeMappedPort")]
+        _mapped: Option<serde::de::IgnoredAny>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Play {
+        http: u16,
+        native: u16,
+    }
+    serde_json::from_str::<Reply>(json).is_ok_and(|reply| {
+        rubylight_protocol::native_ports::matches_play_port(reply.ports.http, reply.ports.native)
+    })
 }
 
 impl InternetPlay {
@@ -153,6 +186,11 @@ impl InternetPlay {
 
     /// A reply body. A version other than 1 is [`HostApiError::UnsupportedVersion`].
     pub fn parse(json: &str) -> Result<Self, HostApiError> {
+        Self::parse_with(json, rubylight_protocol::native_ports::ENABLED)
+    }
+
+    /// [`Self::parse`] with the native-ports gate toggled explicitly.
+    pub fn parse_with(json: &str, native_enabled: bool) -> Result<Self, HostApiError> {
         if json.len() > MAX_INTERNET_PLAY_BYTES {
             return Err(invalid());
         }
@@ -168,6 +206,7 @@ impl InternetPlay {
         }
         let flag = |name: &str| root.get(name).and_then(Value::as_bool).unwrap_or(false);
         let ports = root.get("ports").ok_or_else(invalid)?;
+        let native = native_enabled && has_native_play(json);
         let ports = Ports {
             http: port(ports, "http")?,
             https: port(ports, "https")?,
@@ -176,6 +215,7 @@ impl InternetPlay {
             audio: port(ports, "audio")?,
             control: port(ports, "control")?,
             mic: optional_port(ports, "mic")?,
+            native,
         };
         let strings = |name: &str| -> Vec<String> {
             root.get(name)
@@ -200,6 +240,7 @@ impl InternetPlay {
             port_mapping: flag("portMapping"),
             external_ipv4: text("externalIpv4").and_then(|ip| ip.parse().ok()),
             mapped_ports: flag("mappedPorts"),
+            native_mapped_port: native && flag("nativeMappedPort"),
             ipv6: strings("ipv6")
                 .iter()
                 .filter_map(|ip| ip.parse().ok())
@@ -447,5 +488,139 @@ mod tests {
             None
         );
         assert!(InternetPlay::parse(&old_host).unwrap().networks.is_empty());
+    }
+
+    #[test]
+    fn native_udp_port_in_internet_play_reply_is_gated_and_strictly_validated() {
+        let off = InternetPlay::parse(REPLY).unwrap();
+        assert!(!off.ports.native);
+        assert!(!off.native_mapped_port);
+
+        // While off: unknown-field behavior preserves replies with valid, bad, or out-of-range
+        // "native" values and ignores "nativeMappedPort".
+        for extra in [
+            r#","native":47984"#,
+            r#","native":12345"#,
+            r#","native":70000"#,
+            r#","native":"bad""#,
+            r#","native":47984,"native":47984"#,
+        ] {
+            let body = REPLY
+                .replace(
+                    r#""mappedPorts":true"#,
+                    r#""mappedPorts":true,"nativeMappedPort":true"#,
+                )
+                .replace(r#""mic":48002}"#, &format!(r#""mic":48002{extra}}}"#));
+            let parsed = InternetPlay::parse(&body).expect(extra);
+            assert!(!parsed.ports.native, "{extra}");
+            assert!(!parsed.native_mapped_port, "{extra}");
+            assert!(parsed.mapped_ports, "{extra}");
+        }
+
+        // While on: a single matching "native" hint (default and changed base port) is accepted,
+        // and "nativeMappedPort" is parsed independently of legacy "mappedPorts".
+        let on_body = REPLY
+            .replace(
+                r#""mappedPorts":true"#,
+                r#""mappedPorts":true,"nativeMappedPort":false"#,
+            )
+            .replace(r#""mic":48002}"#, r#""mic":48002,"native":47984}"#);
+        let on = InternetPlay::parse_with(&on_body, true).unwrap();
+        assert!(on.ports.native);
+        assert!(on.mapped_ports);
+        assert!(!on.native_mapped_port);
+        assert!(on.ports.same_tunnel(&off.ports));
+
+        let moved_body = REPLY
+            .replace(r#""mappedPorts":true"#, r#""mappedPorts":true,"nativeMappedPort":true"#)
+            .replace(
+                r#""http":47989,"https":47984,"rtsp":48010,"video":47998,"audio":48000,"control":47999,"mic":48002}"#,
+                r#""http":48989,"https":48984,"rtsp":49010,"video":48998,"audio":49000,"control":48999,"mic":49002,"native":48984}"#,
+            );
+        let moved = InternetPlay::parse_with(&moved_body, true).unwrap();
+        assert!(moved.ports.native);
+        assert!(moved.native_mapped_port);
+
+        // While on: duplicates, mismatch, zero, out-of-range, or wrong-type "native" values clear
+        // native availability while preserving the legacy route.
+        for extra in [
+            r#","native":12345"#,
+            r#","native":0"#,
+            r#","native":70000"#,
+            r#","native":"bad""#,
+            r#","native":null"#,
+            r#","native":12345,"native":47984"#,
+            r#","native":47984,"native":47984"#,
+        ] {
+            let body = REPLY.replace(r#""mic":48002}"#, &format!(r#""mic":48002{extra}}}"#));
+            let parsed = InternetPlay::parse_with(&body, true).expect(extra);
+            assert!(!parsed.ports.native, "{extra}");
+            assert_eq!(parsed.ports.http, 47989, "{extra}");
+            assert!(parsed.mapped_ports, "{extra}");
+        }
+    }
+
+    #[test]
+    fn native_duplicates_stay_unavailable_after_a_pending_network_merge() {
+        let old = r#"{"networks":[{"id":"a","address":"192.0.2.1:47998"}]}"#;
+        for extra in [
+            r#""native":1,"native":47984"#,
+            r#""http":47989,"native":47984"#,
+            r#""native":47984},"ports":{"http":47989,"https":47984,"rtsp":48010,"video":47998,"control":47999,"audio":48000,"native":47984"#,
+            r#""native":"47984""#,
+            r#""native":null"#,
+            r#""other":1"#,
+        ] {
+            let raw = REPLY
+                .replace(
+                    r#""version":1"#,
+                    r#""version":1,"networksPending":true,"nativeMappedPort":true"#,
+                )
+                .replace(r#""mic":48002"#, extra);
+            let off = merge_pending_networks(Some(old), raw.clone());
+            let mut legacy: Value = serde_json::from_str(&raw).unwrap();
+            legacy["networks"] = serde_json::from_str::<Value>(old).unwrap()["networks"].clone();
+            assert_eq!(off, legacy.to_string());
+            let merged = merge_pending_with(Some(old), raw.clone(), true);
+            assert!(merged.contains(r#""networks":["#));
+            assert!(!merged.contains("native"));
+            for text in [raw, merged] {
+                let read = InternetPlay::parse_with(&text, true).unwrap();
+                assert!(!read.ports.native && !read.native_mapped_port);
+                assert!(read.mapped_ports);
+            }
+        }
+        let raw = REPLY
+            .replace(
+                r#""version":1"#,
+                r#""networksPending":true,"nativeMappedPort":true,"version":1"#,
+            )
+            .replace(
+                r#""http":47989"#,
+                r#""native":47984,"future":{"x":null},"http":47989"#,
+            );
+        let merged = merge_pending_with(Some(old), raw, true);
+        let read = InternetPlay::parse_with(&merged, true).unwrap();
+        assert!(read.ports.native && read.native_mapped_port);
+    }
+
+    #[test]
+    fn legacy_reader_keeps_the_same_rules_with_or_without_native() {
+        for enabled in [false, true] {
+            for mic in ["", r#","mic":null"#, r#","mic":0"#] {
+                let raw = REPLY
+                    .replace(r#","mic":48002"#, mic)
+                    .replace(r#""version":1"#, r#""future":[null,"2"],"version":1"#);
+                assert_eq!(
+                    InternetPlay::parse_with(&raw, enabled).unwrap().ports.mic,
+                    0
+                );
+            }
+            for bad in [r#""47989""#, "null"] {
+                assert!(InternetPlay::parse_with(&REPLY.replace("47989", bad), enabled).is_err());
+            }
+        }
+        let raw = REPLY.replace(r#""mic":48002"#, r#""native":1,"native":47984"#);
+        assert_eq!(merge_pending_networks(None, raw.clone()), raw);
     }
 }

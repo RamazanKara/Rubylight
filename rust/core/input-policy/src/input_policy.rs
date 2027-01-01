@@ -280,6 +280,7 @@ pub struct Policy {
     pub always_send_scancodes: bool,
     pub high_resolution_scrolling: bool,
     pub forward_rumble: bool,
+    pub dualsense_rumble: bool,
     pub auto_dualsense_features: bool,
     /// Percent of axis travel that simulates stick touch on a Steam Controller.
     pub steam_stick_touch_threshold: u8,
@@ -376,6 +377,7 @@ impl Policy {
             always_send_scancodes: config.boolean("always_send_scancodes", true),
             high_resolution_scrolling: config.boolean("high_resolution_scrolling", true),
             forward_rumble: config.boolean("forward_rumble", true),
+            dualsense_rumble: config.boolean("dualsense_rumble", true),
             auto_dualsense_features: config.auto_dualsense_features(),
             steam_stick_touch_threshold: config.steam_stick_touch_threshold(),
             ds4_back_as_touchpad_click: config.boolean("ds4_back_as_touchpad_click", true),

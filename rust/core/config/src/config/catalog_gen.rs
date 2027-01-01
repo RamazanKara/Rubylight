@@ -67,6 +67,7 @@ pub const OVERRIDE_ALLOWED: &[&str] = &[
     "couch_menu_corner_hold_ms",
     "couch_menu_keyboard_chord",
     "couch_menu_text_scale",
+    "dualsense_rumble",
     "audio_haptics",
     "audio_haptics_strength",
     "audio_sink",

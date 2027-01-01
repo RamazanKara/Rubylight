@@ -1,4 +1,6 @@
 {
+"DualSense vibration on other controllers": "Vibrations DualSense sur les autres manettes",
+"Some games send their vibration only to a DualSense. Turns it into ordinary vibration for controllers that can't play it.": "Certains jeux envoient les vibrations uniquement à une DualSense. Cette option les convertit en vibrations classiques pour les manettes qui ne peuvent pas les reproduire.",
 "\n\nOther saved permissions include ": "\n\nAutres autorisations enregistrées : ",
 " Restored devices need new approval for Work access.": " Les appareils restaurés ont besoin d’une nouvelle approbation pour l’accès à Travail.",
 " of {value}": " de {value}",

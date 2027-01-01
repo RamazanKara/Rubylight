@@ -1,0 +1,1 @@
+- Games that send vibration through DualSense audio now give ordinary rumble on the Steam Deck’s built-in controls and other rumble controllers when you select DualSense (USB/IP). Turn off **DualSense vibration on other controllers** to keep only the game’s direct rumble.

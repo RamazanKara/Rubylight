@@ -214,6 +214,15 @@ impl<H: Importer, S: Slot> DualSensePad<H, S> {
         let export = Export::listen(device, dualsense::REPORT_PERIOD).unwrap();
         Self::fixture(slot, Some(export), audio_ready)
     }
+    /// Feed actuator audio through the same endpoint as the virtual USB driver.
+    #[cfg(any(test, feature = "test-internals"))]
+    pub fn actuator_hit(&self) {
+        use crate::usbip::Device;
+        let samples = [0, 0, 0, 0, 0, 70, 0, 70].repeat(48);
+        self.export.as_ref().unwrap().with(|pad| {
+            pad.iso(1, false, &samples, samples.len()).unwrap();
+        });
+    }
     /// The battery byte of the report Windows reads, asked for as its HID driver does.
     #[cfg(any(test, feature = "test-internals"))]
     pub fn battery(&self) -> u8 {
@@ -307,6 +316,28 @@ impl<H: Importer, S: Slot> DualSensePad<H, S> {
             .as_ref()
             .map(|e| e.with(DualSense::take_feedback))
             .unwrap_or_default()
+    }
+    pub fn feedback_with_policy(
+        &self,
+        policy: &crate::input_policy::Policy,
+    ) -> Vec<(u16, Vec<u8>)> {
+        self.export
+            .as_ref()
+            .map(|e| {
+                e.with(|pad| {
+                    pad.feedback_at(
+                        std::time::Instant::now(),
+                        policy.forward_rumble,
+                        policy.dualsense_rumble,
+                    )
+                })
+            })
+            .unwrap_or_default()
+    }
+    pub fn converting(&self) -> bool {
+        self.export
+            .as_ref()
+            .is_some_and(|e| e.with(|pad| pad.converting()))
     }
     pub fn haptics(&self) -> Vec<haptics::Frame> {
         self.export

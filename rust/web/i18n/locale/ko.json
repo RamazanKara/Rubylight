@@ -1,4 +1,6 @@
 {
+"DualSense vibration on other controllers": "다른 컨트롤러에서 DualSense 진동 사용",
+"Some games send their vibration only to a DualSense. Turns it into ordinary vibration for controllers that can't play it.": "일부 게임은 DualSense에만 진동을 보냅니다. 이 진동을 재현할 수 없는 컨트롤러에서는 일반 진동으로 변환합니다.",
 "\n\nOther saved permissions include ": "저장된 다른 권한:",
 " Restored devices need new approval for Work access.": "복원된 기기의 업무 접근 권한은 새로 승인해야 합니다.",
 " of {value}": "({value})",

@@ -1,4 +1,6 @@
 {
+"DualSense vibration on other controllers": "他のコントローラーでのDualSenseの振動",
+"Some games send their vibration only to a DualSense. Turns it into ordinary vibration for controllers that can't play it.": "ゲームによってはDualSenseにしか振動を送りません。その振動を再現できないコントローラー向けに通常の振動に変換します。",
 "\n\nOther saved permissions include ": "\n\nその他の保存済みの権限: ",
 " Restored devices need new approval for Work access.": "復元したデバイスには、仕事へのアクセスの新しい承認が必要です。",
 " of {value}": "（{value}）",

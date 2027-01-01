@@ -138,7 +138,8 @@ impl Pads<WaitSource> for Gamepads {
         Gamepads::motion_rate_hz(self, id)
     }
     fn plugged(&self) -> bool {
-        !self.active.is_empty()
+        self.converted_stops != 0
+            || !self.active.is_empty()
             || !self.decks.is_empty()
             || !self.dualsenses.is_empty()
             || !self.switch2s.is_empty()

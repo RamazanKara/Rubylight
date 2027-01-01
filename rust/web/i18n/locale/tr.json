@@ -1,4 +1,6 @@
 {
+"DualSense vibration on other controllers": "Diğer kontrolcülerde DualSense titreşimi",
+"Some games send their vibration only to a DualSense. Turns it into ordinary vibration for controllers that can't play it.": "Bazı oyunlar titreşimi yalnızca DualSense'e gönderir. Bu seçenek, bu titreşimi üretemeyen kontrolcüler için onu normal titreşime dönüştürür.",
 "\n\nOther saved permissions include ": "\n\nDiğer kayıtlı izinler: ",
 " Restored devices need new approval for Work access.": " Geri yüklenen cihazların İş erişimi için yeniden onay gerekir.",
 " of {value}": " ({value})",

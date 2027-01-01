@@ -181,6 +181,8 @@ pub struct Gamepads {
     usb_lost_at: BTreeMap<u16, Instant>,
     /// Controllers that lost their pad so, whose client is still to be told to stop rumbling.
     usb_stopped: Vec<u16>,
+    /// A converted hit must stop even if the last USB controller left before its next poll.
+    converted_stops: u16,
     /// The battery state and percentage each controller's client last reported. Clients report
     /// a change only, so a pad made later gets it from here ([`Gamepads::restore_battery`]).
     batteries: BTreeMap<u16, (u8, u8)>,
@@ -284,6 +286,12 @@ fn spawn_usb_detach<T: Send + 'static>(
 impl Gamepads {
     pub(super) fn detach_usb_pad<T: Send + 'static>(&mut self, id: u16, pad: T) {
         spawn_usb_detach(&mut self.detaching, id, pad);
+    }
+    fn detach_dualsense(&mut self, id: u16, pad: UsbDualSense) {
+        if pad.converting() {
+            self.converted_stops |= 1 << id;
+        }
+        self.detach_usb_pad(id, pad);
     }
     pub(super) fn wait_detach(&mut self, target: Option<u16>) {
         let mut keep = Vec::new();
@@ -441,6 +449,7 @@ impl Gamepads {
             usb_checked_at: None,
             usb_lost_at: BTreeMap::new(),
             usb_stopped: Vec::new(),
+            converted_stops: 0,
             batteries: BTreeMap::new(),
             identities: BTreeMap::new(),
             warnings,
@@ -486,7 +495,13 @@ impl Gamepads {
             .fold(0u16, |mask, i| mask | (1 << i))
             & !active;
         retain_usb_pads(&mut self.decks, active, &mut self.detaching);
-        retain_usb_pads(&mut self.dualsenses, active, &mut self.detaching);
+        for id in 0..16 {
+            if left_mask & (1 << id) != 0
+                && let Some(pad) = self.dualsenses.remove(&id)
+            {
+                self.detach_dualsense(id, pad);
+            }
+        }
         retain_usb_pads(&mut self.switch2s, active, &mut self.detaching);
         #[cfg(windows)]
         {
@@ -680,7 +695,7 @@ impl Gamepads {
                         self.detach_usb_pad(id, pad);
                     }
                     if let Some(pad) = self.dualsenses.remove(&id) {
-                        self.detach_usb_pad(id, pad);
+                        self.detach_dualsense(id, pad);
                     }
                     self.cancel_attach(attach::AttachKind::Deck, id);
                     self.cancel_attach(attach::AttachKind::DualSense, id);
@@ -1322,9 +1337,11 @@ impl Gamepads {
     }
     /// Whether a plugged pad's feedback request has completed.
     pub(super) fn feedback_ready(&self) -> bool {
-        self.active
-            .values()
-            .any(|&global| self.backend.feedback_ready(u32::from(global)))
+        self.converted_stops != 0
+            || self
+                .active
+                .values()
+                .any(|&global| self.backend.feedback_ready(u32::from(global)))
     }
     /// Feedback reports read from the driver since the last call.
     pub(super) fn take_feedback_drained(&mut self) -> usize {

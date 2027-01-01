@@ -483,6 +483,9 @@ impl DualSense {
     pub fn take_feedback(&mut self) -> Vec<(u16, Vec<u8>)> {
         self.feedback_at(Instant::now(), true, true)
     }
+    pub(super) fn converting(&self) -> bool {
+        self.fallback.active()
+    }
     pub(super) fn feedback_at(
         &mut self,
         now: Instant,

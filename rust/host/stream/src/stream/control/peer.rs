@@ -368,13 +368,15 @@ impl ControlPeer {
         s: &Session,
         kind: u16,
         payload: &[u8],
-    ) {
-        if let Ok(message) = self.encrypt(s, kind, payload) {
-            let _ = host.peer_mut(peer).send(
-                haptics::CHANNEL,
-                &Packet::new(message, PacketKind::AlwaysUnreliable { sequenced: true }),
-            );
-        }
+    ) -> bool {
+        self.encrypt(s, kind, payload).is_ok_and(|message| {
+            host.peer_mut(peer)
+                .send(
+                    haptics::CHANNEL,
+                    &Packet::new(message, PacketKind::AlwaysUnreliable { sequenced: true }),
+                )
+                .is_ok()
+        })
     }
 
     pub(in crate::stream) fn encrypt(

@@ -1,4 +1,6 @@
 {
+"DualSense vibration on other controllers": "Вібрація DualSense на інших контролерах",
+"Some games send their vibration only to a DualSense. Turns it into ordinary vibration for controllers that can't play it.": "Деякі ігри надсилають вібрацію лише на DualSense. Для контролерів, які не можуть її відтворити, цей параметр перетворює її на звичайну вібрацію.",
 "\n\nOther saved permissions include ": "\n\nІнші збережені дозволи: ",
 " Restored devices need new approval for Work access.": " Відновлені пристрої потребують нового дозволу на доступ до розділу «Робота».",
 " of {value}": " «{value}»",

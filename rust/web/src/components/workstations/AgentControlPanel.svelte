@@ -59,7 +59,7 @@
         <p>
           {#if visibleAgent.awaiting_approval}
             {visibleAgent.signed_in ? 'Use the signed-in desktop?' : 'Use the separate display?'}
-            {#if visibleAgent.reason}<q>{visibleAgent.reason}</q>{/if}
+            {#if visibleAgent.reason}“<bdi>{visibleAgent.reason}</bdi>”{/if}
             For up to one hour the assistant could see the screen, click, type, open files or send messages.
             Pictures may go to its provider. Press <kbd>{visibleAgent.hotkey}</kbd> to take over.
             <Button size="sm" href="/settings/assistant">Review</Button>

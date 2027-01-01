@@ -43,7 +43,7 @@
   <h3 id="try-asking">Try asking</h3>
   <div class="card">
     {#each ['Why does my stream stutter?', ...(status.separate_available && status.target !== 'desktop' ? ['Fill in the test form on my separate display.'] : [])] as prompt (prompt)}
-      <div class="row"><q>{prompt}</q><CopyButton label={`Copy “${prompt}”`} value={prompt} what="Question" /></div>
+      <div class="row"><span>“<bdi>{prompt}</bdi>”</span><CopyButton label={`Copy “${prompt}”`} value={prompt} what="Question" /></div>
     {/each}
   </div>
 </section>
@@ -57,6 +57,6 @@
   .row, .card > p { padding: var(--space-3) var(--space-4); }
   .row { justify-content: space-between; }
   .row + .row { border-top: 1px solid var(--line); }
-  .row q { flex: 1; }
+  .row > span { flex: 1; }
   .hint, .connected { color: var(--muted); font-size: var(--text-sm); }
 </style>

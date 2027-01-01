@@ -449,6 +449,15 @@
 <Toaster />
 
 <style>
+  :global(body:has([data-screen-control]))::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    pointer-events: none;
+    border: 2px solid var(--ok);
+  }
+
   .skip-link {
     position: fixed;
     z-index: var(--z-skip);

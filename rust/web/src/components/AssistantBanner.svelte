@@ -41,7 +41,7 @@
   live
 >
   {#if control}
-    {timeLeft(control.remaining_seconds)} left · Press <kbd>{control.hotkey}</kbd> to take over.
+    <span data-screen-control></span>{timeLeft(control.remaining_seconds)} left · Press <kbd>{control.hotkey}</kbd> to take over.
   {:else if grant}
     {timeLeft(grant.remaining_seconds)} left{grant.rights.log ? ' · Filtered logs' : ''}{grant.rights.suggest ? ' · Suggestions' : ''}
   {/if}

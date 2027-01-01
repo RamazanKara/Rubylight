@@ -162,7 +162,7 @@
         {@const askedId = untrack(() => asked.id)}
         <div class="ask" role="group" aria-labelledby="measure-question">
           <h3 id="measure-question">Read stream measurements?</h3>
-          <p><q>{asked.client || 'An assistant'}</q> says <q>{asked.reason || 'No reason given'}</q></p>
+          <p>“<bdi>{asked.client || 'An assistant'}</bdi>” says “<bdi>{asked.reason || 'No reason given'}</bdi>”</p>
           <p>For one hour it can read measurements, stream settings, hardware details and recent stream history. It cannot see the screen, type, click or change a setting. Logs and suggestions are off.</p>
           <p class="sub">What it reads may go to its provider.</p>
           <div class="actions" use:focusDenial>
@@ -180,7 +180,7 @@
         {@const signedIn = untrack(() => desktop && !agent.signed_in)}
         <div class="ask" role="group" aria-labelledby="control-question">
           <h3 id="control-question">{desktop ? 'Use my signed-in desktop?' : 'Use the separate display?'}</h3>
-          <p>The assistant asks <q>{agent.reason || 'No reason given'}</q></p>
+          <p>The assistant asks “<bdi>{agent.reason || 'No reason given'}</bdi>”</p>
           {#if available}
             <p>For up to one hour it can see this screen, click and type. It could open files or send messages. Pictures may go to its provider.</p>
             <p>Move the mouse to pause or press <kbd>{agent.hotkey}</kbd> to take over.</p>
@@ -202,7 +202,7 @@
         </div>
       {/key}
     {:else if agent?.active}
-      <div class="line active" role="status">
+      <div class="line active" role="status" data-screen-control>
         <div class="text"><h3>{agent.signed_in ? 'Using your signed-in desktop' : 'Using the separate display'}</h3>
           <p>{timeLeft(agent.remaining_seconds)} left · Press <kbd>{agent.hotkey}</kbd> to take over.</p>
         </div>
@@ -221,10 +221,14 @@
 
   {#if status?.grant}
     <div class="line">
-      <p><Badge tone="ok">Reading stream measurements</Badge> <q>{status.grant.client || 'An assistant'}</q>, {timeLeft(status.grant.remaining_seconds)} left</p>
+      <div class="text grant">
+        <Badge tone="ok">Reading stream measurements</Badge>
+        <p>“<bdi>{status.grant.client || 'An assistant'}</bdi>” · {timeLeft(status.grant.remaining_seconds)} left</p>
+      </div>
       <Button size="sm" variant="secondary" busy={busy === 'end:'} disabled={!!busy}
         onclick={() => void click({ action: 'end' }, 'Access ended.')}>End access</Button>
     </div>
+    {#key status.grant.id}
     {@const grant = status.grant}
     {#each RIGHTS as text (text.right)}
       {@const on = grant.rights[text.right]}
@@ -234,6 +238,7 @@
           onclick={() => void click({ action: 'right', id: grant.id, right: text.right, on: !on }, on ? 'Turned off.' : 'Turned on for this access.')}>{on ? text.withdraw : text.allow}</Button>
       </div>
     {/each}
+    {/key}
   {/if}
 
   {#each status?.proposals ?? [] as proposal (proposal.id)}
@@ -247,7 +252,7 @@
           <li><strong>{change.label}</strong>: {change.from} <span aria-hidden="true">→</span><span class="visually-hidden"> to </span> {change.to}</li>
         {/each}
       </ul>
-      <p class="sub">The assistant says: <q>{proposal.reason}</q></p>
+      <p class="sub">The assistant says: “<bdi>{proposal.reason}</bdi>”</p>
       {#if proposal.state === 'waiting'}
         <div class="actions">
           <Button size="sm" variant="primary" busy={busy === `apply:${proposal.id}`} disabled={!!busy}
@@ -295,7 +300,7 @@
   h2 { font-size: var(--text-lg); }
   h3, label { font-size: var(--text); font-weight: var(--weight-semibold); }
   ul { padding-inline-start: var(--space-5); }
-  q { unicode-bidi: isolate; }
+  .grant { justify-items: start; }
   .sub, .muted { color: var(--muted); font-size: var(--text-sm); }
   .ask, .line, .proposal {
     display: grid;
@@ -316,4 +321,9 @@
   .calls, dl { display: grid; gap: var(--space-1); }
   dl div { display: flex; gap: var(--space-3); }
   dt { font-family: var(--mono); color: var(--muted); }
+  @media (max-width: 36rem) {
+    .ask .actions { display: grid; grid-template-columns: minmax(0, 1fr); }
+    .ask .actions :global(button) { width: 100%; white-space: normal; }
+    .grant { flex-basis: 100%; }
+  }
 </style>

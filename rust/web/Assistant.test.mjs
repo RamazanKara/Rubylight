@@ -36,7 +36,8 @@ test('a request shows the assistant\'s own words, escaped, with Allow and Don\'t
   const html = card({ pending: { id: 'ask-1', client: '<b>Claude</b>', reason: 'find the stutter', remaining_seconds: 200 } });
   assert.match(html, /Read stream measurements/);
   assert.match(html, /&lt;b>Claude|&lt;b&gt;Claude/);
-  assert.doesNotMatch(html, /<b>Claude/);
+  assert.doesNotMatch(html, /<b>Claude|<q>/);
+  assert.match(html, /“<bdi>.*<\/bdi>” says “<bdi>find the stutter<\/bdi>”/);
   assert.match(html, /Allow for one hour/);
   assert.match(html, /Don't allow/);
   assert.match(html, /cannot see the screen, type, click or change a setting/);

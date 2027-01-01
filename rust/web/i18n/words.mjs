@@ -3,6 +3,10 @@
 /** Written strings that look like words but are identifiers: everywhere (`true`) or in files whose path starts so. */
 export const NOT_TEXT = {
   Rubylight: true,
+  Cursor: ['components/settings/McpSetupCard.svelte'],
+  'VS Code': ['components/settings/McpSetupCard.svelte'],
+  'Claude Code': ['components/settings/McpSetupCard.svelte'],
+  Codex: ['components/settings/McpSetupCard.svelte'],
   // Pasted into Steam as it is.
   'RUBYLIGHT_LIMITER=1 %command%': true,
   // The page names of App.svelte's loader.

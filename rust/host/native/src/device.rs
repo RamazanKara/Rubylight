@@ -67,9 +67,11 @@ impl Device {
         }
         peer
     }
+    fn enabled(&self) -> bool {
+        self.id.is_some() && self.current(|c| Some(&c.uuid) == self.id.as_ref()) == Some(true)
+    }
     pub fn authorized(&self) -> bool {
-        self.id.is_some()
-            && self.current(|c| Some(&c.uuid) == self.id.as_ref()) == Some(true)
+        self.enabled()
             && (self.playing()
                 || self.peer.peer
                     == butterpollo_stream::network::udp_peer(self.connection.remote_address()))
@@ -88,7 +90,7 @@ impl Device {
             if let Some(code) = invalidation(
                 self.peer.peer,
                 butterpollo_stream::network::udp_peer(self.connection.remote_address()),
-                self.id.is_none() || self.authorized(),
+                self.id.is_none() || self.enabled(),
             ) {
                 return code;
             }
@@ -179,14 +181,23 @@ impl Device {
                 }
             }
         };
+        let check_view = || -> Result<()> {
+            if self.link.is_some() && !self.viewer() {
+                // Commit the denial before serve sees the initial address
+                // again, even if the invalidation timer lost this race.
+                self.connection.close(close::REVOKED);
+                anyhow::bail!("view permission revoked");
+            }
+            Ok(())
+        };
         let write = async {
             let mut tick = interval(Duration::from_millis(200));
             loop {
                 tokio::select! {
-                    _=tick.tick(),if self.link.is_some()=>ensure!(self.viewer()),
+                    _=tick.tick(),if self.link.is_some()=>check_view()?,
                     event=rx.recv()=>{
                         let Some(event)=event else {return Ok::<_,anyhow::Error>(())};
-                        ensure!(self.link.is_none() || self.viewer());
+                        check_view()?;
                         ensure!(event.expires>Instant::now());
                         timeout_at(event.expires,writer.write_record(&event.bytes)).await??;
                     }
@@ -532,17 +543,17 @@ pub(super) async fn serve(service: Arc<Service>, local: SocketAddr, connection: 
         _=device.connection.closed()=>return,
         _=device.run()=>invalidation(
             device.peer.peer,butterpollo_stream::network::udp_peer(device.connection.remote_address()),
-            device.id.is_none() || device.authorized(),
+            device.id.is_none() || device.enabled(),
         ).unwrap_or(close::DONE),
     };
     device.connection.close(code);
 }
 
 fn invalidation(initial: SocketAddr, current: SocketAddr, enabled: bool) -> Option<u32> {
-    if crate::canonical(initial) != crate::canonical(current) {
-        Some(close::AGAIN)
-    } else if !enabled {
+    if !enabled {
         Some(close::REVOKED)
+    } else if crate::canonical(initial) != crate::canonical(current) {
+        Some(close::AGAIN)
     } else {
         None
     }
@@ -565,7 +576,7 @@ mod tests {
         assert_eq!(invalidation(a, mapped, true), None);
         let local = crate::local_address("[::]:1".parse().unwrap(), None, a).unwrap();
         assert_eq!(local, a);
-        assert_eq!(invalidation(a, b, false), Some(close::AGAIN));
+        assert_eq!(invalidation(a, b, true), Some(close::AGAIN));
         assert_eq!(invalidation(a, a, false), Some(close::REVOKED));
         assert_eq!(invalidation(a, a, true), None);
     }

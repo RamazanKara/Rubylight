@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="timing_title">串流計時報告</string>
+    <string name="timing_start">開始計時報告</string>
+    <string name="timing_stop">停止計時報告</string>
+    <string name="timing_recording">正在記錄時間</string>
+    <string name="timing_ready">計時報告已就緒</string>
+    <string name="timing_waiting">正在等候 Nightjar</string>
+    <string name="timing_preparing">正在準備報告</string>
+    <string name="timing_failed">無法準備報告。</string>
+    <string name="timing_both">電腦與 Nightjar</string>
+    <string name="timing_pc">僅電腦</string>
+    <string name="timing_solo">僅儲存電腦資料</string>
+    <string name="timing_privacy">不記錄影片、聲音、按鍵或名稱。記錄會持續到你停止為止，最長 30 分鐘，僅保留最後 2 分鐘。</string>
+    <string name="timing_missing">缺少部分裝置計時資料。</string>
+    <string name="timing_consent">包含 Nightjar 計時資料嗎？</string>
+    <string name="timing_location">將效能資料儲存在電腦上。</string>
+    <string name="timing_play">繼續遊玩，等串流卡頓後在此停止記錄。遊戲會繼續執行。</string>
+    <string name="timing_share">分享報告</string>
+    <string name="timing_save">儲存報告</string>
+    <string name="timing_tv">已在電腦上就緒 · 說明 → 下載報告</string>
+    <string name="timing_discard">捨棄</string>
+    <string name="timing_retry">重試</string>
+    <string name="timing_include">包含</string>
+    <string name="timing_device">僅裝置</string>
+    <string name="timing_upgrade">請更新電腦上的 Rubylight 以記錄計時資料。</string>
+    <string name="timing_notice">正在記錄時間 · 可在診斷或說明中停止</string>
+    <string name="timing_phone">請選擇檔案傳送位置。尚未發佈任何內容。</string>
+    <string name="timing_left">剩餘時間</string>
+</resources>

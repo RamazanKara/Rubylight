@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="timing_title">Отчёт о задержках трансляции</string>
+    <string name="timing_start">Начать запись задержек</string>
+    <string name="timing_stop">Остановить запись задержек</string>
+    <string name="timing_recording">Запись задержек</string>
+    <string name="timing_ready">Отчёт о задержках готов</string>
+    <string name="timing_waiting">Ожидание Nightjar</string>
+    <string name="timing_preparing">Подготовка отчёта</string>
+    <string name="timing_failed">Не удалось подготовить отчёт.</string>
+    <string name="timing_both">ПК и Nightjar</string>
+    <string name="timing_pc">Только ПК</string>
+    <string name="timing_solo">Сохранить только данные ПК</string>
+    <string name="timing_privacy">Без видео, звука, нажатий клавиш и имён. Запись идёт до остановки, но не дольше 30 минут. Сохраняются последние 2 минуты.</string>
+    <string name="timing_missing">Часть замеров устройства недоступна.</string>
+    <string name="timing_consent">Включить замеры Nightjar?</string>
+    <string name="timing_location">Данные о производительности сохраняются на ПК.</string>
+    <string name="timing_play">Играйте до следующего рывка и остановите запись здесь. Игра продолжится.</string>
+    <string name="timing_share">Поделиться отчётом</string>
+    <string name="timing_save">Сохранить отчёт</string>
+    <string name="timing_tv">Готово на ПК · Справка → Скачать отчёт</string>
+    <string name="timing_discard">Удалить</string>
+    <string name="timing_retry">Повторить</string>
+    <string name="timing_include">Включить</string>
+    <string name="timing_device">Только устройство</string>
+    <string name="timing_upgrade">Обновите Rubylight на ПК для записи задержек.</string>
+    <string name="timing_notice">Запись задержек · Остановите в диагностике или справке</string>
+    <string name="timing_phone">Выберите, куда отправить файл. Ничего не опубликовано.</string>
+    <string name="timing_left">Осталось</string>
+</resources>

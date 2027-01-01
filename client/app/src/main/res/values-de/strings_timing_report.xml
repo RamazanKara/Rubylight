@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="timing_title">Stream-Timingbericht</string>
+    <string name="timing_start">Timingbericht starten</string>
+    <string name="timing_stop">Timingbericht beenden</string>
+    <string name="timing_recording">Zeiten werden erfasst</string>
+    <string name="timing_ready">Timingbericht ist fertig</string>
+    <string name="timing_waiting">Warten auf Nightjar</string>
+    <string name="timing_preparing">Bericht wird erstellt</string>
+    <string name="timing_failed">Bericht konnte nicht erstellt werden.</string>
+    <string name="timing_both">PC und Nightjar</string>
+    <string name="timing_pc">Nur PC</string>
+    <string name="timing_solo">Nur PC-Daten speichern</string>
+    <string name="timing_privacy">Keine Videos, Töne, Tastendrücke oder Namen. Die Messung läuft bis zum Stoppen, höchstens 30 Minuten, und behält die letzten 2 Minuten.</string>
+    <string name="timing_missing">Einige Messwerte des Geräts fehlen.</string>
+    <string name="timing_consent">Nightjar-Messwerte einbeziehen?</string>
+    <string name="timing_location">Speichert Leistungsdaten auf deinem PC.</string>
+    <string name="timing_play">Spiele bis zum nächsten Ruckler weiter und stoppe dann hier. Dein Spiel läuft weiter.</string>
+    <string name="timing_share">Bericht teilen</string>
+    <string name="timing_save">Bericht speichern</string>
+    <string name="timing_tv">Auf dem PC bereit · Hilfe → Bericht herunterladen</string>
+    <string name="timing_discard">Verwerfen</string>
+    <string name="timing_retry">Erneut versuchen</string>
+    <string name="timing_include">Einbeziehen</string>
+    <string name="timing_device">Nur Gerät</string>
+    <string name="timing_upgrade">Aktualisiere Rubylight auf dem PC, um Zeiten zu erfassen.</string>
+    <string name="timing_notice">Zeiterfassung läuft · Stopp unter Diagnose oder Hilfe</string>
+    <string name="timing_phone">Du entscheidest, wohin die Datei geht. Nichts wurde veröffentlicht.</string>
+    <string name="timing_left">Verbleibende Zeit</string>
+</resources>

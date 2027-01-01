@@ -28,6 +28,7 @@ mod power;
 mod radeon;
 mod session;
 mod session_guests;
+mod timing_report;
 mod tokens;
 mod usb;
 mod webhooks;
@@ -235,6 +236,9 @@ async fn guard(State(h): State<Shared>, request: Request, next: Next) -> Respons
     }
     // An assistant that also holds an API token must not allow itself or apply
     // its own proposals.
+    if path == timing_report::PATH && (api_token || access(request.headers()).is_none()) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     if api_token && path == assistant::PATH {
         return error(
             StatusCode::FORBIDDEN,
@@ -449,6 +453,14 @@ pub(crate) async fn api(
             Err(_) => return error(StatusCode::BAD_REQUEST, "invalid JSON"),
         }
     };
+    if path == timing_report::PATH {
+        let mut reply = timing_report::handle(&h, &method, &data);
+        reply.headers_mut().insert(
+            header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("no-store"),
+        );
+        return reply;
+    }
     if path == "/api/coop" || path.starts_with("/api/coop/") {
         return coop::handle(&h, &method, path, &data).await;
     }

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="timing_title">ストリームのタイミングレポート</string>
+    <string name="timing_start">タイミングの記録を開始</string>
+    <string name="timing_stop">タイミングの記録を停止</string>
+    <string name="timing_recording">タイミングを記録中</string>
+    <string name="timing_ready">タイミングレポートが完成しました</string>
+    <string name="timing_waiting">Nightjar を待機中</string>
+    <string name="timing_preparing">レポートを作成中</string>
+    <string name="timing_failed">レポートを作成できませんでした。</string>
+    <string name="timing_both">PC と Nightjar</string>
+    <string name="timing_pc">PC のみ</string>
+    <string name="timing_solo">PC のみ保存</string>
+    <string name="timing_privacy">映像、音声、キー入力、名前は記録しません。停止するまで最長 30 分間記録し、直近の 2 分間を保存します。</string>
+    <string name="timing_missing">端末のタイミングデータが一部ありません。</string>
+    <string name="timing_consent">Nightjar のタイミングも含めますか？</string>
+    <string name="timing_location">パフォーマンスデータを PC に保存します。</string>
+    <string name="timing_play">映像がカクついたら、ここで記録を停止してください。ゲームは続行できます。</string>
+    <string name="timing_share">レポートを共有</string>
+    <string name="timing_save">レポートを保存</string>
+    <string name="timing_tv">PC で準備完了 · ヘルプ → レポートをダウンロード</string>
+    <string name="timing_discard">破棄</string>
+    <string name="timing_retry">再試行</string>
+    <string name="timing_include">含める</string>
+    <string name="timing_device">端末のみ</string>
+    <string name="timing_upgrade">タイミングを記録するには PC の Rubylight を更新してください。</string>
+    <string name="timing_notice">タイミングを記録中 · 診断またはヘルプで停止</string>
+    <string name="timing_phone">ファイルの送信先を選択してください。まだ何も投稿されていません。</string>
+    <string name="timing_left">残り時間</string>
+</resources>

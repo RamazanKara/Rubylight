@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="timing_title">Stream timing report</string>
+    <string name="timing_start">Start timing report</string>
+    <string name="timing_stop">Stop timing report</string>
+    <string name="timing_recording">Recording timings</string>
+    <string name="timing_ready">Timing report ready</string>
+    <string name="timing_waiting">Waiting for Nightjar</string>
+    <string name="timing_preparing">Preparing report</string>
+    <string name="timing_failed">Couldn’t prepare the report.</string>
+    <string name="timing_both">PC and Nightjar</string>
+    <string name="timing_pc">PC only</string>
+    <string name="timing_solo">Save PC only</string>
+    <string name="timing_privacy">No video, sound, keystrokes or names. Runs until you stop it, for up to 30 minutes, and keeps the last 2 minutes.</string>
+    <string name="timing_missing">Some device timings are missing.</string>
+    <string name="timing_consent">Include Nightjar timings?</string>
+    <string name="timing_location">Saves performance data on your PC.</string>
+    <string name="timing_play">Keep playing until the stream stutters, then stop here. Your game will keep running.</string>
+    <string name="timing_share">Share report</string>
+    <string name="timing_save">Save report</string>
+    <string name="timing_tv">Ready on your PC · Help → Download report</string>
+    <string name="timing_discard">Discard</string>
+    <string name="timing_retry">Retry</string>
+    <string name="timing_include">Include</string>
+    <string name="timing_device">Device only</string>
+    <string name="timing_upgrade">Update Rubylight on your PC to record timings.</string>
+    <string name="timing_notice">Recording timings · Stop in Diagnostics or Help</string>
+    <string name="timing_phone">Choose where to send the file. Nothing has been posted.</string>
+    <string name="timing_left">Time left</string>
+</resources>

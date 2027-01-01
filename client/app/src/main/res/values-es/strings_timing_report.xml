@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="timing_title">Informe de tiempos de transmisión</string>
+    <string name="timing_start">Iniciar informe de tiempos</string>
+    <string name="timing_stop">Detener informe de tiempos</string>
+    <string name="timing_recording">Registrando tiempos</string>
+    <string name="timing_ready">Informe de tiempos listo</string>
+    <string name="timing_waiting">Esperando a Nightjar</string>
+    <string name="timing_preparing">Preparando informe</string>
+    <string name="timing_failed">No se pudo preparar el informe.</string>
+    <string name="timing_both">PC y Nightjar</string>
+    <string name="timing_pc">Solo PC</string>
+    <string name="timing_solo">Guardar solo datos del PC</string>
+    <string name="timing_privacy">Sin vídeo, sonido, pulsaciones de teclas ni nombres. Se ejecuta hasta que lo detengas, durante un máximo de 30 minutos, y conserva los últimos 2 minutos.</string>
+    <string name="timing_missing">Faltan algunos tiempos del dispositivo.</string>
+    <string name="timing_consent">¿Incluir tiempos de Nightjar?</string>
+    <string name="timing_location">Guarda datos de rendimiento en tu PC.</string>
+    <string name="timing_play">Sigue jugando hasta que haya tirones y detén el informe aquí. El juego seguirá en marcha.</string>
+    <string name="timing_share">Compartir informe</string>
+    <string name="timing_save">Guardar informe</string>
+    <string name="timing_tv">Listo en tu PC · Ayuda → Descargar informe</string>
+    <string name="timing_discard">Descartar</string>
+    <string name="timing_retry">Reintentar</string>
+    <string name="timing_include">Incluir</string>
+    <string name="timing_device">Solo dispositivo</string>
+    <string name="timing_upgrade">Actualiza Rubylight en tu PC para registrar tiempos.</string>
+    <string name="timing_notice">Registrando tiempos · Detén en Diagnóstico o Ayuda</string>
+    <string name="timing_phone">Elige dónde enviar el archivo. No se ha publicado nada.</string>
+    <string name="timing_left">Tiempo restante</string>
+</resources>

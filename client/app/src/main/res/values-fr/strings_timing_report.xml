@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="timing_title">Rapport de synchronisation du flux</string>
+    <string name="timing_start">Démarrer le rapport</string>
+    <string name="timing_stop">Arrêter le rapport</string>
+    <string name="timing_recording">Mesure en cours</string>
+    <string name="timing_ready">Rapport prêt</string>
+    <string name="timing_waiting">En attente de Nightjar</string>
+    <string name="timing_preparing">Préparation du rapport</string>
+    <string name="timing_failed">Impossible de préparer le rapport.</string>
+    <string name="timing_both">PC et Nightjar</string>
+    <string name="timing_pc">PC uniquement</string>
+    <string name="timing_solo">Enregistrer le PC seul</string>
+    <string name="timing_privacy">Aucune vidéo, aucun son, aucune frappe ni aucun nom. La mesure dure jusqu’à son arrêt, au maximum 30 minutes, et conserve les 2 dernières minutes.</string>
+    <string name="timing_missing">Il manque des mesures de l’appareil.</string>
+    <string name="timing_consent">Inclure les mesures de Nightjar ?</string>
+    <string name="timing_location">Enregistre les mesures sur votre PC.</string>
+    <string name="timing_play">Continuez à jouer jusqu’à la prochaine saccade, puis arrêtez la mesure ici. Le jeu continuera.</string>
+    <string name="timing_share">Partager le rapport</string>
+    <string name="timing_save">Enregistrer le rapport</string>
+    <string name="timing_tv">Prêt sur votre PC · Aide → Télécharger le rapport</string>
+    <string name="timing_discard">Supprimer</string>
+    <string name="timing_retry">Réessayer</string>
+    <string name="timing_include">Inclure</string>
+    <string name="timing_device">Appareil uniquement</string>
+    <string name="timing_upgrade">Mettez à jour Rubylight sur votre PC pour enregistrer les mesures.</string>
+    <string name="timing_notice">Mesure en cours · Arrêtez dans Diagnostic ou Aide</string>
+    <string name="timing_phone">Choisissez où envoyer le fichier. Rien n’a été publié.</string>
+    <string name="timing_left">Temps restant</string>
+</resources>

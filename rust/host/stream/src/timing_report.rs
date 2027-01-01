@@ -1,6 +1,7 @@
 //! Timing reports belong to one stream. Only the worker converts or writes rows.
 mod archive;
 mod capture;
+pub mod console;
 #[cfg(test)]
 mod tests;
 mod worker;
@@ -196,7 +197,8 @@ pub fn call(h: &Shared, client: Option<&Client>, request: Request) -> Result<Rep
                 reports.notify();
             }
         }
-        if matches!(request.action, Action::Fetch { .. } | Action::Append(_))
+        if client.is_some()
+            && matches!(request.action, Action::Fetch { .. } | Action::Append(_))
             && j.session.upgrade().is_some_and(|s| {
                 !s.stopping()
                     && s.launch.transport == Transport::GameStream

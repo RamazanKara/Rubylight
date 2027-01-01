@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="timing_title">Yayın zamanlama raporu</string>
+    <string name="timing_start">Zamanlama raporunu başlat</string>
+    <string name="timing_stop">Zamanlama raporunu durdur</string>
+    <string name="timing_recording">Zamanlama kaydediliyor</string>
+    <string name="timing_ready">Zamanlama raporu hazır</string>
+    <string name="timing_waiting">Nightjar bekleniyor</string>
+    <string name="timing_preparing">Rapor hazırlanıyor</string>
+    <string name="timing_failed">Rapor hazırlanamadı.</string>
+    <string name="timing_both">PC ve Nightjar</string>
+    <string name="timing_pc">Yalnızca PC</string>
+    <string name="timing_solo">Yalnızca PC verilerini kaydet</string>
+    <string name="timing_privacy">Görüntü, ses, tuş vuruşları veya adlar kaydedilmez. Siz durdurana kadar en fazla 30 dakika çalışır ve son 2 dakikayı saklar.</string>
+    <string name="timing_missing">Bazı cihaz ölçümleri eksik.</string>
+    <string name="timing_consent">Nightjar ölçümleri eklensin mi?</string>
+    <string name="timing_location">Performans verilerini PC’nize kaydeder.</string>
+    <string name="timing_play">Yayın takılana kadar oynayın, sonra kaydı burada durdurun. Oyun devam eder.</string>
+    <string name="timing_share">Raporu paylaş</string>
+    <string name="timing_save">Raporu kaydet</string>
+    <string name="timing_tv">PC’nizde hazır · Yardım → Raporu indir</string>
+    <string name="timing_discard">Sil</string>
+    <string name="timing_retry">Yeniden dene</string>
+    <string name="timing_include">Ekle</string>
+    <string name="timing_device">Yalnızca cihaz</string>
+    <string name="timing_upgrade">Ölçüm için PC’nizde Rubylight’ı güncelleyin.</string>
+    <string name="timing_notice">Ölçüm sürüyor · Tanılama veya Yardım’dan durdurun</string>
+    <string name="timing_phone">Dosyayı nereye göndereceğinizi seçin. Hiçbir şey yayımlanmadı.</string>
+    <string name="timing_left">Kalan süre</string>
+</resources>

@@ -469,7 +469,6 @@ impl Output {
 
 #[cfg(test)]
 impl Output {
-    #[cfg(target_os = "linux")]
     pub(super) fn with_picture_turn(&self, check: impl FnOnce()) {
         // A sender stalled in a picture syscall may hold the turn indefinitely.
         std::thread::scope(|scope| {
@@ -489,6 +488,7 @@ impl Output {
             );
         });
     }
+    #[cfg(target_os = "linux")]
     pub(super) fn high_guess(&self) {
         self.order.lock().unwrap().files.high = true;
     }

@@ -103,8 +103,8 @@ pub(crate) fn popup_turn() -> std::sync::MutexGuard<'static, ()> {
 
 /// Both the button before sign-in and Windows' own dialog live in the
 /// limited owner helper. Reserve here in the host, before sending Open.
-/// Until the helper replies, even a broken pipe must close it before the
-/// first queued stream input can pass.
+/// Without a successful reply, stop the helper and wait for its exit
+/// before the first queued stream input can pass.
 pub(crate) struct PasswordPrompt<F: FnOnce()> {
     close: Option<F>,
     _input: Turn<'static>,
@@ -208,6 +208,7 @@ fn password_window_refuses_an_approval_until_the_helper_has_closed() {
         // The helper may still own the foreground while it is stopping.
         assert!(try_console_input().is_none());
         assert!(QUESTION.reserve().is_none());
+        assert!(POPUP.try_lock().is_err());
         closed.set(true);
     })
     .unwrap();

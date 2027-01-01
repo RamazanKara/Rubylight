@@ -557,12 +557,7 @@ impl Helper {
                     }
                     continue;
                 }
-                let reply: Reply = serde_json::from_slice(&bytes).inspect_err(|_| {
-                    self.last_words = serde_json::from_slice(&bytes).ok();
-                })?;
-                if let Some(password) = password {
-                    password.answered();
-                }
+                let reply = read_reply(&bytes, &mut self.last_words, password)?;
                 if reply.is_refused() {
                     self.display = None;
                     self.microphone = None;
@@ -610,6 +605,24 @@ impl Helper {
         }
         anyhow::bail!("workstation helper response timed out")
     }
+}
+
+fn read_reply(
+    bytes: &[u8],
+    last_words: &mut Option<LastWords>,
+    password: Option<PasswordPrompt<impl FnOnce()>>,
+) -> Result<Reply> {
+    let reply: Reply = serde_json::from_slice(bytes).inspect_err(|_| {
+        *last_words = serde_json::from_slice(bytes).ok();
+    })?;
+    // The control can time out or lose the foreground with Windows' own
+    // dialog still open. Keep the guard armed until the owner has exited.
+    if !reply.is_refused()
+        && let Some(password) = password
+    {
+        password.answered();
+    }
+    Ok(reply)
 }
 
 // Never propagate Windows identity details, pipe identifiers or arbitrary
@@ -999,6 +1012,62 @@ fn wait_for_closed(mut verify: impl FnMut() -> Result<()>, mut pause: impl FnMut
 mod tests {
     use super::*;
     use crate::workstation::{SessionInfo, SessionProtocol, desktop::SignIn};
+
+    fn refused_password(step: RefusalStep) {
+        use crate::workstation::approval::{showing, try_console_input};
+        let reason = RefusalReason::OwnerSignIn.at(step);
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "generation": 1, "sequence": 1,
+            "status": {"status": "refused", "reason": reason}
+        }))
+        .unwrap();
+        // Windows can still own the foreground after the RDP control
+        // has given up. Simulate waiting for the owner helper to exit.
+        let mut open = true;
+        let password = PasswordPrompt::try_open(|| {
+            assert!(showing());
+            assert!(try_console_input().is_none());
+            open = false;
+        })
+        .unwrap();
+        let reply = read_reply(&bytes, &mut None, Some(password)).unwrap();
+        assert_eq!(reply.refusal(), Some(reason));
+        assert!(!open, "released input with the password window still open");
+        assert!(!showing());
+        assert!(try_console_input().is_some());
+    }
+
+    #[test]
+    fn password_connect_timeout_waits_for_the_owner_to_exit() {
+        refused_password(RefusalStep::ConnectTimeout);
+    }
+
+    #[test]
+    fn password_front_lost_waits_for_the_owner_to_exit() {
+        refused_password(RefusalStep::PasswordFront);
+    }
+
+    #[test]
+    fn only_a_successful_password_reply_keeps_the_owner_running() {
+        let reply = br#"{"generation":1,"sequence":1,"status":{"status":"connected","child":2}}"#;
+        for (bytes, accepted, status) in [
+            (reply.as_slice(), true, None),
+            (b"{".as_slice(), false, None),
+            (
+                br#"{"step":"control","status":5}"#.as_slice(),
+                false,
+                Some(5),
+            ),
+        ] {
+            let mut closed = false;
+            let password = PasswordPrompt::try_open(|| closed = true).unwrap();
+            let mut last = None;
+            let result = read_reply(bytes, &mut last, Some(password));
+            assert_eq!(result.is_ok(), accepted);
+            assert_eq!(closed, !accepted);
+            assert_eq!(last.and_then(|why| why.status), status);
+        }
+    }
 
     #[test]
     fn a_desktop_that_opens_too_slowly_says_so_before_the_host_stops_listening() {

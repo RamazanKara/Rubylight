@@ -31,6 +31,7 @@ pub struct Ticket {
     pub(super) id: String,
 }
 
+#[cfg_attr(test, derive(Clone))]
 enum State {
     Opening(Option<Signal>),
     Running,
@@ -38,6 +39,7 @@ enum State {
     Ended(Instant),
 }
 
+#[cfg_attr(test, derive(Clone))]
 struct Start {
     ticket: Ticket,
     state: State,
@@ -65,6 +67,7 @@ impl Start {
 }
 
 #[derive(Default)]
+#[cfg_attr(test, derive(Clone))]
 pub(crate) struct Book {
     next: u64,
     devices: BTreeMap<String, Vec<Start>>,
@@ -405,3 +408,6 @@ impl Drop for Opening {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -52,6 +52,11 @@ fn exercise(start: Start, queued: bool, held: bool) {
     if held || matches!(start, Start::Return) {
         let seat = admit_coop(h, &client, "before", &coop).unwrap();
         h.nucleus.leave(seat, "before");
+        // Nucleus can run only one session. Its previous co-op seat is
+        // still remembered while the next background game starts.
+        if matches!(start, Start::Background) {
+            assert!(h.nucleus.end(seat.session));
+        }
     }
     let mut launch = f.launch(client.clone(), Role::Stream);
     if matches!(start, Start::Second) {
@@ -113,7 +118,7 @@ fn exercise(start: Start, queued: bool, held: bool) {
     } else {
         assert_eq!(desktop, Some(initial), "{start:?} closed the desktop");
     }
-    if held {
+    if held && !matches!(start, Start::Background) {
         assert!(h.nucleus.player_launches().iter().any(|p| p.id == "before"));
     }
 }
@@ -135,7 +140,7 @@ fn held_then_isolated() {
     exercise(Start::Isolated, false, true);
 }
 #[test]
-fn held_then_background() {
+fn remembered_coop_then_background() {
     exercise(Start::Background, false, true);
 }
 #[test]

@@ -44,7 +44,7 @@
     awaitingRestart, foldStatus, handSetCautions, has, isSet, normalise, reviewValue, sameValue, settingsOnly,
     offeredHere, toBoolean, undoEdit, virtualDisplayUsed, withHostGates, type Edits,
   } from '../components/settings/values';
-  import { api, type Config, type ConfigValue, type WebSession } from '../lib/api';
+  import { api, type Config, type ConfigValue, type FailedSignIn, type WebSession } from '../lib/api';
   import { failed, notify } from '../lib/feedback.svelte';
   import { match, navigate, query as queryParam, route } from '../lib/router.svelte';
   import { leftOut } from '../lib/host-readiness';
@@ -348,12 +348,15 @@
   const customShown = $derived(customOpen ?? unknownKeys.length > 0);
 
   let sessions = $state<WebSession[] | null>(null);
+  let failedSignIns = $state<FailedSignIn[]>([]);
   let sessionsError = $state('');
   let sessionsAsked = false;
   const username = $derived(sessions?.find((item) => item.current)?.username ?? '');
   async function loadSessions() {
     try {
-      sessions = (await api.auth.sessions()).sessions;
+      const reply = await api.auth.sessions();
+      sessions = reply.sessions;
+      failedSignIns = reply.failed_sign_ins ?? [];
       sessionsError = '';
     } catch (error) {
       sessionsError = reason(error);
@@ -817,7 +820,7 @@
 
         {#if active.id === 'advanced'}
           <section class="security" id={groupAnchor(SECURITY)} aria-label={SECURITY}>
-            <SessionsPanel {sessions} error={sessionsError} onchange={loadSessions} />
+            <SessionsPanel {sessions} {failedSignIns} error={sessionsError} onchange={loadSessions} />
             <PasswordPanel {username} />
             <Panel title="Other apps" level={3} flush>
               <PlaceList

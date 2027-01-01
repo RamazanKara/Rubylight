@@ -63,6 +63,14 @@ pub fn joinable_mode(id: &str) -> Option<Timing> {
     lock(&LIVE).get(&identity(id)).map(|view| view.mode)
 }
 
+/// Whether `client`'s last stream still has the display, and its next one gets other HDR.
+pub fn left_with_other_hdr(id: &str, client: &str, hdr: bool) -> bool {
+    let (client, hdr) = (identity(client), hdr && virtual_display_hdr());
+    lock(&LIVE)
+        .get(&identity(id))
+        .is_some_and(|view| view.left_with_other_hdr(client, hdr))
+}
+
 pub(super) fn set_mode(id: &str, mode: Timing) -> Result<()> {
     let key = lock(&LIVE)
         .keys()

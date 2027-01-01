@@ -65,6 +65,7 @@ impl<P: Platform> Owner<P> {
             && idle.view.users == 0
             // Programs that run already would not learn of the other brightness.
             && idle.view.look.hdr == look.hdr
+            && (!look.hdr || self.platform.has_hdr(id) == Some(true))
             && self.platform.now() < idle.until
             && self.platform.can_relaunch()
             && self.platform.online().is_ok_and(|list| {
@@ -96,20 +97,18 @@ impl<P: Platform> Owner<P> {
             self.retire(key, native);
             return None;
         }
+        if self.reached(id, look) != look {
+            self.retire(key, native);
+            return None;
+        }
         let view = View {
             mode,
             look,
+            client,
             users: 1,
             ..idle.view
         };
-        self.live.insert(
-            key,
-            Live {
-                native,
-                view,
-                client,
-            },
-        );
+        self.live.insert(key, Live { native, view });
         tracing::info!("reused the previous stream's virtual display");
         Some(view)
     }

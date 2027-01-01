@@ -26,6 +26,8 @@ const CHANGE: Duration = Duration::from_millis(2000);
 const OTHER_MODE: Duration = Duration::from_millis(200);
 /// From seeing a mode to its HDR.
 const HDR: Duration = Duration::from_millis(300);
+/// The same where only the menu bar app can tell, which learns of a new display a little later.
+const HDR_TOLD: Duration = Duration::from_millis(1000);
 const DISAPPEAR: Duration = Duration::from_millis(1500);
 const RETIRE_HOLD: Duration = Duration::from_secs(10);
 const SERIALS: u32 = 8;
@@ -44,6 +46,8 @@ pub(in crate::display) trait Platform {
     fn offers_hdr(&self) -> bool;
     /// Whether the display has it now, where macOS says.
     fn has_hdr(&self, id: u32) -> Option<bool>;
+    /// Whether programs may go beyond white on it. They keep what it had when it was made.
+    fn beyond_white(&self, id: u32) -> Option<bool>;
     /// Has macOS switch a display that is on to a mode that was applied to it.
     fn pick(&self, id: u32, mode: Timing, dense: bool, until: Instant) -> Result<()>;
     fn visible(&self, id: u32) -> bool;
@@ -82,8 +86,18 @@ pub(in crate::display) struct View {
     pub look: Look,
     pub generation: u64,
     pub screens: Option<[Size; 2]>,
+    /// The device whose next start may take the display over. None once another has joined.
+    pub client: Option<Identity>,
     pub users: usize,
     pub resizing: bool,
+}
+
+impl View {
+    /// Whether the display is still the last stream's of `client`, whose next one gets other HDR.
+    /// Programs that run already would not notice a change of the same display.
+    pub fn left_with_other_hdr(&self, client: Identity, hdr: bool) -> bool {
+        self.users == 1 && self.client == Some(client) && self.look.hdr != hdr
+    }
 }
 
 struct Native<P: Platform> {
@@ -96,7 +110,6 @@ struct Native<P: Platform> {
 struct Live<P: Platform> {
     native: Native<P>,
     view: View,
-    client: Option<Identity>,
 }
 
 struct Retiring<P: Platform> {
@@ -200,12 +213,20 @@ impl<P: Platform> Owner<P> {
             && self.platform.dots(id) == Some(density(timing, dense))
     }
 
-    /// What of `look` a display that shows its mode has: macOS may leave it in SDR.
+    /// What of `look` a display that shows its mode has: macOS may leave it in SDR. HDR needs a
+    /// yes, or an SDR picture would be sent as an HDR one.
     fn reached(&self, id: u32, look: Look) -> Look {
-        let hdr = look.hdr
-            && self
-                .wait(HDR, || Ok(self.platform.has_hdr(id) != Some(false)))
-                .unwrap_or(false);
+        if !look.hdr {
+            return look;
+        }
+        let says = self.platform.has_hdr(id).is_some();
+        let has = || {
+            let now = self.platform.has_hdr(id);
+            Ok(now.or_else(|| self.platform.beyond_white(id)) == Some(true))
+        };
+        let hdr = self
+            .wait(if says { HDR } else { HDR_TOLD }, has)
+            .unwrap_or(false);
         Look { hdr, ..look }
     }
 
@@ -278,6 +299,25 @@ impl<P: Platform> Owner<P> {
         Ok(native)
     }
 
+    /// A display at `mode`, and what of `look` it has: one without HDR is better than none.
+    fn create_shown(
+        &mut self,
+        key: Identity,
+        mode: Timing,
+        mut look: Look,
+    ) -> Result<(Native<P>, Look)> {
+        let native = match self.create_native(key, mode, look) {
+            Err(error) if look.hdr => {
+                tracing::warn!(%error, "no virtual display with HDR, trying one without");
+                look.hdr = false;
+                self.create_native(key, mode, look)?
+            }
+            created => created?,
+        };
+        let look = self.reached(native.id, look);
+        Ok((native, look))
+    }
+
     pub fn acquire(
         &mut self,
         key: Identity,
@@ -286,7 +326,7 @@ impl<P: Platform> Owner<P> {
         options: &VirtualOptions,
     ) -> Result<(View, bool)> {
         ensure!(!self.stopping, "virtual displays are shutting down");
-        let mut look = Look {
+        let look = Look {
             dense: options.dense,
             hdr: hdr && self.platform.offers_hdr(),
         };
@@ -297,7 +337,7 @@ impl<P: Platform> Owner<P> {
             .as_deref()
             .filter(|id| !id.is_empty() && !options.joins && options.screens.is_none())
             .map(identity);
-        if let Some((view, owner)) = self.live.get(&key).map(|live| (live.view, live.client)) {
+        if let Some(view) = self.live.get(&key).map(|live| live.view) {
             ensure!(!view.resizing, "the virtual display is changing size");
             if !options.joins {
                 let now = view.mode;
@@ -309,7 +349,7 @@ impl<P: Platform> Owner<P> {
                 );
                 // The device quit and started again before its last stream let go of the display.
                 // It is this stream's alone, as if that had been in time.
-                let takes_over = client.is_some() && client == owner && view.users == 1;
+                let takes_over = client.is_some() && client == view.client && view.users == 1;
                 let look = if takes_over { look } else { view.look };
                 if (mode.2 > now.2 || takes_over && mode.2 != now.2 || look != view.look)
                     && let Err(error) = self.change_to(key, mode, look)
@@ -324,7 +364,7 @@ impl<P: Platform> Owner<P> {
                 }
             }
             let live = self.lease_mut(key)?;
-            live.client = None;
+            live.view.client = None;
             live.view.users += 1;
             return Ok((live.view, true));
         }
@@ -346,32 +386,19 @@ impl<P: Platform> Owner<P> {
             );
             self.platform.pause(POLL);
         }
-        let native = match self.create_native(key, mode, look) {
-            Err(error) if look.hdr => {
-                tracing::warn!(%error, "no virtual display with HDR, trying one without");
-                look.hdr = false;
-                self.create_native(key, mode, look)?
-            }
-            created => created?,
-        };
+        let (native, look) = self.create_shown(key, mode, look)?;
         let view = View {
             id: native.id,
             serial: native.serial,
             mode,
-            look: self.reached(native.id, look),
+            look,
             generation: 0,
             screens: options.screens,
+            client,
             users: 1,
             resizing: false,
         };
-        self.live.insert(
-            key,
-            Live {
-                native,
-                view,
-                client,
-            },
-        );
+        self.live.insert(key, Live { native, view });
         Ok((view, false))
     }
 
@@ -387,7 +414,8 @@ impl<P: Platform> Owner<P> {
         let same = before.mode == mode
             && before.look.hdr == look.hdr
             && density(mode, before.look.dense) == density(mode, look.dense);
-        if !same || !self.shows(before.id, mode, look.dense) {
+        let lost = look.hdr && self.platform.has_hdr(before.id) == Some(false);
+        if !same || lost || !self.shows(before.id, mode, look.dense) {
             self.change_shown(key, before, mode, look)?;
         }
         let look = self.reached(before.id, look);
@@ -509,8 +537,7 @@ impl<P: Platform> Owner<P> {
         {
             return Ok(view);
         }
-        let replacement = self.create_native(key, view.mode, view.look)?;
-        let look = self.reached(replacement.id, view.look);
+        let (replacement, look) = self.create_shown(key, view.mode, view.look)?;
         let live = self.lease_mut(key)?;
         live.view.look = look;
         let old = std::mem::replace(&mut live.native, replacement);
@@ -542,7 +569,7 @@ impl<P: Platform> Owner<P> {
             if live.view.users == 0
                 && let Some(live) = self.live.remove(&key)
             {
-                if let Some(client) = live.client
+                if let Some(client) = live.view.client
                     && !live.view.resizing
                     && self.live.is_empty()
                     && self.platform.can_relaunch()

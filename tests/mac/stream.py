@@ -191,7 +191,7 @@ def main():
                                BUTTERPOLLO_TEST_MIN_FPS=str(round(int(fps) * a.min_fps_share)), BUTTERPOLLO_TEST_FIRST_FRAME=str(case / 'first.yuv'),
                                BUTTERPOLLO_TEST_FRAME_DUMP=str(case / 'picture.yuv'), BUTTERPOLLO_TEST_FRAME_DUMP_AT=str(int(fps) * 3),
                                BUTTERPOLLO_TEST_COLOR_SPACE='2020' if codec.endswith('-hdr') else '709')
-                    has_hdr = codec == 'hevc-hdr' and int(platform.mac_ver()[0].split('.')[0]) >= 15
+                    has_hdr = codec == 'hevc-hdr' and platform.machine() == 'arm64' and int(platform.mac_ver()[0].split('.')[0]) >= 15
                     if codec.endswith('-hdr'): env['BUTTERPOLLO_TEST_EXPECT_HDR_CONTROL'] = str(int(has_hdr))
                     used, began = cpu(host.pid), time.monotonic()
                     run = subprocess.run([sys.executable, str(ROOT / 'rust/tests/interop.py'), str(case), codec, w, h, fps, str(a.seconds), str(a.bitrate), '4'],

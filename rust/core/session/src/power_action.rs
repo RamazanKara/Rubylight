@@ -406,7 +406,7 @@ impl Busy {
             Self::Ending => "A stream is still ending.".to_owned(),
             Self::Guest => "A browser guest is connected.".to_owned(),
             Self::Controller => "A controller session is in use.".to_owned(),
-            Self::Work => "A Work session is active on this PC.".to_owned(),
+            Self::Work => "A second desktop session is active on this PC.".to_owned(),
         }
     }
 }

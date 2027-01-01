@@ -254,14 +254,14 @@ pub fn work_header(work: WorkStatus) -> String {
     if work.approval_required {
         parts.push("further approval at PC".to_owned());
     }
-    format!("Work: {}", parts.join(", "))
+    format!("Second desktop: {}", parts.join(", "))
 }
 
 fn disconnect_work_label(work: WorkStatus) -> String {
     if work.shortcut {
-        format!("Disconnect Work\t{WORK_DISCONNECT_SHORTCUT}")
+        format!("Disconnect second desktop\t{WORK_DISCONNECT_SHORTCUT}")
     } else {
-        "Disconnect Work".to_owned()
+        "Disconnect second desktop".to_owned()
     }
 }
 
@@ -616,13 +616,13 @@ mod work_tests {
 
     #[test]
     fn work_header_formats_every_compact_truthful_state() {
-        assert_eq!(work_header(WorkStatus::default()), "Work: no remote access");
+        assert_eq!(work_header(WorkStatus::default()), "Second desktop: no remote access");
         assert_eq!(
             work_header(WorkStatus {
                 controller: true,
                 ..Default::default()
             }),
-            "Work: 1 device in control"
+            "Second desktop: 1 device in control"
         );
         assert_eq!(
             work_header(WorkStatus {
@@ -630,7 +630,7 @@ mod work_tests {
                 viewers: 1,
                 ..Default::default()
             }),
-            "Work: 1 device in control, 1 viewer"
+            "Second desktop: 1 device in control, 1 viewer"
         );
         assert_eq!(
             work_header(WorkStatus {
@@ -638,21 +638,21 @@ mod work_tests {
                 viewers: 3,
                 ..Default::default()
             }),
-            "Work: 1 device in control, 3 viewers"
+            "Second desktop: 1 device in control, 3 viewers"
         );
         assert_eq!(
             work_header(WorkStatus {
                 viewers: 2,
                 ..Default::default()
             }),
-            "Work: 2 viewers"
+            "Second desktop: 2 viewers"
         );
         assert_eq!(
             work_header(WorkStatus {
                 pending: true,
                 ..Default::default()
             }),
-            "Work: request pending"
+            "Second desktop: request pending"
         );
         assert_eq!(
             work_header(WorkStatus {
@@ -661,14 +661,14 @@ mod work_tests {
                 pending: true,
                 ..Default::default()
             }),
-            "Work: 1 device in control, 1 viewer, request pending"
+            "Second desktop: 1 device in control, 1 viewer, request pending"
         );
         assert_eq!(
             work_header(WorkStatus {
                 stopping: true,
                 ..Default::default()
             }),
-            "Work: disconnecting"
+            "Second desktop: disconnecting"
         );
         // Disconnect in progress takes precedence over pending and adds approval only when required.
         let stopping = work_header(WorkStatus {
@@ -681,7 +681,7 @@ mod work_tests {
         });
         assert_eq!(
             stopping,
-            "Work: 1 device in control, 2 viewers, disconnecting, further approval at PC"
+            "Second desktop: 1 device in control, 2 viewers, disconnecting, further approval at PC"
         );
         assert!(!stopping.contains("request pending"));
         assert!(!stopping.contains(WORK_DISCONNECT_SHORTCUT));
@@ -701,7 +701,7 @@ mod work_tests {
                 approval_required: true,
                 ..Default::default()
             }),
-            "Work: no remote access, further approval at PC"
+            "Second desktop: no remote access, further approval at PC"
         );
     }
 
@@ -745,7 +745,7 @@ mod work_tests {
 
         let items = menu_with_work(Status::Idle, None, false, bitrate, Some(with_shortcut));
         assert_clean_separators(&items);
-        assert_eq!(headers(&items), ["Work: 1 device in control, 1 viewer"]);
+        assert_eq!(headers(&items), ["Second desktop: 1 device in control, 1 viewer"]);
         assert!(
             !items
                 .iter()
@@ -761,7 +761,7 @@ mod work_tests {
         )));
         assert!(list.contains(&(
             Action::DisconnectWork,
-            "Disconnect Work\tCtrl+Alt+Shift+End",
+            "Disconnect second desktop\tCtrl+Alt+Shift+End",
             true,
         )));
 
@@ -801,7 +801,7 @@ mod work_tests {
             assert_eq!(badge_status(Status::Idle, Some(work)), Status::Streaming);
             let items = menu_with_work(Status::Idle, None, false, None, Some(work));
             assert_clean_separators(&items);
-            assert!(entries(&items).contains(&(Action::DisconnectWork, "Disconnect Work", true)));
+            assert!(entries(&items).contains(&(Action::DisconnectWork, "Disconnect second desktop", true)));
         }
     }
 
@@ -826,11 +826,11 @@ mod work_tests {
         assert_clean_separators(&items);
         assert_eq!(
             headers(&items),
-            ["Work: 1 device in control, 1 viewer, disconnecting, further approval at PC"]
+            ["Second desktop: 1 device in control, 1 viewer, disconnecting, further approval at PC"]
         );
         assert!(entries(&items).contains(&(
             Action::DisconnectWork,
-            "Disconnect Work\tCtrl+Alt+Shift+End",
+            "Disconnect second desktop\tCtrl+Alt+Shift+End",
             false,
         )));
 
@@ -846,9 +846,9 @@ mod work_tests {
         assert_clean_separators(&items);
         assert_eq!(
             headers(&items),
-            ["Work: no remote access, further approval at PC"]
+            ["Second desktop: no remote access, further approval at PC"]
         );
-        assert!(entries(&items).contains(&(Action::DisconnectWork, "Disconnect Work", false)));
+        assert!(entries(&items).contains(&(Action::DisconnectWork, "Disconnect second desktop", false)));
     }
 
     #[test]
@@ -875,7 +875,7 @@ mod work_tests {
             headers(&streaming),
             [
                 "Streaming Portal 2",
-                "Work: 1 device in control, 2 viewers, further approval at PC",
+                "Second desktop: 1 device in control, 2 viewers, further approval at PC",
             ]
         );
         assert!(
@@ -892,7 +892,7 @@ mod work_tests {
         )));
         assert!(list.contains(&(
             Action::DisconnectWork,
-            "Disconnect Work\tCtrl+Alt+Shift+End",
+            "Disconnect second desktop\tCtrl+Alt+Shift+End",
             true,
         )));
 
@@ -906,7 +906,7 @@ mod work_tests {
             headers(&paused),
             [
                 "Needs attention: Portal 2 is paused",
-                "Work: 1 device in control, 2 viewers, further approval at PC",
+                "Second desktop: 1 device in control, 2 viewers, further approval at PC",
             ]
         );
         assert!(entries(&paused).contains(&(
@@ -916,7 +916,7 @@ mod work_tests {
         )));
         assert!(entries(&paused).contains(&(
             Action::DisconnectWork,
-            "Disconnect Work\tCtrl+Alt+Shift+End",
+            "Disconnect second desktop\tCtrl+Alt+Shift+End",
             true,
         )));
 
@@ -927,7 +927,7 @@ mod work_tests {
             headers(&error),
             [
                 "Needs attention: Portal 2 closed right after it started",
-                "Work: 1 device in control, 2 viewers, further approval at PC",
+                "Second desktop: 1 device in control, 2 viewers, further approval at PC",
             ]
         );
     }
@@ -950,7 +950,7 @@ mod work_tests {
         assert_clean_separators(&work_only);
         assert_eq!(
             headers(&work_only),
-            ["Work: 1 device in control, 1 viewer, further approval at PC"]
+            ["Second desktop: 1 device in control, 1 viewer, further approval at PC"]
         );
         assert_eq!(
             entries(&work_only),
@@ -968,7 +968,7 @@ mod work_tests {
             headers(&both),
             [
                 "Streaming Portal 2",
-                "Work: 1 device in control, 1 viewer, further approval at PC",
+                "Second desktop: 1 device in control, 1 viewer, further approval at PC",
             ]
         );
         assert!(!both.iter().any(|item| matches!(item, Item::Submenu { .. })));

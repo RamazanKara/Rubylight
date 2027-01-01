@@ -88,7 +88,7 @@ fn picture(mut capture: ExactWindow<'_>, n: &Negotiated, config: &Config) -> Res
     loop {
         capture.recheck()?;
         let done = completion(&mut encoder, units);
-        let done = done.map_err(|_| anyhow::anyhow!("Work encode refused"));
+        let done = done.map_err(|_| anyhow::anyhow!("Second desktop encode refused"));
         match during(HelperStep::FirstEncoder, done)? {
             Output::Whole { independent, data } => {
                 let whole = independent && !data.is_empty();

@@ -8,7 +8,7 @@ use crate::wake::PowerSystem;
 use std::time::{Duration, Instant};
 
 /// As `powercfg /requests` shows it.
-const REASON: &str = "Somebody uses Work on this PC from a device";
+const REASON: &str = "Somebody uses the second desktop on this PC from a device";
 /// For how long somebody was only in between: another window, a short look elsewhere.
 const AFTER: Duration = Duration::from_secs(60);
 /// A browser doesn't say whether Work is in front, only when its user last did something.

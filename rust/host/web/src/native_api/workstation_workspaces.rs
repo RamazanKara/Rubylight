@@ -49,8 +49,8 @@ pub(super) fn offered(h: &Shared, c: &Connection) -> bool {
 
 fn failure(code: ErrorCode) -> Failure {
     let message = match code {
-        ErrorCode::PermissionRequired => "An active Work control grant is required.",
-        ErrorCode::NotSessionOwner => "This device’s connection to Work has expired.",
+        ErrorCode::PermissionRequired => "An active second desktop control grant is required.",
+        ErrorCode::NotSessionOwner => "This device’s connection to the second desktop has expired.",
         ErrorCode::RevisionConflict => "The workspaces changed. Refresh before saving.",
         ErrorCode::NotFound => "This workspace is no longer available.",
         ErrorCode::InvalidRequest | ErrorCode::InvalidValue => "Invalid workspace request.",

@@ -159,7 +159,7 @@ test('a background switch says what the host says: how games run, or why none ca
     assert.doesNotMatch(off, /Nothing starts/, pc);
     if (offer.open) {
       assert.equal(on, off, pc);
-      assert.match(on, mode === 'coop_helper' ? /The co-op helper runs these games/ : /Work runs these games/, pc);
+      assert.match(on, mode === 'coop_helper' ? /The co-op helper runs these games/ : /The second desktop runs these games/, pc);
       continue;
     }
     seen.add(offer.closed);
@@ -200,7 +200,7 @@ test('the Workstation game hint keeps the setup warning once, alongside the edit
     await hint({ background_mode: 'coop_helper', background_start: offer }));
   assert.equal(text.split(limits).length, 2, 'show the same warning exactly once');
   for (const limit of ['one controller and stereo sound', 'keyboard, mouse and touch don’t reach the game', 'One device at a time',
-    'not while Work is in use', 'connected to this PC or used in another stream', 'Connecting one later ends the game', 'Nightjar',
+    'not while the second desktop is in use', 'connected to this PC or used in another stream', 'Connecting one later ends the game', 'Nightjar',
     'game’s own .exe without extra options', 'games with anti-cheat stay closed', 'So does everything else']) {
     assert.ok(text.toLowerCase().includes(limit.toLowerCase()), limit);
   }

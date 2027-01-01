@@ -148,13 +148,13 @@ fn tell(label: &str) -> Action {
     }
 }
 
-pub(super) const AT_THE_PC: &str = "Open Work in the Rubylight console on this PC.";
+pub(super) const AT_THE_PC: &str = "Open Second desktop in the Rubylight console on this PC.";
 
 pub(super) fn at_the_pc_only(list: &mut [Obstacle]) {
     if let Some(password) = list.iter_mut().find(|item| item.id == "password") {
         *password = Obstacle::person(
             "password",
-            "Windows needs your password before Work can open.",
+            "Windows needs your password before the second desktop can open.",
             AT_THE_PC,
         );
     }
@@ -262,7 +262,7 @@ pub(super) fn list(found: Vec<Obstacle>, work: &Work) -> Vec<Obstacle> {
             "background_games",
             false,
             Solver::Person,
-            "Games in the background stay off for as long as Work has no sound.",
+            "Games in the background stay off for as long as the second desktop has no sound.",
             tell("Settle the sound first."),
         ));
     }
@@ -272,7 +272,7 @@ pub(super) fn list(found: Vec<Obstacle>, work: &Work) -> Vec<Obstacle> {
         list.push(
             Obstacle::page(
                 "programs",
-                format!("Work can’t open {names}."),
+                format!("The second desktop can’t open {names}."),
                 "Review the setup",
                 "setup",
             )
@@ -297,9 +297,9 @@ pub(super) fn list(found: Vec<Obstacle>, work: &Work) -> Vec<Obstacle> {
 
 const SOUND: &str = "sound";
 pub(super) const NO_SOUND: &str =
-    "Work opens without sound, because this PC could not keep it apart from its own.";
+    "The second desktop opens without sound, because this PC could not keep it apart from its own.";
 pub(super) const NO_MICROPHONE: &str =
-    "Work opens without the microphone, because this PC could not give it one of its own.";
+    "The second desktop opens without the microphone, because this PC could not give it one of its own.";
 const CHECK_AGAIN: &str = "Check again";
 
 fn add_refusal(list: &mut Vec<Obstacle>, id: &'static str, message: &str) {
@@ -333,16 +333,16 @@ fn add_refusal(list: &mut Vec<Obstacle>, id: &'static str, message: &str) {
         ),
         "cleanup" => Obstacle::button(
             id,
-            "Work could not confirm that its last desktop is closed. If cleaning up does not help, restart the PC.",
+            "Rubylight could not confirm that the previous second desktop is closed. If cleaning up does not help, restart the PC.",
             "Clean up the last desktop",
             SetupRepairKind::RetryCleanup,
         ),
-        "port" => Obstacle::page(id, "Another program or setting uses the port of Work.", "Choose another port", "setup"),
-        "programs" => Obstacle::page(id, "Work can’t open any of its programs.", "Review the setup", "setup"),
-        "setup" => Obstacle::page(id, "Work can’t start with the saved setup.", "Review the setup", "setup"),
+        "port" => Obstacle::page(id, "Another program or setting uses the port of the second desktop.", "Choose another port", "setup"),
+        "programs" => Obstacle::page(id, "The second desktop can’t open any of its programs.", "Review the setup", "setup"),
+        "setup" => Obstacle::page(id, "The second desktop can’t start with the saved setup.", "Review the setup", "setup"),
         "settings_folder" => Obstacle::button(
             id,
-            "There is a link on the way to Rubylight’s settings folder, and Work needs a normal folder there.",
+            "There is a link on the way to Rubylight’s settings folder, and the second desktop needs a normal folder there.",
             CHECK_AGAIN,
             SetupRepairKind::RevalidatePolicy,
         ),
@@ -354,7 +354,7 @@ fn add_refusal(list: &mut Vec<Obstacle>, id: &'static str, message: &str) {
 fn edition() -> Obstacle {
     Obstacle::person(
         "windows_edition",
-        "Work needs Windows Pro, Education or Enterprise, and this PC has another edition.",
+        "The second desktop needs Windows Pro, Education or Enterprise, and this PC has another edition.",
         "Use Games on this PC.",
     )
 }
@@ -362,7 +362,7 @@ fn edition() -> Obstacle {
 fn replaced() -> Obstacle {
     Obstacle::person(
         "remote_desktop_replaced",
-        "Another program has taken over Remote Desktop on this PC, and Work needs the one from Windows.",
+        "Another program has taken over Remote Desktop on this PC, and the second desktop needs the one from Windows.",
         "Uninstall that program, then restart the PC.",
     )
 }
@@ -382,7 +382,7 @@ fn service(how: Service) -> Obstacle {
     let (detail, label) = match how {
         #[cfg(any(windows, test))]
         Service::Portable => (
-            "This Rubylight runs without being installed, and Work needs the installed one.",
+            "This Rubylight runs without being installed, and the second desktop needs the installed one.",
             "Install Rubylight with its setup program.",
         ),
         _ => (
@@ -413,7 +413,7 @@ pub(super) fn on_windows(d: &Discovery) -> Vec<Obstacle> {
         Some(Version) => {
             return vec![Obstacle::person(
                 "windows_version",
-                "Work needs Windows 10 or 11.",
+                "The second desktop needs Windows 10 or 11.",
                 "Use Games on this PC.",
             )];
         }
@@ -458,7 +458,7 @@ pub(super) fn on_windows(d: &Discovery) -> Vec<Obstacle> {
     if d.missing() == Some(Encoder) {
         found.push(Obstacle::page(
             "encoder",
-            "No graphics card on this PC can encode the picture of Work.",
+            "No graphics card on this PC can encode the picture of the second desktop.",
             "Open the encoder settings",
             "encoder",
         ));
@@ -471,7 +471,7 @@ pub(super) fn on_windows(d: &Discovery) -> Vec<Obstacle> {
     };
     if !copies.is_empty() {
         found.push(clipboard(
-            "Windows keeps a history of what you copy or sends it to your other devices, and what is copied in Work could go along.",
+            "Windows keeps a history of what you copy or sends it to your other devices, and what is copied on the second desktop could go along.",
             copies,
         ));
     }
@@ -485,12 +485,12 @@ fn remote_desktop(step: Option<RefusalStep>, seen: RemoteDesktop) -> Obstacle {
     match step {
         Some(RefusalStep::RemoteDesktopOff) if seen.policy => Obstacle::person(
             "remote_desktop_policy",
-            "A policy on this PC keeps Remote Desktop off, and Work runs on it.",
+            "A policy on this PC keeps Remote Desktop off, and the second desktop runs on it.",
             "If someone else manages this PC, ask them to allow it.",
         ),
         Some(RefusalStep::RemoteDesktopOff) => Obstacle::rubylight(
             "remote_desktop_off",
-            "Remote Desktop is switched off in Windows, and Work runs on it.",
+            "Remote Desktop is switched off in Windows, and the second desktop runs on it.",
             match seen.reachable {
                 Some(false) => {
                     "Rubylight switches it on. The Windows firewall stays as it is, so other PCs still can’t connect."
@@ -538,26 +538,26 @@ fn sound(why: PinRefusal, pc: &PcSound) -> Option<Obstacle> {
             return None;
         }
         _ if pc.streaming => person(
-            "A game stream has the sound of this PC now, so Work has none.",
-            "Work has its sound again once the stream ends.",
+            "A game stream has the sound of this PC now, so the second desktop has none.",
+            "The second desktop has its sound again once the stream ends.",
         ),
         PinRefusal::DefaultOutput | PinRefusal::DefaultMicrophone => match &pc.speakers {
             Some(speakers) => restore(speakers),
             None => person(
-                "Windows plays through the virtual speakers that Work needs, so Work has no sound.",
+                "Windows plays through the virtual speakers that the second desktop needs, so it has no sound.",
                 "Connect speakers or headphones to this PC and choose them in the Windows sound settings.",
             ),
         },
         PinRefusal::RenderCandidate | PinRefusal::CaptureCandidate => match pc.virtual_speakers {
             VirtualSpeakers::Off | VirtualSpeakers::Installable => Obstacle::button(
                 SOUND,
-                "The virtual speakers that Work needs are missing or switched off in Windows, so Work has no sound.",
+                "The virtual speakers that the second desktop needs are missing or switched off in Windows, so it has no sound.",
                 "Add the virtual speakers",
                 SetupRepairKind::AddVirtualSpeakers,
             )
             .extra(),
             VirtualSpeakers::NoSteam => person(
-                "Work has no sound on this PC, because its virtual speakers come with Steam.",
+                "The second desktop has no sound on this PC, because its virtual speakers come with Steam.",
                 "Install Steam, then check again.",
             ),
             VirtualSpeakers::Ready => shared(),
@@ -572,7 +572,7 @@ fn sound(why: PinRefusal, pc: &PcSound) -> Option<Obstacle> {
 fn shared() -> Obstacle {
     Obstacle::person(
         SOUND,
-        "Windows can’t keep the virtual speakers apart from another sound device, so Work has no sound.",
+        "Windows can’t keep the virtual speakers apart from another sound device, so the second desktop has no sound.",
         "Choose other speakers in the Windows sound settings, then check again.",
     )
     .extra()
@@ -587,7 +587,7 @@ fn restore(speakers: &str) -> Obstacle {
     );
     if let Some(repair) = &mut action.repair {
         repair["summary"] = json!(format!(
-            "Windows plays through {speakers} again, and Work has the virtual speakers to itself."
+            "Windows plays through {speakers} again, and the second desktop has the virtual speakers to itself."
         ));
         repair["speakers"] = json!(speakers);
     }
@@ -595,7 +595,7 @@ fn restore(speakers: &str) -> Obstacle {
         SOUND,
         false,
         Solver::Button,
-        "Windows plays through the virtual speakers that Work needs, so Work has no sound.",
+        "Windows plays through the virtual speakers that the second desktop needs, so it has no sound.",
         action,
     )
 }
@@ -640,7 +640,7 @@ pub(super) fn on_linux(
         found.push(
             Obstacle::person(
                 SOUND,
-                "Work has no sound, because PipeWire, pipewire-pulse or WirePlumber is missing.",
+                "The second desktop has no sound, because PipeWire, pipewire-pulse or WirePlumber is missing.",
                 "Install the missing programs, then check again.",
             )
             .extra(),

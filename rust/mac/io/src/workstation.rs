@@ -50,7 +50,7 @@ pub mod refusal {
 pub(crate) use std::convert::Infallible as Never;
 
 pub(crate) fn unsupported() -> anyhow::Error {
-    anyhow!("Work isn't available on macOS yet")
+    anyhow!("The second desktop isn't available on macOS yet")
 }
 
 /// No Windows build: every check of one fails.

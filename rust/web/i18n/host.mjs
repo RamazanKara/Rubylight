@@ -90,7 +90,7 @@ const FOR_CLIENTS = new RegExp(`^(${[
   /Remote Input or Remote Monitor is running\. .*|An app is already running\. .*|The previous stream is still closing\. .*/,
 ].map((part) => part.source).join('|')})$`);
 /** Only Windows shows it, in its list of what keeps the PC awake. */
-const FOR_WINDOWS = /^Somebody uses Work on this PC from a device$/;
+const FOR_WINDOWS = /^Somebody uses the second desktop on this PC from a device$/;
 /** Macros, and `.expect(…)`. A plain `error(…)` is an answer: `error(StatusCode::NOT_FOUND, "There is no such clip.")`. */
 const LOGGED = /(?:\b(?:trace|debug|info|warn|error|trace_span|debug_span|info_span|println|eprintln|assert|assert_eq|assert_ne|debug_assert|debug_assert_eq|panic|unreachable|todo)!|\bexpect)\s*\($/;
 

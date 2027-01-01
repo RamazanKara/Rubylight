@@ -415,7 +415,7 @@
     </ul>
     <p class="work-link">
       <Icon name="lock" size={16} />
-      <span>Work access is separate. <a href="/workstations#device-access" use:link>Review device access in Work</a></span>
+      <span>Second desktop access is separate. <a href="/workstations#device-access" use:link>Review device access in Second desktop</a></span>
     </p>
   {/if}
 </Panel>

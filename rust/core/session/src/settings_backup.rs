@@ -241,7 +241,7 @@ fn backup_paths(config: &Config, directory: &Path) -> Result<ProfileFiles> {
             .iter()
             .any(|path| same_path(path, &journal))
     {
-        bail!("A configured file overlaps the local Work access journal.");
+        bail!("A configured file overlaps the local second desktop access journal.");
     }
     Ok(files)
 }

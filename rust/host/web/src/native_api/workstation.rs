@@ -46,16 +46,16 @@ fn there(h: &Shared) -> bool {
 
 fn failure(code: ErrorCode) -> Failure {
     let message = match code {
-        ErrorCode::PermissionRequired => "An active Work grant is required.",
-        ErrorCode::NotSessionOwner => "This device’s connection to Work has expired.",
+        ErrorCode::PermissionRequired => "An active second desktop grant is required.",
+        ErrorCode::NotSessionOwner => "This device’s connection to the second desktop has expired.",
         ErrorCode::RevisionConflict => {
-            "Work changed on the PC, so check its status before continuing."
+            "The second desktop changed on the PC, so check its status before continuing."
         }
-        ErrorCode::NoSession => "Work isn’t running on this PC.",
-        ErrorCode::InvalidRequest | ErrorCode::InvalidValue => "This Work request is invalid.",
-        ErrorCode::SessionBusy => "Another Work request is in progress.",
-        ErrorCode::TemporarilyUnavailable => "This Work action is unavailable.",
-        _ => "Control of Work is unavailable.",
+        ErrorCode::NoSession => "The second desktop isn’t running on this PC.",
+        ErrorCode::InvalidRequest | ErrorCode::InvalidValue => "This second desktop request is invalid.",
+        ErrorCode::SessionBusy => "Another second desktop request is in progress.",
+        ErrorCode::TemporarilyUnavailable => "This second desktop action is unavailable.",
+        _ => "Control of the second desktop is unavailable.",
     };
     Failure::new(code, message)
 }

@@ -55,6 +55,7 @@ pub struct LaunchRequest {
     pub hdr_dynamic: butterpollo_media_policy::extensions::LaunchSwitch,
     pub enhancements: butterpollo_media_policy::nvidia_enhance::LaunchChoices,
     pub sops: bool,
+    pub audio: butterpollo_media_policy::audio_dsp::LaunchChoices,
     pub surround_audio_info: Option<String>,
     pub surround_params: Option<String>,
     pub scale_factor: Option<String>,
@@ -1294,8 +1295,7 @@ impl WebRtcLaunch {
             pause_and_play: self.pause_and_play.clone(),
             hdr: Some(self.hdr),
             host_audio: self.guest_room,
-            surround_audio_info: Some(surround.clone()),
-            options: Args::from([("surroundAudioInfo".into(), surround)]),
+            surround_audio_info: Some(surround),
             ..Default::default()
         }
     }

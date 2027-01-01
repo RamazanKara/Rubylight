@@ -399,6 +399,14 @@ pub fn build_launch(
         audio_preparation: Default::default(),
         options: butterpollo_session::session::LaunchOptions {
             display: args.display.clone(),
+            mic_only: args.mic_only,
+            speakers_only: args.speakers_only,
+            audio: args.audio.clone(),
+            surround_audio_info: args
+                .surround_audio_info
+                .as_deref()
+                .and_then(crate::stream::audio_encoder::surround_audio_info),
+            surround_params: args.surround_params.clone(),
             hdr: args.hdr,
             hdr_dynamic: args.hdr_dynamic,
             enhancements: args.enhancements,

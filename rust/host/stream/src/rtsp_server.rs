@@ -263,7 +263,7 @@ async fn connection(
         if matches!(req.method.as_str(), "DESCRIBE" | "ANNOUNCE") {
             use crate::stream::audio_encoder::{check_announce, dolby_codecs, launch_channels};
             let directory = ffmpeg_directory(&h);
-            let channels = launch_channels(&launch.options);
+            let channels = launch_channels(launch.options.surround_audio_info);
             launch_audio_channels = channels;
             let announced = (req.method == "ANNOUNCE")
                 .then(|| Negotiated::from_sdp(&req.body).ok())
@@ -387,7 +387,7 @@ async fn connection(
                     if offers_invalidation(flags, backend, &config) {
                         body.extend_from_slice(b"a=x-nv-video[0].refPicInvalidation:1\r\n");
                     }
-                    if let Some(custom) = launch.options.get("surroundParams")
+                    if let Some(custom) = launch.options.surround_params.as_ref()
                         && butterpollo_media_policy::audio::OpusLayout::valid_custom(custom)
                     {
                         let normal_wire =

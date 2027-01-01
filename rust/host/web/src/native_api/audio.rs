@@ -129,5 +129,9 @@ fn base(h: &Shared, s: &Session) -> Result<Settings, Failure> {
     let remembered = h
         .audio_memory
         .recall(&s.launch.client.uuid, s.launch.app_id);
-    Ok(audio_dsp::resolve(&config, &s.launch.options, remembered))
+    Ok(audio_dsp::resolve(
+        &config,
+        &s.launch.options.audio,
+        remembered,
+    ))
 }

@@ -347,7 +347,8 @@ fn a_sound_only_session_ignores_input_without_blaming_the_devices_permissions() 
         let mut launch = f.launch(f.client(u32::MAX), Role::InputOnly);
         launch.client.perm &= butterpollo_session::mic::ONLY_PERMISSION;
         if let Some(option) = option {
-            launch.options.insert(option.into(), "1".into());
+            launch.options.mic_only = option == butterpollo_session::mic::ONLY_OPTION;
+            launch.options.speakers_only = option == "rlSpeakersOnly";
         }
         let session = Session::new(launch, Default::default());
         let mut peer = peer_for(&f.host, &session);

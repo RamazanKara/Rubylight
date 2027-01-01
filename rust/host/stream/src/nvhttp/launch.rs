@@ -55,6 +55,12 @@ pub(crate) fn request(args: &Args) -> LaunchRequest {
             video: LaunchSwitch::parse(args.get("rlRtxVideo").map(|s| s.trim())),
         },
         sops: on("sops"),
+        audio: butterpollo_media_policy::audio_dsp::LaunchChoices {
+            night_mode: args.get("audioNightMode").map(|v| v.as_str().into()),
+            headphone_surround: args
+                .get("audioHeadphoneSurround")
+                .map(|v| v.as_str().into()),
+        },
         surround_audio_info: get("surroundAudioInfo"),
         surround_params: get("surroundParams"),
         scale_factor: get("scaleFactor"),

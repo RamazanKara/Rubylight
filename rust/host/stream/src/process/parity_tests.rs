@@ -377,8 +377,14 @@ fn launch_takes_seven_one_four_sent_as_a_signed_java_int() {
         crate::stream::audio_encoder::surround_channels(Some("-163643380")),
         12
     );
-    let options = BTreeMap::from_iter(args);
-    assert_eq!(crate::stream::audio_encoder::launch_channels(&options), 12);
+    let info = crate::nvhttp::launch::request(&args).surround_audio_info;
+    assert_eq!(
+        crate::stream::audio_encoder::launch_channels(
+            info.as_deref()
+                .and_then(crate::stream::audio_encoder::surround_audio_info)
+        ),
+        12
+    );
     // Out of 32 bits, or not a number at all, still fails the launch.
     for value in ["4294967308", "-2147483649", "12a", ""] {
         let args = HashMap::from([("surroundAudioInfo".into(), value.into())]);

@@ -151,6 +151,11 @@ pub struct DisplayRequest {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LaunchOptions {
     pub display: DisplayRequest,
+    pub mic_only: bool,
+    pub speakers_only: bool,
+    pub audio: butterpollo_media_policy::audio_dsp::LaunchChoices,
+    pub surround_audio_info: Option<u32>,
+    pub surround_params: Option<String>,
     pub hdr: Option<bool>,
     pub hdr_dynamic: butterpollo_media_policy::extensions::LaunchSwitch,
     pub enhancements: butterpollo_media_policy::nvidia_enhance::LaunchChoices,
@@ -235,15 +240,11 @@ impl<P, A> Launch<P, A> {
     /// A session that only carries the device's microphone (`rlMicOnly=1`,
     /// [`crate::mic::ONLY_OPTION`]): input-only, without input or sound.
     pub fn mic_only(&self) -> bool {
-        self.role == Role::InputOnly
-            && self
-                .options
-                .get(crate::mic::ONLY_OPTION)
-                .is_some_and(|v| v == "1")
+        self.role == Role::InputOnly && self.options.mic_only
     }
     /// Receive the PC's sound without a display, microphone, app or input.
     pub fn speakers_only(&self) -> bool {
-        self.role == Role::InputOnly && self.options.get("rlSpeakersOnly").is_some_and(|v| v == "1")
+        self.role == Role::InputOnly && self.options.speakers_only
     }
     /// Neither direction of a sound-only session takes ownership of remote input.
     pub fn sound_only(&self) -> bool {

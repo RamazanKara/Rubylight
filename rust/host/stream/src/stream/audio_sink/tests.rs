@@ -550,7 +550,7 @@ fn the_audio_thread_encodes_the_negotiated_layout_and_else_the_launch_one() {
         OpusLayout::select(
             s.config.audio_channels as usize,
             s.config.audio_quality,
-            s.launch.options.get("surroundParams").map(String::as_str),
+            s.launch.options.surround_params.as_deref(),
         )
         .unwrap()
     );

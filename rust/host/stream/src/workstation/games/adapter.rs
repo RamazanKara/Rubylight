@@ -517,7 +517,7 @@ where
         if !launch.rtsp_encrypted || !launch.options.keys().any(|key| key.starts_with("rl")) {
             bail!(Refusal::Client);
         }
-        if launch_channels(&launch.options) != 2 {
+        if launch_channels(launch.options.surround_audio_info) != 2 {
             bail!(Refusal::Surround);
         }
         let app = Self::app(h, game.id())?;

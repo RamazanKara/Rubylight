@@ -487,7 +487,8 @@ fn a_refusal_opens_nothing_and_touches_no_other_stream() {
         (
             |_, launch| {
                 let surround = (0x3f_u32 << 16 | 6).to_string();
-                launch.options.insert("surroundAudioInfo".into(), surround);
+                launch.options.surround_audio_info =
+                    crate::stream::audio_encoder::surround_audio_info(&surround);
             },
             Refusal::Surround,
         ),

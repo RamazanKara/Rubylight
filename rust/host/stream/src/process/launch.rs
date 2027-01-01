@@ -181,8 +181,8 @@ pub(crate) fn launch_after_prep(
         after_prep,
     )
 }
-#[cfg(test)]
-pub(super) fn launch_with_environment(
+#[cfg(any(test, feature = "test-support"))]
+pub fn launch_with_environment(
     h: &crate::state::Shared,
     app: &App,
     args: &HashMap<String, String>,

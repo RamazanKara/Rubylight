@@ -1256,23 +1256,27 @@ fn two_controllers(args: &LaunchRequest) -> bool {
 #[cfg(test)]
 mod host_decides_tests {
     use super::*;
+    type Args = std::collections::HashMap<String, String>;
 
     #[test]
     fn split_games_counts_independent_controllers_and_ignores_client_display() {
-        let mut args = Args::from([
-            ("gcmap".into(), "2".into()),
-            (
-                crate::process::split_games::OUTPUT.into(),
-                "wrong display".into(),
+        let request = |gcmap: &str, controllers: Option<&str>| LaunchRequest {
+            controllers: controllers.map(str::to_owned),
+            stock_controllers: crate::controller_sessions::stock_bitmap_spec(
+                Some(gcmap),
+                None,
+                None,
             ),
-        ]);
-        assert!(!two_controllers(&crate::nvhttp::launch::request(&args)));
-        args.insert("gcmap".into(), "5".into());
-        assert!(two_controllers(&crate::nvhttp::launch::request(&args)));
-        args.insert("rlControllers".into(), "0:1:0:0".into());
-        assert!(!two_controllers(&crate::nvhttp::launch::request(&args)));
-        args.insert("rlControllers".into(), "0:1:0:0,1:1:0:0".into());
-        assert!(two_controllers(&crate::nvhttp::launch::request(&args)));
+            ..Default::default()
+        };
+        assert!(!two_controllers(&request("2", None)));
+        assert!(two_controllers(&request("5", None)));
+        assert!(!two_controllers(&request("5", Some("0:1:0:0"))));
+        assert!(two_controllers(&request("5", Some("0:1:0:0,1:1:0:0"))));
+        let mut args = Args::from([(
+            crate::process::split_games::OUTPUT.into(),
+            "wrong display".into(),
+        )]);
         host_decides(&mut args, false, String::new());
         assert!(!args.contains_key(crate::process::split_games::OUTPUT));
     }
@@ -1378,13 +1382,9 @@ mod launch_mode_rate_tests {
                 "config_overrides".into(),
                 serde_json::json!({"sdl_gamepad_compatibility":mode}),
             );
-            let args = super::Args::from([(
-                SDL_GAMEPAD_ARG.into(),
-                if expected { "0" } else { "1" }.into(),
-            )]);
             let running = super::prepare_launch_app(
                 &f.host,
-                &crate::nvhttp::launch::request(&args),
+                &super::LaunchRequest::default(),
                 Some(&app),
                 &launch,
                 false,

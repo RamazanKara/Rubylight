@@ -23,7 +23,7 @@ use butterpollo_crypto::{crypto, pairing::Pairing};
 use butterpollo_session::{
     remote::{self, Control},
     session::Role,
-    state::{App, Client, device_uuid},
+    state::{Client, device_uuid},
 };
 use serde_json::json;
 use std::{
@@ -54,11 +54,6 @@ use crate::{
     },
     launch::{LaunchRefusal, STARTUP_CODEC_WAIT, names_game, remote_game},
     quit::{QUIT_REFUSED, QuitTarget, game_target},
-};
-#[cfg(test)]
-use crate::{
-    launch::bitrate::client_bitrate_set,
-    quit::{StopStreams, stop_streams},
 };
 use clipboard_route::*;
 #[cfg(any(test, feature = "test-support"))]
@@ -180,14 +175,9 @@ pub fn https_routes(state: GamestreamState) -> Router<Shared> {
                     .layer(axum::extract::DefaultBodyLimit::disable()),
             ),
         )
-        // Sleep PC, as Vibepollo serves it. Every method reaches the
-        // sleep route, which refuses all but POST in its own format.
-        .route("/power-actions/v1", get(crate::power_action::capabilities))
-        .route(
-            "/power-actions/v1/sleep",
-            axum::routing::any(crate::power_action::sleep),
-        )
         .with_state(state)
+        // Sleep PC, as Vibepollo serves it.
+        .merge(crate::power_action::routes())
 }
 
 async fn applist(

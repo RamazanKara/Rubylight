@@ -126,3 +126,63 @@ pub(crate) fn note_pyrowave_minimum(
     );
     warnings.set("pyrowave_minimum", detail);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn client_bitrate_set_warning_names_codec_runtime_cap() {
+        use crate::state::{Session, test_support::Fixture};
+        use butterpollo_media_policy::rtsp::Negotiated;
+        use butterpollo_session::session::Role;
+        let f = Fixture::new();
+
+        let pyro = Session::new(
+            f.launch(f.client(u32::MAX), Role::Stream),
+            Negotiated {
+                codec: 3,
+                ..Default::default()
+            },
+        );
+        client_bitrate_set(&pyro, 9_000_000, 8_000_000);
+        let pyro_warning = pyro
+            .launch
+            .warnings
+            .snapshot()
+            .into_iter()
+            .find(|w| w.code == "network_bitrate")
+            .expect("PyroWave clamp warning");
+        assert!(
+            pyro_warning.message.contains("8 Gbps runtime cap"),
+            "{}",
+            pyro_warning.message
+        );
+        assert!(
+            !pyro_warning.message.contains("2 Gbps"),
+            "{}",
+            pyro_warning.message
+        );
+
+        let hevc = Session::new(
+            f.launch(f.client(u32::MAX), Role::Stream),
+            Negotiated {
+                codec: 1,
+                ..Default::default()
+            },
+        );
+        client_bitrate_set(&hevc, 3_000_000, 2_000_000);
+        let hevc_warning = hevc
+            .launch
+            .warnings
+            .snapshot()
+            .into_iter()
+            .find(|w| w.code == "network_bitrate")
+            .expect("HEVC clamp warning");
+        assert!(
+            hevc_warning.message.contains("2 Gbps runtime cap"),
+            "{}",
+            hevc_warning.message
+        );
+    }
+}

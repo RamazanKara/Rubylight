@@ -77,3 +77,6 @@ pub(super) fn cancel_app(
     };
     answer(quit_running(&h, &client.uuid, target), None)
 }
+
+#[cfg(test)]
+mod switch_tests;

@@ -2,9 +2,7 @@
 //! and the order of a launch.
 
 #[cfg(any(test, feature = "test-support"))]
-use crate::nvhttp::test_support::ensure_streaming_session as ensure_windows_streaming_session;
-#[cfg(test)]
-use crate::nvhttp::{Args, start};
+use self::test_support::ensure_streaming_session as ensure_windows_streaming_session;
 use crate::{
     device_access::{
         CLIENT_DISABLED, CLIENT_NOT_PAIRED, CLIENT_NOT_PERMITTED, VIEW, authenticated,
@@ -25,8 +23,6 @@ use butterpollo_session::{
 };
 #[cfg(not(any(test, feature = "test-support")))]
 use butterpollo_win_io::process::ensure_streaming_session as ensure_windows_streaming_session;
-#[cfg(test)]
-use serde_json::json;
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -1573,7 +1569,11 @@ pub(crate) fn launch_app_error(error: anyhow::Error) -> anyhow::Error {
 }
 
 #[cfg(test)]
+mod app_tests;
+#[cfg(test)]
 mod coop_tests;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1849,41 +1849,6 @@ mod tests {
             remote::Owner::None,
             false
         ));
-
-        // End-to-end check: an invited client without LAUNCH_APPS sending `/launch` when the
-        // requested app is not running starts no app, and is told that it can only join: never
-        // which permission to turn on in the console of a friend's PC.
-        let f = crate::state::test_support::Fixture::new();
-        let _ = f.client(
-            butterpollo_session::state::LIST_APPS | butterpollo_session::state::VIEW_STREAMS,
-        );
-        {
-            let mut paired = f.host.paired.write().unwrap();
-            paired.clients[0].extra.insert(
-                butterpollo_session::invites::MARKER.into(),
-                json!({"until": u64::MAX, "permission": "view"}),
-            );
-            assert!(crate::invites::invited_live(&paired.clients[0]));
-        }
-        let app_id = f.host.apps.read().unwrap()[0].id();
-        let mut args = Args::new();
-        args.insert("appid".into(), app_id.to_string());
-        args.insert("rikey".into(), "00112233445566778899aabbccddeeff".into());
-        args.insert("rikeyid".into(), "1".into());
-        let response = start(f.host.clone(), f.connection(true), args, false);
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap();
-        let body = runtime
-            .block_on(axum::body::to_bytes(response.into_body(), 64 * 1024))
-            .unwrap();
-        let xml_body = String::from_utf8_lossy(&body);
-        assert!(
-            xml_body.contains("status_code=\"409\"")
-                && xml_body.contains(butterpollo_session::multiclient::INVITED_JOINS_ONLY),
-            "expected the invited device's refusal, got: {xml_body}"
-        );
-        assert!(f.host.current_app.lock().unwrap().is_none());
     }
 
     #[test]

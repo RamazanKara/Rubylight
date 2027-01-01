@@ -103,7 +103,7 @@ const LAUNCH: u32 = 1 << 26;
 const ALL: u32 = LIST | VIEW_BIT | LAUNCH;
 const PREFIX: &str = "/api/native/v1";
 
-fn router(h: Shared, https: bool) -> axum::Router {
+fn router(h: impl Into<nvhttp::GamestreamState>, https: bool) -> axum::Router {
     nvhttp::router_with(h, https, https.then(native_api::router))
 }
 async fn send(

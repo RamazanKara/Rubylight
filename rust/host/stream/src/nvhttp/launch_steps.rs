@@ -3,14 +3,11 @@
 use super::*;
 pub(crate) use crate::launch::steps::{Action, launch_warning};
 #[cfg(test)]
-pub(crate) use crate::launch::steps::{
-    ask_before_replacing, force_vsync, prepare_launch_display, replace_launch_app,
-    retain_launch_app, streams_elsewhere,
-};
+pub(crate) use crate::launch::steps::{force_vsync, retain_launch_app};
 use crate::session_return::OtherAccount;
 use rubylight_protocol::session_switch;
 #[cfg(any(test, feature = "test-support"))]
-use std::ops::ControlFlow;
+use {butterpollo_session::state::App, std::ops::ControlFlow};
 
 pub(super) fn action_response(action: Action) -> Response {
     let (status, message) = match action {

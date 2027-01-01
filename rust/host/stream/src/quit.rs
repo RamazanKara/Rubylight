@@ -694,6 +694,8 @@ pub fn quit_running(h: &Shared, client: &str, target: Option<QuitTarget>) -> Qui
 }
 
 #[cfg(test)]
+mod stream_tests;
+#[cfg(test)]
 mod tests {
     #[test]
     fn a_slow_teardown_blocks_the_next_launch_after_the_wait() {

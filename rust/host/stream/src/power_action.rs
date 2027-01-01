@@ -361,6 +361,15 @@ fn reply(answer: &power_action::Response, body: Body) -> Response {
         .into_response()
 }
 
+/// Sleep PC, for the HTTPS port.
+pub fn routes() -> axum::Router<Shared> {
+    use axum::routing::{any, get};
+    axum::Router::new()
+        .route("/power-actions/v1", get(capabilities))
+        // Every method reaches the sleep route, which refuses all but POST in its own format.
+        .route("/power-actions/v1/sleep", any(sleep))
+}
+
 pub async fn capabilities(
     State(h): State<Shared>,
     Extension(connection): Extension<Connection>,

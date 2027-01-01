@@ -800,6 +800,50 @@ pub(crate) mod tests {
         );
     }
 
+    /// Setup asks this before it stops the service.
+    #[tokio::test]
+    async fn setup_sees_the_game_that_waits_for_its_player_to_return() {
+        let f = crate::state::test_support::Fixture::new();
+        let client = f.client(u32::MAX);
+        f.host
+            .nucleus
+            .use_pc(std::sync::Arc::new(crate::nucleus::fake::Pc::installed()));
+        let apps = vec![butterpollo_session::state::App {
+            name: "Portal 2".into(),
+            cmd: format!("\"{}\" -novid", crate::nucleus::fake::EXE),
+            working_dir: String::new(),
+            prep: Vec::new(),
+            computed_id: None,
+            aliases: Vec::new(),
+            extra: Default::default(),
+        }];
+        *f.host.apps.write().unwrap() = apps.clone();
+        let coop = f.host.nucleus.entries(&apps, "").remove(0);
+        let seat = f
+            .host
+            .nucleus
+            .admit(crate::nucleus::Admission {
+                launch: "grace-launch",
+                client: &client,
+                game: crate::nucleus::Game::Coop(&coop),
+                size: (1920, 1080),
+                config: &f.host.config_snapshot(),
+                warnings: Default::default(),
+                release_parked: &|| Ok(()),
+                instances: None,
+            })
+            .unwrap();
+        f.host.nucleus.leave(seat, "grace-launch");
+        let open = async || {
+            let info = serverinfo_xml(&f.host, None).await;
+            assert!(info.contains("<RustHostSessionCount>0</RustHostSessionCount>"));
+            info.contains("<RustHostApplicationActive>1</RustHostApplicationActive>")
+        };
+        assert!(open().await, "a quiet update would close the game");
+        f.host.nucleus.end(seat.session);
+        assert!(!open().await);
+    }
+
     #[tokio::test]
     async fn serverinfo_reports_workstation_busy_to_local_setup_without_breaking_moonlight() {
         let f = crate::state::test_support::Fixture::new();

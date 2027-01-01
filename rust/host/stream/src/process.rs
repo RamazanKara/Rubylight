@@ -38,8 +38,8 @@ pub(crate) use frame_generation::Waits;
 pub(crate) use launch::SDL_GAMEPAD_ARG;
 #[cfg(target_os = "linux")]
 pub(crate) use launch::launch_after_prep;
-#[cfg(test)]
-use launch::launch_with_environment;
+#[cfg(any(test, feature = "test-support"))]
+pub use launch::launch_with_environment;
 #[cfg(windows)]
 pub(crate) use launch::runs_commands;
 pub use launch::{BACKGROUND_ARG, LAUNCH_STOPPED, STEAM_BIG_PICTURE_ARG, launch, opens_desktop};
@@ -536,6 +536,10 @@ impl RunningApp {
             #[cfg(test)]
             stop_delay: None,
         }
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn environment(&self) -> &BTreeMap<String, String> {
+        &self.environment
     }
     pub fn with_environment(app: &App, environment: BTreeMap<String, String>) -> Result<Self> {
         Self::with_environment_cancellable(app, environment, None)

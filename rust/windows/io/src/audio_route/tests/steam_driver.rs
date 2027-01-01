@@ -45,13 +45,12 @@ fn install(
     driver: &SteamInf,
     before: &[Option<String>; 3],
     succeeds: bool,
-    restored: bool,
 ) -> Result<(u32, bool)> {
     let mut installs = 0;
     let (_, installed) = steam_speakers_with(
         directory,
         Some(driver),
-        before,
+        |_| Ok(before.clone()),
         Vec::new(),
         |_| {
             installs += 1;
@@ -59,7 +58,7 @@ fn install(
         },
         || Ok(Vec::new()),
         Duration::ZERO,
-        |_, _| restored,
+        || {},
     )?;
     Ok((installs, installed))
 }
@@ -72,17 +71,16 @@ fn no_install(
     available: Vec<Endpoint>,
     wait: Duration,
     why: &str,
-    restore: impl FnMut(&[Option<String>; 3], &mut Vec<Endpoint>) -> bool,
 ) -> Result<()> {
     let (_, installed) = steam_speakers_with(
         directory,
         driver,
-        before,
+        |_| Ok(before.clone()),
         available,
         |_| panic!("{why}"),
         || unreachable!("nor wait for an endpoint"),
         wait,
-        restore,
+        || unreachable!("no driver was installed"),
     )?;
     assert!(!installed, "{why}");
     Ok(())
@@ -201,7 +199,7 @@ fn a_futile_install_runs_again_after_its_endpoint_appears() -> Result<()> {
     let before = [None, None, None];
     let driver = driver(1);
     assert_eq!(
-        install(directory.path(), &driver, &before, true, true)?,
+        install(directory.path(), &driver, &before, true)?,
         (1, true)
     );
     assert!(matches!(
@@ -216,7 +214,6 @@ fn a_futile_install_runs_again_after_its_endpoint_appears() -> Result<()> {
         Vec::new(),
         Duration::ZERO,
         "a futile install must not run again",
-        |_, _| true,
     )?;
     // Windows lists the endpoint: the futile record is dropped.
     no_install(
@@ -226,12 +223,11 @@ fn a_futile_install_runs_again_after_its_endpoint_appears() -> Result<()> {
         vec![steam_endpoint("{steam}")],
         Duration::ZERO,
         "a listed endpoint needs no install",
-        |_, _| true,
     )?;
     assert!(STEAM_INSTALL.lock().unwrap().is_none());
     // Gone again: the driver is installed for again.
     assert_eq!(
-        install(directory.path(), &driver, &before, false, true)?,
+        install(directory.path(), &driver, &before, false)?,
         (1, false)
     );
     Ok(())
@@ -251,7 +247,7 @@ fn a_newer_steam_driver_is_installed_again() -> Result<()> {
         inf: Some(driver.clone()),
     });
     assert_eq!(
-        install(directory.path(), &newer, &[None, None, None], false, true)?,
+        install(directory.path(), &newer, &[None, None, None], false)?,
         (1, false)
     );
     Ok(())
@@ -274,7 +270,6 @@ fn a_launch_does_not_wait_for_a_running_install() -> Result<()> {
         Vec::new(),
         STEAM_ENDPOINT_WAIT,
         "a launch must not install beside a running install",
-        |_, _| true,
     )?;
     assert!(
         began.elapsed() < Duration::from_secs(1),
@@ -295,22 +290,11 @@ fn an_install_that_could_not_put_the_defaults_back_is_retried_by_the_next_route(
     let users = roles(["{physical}", "{physical}", ""]);
     let driver = driver(1);
     // The restore cannot put the moved defaults back now.
-    assert_eq!(
-        install(directory.path(), &driver, &users, true, false)?,
-        (1, true)
-    );
-    assert!(matches!(
-        STEAM_INSTALL.lock().unwrap().as_ref(),
-        Some(SteamInstall::Unrestored { .. })
-    ));
-    // A route snapshot meanwhile still keeps the user's devices.
+    assert_eq!(install(directory.path(), &driver, &users, true)?, (1, true));
     let all = [steam_endpoint("{steam}")];
     let moved = roles(["{steam}", "{steam}", ""]);
-    let left = STEAM_INSTALL.lock().unwrap().clone();
-    assert_eq!(snapshot_defaults(moved, None, &all, left.as_ref()), users);
-    // The next route puts them back from the install's own snapshot, and the
-    // same driver is not installed again.
-    let mut retried = None;
+    let saved = pending(directory.path()).context("the install is recoverable")?;
+    assert_eq!(snapshot_defaults(moved, Some(&saved), &all, None), users);
     no_install(
         directory.path(),
         Some(&driver),
@@ -318,12 +302,7 @@ fn an_install_that_could_not_put_the_defaults_back_is_retried_by_the_next_route(
         Vec::new(),
         Duration::ZERO,
         "the driver found no endpoint; it is not installed again",
-        |before, _| {
-            retried = Some(before.to_vec());
-            true
-        },
     )?;
-    assert_eq!(retried.as_deref(), Some(&users[..]));
     assert!(matches!(
         STEAM_INSTALL.lock().unwrap().as_ref(),
         Some(SteamInstall::Futile { .. })
@@ -346,70 +325,58 @@ fn the_warm_up_skips_routes_that_never_install_speakers() -> Result<()> {
     Ok(())
 }
 
-struct FakeDefaults {
-    current: std::cell::RefCell<[Option<String>; 3]>,
-    switches: std::cell::RefCell<Vec<(String, i32)>>,
-    refuses: bool,
-}
-
-impl FakeDefaults {
-    fn new(current: [Option<String>; 3]) -> Self {
-        Self {
-            current: std::cell::RefCell::new(current),
-            switches: Default::default(),
-            refuses: false,
-        }
-    }
-    fn refusing(current: [Option<String>; 3]) -> Self {
-        Self {
-            refuses: true,
-            ..Self::new(current)
-        }
-    }
-}
-
-impl Defaults for FakeDefaults {
-    fn defaults(&self) -> Result<[Option<String>; 3]> {
-        Ok(self.current.borrow().clone())
-    }
-    fn set_default(&self, id: &str, role: ERole) -> Result<()> {
-        self.switches.borrow_mut().push((id.into(), role.0));
-        if self.refuses {
-            return Err(anyhow::anyhow!("Windows refused the default switch"));
-        }
-        let index = if role == eConsole {
-            0
-        } else if role == eMultimedia {
-            1
-        } else {
-            2
-        };
-        self.current.borrow_mut()[index] = Some(id.into());
-        Ok(())
-    }
-}
-
 #[test]
 fn an_install_that_moves_the_defaults_puts_the_users_back() -> Result<()> {
-    let users = roles(["speakers", "speakers", "headset mic"]);
-    let steam = |id: &str| id == "steam";
-    // Installation moved console and multimedia to the Steam speakers.
-    let audio = FakeDefaults::new(roles(["steam", "steam", "headset mic"]));
-    assert!(restore_install_defaults(&users, &audio, steam)?);
-    assert_eq!(audio.defaults()?, users);
-    assert_eq!(audio.switches.borrow().len(), 2);
-    // Nothing moved: no switch at all.
-    let audio = FakeDefaults::new(users.clone());
-    assert!(!restore_install_defaults(&users, &audio, steam)?);
-    assert!(audio.switches.borrow().is_empty());
-    // A stream or the user moved a role to another device meanwhile: theirs is
-    // left alone.
-    let audio = FakeDefaults::new(roles(["TV", "TV", "headset mic"]));
-    assert!(!restore_install_defaults(&users, &audio, steam)?);
-    assert!(audio.switches.borrow().is_empty());
-    // Windows refuses: the caller keeps the snapshot and tries again later.
-    let audio = FakeDefaults::refusing(roles(["steam", "steam", "headset mic"]));
-    assert!(restore_install_defaults(&users, &audio, steam).is_err());
+    let dir = tempfile::tempdir()?;
+    let users = roles(["speakers", "speakers", "headset"]);
+    let all = [
+        steam_endpoint("steam"),
+        user_sink_endpoint("speakers"),
+        user_sink_endpoint("headset"),
+    ];
+    for (current, switches, refuses) in [
+        (roles(["steam", "steam", "headset"]), true, false),
+        (users.clone(), false, false),
+        (roles(["TV", "TV", "headset"]), false, false),
+        (roles(["steam", "steam", "headset"]), true, true),
+    ] {
+        save(
+            dir.path(),
+            &Journal {
+                before: users.clone(),
+                install_until: Some(std::time::UNIX_EPOCH),
+                ..Default::default()
+            },
+        )?;
+        let audio = FakeRestoreBackend {
+            outputs: None,
+            playback: Mutex::new(current.clone()),
+            capture: Default::default(),
+            unplugged: Mutex::new(if refuses {
+                vec!["speakers".into()]
+            } else {
+                vec![]
+            }),
+        };
+        let (result, attempted) = restore_with_logging_lock_report(
+            &Mutex::new(()),
+            dir.path(),
+            &all,
+            false,
+            &audio,
+            false,
+        );
+        assert_eq!(attempted, switches);
+        assert_eq!(result.is_err(), refuses);
+        assert_eq!(
+            audio.defaults_for(eRender)?,
+            if switches && !refuses {
+                users.clone()
+            } else {
+                current
+            }
+        );
+    }
     Ok(())
 }
 
@@ -444,94 +411,82 @@ fn refresh_error_after_install_restores_or_preserves_unrestored_defaults() -> Re
     let users = roles(["{physical}", "{physical}", ""]);
     let driver = driver(3);
 
-    // Case 1: restore fails after refresh() errors -> `before` is preserved in `Unrestored`.
-    // Case 2: restore succeeds after refresh() errors -> state is abandoned cleanly.
-    for (restored, left) in [
-        (
-            false,
-            Some(SteamInstall::Unrestored {
-                directory: directory.path().into(),
-                before: users.clone(),
-                inf: Some(driver.clone()),
-                appeared: true,
-            }),
-        ),
-        (true, None),
-    ] {
-        *STEAM_INSTALL.lock().unwrap() = None;
-        let mut restored_calls = 0;
-        let err = steam_speakers_with(
-            directory.path(),
-            Some(&driver),
-            &users,
-            Vec::new(),
-            |_| true,
-            || bail!("endpoint enumeration failed"),
-            Duration::ZERO,
-            |before, _| {
-                restored_calls += 1;
-                assert_eq!(before, &users);
-                restored
-            },
-        )
-        .unwrap_err();
-        assert!(err.to_string().contains("endpoint enumeration failed"));
-        assert_eq!(restored_calls, 1);
-        assert_eq!(*STEAM_INSTALL.lock().unwrap(), left);
-    }
+    let mut restored_calls = 0;
+    let err = steam_speakers_with(
+        directory.path(),
+        Some(&driver),
+        |_| Ok(users.clone()),
+        Vec::new(),
+        |_| true,
+        || bail!("endpoint enumeration failed"),
+        Duration::ZERO,
+        || {
+            restored_calls += 1;
+            assert_eq!(pending(directory.path()).unwrap().before, users);
+        },
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("endpoint enumeration failed"));
+    assert_eq!(restored_calls, 1);
+    assert!(STEAM_INSTALL.lock().unwrap().is_none());
+    assert_eq!(pending(directory.path()).unwrap().before, users);
     Ok(())
 }
 
 #[test]
 fn concurrent_unrestored_retry_does_not_clobber_active_installing_state() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let dir = tempfile::tempdir()?;
     let _fixture = install_fixture();
-    let users = roles(["{physical}", "", ""]);
-    let driver = driver(4);
-    *STEAM_INSTALL.lock().unwrap() = Some(SteamInstall::Unrestored {
-        directory: directory.path().into(),
-        before: users.clone(),
-        inf: Some(driver.clone()),
-        appeared: false,
-    });
     let concurrent = SteamInstall::Installing {
-        directory: directory.path().into(),
+        directory: dir.path().into(),
         before: roles(["{other}", "", ""]),
-        inf: Some(driver.clone()),
+        inf: Some(driver(4)),
     };
-    let concurrent_expected = concurrent.clone();
-    no_install(
-        directory.path(),
-        Some(&driver),
-        &users,
-        Vec::new(),
-        Duration::ZERO,
-        "must not install while another thread is Installing",
-        |_, _| {
-            // Simulate another thread transitioning STEAM_INSTALL to Installing
-            // while our unrestored retry was restoring defaults.
-            *STEAM_INSTALL.lock().unwrap() = Some(concurrent.clone());
-            true
+    *STEAM_INSTALL.lock().unwrap() = Some(concurrent.clone());
+    save(
+        dir.path(),
+        &Journal {
+            before: roles(["{physical}", "", ""]),
+            install_until: Some(std::time::UNIX_EPOCH),
+            ..Default::default()
         },
     )?;
-    assert_eq!(
-        *STEAM_INSTALL.lock().unwrap(),
-        Some(concurrent_expected),
-        "retried Unrestored must not overwrite a concurrent Installing state"
+    let audio = FakeRestoreBackend {
+        outputs: None,
+        playback: Mutex::new(roles(["{physical}", "", ""])),
+        capture: Default::default(),
+        unplugged: Default::default(),
+    };
+    assert!(
+        restore_with(
+            dir.path(),
+            &[user_sink_endpoint("{physical}")],
+            false,
+            &audio
+        )
+        .is_err()
     );
+    assert!(has_pending_playback(dir.path()));
+    assert_eq!(
+        pending(dir.path()).unwrap().before,
+        roles(["{physical}", "", ""])
+    );
+    assert_eq!(*STEAM_INSTALL.lock().unwrap(), Some(concurrent));
     Ok(())
 }
 
 #[test]
-fn restore_if_idle_skips_when_stream_is_active_and_runs_when_idle() {
+fn recovery_skips_when_stream_is_active_and_runs_when_idle() {
     let idle: Mutex<Option<Active>> = Mutex::new(None);
+    let setup = Mutex::new(());
+    let dir = Path::new("unused");
     let mut ran = false;
-    assert!(restore_if_idle(&idle, || {
+    recover_inner_with(&setup, &idle, dir, |_| {
         ran = true;
-        true
-    }));
+        Ok(())
+    })
+    .unwrap();
     assert!(ran);
-
     let active = Mutex::new(Some(Active {
         directory: PathBuf::from("C:/profile"),
         sink: "{steam}".into(),
@@ -542,88 +497,26 @@ fn restore_if_idle_skips_when_stream_is_active_and_runs_when_idle() {
         users: 1,
         channels: BTreeMap::new(),
     }));
-    let mut ran = false;
-    assert!(!restore_if_idle(&active, || {
-        ran = true;
-        true
-    }));
-    assert!(
-        !ran,
-        "warm-up must not revert defaults while a stream is active"
-    );
-
-    // Also skips when the mutex is currently held by another thread.
-    let _held = idle.lock().unwrap();
-    let mut ran = false;
-    assert!(!restore_if_idle(&idle, || {
-        ran = true;
-        true
-    }));
-    assert!(!ran);
+    let blocked =
+        |_: &Path| -> Result<()> { panic!("the warm-up must leave an active or busy route alone") };
+    assert!(recover_inner_with(&setup, &active, dir, blocked).is_err());
+    let held = idle.lock().unwrap();
+    assert!(recover_inner_with(&setup, &idle, dir, blocked).is_err());
+    drop(held);
+    let _held = setup.lock().unwrap();
+    assert!(recover_inner_with(&setup, &idle, dir, blocked).is_err());
 }
 
 #[test]
-fn steam_speakers_install_decisions_and_unlocked_execution() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    let driver = driver(1);
-    // With a virtual sink already present and no unrestored install, no install work is needed.
+fn steam_speakers_install_decisions_and_unlocked_execution() {
+    let config = Config::default();
     assert!(!needs_steam_speakers_install_with(
-        None,
-        dir.path(),
-        &Config::default(),
+        &config,
         &[steam_endpoint("{steam}")],
-        true,
-    ));
-    // With no virtual sink and INF present + install enabled, install work is needed.
-    assert!(needs_steam_speakers_install_with(
-        None,
-        dir.path(),
-        &Config::default(),
-        &[],
-        true,
-    ));
-    // With an unrestored install pending, `needs_steam_speakers_install_with` triggers unlocked work.
-    let unrestored = SteamInstall::Unrestored {
-        directory: dir.path().into(),
-        before: roles(["{speakers}", "", ""]),
-        inf: Some(driver),
-        appeared: false,
-    };
-    assert!(needs_steam_speakers_install_with(
-        Some(&unrestored),
-        dir.path(),
-        &Config::default(),
-        &[steam_endpoint("{steam}")],
-        false,
-    ));
-
-    // `restore_when_inactive_with` skips when another launch already populated `ACTIVE`
-    // and runs when `ACTIVE` is still `None`.
-    let idle: Mutex<Option<Active>> = Mutex::new(None);
-    let mut ran = false;
-    assert!(restore_when_inactive_with(&idle, || {
-        ran = true;
         true
-    }));
-    assert!(ran);
-
-    let busy = Mutex::new(Some(Active {
-        directory: dir.path().into(),
-        sink: "{steam}".into(),
-        virtual_sink: true,
-        host_audio: false,
-        requested_sink: String::new(),
-        owns_journal: true,
-        users: 1,
-        channels: BTreeMap::new(),
-    }));
-    let mut ran = false;
-    assert!(!restore_when_inactive_with(&busy, || {
-        ran = true;
-        true
-    }));
-    assert!(!ran);
-    Ok(())
+    ));
+    assert!(needs_steam_speakers_install_with(&config, &[], true));
+    assert!(!needs_steam_speakers_install_with(&config, &[], false));
 }
 
 #[test]
@@ -1138,5 +1031,93 @@ fn headless_custom_non_steam_sink_reacquisition_preserves_empty_baseline_and_red
         vec![("{vb-cable}".to_owned(), false)]
     );
     assert!(!has_pending_playback(dir.path()));
+    Ok(())
+}
+
+#[test]
+fn speakers_install_is_journaled_before_the_driver_and_survives_late_promotion() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let _fixture = install_fixture();
+    let users = roles(["pc", "pc", "headset"]);
+    let steam = steam_endpoint("steam");
+    steam_speakers_with(
+        dir.path(),
+        Some(&driver(1)),
+        |_| Ok(users.clone()),
+        vec![],
+        |_| {
+            assert_eq!(
+                pending(dir.path()).expect("before driver setup").before,
+                users
+            );
+            true
+        },
+        || Ok(vec![steam.clone()]),
+        Duration::ZERO,
+        || {},
+    )?;
+    // The host dies after seeing the new endpoint but before Windows promotes it.
+    *STEAM_INSTALL.lock().unwrap() = None;
+    assert!(has_pending_playback(dir.path()));
+    let mut pc = steam.clone();
+    pc.name = "PC".into();
+    pc.adapter = "Sound card".into();
+    pc.virtual_sink = false;
+    pc.id = "pc".into();
+    let mut headset = pc.clone();
+    headset.id = "headset".into();
+    let all = [steam, pc, headset];
+    let backend = FakeRestoreBackend {
+        outputs: None,
+        playback: Mutex::new(users.clone()),
+        capture: Default::default(),
+        unplugged: Default::default(),
+    };
+    let _ = restore_with(dir.path(), &all, false, &backend);
+    assert!(
+        has_pending_playback(dir.path()),
+        "a single early read proves nothing"
+    );
+    *backend.playback.lock().unwrap() = roles(["steam"; 3]);
+    let mut saved = pending(dir.path()).unwrap();
+    saved.install_until = Some(std::time::UNIX_EPOCH);
+    save(dir.path(), &saved)?;
+    assert!(restore_with(dir.path(), &all[..1], false, &backend).is_err());
+    assert!(has_pending_playback(dir.path()), "the TV is still off");
+    restore_with(dir.path(), &all, false, &backend)?;
+    assert!(!has_pending_playback(dir.path()));
+    assert_eq!(backend.defaults_for(eRender)?, users);
+    Ok(())
+}
+
+#[test]
+fn failed_install_samples_under_setup_and_stops_waiting_before_replay() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let _fixture = install_fixture();
+    let before = roles(["new"; 3]);
+    steam_speakers_with(
+        dir.path(),
+        Some(&driver(1)),
+        |_| {
+            assert!(PLAYBACK_SETUP.try_lock().is_err());
+            assert!(ACTIVE.try_lock().is_err());
+            Ok(before.clone())
+        },
+        vec![],
+        |_| {
+            assert_eq!(pending(dir.path()).unwrap().before, before);
+            assert!(PLAYBACK_SETUP.try_lock().is_ok());
+            assert!(ACTIVE.try_lock().is_ok());
+            false
+        },
+        || unreachable!(),
+        Duration::ZERO,
+        || {
+            assert!(STEAM_INSTALL.lock().unwrap().is_none());
+            assert!(
+                pending(dir.path()).unwrap().install_until.unwrap() <= std::time::SystemTime::now()
+            );
+        },
+    )?;
     Ok(())
 }

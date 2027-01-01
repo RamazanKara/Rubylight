@@ -12,7 +12,6 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
-butterpollo-win-io = { path = "../windows/io" }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
@@ -25,6 +24,9 @@ windows = { version = "0.62.2", features = [
  "Win32_System_Wmi", "Win32_System_Variant", "Win32_System_Ole", "Win32_Devices_DeviceAndDriverInstallation",
  "Win32_Graphics_Dwm", "Win32_Graphics_Dxgi", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_System_RemoteDesktop"
 ] }
+
+[target.'cfg(windows)'.dependencies]
+butterpollo-win-io = { path = "../windows/io" }
 
 [dev-dependencies]
 butterpollo-crypto = { path = "../core/crypto" }

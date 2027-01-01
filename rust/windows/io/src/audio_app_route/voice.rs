@@ -20,7 +20,7 @@ pub(super) use recovery::watch_pending;
 
 /// Keep the PID alive and check both the desktop session and account. A
 /// program started with "Run as different user" can be on the same desktop.
-pub(super) fn program(pid: u32, owner: &str) -> Option<(AudioProcess, String)> {
+pub(crate) fn program(pid: u32, owner: &str) -> Option<(AudioProcess, String)> {
     if pid == 0 || pid == std::process::id() {
         return None;
     }
@@ -172,6 +172,51 @@ pub(super) fn claim(
         }
     }
     Ok(tokens)
+}
+
+/// Only the pins outlive the worker, never its COM objects or listeners.
+#[derive(Default)]
+pub(crate) struct Retained(std::sync::Mutex<BTreeMap<String, Vec<AppRoute>>>);
+
+impl Retained {
+    pub(crate) fn keep(&self, routes: Routes) {
+        if !routes.held.is_empty() {
+            self.0
+                .lock()
+                .unwrap()
+                .entry(routes.owner)
+                .or_default()
+                .extend(routes.held.into_values());
+        }
+    }
+
+    /// An already-open session can still be on the virtual speakers. It
+    /// should not count as a game keeping Desktop alive. Recheck the
+    /// program and account since the process may have restarted.
+    pub(crate) fn exclude(
+        &self,
+        players: &mut Vec<super::Player>,
+        identify: impl Fn(u32, &str) -> Option<String>,
+    ) {
+        let pins = self.0.lock().unwrap();
+        if pins.is_empty() {
+            return;
+        }
+        let programs: Vec<_> = pins
+            .iter()
+            .map(|(owner, pins)| {
+                let paths: Vec<_> = pins.iter().map(|pin| pin.exe.clone()).collect();
+                (owner.clone(), paths)
+            })
+            .collect();
+        drop(pins);
+        players.retain(|p| {
+            !programs.iter().any(|(owner, paths)| {
+                identify(p.pid, owner)
+                    .is_some_and(|path| paths.iter().any(|exe| same_program(&path, exe)))
+            })
+        });
+    }
 }
 
 /// Held by the stream's audio route worker. Windows keeps the choice for
@@ -349,6 +394,61 @@ impl Routes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn voice_chat_stays_pinned_without_keeping_desktop_speakers_open() {
+        use super::super::Player;
+        let mut routes = Routes {
+            owner: "owner".into(),
+            ..Default::default()
+        };
+        let exe = r"c:\chat.exe";
+        // A second token keeps this test entirely off the Windows audio service.
+        let other = hold(&mut STATE.lock().unwrap(), exe);
+        let token = hold(&mut STATE.lock().unwrap(), exe);
+        routes.held.insert(
+            exe.into(),
+            AppRoute {
+                directory: Default::default(),
+                exe: exe.into(),
+                pid: 7,
+                sink_id: "calls".into(),
+                sink: "Headset".into(),
+                routed: Routed::Sink(token),
+            },
+        );
+        let retained = Retained::default();
+        retained.keep(routes);
+        // The chat app restarted, and a game now uses its old process ID.
+        let mut players = vec![
+            Player {
+                pid: 7,
+                sounding: true,
+            },
+            Player {
+                pid: 8,
+                sounding: true,
+            },
+        ];
+        retained.exclude(&mut players, |pid, owner| {
+            assert_eq!(owner, "owner");
+            Some(if pid == 8 { exe } else { "game.exe" }.into())
+        });
+        assert_eq!(
+            players,
+            [Player {
+                pid: 7,
+                sounding: true
+            }]
+        );
+        assert!(STATE.lock().unwrap().active[exe].contains(&token));
+        drop(retained);
+        assert!(super::super::release(
+            &mut STATE.lock().unwrap(),
+            exe,
+            other
+        ));
+    }
+
     #[test]
     fn voice_chat_missing_output_never_subscribes() {
         let mut routes = Routes::default();

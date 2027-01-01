@@ -132,6 +132,38 @@ fn put_back_session_rate(root: HKEY, key: &str, profile: &Path) {
         let _ = std::fs::remove_file(note);
     }
 }
+/// No watcher will remain after removal. Even a failed last attempt
+/// must not leave a stale choice for a future installation.
+fn put_back_audio(profile: &Path, restore: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+    let file = profile.join("audio-recovery.json");
+    if !file.try_exists()? {
+        return Ok(());
+    }
+    system::no_reparse_ancestors(&file)?;
+    system::no_reparse_points(&file)?;
+    let result = restore(profile);
+    std::fs::remove_file(file).context("removing the speaker recovery file")?;
+    result
+}
+
+// Restore Windows defaults before returning an app to Default, while
+// both journals and the audio drivers are still available.
+fn restore_audio(
+    profile: &Path,
+    speakers: impl FnOnce(&Path) -> Result<()>,
+    apps: impl FnOnce(&Path) -> Result<bool>,
+) -> Vec<String> {
+    let mut notes = Vec::new();
+    if let Err(error) = put_back_audio(profile, speakers) {
+        line(format!(
+            "warning: speaker recovery during removal: {error:#}"
+        ));
+        notes.push("Rubylight could not finish restoring sound. Check your output in Windows Sound settings.".into());
+    }
+    notes.extend(audio_reset_note(|| apps(profile)));
+    notes
+}
+
 /// Remove Rubylight; the notes are problems the user must see, though the
 /// removal itself went through.
 pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
@@ -154,12 +186,6 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
     if delete {
         system::delete_service(service)?;
     }
-    // The host no longer owns these pins. Try before factory reset can
-    // remove the journal and before uninstall removes the audio drivers.
-    let mut notes = Vec::new();
-    notes.extend(audio_reset_note(|| {
-        butterpollo_win_io::audio_app_route::restore_for_removal(&profile())
-    }));
     put_back_session_rate(HKEY_LOCAL_MACHINE, SESSION_RATE.1, &profile());
     system::firewall_remove(FIREWALL_RULE);
     system::firewall_remove(LEGACY_FIREWALL_RULE);
@@ -168,6 +194,15 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
     // Other programs' Vulkan layers are listed there too: only empty keys go.
     system::delete_empty_keys(HKEY_LOCAL_MACHINE, LAYERS, "SOFTWARE\\Khronos");
     remove_earlier_folder(&install);
+    let mut notes = restore_audio(
+        &profile(),
+        |dir| {
+            system::trusted_tree(dir, &[dir.to_path_buf()])?;
+            system::trusted_tree(&dir.join("audio-recovery.json"), &[])?;
+            butterpollo_win_io::audio_route::restore_for_uninstall(dir)
+        },
+        butterpollo_win_io::audio_app_route::restore_for_removal,
+    );
 
     let powershell = format!(
         "{}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",

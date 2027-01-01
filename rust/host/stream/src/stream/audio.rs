@@ -55,6 +55,7 @@ fn retain_app_audio(h: &Shared, s: &Session, route: &Arc<Route>) {
         if s.stopping() {
             return;
         }
+        h.audio_stream_started();
         retained.replace(route.clone())
     };
     drop(previous);
@@ -280,6 +281,8 @@ impl RouteUpkeep {
                         changed.store(true, Ordering::Release);
                     }
                 }
+                #[cfg(windows)]
+                route.hold_voice(voice);
             }
         })?;
         Ok(Self {

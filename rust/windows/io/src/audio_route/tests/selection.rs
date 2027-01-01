@@ -304,6 +304,7 @@ fn route_matches_request_detects_host_audio_and_sink_changes_for_resume() -> Res
         virtual_sink: true,
         host_audio: false,
         requested_sink: "Steam Streaming Speakers".into(),
+        voice: Default::default(),
         id: DETACHED,
     };
     let same = Config::parse("virtual_sink = Steam Streaming Speakers\n")?;
@@ -322,6 +323,7 @@ fn route_matches_request_detects_host_audio_and_sink_changes_for_resume() -> Res
         virtual_sink: false,
         host_audio: true,
         requested_sink: String::new(),
+        voice: Default::default(),
         id: DETACHED,
     };
     assert!(host_route.matches_request(&same, true));

@@ -18,7 +18,7 @@ use super::steam_driver::{
     Defaults, STEAM_ENDPOINT_WAIT, SteamInf, SteamInstall, has_disabled_virtual_sink,
     multi_sz_utf16_bytes, needs_steam_speakers_install_with, restore_if_idle,
     restore_install_defaults, restore_when_inactive_with, steam_install_due, steam_speakers_with,
-    wants_virtual_speakers,
+    switch_on_with, wants_virtual_speakers,
 };
 use super::*;
 use std::time::Duration;

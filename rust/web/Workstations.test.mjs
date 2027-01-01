@@ -622,7 +622,16 @@ test('everything in the way of Work stands on the page at once, and what it open
   assert.match(extras, /Work is ready/);
   assert.doesNotMatch(extras, /In the way on this PC/);
   assert.doesNotMatch(panel({ stale: true }), /In the way on this PC|<button/);
+  // Windows changed since the check passed.
+  const changed = panel({ obstacles: obstacles.slice(0, 1), setupState: 'ready', enabled: true, setupMessage: 'Work is ready.' });
+  assert.match(changed, /One thing is in the way\./);
+  assert.doesNotMatch(changed, /Work is ready/);
   assert.match(panel({ obstacles: undefined }), /The first reason/);
+
+  // A new look asks for no yes, so its press opens no dialog that could stay open.
+  const { readFileSync } = await import('node:fs');
+  const page = readFileSync(new URL('./src/pages/Workstations.svelte', import.meta.url), 'utf8');
+  assert.match(page, /'revalidate_policy'\) void confirmRepair\(action\);\s*else pendingRepair = action;/);
 
   // A yes names the speakers, so the host gets that name back.
   const fetch = globalThis.fetch;

@@ -122,7 +122,7 @@
   const leadBody = $derived.by(() => {
     if (stale) return 'Check again to confirm this PC’s status and saved permissions.';
     // The list says it in full.
-    if ((setupState === 'blocked' || setupState === 'needs_sign_out') && inTheWay) {
+    if ((setupState === 'blocked' || setupState === 'needs_sign_out' || setupState === 'ready') && inTheWay) {
       if (inTheWay === 1) return 'One thing is in the way.';
       return signsOut
         ? 'Go through this list from top to bottom. One new sign-in at the end is enough for all of it.'

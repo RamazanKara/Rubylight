@@ -154,6 +154,10 @@ pub(super) struct Work<'a> {
     pub ready: bool,
     /// Its desktop is open now.
     pub open: bool,
+    /// Another session beside the person's own belongs to a background game.
+    pub game: bool,
+    /// The last check got past the sign-in, so how the person signed in was good enough.
+    pub signed_in: bool,
     /// What the last check, or the host since, says is in the way.
     pub refusal: Option<(&'static str, String)>,
     pub without: Missing,
@@ -168,20 +172,18 @@ pub(super) fn list(found: Vec<Obstacle>, work: &Work) -> Vec<Obstacle> {
     // Before Work is on, nobody has said yet what it should have.
     let wants = |asked: bool| asked || !work.policy.enabled || work.unreadable;
     let (sound, microphone) = (wants(work.policy.playback), work.policy.microphone);
+    let left_open = matches!(work.refusal, Some(("game_left" | "cleanup", _)));
     let mut list: Vec<_> = found
         .into_iter()
         .filter(|one| match one.id {
             SOUND => sound && (!work.open || work.without.playback.is_some()),
             "controllers" => work.policy.background_games,
             _ if work.open => false,
-            // A check that passed has answered these, and only a change in Windows since then
-            // counts.
-            _ if work.ready => one.id == "clipboard" || one.id.starts_with("remote_desktop"),
-            // The check got past the sign-in, so how the person signed in was good enough.
-            SIGN_IN_AGAIN => !matches!(
-                work.refusal,
-                Some(("check" | "clipboard" | "port" | "programs", _))
-            ),
+            "second_session" if work.game || left_open => false,
+            SIGN_IN_AGAIN => !work.signed_in && !work.ready,
+            // A check that passed knows better than the last look at the encoder. Everything else
+            // can have changed since then, and then the next start fails.
+            "encoder" => !work.ready,
             _ => true,
         })
         .collect();
@@ -257,11 +259,15 @@ pub(super) const NO_MICROPHONE: &str =
 const CHECK_AGAIN: &str = "Check again";
 
 fn add_refusal(list: &mut Vec<Obstacle>, id: &'static str, message: &str) {
-    let blocked = list.iter().any(|one| one.blocks);
     // The look at the PC has the same thing, in better words or already settled.
-    if list.iter().any(|one| one.id == id || one.detail == message)
-        || blocked && (id == "second_session" || id.starts_with("remote_desktop"))
-    {
+    let same = |one: &Obstacle| match id {
+        "second_session" => {
+            ["second_session", "child_sessions_off", "console_sign_in"].contains(&one.id)
+        }
+        _ if id.starts_with("remote_desktop") => one.id.starts_with("remote_desktop"),
+        _ => one.id == id,
+    };
+    if list.iter().any(|one| same(one) || one.detail == message) {
         return;
     }
     let again = |id| Obstacle::button(id, message, CHECK_AGAIN, SetupRepairKind::RevalidatePolicy);
@@ -278,7 +284,7 @@ fn add_refusal(list: &mut Vec<Obstacle>, id: &'static str, message: &str) {
         ),
         "windows_edition" => edition(),
         "remote_desktop_replaced" => replaced(),
-        "host_service" => service(),
+        "host_service" => service(Service::Missing),
         "game_left" => Obstacle::person(
             id,
             "A background game from before Rubylight restarted is still open in a Windows session of its own.",
@@ -320,12 +326,30 @@ fn replaced() -> Obstacle {
     )
 }
 
-fn service() -> Obstacle {
-    Obstacle::person(
-        "host_service",
-        "Rubylight was not started by its installed service.",
-        "Restart the PC.",
-    )
+/// How this Rubylight was started. Only its Windows service can open a second session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Service {
+    #[cfg(any(windows, test))]
+    Runs,
+    Missing,
+    /// A copy that was never installed.
+    #[cfg(any(windows, test))]
+    Portable,
+}
+
+fn service(how: Service) -> Obstacle {
+    let (detail, label) = match how {
+        #[cfg(any(windows, test))]
+        Service::Portable => (
+            "This Rubylight runs without being installed, and Work needs the installed one.",
+            "Install Rubylight with its setup program.",
+        ),
+        _ => (
+            "Rubylight was not started by its installed service.",
+            "Restart the PC.",
+        ),
+    };
+    Obstacle::person("host_service", detail, label)
 }
 
 /// Not an extra yet: nobody has shown that what is copied in Work stays out of the history of the
@@ -339,19 +363,24 @@ fn clipboard(detail: &str) -> Obstacle {
     )
 }
 
-/// What a look at this Windows PC finds. Every look counts, also the ones behind another obstacle.
+/// What a look at this Windows PC finds. Every look counts, also the ones behind another obstacle,
+/// but for the three that no button and no setting on this page gets past.
 #[cfg(any(windows, test))]
 pub(super) fn on_windows(d: &Discovery) -> Vec<Obstacle> {
-    let mut found = Vec::new();
     if d.build.is_some_and(|build| build < 10240) {
-        found.push(Obstacle::person(
+        return vec![Obstacle::person(
             "windows_version",
             "Work needs Windows 10 or 11.",
             "Use Games on this PC.",
-        ));
-    } else if d.edition == Some(Edition::Home) {
-        found.push(edition());
+        )];
     }
+    if d.edition == Some(Edition::Home) {
+        return vec![edition()];
+    }
+    if d.service != Service::Runs {
+        return vec![service(d.service)];
+    }
+    let mut found = Vec::new();
     if d.console == Some(false) {
         found.push(Obstacle::person(
             "console_sign_in",

@@ -622,6 +622,42 @@ fn install_while_idle(config: &Config, directory: &Path, available: Vec<Endpoint
     .map(drop)
 }
 
+/// Windows may move its defaults to speakers that come back, as it does for new ones. So this goes
+/// by the same record: a stream that starts meanwhile finds what was there before, and puts it back
+/// if this could not.
+pub(super) fn switch_on_with(
+    directory: &Path,
+    speakers: &Endpoint,
+    before: &[Option<String>; 3],
+    set_visibility: impl FnMut(&str, bool) -> Result<()>,
+    refresh: impl FnMut() -> Result<Vec<Endpoint>>,
+    wait: Duration,
+    mut restore: impl FnMut(&[Option<String>; 3], &mut Vec<Endpoint>) -> bool,
+) -> Result<()> {
+    clear_futile_install(directory);
+    let Some(guard) = claim_steam_install(directory, before, None) else {
+        bail!("Steam Streaming Speakers are being added already");
+    };
+    let appeared = super::reenable_disabled_virtual_sink_with(
+        speakers,
+        || Ok(()),
+        set_visibility,
+        refresh,
+        wait,
+    );
+    let (mut available, failed) = match appeared {
+        Ok(available) => (available, None),
+        Err(failed) => (Vec::new(), Some(failed.error)),
+    };
+    if restore(before, &mut available) {
+        guard.abandon();
+    } else {
+        guard.unrestored(None, true);
+        bail!("the audio defaults could not be put back yet");
+    }
+    failed.map_or(Ok(()), Err)
+}
+
 /// Somebody pressed for it: switches the speakers on where Windows has them switched off, and
 /// installs them otherwise, also with the install at the host's start turned off or after one
 /// that brought nothing.
@@ -635,19 +671,15 @@ pub(super) fn add_steam_speakers(config: &Config, directory: &Path) -> Result<()
     }
     let off = disabled_endpoints()?;
     if let Some(speakers) = off.iter().find(|endpoint| endpoint.virtual_sink) {
-        let before = before(directory)?;
-        super::reenable_disabled_virtual_sink_with(
+        return switch_on_with(
+            directory,
             speakers,
-            || Ok(()),
+            &before(directory)?,
             |id, visible| Policy::new()?.set_visibility(id, visible),
             endpoints,
             STEAM_ENDPOINT_WAIT,
-        )
-        .map_err(|failed| failed.error)?;
-        if !restore_install_moved_when_idle(&before, &mut endpoints()?) {
-            bail!("the audio defaults could not be put back");
-        }
-        return Ok(());
+            restore_install_moved_when_idle,
+        );
     }
     clear_futile_install(directory);
     let mut config = config.clone();

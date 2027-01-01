@@ -876,9 +876,8 @@
     }
   }
 
-  async function confirmRepair() {
-    if (!status || !pendingRepair || actionsLocked) return;
-    const action = pendingRepair;
+  async function confirmRepair(action = pendingRepair) {
+    if (!status || !action || actionsLocked) return;
     if (action.automated === false) {
       const guidance = manualRepairGuidance(action);
       pendingRepair = null;
@@ -1114,9 +1113,9 @@
         listed={!setupOpen}
         obstacles={status.obstacles}
         onrepair={(action) => {
-          pendingRepair = action;
           // A new look changes nothing, so there is nothing to confirm.
-          if (action.id === 'revalidate_policy') void confirmRepair();
+          if (action.id === 'revalidate_policy') void confirmRepair(action);
+          else pendingRepair = action;
         }}
         onsetup={() => void openAndScrollToSetup()}
       />
@@ -1401,7 +1400,7 @@
     <Button variant="secondary" disabled={repairing} onclick={() => (pendingRepair = null)}>
       Cancel
     </Button>
-    <Button variant="primary" busy={repairing} onclick={confirmRepair}>
+    <Button variant="primary" busy={repairing} onclick={() => void confirmRepair()}>
       {pendingRepairGuidance ? pendingRepairGuidance.actionLabel : 'Apply repair'}
     </Button>
   {/snippet}

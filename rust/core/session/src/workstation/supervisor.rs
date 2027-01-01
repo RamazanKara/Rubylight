@@ -591,8 +591,11 @@ pub struct SupervisedDesktop<L: Launcher> {
     end_failed: bool,
     /// What the owner gave as its reason when it was asked to end this generation.
     last_word: Option<Refusal>,
-    /// The one repeat of a check is used up, see [`Self::opens_once_more`].
+    /// The one repeat of a check for speakers that stirred is used up, see
+    /// [`Self::opens_once_more`].
     repeated: bool,
+    /// The next session is the check's next try, and keeps what the last one gave up.
+    goes_on: bool,
     generation: u64,
     owner: Option<Link<L::Handle>>,
     worker: Option<Link<L::Handle>>,
@@ -610,6 +613,7 @@ impl<L: Launcher> SupervisedDesktop<L> {
             end_failed: false,
             last_word: None,
             repeated: false,
+            goes_on: false,
             generation: 0,
             owner: None,
             worker: None,
@@ -622,19 +626,22 @@ impl<L: Launcher> SupervisedDesktop<L> {
 
     /// For a check that opens a session only to end it, once Windows has confirmed that end:
     /// whether `error` came from sound or the microphone alone, so that one more session may
-    /// pass. True once at most. The owner disconnects at once and signs out before it answers,
-    /// so its reason can come with the End alone.
+    /// pass. True once for speakers that stirred, and once for each extra that the next session
+    /// goes without. The owner disconnects at once and signs out before it answers, so its reason
+    /// can come with the End alone.
     pub fn opens_once_more(&mut self, error: &ProviderError) -> bool {
         let Some(why) = Refusal::from_error(error).or(self.last_word) else {
             return false;
         };
         // A sound device that changed while the session was open counts too: the next opening
         // looks at it anew, and goes without sound if it has to.
+        let stirred = why.can_pass_next_time() && !std::mem::replace(&mut self.repeated, true);
         let extra = |extras: &extras::Extras| extras.go_without(why);
-        if !why.can_pass_next_time() && !self.launcher.extras().is_some_and(extra) {
+        let again = stirred || self.launcher.extras().is_some_and(extra);
+        if !again && !why.can_pass_next_time() {
             return false;
         }
-        let again = !std::mem::replace(&mut self.repeated, true);
+        self.goes_on = again;
         tracing::warn!(
             step = why.step.map(RefusalStep::code),
             status = why.status,
@@ -864,9 +871,12 @@ impl<L: Launcher> ChildDesktop for SupervisedDesktop<L> {
 
     fn connect(&mut self, generation: u64) -> Result<ChildSessions> {
         require(generation > self.generation && self.owner.is_none() && self.worker.is_none())?;
-        if let Some(extras) = self.launcher.extras() {
+        if !std::mem::take(&mut self.goes_on)
+            && let Some(extras) = self.launcher.extras()
+        {
             extras.begin();
         }
+        let mut repeated = false;
         loop {
             let error = match self.open(generation) {
                 Ok(pair) => return Ok(pair),
@@ -881,10 +891,10 @@ impl<L: Launcher> ChildDesktop for SupervisedDesktop<L> {
                 return Err(error);
             }
             let why = Refusal::from_error(&error).or(self.last_word);
-            let stirred = why.is_some_and(Refusal::can_pass_next_time) && !self.repeated;
+            let stirred = why.is_some_and(Refusal::can_pass_next_time) && !repeated;
             if stirred {
                 // The speakers may hold still the next time, so the sound gets one more try.
-                self.repeated = true;
+                repeated = true;
             } else if !why.is_some_and(|why| {
                 self.launcher
                     .extras()

@@ -990,6 +990,59 @@ fn speakers_that_only_stirred_get_one_more_try_with_sound() {
     assert_eq!(without.get().playback, Some(stirred));
 }
 
+/// Windows stirs its virtual speakers now and then. That one try belongs to each session, or the
+/// second time on a PC that stays on would cost the sound.
+#[test]
+fn every_later_session_has_that_one_more_try_too() {
+    let (mut d, s, without) = with_extras(&[]);
+    for generation in 4..7 {
+        s.trouble.borrow_mut().clear();
+        s.asked.borrow_mut().clear();
+        s.stirs.set(1);
+        s.stirred.set(Some(speakers(RefusalStep::PlaybackSetting)));
+        s.generation.set(generation);
+        d.connect(generation).unwrap();
+        assert_eq!(*s.asked.borrow(), [(true, true), (true, true)]);
+        assert_eq!(without.get(), extras::Missing::default());
+        d.end(generation).unwrap();
+    }
+}
+
+/// The check loses its speakers while it looks at the open session: what it gives up then stays
+/// given up for its next try, however often the speakers stirred before.
+#[test]
+fn a_check_goes_on_without_an_extra_that_fails_while_the_session_is_open() {
+    use RefusalReason::*;
+    let (mut d, s, without) = with_extras(&[]);
+    s.stirs.set(1);
+    s.stirred.set(Some(speakers(RefusalStep::PlaybackSetting)));
+    d.connect(4).unwrap();
+    d.end(4).unwrap();
+    let default = OwnerPlayback.at(RefusalStep::PlaybackDefault);
+    assert!(d.opens_once_more(&speakers(RefusalStep::PlaybackLate).into_error()));
+    for (generation, why, asked) in [
+        (5, default, (true, true)),
+        (6, ChildMicrophone.into(), (false, true)),
+    ] {
+        s.asked.borrow_mut().clear();
+        s.generation.set(generation);
+        d.connect(generation).unwrap();
+        assert_eq!(*s.asked.borrow(), [asked]);
+        d.end(generation).unwrap();
+        assert!(d.opens_once_more(&why.into_error()), "{why}");
+    }
+    s.asked.borrow_mut().clear();
+    s.generation.set(7);
+    d.connect(7).unwrap();
+    assert_eq!(*s.asked.borrow(), [(false, false)]);
+    assert_eq!(without.get().playback, Some(default));
+    d.end(7).unwrap();
+    // Nothing is left to go without, and nothing was noted for a session that won't come.
+    let noted = without.get();
+    assert!(!d.opens_once_more(&default.into_error()));
+    assert_eq!(without.get(), noted);
+}
+
 /// The check looks at an open session too. A session that is in use only ends.
 #[test]
 fn speakers_that_stir_in_an_open_session_end_it_and_only_the_check_opens_another() {

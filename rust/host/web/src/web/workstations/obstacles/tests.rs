@@ -17,6 +17,8 @@ fn work(policy: &WorkstationProvisioning) -> Work<'_> {
         unreadable: false,
         ready: false,
         open: false,
+        game: false,
+        signed_in: false,
         refusal: None,
         without: Missing::default(),
         programs: vec![],
@@ -185,8 +187,16 @@ fn a_pin_is_named_before_the_first_try_and_never_once_work_has_opened() {
         ids(&list(on_windows(&d), &refused("sign_in_again"))),
         ["!sign_in_again"]
     );
-    // This check got further than the sign-in.
-    assert_eq!(ids(&list(on_windows(&d), &refused("check"))), ["!check"]);
+    // This check got further than the sign-in, and these two gave up before it.
+    let past = Work {
+        signed_in: true,
+        ..refused("check")
+    };
+    assert_eq!(ids(&list(on_windows(&d), &past)), ["!check"]);
+    for before in ["check", "programs"] {
+        let seen = ids(&list(on_windows(&d), &refused(before)));
+        assert_eq!(seen, [format!("!{before}"), "!sign_in_again".into()]);
+    }
     let ready = Work {
         ready: true,
         ..work(&policy)
@@ -227,6 +237,104 @@ fn another_program_behind_remote_desktop_is_named_once() {
         };
         assert_eq!(ids(&list(on_windows(&d), &late)), [id]);
     }
+}
+
+/// A refusal is left out only for what says the same in better words.
+#[test]
+fn what_the_check_said_is_not_lost_behind_something_else() {
+    let policy = on();
+    for (id, same) in [
+        ("remote_desktop_listener", "remote_desktop_off"),
+        ("remote_desktop_replaced", "remote_desktop_off"),
+        ("second_session", "child_sessions_off"),
+    ] {
+        let refused = Work {
+            refusal: Some((id, "No answer.".into())),
+            ..work(&policy)
+        };
+        let mut d = prepared();
+        d.clipboard = ClipboardPreflight::HistoryEnabled;
+        d.encoder = Some("");
+        let seen = ids(&list(on_windows(&d), &refused));
+        assert_eq!(seen.len(), 3, "{seen:?}");
+        assert!(seen.contains(&format!("!{id}")));
+        match same {
+            "child_sessions_off" => d.children = Some(false),
+            _ => {
+                d.listener = Some(false);
+                d.listener_step = Some(RefusalStep::RemoteDesktopOff);
+            }
+        }
+        let seen = ids(&list(on_windows(&d), &refused));
+        assert_eq!(seen.len(), 3, "{seen:?}");
+        assert!(seen.contains(&format!("!{same}")));
+    }
+}
+
+/// Windows changed after the check passed: the next start would fail, so the page says why now.
+#[test]
+fn what_stops_the_next_start_shows_although_the_check_passed() {
+    let policy = on();
+    let ready = || Work {
+        ready: true,
+        ..work(&policy)
+    };
+    let seen = |change: fn(&mut Discovery), work: Work| {
+        let mut d = prepared();
+        // Neither says anything about a PC on which Work opened.
+        d.sign_in = "pin";
+        d.encoder = Some("");
+        change(&mut d);
+        ids(&list(on_windows(&d), &work))
+    };
+    assert!(seen(|_| (), ready()).is_empty());
+    assert_eq!(
+        seen(|d| d.children = Some(false), ready()),
+        ["!child_sessions_off"]
+    );
+    assert_eq!(
+        seen(|d| d.console = Some(false), ready()),
+        ["!console_sign_in"]
+    );
+    let busy: fn(&mut Discovery) = |d| d.child_busy = Some(true);
+    assert_eq!(seen(busy, ready()), ["!second_session"]);
+    // It is Rubylight's own session, and no other program's.
+    let game = Work {
+        game: true,
+        ..ready()
+    };
+    assert!(seen(busy, game).is_empty());
+    let left = Work {
+        refusal: Some(("game_left", "Still open.".into())),
+        signed_in: true,
+        ..work(&policy)
+    };
+    assert_eq!(seen(busy, left), ["!encoder", "!game_left"]);
+}
+
+/// No button works there, so none is offered.
+#[test]
+fn a_pc_or_a_copy_that_cant_open_work_shows_only_that() {
+    let policy = on();
+    let mut d = prepared();
+    d.children = Some(false);
+    d.clipboard = ClipboardPreflight::BothEnabled;
+    d.listener = Some(false);
+    d.sign_in = "pin";
+    steams_speakers_play(&mut d);
+    let only = |d: &Discovery| {
+        let all = list(on_windows(d), &work(&policy));
+        assert!(all.iter().all(|one| one.solver == Solver::Person));
+        ids(&all)
+    };
+    d.service = Service::Portable;
+    assert_eq!(only(&d), ["!host_service"]);
+    d.service = Service::Missing;
+    assert_eq!(only(&d), ["!host_service"]);
+    d.edition = Some(Edition::Home);
+    assert_eq!(only(&d), ["!windows_edition"]);
+    d.build = Some(9600);
+    assert_eq!(only(&d), ["!windows_version"]);
 }
 
 /// RL#341: one program from the Microsoft Store stopped all the others.
@@ -305,6 +413,7 @@ fn an_open_desktop_blocks_nothing() {
     };
     assert_eq!(list(on_windows(&d), &open), []);
     // The next one would not open with the history on.
+    d.child_busy = Some(false);
     assert_eq!(ids(&list(on_windows(&d), &ready)), ["!clipboard"]);
 }
 

@@ -17,8 +17,8 @@ pub(crate) use startup::set_cleanup_pending_for_test;
 pub(super) use startup::settle_pause;
 pub use startup::{
     STALE_SETUP, StartupBlocker, blocker, check_opens_child, checking, cleanup_pending, configure,
-    host_reserved_ports, left_out, missing_folders, named, provisioning, provisioning_revision,
-    readiness, setup_state, start, without,
+    got_past_sign_in, host_reserved_ports, left_out, missing_folders, named, provisioning,
+    provisioning_revision, readiness, setup_state, start, without,
 };
 pub(crate) use startup::{Setup, cleanup_pending_at, still_closing};
 #[cfg(any(test, feature = "test-support"))]

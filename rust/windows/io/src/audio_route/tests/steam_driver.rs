@@ -331,6 +331,51 @@ fn an_install_that_could_not_put_the_defaults_back_is_retried_by_the_next_route(
     Ok(())
 }
 
+/// The press for speakers that are switched off in Windows, with a stream that starts meanwhile.
+#[test]
+fn speakers_switched_on_again_leave_a_record_until_the_defaults_are_back() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let _fixture = install_fixture();
+    let users = roles(["{physical}", "{physical}", ""]);
+    let moved = || roles(["{steam}", "{steam}", ""]);
+    let speakers = steam_endpoint("{steam}");
+    let all = [steam_endpoint("{steam}")];
+    let stream_sees = || {
+        let record = STEAM_INSTALL.lock().unwrap().clone();
+        snapshot_defaults(moved(), None, &all, record.as_ref())
+    };
+    let press = |appears: bool, restored: bool| {
+        switch_on_with(
+            directory.path(),
+            &speakers,
+            &users,
+            |_, _| Ok(()),
+            || {
+                assert_eq!(
+                    stream_sees(),
+                    users,
+                    "a stream takes Steam's for the user's"
+                );
+                Ok(if appears { all.to_vec() } else { Vec::new() })
+            },
+            Duration::ZERO,
+            |before, _| {
+                assert_eq!(before, &users);
+                restored
+            },
+        )
+    };
+    press(true, true)?;
+    assert!(STEAM_INSTALL.lock().unwrap().is_none());
+    // They never come: nothing keeps the next try or a stream from adding them.
+    assert!(press(false, true).is_err());
+    assert!(STEAM_INSTALL.lock().unwrap().is_none());
+    // A stream has the sound by then: the next one puts the defaults back.
+    assert!(press(true, false).is_err());
+    assert_eq!(stream_sees(), users);
+    Ok(())
+}
+
 #[test]
 fn the_warm_up_skips_routes_that_never_install_speakers() -> Result<()> {
     // The default route streams system audio without playing it on the PC.

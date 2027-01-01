@@ -181,6 +181,7 @@ fn discover(h: &Shared) -> (ProviderHints, Vec<Check>) {
 struct Discovery {
     build: Option<u32>,
     edition: Option<workstation::Edition>,
+    service: obstacles::Service,
     console: Option<bool>,
     children: Option<bool>,
     child_busy: Option<bool>,
@@ -281,6 +282,16 @@ impl Discovery {
         Self {
             build: workstation::windows_build(),
             edition: workstation::windows_edition(),
+            service: if butterpollo_win_io::process::is_system() {
+                obstacles::Service::Runs
+            } else if std::env::current_exe().is_ok_and(|exe| {
+                exe.parent()
+                    .is_some_and(butterpollo_win_io::service::installed_in)
+            }) {
+                obstacles::Service::Missing
+            } else {
+                obstacles::Service::Portable
+            },
             console,
             children,
             child_busy,
@@ -879,6 +890,11 @@ fn enrich(
             unreadable: unreadable.is_some(),
             ready: state == "ready",
             open,
+            game: h
+                .background_games
+                .get()
+                .is_some_and(|games| games.busy() || games.status().is_some()),
+            signed_in: services::got_past_sign_in(h),
             refusal: refusal.map(|id| (id, message.clone())),
             without,
             programs: services::left_out(h)
@@ -948,7 +964,9 @@ fn enrich(
                     row["detail"] = json!(obstacles::NO_SOUND);
                     continue;
                 }
-                Some("audio") if state == "ready" && without.microphone.is_some() => {
+                Some("audio")
+                    if state == "ready" && policy.microphone && without.microphone.is_some() =>
+                {
                     row["state"] = json!("blocked");
                     row["detail"] = json!(obstacles::NO_MICROPHONE);
                     continue;
@@ -1386,6 +1404,7 @@ mod tests {
         Discovery {
             build: None,
             edition: None,
+            service: obstacles::Service::Runs,
             console: None,
             children: None,
             child_busy: None,
@@ -1618,6 +1637,7 @@ mod tests {
             let d = Discovery {
                 build: Some(26100),
                 edition: Some(workstation::Edition::Pro),
+                service: obstacles::Service::Runs,
                 console: Some(true),
                 children: Some(true),
                 child_busy: Some(false),
@@ -1876,6 +1896,7 @@ mod tests {
         Discovery {
             build: Some(26100),
             edition: Some(workstation::Edition::Pro),
+            service: obstacles::Service::Runs,
             console: Some(true),
             children: Some(true),
             child_busy: Some(false),

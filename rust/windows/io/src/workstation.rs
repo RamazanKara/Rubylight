@@ -535,6 +535,15 @@ pub fn signed_in_at_the_screen() -> Option<SignedIn> {
     })
 }
 
+/// Windows' number for that person's account, to tell it from another one. `None`: nobody is there.
+pub fn account_at_the_screen() -> Result<Option<String>> {
+    let session = crate::process::current_session()?;
+    if crate::process::console_session() != session || !crate::process::user_signed_in() {
+        return Ok(None);
+    }
+    crate::process::session_user_sid(session).map(Some)
+}
+
 fn logon_time(session: u32) -> Option<i64> {
     logon_snapshot(session).map(|(time, _)| time)
 }

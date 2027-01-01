@@ -6,6 +6,8 @@ use butterpollo_media_policy::{
     rtsp::{Negotiated, WebRtcCodec},
     workstation::StreamMode,
 };
+#[cfg(windows)]
+use butterpollo_session::workstation::accounts;
 use butterpollo_session::workstation::child::ChildDesktop;
 use butterpollo_session::workstation::setup::{self, SetupRepairKind, WorkstationProvisioning};
 use butterpollo_session::workstation::store_app::Refusal;
@@ -53,6 +55,8 @@ const PARENT: &str = "Enable Windows child sessions before signing in. Close any
 const LISTENER: &str = "Windows Remote Desktop must own the loopback RDP listener.";
 #[cfg(windows)]
 const EDITION: &str = "Work requires a verified Windows Pro, Education, or Enterprise edition.";
+const NOT_THEIRS: &str =
+    "Work doesn’t start by itself for this Windows account yet. Check again to use Work with it.";
 #[cfg(windows)]
 const NOT_INSTALLED: &str = "Start the installed host service in the signed-in console session.";
 #[cfg(windows)]
@@ -249,6 +253,23 @@ pub fn checking(path: &Path) -> bool {
     readiness(path) == CHECKING
 }
 
+/// Whether the last check got past Windows' sign-in to its child session.
+pub fn got_past_sign_in(h: &Shared) -> bool {
+    h.work_setup.signed_in.load(Ordering::Acquire)
+}
+
+/// The owner of the session gives its own reasons before or at the sign-in. Everything else was
+/// seen from inside, or came later.
+fn past_sign_in<T>(proof: &Result<T>) -> bool {
+    use RefusalReason::*;
+    proof.as_ref().err().is_none_or(|error| {
+        !matches!(
+            RefusalReason::from_error(error),
+            Some(OwnerConsole | OwnerControl | OwnerSignIn | OwnerPlayback | OwnerMicrophone)
+        )
+    })
+}
+
 /// Whether the check under way has asked Windows for a child session. Windows had none right
 /// before, so one that is open now is the check's own.
 pub fn check_opens_child(h: &Shared) -> bool {
@@ -266,6 +287,8 @@ pub(crate) struct Setup {
     checks: AtomicU64,
     /// The check under way found no child session in Windows and then asked for its own.
     asked: AtomicBool,
+    /// The last check got past Windows' sign-in to its child session.
+    signed_in: AtomicBool,
     /// A check began once more by itself, and none has succeeded since.
     repeated: AtomicBool,
     /// The check whose child session Windows is still closing, for the first rounds of asking.
@@ -539,9 +562,52 @@ pub fn start(h: &Shared, bind: IpAddr, browser: Arc<dyn BrowserPeers>) {
         return;
     }
     if h.work_setup.transport.set((bind, browser)).is_ok() {
-        let _ = configure(h, None, None, None);
+        let _ = set_up(h, None, None, None, false);
     }
 }
+
+/// Work opens the desktop of whoever is at the PC, so it begins by itself only for an account that
+/// somebody turned it on with. Never with the account's name or number: neither belongs in a log.
+#[cfg(windows)]
+fn somebody_else_is_there(h: &Shared) -> bool {
+    if !provisioning(h).is_ok_and(|policy| policy.enabled) {
+        return false;
+    }
+    let account = match workstation::account_at_the_screen() {
+        Ok(Some(account)) => account,
+        Ok(None) => return false,
+        // Only the service can tell, and only its host opens Work.
+        Err(_) => return butterpollo_win_io::process::is_system(),
+    };
+    !accounts::starts_for(
+        &h.directory,
+        &account,
+        butterpollo_win_io::process::profile_sids,
+    )
+}
+#[cfg(not(windows))]
+fn somebody_else_is_there(_: &Shared) -> bool {
+    // Every account has a host and a setup of its own.
+    false
+}
+
+/// Somebody at the console turned Work on or checked it again, and that counts for who is at the
+/// PC now. With Work off nobody is kept.
+#[cfg(windows)]
+fn note_account(h: &Shared, enabled: bool) {
+    let noted = if !enabled {
+        accounts::forget(&h.directory)
+    } else if let Ok(Some(account)) = workstation::account_at_the_screen() {
+        accounts::add(&h.directory, &account)
+    } else {
+        Ok(())
+    };
+    if let Err(error) = noted {
+        tracing::warn!(%error, "who turned Work on could not be noted, so it may not start by itself");
+    }
+}
+#[cfg(not(windows))]
+fn note_account(_: &Shared, _: bool) {}
 
 struct Checking(Shared);
 impl Drop for Checking {
@@ -579,11 +645,22 @@ fn claim_setup(
     Ok(guard)
 }
 
+/// What somebody at the console asked for.
 pub fn configure(
     h: &Shared,
     save: Option<WorkstationProvisioning>,
     repair: Option<SetupRepairKind>,
     expected_revision: Option<u64>,
+) -> std::result::Result<(), &'static str> {
+    set_up(h, save, repair, expected_revision, true)
+}
+
+fn set_up(
+    h: &Shared,
+    save: Option<WorkstationProvisioning>,
+    repair: Option<SetupRepairKind>,
+    expected_revision: Option<u64>,
+    by_hand: bool,
 ) -> std::result::Result<(), &'static str> {
     use SetupRepairKind::*;
     if cfg!(target_os = "macos") {
@@ -596,6 +673,8 @@ pub fn configure(
         .cloned()
         .ok_or("The installed host is still starting. Try again shortly.")?;
     let guard = claim_setup(h, expected_revision)?;
+    // A changed setting doesn't ask for the desktop of whoever is there while Work is on.
+    let by_hand = by_hand && (save.is_none() || !provisioning(h).is_ok_and(|now| now.enabled));
     if let Some(policy) = &save {
         validate(h, policy)?;
         policy.to_json_pretty().map_err(|_| CONFIG)?;
@@ -650,6 +729,9 @@ pub fn configure(
             report(&h.directory, ACL);
             return Err(ACL);
         }
+        if by_hand || !policy.enabled {
+            note_account(h, policy.enabled);
+        }
         if shares_only && let Some(runtime) = h.work_runtime.get() {
             if runtime.update_policy(h, saved_revision, policy).is_err() {
                 runtime.interrupt();
@@ -672,6 +754,9 @@ pub fn configure(
         }
         runtime.retire(h).map_err(|_| BUSY)?;
     }
+    if by_hand && let Ok(policy) = provisioning(h) {
+        note_account(h, policy.enabled);
+    }
     if setup.sign_out.load(Ordering::Acquire) && provisioning(h)?.enabled {
         report(&h.directory, SIGN_OUT);
         return Ok(());
@@ -686,8 +771,10 @@ pub fn configure(
                 &host,
                 guard,
                 check,
+                by_hand,
                 &Pc {
                     signed_in: &signed_in_at_the_screen,
+                    somebody_else: &|| somebody_else_is_there(&host),
                     look: Duration::from_secs(1),
                     install: &|by_itself| {
                         install(&host, bind, browser.clone(), retry && !by_itself, by_itself)
@@ -695,7 +782,7 @@ pub fn configure(
                     pause: &settle_pause,
                     gone: &|| confirm_child_gone(&host, &browser),
                     again: &|| {
-                        let _ = configure(&host, None, None, None);
+                        let _ = set_up(&host, None, None, None, false);
                     },
                 },
             );
@@ -707,6 +794,18 @@ pub fn configure(
     Ok(())
 }
 
+/// [`nothing_runs`], and no game in the background either: it ends when a device of the PC's sound
+/// changes, and it starts without the gate.
+#[cfg(any(windows, all(test, target_os = "linux")))]
+fn sound_is_free(h: &Shared) -> Option<std::sync::MutexGuard<'_, ()>> {
+    let plays =
+        (h.background_games.get()).is_some_and(|games| games.busy() || games.status().is_some());
+    nothing_runs(h).filter(|_| !plays)
+}
+
+#[cfg(windows)]
+const SOUND_IN_USE: &str =
+    "A stream, a game or Work uses this PC now. End it first, then try again.";
 /// Puts the PC's sound right for Work, after somebody pressed for it, and checks Work again.
 /// `speakers` is the device they said yes to.
 #[cfg(windows)]
@@ -716,9 +815,9 @@ pub fn repair_sound(
     speakers: Option<&str>,
 ) -> std::result::Result<(), &'static str> {
     use butterpollo_win_io::audio_route::work;
-    if checking(&h.directory) {
-        return Err(CHECKING);
-    }
+    // No stream or game starts while Windows' devices change, and none that runs loses its sound.
+    let guard = claim_setup(h, None)?;
+    let gate = sound_is_free(h).ok_or(SOUND_IN_USE)?;
     let (done, failed) = match (kind, speakers) {
         (SetupRepairKind::RestorePcSpeakers, Some(name)) => (
             work::restore_speakers(&h.directory, name),
@@ -737,11 +836,8 @@ pub fn repair_sound(
         tracing::warn!(error = %format!("{error:#}"), ?kind, "the PC's sound could not be put right for Work");
         return Err(failed);
     }
-    // An open session keeps what it has, and the next one looks at the sound anew.
-    match configure(h, None, None, None) {
-        Err(BUSY) => Ok(()),
-        checked => checked,
-    }
+    drop((gate, guard));
+    configure(h, None, None, None)
 }
 
 /// Why a check ended, and what is left to say once Windows confirms that its child session is
@@ -761,6 +857,8 @@ impl From<&'static str> for Stopped {
 /// The PC around a check. A test stands in for it.
 struct Pc<'a> {
     signed_in: &'a dyn Fn() -> Option<SignedIn>,
+    /// Whether nobody turned Work on with the account that is at the PC.
+    somebody_else: &'a dyn Fn() -> bool,
     /// Between two looks at who is signed in.
     look: Duration,
     /// The check itself, and whether it began without anybody asking for it.
@@ -781,14 +879,27 @@ const UP: u32 = 8;
 
 /// Windows starts the host before anybody has signed in, and without a sign-in there is nothing
 /// to check. So the check runs again for whoever signs in then: once, whatever it finds. Signing
-/// out ends this host, and the service starts another one, which does the same.
-fn check_for_whoever_signs_in(h: &Shared, mut guard: Checking, mut check: u64, pc: &Pc) {
+/// out ends this host, and the service starts another one, which does the same. What nobody asked
+/// for (`by_hand`) is only for those who turned Work on.
+fn check_for_whoever_signs_in(
+    h: &Shared,
+    mut guard: Checking,
+    mut check: u64,
+    by_hand: bool,
+    pc: &Pc,
+) {
     // After an update Windows signs the person in by itself and locks the PC until they come. That
     // is nobody yet: no session opens behind a lock.
     let mut nobody = (pc.signed_in)().is_none_or(|person| person.locked);
     let mut by_itself = false;
     loop {
-        let result = (pc.install)(by_itself);
+        let asked = by_hand && !by_itself;
+        let result = if !asked && (pc.somebody_else)() {
+            tracing::info!("Work does not start by itself for this Windows account");
+            Err(NOT_THEIRS.into())
+        } else {
+            (pc.install)(by_itself)
+        };
         let waits = match &result {
             Ok(()) => false,
             // Turning Work on is a check of its own.
@@ -889,6 +1000,7 @@ fn in_turn<T>(
 
 fn begin(h: &Shared) -> u64 {
     h.work_setup.asked.store(false, Ordering::Release);
+    h.work_setup.signed_in.store(false, Ordering::Release);
     // What the last check went without says nothing about this one.
     h.work_setup.offered.lock().unwrap().newest = WorkerLink::default();
     report(&h.directory, CHECKING);
@@ -1288,8 +1400,10 @@ fn install(
     #[cfg(target_os = "linux")]
     if !native::installed(true) {
         services.worker.without().set(Missing {
-            playback: Some(RefusalReason::ChildAudio.into()),
-            microphone: Some(RefusalReason::ChildMicrophone.into()),
+            playback: policy.playback.then(|| RefusalReason::ChildAudio.into()),
+            microphone: policy
+                .microphone
+                .then(|| RefusalReason::ChildMicrophone.into()),
         });
     }
     #[cfg(target_os = "linux")]
@@ -1329,6 +1443,9 @@ fn install(
         h.work_setup.asked.store(true, Ordering::Release);
         drop(gate);
         let proof = measure(&mut check, &services, generation);
+        h.work_setup
+            .signed_in
+            .fetch_or(past_sign_in(&proof), Ordering::AcqRel);
         let unopened = check.unopened_applications().to_vec();
         #[cfg(windows)]
         let mut unopened = unopened;
@@ -2337,6 +2454,16 @@ mod tests {
         says: &'a dyn Fn(bool) -> std::result::Result<(), Stopped>,
         before: &'a dyn Fn(usize),
     ) -> (usize, Vec<bool>) {
+        sit_down_as(host, true, &|| false, script, says, before)
+    }
+    fn sit_down_as<'a>(
+        host: &Shared,
+        by_hand: bool,
+        somebody_else: &dyn Fn() -> bool,
+        script: impl IntoIterator<Item = Vec<Option<SignedIn>>>,
+        says: &'a dyn Fn(bool) -> std::result::Result<(), Stopped>,
+        before: &'a dyn Fn(usize),
+    ) -> (usize, Vec<bool>) {
         let screen = Screen {
             script: script.into_iter().flatten().collect(),
             looks: Default::default(),
@@ -2351,7 +2478,9 @@ mod tests {
             host,
             guard,
             begin(host),
+            by_hand,
             &Pc {
+                somebody_else,
                 signed_in: &|| {
                     let look = screen.looks.get();
                     assert!(look < 300, "waits for ever");
@@ -2383,6 +2512,108 @@ mod tests {
         }
     }
     const NOBODY: Option<SignedIn> = None;
+
+    /// A PC with two accounts: Anna turned Work on for her devices, and Ben sits down at it.
+    #[test]
+    fn work_never_begins_by_itself_on_the_desktop_of_somebody_else() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let host = &fixture.host;
+        let (anna, ben) = (person(7), person(8));
+        for script in [
+            vec![at_least(1, ben)],
+            vec![at_least(3, NOBODY), at_least(1, ben)],
+            vec![at_least(20, locked(8)), at_least(1, ben)],
+        ] {
+            // Before the sign-in nobody is there, and the check finds that by itself.
+            let nobody = std::cell::Cell::new(script[0][0].is_none());
+            let else_there = || !nobody.take();
+            let (_, checks) =
+                sit_down_as(host, false, &else_there, script, &needs_a_person, &|_| ());
+            assert!(!checks.contains(&true), "no session opens for Ben");
+            assert_eq!(readiness(&host.directory), NOT_THEIRS);
+            assert_eq!(setup_state(host).0, "blocked");
+        }
+        // Anna's own sign-in goes on by itself, as before.
+        let script = [at_least(3, NOBODY), at_least(1, anna)];
+        let (_, checks) = sit_down_as(host, false, &|| false, script, &needs_a_person, &|_| ());
+        assert_eq!(checks, [false, true]);
+        // And Ben can press for it himself.
+        let script = [at_least(1, ben)];
+        let (_, checks) = sit_down_as(host, true, &|| true, script, &|_| Ok(()), &|_| ());
+        assert_eq!(checks, [false]);
+        // What he pressed for before he signed in is not for whoever comes then.
+        let script = [at_least(3, NOBODY), at_least(1, ben)];
+        let (_, checks) = sit_down_as(host, true, &|| true, script, &needs_a_person, &|_| ());
+        assert_eq!(checks, [false]);
+        assert_eq!(readiness(&host.directory), NOT_THEIRS);
+    }
+
+    /// The page says to sign in with a password only when that can still be what is missing.
+    #[test]
+    fn a_check_says_whether_it_got_past_the_sign_in() {
+        use RefusalReason::*;
+        for (why, past) in [
+            (OwnerConsole, false),
+            (OwnerControl, false),
+            (OwnerSignIn, false),
+            (OwnerPlayback, false),
+            (ChildDesktop, true),
+            (ClipboardHistory, true),
+            (WorkerCheck, true),
+        ] {
+            assert_eq!(past_sign_in::<()>(&Err(why.into_error())), past, "{why}");
+        }
+        assert!(past_sign_in(&Ok(())));
+        let fixture = crate::state::test_support::Fixture::new();
+        let host = &fixture.host;
+        host.work_setup.signed_in.store(true, Ordering::Release);
+        begin(host);
+        assert!(!got_past_sign_in(host), "each check finds out anew");
+    }
+
+    struct Plays;
+    impl crate::workstation::games::BackgroundGames for Plays {
+        fn check(
+            &self,
+            _: &butterpollo_session::state::Client,
+            _: &butterpollo_session::workstation::game::Game,
+        ) -> std::result::Result<(), &'static str> {
+            Ok(())
+        }
+        fn start(
+            &self,
+            _: &Shared,
+            _: crate::state::Launch,
+            _: butterpollo_session::workstation::game::Game,
+            _: (u32, u32),
+            _: &mut dyn FnMut(),
+        ) -> anyhow::Result<crate::state::Launch> {
+            anyhow::bail!("not in this test")
+        }
+        fn busy(&self) -> bool {
+            true
+        }
+    }
+
+    /// A repair of the sound changes devices that a stream or game is playing through.
+    #[test]
+    fn the_sound_is_repaired_only_while_nothing_plays() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let host = &fixture.host;
+        let _setup = claim_setup(host, None).ok().unwrap();
+        let gate = sound_is_free(host).unwrap();
+        assert!(
+            host.launch_transition.try_lock().is_err(),
+            "no stream starts in the middle of it"
+        );
+        drop(gate);
+        let starts = host.launch_transition.lock().unwrap();
+        assert!(sound_is_free(host).is_none());
+        drop(starts);
+        let game: Arc<dyn crate::workstation::games::BackgroundGames> = Arc::new(Plays);
+        assert!(host.background_games.set(game).is_ok());
+        assert!(sound_is_free(host).is_none());
+    }
 
     #[test]
     fn whoever_signs_in_after_the_host_started_gets_one_check() {

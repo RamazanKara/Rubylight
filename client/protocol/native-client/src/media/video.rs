@@ -1,7 +1,7 @@
 //! Two adjacent pictures in flight for packet reordering. Never wait for parity
 //! after all data has arrived. An epoch may first be announced by its keyframe.
 use super::{
-    block::{Assembly, Repair},
+    block::{Assembly, REUSE_BYTES, Repair},
     pieces::Items,
 };
 use nightjar_engine::video::{FrameBytes, VideoStats, is_before32};
@@ -88,7 +88,7 @@ impl Video {
             self.anchor = None;
             for slot in &mut self.slots {
                 if slot.epoch != epoch {
-                    slot.number = 0;
+                    slot.retire();
                 }
             }
         }
@@ -133,7 +133,7 @@ impl Video {
                 };
             }
         }
-        slot.number = 0;
+        slot.retire();
     }
 
     pub fn expire(&mut self, now: u64) {
@@ -208,7 +208,7 @@ impl Video {
         let received_us = slot.since;
         self.retire(i, parsed.is_none());
         let Some(parsed) = parsed else {
-            self.spare.push(data);
+            self.keep(data);
             return None;
         };
         if self.slots[other].number != 0 && is_before32(self.slots[other].number, shard.picture) {
@@ -236,7 +236,7 @@ impl Video {
         if !usable {
             self.gap = true;
             self.stats.frame_drops += 1;
-            self.spare.push(data);
+            self.keep(data);
             return None;
         }
         self.state.need = Need::Nothing;
@@ -260,11 +260,15 @@ impl Video {
         self.recycle_data(picture.data);
     }
 
-    pub(crate) fn recycle_data(&mut self, bytes: FrameBytes) {
-        if self.spare.len() < 4
-            && let Some(data) = bytes.reclaim()
-        {
+    fn keep(&mut self, data: Arc<Vec<u8>>) {
+        if self.spare.len() < 4 && data.capacity() <= REUSE_BYTES {
             self.spare.push(data);
+        }
+    }
+
+    pub(crate) fn recycle_data(&mut self, bytes: FrameBytes) {
+        if let Some(data) = bytes.reclaim() {
+            self.keep(data);
         }
     }
 }

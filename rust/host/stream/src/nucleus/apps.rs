@@ -60,7 +60,7 @@ pub fn entry_name(name: &str) -> String {
 
 /// Whether the app lists its co-op entry ([`ENTRY_KEY`], on by default),
 /// read as every app switch is and as the console's game page reads it.
-pub fn entry_shown(app: &App) -> bool {
+pub(super) fn entry_shown(app: &App) -> bool {
     crate::process::app_bool(app, ENTRY_KEY, true)
 }
 
@@ -89,7 +89,7 @@ pub(super) enum Listing {
     Listed(Box<CoopApp>),
     /// Its app hides it ([`ENTRY_KEY`]).
     Hidden(Box<CoopApp>),
-    /// An app or an earlier entry already has its id.
+    /// Its id conflicts with an app, a listed entry or another hidden entry.
     Taken,
     Missing(Missing),
 }
@@ -101,7 +101,9 @@ pub(super) fn listings(catalog: &Catalog, apps: &[App]) -> Vec<Listing> {
         .iter()
         .flat_map(|app| std::iter::once(app.id()).chain(app.aliases.iter().copied()))
         .collect();
-    apps.iter()
+    let mut hidden = BTreeMap::<u32, usize>::new();
+    let mut choices: Vec<_> = apps
+        .iter()
         .map(|app| {
             let found = match catalog.find(&app.name, executable(app)) {
                 Ok(found) => found,
@@ -123,6 +125,7 @@ pub(super) fn listings(catalog: &Catalog, apps: &[App]) -> Vec<Listing> {
                 joined_session: None,
             });
             if !entry_shown(app) {
+                *hidden.entry(coop.id()).or_default() += 1;
                 Listing::Hidden(coop)
             } else if taken.insert(coop.id()) {
                 Listing::Listed(coop)
@@ -130,29 +133,23 @@ pub(super) fn listings(catalog: &Catalog, apps: &[App]) -> Vec<Listing> {
                 Listing::Taken
             }
         })
-        .collect()
-}
-
-/// A hidden game still starts on the PC. Its id must be unambiguous
-/// for Nightjar's launch after Join, including aliases and visible entries.
-pub(super) fn available(catalog: &Catalog, apps: &[App]) -> Vec<CoopApp> {
-    let choices = listings(catalog, apps);
-    let mut ids = BTreeMap::<u32, usize>::new();
-    for app in apps {
-        for id in std::iter::once(app.id()).chain(app.aliases.iter().copied()) {
-            *ids.entry(id).or_default() += 1;
-        }
-    }
-    for choice in &choices {
-        if let Listing::Listed(coop) | Listing::Hidden(coop) = choice {
-            *ids.entry(coop.id()).or_default() += 1;
+        .collect();
+    // Hidden entries never displace a listed one. Their id still has to
+    // be unique for the launch after Nightjar's Join.
+    for choice in &mut choices {
+        if matches!(choice, Listing::Hidden(coop) if taken.contains(&coop.id()) || hidden[&coop.id()] > 1)
+        {
+            *choice = Listing::Taken;
         }
     }
     choices
+}
+
+pub(super) fn available(catalog: &Catalog, apps: &[App]) -> Vec<CoopApp> {
+    listings(catalog, apps)
         .into_iter()
-        .filter_map(|choice| match choice {
-            Listing::Listed(coop) => Some(*coop),
-            Listing::Hidden(coop) if ids[&coop.id()] == 1 => Some(*coop),
+        .filter_map(|listing| match listing {
+            Listing::Listed(coop) | Listing::Hidden(coop) => Some(*coop),
             _ => None,
         })
         .collect()

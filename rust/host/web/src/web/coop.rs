@@ -417,10 +417,19 @@ fn session_list(h: &Shared) -> Vec<Value> {
                 ),
             };
             let now = std::time::Instant::now();
-            let hidden = session.kind == butterpollo_session::nucleus::coop::Kind::Coop
-                && !h.apps.read().unwrap().iter().any(|app| {
-                    app.name == session.title && butterpollo_stream::nucleus::entry_shown(app)
-                });
+            let hidden = if session.kind == butterpollo_session::nucleus::coop::Kind::Coop {
+                // A launcher can share the title but has no co-op entry.
+                let apps = h
+                    .apps
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone();
+                h.nucleus
+                    .resolve(&apps, &configured(h), listed.app_id)
+                    .is_none()
+            } else {
+                false
+            };
             let players: Vec<Value> = session
                 .players()
                 .into_iter()

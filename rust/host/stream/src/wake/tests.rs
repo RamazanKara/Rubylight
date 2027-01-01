@@ -644,3 +644,26 @@ fn a_console_on_this_pc_judges_the_default_route_adapter() {
         );
     }
 }
+
+#[test]
+fn coop_holds_off_idle_sleep_before_any_device_streams() {
+    use crate::nucleus::{fake, start_on_pc};
+    let (f, power, start) = armed();
+    f.host.set_reconnect_fixture(Default::default());
+    f.host.nucleus.use_pc(Arc::new(fake::Pc::installed()));
+    {
+        let mut apps = f.host.apps.write().unwrap();
+        apps[0].name = "Racer".into();
+        apps[0].cmd = format!("\"{}\"", fake::EXE);
+        apps[0].extra.insert("uuid".into(), "game".into());
+    }
+    configure(&f, &[("sleep_while_suspended", "true")]);
+    tick_at(&f.host, start);
+    let id = start_on_pc(&f.host, "game").unwrap();
+    tick_at(&f.host, start + 11 * MINUTE);
+    assert_eq!(power.sleeps(), 0);
+    assert!(f.host.nucleus.end(id));
+    tick_at(&f.host, start + 12 * MINUTE);
+    tick_at(&f.host, start + 23 * MINUTE);
+    assert_eq!(power.sleeps(), 1);
+}

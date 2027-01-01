@@ -392,7 +392,7 @@ mod stream;
 #[cfg(any(test, feature = "test-support"))]
 pub use apps::steam_arguments;
 pub use apps::{
-    CoopApp, configured, entries_of, entry_name, entry_shown, executable, file_name, install_dirs,
+    CoopApp, configured, entries_of, entry_name, executable, file_name, install_dirs,
     names_executable, starts_exe, starts_launcher,
 };
 pub(crate) use registry::PlayerLaunch;

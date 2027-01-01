@@ -248,3 +248,81 @@ async fn start_gives_no_owner_privileges_and_simultaneous_launch_and_join_take_d
         Some(second.0 as u8)
     );
 }
+
+#[tokio::test]
+async fn hidden_coop_entry_is_not_advertised_on_home_by_a_launcher_of_the_same_name() {
+    let (f, _) = configured();
+    {
+        let mut apps = f.host.apps.write().unwrap();
+        apps[0].extra.insert("coop-entry".into(), false.into());
+        let mut launcher = App::desktop();
+        launcher.name = apps[0].name.clone();
+        launcher.cmd = "steam://run/123".into();
+        launcher.extra.insert("uuid".into(), json!("launcher"));
+        apps.push(launcher);
+    }
+    start(&f, StatusCode::OK).await;
+    let home = value(
+        request(&f, "GET", "/api/coop/sessions", Value::Null).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(home["sessions"][0]["hidden"], true);
+}
+
+#[tokio::test]
+async fn hidden_coop_entry_reports_every_id_collision_before_start() {
+    for collision in ["app", "alias", "hidden", "listed"] {
+        let (f, pc) = configured();
+        let id = f.host.nucleus.entries(&f.host.apps.read().unwrap(), "")[0].id();
+        {
+            let mut apps = f.host.apps.write().unwrap();
+            apps[0].extra.insert("coop-entry".into(), false.into());
+            let mut other = App::desktop();
+            match collision {
+                "app" => other.computed_id = Some(id),
+                "alias" => other.aliases.push(id),
+                _ => {
+                    other = apps[0].clone();
+                    other
+                        .extra
+                        .insert("coop-entry".into(), json!(collision == "listed"));
+                }
+            }
+            other.extra.insert("uuid".into(), json!("other"));
+            apps.push(other);
+        }
+        let status = value(
+            request(&f, "GET", "/api/coop", Value::Null).await,
+            StatusCode::OK,
+        )
+        .await;
+        let game = status["games"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["app"] == "game")
+            .unwrap();
+        assert_eq!(game["status"], "taken", "{collision}: {game}");
+        start(&f, StatusCode::NOT_FOUND).await;
+        assert!(pc.started.lock().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn console_coop_does_not_duplicate_a_game_running_under_its_old_id() {
+    let (f, pc) = configured();
+    let running = butterpollo_stream::process::RunningApp::with_environment(
+        &App::desktop(),
+        Default::default(),
+    )
+    .unwrap();
+    {
+        let mut apps = f.host.apps.write().unwrap();
+        apps[0].computed_id = Some(42);
+        apps[0].aliases.push(running.id);
+    }
+    *f.host.current_app.lock().unwrap() = Some(running);
+    start(&f, StatusCode::CONFLICT).await;
+    assert!(pc.started.lock().unwrap().is_empty());
+}

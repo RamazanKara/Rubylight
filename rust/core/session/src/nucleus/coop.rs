@@ -162,6 +162,7 @@ pub struct Session {
     pub slots: Vec<Slot>,
     pub phase: Phase,
     kicked: BTreeSet<String>,
+    ready_since: Option<Instant>,
     empty_since: Option<Instant>,
 }
 
@@ -214,6 +215,7 @@ impl Session {
             slots,
             phase: Phase::Starting,
             kicked: BTreeSet::new(),
+            ready_since: None,
             empty_since: None,
         })
     }
@@ -373,6 +375,18 @@ impl Session {
                 });
             }
         }
+        // Join reserves a seat while the helper is still starting. That
+        // reservation can expire, but the game gets its own full grace
+        // period from the first running tick, even if everybody left early.
+        let since = if self.started_on_pc() {
+            if self.phase != Phase::Running {
+                return events;
+            }
+            let ready = *self.ready_since.get_or_insert(now);
+            last_left.unwrap_or(now).max(ready)
+        } else {
+            last_left.unwrap_or(now)
+        };
         let streaming = self.slots.iter().any(|s| {
             s.seat
                 .as_ref()
@@ -380,14 +394,8 @@ impl Session {
         });
         if streaming {
             self.empty_since = None;
-        } else if self.phase == Phase::Running
-            || self.owner.is_some()
-            || last_left.is_some()
-            || self.empty_since.is_some()
-        {
-            // A slow console start has its own helper timeout. Give players
-            // the full grace period once ready, or from the last departure.
-            let empty_since = *self.empty_since.get_or_insert(last_left.unwrap_or(now));
+        } else {
+            let empty_since = *self.empty_since.get_or_insert(since);
             if now.duration_since(empty_since) >= GRACE && self.end(End::Empty) {
                 events.push(Event::Ended(End::Empty));
             }

@@ -906,3 +906,23 @@ test('helper status cannot promise background delivery with the isolated default
     assert.equal(ready.runs, null);
   }
 });
+
+test('Home keeps starting status after Join and never offers a full game to a new player', () => {
+  const away = seat(0, 'fold', 'Fold7', true, 110);
+  const starting = card(coopSession([away, seat(1, null, null)], { phase: 'starting' }));
+  assert.match(starting, /Starting the game for 2 players…/);
+  assert.doesNotMatch(starting, /Ready\. Closes|Invite a player/);
+  const full = card(coopSession([away, seat(1, 'tv', 'TV', true, 115)], { closes_in: 115 }));
+  assert.doesNotMatch(full, /Ready\. Closes|On each device/);
+  const free = card(coopSession([away, seat(1, null, null)], { closes_in: 110 }));
+  assert.match(free, /Ready\. Closes by itself/);
+});
+
+test('one unsaved-change hint covers both Start co-op and split screen when hidden', () => {
+  const draft = new AppDraft({ name: 'Portal 2', uuid: 'portal' });
+  draft.setFlag('coop-entry', false);
+  const initial = status({ elevates: true }, { split_screen: { working_dir: 'C:\\Games', cmd: 'helper' } });
+  const result = render(PlayTogether, { props: { uuid: 'portal', initial, draft, onsplit: () => {} } }).body;
+  assert.match(result, /Set up split screen/);
+  assert.equal(result.split('Save or discard this game’s changes first.').length - 1, 1);
+});

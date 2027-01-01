@@ -29,6 +29,9 @@ pub fn start_on_pc(h: &Shared, uuid: &str) -> Result<u32, Refusal> {
         .map_err(|error| Refusal::unavailable(format!("{error:#}")))?;
     crate::nvhttp::check_streaming_session(h, "coop_start")
         .map_err(|error| Refusal::unavailable(format!("{error:#}")))?;
+    // A previous host may have left this game running with its settings
+    // swapped in. The console must offer to quit it before starting copies.
+    crate::game_settings::adopt(h);
     let config = h
         .config
         .read()
@@ -70,7 +73,7 @@ fn console_entry(host: &Shared, uuid: &str, catalog: &Catalog) -> Result<CoopApp
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .as_ref()
-        .is_some_and(|app| app.id == entry.app.id())
+        .is_some_and(|app| app.id == entry.app.id() || entry.app.aliases.contains(&app.id))
     {
         return Err(Refusal::busy(
             "This game is already running on the PC. Quit it on Home before starting co-op.",

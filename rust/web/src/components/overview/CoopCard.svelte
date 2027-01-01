@@ -45,6 +45,7 @@
   const invite = $derived(clients ? invitees(session, clients) : []);
   const hasFree = $derived(!background && session.players.some((player) => !player.device));
 
+  const starting = $derived(!background && session.phase === 'starting');
   const empty = $derived(hasFree && list.every((seat) => !seat.device));
 
   // Home loads its cards after navigation has already followed the hash.
@@ -110,12 +111,12 @@
       {/each}
     </ul>
 
-    {#if empty && session.phase === 'starting'}
+    {#if starting}
       <p class="steps starting" role="status"><span class="spinner" aria-hidden="true"></span>{startingGame(list.length)}</p>
-    {:else if !background && session.phase === 'running' && (empty || session.closes_in != null)}
+    {:else if hasFree && session.phase === 'running' && (empty || session.closes_in != null)}
       <p class="steps" role="status">{closingGame(session.closes_in)}</p>
     {/if}
-    {#if empty}
+    {#if empty || (starting && hasFree)}
       <p class="steps">{joinSteps(session)}</p>
     {:else if hasFree}
       <section class="invite" aria-labelledby="invite-{session.id}">

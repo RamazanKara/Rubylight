@@ -119,7 +119,7 @@
       <p class="muted note">Add a separate game that opens the co-op helper as administrator with Xbox One controllers. Choose the players and layout there.</p>
       <p class="muted note">{SPLIT_SCREEN_FIRST_RUN}</p>
       <Button icon="plus" disabled={draft.changed || busy !== ''} onclick={() => split && onsplit(split)}>Set up split screen</Button>
-      {#if draft.changed && (view?.kind !== 'ready' || !draft.flag('coop-entry'))}<p class="muted note">Save or discard this game’s changes first.</p>{/if}
+      {#if draft.changed && view?.kind !== 'ready'}<p class="muted note">Save or discard this game’s changes first.</p>{/if}
     </div>
   {/if}
 {/snippet}

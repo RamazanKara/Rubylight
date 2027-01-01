@@ -8,6 +8,8 @@ license.workspace = true
 publish = false
 
 [dev-dependencies]
+rubylight-native = { path = "../../client/protocol/native", default-features = false, features = ["pq"] }
+tower = { version = "0.5", features = ["util"] }
 anyhow.workspace = true
 axum = "0.8"
 butterpollo-native = { path = "../../rust/host/native" }

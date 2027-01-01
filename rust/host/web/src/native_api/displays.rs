@@ -35,6 +35,12 @@ fn monitor_switch_allowed(s: &Session, client: &Client, config: &Config) -> bool
         && !config.get("output_name", "").trim().starts_with("window:")
 }
 
+/// Shared by the push projections for one display topology. Ordinary GETs
+/// keep their independent enumeration, as does a switch before it applies.
+#[derive(Clone, Default)]
+pub struct DisplayInventory(Arc<tokio::sync::OnceCell<Vec<EnumeratedDisplay>>>);
+
+#[derive(Clone)]
 struct EnumeratedDisplay {
     name: String,
     friendly_name: String,
@@ -48,6 +54,7 @@ struct EnumeratedDisplay {
 fn enumerate_displays(h: &Shared) -> Result<Vec<EnumeratedDisplay>, Failure> {
     #[cfg(any(test, feature = "test-support"))]
     if let Some(fixture) = h.reconnect_fixture() {
+        fixture.display_enumerations.fetch_add(1, Ordering::Relaxed);
         let raw = fixture
             .monitor_displays
             .lock()
@@ -246,9 +253,27 @@ fn build_response(
 }
 
 /// `GET /session/displays`.
-pub async fn list(State(h): State<Shared>, Extension(c): Extension<Connection>) -> Reply {
+pub async fn list(
+    State(h): State<Shared>,
+    Extension(c): Extension<Connection>,
+    inventory: Option<Extension<DisplayInventory>>,
+) -> Reply {
     let client = caller(&h, &c)?;
     require_view_or_launch(&client)?;
+    if let Some(Extension(inventory)) = inventory {
+        let displays = inventory
+            .0
+            .get_or_try_init(|| async {
+                let host = h.clone();
+                tokio::task::spawn_blocking(move || enumerate_displays(&host))
+                    .await
+                    .map_err(|error| Failure::internal("list active displays", error))?
+            })
+            .await?;
+        let own = pc_access::own_streams(&h, &client.uuid);
+        let response = build_response(&h, &client, own.first(), displays.clone());
+        return Ok(json(StatusCode::OK, &response));
+    }
     let response = tokio::task::spawn_blocking(move || {
         let own = pc_access::own_streams(&h, &client.uuid);
         let displays = enumerate_displays(&h)?;

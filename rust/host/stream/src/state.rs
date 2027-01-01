@@ -126,6 +126,8 @@ pub struct Host {
     /// The app library file as the host last read or wrote it; see [`Host::reload_apps`].
     apps_stamp: Mutex<Option<FileStamp>>,
     legacy_cleanup_retry: lifecycle::LegacyCleanupRetry,
+    /// Notifications consumed by the Play publisher. No network work on the notifying threads.
+    pub page_changes: Arc<[std::sync::atomic::AtomicU64; 8]>,
     pub sessions: Mutex<Sessions>,
     pub controller_sessions: crate::controller_sessions::Pool,
     pub hardware_metrics: Mutex<Option<std::sync::mpsc::SyncSender<crate::telemetry::Request>>>,
@@ -389,6 +391,27 @@ impl Host {
         {
             self.guest_net.notify_mapping_changed();
         }
+    }
+
+    pub fn page_changed(&self, resource: u16) {
+        if let Some(slot) = self.page_changes.get(usize::from(resource)) {
+            slot.fetch_add(1, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    pub fn page_revisions(&self) -> [u64; 8] {
+        use rubylight_protocol::native::record::resource;
+        let mut revisions = self
+            .page_changes
+            .each_ref()
+            .map(|n| n.load(std::sync::atomic::Ordering::Acquire));
+        let (version, changes) = self.device_guests.revision();
+        revisions[resource::GUESTS as usize] = revisions[resource::GUESTS as usize]
+            .wrapping_add(version)
+            .wrapping_add(changes);
+        revisions[resource::DISPLAYS as usize] = revisions[resource::DISPLAYS as usize]
+            .wrapping_add(butterpollo_win_io::tray::display_changes());
+        revisions
     }
 
     pub(crate) fn work_interrupted(&self) -> bool {

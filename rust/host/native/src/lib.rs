@@ -6,6 +6,7 @@ mod operations;
 mod pairing;
 mod play;
 pub use play::start_play;
+mod publisher;
 mod push;
 mod route;
 
@@ -87,7 +88,7 @@ struct Service {
     router: Router,
     limits: Limits,
     operations: operations::Operations,
-    versions: push::Versions,
+    publisher: publisher::Publisher,
     run: [u8; 16],
 }
 
@@ -136,7 +137,7 @@ fn listen_on(
         h,
         limits: Limits::default(),
         operations: Default::default(),
-        versions: Default::default(),
+        publisher: Default::default(),
         run: rand::random(),
     });
     #[cfg(test)]
@@ -162,6 +163,7 @@ fn listen_on(
     started
         .recv()
         .context("the native accept thread stopped during startup")?;
+    owner.spawn(publisher::maintain(owner.clone()));
     Ok(Listener {
         service: owner,
         endpoint,

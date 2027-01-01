@@ -557,7 +557,7 @@ export const settings: Setting[] = [
     label: 'Allow requests',
     description: 'You decide each time an assistant asks to check a stream or use the PC.',
     details: 'Leave off unless you use an assistant. Each approval lasts up to one hour. Move the mouse or press a key to take over.',
-    category: 'advanced',
+    category: 'assistant',
     group: 'AI assistant',
     control: { kind: 'toggle' },
     default: false,

@@ -730,7 +730,7 @@
           <span class="agent-pill" class:paused={workAgent.paused || workAgent.awaiting_approval} role="status">
             {workAgent.awaiting_approval ? 'AI Agent Awaiting Approval' : workAgent.paused ? 'AI Agent Paused' : 'AI Agent Active'}
           </span>
-          <Button size="sm" href="/workstations">{workAgent.awaiting_approval ? 'Approve / Deny' : 'Pause / Take over'}</Button>
+          <Button size="sm" href={workAgent.awaiting_approval ? '/settings/assistant' : '/workstations'}>{workAgent.awaiting_approval ? 'Approve / Deny' : 'Pause / Take over'}</Button>
         {/if}
         {#if workUrl}
           <!-- Work is a page of its own, outside the console's router. -->

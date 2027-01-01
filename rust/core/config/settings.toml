@@ -596,6 +596,11 @@ keys = [
   "remember_me_refresh_token_ttl_seconds",
   "min_log_level",
   "log_path",
+]
+
+[[docs.sections]]
+heading = "### AI assistant"
+keys = [
   "mcp_allow_requests",
 ]
 
@@ -1484,7 +1489,7 @@ default = false
 override_allowed = false
 restart = false
 advanced = true
-category = "advanced"
+category = "assistant"
 group = "AI assistant"
 label = "Allow requests"
 description = "You decide each time an assistant asks to check a stream or use the PC."

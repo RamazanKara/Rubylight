@@ -18,7 +18,7 @@ before(async () => {
 });
 after(() => server?.close());
 
-const base = { enabled: true, pending: null, grant: null, activity: [], proposals: [], devices: [] };
+const base = { requests: true, enabled: true, connected: true, local: true, pending: null, grant: null, activity: [], proposals: [], devices: [] };
 const card = (state, props = {}) => render(AssistantCard, { props: { initial: { ...base, ...state }, ...props } }).body
   .replace(/<!--[\s\S]*?-->/g, '');
 const grant = (rights = {}) => ({
@@ -34,23 +34,23 @@ const proposal = (state, more = {}) => ({
 
 test('a request shows the assistant\'s own words, escaped, with Allow and Don\'t allow', () => {
   const html = card({ pending: { id: 'ask-1', client: '<b>Claude</b>', reason: 'find the stutter', remaining_seconds: 200 } });
-  assert.match(html, /An AI assistant asks for access/);
+  assert.match(html, /Read stream measurements/);
   assert.match(html, /&lt;b>Claude|&lt;b&gt;Claude/);
   assert.doesNotMatch(html, /<b>Claude/);
   assert.match(html, /Allow for one hour/);
   assert.match(html, /Don't allow/);
   assert.match(html, /cannot see the screen, type, click or change a setting/);
-  assert.match(html, /graphics card and monitors, and when devices streamed/);
-  assert.match(html, /The log and suggesting settings stay off until you turn them on/);
-  assert.match(html, /It usually sends what it reads to its provider\./);
+  assert.match(html, /hardware details and recent stream history/);
+  assert.match(html, /Logs and suggestions are off/);
+  assert.match(html, /What it reads may go to its provider\./);
 });
 
 test('an access in force shows what is left and can be ended', () => {
   const html = card({ grant: grant() });
-  assert.match(html, /Has access/);
+  assert.match(html, /Reading stream measurements/);
   assert.match(html, /42 min left/);
   assert.match(html, /End access/);
-  assert.match(card({}), /No assistant has access now/);
+  assert.match(card({}), /Connected · No access yet/);
 });
 
 test('the log and suggestions are turned on one by one, and the card says which is on', () => {
@@ -93,17 +93,39 @@ test('every kind of call has its line, the log as the last of many too', () => {
   assert.equal(lib.timeLeft(3600), '60 min');
 });
 
-test('the configuration offers troubleshooting only and holds no secret', () => {
-  const { mcpServers } = JSON.parse(lib.assistantConfigSnippet());
-  assert.deepEqual(Object.values(mcpServers).map(entry => entry.args), [['--troubleshoot']]);
-  assert.doesNotMatch(lib.assistantConfigSnippet(), /token|password|--dev|--http/i);
+test('a remote browser never receives an install action, even with cached setup', () => {
+  const setup = { cursor: 'cursor://local', vscode: 'vscode:mcp/install?test', codex: 'codex', claude_code: 'claude', other: 'other' };
+  const remote = card({ local: false, connected: false, setup });
+  assert.match(remote, /on the PC to connect an assistant/);
+  assert.doesNotMatch(remote, /cursor:|vscode:|Copy command/);
+  const local = card({ connected: false, setup });
+  assert.match(local, /cursor:\/\/local/);
+  assert.match(local, /vscode:mcp/);
+  assert.match(local, /Claude Code/);
+  assert.doesNotMatch(local, /token|password|--dev|--http|Claude Desktop|mcpServers/i);
+  assert.doesNotMatch(card({requests: false, setup}), /Connect an assistant|Try asking/);
+  assert.doesNotMatch(card({connected:true, setup}), /Copy command/);
 });
 
-test('the card sits under its switch, and the banner is on every other page', () => {
+test('one switch saves immediately, old links and Review open its own page', () => {
   const src = path => readFileSync(new URL(path, import.meta.url), 'utf8');
-  assert.match(src('./src/pages/Settings.svelte'),
-    /'mcp_troubleshooting_enabled' && flagOn\(values, 'mcp_troubleshooting_enabled', false\)\}\s*<AssistantCard/);
-  assert.match(src('./src/components/AssistantBanner.svelte'), /has access to your stream measurements/);
-  assert.match(src('./src/App.svelte'), /session\.assistantAccess/);
-  assert.match(src('./src/App.svelte'), /\(session\.assistantWaiting \|\| session\.assistantAccess\) && route\.path !== '\/settings\/advanced'\}\s*<AssistantBanner waiting=\{session\.assistantWaiting\}/);
+  assert.match(src('./src/pages/Settings.svelte'), /active.id === 'assistant'/);
+  assert.equal(lib.ASSISTANT_PAGE, '/settings/assistant');
+  assert.match(src('./src/components/settings/AssistantCard.svelte'), /action: 'requests'/);
+  assert.match(src('./src/components/AssistantBanner.svelte'), /End access/);
+  assert.match(src('./src/App.svelte'), /session.assistantAccess/);
+  assert.match(src('./src/App.svelte'), /route.path !== '\/settings\/assistant'/);
+});
+
+test('an isolated-only request cannot silently become signed-in control', () => {
+  const agent = { enabled: true, awaiting_approval: true, pending_request_id:'request', hotkey:'Ctrl+Shift+F12', takeover_hotkey_registered: true, reason:'<script>test</script>' };
+  const blocked = card({agent, target:'isolated', separate_available:false});
+  assert.doesNotMatch(blocked, /<script>|Use my signed-in desktop|Allow for one hour/);
+  assert.match(blocked, /cannot be verified/);
+  assert.match(card({agent, target:'ask', separate_available:false}),/Use my signed-in desktop/);
+  const separate = card({agent,target:'isolated',separate_available:true});
+  assert.match(separate, /Ctrl\+Shift\+F12/);
+  assert.match(separate, /open files or send messages/);
+  assert.match(separate, /Pictures may go to its provider/);
+  assert.ok(separate.indexOf("Don't allow") < separate.indexOf("Allow for one hour"));
 });

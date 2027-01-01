@@ -945,10 +945,13 @@ TAB_LABELS = {
     'network': 'Network',
     'expert': 'Expert',
     'advanced': 'Advanced',
+    'assistant': 'AI assistant',
 }
 
 
 def _topic_tab(category):
+    if category == 'assistant':
+        return 'assistant'
     if category == 'general':
         return 'pc'
     if category == 'encoders':

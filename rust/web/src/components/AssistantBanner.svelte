@@ -1,23 +1,57 @@
 <script lang="ts">
-  // On every page: an AI assistant waits for the owner, or has access right now.
-  import { ASSISTANT_PAGE } from '../lib/assistant';
+  import { onMount } from 'svelte';
+  import { api } from '../lib/api';
+  import { ASSISTANT_PAGE, timeLeft, type AssistantStatus } from '../lib/assistant';
+  import { failed } from '../lib/feedback.svelte';
+  import { poll } from '../lib/format';
   import Banner from './Banner.svelte';
   import Button from './Button.svelte';
 
-  let { waiting }: { /** It asks for access or suggests a setting; otherwise it only has access. */ waiting: boolean } = $props();
+  let { waiting }: { waiting: boolean } = $props();
+  let status = $state<AssistantStatus | null>(null);
+  const control = $derived(status?.agent?.active ? status.agent : null);
+  const grant = $derived(status?.grant);
+  let latest = 0;
+  async function refresh() {
+    const run = ++latest;
+    try {
+      const current = await api.assistant.status();
+      if (latest === run) status = current;
+    } catch {
+      // Keep the emergency controls available while the connection recovers.
+    }
+  }
+  onMount(() => poll(refresh, 3000));
+  async function stop(action: 'end' | 'pause_agent' | 'takeover_agent') {
+    try {
+      if (action === 'end') await api.assistant.click({ action });
+      else await api.workstations.agentAction(action);
+      await refresh();
+    } catch (error) {
+      failed('Could not end access', error);
+    }
+  }
 </script>
 
+<svelte:window onfocus={refresh} />
 <Banner
   tone={waiting ? 'accent' : 'info'}
-  title={waiting ? 'An AI assistant is waiting for you' : 'An AI assistant has access to your stream measurements'}
+  title={control ? (control.signed_in ? 'Using your signed-in desktop' : 'Using the separate display')
+    : grant ? 'Reading stream measurements' : waiting ? 'An AI assistant is waiting for you' : 'AI assistant'}
   live
 >
-  {#if waiting}
-    It asks for access to stream measurements, or suggests a setting. Nothing happens until you decide.
-  {:else}
-    You allowed it for an hour. You can see what it read, and end the access.
+  {#if control}
+    {timeLeft(control.remaining_seconds)} left · Press <kbd>{control.hotkey}</kbd> to take over.
+  {:else if grant}
+    {timeLeft(grant.remaining_seconds)} left{grant.rights.log ? ' · Filtered logs' : ''}{grant.rights.suggest ? ' · Suggestions' : ''}
   {/if}
   {#snippet actions()}
-    <Button size="sm" variant={waiting ? 'primary' : 'secondary'} href={ASSISTANT_PAGE}>{waiting ? 'Review' : 'Show'}</Button>
+    <Button size="sm" href={ASSISTANT_PAGE}>{waiting ? 'Review' : 'Activity'}</Button>
+    {#if control}
+      <Button size="sm" onclick={() => void stop('pause_agent')}>Pause</Button>
+      <Button size="sm" variant="danger" onclick={() => void stop('takeover_agent')}>Take over</Button>
+    {:else if grant}
+      <Button size="sm" onclick={() => void stop('end')}>End access</Button>
+    {/if}
   {/snippet}
 </Banner>

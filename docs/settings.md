@@ -328,5 +328,10 @@ The Games tab lists these as one row, Game sources, with a link to the Games pag
 | Console: Remembered sign-in duration | `remember_me_refresh_token_ttl_seconds` | `604800` s | How long Keep me signed in stays active in a browser (up to 366 days). Lower on shared PCs. |
 | Logging: Log level | `min_log_level` | `info` (Information) | Detail level written to the Rubylight log. Applies immediately; use Debug when reporting issues. |
 | Logging: Log file path | `log_path` | `logs/butterpollo.log` | File path for the Rubylight log. Relative paths are stored inside the configuration folder. |
+
+### AI assistant
+
+| Setting | Key | Default | What it does |
+| --- | --- | --- | --- |
 | AI assistant: Allow requests | `mcp_allow_requests` | `false` | You decide each time an assistant asks to check a stream or use the PC. |
 <!-- END GENERATED SETTINGS -->

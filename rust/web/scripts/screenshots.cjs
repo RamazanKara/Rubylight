@@ -34,6 +34,7 @@
 // SHOT_SETTLE=ms waits once more right before the shot (the stats capsule's second look).
 // SHOT_CLIPS sets the Clips page (SHOT_PAGES=/clips): full (saved clips, replay armed), empty, near-full (quota),
 // recording, off (Instant replay turned off) or pyrowave (a PyroWave stream cannot be clipped).
+// SHOT_ASSISTANT selects setup, phone, request, measurements, control, active, missing or off on /settings/assistant.
 // SHOT_WORK sets Workstations (SHOT_PAGES=/workstations): setup (guided setup, with a repair waiting), ready, or live
 // (a session with a controller, a viewer and measurements).
 // SHOT_DOCTOR=late (with SHOT_HOME=streaming) gives the live stage a Stream Doctor finding; SHOT_RELAY=on or off fills
@@ -343,7 +344,26 @@ if (home === 'streaming') {
   replies['/api/rtsp/sessions'] = { status: true, sessions: [liveStream()] };
   replies['/api/privacy-curtain'] = { status: true, mode: 'blank', active: true, emergency_dismissed: false, can_toggle: true, monitors_covered: 1 };
 }
-if (replies['/api/config'].mcp_computer_use_enabled) {
+const assistant = process.env.SHOT_ASSISTANT || 'off';
+const asking = { id: 'demo', client: 'My assistant', reason: 'Find out why the stream stutters.', remaining_seconds: 265 };
+const helper = '"/opt/rubylight/rubylight-mcp" --assistant --target host';
+replies['/api/assistant'] = {
+  status: true, requests: assistant !== 'off', enabled: assistant !== 'off', notice: 0,
+  local: assistant !== 'phone', connected: ['measurements', 'request', 'control', 'active'].includes(assistant),
+  setup: assistant !== 'setup' ? null : {
+    cursor: '#fixture', vscode: '#fixture', other: helper,
+    claude_code: 'claude mcp add --transport stdio rubylight -- ' + helper, codex: 'codex mcp add rubylight -- ' + helper,
+  },
+  pending: assistant === 'request' ? asking : null, grant: assistant === 'measurements'
+    ? { ...asking, rights: { log: false, suggest: false }, remaining_seconds: 2720 } : null,
+  target: 'ask', separate_available: true, proposals: [], devices: [], activity: [],
+  agent: {
+    enabled: true, active: assistant === 'active', paused: false, killed: false, hotkey: 'Ctrl+Alt+Esc',
+    awaiting_approval: assistant === 'control', pending_request_id: assistant === 'control' ? 'demo' : null,
+    reason: 'Fill in the test form.', remaining_seconds: 2720, takeover_hotkey_registered: true, recent_actions: [],
+  },
+};
+if (replies['/api/config'].mcp_allow_requests) {
   replies['/api/workstations'].agent = {
     active: false, paused: false, awaiting_approval: false, killed: false,
     hotkey: 'Ctrl+Alt+Esc', takeover_hotkey_registered: true, cooldown_remaining_ms: 0, recent_actions: [],

@@ -2102,7 +2102,9 @@ test('Workstations page renders standalone MCP agent fallback controls when Work
     props: { initialStatus: awaitingApprovalStatus },
   }).body;
   assert.match(approvalHtml, /AI Agent Requesting Approval/);
-  assert.match(approvalHtml, /Approve to allow autonomous control, or deny to block it\./);
+  assert.match(approvalHtml, /Use the separate display/);
+  assert.match(approvalHtml, /open files or send messages/);
+  assert.match(approvalHtml, /Pictures may go to its provider/);
   assert.match(approvalHtml, />Approve</);
   assert.match(approvalHtml, />Deny</);
   assert.doesNotMatch(approvalHtml, /Pause agent/);

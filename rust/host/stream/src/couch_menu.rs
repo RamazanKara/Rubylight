@@ -20,6 +20,20 @@ pub(crate) fn curtain_hints(locale: &str) -> (String, String) {
     )
 }
 
+/// The desktop notice uses the same embedded font and language as the menu.
+#[cfg(any(test, not(target_os = "macos")))]
+pub(crate) fn assistant_notice(locale: &str, control: bool) -> (String, String) {
+    let scope = if control {
+        i18n::catalogue(locale, "couch_menu/assistant_control")
+            .unwrap_or_else(|| "Controlling screen".into())
+    } else {
+        i18n::catalogue(locale, "couch_menu/assistant_measurements")
+            .unwrap_or_else(|| "Reading measurements".into())
+    };
+    let end = i18n::catalogue(locale, "couch_menu/assistant_end").unwrap_or_else(|| "End".into());
+    (scope, end)
+}
+
 pub(crate) mod items;
 
 use crate::{
@@ -848,7 +862,7 @@ fn client(h: &Shared, s: &Session, not_paired: &str) -> Result<Client, Failure> 
         .clients
         .iter()
         .find(|client| {
-            client.enabled
+            client.active()
                 && client.uuid == butterpollo_session::state::device_uuid(&s.launch.client.uuid)
         })
         .cloned()
@@ -868,7 +882,7 @@ fn client(h: &Shared, s: &Session, not_paired: &str) -> Result<Client, Failure> 
 fn act(h: &Shared, s: &Session, action: &Action, strings: &Strings) -> Result<(), Failure> {
     let session_action = |action| {
         let device = client(h, s, &strings.fail_not_paired)?;
-        let target = crate::nvhttp::QuitTarget::capture(h)
+        let target = crate::quit::QuitTarget::capture(h)
             .ok_or_else(|| Failure::new(ErrorCode::HostInUse, &strings.fail_command_changed))?
             .on_stream(s);
         session_actions::session_action_at(h, &device, action, Some(target))

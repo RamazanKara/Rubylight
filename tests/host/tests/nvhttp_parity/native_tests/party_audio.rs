@@ -64,10 +64,7 @@ async fn owner_and_guest_mix_permissions_and_host_output_guard() {
 
     let guest_conn = other_device(&s.f, VIEW, false);
     let mut guest_launch = s.f.launch(paired_client(&s, "other-device"), Role::Stream);
-    guest_launch.options.insert(
-        butterpollo_session::multiclient::LAUNCH_OPTION.into(),
-        "1".into(),
-    );
+    guest_launch.options.guest = Some(1);
     let guest_session = Session::new(
         guest_launch,
         butterpollo_media_policy::rtsp::Negotiated::default(),

@@ -42,7 +42,7 @@ fn geometry(target: &Target) -> DisplayGeometry {
 }
 
 impl StreamMcpBackend {
-    fn linux_target(&self) -> Result<Target, McpIpcError> {
+    pub(super) fn linux_target(&self) -> Result<Target, McpIpcError> {
         let sessions = self.active_sessions();
         let mut names = sessions.iter().map(|s| self.active_stream_output(Some(s)));
         // A shared desktop is addressable only if every active stream agrees on one

@@ -124,6 +124,22 @@ impl Registry {
         Ok((slot, entry.app_id))
     }
 
+    /// Release even a reservation made before launch. A renewed device may rejoin.
+    pub(crate) fn release_device(&self, device: &str) {
+        for entry in self.lock().sessions.values_mut() {
+            let Some(slot) = entry.instance.session(|s| s.slot_of(device)) else {
+                continue;
+            };
+            let _ = entry
+                .instance
+                .input(device, super::stream::neutral_controller());
+            entry.instance.session(|s| s.slots[slot].seat = None);
+            if let Some(holder) = entry.holders.get_mut(slot) {
+                *holder = None;
+            }
+        }
+    }
+
     /// Remove the player of `slot`; they cannot rejoin this session.
     /// Returns the device.
     pub fn kick(&self, session: u32, slot: usize) -> Option<String> {

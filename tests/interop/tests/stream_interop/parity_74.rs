@@ -7,11 +7,11 @@
 
 use anyhow::Result;
 use butterpollo_crypto::aead_media::{MediaSuite, derive_chacha20_session_key};
+use butterpollo_gamestream::reconnect_harness::Harness;
 use butterpollo_media_policy::{
     fec_gf16::Gf16Fec,
     packet::{AudioPacketizer, ControlCiphers, FrameOptions, VideoPacketizer},
 };
-use butterpollo_stream::stream::reconnect_harness::Harness;
 use nightjar_core::{
     audio::{AudioConfig, AudioEncryption, AudioOutput, AudioReceiver},
     control::wire::{Opener as ControlOpener, Sealer as ControlSealer},
@@ -422,7 +422,7 @@ async fn spake2_pairing_over_real_host_https_succeeds_and_rejects_wrong_pin() ->
                 pins.pop_first().map(|(_, p)| p)
             };
             if let Some(p) = pending {
-                let _ = p.sender.send(("4321".into(), p.name, None, None));
+                let _ = p.sender.send(("4321".into(), p.name, None, None, None));
                 return;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -458,7 +458,7 @@ async fn spake2_pairing_over_real_host_https_succeeds_and_rejects_wrong_pin() ->
                 pins.pop_first().map(|(_, p)| p)
             };
             if let Some(p) = pending {
-                let _ = p.sender.send(("4321".into(), p.name, None, None));
+                let _ = p.sender.send(("4321".into(), p.name, None, None, None));
                 return;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -540,7 +540,7 @@ async fn spake2_rejects_bogus_otp_and_locks_out_after_five_abandoned_starts() ->
                     pins.pop_first().map(|(_, p)| p)
                 };
                 if let Some(p) = pending {
-                    let _ = p.sender.send(("4321".into(), p.name, None, None));
+                    let _ = p.sender.send(("4321".into(), p.name, None, None, None));
                     return;
                 }
                 tokio::time::sleep(Duration::from_millis(10)).await;

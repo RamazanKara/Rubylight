@@ -1,5 +1,5 @@
 //! Approve or deny another device's pairing request from a paired device (`docs/native-api.md`).
-//! Holds the pending approval state and strike/cooldown bookkeeping shared between `nvhttp`,
+//! Holds the pending approval state and strike/cooldown bookkeeping shared between Moonlight's pairing,
 //! `butterpollo-webrtc`, and `butterpollo-web`.
 
 use crate::state::Host;
@@ -212,6 +212,11 @@ pub fn capped(
         .into());
     }
     extra.remove(PAIRING_APPROVE_KEY);
+    // A temporary approver cannot create a permanent pairing.
+    let key = butterpollo_session::state::access::WINDOW;
+    if let Some(window) = approver.extra.get(key) {
+        extra.insert(key.into(), window.clone());
+    }
     if perm & LAUNCH_APPS != 0 && !approver.allows_coop_join() {
         extra.insert(coop::DEVICE_KEY.into(), false.into());
     }

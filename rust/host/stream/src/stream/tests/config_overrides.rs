@@ -642,6 +642,6 @@ fn a_launch_without_hdr_dynamic_metadata_wins_over_app_and_device_overrides() {
             .boolean("hdr_dynamic_metadata", false)
     };
     assert!(dynamic(&launch));
-    launch.options.insert("rlHdrDynamic".into(), "0".into());
+    launch.options.hdr_dynamic = butterpollo_media_policy::extensions::LaunchSwitch::Off;
     assert!(!dynamic(&launch));
 }

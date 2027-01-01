@@ -121,7 +121,7 @@ fn a_browser_on_this_pc_teaches_its_device_no_layout() {
         let mut launch = fixture.launch(client.clone(), Role::Stream);
         launch.transport = butterpollo_session::session::Transport::WebRtc;
         if this_pc {
-            launch.options.insert(BROWSER_ON_THIS_PC.into(), "1".into());
+            launch.options.browser_on_this_pc = true;
         }
         let configured = virtual_display_layout(&config, &client, None, None).to_owned();
         let planned = launch_display_layout(&config, &launch, None, None).to_owned();

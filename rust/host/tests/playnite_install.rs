@@ -4,8 +4,15 @@
 use butterpollo_win_io::process::{Process, Target};
 use std::{collections::BTreeMap, ffi::OsStr, path::Path, time::Duration};
 
+/// The program under test. nextest says where it is when the tests run on another PC than the one that built them.
+fn program() -> std::ffi::OsString {
+    std::env::var_os("NEXTEST_BIN_EXE_butterpollo")
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_butterpollo").into())
+}
+
 fn helper(args: &[&OsStr]) -> u32 {
-    let program = Path::new(env!("CARGO_BIN_EXE_butterpollo"));
+    let program = program();
+    let program = Path::new(&program);
     let args: Vec<_> = args.iter().map(|&arg| arg.to_owned()).collect();
     // CI has an administrator service session without a linked user token;
     // this test exercises the worker's file operations in its temporary folder.

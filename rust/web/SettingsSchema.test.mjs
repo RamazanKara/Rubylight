@@ -1171,7 +1171,7 @@ test('RTX HDR and RTX Video settings show only where the host offers them, with 
 async function hostSources() {
   const { readdir, readFile } = await import('node:fs/promises');
   const sources = new Map();
-  for (const crate of ['core/crypto', 'core/config', 'core/media-policy', 'core/input-policy', 'core/session', 'host', 'host/stream', 'host/webrtc', 'host/web', 'windows/abi', 'windows/display', 'windows/graphics', 'windows/io', 'setup', 'service']) {
+  for (const crate of ['core/crypto', 'core/config', 'core/media-policy', 'core/input-policy', 'core/session', 'host', 'host/gamestream', 'host/stream', 'host/webrtc', 'host/web', 'windows/abi', 'windows/display', 'windows/graphics', 'windows/io', 'setup', 'service']) {
     const root = new URL(`../${crate}/src/`, import.meta.url);
     for (const name of await readdir(root, { recursive: true })) {
       const path = name.replaceAll('\\', '/');
@@ -1342,7 +1342,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 287);
+  assert.equal(parts.length, 281);
 });
 
 test('D3D12 for virtual displays has four choices, keeps what was saved and never calls direct conversion a custom value', () => {

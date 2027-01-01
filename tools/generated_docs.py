@@ -356,8 +356,11 @@ def render_rust_catalog(cat, _existing):
             ])
         elif kind == 'bool':
             line = f'    if changed({rs_str(key)}) && parse_boolean(&next.values[{rs_str(key)}]).is_none() {{'
+            # rustfmt puts the opening brace alone if only the condition fits.
             if len(line) <= 100:
                 lines.append(line)
+            elif len(line) - 2 <= 100:
+                lines.extend([line[:-2], '    {'])
             else:
                 lines.extend([
                     f'    if changed({rs_str(key)})',
@@ -945,10 +948,13 @@ TAB_LABELS = {
     'network': 'Network',
     'expert': 'Expert',
     'advanced': 'Advanced',
+    'assistant': 'AI assistant',
 }
 
 
 def _topic_tab(category):
+    if category == 'assistant':
+        return 'assistant'
     if category == 'general':
         return 'pc'
     if category == 'encoders':

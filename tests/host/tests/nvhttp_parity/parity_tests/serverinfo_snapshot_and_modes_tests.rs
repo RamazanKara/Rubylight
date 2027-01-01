@@ -39,7 +39,7 @@ async fn serverinfo_for_a_default_config_is_byte_identical() {
     .await;
     let hostname = butterpollo_stream::network::host_name(&config);
     let unique_id = f.host.paired.read().unwrap().unique_id.clone();
-    let version = butterpollo_stream::stream::reconnect_harness::HOST_VERSION;
+    let version = butterpollo_gamestream::reconnect_harness::HOST_VERSION;
     let profile = butterpollo_session::migration::profile_id(&f.host.directory);
     let sleep = u8::from(f.host.power.supported());
     // AudioCodecs 3 is Opus and PCM: the test binary's folder has no FFmpeg for AC3 and E-AC3.
@@ -125,7 +125,7 @@ async fn serverinfo_for_a_default_config_is_byte_identical() {
              <HdrCalibrationVersion>1</HdrCalibrationVersion>\
              <GamepadOverrideVersion>1</GamepadOverrideVersion>\
              <WifiKeepAwakeVersion>1</WifiKeepAwakeVersion>\
-             <GuestsChangedVersion>1</GuestsChangedVersion>\
+             <AccessNoticeVersion>1</AccessNoticeVersion><GuestsChangedVersion>1</GuestsChangedVersion>\
              </root>"
         ),
         "{paired}"
@@ -206,7 +206,7 @@ async fn serverinfo_for_a_default_config_is_byte_identical() {
              <HdrCalibrationVersion>1</HdrCalibrationVersion>\
              <GamepadOverrideVersion>1</GamepadOverrideVersion>\
              <WifiKeepAwakeVersion>1</WifiKeepAwakeVersion>\
-             <GuestsChangedVersion>1</GuestsChangedVersion>\
+             <AccessNoticeVersion>1</AccessNoticeVersion><GuestsChangedVersion>1</GuestsChangedVersion>\
              </root>"
         ),
         "{unpaired}"

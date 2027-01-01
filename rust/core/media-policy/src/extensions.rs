@@ -7,7 +7,6 @@
 //! workstream turns its offer on, that is [`Offered::NONE`], and serverinfo and
 //! DESCRIBE stay byte for byte what stock Moonlight and older Nightjars read.
 //! The wire formats are in `rubylight_protocol`.
-use std::collections::BTreeMap;
 
 use anyhow::{Result, bail};
 use rubylight_protocol::{
@@ -197,6 +196,8 @@ pub struct Offered {
     /// (`rlScreenChange=1`, `rlOtherScreen`) and got a display of its own that lists them.
     pub screen_change_stream: bool,
     /// The host can report guest changes. Only a stream that asked gets the ID.
+    pub access_notice: bool,
+    pub access_notice_stream: bool,
     pub guests_changed: bool,
     pub guests_changed_stream: bool,
     /// The Steam game the stream shows (0x555D), in the DESCRIBE of a stream whose launch asked.
@@ -250,6 +251,8 @@ impl Offered {
         wifi_keepawake: false,
         screen_change: false,
         screen_change_stream: false,
+        access_notice: false,
+        access_notice_stream: false,
         guests_changed: false,
         guests_changed_stream: false,
         running_game_stream: false,
@@ -434,6 +437,12 @@ impl Offered {
                 screen_change::SERVERINFO_VERSION.to_string(),
             ));
         }
+        if self.access_notice {
+            fields.push((
+                rubylight_protocol::access::SERVERINFO_FIELD,
+                rubylight_protocol::access::SERVERINFO_VERSION.to_string(),
+            ));
+        }
         if self.guests_changed {
             fields.push((
                 guests_changed::SERVERINFO_FIELD,
@@ -577,6 +586,10 @@ impl Offered {
             (
                 self.screen_change_stream,
                 screen_change::SCREEN_CHANGE_MESSAGE_TYPE,
+            ),
+            (
+                self.access_notice_stream,
+                rubylight_protocol::access::ACCESS_UPDATE_MESSAGE_TYPE,
             ),
             (
                 self.guests_changed_stream,
@@ -760,29 +773,68 @@ impl Offered {
     }
 }
 
-/// The client's `rlFecPercentage` launch choice: [`FecChoice::Host`] when it
-/// sent none, an error for a value [`FecChoice::parse`] refuses.
-pub fn fec_choice(options: &BTreeMap<String, String>) -> Result<FecChoice> {
-    match options.get(fec_report::LAUNCH_PARAMETER) {
-        None => Ok(FecChoice::Host),
-        Some(value) => match FecChoice::parse(value) {
-            Some(choice) => Ok(choice),
-            None => bail!("invalid {}", fec_report::LAUNCH_PARAMETER),
-        },
+/// A launch may request the host default, automatic FEC or a fixed percentage.
+/// Keep parse failures until the launch step that checks the choice.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LaunchFec {
+    #[default]
+    Absent,
+    Chosen(FecChoice),
+    Invalid,
+}
+
+impl LaunchFec {
+    pub fn parse(value: Option<&str>) -> Self {
+        match value {
+            None => Self::Absent,
+            Some(value) => FecChoice::parse(value).map_or(Self::Invalid, Self::Chosen),
+        }
+    }
+
+    pub fn choice(self) -> Result<FecChoice> {
+        match self {
+            Self::Absent => Ok(FecChoice::Host),
+            Self::Chosen(choice) => Ok(choice),
+            Self::Invalid => bail!("invalid {}", fec_report::LAUNCH_PARAMETER),
+        }
     }
 }
 
-/// The client's `rlHdrDynamic` launch choice: `Ok(false)` when it asked for a
-/// stream without HDR10+ and HDR Vivid (`0`), `Ok(true)` when the host's own
-/// setting stays (`1` or absent), an error for anything else.
-pub fn hdr_dynamic_choice(options: &BTreeMap<String, String>) -> Result<bool> {
-    match options
-        .get(hdr::DYNAMIC_LAUNCH_PARAMETER)
-        .map(String::as_str)
-    {
-        None | Some("1") => Ok(true),
-        Some("0") => Ok(false),
-        Some(_) => bail!("invalid {}", hdr::DYNAMIC_LAUNCH_PARAMETER),
+/// A switch can be missing or malformed. Some features refuse a malformed
+/// choice, others ignore it but still remember that the client sent one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LaunchSwitch {
+    #[default]
+    Absent,
+    Off,
+    On,
+    Invalid,
+}
+impl LaunchSwitch {
+    pub fn parse(value: Option<&str>) -> Self {
+        match value {
+            None => Self::Absent,
+            Some("0") => Self::Off,
+            Some("1") => Self::On,
+            Some(_) => Self::Invalid,
+        }
+    }
+
+    pub fn value(self) -> Option<bool> {
+        match self {
+            Self::On => Some(true),
+            Self::Off => Some(false),
+            Self::Absent | Self::Invalid => None,
+        }
+    }
+}
+
+/// A device may turn dynamic metadata off. A missing choice keeps the host setting.
+pub fn hdr_dynamic_choice(choice: LaunchSwitch) -> Result<bool> {
+    match choice {
+        LaunchSwitch::Absent | LaunchSwitch::On => Ok(true),
+        LaunchSwitch::Off => Ok(false),
+        LaunchSwitch::Invalid => bail!("invalid {}", hdr::DYNAMIC_LAUNCH_PARAMETER),
     }
 }
 
@@ -792,23 +844,23 @@ pub fn hdr_dynamic_choice(options: &BTreeMap<String, String>) -> Result<bool> {
 /// dynamic metadata off.
 pub fn packed_hdr10_plus(
     config: &butterpollo_config::config::Config,
-    options: &BTreeMap<String, String>,
+    choice: LaunchSwitch,
     modes: u8,
     measures: bool,
 ) -> bool {
     modes & packed444::TEN_BIT_MODES != 0
         && measures
         && config.hdr_dynamic_metadata()
-        && hdr_dynamic_choice(options).unwrap_or(false)
+        && hdr_dynamic_choice(choice).unwrap_or(false)
 }
 
 /// Applies [`hdr_dynamic_choice`] over `hdr_dynamic_metadata` for one stream;
 /// it only ever turns the metadata off. Dolby Vision keeps its own statistics.
 pub fn apply_hdr_dynamic(
     config: &mut butterpollo_config::config::Config,
-    options: &BTreeMap<String, String>,
+    choice: LaunchSwitch,
 ) -> Result<()> {
-    if !hdr_dynamic_choice(options)? {
+    if !hdr_dynamic_choice(choice)? {
         config
             .values
             .insert("hdr_dynamic_metadata".into(), "false".into());

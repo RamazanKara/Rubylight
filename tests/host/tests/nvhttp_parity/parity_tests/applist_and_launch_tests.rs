@@ -240,6 +240,29 @@ async fn a_second_screen_launch_is_its_own_device_and_needs_the_devices_permissi
 }
 
 #[tokio::test]
+async fn access_ends_for_launch_resume_and_each_screen_before_cleanup() {
+    let f = Fixture::new();
+    f.client(u32::MAX);
+    let mut connection = f.connection(true);
+    {
+        let device = &mut f.host.paired.write().unwrap().clients[0];
+        device.set_access_duration(Some(butterpollo_session::state::access::FOUR_HOURS));
+        device.checkpoint_access(device.access_end().unwrap());
+    }
+    for second in [false, true] {
+        connection.second_screen = second;
+        for resume in [false, true] {
+            assert!(validate_launch_client(&f.host, &connection, None, resume).is_err());
+        }
+    }
+    for path in ["/launch", "/resume", "/applist"] {
+        let root = document(request(&f, true, "GET", path).await).await;
+        assert_eq!(root.attributes["status_code"], "401");
+    }
+    assert!(f.host.sessions.lock().unwrap().pending.is_empty());
+}
+
+#[tokio::test]
 async fn launch_and_resume_reject_disconnected_sessions_before_preparation() {
     let f = Fixture::new();
     f.client(1 << 26);

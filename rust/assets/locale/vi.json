@@ -1463,7 +1463,10 @@
     "curtain_warning": "Chưa che hết. Người khác có thể thấy màn hình PC.",
     "curtain_unknown": "Chưa xác nhận che phủ",
     "curtain_dismiss": "Gỡ màn che",
-    "curtain_end": "Kết thúc phiên phát để gỡ màn che."
+    "curtain_end": "Kết thúc phiên phát để gỡ màn che.",
+    "assistant_control": "Đang điều khiển màn hình",
+    "assistant_measurements": "Đang đọc số liệu",
+    "assistant_end": "Kết thúc"
   },
   "support": {
     "bundle_desc": "Gói hỗ trợ gồm nhật ký và thông tin chẩn đoán của máy chủ để khắc phục sự cố, trong đó địa chỉ, tên người dùng và thiết bị cùng tên trò chơi được thay bằng ký hiệu.",

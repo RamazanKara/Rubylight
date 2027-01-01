@@ -4,11 +4,11 @@ use crate::common::{
     LOADED, MOVED, Recorder, device, stream, stream_asking, stream_configured, stream_with,
 };
 use anyhow::Result;
+use butterpollo_gamestream::reconnect_harness::{CLOSED, Harness, until};
 use butterpollo_media_policy::{
-    extensions::FecChoice,
+    extensions::{FecChoice, LaunchFec, LaunchSwitch},
     statistical_fec::{FEC_REPORT_MESSAGE_TYPE, FecReport},
 };
-use butterpollo_stream::stream::reconnect_harness::{CLOSED, Harness, until};
 use nightjar_core::{
     control::{ControlEvent, ptype},
     http::{Availability, Feature, LaunchRequest},
@@ -21,7 +21,7 @@ use std::{
 };
 
 /// The host's control extensions Nightjar must know, in the order the host announces them.
-const CONTROL_EXTENSIONS: [u16; 21] = [
+const CONTROL_EXTENSIONS: [u16; 22] = [
     ptype::PHASE_LOCK_REPORT,
     ptype::DISPLAY_CAPS,
     ptype::RECONFIGURE,
@@ -44,6 +44,7 @@ const CONTROL_EXTENSIONS: [u16; 21] = [
     rubylight_protocol::stream_dvr::DVR_STATE_MESSAGE_TYPE,
     // For Nightjar's launch, which asks for it.
     ptype::INPUT_REPEAT,
+    ptype::ACCESS_NOTICE,
     ptype::GUESTS_CHANGED,
 ];
 
@@ -430,8 +431,8 @@ async fn nightjar_chooses_the_video_fec() -> Result<()> {
 
     let (launch, session, stream, _) = stream_with(&h, &client, Some(FecChoice::Auto)).await?;
     assert_eq!(
-        launch.options.get("rlFecPercentage").map(String::as_str),
-        Some("auto")
+        launch.options.extensions.fec,
+        LaunchFec::Chosen(FecChoice::Auto)
     );
     assert!(session.client_fec.lock().unwrap().is_some());
     assert_eq!(
@@ -489,7 +490,7 @@ async fn nightjar_chooses_the_video_fec() -> Result<()> {
     .await;
 
     let (launch, session, stream, _) = stream_with(&h, &client, None).await?;
-    assert!(!launch.options.contains_key("rlFecPercentage"));
+    assert_eq!(launch.options.extensions.fec, LaunchFec::Absent);
     assert!(session.client_fec.lock().unwrap().is_none());
     assert_eq!(session.fec_ceiling(), 20);
     stream.stop();
@@ -537,7 +538,7 @@ async fn nightjar_changes_the_bitrate_mid_stream() -> Result<()> {
     };
 
     let (launch, _, stream, recorder) = stream(&h, &client).await?;
-    assert!(!launch.options.contains_key("rlRateChange"));
+    assert_eq!(launch.options.rate_change, LaunchSwitch::Absent);
     assert!(
         !stream
             .outcome()
@@ -565,10 +566,7 @@ async fn nightjar_changes_the_bitrate_mid_stream() -> Result<()> {
         },
     )
     .await?;
-    assert_eq!(
-        launch.options.get("rlRateChange").map(String::as_str),
-        Some("1")
-    );
+    assert_eq!(launch.options.rate_change, LaunchSwitch::On);
     assert!(
         stream
             .outcome()
@@ -738,5 +736,39 @@ async fn nightjar_hears_the_running_steam_game_only_after_asking() -> Result<()>
         .await;
         assert_eq!(heard(), running_game);
     }
+    h.finish().await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn access_ends_with_a_warning_then_a_graceful_nightjar_goodbye() -> Result<()> {
+    use butterpollo_session::state::access;
+    use rubylight_protocol::access::Notice;
+    let h = Harness::new(10_000, 1).await?;
+    let client = device(&h, u32::MAX, &[])?;
+    let (_, session, stream, recorder) = stream(&h, &client).await?;
+    assert!(
+        stream
+            .outcome()
+            .host_control_messages
+            .contains(&ptype::ACCESS_NOTICE)
+    );
+    // Move only this fixture's deadline, never the machine clock.
+    session.set_access_end(Some(access::now() + 300));
+    until("the five-minute warning", LOADED, || {
+        recorder.saw(|event| matches!(event, ControlEvent::AccessNotice(Notice::Ending(1..=300))))
+    })
+    .await;
+    assert!(!session.stopping());
+    session.set_access_end(Some(1));
+    until("access ended", LOADED, || {
+        recorder.seen(|s| s.terminated.is_some())
+    })
+    .await;
+    assert_eq!(
+        recorder.seen(|s| s.terminated),
+        Some(nightjar_core::session::error::GRACEFUL)
+    );
+    assert!(recorder.saw(|event| matches!(event, ControlEvent::AccessNotice(Notice::Ended))));
+    stream.stop();
     h.finish().await
 }

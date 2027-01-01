@@ -10,7 +10,7 @@ use butterpollo_media_policy::{
 use butterpollo_win_graphics::ffmpeg::Ac3Encoder;
 use butterpollo_win_io::audio::Opus;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::{LazyLock, Mutex},
     time::{Duration, Instant},
@@ -154,17 +154,15 @@ pub(crate) fn surround_audio_info(value: &str) -> Option<u32> {
         .then_some(value as u32)
 }
 
-/// The channel count a launch's `surroundAudioInfo` asks for, read as `/launch` reads it: 2, 6,
-/// 8 or 12 (7.1.4), and stereo for anything else.
-pub(crate) fn launch_channels(options: &BTreeMap<String, String>) -> u8 {
-    surround_channels(options.get("surroundAudioInfo").map(String::as_str))
+/// Decode either spelling of a Java speaker mask.
+pub(crate) fn surround_channels(info: Option<&str>) -> u8 {
+    launch_channels(info.and_then(surround_audio_info))
 }
 
-/// [`launch_channels`] from the `surroundAudioInfo` value itself.
-pub(crate) fn surround_channels(info: Option<&str>) -> u8 {
-    let channels = info
-        .and_then(surround_audio_info)
-        .map_or(2, |info| info & 0xffff);
+/// The channel count a launch's `surroundAudioInfo` asks for, read as `/launch` reads it: 2, 6,
+/// 8 or 12 (7.1.4), and stereo for anything else.
+pub(crate) fn launch_channels(info: Option<u32>) -> u8 {
+    let channels = info.map_or(2, |info| info & 0xffff);
     match channels {
         2 | 6 | 8 | 12 => channels as u8,
         _ => 2,

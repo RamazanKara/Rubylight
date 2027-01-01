@@ -17,7 +17,11 @@ pub(super) fn bump_generation() {
 
 /// The console labels the legacy enrollment scopes as session-only. Declining a
 /// pending request and stream tips are also session-only and have no issuable token scope at all.
-pub(super) const SESSION_ONLY: [&str; 7] = [
+pub(super) const SESSION_ONLY: [&str; 11] = [
+    "/api/pin/timed",
+    "/api/otp/timed",
+    "/api/pairing/qr/timed",
+    "/api/clients/update/timed",
     "/api/pin",
     "/api/otp",
     "/api/pairing/qr",

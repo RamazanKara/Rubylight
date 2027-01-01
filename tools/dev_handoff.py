@@ -256,6 +256,7 @@ IOS_PATHS = (
     'client/app/src/main/assets/NOTICE-FSR1.txt',
     'client/app/src/main/assets/NOTICE-SGSR1.txt',
     'client/app/src/main/assets/bench/**',
+    '.github/actions/network-inputs/**',
     '.github/workflows/nightjar-ios.yml',
 )
 

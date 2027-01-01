@@ -34,7 +34,7 @@ is printed with <=40-line structured failure digests and each check's output in
 <log dir>/<run>/<check>.log with summary.json.
 Stops queueing new checks after failure unless --keep-going. Exits 1 if any check fails.
 """
-import argparse, ast, concurrent.futures, contextlib, dataclasses, datetime, hashlib, itertools, json, os, pathlib, re, shutil, subprocess, sys, tempfile, threading, time, tomllib, uuid
+import argparse, ast, concurrent.futures, contextlib, dataclasses, datetime, hashlib, importlib.util, itertools, json, math, os, pathlib, re, shutil, subprocess, sys, tempfile, threading, time, tomllib, uuid
 import build_lock, code_map, dev_metrics, generated_docs, log_digest
 from build_lock import StageLease, wait_child
 
@@ -101,7 +101,8 @@ WORKSTATION_INPUTS = (
     'rust/core/session/src/workstation.rs', 'rust/core/session/src/workstation/',
     'rust/core/media-policy/src/workstation.rs', 'rust/core/media-policy/src/workstation/',
     'rust/host/stream/src/workstation.rs', 'rust/host/stream/src/workstation/',
-    'rust/host/stream/src/runtime.rs', 'rust/host/stream/src/nvhttp/launch.rs',
+    'rust/host/stream/src/runtime.rs', 'rust/host/gamestream/src/nvhttp/launch.rs',
+    'rust/host/stream/src/launch.rs', 'rust/host/stream/src/launch/',
     'rust/core/session/src/nucleus/mode.rs',
     'rust/core/session/src/tray.rs', 'rust/core/session/src/tray/', 'rust/core/src/tray/',
     'rust/windows/io/src/tray.rs', 'rust/linux/io/src/tray.rs',
@@ -112,12 +113,12 @@ WORKSTATION_INPUTS = (
     'rust/windows/io/src/ipc/workstation.rs',
     'rust/windows/io/src/audio_route/workstation.rs', 'rust/windows/io/src/audio_route/workstation/',
     'rust/windows/io/src/process/spawn/workstation.rs', 'rust/windows/io/src/process/spawn/workstation/',
-    'client/protocol/client/src/work_audio.rs',
-    'client/protocol/client/src/work_input.rs',
+    'client/protocol/engine/src/work_audio.rs',
+    'client/protocol/engine/src/work_input.rs',
     'client/protocol/client/src/work_video.rs',
-    'client/protocol/client/src/work_files.rs',
-    'client/protocol/client/src/work_clipboard.rs',
-    'client/protocol/client/src/work_connection.rs',
+    'client/protocol/engine/src/work_files.rs',
+    'client/protocol/engine/src/work_clipboard.rs',
+    'client/protocol/engine/src/work_connection.rs',
     'client/protocol/wire/src/work_bind.rs', 'client/protocol/wire/src/work_bind/',
     'client/protocol/wire/src/work_audio.rs',
     'client/protocol/wire/src/work_input.rs',
@@ -126,7 +127,7 @@ WORKSTATION_INPUTS = (
     'client/protocol/wire/src/work_clipboard.rs', 'client/protocol/wire/src/work_clipboard/',
     'client/protocol/native-api/src/workspace.rs', 'client/protocol/native-api/src/workstation_workspaces.rs',
     'client/protocol/policy/src/workstation.rs', 'client/protocol/policy/src/workstation/',
-    'client/protocol/client/src/workspaces.rs', 'client/protocol/client/src/http/native_workstation_workspaces.rs',
+    'client/protocol/client/src/workspaces.rs', 'client/protocol/engine/src/http/native_workstation_workspaces.rs',
 )
 WINDOWS_ONLY_DRIVER_DIRS = (
     'rust/drivers/rubylight-vdisplay',
@@ -656,6 +657,10 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
             tools_items = narrowed
     checks = []
     local_tests = local and not fast
+    # Host probes and interop consume Nightjar through the facade. A change to
+    # either of its dependencies must select the same host checks as the facade.
+    affected_clients = dependants(client, client_dirs)
+    host_dirs.update(affected_clients & host_paths)
     if host_dirs:
         affected = dependants(host, host_dirs)
         # Host adapters call into the session crate alongside the
@@ -690,7 +695,7 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
         checks.append(Check('drivers', 'driver', ordered_drivers, skip=skip_reason))
     if client_dirs or client_all:
         # A lock file change checks the default members; a crate changed with it still gets its own check.
-        dirs = dependants(client, client_dirs) | (set(client_default) if client_all else set())
+        dirs = affected_clients | (set(client_default) if client_all else set())
         edited = client_dirs if local_tests and not client_all else ()
         checks.append(crate_check('client-protocol', 'client', client, dirs, edited))
     if interop_hit and not interop_in_host:
@@ -1176,7 +1181,7 @@ def claim_slot(lock, root=ROOT, metrics=None):
     owner_file.write_text(os.path.normpath(str(pathlib.Path(root).resolve())), encoding='utf-8')
     claim_target(target, root, previous, since)
     try:
-        build_lock.prune_pool(lock.parent, keep=lock)
+        build_lock.prune_pool(lock.parent, keep=lock, cooldown=build_lock.PRUNE_COOLDOWN_SECONDS)
     except OSError:
         pass
     return target
@@ -1235,6 +1240,44 @@ def preferred_python(env=None):
     return exe
 
 
+def _python_has_module(python_exe, module_name, env=None):
+    """Return True when python_exe can import module_name."""
+    if os.path.abspath(python_exe) == os.path.abspath(sys.executable):
+        return importlib.util.find_spec(module_name) is not None
+    try:
+        res = subprocess.run([python_exe, '-c', f'import {module_name}'],
+                             env=env, capture_output=True, text=True, timeout=5)
+        return res.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def client_scripts_python(env=None):
+    """Return a Python with jsonschema for client/scripts tests when the default Python lacks it."""
+    py = preferred_python(env)
+    if _python_has_module(py, 'jsonschema', env):
+        return py
+    environ = env if env is not None else os.environ
+    sub = pathlib.Path('Scripts/python.exe') if os.name == 'nt' else pathlib.Path('bin/python3')
+    candidates = []
+    override = (environ.get('RUBYLIGHT_JSONSCHEMA_PYTHON') or '').strip()
+    if override:
+        candidates.append(pathlib.Path(override).expanduser())
+    cache_dirs = [build_lock._user_cache_dir(), pathlib.Path.home() / '.cache']
+    seen_dirs = set()
+    for cache_dir in cache_dirs:
+        key = str(cache_dir)
+        if key in seen_dirs:
+            continue
+        seen_dirs.add(key)
+        candidates.append(cache_dir / 'rubylight-py-venv' / sub)
+        candidates.append(cache_dir / 'claude-tmp' / 'js-venv' / sub)
+    for candidate in candidates:
+        if candidate.is_file() and _python_has_module(str(candidate), 'jsonschema', env):
+            return str(candidate)
+    return py
+
+
 def _python_dir(env):
     return str(pathlib.Path(preferred_python(env)).parent)
 
@@ -1283,6 +1326,33 @@ _SCCACHE_KEEP_ENV = frozenset({
 })
 
 
+LINUX_MIN_SCCACHE_CACHE_SIZE = '80G'
+_LINUX_MIN_SCCACHE_BYTES = 80 * (1024 ** 3)
+_SCCACHE_SIZE_UNITS = {
+    '': 1, 'b': 1,
+    'k': 1024, 'kb': 1000, 'ki': 1024, 'kib': 1024,
+    'm': 1024 ** 2, 'mb': 1000 ** 2, 'mi': 1024 ** 2, 'mib': 1024 ** 2,
+    'g': 1024 ** 3, 'gb': 1000 ** 3, 'gi': 1024 ** 3, 'gib': 1024 ** 3,
+    't': 1024 ** 4, 'tb': 1000 ** 4, 'ti': 1024 ** 4, 'tib': 1024 ** 4,
+}
+
+
+def _sccache_size_bytes(raw):
+    """Parse an sccache size string (e.g. '40G', '80GiB', '120G') into bytes, or None."""
+    if not isinstance(raw, str):
+        return None
+    match = re.fullmatch(r'\s*(\d+(?:\.\d+)?)\s*([A-Za-z]*)\s*', raw)
+    if not match:
+        return None
+    unit = _SCCACHE_SIZE_UNITS.get(match.group(2).lower())
+    if unit is None:
+        return None
+    value = float(match.group(1))
+    if not math.isfinite(value) or value <= 0:
+        return None
+    return int(value * unit)
+
+
 def _ensure_sccache_server(wrapper, env):
     """Best-effort start of the sccache server detached from our process group / Windows job
     object so exiting this dev check never kills a shared sccache server used by concurrent builds.
@@ -1294,7 +1364,9 @@ def _ensure_sccache_server(wrapper, env):
     server_env.setdefault('SCCACHE_IDLE_TIMEOUT', '3600')
     if os.name != 'nt':
         if sys.platform.startswith('linux'):
-            server_env.setdefault('SCCACHE_CACHE_SIZE', '80G')
+            parsed = _sccache_size_bytes(server_env.get('SCCACHE_CACHE_SIZE', ''))
+            if parsed is None or parsed < _LINUX_MIN_SCCACHE_BYTES:
+                server_env['SCCACHE_CACHE_SIZE'] = LINUX_MIN_SCCACHE_CACHE_SIZE
         try:
             subprocess.run([wrapper, '--start-server'], env=server_env, stdin=subprocess.DEVNULL,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -1907,10 +1979,10 @@ _DISCOVER_SCRIPT = (
 )
 
 
-def _discover_unittest_targets(root, start_dir, patterns, env=None):
+def _discover_unittest_targets(root, start_dir, patterns, env=None, python_exe=None):
     """Discover runnable `module.TestCase` targets using unittest's own loader (exact handling of
     async tests, conditional classes, load_tests, imported bases, and 0-test helpers)."""
-    py = preferred_python(env)
+    py = python_exe or preferred_python(env)
     child_env = dict(env or os.environ)
     child_env['PYTHONPATH'] = prepend_path(child_env.get('PYTHONPATH', ''), [str(root / start_dir)])
     try:
@@ -1926,10 +1998,11 @@ def _discover_unittest_targets(root, start_dir, patterns, env=None):
     return None
 
 
-def run_unittest_parallel(root, start_dir, patterns, log, env):
+def run_unittest_parallel(root, start_dir, patterns, log, env, python_exe=None):
     """Run discovered unittest TestCase classes across parallel Python subprocesses."""
-    py = preferred_python(env)
-    targets = None if env.get('RUBYLIGHT_SERIAL_PYTEST', '').strip() == '1' else _discover_unittest_targets(root, start_dir, patterns, env)
+    py = python_exe or preferred_python(env)
+    targets = None if env.get('RUBYLIGHT_SERIAL_PYTEST', '').strip() == '1' else _discover_unittest_targets(
+        root, start_dir, patterns, env, python_exe=py)
     if targets is None or len(targets) <= 1:
         return all(run([py, '-m', 'unittest', 'discover', '-s', start_dir, '-p', pat],
                        log, root, env=env) == 0 for pat in patterns)
@@ -2209,7 +2282,8 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
         return run_unittest_parallel(root, 'tools', patterns, log, env)
     if check.kind == 'client_scripts':
         env = tool_env(fast=fast, lock_directory=lock_directory)
-        if not run_unittest_parallel(root, 'client/scripts', ['test_*.py'], log, env):
+        py = client_scripts_python(env)
+        if not run_unittest_parallel(root, 'client/scripts', ['test_*.py'], log, env, python_exe=py):
             return False
         mjs_tests = sorted(p.relative_to(root).as_posix() for p in (root / 'client/scripts').glob('*.test.mjs'))
         if not mjs_tests:

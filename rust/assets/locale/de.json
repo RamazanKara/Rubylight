@@ -1466,7 +1466,10 @@
     "curtain_warning": "Sichtschutz unvollständig. Der Bildschirm am PC ist möglicherweise sichtbar.",
     "curtain_unknown": "Abdeckung unbestätigt",
     "curtain_dismiss": "Sichtschutz aufheben",
-    "curtain_end": "Beende den Stream, um den Sichtschutz aufzuheben."
+    "curtain_end": "Beende den Stream, um den Sichtschutz aufzuheben.",
+    "assistant_control": "Steuert den Bildschirm",
+    "assistant_measurements": "Liest Messwerte",
+    "assistant_end": "Beenden"
   },
   "support": {
     "bundle_desc": "Das Support-Paket enthält die Protokolle und Diagnosedaten des Hosts zur Fehlersuche; Adressen, Benutzer- und Gerätenamen sowie Spieltitel sind durch Platzhalter ersetzt.",

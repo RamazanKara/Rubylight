@@ -109,12 +109,16 @@ const OWN_WORDS: [&str; 41] = [
 
 /// The parts of the host whose log lines an assistant may read, by module path. A
 /// new one belongs here only when no sentence of its log statements holds a name.
-const TRUSTED: [&str; 26] = [
+const TRUSTED: [&str; 29] = [
+    "butterpollo_gamestream::rtsp_server",
     "butterpollo_media_policy",
     "butterpollo_session::session",
     "butterpollo_stream::display_session",
     "butterpollo_stream::pyrowave_send",
+    // In the logs of hosts up to 8.3.
     "butterpollo_stream::rtsp_server",
+    "butterpollo_stream::launch::bitrate",
+    "butterpollo_stream::launch::negotiate",
     "butterpollo_stream::session_control",
     "butterpollo_stream::stall_watch",
     "butterpollo_stream::state::codec_probe",
@@ -490,6 +494,7 @@ mod tests {
         let kept = format!("{time}butterpollo_win_graphics::amf: slow bytes=5 error=0x5");
         assert_eq!(names.log_line(&kept), kept);
         for part in [
+            "butterpollo_gamestream::nvhttp::pairing",
             "butterpollo_stream::nvhttp::pairing",
             "butterpollo_win_graphics_of_others",
             "butterpollo_stream::stream::app_window",

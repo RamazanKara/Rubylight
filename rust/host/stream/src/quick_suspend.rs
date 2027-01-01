@@ -328,7 +328,7 @@ fn permitted_for_owner(who: Who<'_>, owner: Option<&str>) -> Result<String, Reas
     if butterpollo_session::native::host_control(client) {
         return Ok(client.name.clone());
     }
-    let owns = owner.is_some_and(|owner| crate::nvhttp::same_device(owner, &client.uuid));
+    let owns = owner.is_some_and(|owner| crate::device_access::same_device(owner, &client.uuid));
     if owns && client.allows(butterpollo_session::native::LAUNCH) {
         Ok(client.name.clone())
     } else {

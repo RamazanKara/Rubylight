@@ -414,7 +414,7 @@
         {#if session.pending.length && route.path !== '/devices' && route.path !== '/'}
           <PairingBanner requests={session.pending} />
         {/if}
-        {#if (session.assistantWaiting || session.assistantAccess) && route.path !== '/settings/advanced'}
+        {#if (session.assistantWaiting || session.assistantAccess) && route.path !== '/settings/assistant'}
           <AssistantBanner waiting={session.assistantWaiting} />
         {/if}
         {#if session.guestStatus?.waiting.length && route.path !== '/'}
@@ -449,6 +449,15 @@
 <Toaster />
 
 <style>
+  :global(body:has([data-screen-control]))::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-overlay);
+    pointer-events: none;
+    border: 2px solid var(--ok);
+  }
+
   .skip-link {
     position: fixed;
     z-index: var(--z-skip);

@@ -244,7 +244,7 @@ fn running_game(h: &Host) -> Option<(String, String)> {
 
 /// Follows the running game, ends the streams of guests whose game or time ended, and forgets
 /// the streams that ended by themselves.
-pub(crate) fn sweep(h: &Shared) {
+pub fn sweep(h: &Shared) {
     let guests = &h.device_guests;
     let owner_gen_before = locked(&guests.owner_release).generation;
     let game = running_game(h);
@@ -925,6 +925,9 @@ impl DeviceGuests {
     /// keyboard and mouse input only from their holder. Without guests streaming, non-guest
     /// sessions cost one atomic load; guest sessions always check `self.state`.
     pub fn admits(&self, s: &Session, required: u32) -> bool {
+        if s.access_ended() {
+            return false;
+        }
         let source = match s.launch.guest() {
             Some(id) => {
                 let now = unix_now();
@@ -970,7 +973,7 @@ impl DeviceGuests {
         let client = &s.launch.client;
         self.full_access(s)
             && match s.launch.guest() {
-                Some(_) => client.enabled && client.usb_answer() == Some(true),
+                Some(_) => client.active() && client.usb_answer() == Some(true),
                 None => client.allows_usb(),
             }
     }
@@ -978,6 +981,9 @@ impl DeviceGuests {
     /// Whether session `s` may use what reaches past the game, such as the clipboard. A guest
     /// needs its keyboard-and-mouse permission for it; every other stream may as its device may.
     pub fn full_access(&self, s: &Session) -> bool {
+        if s.access_ended() {
+            return false;
+        }
         s.launch.guest().map_or_else(
             || !self.other_role_of_guest(s),
             |id| {

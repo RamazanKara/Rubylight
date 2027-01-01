@@ -33,6 +33,7 @@ impl ClientCommands {
     pub fn start(h: &crate::state::Shared, s: &crate::state::Session) -> Result<Self> {
         if s.launch.role == butterpollo_session::session::Role::InputOnly
             || s.launch.guest().is_some()
+            || s.access_ended()
             || !s.launch.client.allows_commands()
             || h.current_app
                 .lock()

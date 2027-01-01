@@ -10,7 +10,7 @@ const REQUEST: Request = Request {
     link_mbps: 0,
 };
 
-fn pending(f: &Fixture) -> (Launch, Args) {
+fn pending(f: &Fixture) -> (Launch, LaunchCheck) {
     let launch = f.launch(f.client(LAUNCH), Role::Stream);
     f.host
         .sessions
@@ -18,12 +18,12 @@ fn pending(f: &Fixture) -> (Launch, Args) {
         .unwrap()
         .pending
         .insert(launch.id.clone(), launch.clone());
-    let args = [
-        ("rlAutoRateKbps".into(), REQUEST.wanted_kbps.to_string()),
-        ("rlAutoRateLink".into(), "0".into()),
-        ("rlAutoRatePath".into(), "local".into()),
-    ]
-    .into();
+    let args = LaunchCheck {
+        wanted_kbps: REQUEST.wanted_kbps,
+        link_mbps: 0,
+        path: Path::Local,
+        ticket: None,
+    };
     (launch, args)
 }
 
@@ -188,7 +188,7 @@ fn an_answer_is_bound_to_the_route_and_budget_and_used_once() {
             tested: REQUEST.wanted_kbps,
             delivered: 9_000,
         };
-        args.insert("rlAutoRateTicket".into(), "one".into());
+        args.ticket = Some("one".into());
         match case {
             "expired" => a.at -= wire::FRESH,
             "other path" => a.route.interface ^= 1,
@@ -229,8 +229,12 @@ fn only_remote_mobile_or_a_recent_early_cut_can_spend_launch_time() {
         let (l, mut args) = pending(&f);
         let c = f.connection(true);
         if matches!(case, "remote" | "mobile") {
-            args.insert("rlAutoRatePath".into(), case.into());
-            args.insert("rlAutoRateKbps".into(), "120000".into());
+            args.path = if case == "mobile" {
+                Path::Mobile
+            } else {
+                Path::Remote
+            };
+            args.wanted_kbps = 120000;
         }
         if matches!(case, "cut" | "old" | "other" | "clean") {
             let session = Session::new(l.clone(), Negotiated::default());
@@ -238,7 +242,7 @@ fn only_remote_mobile_or_a_recent_early_cut_can_spend_launch_time() {
             drop(h.configure_keyframe_loss(&session, false));
             match case {
                 "other" => {
-                    args.insert("rlAutoRateLink".into(), "1000".into());
+                    args.link_mbps = 1000;
                 }
                 "old" => h.auto_rate.0.lock().unwrap().cuts[0].1 -= Duration::from_secs(86401),
                 "clean" => {

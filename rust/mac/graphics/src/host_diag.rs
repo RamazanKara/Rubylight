@@ -131,6 +131,24 @@ fn sysctl_string(name: &str) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
+/// Only a positive answer relaxes the hardware encoder test.
+#[cfg(test)]
+pub(crate) fn virtual_machine() -> bool {
+    let mut present = 0i32;
+    let mut size = size_of::<i32>();
+    // SAFETY: the kernel returns an int in the supplied, sized buffer.
+    let rc = unsafe {
+        libc::sysctlbyname(
+            c"kern.hv_vmm_present".as_ptr(),
+            (&raw mut present).cast(),
+            &mut size,
+            ptr::null_mut(),
+            0,
+        )
+    };
+    rc == 0 && size == size_of::<i32>() && present == 1
+}
+
 fn sysctl_u64(name: &str) -> Option<u64> {
     let cname = CString::new(name).ok()?;
     let mut value = 0u64;

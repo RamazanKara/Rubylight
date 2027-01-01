@@ -12,7 +12,7 @@ REPO = "RamazanKara/nightjar"
 # Match release.yml's preflight. Linux ARM64 and Decky are optional.
 REQUIRED = {"release-provenance", "desktop-linux-x86_64", "windows-release", "android-release", "webos-release"}
 JOBS = {"preflight", "desktop-linux x86_64", "desktop-windows x86_64", "desktop-windows arm64",
-        "sign-windows", "android", "webos", "release"}
+        "sign-windows", "android", "webos standard", "webos root", "tv-packages", "release"}
 
 
 def tagged_commit(get, repo, version):
@@ -99,7 +99,7 @@ def _dry_run(sha, get):
         return check("nightjar_dry_run", "unverified", "Incomplete or inconsistent dry run attempts.",
                      "Recheck the latest dry run.", run)
     # Matrix job names continue with the runner, toolchain and dependency revisions.
-    jobs = {j["name"].split(",")[0].replace(" (", " "): j for j in items
+    jobs = {j["name"].split(",", 1)[0].removesuffix(")").replace(" (", " "): j for j in items
             if j.get("run_id") == run_id and j.get("head_sha") == sha and j.get("conclusion") == "success"}
     steps = {s["name"] for s in jobs.get("release", {}).get("steps") or [] if s.get("conclusion") == "success"}
     missing = (JOBS - jobs.keys()) | ({"Generate release provenance", "Upload release provenance"} - steps)

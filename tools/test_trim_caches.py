@@ -36,6 +36,19 @@ class TrimCaches(unittest.TestCase):
         for a, b in other:
             self.assertNotEqual(trim.kind(a), trim.kind(b))
 
+    def test_budget_evicts_only_cold_large_cargo_after_deduplication(self):
+        cold = cache(1, 'v0-rust-linux', 2, size=600)
+        warm = cache(2, 'v0-rust-test', 1, size=600)
+        warm['last_accessed_at'] = '2026-12-10'
+        sdk = cache(3, 'pinned-sdk', 1, size=100)
+        small = cache(4, 'v0-rust-small', 1, size=20)
+        stale = cache(5, 'v0-rust-linux', 1, size=600)
+        with mock.patch.object(trim, 'BUDGET', 800 * MB):
+            self.assertEqual(self.gone(warm, cold, sdk, small, stale), [1, 5])
+            self.assertEqual(self.gone(cold, sdk, small, stale), [5])
+            tag = cache(6, 'v0-rust-tag', 1, ref='refs/tags/v1', size=350)
+            self.assertEqual(self.gone(cold, tag), [1])
+
     def test_only_what_main_replaced_goes(self):
         old, new = (cache(n, f'{RUST}-desktop-Linux-x64-da8640fb-{lock}', n) for n, lock in ((1, '92521f22'), (2, 'a0500a67')))
         self.assertEqual(self.gone(old, new), [1])

@@ -36,7 +36,7 @@ struct PreviousDisplay {
     device: String,
     idle: Option<std::time::Instant>,
     stream: butterpollo_media_policy::rtsp::Negotiated,
-    args: crate::nvhttp::Args,
+    display: butterpollo_session::session::DisplayRequest,
 }
 
 impl PreviousDisplay {
@@ -54,14 +54,17 @@ impl PreviousDisplay {
             .unwrap()
             .clients
             .iter()
-            .find(|c| c.uuid == self.device && c.enabled)
+            .find(|c| c.uuid == self.device && c.active())
             .cloned()
         else {
             return Ok(());
         };
-        let launch = crate::nvhttp::build_launch(
+        let launch = crate::launch::steps::build_launch(
             std::net::Ipv4Addr::LOCALHOST.into(),
-            &self.args,
+            &crate::launch::LaunchRequest {
+                display: self.display,
+                ..Default::default()
+            },
             client,
             app_id,
             butterpollo_session::session::Role::Stream,
@@ -125,11 +128,31 @@ fn allowed(h: &Host, who: Who<'_>) -> Option<String> {
         .find(|c| {
             c.uuid == device.uuid
                 && c.cert == device.cert
-                && c.enabled
+                && c.active()
                 && c.allows(butterpollo_session::native::LAUNCH)
         })?
         .clone();
     permitted(h, Who::Device(&live)).ok()
+}
+
+/// A reconnect fixture has no native game process to inspect or freeze. Seed a
+/// complete, empty suspension so the real launch can park the simulated app.
+#[cfg(feature = "test-support")]
+pub fn seed_reconnect_pause(h: &Host) {
+    assert!(h.reconnect_fixture().is_some());
+    let mut slot = h.quick_suspend.lock();
+    assert!(slot.is_none());
+    let current = h.current_app.lock().unwrap();
+    let app = current.as_ref().unwrap();
+    assert!(!app.has_game_process());
+    *slot = Some(Suspended {
+        complete: true,
+        journal: Journal::new((1, 1), &app.name, 1),
+        count: 0,
+        by: "fixture".into(),
+        generation: app.generation.clone(),
+    });
+    h.quick_suspend.changed(&slot);
 }
 
 /// Called under the launch transition, also when rechecking an earlier offer.
@@ -209,6 +232,16 @@ impl<'a> Switch<'a> {
         {
             return None;
         }
+        #[cfg(feature = "test-support")]
+        if h.reconnect_fixture().is_some()
+            && enabled(h)
+            && h.quick_suspend
+                .lock()
+                .as_ref()
+                .is_some_and(|s| s.count == 0)
+        {
+            return Self::park(h, expected, allowed(h, who)?);
+        }
         let (generation, _, by) = inspect(h, who)?;
         if generation != expected {
             return None;
@@ -216,7 +249,7 @@ impl<'a> Switch<'a> {
         Self::park(h, &generation, by)
     }
 
-    fn park(h: &'a Host, generation: &str, by: String) -> Option<Self> {
+    pub fn park(h: &'a Host, generation: &str, by: String) -> Option<Self> {
         let mut slot = h.quick_suspend.lock();
         if slot.as_ref().is_some_and(|s| !s.complete) {
             return None;
@@ -300,13 +333,13 @@ impl<'a> Switch<'a> {
             .iter()
             .filter(|(_, (display, _))| !display.is_joined())
             .map(|(device, (display, idle))| {
-                let (stream, args) = display.paused_request();
+                let (stream, request) = display.paused_request();
                 PreviousDisplay {
                     host: std::sync::Arc::downgrade(h),
                     device: device.clone(),
                     idle: *idle,
                     stream,
-                    args,
+                    display: request,
                 }
             })
             .collect();
@@ -543,5 +576,7 @@ pub(crate) fn close(h: &Host, why: AppStop<'_>) {
     h.end_app(Some(parked.app), why);
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 #[cfg(test)]
 mod tests;

@@ -1,6 +1,6 @@
 //! Approve or deny another device's pairing request from a paired device
 //! (`docs/native-api.md`, "Approve a device"). The PIN goes down the console's
-//! path: the waiting request's `sender`, read by `nvhttp::do_pair` or the
+//! path: the waiting request's `sender`, read by Moonlight's `do_pair` or the
 //! WebRTC signalling. Moonlight's handshake derives its key from the PIN and
 //! carries no check of it, so the host learns a PIN was wrong only from how the
 //! new device's handshake ends, and that attempt is then over: the device starts
@@ -150,6 +150,7 @@ fn send_pin(
             device.clone(),
             permission,
             Some(client.uuid.clone()),
+            None,
         ))
         .is_err()
     {

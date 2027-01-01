@@ -11,6 +11,7 @@ use super::{
     failure::Gone,
     limit::Limit,
     plan::{self, Control, Plan},
+    references::References,
     session::{Answer, Session},
 };
 use crate::{
@@ -65,6 +66,7 @@ struct Input {
 #[derive(Default)]
 struct Output {
     ready: Vec<Encoded>,
+    references: References,
     /// Picture order of the next HEVC picture, excluding unfinished jobs.
     next_poc: u64,
     error: Option<Error>,
@@ -136,6 +138,20 @@ impl Worker {
                 state.ended.notify_all();
             })?;
         Ok(Self(shared))
+    }
+
+    pub fn acknowledge(&self, repair: &butterpollo_media_policy::ltr::Repair) {
+        lock(&self.0.output).references.acknowledge(repair);
+    }
+
+    pub fn repair(&self, first: u64, last: u64) -> bool {
+        lock(&self.0.output)
+            .references
+            .repair(first, last, self.backlog())
+    }
+
+    pub fn restart(&self, next: u64) {
+        lock(&self.0.output).references = References::starting_at(next);
     }
 
     pub fn submit(&self, mut job: Job, rollover: Option<u64>) -> Result<bool> {
@@ -519,6 +535,7 @@ fn run(plan: Plan, mut session: Session, shared: &Arc<Shared>) -> Result<()> {
                             session.encode(
                                 &picture,
                                 keyframe,
+                                None,
                                 asked.repeat,
                                 asked.submitted,
                                 bounded_callback(send, loan.clone()),
@@ -531,8 +548,13 @@ fn run(plan: Plan, mut session: Session, shared: &Arc<Shared>) -> Result<()> {
                         };
                         // A new session starts with a keyframe.
                         let rates = (rate, held);
-                        let answer =
-                            try_picture(&mut session, rates, encode, slower, plan::give_up_fast);
+                        let answer = try_picture(
+                            &mut session,
+                            rates,
+                            |session, kbps| session.opening_picture(&plan, cap, kbps, encode),
+                            slower,
+                            plan::give_up_fast,
+                        );
                         let failed = answer.is_err();
                         ticket.answer(answer);
                         anyhow::ensure!(!failed, "a picture could not be encoded");
@@ -541,6 +563,7 @@ fn run(plan: Plan, mut session: Session, shared: &Arc<Shared>) -> Result<()> {
                     session.encode(
                         &picture,
                         keyframe,
+                        None,
                         asked.repeat,
                         asked.submitted,
                         move |answer| ticket.answer(answer),
@@ -728,6 +751,12 @@ fn bounded(
     shared: &Shared,
 ) -> Result<Option<Encoded>> {
     let deadline = Instant::now() + Duration::from_secs(2);
+    let (wire, feedback) = if session.view.is_some() {
+        lock(&shared.output).references.next()
+    } else {
+        (0, None)
+    };
+    let refresh = feedback.and_then(super::references::Feedback::anchor);
     let mut floor = limit.floor(keyframe, asked.cap);
     let mut attempt = 0;
     let mut before = None;
@@ -738,13 +767,14 @@ fn bounded(
         session.encode(
             &input.picture,
             keyframe,
+            feedback,
             asked.repeat,
             asked.submitted,
             bounded_callback(send, input.loan.clone()),
         )?;
         let Some(made) = wait(&answers, deadline, || shared.stopped())? else {
             // Also when it only became one here: the picture it replaces was never sent.
-            if keyframe {
+            if keyframe || refresh.is_some() {
                 shared.owes_keyframe.store(true, Ordering::Release);
             }
             return Ok(None);
@@ -762,11 +792,37 @@ fn bounded(
             shared.reencoded.fetch_add(1, Ordering::Relaxed);
             continue;
         }
+        let repaired_from = if made.keyframe { None } else { refresh };
+        if let Some(view) = &mut session.view {
+            let verified = super::references::verified(
+                view,
+                wire,
+                &made.bytes,
+                feedback.filter(|_| !made.keyframe),
+            );
+            if !verified && repaired_from.is_some() {
+                anyhow::ensure!(
+                    !keyframe,
+                    "the encoder did not produce the requested keyframe"
+                );
+                butterpollo_media_policy::frame_pool::give(made.bytes);
+                keyframe = true;
+                floor = limit.floor(true, asked.cap);
+                continue;
+            }
+        }
         let room = asked
             .cap
             .map(|cap| room(cap, asked.share, began.elapsed(), asked.period));
         limit.sent(made.keyframe, floor, bytes, room);
-        return Ok(Some(asked.output(made, attempt > 0, shared)));
+        let marked = session.view.is_some()
+            && lock(&shared.output)
+                .references
+                .record(made.keyframe, made.token, repaired_from);
+        let mut output = asked.output(made, attempt > 0, shared);
+        output.ltr_marked = marked;
+        output.after_invalidation = repaired_from.is_some();
+        return Ok(Some(output));
     }
 }
 
@@ -933,6 +989,7 @@ mod tests {
             Ok(Some(Picture {
                 bytes: vec![1],
                 keyframe: true,
+                token: None,
             }))
         }
         let slower: Encodes = |kbps| made(kbps, 4);

@@ -15,10 +15,10 @@ const { render } = await server.ssrLoadModule('svelte/server');
 const settings = new Map(schema.settings.map((setting) => [setting.key, setting]));
 const source = (name) => readFile(new URL(`./src/${name}`, import.meta.url), 'utf8');
 
-test('All settings has seven tabs, named as people look for them', () => {
+test('All settings has eight tabs, named as people look for them', () => {
   assert.deepEqual(settingGroups.map((tab) => [tab.id, tab.label]), [
     ['pc', 'This PC'], ['picture', 'Picture'], ['sound', 'Sound & controls'],
-    ['games', 'Games'], ['network', 'Network'], ['expert', 'Expert'], ['advanced', 'Advanced'],
+    ['games', 'Games'], ['network', 'Network'], ['expert', 'Expert'], ['advanced', 'Advanced'], ['assistant', 'AI assistant'],
   ]);
   for (const tab of settingGroups) assert.doesNotMatch(`${tab.label} ${tab.description}`, /\bhost\b|Experimental/i, tab.id);
 });

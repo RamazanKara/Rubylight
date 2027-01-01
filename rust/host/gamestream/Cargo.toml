@@ -1,0 +1,48 @@
+[package]
+name = "butterpollo-gamestream"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+butterpollo-crypto = { path = "../../core/crypto" }
+butterpollo-config = { path = "../../core/config" }
+butterpollo-media-policy = { path = "../../core/media-policy" }
+butterpollo-session = { path = "../../core/session" }
+butterpollo-stream = { path = "../stream" }
+butterpollo-win-io = { path = "../../windows/io" }
+butterpollo-win-display = { path = "../../windows/display" }
+rubylight-native-api = { path = "../../../client/protocol/native-api" }
+rubylight-protocol = { path = "../../../client/protocol/core" }
+rubylight-traverse = { path = "../../../client/protocol/traverse" }
+tokio = { version = "1.48", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+axum = "0.8"
+hex = "0.4"
+rand = "0.8"
+tokio-util = { version = "0.7", features = ["io"] }
+uuid = { version = "1.18", features = ["v4"] }
+# The test client of `reconnect_harness`.
+butterpollo-input-policy = { path = "../../core/input-policy", optional = true }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"], optional = true }
+rusty_enet = { version = "0.4", optional = true }
+
+[features]
+test-support = ["butterpollo-stream/test-support", "dep:butterpollo-input-policy", "dep:reqwest", "dep:rusty_enet"]
+
+[dev-dependencies]
+butterpollo-input-policy = { path = "../../core/input-policy" }
+butterpollo-stream = { path = "../stream", features = ["test-support"] }
+butterpollo-session = { path = "../../core/session", features = ["test-internals"] }
+proptest = { version = "1", default-features = false, features = ["std"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+rusty_enet = "0.4"
+tower = "0.5"
+url = "2.5"
+xmltree = "=0.10.3"
+
+[lints]
+workspace = true

@@ -71,18 +71,14 @@ fn request(serial: u32, bitrate_kbps: u32, fps: u32) -> RateChangeRequest {
 
 #[test]
 fn the_launch_parameter_is_off_unless_asked_and_refuses_other_values() {
-    let options = |value: Option<&str>| {
-        value
-            .map(|value| (LAUNCH_PARAMETER.to_owned(), value.to_owned()))
-            .into_iter()
-            .collect::<BTreeMap<_, _>>()
-    };
-    assert!(!launch_choice(&options(None)).unwrap());
-    assert!(!launch_choice(&options(Some("0"))).unwrap());
-    assert!(launch_choice(&options(Some("1"))).unwrap());
+    assert!(!launch_choice(LaunchSwitch::parse(None)).unwrap());
+    assert!(!launch_choice(LaunchSwitch::parse(Some("0"))).unwrap());
+    assert!(launch_choice(LaunchSwitch::parse(Some("1"))).unwrap());
     for bad in ["", "2", "true", " 1"] {
         assert_eq!(
-            launch_choice(&options(Some(bad))).unwrap_err().to_string(),
+            launch_choice(LaunchSwitch::parse(Some(bad)))
+                .unwrap_err()
+                .to_string(),
             "invalid rlRateChange",
             "{bad:?}"
         );

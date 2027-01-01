@@ -55,12 +55,35 @@ fn set_otp(f: &Fixture, age: Duration) {
 }
 
 #[tokio::test]
+async fn access_ends_while_an_approved_pin_is_in_flight() {
+    let f = Fixture::new();
+    let client = f.client(u32::MAX);
+    set_otp(&f, Duration::ZERO);
+    let peer = "127.0.0.1".parse().unwrap();
+    do_pair(f.gamestream.clone(), &otp_request(&f), peer)
+        .await
+        .unwrap();
+    f.host.paired.write().unwrap().clients[0].extra.insert(
+        butterpollo_session::state::access::WINDOW.into(),
+        serde_json::Value::Null,
+    );
+    let error = finish_pairing(&f, &f.host.identity, "otp-fixture", "1234")
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        butterpollo_stream::device_access::CLIENT_ACCESS_ENDED
+    );
+    assert_eq!(f.host.paired.read().unwrap().clients[0].name, client.name);
+}
+
+#[tokio::test]
 async fn otp_handshake_persists_the_device_name_and_consumes_the_pin_once() {
     let f = Fixture::new();
     set_otp(&f, Duration::ZERO);
     let args = otp_request(&f);
     let peer = "127.0.0.1".parse().unwrap();
-    let start = do_pair(f.host.clone(), &args, peer).await.unwrap();
+    let start = do_pair(f.gamestream.clone(), &args, peer).await.unwrap();
     assert_eq!(start[0], ("paired".into(), "1".into()));
     assert!(f.host.otp.lock().unwrap().typed.is_none());
     let aes = crypto::pin_key(&[0x12; 16], "1234");
@@ -72,7 +95,7 @@ async fn otp_handshake_persists_the_device_name_and_consumes_the_pin_once() {
         ])
     };
     let response = do_pair(
-        f.host.clone(),
+        f.gamestream.clone(),
         &step(
             "clientchallenge",
             crypto::ecb(&aes, &challenge, true).unwrap(),
@@ -85,7 +108,7 @@ async fn otp_handshake_persists_the_device_name_and_consumes_the_pin_once() {
     let secret = [0x56; 16];
     let proof = crypto::hash(&[&response[32..], &f.host.identity.signature, &secret].concat());
     let server = do_pair(
-        f.host.clone(),
+        f.gamestream.clone(),
         &step(
             "serverchallengeresp",
             crypto::ecb(&aes, &proof, true).unwrap(),
@@ -108,7 +131,7 @@ async fn otp_handshake_persists_the_device_name_and_consumes_the_pin_once() {
     );
     assert!(crypto::verify(&f.host.identity.certificate, &server[..16], &server[16..]).unwrap());
     do_pair(
-        f.host.clone(),
+        f.gamestream.clone(),
         &step(
             "clientpairingsecret",
             [&secret[..], &f.host.identity.sign(&secret)].concat(),
@@ -128,9 +151,9 @@ async fn otp_handshake_persists_the_device_name_and_consumes_the_pin_once() {
     // Pairing never grants Host control, even to the first device.
     assert!(!saved.clients[0].extra.contains_key("host_control"));
     assert!(!saved.clients[0].allows_host_control());
-    assert!(f.host.pairings.lock().unwrap().sessions.is_empty());
+    assert!(f.gamestream.pairings.lock().unwrap().sessions.is_empty());
     assert_eq!(
-        do_pair(f.host.clone(), &args, peer)
+        do_pair(f.gamestream.clone(), &args, peer)
             .await
             .unwrap_err()
             .to_string(),
@@ -144,11 +167,11 @@ async fn otp_expiry_wrong_auth_and_pairing_disable_do_not_create_devices() {
     let mut args = otp_request(&f);
     let peer = "127.0.0.1".parse().unwrap();
     set_otp(&f, Duration::from_secs(181));
-    assert!(do_pair(f.host.clone(), &args, peer).await.is_err());
+    assert!(do_pair(f.gamestream.clone(), &args, peer).await.is_err());
     assert!(f.host.otp.lock().unwrap().typed.is_none());
     set_otp(&f, Duration::ZERO);
     args.insert("otpauth".into(), "wrong".into());
-    assert!(do_pair(f.host.clone(), &args, peer).await.is_ok());
+    assert!(do_pair(f.gamestream.clone(), &args, peer).await.is_ok());
     assert!(f.host.otp.lock().unwrap().typed.is_some());
     assert!(f.host.paired.read().unwrap().clients.is_empty());
     f.host
@@ -157,7 +180,7 @@ async fn otp_expiry_wrong_auth_and_pairing_disable_do_not_create_devices() {
         .unwrap()
         .values
         .insert("enable_pairing".into(), "false".into());
-    let refused = do_pair(f.host.clone(), &args, peer)
+    let refused = do_pair(f.gamestream.clone(), &args, peer)
         .await
         .unwrap_err()
         .to_string();
@@ -175,15 +198,17 @@ async fn one_time_pin_refuses_an_address_after_five_wrong_attempts() {
     // LAN-classified peers: legacy pairing initiation is refused from Wan peers.
     let guesser: std::net::IpAddr = "192.168.6.9".parse().unwrap();
     for _ in 0..5 {
-        assert!(do_pair(f.host.clone(), &wrong, guesser).await.is_ok());
+        assert!(do_pair(f.gamestream.clone(), &wrong, guesser).await.is_ok());
     }
     // That address can't guess again, even with the right answer...
-    let refused = do_pair(f.host.clone(), &right, guesser).await.unwrap_err();
+    let refused = do_pair(f.gamestream.clone(), &right, guesser)
+        .await
+        .unwrap_err();
     assert!(refused.to_string().contains("this address"), "{refused}");
     assert!(f.host.paired.read().unwrap().clients.is_empty());
     // ...and has not used up the invitation for the device it was made for.
     let device = "192.168.6.10".parse().unwrap();
-    let start = do_pair(f.host.clone(), &right, device).await.unwrap();
+    let start = do_pair(f.gamestream.clone(), &right, device).await.unwrap();
     assert_eq!(start[0], ("paired".into(), "1".into()));
     assert!(f.host.otp.lock().unwrap().typed.is_none());
 }
@@ -197,12 +222,12 @@ async fn one_time_pin_is_spent_after_wrong_attempts_from_many_addresses() {
     wrong.insert("otpauth".into(), hex::encode([0u8; 32]));
     for i in 0..OtpMisses::TOTAL {
         let peer = std::net::IpAddr::from([192, 168, 6, 100 + i]);
-        assert!(do_pair(f.host.clone(), &wrong, peer).await.is_ok());
+        assert!(do_pair(f.gamestream.clone(), &wrong, peer).await.is_ok());
     }
     assert!(f.host.otp.lock().unwrap().typed.is_none());
     assert!(
         do_pair(
-            f.host.clone(),
+            f.gamestream.clone(),
             &otp_request(&f),
             "192.168.6.10".parse().unwrap()
         )
@@ -236,7 +261,7 @@ async fn the_qr_code_and_the_typed_pin_each_pair_once_with_their_own_access() {
     let (scanned, typed) = (test_client_identity(), test_other_identity());
 
     let request = device_request(&scanned, "scanned", Some(("5678", "qr phrase")));
-    do_pair(f.host.clone(), &request, peer).await.unwrap();
+    do_pair(f.gamestream.clone(), &request, peer).await.unwrap();
     // Consuming the QR code's PIN keeps the typed one.
     assert!(f.host.otp.lock().unwrap().qr.is_none());
     assert!(f.host.otp.lock().unwrap().typed.is_some());
@@ -246,7 +271,7 @@ async fn the_qr_code_and_the_typed_pin_each_pair_once_with_their_own_access() {
     assert_eq!(permission_of(&f, "scanned"), PLAY_DEVICE_PERMISSION);
 
     let request = device_request(&typed, "typed", Some(("1234", "typed phrase")));
-    do_pair(f.host.clone(), &request, peer).await.unwrap();
+    do_pair(f.gamestream.clone(), &request, peer).await.unwrap();
     finish_pairing(&f, &typed, "typed", "1234").await.unwrap();
     // No access chosen: view only, as before.
     assert_eq!(permission_of(&f, "typed"), LATER_DEVICE_PERMISSION);
@@ -265,7 +290,9 @@ async fn the_qr_code_and_the_typed_pin_each_pair_once_with_their_own_access() {
 
     // Each worked once.
     let again = device_request(&scanned, "scanned", Some(("5678", "qr phrase")));
-    let error = do_pair(f.host.clone(), &again, peer).await.unwrap_err();
+    let error = do_pair(f.gamestream.clone(), &again, peer)
+        .await
+        .unwrap_err();
     assert_eq!(
         error.to_string(),
         butterpollo_stream::state::ONE_TIME_PIN_SPENT
@@ -291,7 +318,7 @@ async fn pair_over_http(f: &Fixture, args: &Args) -> (StatusCode, String) {
         .uri(format!("/pair?{query}"))
         .body(Body::empty())
         .unwrap();
-    let response = router(f.host.clone(), false)
+    let response = router(f.gamestream.clone(), false)
         .layer(Extension(plain))
         .oneshot(request)
         .await
@@ -324,13 +351,13 @@ async fn a_pairing_link_never_gives_more_than_it_offered_when_it_was_shown() {
     show("2222", PLAY_DEVICE_PERMISSION);
     let friend = test_client_identity();
     let request = device_request(&friend, "friend", Some(("1111", "qr phrase")));
-    do_pair(f.host.clone(), &request, peer).await.unwrap();
+    do_pair(f.gamestream.clone(), &request, peer).await.unwrap();
     finish_pairing(&f, &friend, "friend", "1111").await.unwrap();
     assert_eq!(permission_of(&f, "friend"), LATER_DEVICE_PERMISSION);
     // The code on the screen still pairs, with its own access.
     let phone = test_other_identity();
     let request = device_request(&phone, "phone", Some(("2222", "qr phrase")));
-    do_pair(f.host.clone(), &request, peer).await.unwrap();
+    do_pair(f.gamestream.clone(), &request, peer).await.unwrap();
     finish_pairing(&f, &phone, "phone", "2222").await.unwrap();
     assert_eq!(permission_of(&f, "phone"), PLAY_DEVICE_PERMISSION);
 
@@ -340,7 +367,7 @@ async fn a_pairing_link_never_gives_more_than_it_offered_when_it_was_shown() {
     f.host.unpair_with_network_history(None).unwrap();
     let late = test_extra_identity();
     let request = device_request(&late, "late", Some(("3333", "qr phrase")));
-    do_pair(f.host.clone(), &request, peer).await.unwrap();
+    do_pair(f.gamestream.clone(), &request, peer).await.unwrap();
     finish_pairing(&f, &late, "late", "3333").await.unwrap();
     assert_eq!(permission_of(&f, "late"), LATER_DEVICE_PERMISSION);
     assert!(!f.host.paired.read().unwrap().clients[0].may_approve_pairing());
@@ -376,7 +403,7 @@ async fn a_pairing_link_still_works_after_another_device_paired_and_gives_what_i
     assert_eq!(live(), ["1111", "2222"]);
     let friend = test_client_identity();
     let request = device_request(&friend, "friend", Some(("1111", "qr phrase")));
-    do_pair(f.host.clone(), &request, peer).await.unwrap();
+    do_pair(f.gamestream.clone(), &request, peer).await.unwrap();
     finish_pairing(&f, &friend, "friend", "1111").await.unwrap();
     assert_eq!(permission_of(&f, "friend"), PLAY_DEVICE_PERMISSION);
     let paired = f.host.paired.read().unwrap().clients.clone();
@@ -449,7 +476,7 @@ async fn a_wrong_one_time_pin_counts_against_each_live_slot_and_expiry_closes_on
     }
     // The expired QR code's PIN no longer matches; the typed one counts a miss.
     let expired = device_request(&client, "device", Some(("5678", "qr phrase")));
-    do_pair(f.host.clone(), &expired, peer).await.unwrap();
+    do_pair(f.gamestream.clone(), &expired, peer).await.unwrap();
     assert!(f.host.otp.lock().unwrap().qr.is_none());
     assert_eq!(
         f.host
@@ -468,7 +495,7 @@ async fn a_wrong_one_time_pin_counts_against_each_live_slot_and_expiry_closes_on
     f.host.otp.lock().unwrap().qr = Some(one_time_pin("5678", "qr phrase", None));
     let wrong = device_request(&client, "device", Some(("0000", "guess")));
     for _ in 0..4 {
-        do_pair(f.host.clone(), &wrong, peer).await.unwrap();
+        do_pair(f.gamestream.clone(), &wrong, peer).await.unwrap();
     }
     // The typed PIN's fifth miss refuses this address; the QR code has four.
     {
@@ -476,7 +503,7 @@ async fn a_wrong_one_time_pin_counts_against_each_live_slot_and_expiry_closes_on
         assert!(otp.typed.as_ref().unwrap().misses.refuses(peer));
         assert_eq!(otp.qr.as_ref().unwrap().misses.count(peer), 4);
     }
-    do_pair(f.host.clone(), &wrong, peer).await.unwrap();
+    do_pair(f.gamestream.clone(), &wrong, peer).await.unwrap();
     assert!(
         f.host
             .otp
@@ -488,7 +515,9 @@ async fn a_wrong_one_time_pin_counts_against_each_live_slot_and_expiry_closes_on
             .misses
             .refuses(peer)
     );
-    let refused = do_pair(f.host.clone(), &wrong, peer).await.unwrap_err();
+    let refused = do_pair(f.gamestream.clone(), &wrong, peer)
+        .await
+        .unwrap_err();
     assert!(refused.to_string().contains("this address"), "{refused}");
     assert!(f.host.paired.read().unwrap().clients.is_empty());
 }
@@ -520,7 +549,7 @@ async fn the_access_typed_with_a_console_pin_is_applied_and_the_first_device_get
             _ => test_extra_identity(),
         };
         let request = device_request(&client, name, None);
-        let host = f.host.clone();
+        let host = f.gamestream.clone();
         let task = tokio::spawn(async move { do_pair(host, &request, peer).await });
         let key = pairing_id(name, peer);
         let pending = loop {
@@ -531,7 +560,7 @@ async fn the_access_typed_with_a_console_pin_is_applied_and_the_first_device_get
         };
         pending
             .sender
-            .send(("4321".into(), name.into(), access, None))
+            .send(("4321".into(), name.into(), access, None, None))
             .unwrap();
         task.await.unwrap().unwrap();
         finish_pairing(&f, &client, name, "4321").await.unwrap();
@@ -559,8 +588,8 @@ async fn pairing_ids_are_scoped_to_the_peer_and_pending_requests_are_bounded() {
             sender,
         },
     );
-    assert!(do_pair(f.host.clone(), &args, peer).await.is_err());
-    let host = f.host.clone();
+    assert!(do_pair(f.gamestream.clone(), &args, peer).await.is_err());
+    let host = f.gamestream.clone();
     let request = args.clone();
     let task = tokio::spawn(async move { do_pair(host, &request, other).await });
     tokio::task::yield_now().await;
@@ -581,7 +610,7 @@ async fn pairing_ids_are_scoped_to_the_peer_and_pending_requests_are_bounded() {
     );
     args.insert("uniqueid".into(), "third".into());
     assert!(
-        do_pair(f.host.clone(), &args, peer)
+        do_pair(f.gamestream.clone(), &args, peer)
             .await
             .unwrap_err()
             .to_string()
@@ -608,7 +637,7 @@ async fn a_device_asking_again_replaces_its_own_waiting_pin_request() {
             sender,
         },
     );
-    let host = f.host.clone();
+    let host = f.gamestream.clone();
     let request = args.clone();
     let task = tokio::spawn(async move { do_pair(host, &request, peer).await });
     tokio::task::yield_now().await;
@@ -649,7 +678,12 @@ async fn http_pair_checks_pairchallenge_auth_and_signals_already_in_progress() {
         "1234",
     )
     .unwrap();
-    f.host.pairings.lock().unwrap().insert(pairing).unwrap();
+    f.gamestream
+        .pairings
+        .lock()
+        .unwrap()
+        .insert(pairing)
+        .unwrap();
     let cert_hex = hex::encode(f.host.identity.certificate.as_bytes());
     let path = format!(
         "/pair?uniqueid=0123456789ABCDEF&devicename=Second&phrase=getservercert&salt={}&clientcert={cert_hex}",

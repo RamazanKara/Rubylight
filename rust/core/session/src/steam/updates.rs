@@ -39,9 +39,8 @@ struct Pending {
 }
 
 impl Pending {
-    fn of(state: &Vdf) -> Option<Self> {
+    fn of(state: &Vdf, flags: u64) -> Option<Self> {
         let number = |key: &str| state.get(key).and_then(Vdf::number);
-        let flags = number("StateFlags")?;
         if flags & PENDING == 0 || flags & (UNINSTALLED | UNINSTALLING) != 0 {
             return None;
         }
@@ -87,14 +86,17 @@ fn manifest(path: &Path, appid: u32) -> Option<Manifest> {
     {
         return Some(manifest.clone());
     }
-    let document = Vdf::parse(&read_capped(path).ok()?);
+    let (document, complete) = Vdf::parse_status(&read_capped(path).ok()?);
+    if !complete || document.entries().len() != 1 {
+        return None;
+    }
     let state = document.get("AppState")?;
     if state.get("appid").and_then(Vdf::number) != Some(u64::from(appid)) {
         return None;
     }
     let manifest = Manifest {
         folder: state.get("installdir").and_then(Vdf::text)?.to_owned(),
-        pending: Pending::of(state),
+        pending: Pending::of(state, state.get("StateFlags")?.number()?),
     };
     let settled = SystemTime::now()
         .duration_since(stamp.1)
@@ -105,6 +107,28 @@ fn manifest(path: &Path, appid: u32) -> Option<Manifest> {
             .insert(path.to_owned(), (stamp, manifest.clone()));
     }
     Some(manifest)
+}
+
+/// No complete manifest for the installed game was readable this time.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ManifestUnavailable;
+
+/// Poll only the launched app. A complete manifest with no update clears the curtain's
+/// previous sample immediately. During a rewrite, the caller can briefly keep that sample.
+pub fn launch_update(
+    roots: &[PathBuf],
+    appid: u32,
+    steam_running: impl FnOnce() -> bool,
+) -> Result<Option<GameUpdate>, ManifestUnavailable> {
+    let name = format!("appmanifest_{appid}.acf");
+    for apps in libraries(roots) {
+        if let Some(copy) = manifest(&apps.join(&name), appid)
+            && safe_install_dir(&apps, &copy.folder).is_some()
+        {
+            return Ok(copy.pending.map(|pending| pending.update(steam_running())));
+        }
+    }
+    Err(ManifestUnavailable)
 }
 
 /// What Steam still has to download for the `wanted` apps; an app that is up to date, not

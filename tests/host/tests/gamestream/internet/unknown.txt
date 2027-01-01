@@ -1,0 +1,5 @@
+401 Unauthorized
+content-type: application/json
+content-length: 84
+
+{"error":"This PC does not know this device. Pair it again, then start the stream."}

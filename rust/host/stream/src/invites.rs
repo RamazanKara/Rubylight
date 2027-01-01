@@ -17,17 +17,13 @@ use rubylight_protocol::invite_uri::{InvitePorts, InviteUri};
 use serde_json::{Value, json};
 use std::{
     sync::{Mutex, MutexGuard, PoisonError},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 /// How often invites and invited devices are looked at for their end.
 const SWEEP_EVERY: Duration = Duration::from_secs(30);
 
-pub(crate) fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
-}
+pub(crate) use butterpollo_session::state::access::now as unix_now;
 
 /// The host's invites, on [`crate::state::Host::invites`]. In memory only: a restart voids the
 /// links nobody used yet; devices already paired from one keep their place until their time ends.
@@ -40,11 +36,16 @@ pub struct HostInvites {
 }
 
 impl HostInvites {
-    fn locked(&self) -> MutexGuard<'_, Invites> {
+    pub(crate) fn locked(&self) -> MutexGuard<'_, Invites> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn notify_sweeper(&self) {
+    /// Run under the paired write lock, including before replacing an ended grant.
+    pub fn reconcile_creators(&self, clients: &[Client]) -> bool {
+        self.locked().reconcile_creators(clients)
+    }
+
+    pub fn notify_sweeper(&self) {
         self.wake.notify_one();
     }
 
@@ -176,6 +177,18 @@ pub fn create(
     }
     let wanted =
         permission.unwrap_or_else(|| butterpollo_session::multiclient::default_permission(&config));
+    // Resolve the live maker and publish under the same lock as renewal.
+    let paired = h.paired.read().unwrap();
+    let creator = creator
+        .map(|request| {
+            let uuid = butterpollo_session::state::device_uuid(&request.uuid);
+            paired
+                .clients
+                .iter()
+                .find(|c| c.uuid == uuid)
+                .ok_or(CreateFailure::NotAllowed)
+        })
+        .transpose()?;
     let permission = match creator {
         None => wanted,
         Some(client) if client.may_approve_pairing() => {
@@ -185,7 +198,10 @@ pub fn create(
     };
     let secret: [u8; 32] = rubylight_traverse::crypto::random();
     let now = unix_now();
-    let lifetime = lifetime.unwrap_or(DEFAULT_LIFETIME);
+    let mut lifetime = lifetime.unwrap_or(DEFAULT_LIFETIME);
+    if let Some(end) = creator.and_then(Client::access_end) {
+        lifetime = lifetime.min(Duration::from_secs(end.saturating_sub(now)));
+    }
     let (id, expires) = {
         let mut invites = h.invites.locked();
         let invite = invites
@@ -200,6 +216,8 @@ pub fn create(
             .map_err(CreateFailure::Policy)?;
         (invite.id, invite.expires)
     };
+    let maker_name = creator.map(|c| c.name.clone());
+    drop(paired);
     h.invites.notify_sweeper();
     // The rendezvous starts now, so the record the link points at is there when the friend looks.
     // Wait briefly for initial STUN endpoints when the rendezvous just started so the link itself
@@ -232,7 +250,7 @@ pub fn create(
     tracing::info!(
         invite = id,
         permission = permission.as_str(),
-        by = creator.map_or("the console", |c| c.name.as_str()),
+        by = maker_name.as_deref().unwrap_or("the console"),
         "invite to play over the internet made"
     );
     h.device_guests.changed();
@@ -316,14 +334,14 @@ pub fn remove(h: &Shared, uuid: &str) -> Result<bool> {
     h.unpair_with_network_history(Some(uuid))?;
     h.device_guests.changed();
     h.notify_webrtc_clients_changed();
-    crate::nvhttp::end_device(h, uuid);
-    crate::nvhttp::release_device(h, uuid);
+    crate::device_access::end_device(h, uuid);
+    crate::device_access::release_device(h, uuid);
     crate::internet_play::refresh(h);
     Ok(true)
 }
 
 /// The live invite whose PIN `auth` (`otpauth`, hex) answers with `salt`: its id and PIN.
-pub(crate) fn matching(h: &Shared, auth: &str, salt: &str) -> Option<(u32, String)> {
+pub fn matching(h: &Shared, auth: &str, salt: &str) -> Option<(u32, String)> {
     let auth = hex::decode(auth).ok()?;
     let invites = h.invites.locked();
     invites
@@ -349,21 +367,20 @@ pub(crate) fn entitle(
         .cloned()
         .context("this invite was already used, taken back or has expired")?;
     let mut permission = invite.permission;
+    let mut until = invite.expires;
     if let Some(creator) = &invite.creator {
         let maker = state
             .clients
             .iter()
             .find(|c| &c.uuid == creator && c.may_approve_pairing())
             .context("the device that made this invite may no longer approve new devices")?;
+        until = until.min(maker.access_end().unwrap_or(until));
         permission = policy::capped(permission, maker.perm)
             .context("the device that made this invite may no longer watch streams")?;
     }
     Ok((
         policy::device_permission(permission),
-        InvitedGuest {
-            until: invite.expires,
-            permission,
-        },
+        InvitedGuest { until, permission },
     ))
 }
 
@@ -403,13 +420,20 @@ pub(crate) fn rendezvous(h: &Shared) -> Vec<(String, String, [u8; 32])> {
 
 /// Whether invites or invited devices need the rendezvous while internet play itself is off.
 pub fn need_rendezvous(h: &Shared) -> bool {
-    h.invites.locked().any(unix_now()) || h.paired.read().unwrap().clients.iter().any(invited_live)
+    let links = h.invites.locked().any(unix_now());
+    links || h.paired.read().unwrap().clients.iter().any(invited_live)
 }
 
 /// Forgets spent and expired invites and removes invited devices whose time ended.
 pub fn sweep(h: &Shared) {
+    crate::access::sweep(h);
     let now = unix_now();
-    let expired = h.invites.locked().expire(now);
+    let expired = {
+        let state = h.paired.read().unwrap();
+        let mut links = h.invites.locked();
+        let expired = links.expire(now);
+        links.reconcile_creators(&state.clients) || expired
+    };
     let ended: Vec<(String, String)> = h
         .paired
         .read()
@@ -428,8 +452,8 @@ pub fn sweep(h: &Shared) {
             Err(error) => {
                 tracing::warn!(client = %name, error = %format!("{error:#}"), "an invited device whose time ended could not be removed");
                 // Its streams end all the same: only the saved list still has it.
-                crate::nvhttp::end_device(h, uuid);
-                crate::nvhttp::release_device(h, uuid);
+                crate::device_access::end_device(h, uuid);
+                crate::device_access::release_device(h, uuid);
             }
         }
     }
@@ -441,20 +465,20 @@ pub fn sweep(h: &Shared) {
     }
 }
 
-/// Whether any open invite or paired invited guest exists that needs periodic expiry sweeps.
+/// Whether any invite, invited guest or timed pairing needs expiry sweeps.
 pub fn has_pending_work(h: &crate::state::Host) -> bool {
-    !h.invites.locked().list().is_empty()
+    let links = !h.invites.locked().list().is_empty();
+    links
         || h.paired
             .read()
             .unwrap()
             .clients
             .iter()
-            .any(|c| invited(c).is_some())
+            .any(|c| c.access_pending() || invited(c).is_some())
 }
 
 /// Runs [`sweep`] until the host stops, parking with zero timer wakeups whenever
-/// no invites or invited guests exist. Runs an initial sweep immediately whenever
-/// pending work already exists at startup so expired invited guests are removed at once.
+/// no deadline needs attention. Sweep at startup to retire grants that expired offline.
 pub fn start(h: Shared) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut initial_sweep = true;
@@ -485,7 +509,9 @@ pub fn start(h: Shared) -> tokio::task::JoinHandle<()> {
                     return;
                 }
                 tokio::select! {
-                    () = tokio::time::sleep(SWEEP_EVERY) => {}
+                    () = tokio::time::sleep(if crate::access::pending(&h) {
+                        Duration::from_secs(1)
+                    } else { SWEEP_EVERY }) => {}
                     () = notified => {
                         if h.stop.load(std::sync::atomic::Ordering::Acquire) {
                             return;
@@ -507,6 +533,26 @@ mod tests {
     use super::*;
     use crate::state::test_support::Fixture;
     use butterpollo_session::session::Role;
+
+    #[test]
+    fn access_ends_caps_unused_invites_and_renewal_never_restores_them() {
+        let f = Fixture::new();
+        let mut maker = f.client(u32::MAX);
+        maker.extra.insert("host_control".into(), true.into());
+        maker.set_access_duration(Some(butterpollo_session::state::access::FOUR_HOURS));
+        f.host.paired.write().unwrap().clients[0] = maker.clone();
+        let link = create(&f.host, None, None, Some(&maker)).unwrap();
+        assert_eq!(Some(link.expires), maker.access_end());
+        // Retiring the maker early must cancel the link even before its own deadline.
+        f.host.paired.write().unwrap().clients[0].extra.insert(
+            butterpollo_session::state::access::WINDOW.into(),
+            Value::Null,
+        );
+        sweep(&f.host);
+        f.host.paired.write().unwrap().clients[0].set_access_duration(None);
+        assert!(f.host.invites.locked().list().is_empty());
+        assert!(entitle(&f.host, &f.host.paired.read().unwrap(), link.id).is_err());
+    }
 
     #[test]
     fn remove_unpairs_and_stops_session_and_in_progress_launch() {

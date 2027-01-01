@@ -1,0 +1,8 @@
+200 OK
+content-type: application/xml; charset=utf-8
+content-length: 211
+
+<?xml version="1.0" encoding="utf-8"?>
+<root status_code="503" status_message="stream key ID must be a signed or unsigned 32-bit decimal integer: invalid digit found in string">
+<gamesession>0</gamesession>
+</root>

@@ -1,0 +1,5 @@
+200 OK
+content-type: application/json
+content-length: 15
+
+{"paired":true}

@@ -352,19 +352,37 @@ public class StreamMenuTvFocusTest {
             Activity activity = controller.get();
             activity.setTheme(R.style.StreamTheme);
             ControlCenterPage phonePage = new ControlCenterPage(activity);
+            activity.setContentView(phonePage.scroll());
             TimingReport phone = new TimingReport(activity, false);
             assertNotNull("phone older PC shows Start", phone.show(phonePage, "{\"phase\":\"idle\",\"local\":true,\"can_start\":true}"));
             phone.refresh("{\"phase\":\"waiting\",\"can_start\":true,\"failed\":true,\"host_only\":true}");
-            assertEquals("phone stalled upload offers Retry, Device only, Save PC only, Discard",
-                    4, phonePage.content().getChildAt(0).getFocusables(View.FOCUS_FORWARD).size());
+            android.view.ViewGroup phoneCard = (android.view.ViewGroup) phonePage.content().getChildAt(0);
+            List<String> phoneButtons = new ArrayList<>();
+            for (int i = 0; i < phoneCard.getChildCount(); i++) {
+                View child = phoneCard.getChildAt(i);
+                if (child instanceof com.google.android.material.button.MaterialButton) {
+                    phoneButtons.add(((android.widget.TextView) child).getText().toString());
+                }
+            }
+            assertEquals("phone stalled upload offers Retry, Device only, Save PC only, Discard", 4, phoneButtons.size());
+            assertTrue(phoneButtons.contains(activity.getString(R.string.timing_device)));
             phone.close();
 
             ControlCenterPage tvPage = new ControlCenterPage(activity);
+            activity.setContentView(tvPage.scroll());
             TimingReport tv = new TimingReport(activity, true);
             assertNull("TV older PC shows upgrade note without Start", tv.show(tvPage, "{\"phase\":\"idle\",\"local\":true,\"can_start\":true}"));
             tv.refresh("{\"phase\":\"waiting\",\"can_start\":true,\"failed\":true,\"host_only\":true}");
-            assertEquals("TV stalled upload omits Device only",
-                    3, tvPage.content().getChildAt(0).getFocusables(View.FOCUS_FORWARD).size());
+            android.view.ViewGroup tvCard = (android.view.ViewGroup) tvPage.content().getChildAt(0);
+            List<String> tvButtons = new ArrayList<>();
+            for (int i = 0; i < tvCard.getChildCount(); i++) {
+                View child = tvCard.getChildAt(i);
+                if (child instanceof com.google.android.material.button.MaterialButton) {
+                    tvButtons.add(((android.widget.TextView) child).getText().toString());
+                }
+            }
+            assertEquals("TV stalled upload omits Device only", 3, tvButtons.size());
+            assertFalse(tvButtons.contains(activity.getString(R.string.timing_device)));
             tv.close();
         }
     }

@@ -215,19 +215,17 @@ fn contents(
             }
         }
         Phase::Failed => primary(ui, tr("Retry"), Press::Retry),
-        Phase::Waiting => {
-            if !v.saving {
-                if v.failed {
-                    primary(ui, tr("Retry"), Press::Retry);
-                    if export != Export::Pc {
-                        action(menu::button(ui, tr("Device only")), Press::Download);
-                    }
-                    if v.host_only {
-                        action(menu::button(ui, tr("Save PC only")), Press::HostOnly);
-                    }
-                } else if v.host_only {
-                    primary(ui, tr("Save PC only"), Press::HostOnly);
+        Phase::Waiting if !v.saving => {
+            if v.failed {
+                primary(ui, tr("Retry"), Press::Retry);
+                if export != Export::Pc {
+                    action(menu::button(ui, tr("Device only")), Press::Download);
                 }
+                if v.host_only {
+                    action(menu::button(ui, tr("Save PC only")), Press::HostOnly);
+                }
+            } else if v.host_only {
+                primary(ui, tr("Save PC only"), Press::HostOnly);
             }
         }
         _ => {}

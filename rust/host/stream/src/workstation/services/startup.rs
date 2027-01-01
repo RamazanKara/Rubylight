@@ -6,12 +6,15 @@ use butterpollo_media_policy::{
     rtsp::{Negotiated, WebRtcCodec},
     workstation::StreamMode,
 };
+#[cfg(windows)]
+use butterpollo_session::workstation::accounts;
 use butterpollo_session::workstation::child::ChildDesktop;
 use butterpollo_session::workstation::setup::{self, SetupRepairKind, WorkstationProvisioning};
 use butterpollo_session::workstation::store_app::Refusal;
-use butterpollo_session::workstation::supervisor::{RefusalReason, RefusalStep};
-#[cfg(windows)]
-use butterpollo_win_io::workstation::Edition;
+use butterpollo_session::workstation::supervisor::{
+    Asking, RefusalReason, RefusalStep, extras::Missing,
+};
+use butterpollo_session::workstation::windows_changes::Switch;
 #[cfg(windows)]
 use butterpollo_win_io::workstation::store_apps::{Found, installed_program};
 use butterpollo_win_io::workstation::supervisor::setup as native;
@@ -48,16 +51,36 @@ const PORT_TAKEN: &str =
 #[cfg(target_os = "linux")]
 const PARENT: &str = "Sign in to a graphical desktop on this PC and check Work again.";
 #[cfg(windows)]
-const PARENT: &str = "Enable Windows child sessions before signing in. Close any existing child session and sign in at the PC.";
+const PARENT: &str =
+    "Sign in to Windows at this PC, then check again. If that does not help, restart the PC.";
 #[cfg(any(windows, all(test, target_os = "linux")))]
 const LISTENER: &str = "Windows Remote Desktop must own the loopback RDP listener.";
+#[cfg(any(windows, test))]
+pub(super) const EDITION: &str =
+    "Work requires a verified Windows Pro, Education, or Enterprise edition.";
+const NOT_THEIRS: &str =
+    "Work doesn’t start by itself for this Windows account yet. Check again to use Work with it.";
+#[cfg(any(windows, test))]
+pub(super) const NOT_INSTALLED: &str =
+    "Start the installed host service in the signed-in console session.";
 #[cfg(windows)]
 const REPLACED: &str = "Another program is configured to handle Remote Desktop. Work needs the built-in Windows service.";
 #[cfg(any(windows, all(test, target_os = "linux")))]
 const RDP_SOCKET: &str = "Work could not connect to Remote Desktop on this PC (516).";
-#[cfg(any(windows, all(test, target_os = "linux")))]
-const RDP_LOGON: &str =
-    "Windows could not sign you in to Work (2055). Check the Remote Desktop logs in Event Viewer.";
+/// Windows had no sign-in to pass on to Work, and only whoever sits at the PC can help it.
+const PASSWORD: &str = "Windows needs your password before Work can open.";
+/// The same at every start, so the reason has to be said.
+const PASSWORD_EACH_TIME: &str =
+    "Credential Guard is running. Windows may ask for your password each time Work opens.";
+const PASSWORD_CLOSED: &str =
+    "The window for your Windows password was closed, so Work did not open.";
+const PASSWORD_LATE: &str = "The sign-in window timed out. Try again.";
+const PASSWORD_LOCKED: &str = "This PC was locked. Unlock it and try again.";
+const PASSWORD_FRONT: &str =
+    "Another window came to the front, so Windows did not ask for your password.";
+/// It asked, and still did not open the session.
+const PASSWORD_REFUSED: &str =
+    "Windows did not open Work with this password. Restart the PC, then try again.";
 const ACL: &str = "Work can't use its settings: there is a link on the way to Rubylight's settings folder. Put a normal folder there, then check again.";
 pub const STALE_SETUP: &str = "Work settings changed or are being saved. Refresh Setup and review the current settings before saving again.";
 #[cfg(target_os = "linux")]
@@ -71,7 +94,6 @@ const APPS_READY: &str =
     "Work applications are ready. The private desktop did not produce a verified picture.";
 #[cfg(windows)]
 const APPS_READY: &str = "Work applications are ready. Windows could not verify isolated full desktop capture. Check the child monitor and hardware encoder, then run verification again.";
-const SIGN_OUT: &str = "Save your work, sign out of Windows and sign in again with your password, not a PIN, face or fingerprint.";
 const BUSY: &str =
     "Save your changes, end the current Work session, then apply these settings again.";
 const MEASURE: &str = RefusalReason::WorkerCheck.text();
@@ -80,8 +102,6 @@ const CLIPBOARD_ROAMING: &str = RefusalReason::ClipboardRoaming.text();
 const CLIPBOARD_PRIVACY: &str = RefusalReason::ClipboardPrivacy.text();
 #[cfg(any(windows, test, feature = "test-support"))]
 const OWNER_SIGN_IN: &str = RefusalReason::OwnerSignIn.text();
-#[cfg(any(windows, all(test, target_os = "linux")))]
-const CREDENTIAL_GUARD: &str = "Windows could not sign in to the child session because Credential Guard is running on this PC. Credential Guard doesn't let Windows pass your sign-in on to Work, so signing in again with your password doesn't help. Work can't start while Credential Guard is on. If someone else manages this PC, ask them before you change it.";
 const OWNER_IDENTITY: &str = RefusalReason::OwnerIdentity.text();
 const OWNER_REDIRECTION: &str = RefusalReason::OwnerRedirection.text();
 const OWNER_PLAYBACK: &str = RefusalReason::OwnerPlayback.text();
@@ -116,8 +136,6 @@ pub fn blocker(path: &Path) -> Option<StartupBlocker> {
     match reason {
         DISABLED | CHECKING | READY | APPS_READY => None,
         CONFIG | NOTHING_OPENS | PORT_OVERLAP | PORT_TAKEN => Some(Setup),
-        #[cfg(target_os = "linux")]
-        native::AUDIO_REQUIRED => Some(Audio),
         _ if [CLIPBOARD_HISTORY, CLIPBOARD_ROAMING, CLIPBOARD_PRIVACY].contains(&reason) => {
             Some(Clipboard)
         }
@@ -138,43 +156,121 @@ pub fn blocker(path: &Path) -> Option<StartupBlocker> {
     }
 }
 
-/// `SEC_E_NO_CREDENTIALS`.
-#[cfg(any(windows, all(test, target_os = "linux")))]
-const NO_CREDENTIALS: i32 = 0x8009_030E_u32.cast_signed();
+/// The name that Setup's list of obstacles has for a `reason` of [`readiness`] or
+/// [`provisioning`]. `None`: nothing is in the way, or the check is not over.
+pub fn named(reason: &'static str) -> Option<&'static str> {
+    #[cfg(any(windows, all(test, target_os = "linux")))]
+    match reason {
+        RDP_SOCKET | LISTENER => return Some("remote_desktop_listener"),
+        _ => {}
+    }
+    Some(match reason {
+        DISABLED | CHECKING | READY | APPS_READY => return None,
+        #[cfg(windows)]
+        REPLACED => "remote_desktop_replaced",
+        #[cfg(windows)]
+        EDITION => "windows_edition",
+        #[cfg(windows)]
+        NOT_INSTALLED => "host_service",
+        PARENT => "second_session",
+        _ if asks_for_password(reason) => "password",
+        CONFIG => "setup",
+        NOTHING_OPENS => "programs",
+        PORT_OVERLAP | PORT_TAKEN => "port",
+        ACL => "settings_folder",
+        GAME_LEFT => "game_left",
+        RECOVER => "cleanup",
+        _ if [CLIPBOARD_HISTORY, CLIPBOARD_ROAMING, CLIPBOARD_PRIVACY].contains(&reason) => {
+            "clipboard"
+        }
+        _ => "check",
+    })
+}
+
+/// Whether a press for the password is what helps against `reason`.
+fn asks_for_password(reason: &str) -> bool {
+    [
+        PASSWORD,
+        PASSWORD_EACH_TIME,
+        PASSWORD_CLOSED,
+        PASSWORD_LATE,
+        PASSWORD_LOCKED,
+        PASSWORD_FRONT,
+        PASSWORD_REFUSED,
+    ]
+    .contains(&reason)
+}
+
+/// Work waits for somebody at the PC to type the Windows password, and nothing else is missing.
+/// That holds while the window for it is open too.
+pub fn needs_password(h: &Shared) -> bool {
+    let now = readiness(&h.directory);
+    asks_for_password(now) || now == CHECKING && asking(h).is_some()
+}
+
+/// Where the question for the password stands, while a check asks for it.
+pub fn asking(h: &Shared) -> Option<Asking> {
+    #[cfg(windows)]
+    return h.work_setup.offered.lock().unwrap().newest.asking();
+    #[cfg(not(windows))]
+    {
+        let _ = h;
+        None
+    }
+}
+
+/// The same for a start that Windows has just refused. `None`: something else is in the way.
+#[cfg(windows)]
+pub(in crate::workstation) fn password_for_a_device(
+    h: &Shared,
+    error: &butterpollo_session::workstation::provider::ProviderError,
+) -> Option<&'static str> {
+    let refusal = butterpollo_session::workstation::supervisor::Refusal::from_error(error)?;
+    if !refusal.needs_password() {
+        return None;
+    }
+    report(&h.directory, measurement_reason(error, false));
+    Some(rubylight_native_api::workstation_refusals::PASSWORD_NEEDED)
+}
 
 /// Credential Guard is asked for only once Windows has refused the sign-in, so it is never blamed
-/// for a listener that did not answer, nor on a PC where Work starts.
+/// for a listener that did not answer, nor on a PC where Work starts. `asked`: somebody typed the
+/// password, or was to.
 #[cfg(any(windows, all(test, target_os = "linux")))]
 fn sign_in_reason(
     error: &butterpollo_session::workstation::provider::ProviderError,
+    asked: bool,
     guarded: impl FnOnce() -> Option<bool>,
 ) -> &'static str {
     let Some(refusal) = butterpollo_session::workstation::supervisor::Refusal::from_error(error)
     else {
         return OWNER_SIGN_IN;
     };
-    let logon = match (refusal.step, refusal.status) {
-        (Some(RefusalStep::Disconnected), Some(516)) => return RDP_SOCKET,
-        (Some(RefusalStep::Disconnected), Some(2055))
-        | (Some(RefusalStep::Disconnected2055), _) => true,
-        // Windows had nothing to pass on, as after a sign-in with a PIN. Then only a new
-        // sign-in helps. Any other answer leaves the cause open.
-        (Some(RefusalStep::Disconnected2055Credentials), Some(status)) => status != NO_CREDENTIALS,
-        (Some(RefusalStep::Disconnected | RefusalStep::ExtendedDisconnect), _) => false,
-        _ => return OWNER_SIGN_IN,
-    };
-    if guarded() == Some(true) {
-        CREDENTIAL_GUARD
-    } else if logon {
-        RDP_LOGON
-    } else {
-        OWNER_SIGN_IN
+    let password = refusal.needs_password();
+    match refusal.step {
+        Some(RefusalStep::Disconnected) if refusal.status == Some(516) => RDP_SOCKET,
+        _ if asked && password => PASSWORD_REFUSED,
+        _ if password && guarded() == Some(true) => PASSWORD_EACH_TIME,
+        _ if password => PASSWORD,
+        _ => OWNER_SIGN_IN,
     }
 }
 
+/// `asked`: the check was to let Windows ask for the password.
 fn measurement_reason(
     error: &butterpollo_session::workstation::provider::ProviderError,
+    asked: bool,
 ) -> &'static str {
+    let unanswered = butterpollo_session::workstation::supervisor::Refusal::from_error(error)
+        .filter(|_| asked)
+        .and_then(|refusal| refusal.unanswered());
+    match unanswered {
+        Some(RefusalStep::PasswordLate) => return PASSWORD_LATE,
+        Some(RefusalStep::PasswordLocked) => return PASSWORD_LOCKED,
+        Some(RefusalStep::PasswordFront) => return PASSWORD_FRONT,
+        Some(_) => return PASSWORD_CLOSED,
+        None => {}
+    }
     match RefusalReason::from_error(error) {
         #[cfg(windows)]
         Some(RefusalReason::OwnerSignIn) => {
@@ -183,7 +279,7 @@ fn measurement_reason(
                 facts = ?workstation::sign_in::facts(),
                 "How this PC is signed in to, for the refused Work sign-in"
             );
-            sign_in_reason(error, workstation::credential_guard::running)
+            sign_in_reason(error, asked, workstation::credential_guard::running)
         }
         Some(reason) => reason.text(),
         None => MEASURE,
@@ -222,9 +318,15 @@ pub fn check_opens_child(h: &Shared) -> bool {
 pub(crate) struct Setup {
     // Lives on Host even before first registration. No global peers or host ownership cycle.
     transport: OnceLock<(IpAddr, Arc<dyn BrowserPeers>)>,
-    busy: AtomicBool,
-    sign_out: AtomicBool,
+    pub(super) busy: AtomicBool,
+    /// Status reads the note outside the setup claim. Never let a status handle
+    /// prevent a replacement, or race the file's final removal.
+    pub(super) windows_note: std::sync::RwLock<()>,
+    #[cfg(windows)]
+    listener_since: Mutex<Option<Instant>>,
     revision: AtomicU64,
+    /// End of the last local prompt attempt. Checked while holding the setup claim.
+    last_prompt: Mutex<Option<Instant>>,
     /// Counts the checks, so that waiting for the end of an earlier one stops.
     checks: AtomicU64,
     /// The check under way found no child session in Windows and then asked for its own.
@@ -236,6 +338,11 @@ pub(crate) struct Setup {
     /// Windows' answer in a test: whether the check's child session is gone.
     #[cfg(test)]
     gone: OnceLock<fn(&Shared) -> bool>,
+    /// Windows' switches in a test.
+    #[cfg(test)]
+    pub(super) windows: OnceLock<
+        fn() -> Box<dyn butterpollo_session::workstation::windows_changes::Windows + Send>,
+    >,
     /// The PC a test stands on instead of this one.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) pretended: Mutex<Option<butterpollo_session::nucleus::mode::Facts>>,
@@ -275,6 +382,25 @@ pub fn left_out(h: &Shared) -> Vec<LeftOut> {
         None => offered.checked.contains(&app.id).then(|| app.clone()),
     };
     offered.applications.iter().filter_map(missing).collect()
+}
+
+/// The shared folders that are not on this PC any more. Work opens without them.
+pub fn missing_folders(policy: &WorkstationProvisioning) -> Vec<String> {
+    let gone = |path: &Path| {
+        // Only a plain no counts: what this service may not see can still be there.
+        path.metadata()
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    };
+    let folders = policy.shared_folders.iter();
+    folders
+        .filter(|folder| gone(&folder.path))
+        .map(|folder| folder.name.clone())
+        .collect()
+}
+
+/// The extras that the last check or the newest session had to go without.
+pub fn without(h: &Shared) -> Missing {
+    h.work_setup.offered.lock().unwrap().newest.without().get()
 }
 
 fn note_left_out(
@@ -331,7 +457,7 @@ pub(crate) fn cleanup_pending_at(path: &Path) -> bool {
 }
 
 /// Whether the journal holds something to undo, or can't be read.
-fn noted(path: &Path) -> bool {
+pub(super) fn noted(path: &Path) -> bool {
     RecoveryJournalV2::open(path).map_or(true, |journal| journal.checkpoint() > 0)
 }
 
@@ -378,10 +504,15 @@ pub fn pretend_refused(h: &Shared, row: StartupBlocker) -> &'static str {
     reason
 }
 
-/// Let a test stand where Windows has to sign out before a new check can say anything else.
+/// Let a test stand where only the Windows password is missing, `each_time` with Credential Guard.
 #[cfg(any(test, feature = "test-support"))]
-pub fn pretend_sign_out(h: &Shared) {
-    report(&h.directory, SIGN_OUT);
+pub fn pretend_password(h: &Shared, each_time: bool) {
+    let reason = if each_time {
+        PASSWORD_EACH_TIME
+    } else {
+        PASSWORD
+    };
+    report(&h.directory, reason);
 }
 
 #[cfg(all(test, not(target_os = "macos")))]
@@ -394,7 +525,6 @@ pub fn setup_state(h: &Shared) -> (&'static str, String) {
         CHECKING => "checking",
         DISABLED => "unconfigured",
         READY | APPS_READY => "ready",
-        SIGN_OUT => "needs_sign_out",
         _ => "blocked",
     };
     let names = left_out(h)
@@ -482,12 +612,83 @@ pub fn start(h: &Shared, bind: IpAddr, browser: Arc<dyn BrowserPeers>) {
     if cfg!(target_os = "macos") {
         return;
     }
-    if h.work_setup.transport.set((bind, browser)).is_ok() {
-        let _ = configure(h, None, None, None);
+    // The console is already listening. Publish the transport only after recovery has
+    // finished, even if a second caller tries to start the provider at the same time.
+    let mut first = false;
+    h.work_setup.transport.get_or_init(|| {
+        changes::recover(h);
+        first = true;
+        (bind, browser)
+    });
+    if first {
+        let _ = set_up(h, None, None, &[], None, false);
     }
 }
 
-struct Checking(Shared);
+/// Work opens the desktop of whoever is at the PC, so it begins by itself only for an account that
+/// somebody turned it on with. Never with the account's name or number: neither belongs in a log.
+#[cfg(windows)]
+fn somebody_else_is_there(h: &Shared) -> bool {
+    if !provisioning(h).is_ok_and(|policy| policy.enabled) {
+        return false;
+    }
+    let account = match workstation::account_at_the_screen() {
+        Ok(Some(account)) => account,
+        Ok(None) => return false,
+        // Only the service can tell, and only its host opens Work.
+        Err(_) => return butterpollo_win_io::process::is_system(),
+    };
+    !accounts::starts_for(
+        &h.directory,
+        &account,
+        butterpollo_win_io::process::profile_sids,
+    )
+}
+#[cfg(not(windows))]
+fn somebody_else_is_there(_: &Shared) -> bool {
+    // Every account has a host and a setup of its own.
+    false
+}
+
+/// Somebody at the console turned Work on or checked it again, and that counts for who is at the
+/// PC now. With Work off nobody is kept.
+#[cfg(windows)]
+fn note_account(h: &Shared, enabled: bool) {
+    let noted = if !enabled {
+        accounts::forget(&h.directory)
+    } else if let Ok(Some(account)) = workstation::account_at_the_screen() {
+        accounts::add(&h.directory, &account)
+    } else {
+        Ok(())
+    };
+    if let Err(error) = noted {
+        tracing::warn!(%error, "who turned Work on could not be noted, so it may not start by itself");
+    }
+}
+#[cfg(not(windows))]
+fn note_account(_: &Shared, _: bool) {}
+
+pub(super) struct Checking(Shared, bool);
+
+impl Checking {
+    fn request_prompt(&mut self, now: Instant) -> std::result::Result<(), &'static str> {
+        let h = &self.0;
+        if !asks_for_password(readiness(&h.directory)) || asking(h).is_some() {
+            return Err(STALE_SETUP);
+        }
+        if h.work_setup
+            .last_prompt
+            .lock()
+            .unwrap()
+            .is_some_and(|last| now.saturating_duration_since(last) < Duration::from_secs(5))
+        {
+            return Err("Wait five seconds before asking Windows again.");
+        }
+        self.1 = true;
+        Ok(())
+    }
+}
+
 impl Drop for Checking {
     fn drop(&mut self) {
         // A check that broke off without a word, by a panic, must not count as under way for ever:
@@ -495,11 +696,14 @@ impl Drop for Checking {
         if checking(&self.0.directory) {
             report(&self.0.directory, MEASURE);
         }
+        if self.1 {
+            *self.0.work_setup.last_prompt.lock().unwrap() = Some(Instant::now());
+        }
         self.0.work_setup.busy.store(false, Ordering::Release);
     }
 }
 
-fn claim_setup(
+pub(super) fn claim_setup(
     h: &Shared,
     expected_revision: Option<u64>,
 ) -> std::result::Result<Checking, &'static str> {
@@ -511,7 +715,7 @@ fn claim_setup(
             CHECKING
         });
     }
-    let guard = Checking(h.clone());
+    let guard = Checking(h.clone(), false);
     if expected_revision.is_some_and(|expected| expected != provisioning_revision(h)) {
         return Err(STALE_SETUP);
     }
@@ -523,11 +727,29 @@ fn claim_setup(
     Ok(guard)
 }
 
+/// Changes exactly `switches` in Windows, after somebody said yes to them, and checks Work again.
+pub fn change_windows(h: &Shared, switches: &[Switch]) -> std::result::Result<(), &'static str> {
+    let repair = Some(SetupRepairKind::ChangeWindows);
+    set_up(h, None, repair, switches, None, true)
+}
+
+/// What somebody at the console asked for.
 pub fn configure(
     h: &Shared,
     save: Option<WorkstationProvisioning>,
     repair: Option<SetupRepairKind>,
     expected_revision: Option<u64>,
+) -> std::result::Result<(), &'static str> {
+    set_up(h, save, repair, &[], expected_revision, true)
+}
+
+fn set_up(
+    h: &Shared,
+    save: Option<WorkstationProvisioning>,
+    repair: Option<SetupRepairKind>,
+    switches: &[Switch],
+    expected_revision: Option<u64>,
+    by_hand: bool,
 ) -> std::result::Result<(), &'static str> {
     use SetupRepairKind::*;
     if cfg!(target_os = "macos") {
@@ -539,7 +761,16 @@ pub fn configure(
         .get()
         .cloned()
         .ok_or("The installed host is still starting. Try again shortly.")?;
-    let guard = claim_setup(h, expected_revision)?;
+    let mut guard = claim_setup(h, expected_revision)?;
+    if repair == Some(AskForPassword) {
+        // Never retire a working runtime, change accounts or alter settings for a stale press.
+        if !by_hand || save.is_some() || somebody_else_is_there(h) {
+            return Err(STALE_SETUP);
+        }
+        guard.request_prompt(Instant::now())?;
+    }
+    // A changed setting doesn't ask for the desktop of whoever is there while Work is on.
+    let by_hand = by_hand && (save.is_none() || !provisioning(h).is_ok_and(|now| now.enabled));
     if let Some(policy) = &save {
         validate(h, policy)?;
         policy.to_json_pretty().map_err(|_| CONFIG)?;
@@ -547,30 +778,24 @@ pub fn configure(
     #[cfg(target_os = "linux")]
     if matches!(
         repair,
-        Some(EnableChildSessions | VerifyRdpListener | DisableClipboardSync)
+        Some(
+            EnableChildSessions
+                | VerifyRdpListener
+                | ChangeWindows
+                | DisableClipboardSync
+                | AskForPassword
+        )
     ) {
         return Err(CONFIG);
     }
-    #[cfg(windows)]
-    if matches!(repair, Some(EnableChildSessions))
-        && workstation::inventory()
-            .ok()
-            .and_then(|i| i.child_sessions_enabled)
-            != Some(true)
-    {
-        native::enable_children().map_err(|_| "Windows could not enable child sessions. Check the installed service and Windows edition.")?;
-        setup.sign_out.store(true, Ordering::Release);
-    }
-    #[cfg(windows)]
-    if matches!(repair, Some(DisableClipboardSync)) {
-        native::disable_clipboard_sync().map_err(|_| "Open Windows Settings, System, Clipboard. Turn off history and sync for the signed-in account.")?;
-    }
+    changes::make(h, &changes::of_repair(repair, switches))?;
     if let Some(policy) = save {
         let _dir = native::pin_policy(&h.directory, true).map_err(|_| ACL)?;
         let path = setup::policy_path(&h.directory);
         if native::policy_exists(&path).map_err(|_| ACL)? {
             native::pin_policy(&path, false).map_err(|_| ACL)?;
         }
+        let existing = provisioning(h).ok();
         let mut shares_only = false;
         if let Some(runtime) = h.work_runtime.get() {
             let mut existing = provisioning(h)?;
@@ -580,7 +805,9 @@ pub fn configure(
                 runtime.retire(h).map_err(|_| BUSY)?;
             }
         }
+        changes::before_saving(h, existing.as_ref(), &policy, true)?;
         if setup::save_provisioning(&h.directory, &policy).is_err() {
+            changes::before_saving(h, existing.as_ref(), &policy, false)?;
             let message =
                 "Work settings could not be saved. Check profile permissions and available space.";
             if h.work_runtime.get().is_none() {
@@ -593,6 +820,12 @@ pub fn configure(
         if provisioning(h).as_ref() != Ok(&policy) {
             report(&h.directory, ACL);
             return Err(ACL);
+        }
+        if policy.enabled && !existing.is_some_and(|policy| policy.enabled) {
+            changes::mark_for_restore(h, false)?;
+        }
+        if by_hand || !policy.enabled {
+            note_account(h, policy.enabled);
         }
         if shares_only && let Some(runtime) = h.work_runtime.get() {
             if runtime.update_policy(h, saved_revision, policy).is_err() {
@@ -616,30 +849,35 @@ pub fn configure(
         }
         runtime.retire(h).map_err(|_| BUSY)?;
     }
-    if setup.sign_out.load(Ordering::Acquire) && provisioning(h)?.enabled {
-        report(&h.directory, SIGN_OUT);
-        return Ok(());
+    if by_hand
+        && repair != Some(AskForPassword)
+        && let Ok(policy) = provisioning(h)
+    {
+        note_account(h, policy.enabled);
     }
     let check = begin(h);
     let host = h.clone();
     std::thread::Builder::new()
         .name("work-startup".into())
         .spawn(move || {
-            let retry = matches!(repair, Some(RetryCleanup));
+            let retry = repair == Some(RetryCleanup);
             check_for_whoever_signs_in(
                 &host,
                 guard,
                 check,
+                by_hand,
                 &Pc {
                     signed_in: &signed_in_at_the_screen,
+                    somebody_else: &|| somebody_else_is_there(&host),
                     look: Duration::from_secs(1),
                     install: &|by_itself| {
-                        install(&host, bind, browser.clone(), retry && !by_itself, by_itself)
+                        let (retry, ask) = (retry && !by_itself, may_ask(repair, by_itself));
+                        install(&host, bind, browser.clone(), retry, by_itself, ask)
                     },
                     pause: &settle_pause,
                     gone: &|| confirm_child_gone(&host, &browser),
                     again: &|| {
-                        let _ = configure(&host, None, None, None);
+                        let _ = set_up(&host, None, None, &[], None, false);
                     },
                 },
             );
@@ -651,23 +889,86 @@ pub fn configure(
     Ok(())
 }
 
+/// Windows asks for the password only after a press for just that, and never for a check that began
+/// by itself.
+fn may_ask(pressed: Option<SetupRepairKind>, by_itself: bool) -> bool {
+    pressed == Some(SetupRepairKind::AskForPassword) && !by_itself
+}
+
+/// [`nothing_runs`], and no game in the background either: it ends when a device of the PC's sound
+/// changes, and it starts without the gate.
+#[cfg(any(windows, all(test, target_os = "linux")))]
+fn sound_is_free(h: &Shared) -> Option<std::sync::MutexGuard<'_, ()>> {
+    let plays =
+        (h.background_games.get()).is_some_and(|games| games.busy() || games.status().is_some());
+    nothing_runs(h).filter(|_| !plays)
+}
+
+#[cfg(windows)]
+const SOUND_IN_USE: &str =
+    "A stream, a game or Work uses this PC now. End it first, then try again.";
+/// Puts the PC's sound right for Work, after somebody pressed for it, and checks Work again.
+/// `speakers` is the device they said yes to.
+#[cfg(windows)]
+pub fn repair_sound(
+    h: &Shared,
+    kind: SetupRepairKind,
+    speakers: Option<&str>,
+) -> std::result::Result<(), &'static str> {
+    use butterpollo_win_io::audio_route::work;
+    if h.work_setup.transport.get().is_none() {
+        return Err("The installed host is still starting. Try again shortly.");
+    }
+    changes::check_windows(h)?;
+    // No stream or game starts while Windows' devices change, and none that runs loses its sound.
+    let guard = claim_setup(h, None)?;
+    let gate = sound_is_free(h).ok_or(SOUND_IN_USE)?;
+    let (done, failed) = match (kind, speakers) {
+        (SetupRepairKind::RestorePcSpeakers, Some(name)) => (
+            work::restore_speakers(&h.directory, name),
+            "Windows did not switch to these speakers. Nothing else changed. Choose your speakers in the Windows sound settings, then check again.",
+        ),
+        (SetupRepairKind::AddVirtualSpeakers, _) => {
+            let config = h.config.read().map_err(|_| CONFIG)?.clone();
+            (
+                work::add_virtual_speakers(&config, &h.directory),
+                "Steam’s virtual speakers could not be added. Stream a game to a device once with Steam open, then check again.",
+            )
+        }
+        _ => return Err(CONFIG),
+    };
+    if let Err(error) = done {
+        tracing::warn!(error = %format!("{error:#}"), ?kind, "the PC's sound could not be put right for Work");
+        return Err(failed);
+    }
+    drop((gate, guard));
+    configure(h, None, None, None)
+}
+
 /// Why a check ended, and what is left to say once Windows confirms that its child session is
 /// gone. `None`: only that session was in the way, so the check is worth repeating.
 #[derive(Debug, PartialEq, Eq)]
 struct Stopped {
     now: &'static str,
     after: Option<&'static str>,
+    signing_in: bool,
 }
 impl From<&'static str> for Stopped {
     fn from(now: &'static str) -> Self {
         let after = (now != RECOVER).then_some(now);
-        Self { now, after }
+        Self {
+            now,
+            after,
+            signing_in: false,
+        }
     }
 }
 
 /// The PC around a check. A test stands in for it.
 struct Pc<'a> {
     signed_in: &'a dyn Fn() -> Option<SignedIn>,
+    /// Whether nobody turned Work on with the account that is at the PC.
+    somebody_else: &'a dyn Fn() -> bool,
     /// Between two looks at who is signed in.
     look: Duration,
     /// The check itself, and whether it began without anybody asking for it.
@@ -681,6 +982,7 @@ struct Pc<'a> {
 const GAVE_WAY: Stopped = Stopped {
     now: PARENT,
     after: None,
+    signing_in: false,
 };
 
 /// Looks in a row that have to find the same person there, so that Windows has their desktop up.
@@ -688,16 +990,35 @@ const UP: u32 = 8;
 
 /// Windows starts the host before anybody has signed in, and without a sign-in there is nothing
 /// to check. So the check runs again for whoever signs in then: once, whatever it finds. Signing
-/// out ends this host, and the service starts another one, which does the same.
-fn check_for_whoever_signs_in(h: &Shared, mut guard: Checking, mut check: u64, pc: &Pc) {
-    let mut nobody = (pc.signed_in)().is_none();
+/// out ends this host, and the service starts another one, which does the same. What nobody asked
+/// for (`by_hand`) is only for those who turned Work on.
+fn check_for_whoever_signs_in(
+    h: &Shared,
+    mut guard: Checking,
+    mut check: u64,
+    by_hand: bool,
+    pc: &Pc,
+) {
+    // After an update Windows signs the person in by itself and locks the PC until they come. That
+    // is nobody yet: no session opens behind a lock.
+    let mut nobody = (pc.signed_in)().is_none_or(|person| person.locked);
     let mut by_itself = false;
     loop {
-        let result = (pc.install)(by_itself);
+        let asked = by_hand && !by_itself;
+        let result = if !asked && (pc.somebody_else)() {
+            tracing::info!("Work does not start by itself for this Windows account");
+            Err(NOT_THEIRS.into())
+        } else {
+            (pc.install)(by_itself)
+        };
         let waits = match &result {
             Ok(()) => false,
             // Turning Work on is a check of its own.
-            Err(stopped) => *stopped == GAVE_WAY || nobody && stopped.now != DISABLED,
+            Err(stopped) => {
+                // Somebody can be signing in just as the host starts, and has no desktop yet.
+                let too_early = !by_hand && !by_itself && stopped.signing_in;
+                *stopped == GAVE_WAY || too_early || nobody && stopped.now != DISABLED
+            }
         };
         end_check(h, guard, check, result, pc.pause, pc.gone, pc.again);
         if !waits {
@@ -717,8 +1038,7 @@ fn check_for_whoever_signs_in(h: &Shared, mut guard: Checking, mut check: u64, p
 /// runs on it. `None` once `check` is no longer the last one, or the host ends.
 fn after_sign_in(h: &Shared, check: u64, pc: &Pc) -> Option<Checking> {
     let (mut who, mut looks) = (None, 0);
-    // The setup may also want the person to sign out first, which ends this host.
-    let over = || !is_last(h, check) || h.work_setup.sign_out.load(Ordering::Acquire);
+    let over = || !is_last(h, check);
     loop {
         std::thread::sleep(pc.look);
         if over() {
@@ -792,13 +1112,19 @@ fn in_turn<T>(
     }
 }
 
+pub(super) fn is_off(h: &Shared) -> bool {
+    readiness(&h.directory) == DISABLED
+}
+
 fn begin(h: &Shared) -> u64 {
     h.work_setup.asked.store(false, Ordering::Release);
+    // What the last check went without says nothing about this one.
+    h.work_setup.offered.lock().unwrap().newest = WorkerLink::default();
     report(&h.directory, CHECKING);
     h.work_setup.checks.fetch_add(1, Ordering::AcqRel) + 1
 }
 
-fn is_last(h: &Shared, check: u64) -> bool {
+pub(super) fn is_last(h: &Shared, check: u64) -> bool {
     !h.stop.load(Ordering::Acquire)
         && !h.restart.load(Ordering::Acquire)
         && h.work_setup.checks.load(Ordering::Acquire) == check
@@ -827,6 +1153,7 @@ fn end_check(
     };
     report(&h.directory, stopped.now);
     if !cleanup_pending_at(&h.directory) {
+        changes::put_back(h, check);
         return;
     }
     h.work_setup.closing.store(check, Ordering::Release);
@@ -869,7 +1196,7 @@ fn settle(
             continue;
         };
         if current() && gone() {
-            // The setup may have something newer to say, such as signing out first.
+            // The setup may have something newer to say.
             let unchanged = readiness(&h.directory) == stopped.now;
             if unchanged {
                 report(&h.directory, stopped.after.unwrap_or(MEASURE));
@@ -879,6 +1206,7 @@ fn settle(
                 reason = stopped.after,
                 "Windows confirmed the end of the Work check's child session"
             );
+            changes::put_back(h, check);
             drop(guard);
             // Once only, or a PC that always closes late would open sessions for ever. Never beside
             // a stream or game that starts or runs by now: the check captures and encodes too.
@@ -998,7 +1326,7 @@ fn provider(
     }
 }
 
-struct NoBrowser;
+pub(super) struct NoBrowser;
 impl BrowserPeers for NoBrowser {
     fn signal(&self, _: u64, _: BrowserSession, _: &Value) -> anyhow::Result<Option<Value>> {
         anyhow::bail!("a background game has no browser")
@@ -1037,6 +1365,7 @@ fn install(
     browser: Arc<dyn BrowserPeers>,
     cleanup: bool,
     by_itself: bool,
+    ask: bool,
 ) -> std::result::Result<(), Stopped> {
     let policy = provisioning(h)?;
     validate(h, &policy)?;
@@ -1062,17 +1391,11 @@ fn install(
         return Err(CONFIG.into());
     }
     #[cfg(windows)]
-    if !matches!(
-        workstation::windows_edition(),
-        Some(Edition::Pro | Edition::Education | Edition::Enterprise)
-    ) {
-        return Err(
-            "Work requires a verified Windows Pro, Education, or Enterprise edition.".into(),
-        );
-    }
-    #[cfg(windows)]
-    if !butterpollo_win_io::process::is_system() {
-        return Err("Start the installed host service in the signed-in console session.".into());
+    {
+        // The host starts the codec probe before Work. Only the background startup
+        // check waits for it, never the console or the path that restores Windows.
+        h.wait_for_startup_codecs_blocking(RDP_PATIENCE);
+        changes::check_windows(h)?;
     }
     let desk = provider(
         Arc::downgrade(h),
@@ -1109,7 +1432,7 @@ fn install(
     let config = h.config.read().map_err(|_| CONFIG)?.clone();
     #[cfg(target_os = "linux")]
     let config = {
-        native::preflight(policy.playback || policy.microphone)?;
+        native::preflight()?;
         h.config.read().map_err(|_| CONFIG)?.clone()
     };
     let picture = policy.picture.unwrap_or_default();
@@ -1189,6 +1512,16 @@ fn install(
     {
         services.worker = services.worker.drawn(mode.fps);
     }
+    // Without the sound server's programs there is nothing to try.
+    #[cfg(target_os = "linux")]
+    if !native::installed(true) {
+        services.worker.without().set(Missing {
+            playback: policy.playback.then(|| RefusalReason::ChildAudio.into()),
+            microphone: policy
+                .microphone
+                .then(|| RefusalReason::ChildMicrophone.into()),
+        });
+    }
     #[cfg(target_os = "linux")]
     if let Some(node) = card {
         let host = Arc::downgrade(h);
@@ -1209,8 +1542,14 @@ fn install(
         clear_note(&h.directory, &services).map_err(|_| RECOVER)?;
     }
     let mut journal = RecoveryJournalV2::open(&h.directory).map_err(|_| RECOVER)?;
+    // The page shows where the question for the password stands.
+    h.work_setup.offered.lock().unwrap().newest = services.worker.clone();
     let mut check = provisioned_desktop(
-        SignIn::Automatic,
+        if ask {
+            SignIn::LocalWindowsPrompt
+        } else {
+            SignIn::Automatic
+        },
         images.clone(),
         services.worker.clone(),
         policy.playback,
@@ -1221,8 +1560,12 @@ fn install(
     if !live(h) {
         return Err(DISABLED.into());
     }
+    // Somebody typed the password for this session, and a new one would ask once more.
+    let mut kept = None;
     let (proof, closed, restored, unopened) = in_turn(h, by_itself, |generation, gate| {
-        journal.prepare(1, vec![desktop(1)]).map_err(|_| RECOVER)?;
+        journal
+            .prepare(generation, vec![desktop(generation)])
+            .map_err(|_| RECOVER)?;
         h.work_setup.asked.store(true, Ordering::Release);
         drop(gate);
         let proof = measure(&mut check, &services, generation);
@@ -1236,7 +1579,11 @@ fn install(
                 unopened.push(id);
             }
         }
-        let closed = check.end(generation).is_ok();
+        if ask && proof.is_ok() {
+            kept = Some(generation);
+            return Ok(((proof, true, true, unopened), false));
+        }
+        let closed = end_checked(&mut check, generation);
         // Always perform the independent ownership check, even on a failed
         // helper acknowledgement. An uncertain desktop remains journalled.
         let restored = journal.unwind(0, &services).is_ok();
@@ -1247,7 +1594,6 @@ fn install(
         };
         Ok(((proof, closed, restored, unopened), again))
     })?;
-    drop(check);
     services.apps.retain(|id, _| !unopened.contains(id));
     // Publish even a sole worker or rehearsal refusal. Recovery failures still take priority.
     let offered = note_left_out(
@@ -1257,39 +1603,56 @@ fn install(
         |id| services.apps.contains_key(&id),
         services.worker.clone(),
     );
-    let proof = measurement_result(proof, closed, restored)?;
-    policy.check_runnable(services.capabilities().desktop_presentation).map_err(|_| {
-        #[cfg(windows)]
-        { "Windows could not verify isolated full desktop capture. Check the child display, WGC and hardware encoder in Setup." }
-        #[cfg(target_os="linux")]
-        {            CHILD_DESKTOP }
-        #[cfg(target_os = "macos")]
-        { crate::workstation::MACOS_UNAVAILABLE }
+    let proof = measurement_result(proof, closed, restored, ask)?;
+    let may_open = || -> std::result::Result<TcpListener, Stopped> {
+        policy.check_runnable(services.capabilities().desktop_presentation).map_err(|_| {
+            #[cfg(windows)]
+            { "Windows could not verify isolated full desktop capture. Check the child display, WGC and hardware encoder in Setup." }
+            #[cfg(target_os="linux")]
+            {            CHILD_DESKTOP }
+            #[cfg(target_os = "macos")]
+            { crate::workstation::MACOS_UNAVAILABLE }
+        })?;
+        if !live(h) || provisioning(h)? != policy {
+            return Err(DISABLED.into());
+        }
+        offered?;
+        TcpListener::bind((bind, policy.port)).map_err(|_| PORT_TAKEN.into())
+    };
+    let socket = may_open().or_else(|stopped| {
+        // Nothing is left open that no device can reach.
+        if let Some(generation) = kept {
+            let closed = end_checked(&mut check, generation);
+            let restored = journal.unwind(0, &services).is_ok();
+            measurement_result(Ok(()), closed, restored, ask)?;
+        }
+        Err(stopped)
     })?;
-    if !live(h) || provisioning(h)? != policy {
-        return Err(DISABLED.into());
-    }
     images.retain(|image| !unopened.contains(&image.id()));
-    offered?;
     services.initial = images.first().map_or(0, ApprovedApplication::id);
     // The game's sound needs the same isolated output, just measured.
     if policy.background_games
-        && policy.playback
+        && services.playback_on()
         && let Some(games) = crate::workstation::games::windows::provide(h, &proof)
     {
         let _ = services.games.set(games);
     }
-    let socket = TcpListener::bind((bind, policy.port)).map_err(|_| PORT_TAKEN)?;
-    WorkstationRuntime::register(
-        h,
-        &proof,
-        Arc::new(services),
-        socket,
-        SignIn::Automatic,
-        images,
-        needs_one,
-    )
-    .map_err(
+    let desktop = if kept.is_some() {
+        check.keep(&unopened);
+        check
+    } else {
+        drop(check);
+        provisioned_desktop(
+            SignIn::Automatic,
+            images,
+            services.worker.clone(),
+            policy.playback,
+            policy.microphone,
+            needs_one,
+        )
+        .map_err(|_| CONFIG)?
+    };
+    WorkstationRuntime::register(h, &proof, Arc::new(services), socket, desktop, kept).map_err(
         |_| "Work registration failed. Check the TLS identity, local policy and recovery journal.",
     )?;
     Ok(())
@@ -1299,6 +1662,18 @@ fn install(
 /// again then, and Work stayed off until somebody pressed "Check again".
 #[cfg(windows)]
 const RDP_PATIENCE: Duration = Duration::from_secs(20);
+
+/// Only a transient refusal gets the same grace period as the real startup check.
+/// A successful check or a definite refusal ends it immediately.
+#[cfg(windows)]
+pub fn listener_starting(h: &Shared, transient: bool) -> bool {
+    let mut since = h.work_setup.listener_since.lock().unwrap();
+    if !transient {
+        *since = None;
+        return false;
+    }
+    since.get_or_insert_with(Instant::now).elapsed() < RDP_PATIENCE
+}
 
 /// Repeats `check` for as long as only something that is still starting is missing. Everything
 /// else is an answer at once.
@@ -1363,14 +1738,38 @@ fn pin_application(
     patiently(program, until).map_err(|error| refused_check("application_err", &error, CONFIG))
 }
 
+/// Whether Windows confirmed the end of the check's session. On a busy PC it can name the session
+/// as connected for longer than the helper waits before the sign-out. The helper goes on from there
+/// when it is asked again. Nobody else may sign that session out later, and it would block Work.
+pub(in crate::workstation) fn end_checked(check: &mut impl ChildDesktop, generation: u64) -> bool {
+    end_with_patience(check, generation, std::thread::sleep)
+}
+
+fn end_with_patience(
+    check: &mut impl ChildDesktop,
+    generation: u64,
+    pause: impl Fn(Duration),
+) -> bool {
+    // The owner retains proof across transient pre-logoff failures. Keep it
+    // alive for a bounded retry window even if verify_closed returns at once.
+    (0..=10).any(|round| {
+        if round != 0 {
+            pause(Duration::from_secs(1));
+        }
+        check.end(generation).is_ok()
+    })
+}
+
 fn measurement_result<T>(
     proof: Result<T>,
     closed: bool,
     restored: bool,
+    asked: bool,
 ) -> std::result::Result<T, Stopped> {
     // What the check itself found is not lost behind an end that comes later.
     let unclosed = |after| Stopped {
         now: RECOVER,
+        signing_in: false,
         after,
     };
     if !restored {
@@ -1383,17 +1782,28 @@ fn measurement_result<T>(
         };
         tracing::warn!(stage, reason = RECOVER, "Work startup recovery incomplete");
         return Err(unclosed(
-            proof.err().map(|error| measurement_reason(&error)),
+            proof.err().map(|error| measurement_reason(&error, asked)),
         ));
     }
     let proof = proof.map_err(|err| {
-        let reason = measurement_reason(&err);
+        let reason = measurement_reason(&err, asked);
         tracing::warn!(
             stage = "measurement_err",
             reason,
             "Work startup measurement failed"
         );
-        reason
+        let mut stopped = Stopped::from(reason);
+        stopped.signing_in = !asked
+            && butterpollo_session::workstation::supervisor::Refusal::from_error(&err).is_some_and(
+                |r| {
+                    r.reason == RefusalReason::OwnerConsole
+                        && matches!(
+                            r.step,
+                            Some(RefusalStep::InputDesktop | RefusalStep::ConsoleSignIn)
+                        )
+                },
+            );
+        stopped
     })?;
     if !closed {
         tracing::warn!(
@@ -1527,6 +1937,45 @@ mod tests {
     use butterpollo_session::workstation::store_app::Unsupported;
 
     #[test]
+    fn a_session_that_windows_closes_slowly_is_asked_to_end_once_more() {
+        use butterpollo_session::workstation::{
+            SessionEvidence, child::ChildSessions, provider::ProviderError,
+        };
+        struct Slow(u32, u32);
+        impl ChildDesktop for Slow {
+            fn connect(&mut self, _: u64) -> Result<ChildSessions> {
+                unreachable!()
+            }
+            fn recheck(&mut self, _: u64) -> Result<ChildSessions> {
+                unreachable!()
+            }
+            fn pinned_worker(&self, _: u64) -> Result<Option<SessionEvidence>> {
+                unreachable!()
+            }
+            fn end(&mut self, generation: u64) -> Result<()> {
+                assert_eq!(generation, 4);
+                self.1 += 1;
+                if self.1 > self.0 {
+                    Ok(())
+                } else {
+                    Err(ProviderError::Unavailable)
+                }
+            }
+        }
+        for (refused, ended, asked) in [(0, true, 1), (1, true, 2), (9, true, 10), (20, false, 11)]
+        {
+            let mut check = Slow(refused, 0);
+            let waited = std::cell::Cell::new(Duration::ZERO);
+            assert_eq!(
+                end_with_patience(&mut check, 4, |d| waited.set(waited.get() + d)),
+                ended
+            );
+            assert_eq!(waited.get(), Duration::from_secs(u64::from(asked - 1)));
+            assert_eq!(check.1, asked);
+        }
+    }
+
+    #[test]
     fn two_writers_of_one_setup_revision_have_exactly_one_winner() {
         let fixture = crate::state::test_support::Fixture::new();
         let host = &fixture.host;
@@ -1572,19 +2021,23 @@ mod tests {
     fn cleanup_preserves_the_original_failure_when_restoration_is_confirmed() {
         for closed in [false, true] {
             assert_eq!(
-                measurement_result::<()>(Err(Unavailable), closed, true),
+                measurement_result::<()>(Err(Unavailable), closed, true, false),
                 Err(MEASURE.into())
             );
             assert_eq!(
-                measurement_result::<()>(Err(Unavailable), closed, false),
+                measurement_result::<()>(Err(Unavailable), closed, false, false),
                 Err(Stopped {
                     now: RECOVER,
+                    signing_in: false,
                     after: Some(MEASURE)
                 })
             );
         }
-        assert_eq!(measurement_result(Ok(()), false, true), Err(RECOVER.into()));
-        assert_eq!(measurement_result(Ok(()), true, true), Ok(()));
+        assert_eq!(
+            measurement_result(Ok(()), false, true, false),
+            Err(RECOVER.into())
+        );
+        assert_eq!(measurement_result(Ok(()), true, true, false), Ok(()));
     }
     #[test]
     fn owner_refusals_select_the_failed_check_without_masking_uncertain_cleanup() {
@@ -1605,13 +2058,14 @@ mod tests {
             let message = reason.text();
             let proof = Err::<(), _>(reason.into_error());
             assert_eq!(
-                measurement_result(proof.clone(), false, true),
+                measurement_result(proof.clone(), false, true, false),
                 Err(message.into())
             );
             assert_eq!(
-                measurement_result(proof, true, false),
+                measurement_result(proof, true, false, false),
                 Err(Stopped {
                     now: RECOVER,
+                    signing_in: false,
                     after: Some(message)
                 }),
                 "the check's own reason comes back once the end is confirmed"
@@ -1645,31 +2099,130 @@ mod tests {
         updater.join().unwrap();
     }
 
+    fn sign_in_failure(step: RefusalStep, status: i32) -> ProviderError {
+        let mut r = RefusalReason::OwnerSignIn.at(step);
+        r.status = Some(status);
+        r.into_error()
+    }
+
     #[test]
-    fn rdp_disconnect_distinguishes_connection_and_sign_in_failures() {
-        let failure = |step, status| {
-            let mut r = RefusalReason::OwnerSignIn.at(step);
-            r.status = Some(status);
-            r.into_error()
-        };
-        let socket = failure(RefusalStep::Disconnected, 516);
-        assert_eq!(
-            sign_in_reason(&socket, || panic!("no sign-in yet")),
-            RDP_SOCKET
-        );
+    fn a_silent_start_that_windows_refuses_asks_for_the_password() {
+        let socket = sign_in_failure(RefusalStep::Disconnected, 516);
+        for asked in [false, true] {
+            assert_eq!(
+                sign_in_reason(&socket, asked, || panic!("no sign-in yet")),
+                RDP_SOCKET
+            );
+        }
         for error in [
-            failure(RefusalStep::Disconnected, 2055),
-            failure(RefusalStep::Disconnected2055, 5),
+            sign_in_failure(RefusalStep::Disconnected, 2055),
+            sign_in_failure(RefusalStep::Disconnected2055, 5),
+            // `SEC_E_NO_CREDENTIALS`.
+            sign_in_failure(
+                RefusalStep::Disconnected2055Credentials,
+                0x8009_030E_u32.cast_signed(),
+            ),
         ] {
-            assert_eq!(sign_in_reason(&error, || None), RDP_LOGON);
-            assert_eq!(sign_in_reason(&error, || Some(true)), CREDENTIAL_GUARD);
+            assert_eq!(sign_in_reason(&error, false, || None), PASSWORD);
+            assert_eq!(
+                sign_in_reason(&error, false, || Some(true)),
+                PASSWORD_EACH_TIME
+            );
+            let guard = || panic!("the password was typed, so this is another reason");
+            assert_eq!(sign_in_reason(&error, true, guard), PASSWORD_REFUSED);
         }
-        // With nothing to pass on, the message says how to sign in again.
-        for (status, says) in [(NO_CREDENTIALS, OWNER_SIGN_IN), (0x0009_0312, RDP_LOGON)] {
-            let error = failure(RefusalStep::Disconnected2055Credentials, status);
-            assert_eq!(sign_in_reason(&error, || None), says);
-            assert_eq!(sign_in_reason(&error, || Some(true)), CREDENTIAL_GUARD);
+    }
+
+    /// Each end of the question has its own sentence, and the button again.
+    #[test]
+    fn a_question_without_an_answer_says_what_happened_and_can_be_asked_again() {
+        let closed = sign_in_failure(RefusalStep::Disconnected, 7943);
+        let late = RefusalReason::OwnerSignIn.at(RefusalStep::PasswordLate);
+        let front = RefusalReason::OwnerSignIn.at(RefusalStep::PasswordFront);
+        let lock = RefusalReason::OwnerSignIn.at(RefusalStep::PasswordLocked);
+        let locked_before = RefusalReason::OwnerConsole.at(RefusalStep::InputDesktop);
+        for (error, says) in [
+            (closed.clone(), PASSWORD_CLOSED),
+            (late.into_error(), PASSWORD_LATE),
+            (front.into_error(), PASSWORD_FRONT),
+            (lock.into_error(), PASSWORD_LOCKED),
+            (locked_before.into_error(), PASSWORD_LOCKED),
+        ] {
+            let end = measurement_result::<()>(Err(error), true, true, true);
+            assert_eq!(end, Err(says.into()));
+            assert_eq!(named(says), Some("password"), "{says}");
         }
+        // Without a question nobody has closed a window.
+        let silent = measurement_result::<()>(Err(closed), true, true, false);
+        assert_ne!(silent, Err(PASSWORD_CLOSED.into()));
+    }
+
+    #[test]
+    fn only_a_press_for_it_lets_windows_ask_for_the_password() {
+        use SetupRepairKind::*;
+        assert!(may_ask(Some(AskForPassword), false));
+        assert!(!may_ask(Some(AskForPassword), true));
+        for other in [None, Some(RevalidatePolicy), Some(EnableChildSessions)] {
+            assert!(!may_ask(other, false), "{other:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_pending_question_can_open_and_a_second_press_has_to_wait() {
+        let f = crate::state::test_support::Fixture::new();
+        let host = &f.host;
+        let mut claim = claim_setup(host, None).unwrap();
+        report(&host.directory, READY);
+        assert!(claim.request_prompt(Instant::now()).is_err());
+        report(&host.directory, PASSWORD);
+        claim.request_prompt(Instant::now()).unwrap();
+        assert!(claim_setup(host, None).is_err());
+        report(&host.directory, PASSWORD_CLOSED);
+        drop(claim);
+        let mut next = claim_setup(host, None).unwrap();
+        let now = Instant::now();
+        assert!(next.request_prompt(now).is_err());
+        next.request_prompt(now + Duration::from_secs(5)).unwrap();
+    }
+
+    /// The PC's page gets the button, the device its sentence.
+    #[cfg(windows)]
+    #[test]
+    fn a_device_hears_that_the_password_is_missing_and_the_page_shows_it() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let host = &fixture.host;
+        report(&host.directory, READY);
+        let other = RefusalReason::OwnerControl.into_error();
+        assert_eq!(password_for_a_device(host, &other), None);
+        assert!(!needs_password(host));
+        assert_eq!(readiness(&host.directory), READY);
+        let refused = sign_in_failure(RefusalStep::Disconnected, 2055);
+        let said = password_for_a_device(host, &refused).unwrap();
+        assert_eq!(
+            rubylight_native_api::workstation_refusals::code_for(said),
+            Some("password_needed")
+        );
+        assert!(needs_password(host));
+
+        // The same while somebody is typing it, but not during any other check.
+        report(&host.directory, CHECKING);
+        assert!(!needs_password(host));
+        let question = host.work_setup.offered.lock().unwrap().newest.clone();
+        question.ask(Some(Asking::Windows));
+        assert!(needs_password(host));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn listener_starting_has_one_deadline_until_a_definite_result() {
+        let f = crate::state::test_support::Fixture::new();
+        let host = &f.host;
+        assert!(listener_starting(host, true));
+        *host.work_setup.listener_since.lock().unwrap() = Some(Instant::now() - RDP_PATIENCE);
+        assert!(!listener_starting(host, true));
+        assert!(!listener_starting(host, true));
+        assert!(!listener_starting(host, false));
+        assert!(listener_starting(host, true));
     }
 
     #[test]
@@ -1705,22 +2258,21 @@ mod tests {
     #[test]
     fn credential_guard_is_named_only_when_windows_refused_the_sign_in_and_it_runs() {
         use RefusalStep::*;
-        for step in [Disconnected, ExtendedDisconnect] {
-            let refused = RefusalReason::OwnerSignIn.at(step).into_error();
-            assert_eq!(sign_in_reason(&refused, || Some(true)), CREDENTIAL_GUARD);
-            for unsaid in [Some(false), None] {
-                assert_eq!(sign_in_reason(&refused, || unsaid), OWNER_SIGN_IN);
-            }
+        let reason = |error: &ProviderError, guarded: &dyn Fn() -> Option<bool>| {
+            sign_in_reason(error, false, guarded)
+        };
+        let refused = sign_in_failure(Disconnected, 2055);
+        assert_eq!(reason(&refused, &|| Some(true)), PASSWORD_EACH_TIME);
+        for unsaid in [Some(false), None] {
+            assert_eq!(reason(&refused, &|| unsaid), PASSWORD);
         }
-        for step in [ConnectTimeout, Connect] {
+        // A disconnect without a Windows logon failure cannot authorize a
+        // prompt, even on a PC known to run Credential Guard.
+        for step in [Disconnected, ExtendedDisconnect, ConnectTimeout, Connect] {
             let other = RefusalReason::OwnerSignIn.at(step).into_error();
             let asked = || panic!("nothing to ask about {step:?}");
-            assert_eq!(sign_in_reason(&other, asked), OWNER_SIGN_IN);
+            assert_eq!(reason(&other, &asked), OWNER_SIGN_IN);
         }
-        let path = Path::new("workstation-credential-guard-test");
-        report(path, CREDENTIAL_GUARD);
-        assert_eq!(blocker(path), Some(StartupBlocker::Provider));
-        report(path, DISABLED);
     }
 
     #[test]
@@ -1749,7 +2301,8 @@ mod tests {
             measurement_result::<()>(
                 Err(RefusalReason::ClipboardHistory.into_error()),
                 true,
-                true
+                true,
+                false
             ),
             Err(CLIPBOARD_HISTORY.into())
         );
@@ -1757,7 +2310,8 @@ mod tests {
             measurement_result::<()>(
                 Err(RefusalReason::ClipboardRoaming.into_error()),
                 true,
-                true
+                true,
+                false
             ),
             Err(CLIPBOARD_ROAMING.into())
         );
@@ -1765,16 +2319,27 @@ mod tests {
             measurement_result::<()>(
                 Err(RefusalReason::ClipboardPrivacy.into_error()),
                 true,
-                true
+                true,
+                false
             ),
             Err(CLIPBOARD_PRIVACY.into())
         );
         assert_eq!(
-            measurement_result::<()>(Err(RefusalReason::ChildAudio.into_error()), true, true),
+            measurement_result::<()>(
+                Err(RefusalReason::ChildAudio.into_error()),
+                true,
+                true,
+                false
+            ),
             Err(CHILD_AUDIO.into())
         );
         assert_eq!(
-            measurement_result::<()>(Err(RefusalReason::ChildDesktop.into_error()), true, true),
+            measurement_result::<()>(
+                Err(RefusalReason::ChildDesktop.into_error()),
+                true,
+                true,
+                false
+            ),
             Err(CHILD_DESKTOP.into())
         );
         let dir = std::path::Path::new("workstation-blocker-test");
@@ -1786,7 +2351,7 @@ mod tests {
         assert_eq!(blocker(dir), Some(StartupBlocker::Audio));
         report(dir, CHILD_DESKTOP);
         assert_eq!(blocker(dir), Some(StartupBlocker::Isolation));
-        report(dir, SIGN_OUT);
+        report(dir, PASSWORD);
         assert_eq!(blocker(dir), Some(StartupBlocker::Provider));
         report(dir, DISABLED);
     }
@@ -2007,6 +2572,7 @@ mod tests {
     fn a_check_whose_child_session_closes_late_leaves_the_host_free() {
         let unclosed = |after| Stopped {
             now: RECOVER,
+            signing_in: false,
             after,
         };
         for (note, result, says) in [
@@ -2088,13 +2654,13 @@ mod tests {
             Err(RECOVER.into()),
             |_| Duration::ZERO,
             || {
-                report(&host.directory, SIGN_OUT);
+                report(&host.directory, PORT_TAKEN);
                 clear_note(&host.directory, &slow_pc(1)).is_ok()
             },
-            || panic!("the setup waits for the sign-out"),
+            || panic!("the setup said something newer"),
         );
         assert!(!host.workstation_busy());
-        assert_eq!(readiness(&host.directory), SIGN_OUT);
+        assert_eq!(readiness(&host.directory), PORT_TAKEN);
     }
 
     #[test]
@@ -2119,13 +2685,13 @@ mod tests {
         };
         for _ in 0..3 {
             leave_note(host);
-            check(measurement_result(Ok(()), false, false));
+            check(measurement_result(Ok(()), false, false, false));
             assert_eq!(repeats.get(), 1);
             assert_eq!(readiness(&host.directory), MEASURE);
         }
         // A check that succeeded in between gives the next late close its own repeat.
         check(Ok(()));
-        check(measurement_result(Ok(()), false, true));
+        check(measurement_result(Ok(()), false, true, false));
         assert_eq!(repeats.get(), 2);
     }
 
@@ -2149,7 +2715,7 @@ mod tests {
                 host,
                 guard,
                 check,
-                measurement_result(Ok(()), false, false),
+                measurement_result(Ok(()), false, false, false),
                 |round| {
                     assert_eq!(checking(), round < SOON, "round {round}");
                     Duration::ZERO
@@ -2183,7 +2749,7 @@ mod tests {
                 host,
                 guard,
                 check,
-                measurement_result(Ok(()), false, false),
+                measurement_result(Ok(()), false, false, false),
                 |_| Duration::ZERO,
                 || {
                     *host.current_app.lock().unwrap() = (now == "runs").then(|| {
@@ -2211,7 +2777,7 @@ mod tests {
         /// What the check says.
         says: &'a dyn Fn(bool) -> std::result::Result<(), Stopped>,
     }
-    const PIN: &str = OWNER_SIGN_IN;
+    const SIGN_IN: &str = OWNER_SIGN_IN;
     fn person(since: i64) -> Option<SignedIn> {
         Some(SignedIn {
             since,
@@ -2234,6 +2800,16 @@ mod tests {
         says: &'a dyn Fn(bool) -> std::result::Result<(), Stopped>,
         before: &'a dyn Fn(usize),
     ) -> (usize, Vec<bool>) {
+        sit_down_as(host, true, &|| false, script, says, before)
+    }
+    fn sit_down_as<'a>(
+        host: &Shared,
+        by_hand: bool,
+        somebody_else: &dyn Fn() -> bool,
+        script: impl IntoIterator<Item = Vec<Option<SignedIn>>>,
+        says: &'a dyn Fn(bool) -> std::result::Result<(), Stopped>,
+        before: &'a dyn Fn(usize),
+    ) -> (usize, Vec<bool>) {
         let screen = Screen {
             script: script.into_iter().flatten().collect(),
             looks: Default::default(),
@@ -2248,7 +2824,9 @@ mod tests {
             host,
             guard,
             begin(host),
+            by_hand,
             &Pc {
+                somebody_else,
                 signed_in: &|| {
                     let look = screen.looks.get();
                     assert!(look < 300, "waits for ever");
@@ -2281,6 +2859,85 @@ mod tests {
     }
     const NOBODY: Option<SignedIn> = None;
 
+    /// A PC with two accounts: Anna turned Work on for her devices, and Ben sits down at it.
+    #[test]
+    fn work_never_begins_by_itself_on_the_desktop_of_somebody_else() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let host = &fixture.host;
+        let (anna, ben) = (person(7), person(8));
+        for script in [
+            vec![at_least(1, ben)],
+            vec![at_least(3, NOBODY), at_least(1, ben)],
+            vec![at_least(20, locked(8)), at_least(1, ben)],
+        ] {
+            // Before the sign-in nobody is there, and the check finds that by itself.
+            let nobody = std::cell::Cell::new(script[0][0].is_none());
+            let else_there = || !nobody.take();
+            let (_, checks) =
+                sit_down_as(host, false, &else_there, script, &needs_a_person, &|_| ());
+            assert!(!checks.contains(&true), "no session opens for Ben");
+            assert_eq!(readiness(&host.directory), NOT_THEIRS);
+            assert_eq!(setup_state(host).0, "blocked");
+        }
+        // Anna's own sign-in goes on by itself, as before.
+        let script = [at_least(3, NOBODY), at_least(1, anna)];
+        let (_, checks) = sit_down_as(host, false, &|| false, script, &needs_a_person, &|_| ());
+        assert_eq!(checks, [false, true]);
+        // And Ben can press for it himself.
+        let script = [at_least(1, ben)];
+        let (_, checks) = sit_down_as(host, true, &|| true, script, &|_| Ok(()), &|_| ());
+        assert_eq!(checks, [false]);
+        // What he pressed for before he signed in is not for whoever comes then.
+        let script = [at_least(3, NOBODY), at_least(1, ben)];
+        let (_, checks) = sit_down_as(host, true, &|| true, script, &needs_a_person, &|_| ());
+        assert_eq!(checks, [false]);
+        assert_eq!(readiness(&host.directory), NOT_THEIRS);
+    }
+
+    struct Plays;
+    impl crate::workstation::games::BackgroundGames for Plays {
+        fn check(
+            &self,
+            _: &butterpollo_session::state::Client,
+            _: &butterpollo_session::workstation::game::Game,
+        ) -> std::result::Result<(), &'static str> {
+            Ok(())
+        }
+        fn start(
+            &self,
+            _: &Shared,
+            _: crate::state::Launch,
+            _: butterpollo_session::workstation::game::Game,
+            _: (u32, u32),
+            _: &mut dyn FnMut(),
+        ) -> anyhow::Result<crate::state::Launch> {
+            anyhow::bail!("not in this test")
+        }
+        fn busy(&self) -> bool {
+            true
+        }
+    }
+
+    /// A repair of the sound changes devices that a stream or game is playing through.
+    #[test]
+    fn the_sound_is_repaired_only_while_nothing_plays() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let host = &fixture.host;
+        let _setup = claim_setup(host, None).ok().unwrap();
+        let gate = sound_is_free(host).unwrap();
+        assert!(
+            host.launch_transition.try_lock().is_err(),
+            "no stream starts in the middle of it"
+        );
+        drop(gate);
+        let starts = host.launch_transition.lock().unwrap();
+        assert!(sound_is_free(host).is_none());
+        drop(starts);
+        let game: Arc<dyn crate::workstation::games::BackgroundGames> = Arc::new(Plays);
+        assert!(host.background_games.set(game).is_ok());
+        assert!(sound_is_free(host).is_none());
+    }
+
     #[test]
     fn whoever_signs_in_after_the_host_started_gets_one_check() {
         let fixture = crate::state::test_support::Fixture::new();
@@ -2291,9 +2948,9 @@ mod tests {
         let (looks, checks) = sit_down(host, script(), &needs_a_person, &|_| ());
         assert_eq!(checks, [false, true]);
         assert_eq!(looks, 6 + up, "a moment after the sign-in, not at it");
-        // Whatever that check finds is the last word: a sign-in with a PIN, child sessions
+        // Whatever that check finds is the last word: a sign-in that Windows refused, child sessions
         // still off, a session nobody can confirm.
-        for word in [PIN, PARENT, MEASURE, OWNER_PLAYBACK] {
+        for word in [SIGN_IN, PARENT, MEASURE, OWNER_PLAYBACK] {
             let says = |by_itself| Err(if by_itself { word } else { PARENT }.into());
             let (_, checks) = sit_down(host, script(), &says, &|_| ());
             assert_eq!(checks, [false, true], "{word}");
@@ -2307,17 +2964,16 @@ mod tests {
         let host = &fixture.host;
         // Locking, unlocking or signing out later changes nothing about it.
         for then in [person(7), locked(7), NOBODY, person(8)] {
-            for first in [person(7), locked(7)] {
-                for word in [PIN, PARENT, MEASURE] {
-                    let script = [at_least(1, first), at_least(1, then)];
-                    let (looks, checks) = sit_down(host, script, &|_| Err(word.into()), &|_| ());
-                    assert_eq!((looks, checks), (1, vec![false]), "{word}");
-                }
+            for word in [SIGN_IN, PARENT, MEASURE] {
+                let script = [at_least(1, person(7)), at_least(1, then)];
+                let (looks, checks) = sit_down(host, script, &|_| Err(word.into()), &|_| ());
+                assert_eq!((looks, checks), (1, vec![false]), "{word}");
             }
         }
         // Nor when it passed, or Work is off and nobody is there.
         for (now, says) in [
             (person(7), Ok(())),
+            (locked(7), Ok(())),
             (NOBODY, Ok(())),
             (NOBODY, Err(DISABLED)),
         ] {
@@ -2325,6 +2981,126 @@ mod tests {
             let (looks, checks) = sit_down(host, [at_least(1, now)], &says, &|_| ());
             assert_eq!((looks, checks), (1, vec![false]));
         }
+    }
+
+    /// Windows names the person before their desktop is up. Work stayed off until somebody pressed
+    /// "Check again".
+    #[test]
+    fn a_host_that_starts_in_the_middle_of_a_sign_in_checks_once_more() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let host = &fixture.host;
+        let run = |by_hand, says: &dyn Fn(bool) -> std::result::Result<(), Stopped>| {
+            let script = [at_least(1, person(7))];
+            sit_down_as(host, by_hand, &|| false, script, says, &|_| ())
+        };
+        let refused = |step| {
+            measurement_result(
+                Err(RefusalReason::OwnerConsole.at(step).into_error()),
+                true,
+                true,
+                false,
+            )
+        };
+        for step in [RefusalStep::LimitedUser, RefusalStep::ChildSlot] {
+            assert_eq!(run(false, &|_| refused(step)).1, [false]);
+        }
+        let early = |by_itself| {
+            if by_itself {
+                Ok(())
+            } else {
+                refused(RefusalStep::InputDesktop)
+            }
+        };
+        let (looks, checks) = run(false, &early);
+        assert_eq!((looks, checks), (1 + UP as usize + 1, vec![false, true]));
+        // Once only, and whoever pressed the button has the answer in front of them.
+        let never = |_| refused(RefusalStep::ConsoleSignIn);
+        assert_eq!(run(false, &never).1, [false, true]);
+        assert_eq!(run(true, &never).1, [false]);
+    }
+
+    /// After an update Windows signs in by itself and locks. Work stayed off until somebody
+    /// pressed "Check again".
+    #[test]
+    fn a_pc_that_starts_locked_gets_its_check_once_it_is_unlocked() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let script = [at_least(40, locked(7)), at_least(1, person(7))];
+        let (looks, checks) = sit_down(&fixture.host, script, &needs_a_person, &|_| ());
+        assert_eq!(checks, [false, true]);
+        assert_eq!(looks, 40 + UP as usize + 1);
+    }
+
+    /// What stays after a restart: the setup that the person saved with the button,
+    /// whatever the check said then. The next host begins with it.
+    #[test]
+    fn work_that_was_turned_on_is_still_on_for_the_next_host() {
+        use crate::state::test_support::Fixture;
+        let folder = std::fs::canonicalize(Fixture::profile()).unwrap();
+        let on = WorkstationProvisioning {
+            enabled: true,
+            ..Default::default()
+        };
+        let asks = |host: &Shared| provisioning(host).is_ok_and(|policy| policy.enabled);
+        // Kept until the end, or the folder goes with it.
+        let before = Fixture::load(folder.clone());
+        setup::save_provisioning(&before.host.directory, &on).unwrap();
+        let after = Fixture::load(folder);
+        let host = &after.host;
+        let says = |by_itself| {
+            assert!(asks(host));
+            needs_a_person(by_itself)
+        };
+        let script = [at_least(3, NOBODY), at_least(1, person(7))];
+        let (_, checks) = sit_down(host, script, &says, &|_| ());
+        assert_eq!(checks, [false, true]);
+        assert_ne!(setup_state(host).0, "blocked");
+    }
+
+    /// Setup's list of obstacles has a name for every refusal, and none where nothing is wrong.
+    #[test]
+    fn every_refusal_has_a_name_in_the_list_of_obstacles() {
+        for fine in [DISABLED, CHECKING, READY, APPS_READY] {
+            assert_eq!(named(fine), None);
+        }
+        for (reason, name) in [
+            (PASSWORD, "password"),
+            (PASSWORD_EACH_TIME, "password"),
+            (PASSWORD_REFUSED, "password"),
+            (LISTENER, "remote_desktop_listener"),
+            (RDP_SOCKET, "remote_desktop_listener"),
+            (PARENT, "second_session"),
+            (CONFIG, "setup"),
+            (NOTHING_OPENS, "programs"),
+            (PORT_TAKEN, "port"),
+            (PORT_OVERLAP, "port"),
+            (ACL, "settings_folder"),
+            (GAME_LEFT, "game_left"),
+            (RECOVER, "cleanup"),
+            (CHILD_DESKTOP, "check"),
+            (MEASURE, "check"),
+        ] {
+            assert_eq!(named(reason), Some(name), "{reason}");
+        }
+    }
+
+    #[test]
+    fn a_shared_folder_that_is_gone_is_named_and_one_that_is_there_is_not() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let folder = |id, name: &str, path| setup::SharedFolderConfig {
+            id,
+            name: name.into(),
+            path,
+            read_only: false,
+        };
+        let here = fixture.host.directory.clone();
+        let policy = WorkstationProvisioning {
+            shared_folders: vec![
+                folder(1, "Plans", here.join("gone")),
+                folder(2, "Here", here),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(missing_folders(&policy), ["Plans"]);
     }
 
     #[test]
@@ -2373,13 +3149,7 @@ mod tests {
 
     #[test]
     fn a_wait_ends_with_another_check_or_the_host() {
-        for end in [
-            "check again",
-            "work turned off",
-            "stop",
-            "restart",
-            "sign out first",
-        ] {
+        for end in ["check again", "work turned off", "stop", "restart"] {
             let fixture = crate::state::test_support::Fixture::new();
             let host = &fixture.host;
             let script = [at_least(5, NOBODY), at_least(1, person(7))];
@@ -2390,14 +3160,13 @@ mod tests {
                 match end {
                     "stop" => host.stop.store(true, Ordering::Release),
                     "restart" => host.restart.store(true, Ordering::Release),
-                    "sign out first" => host.work_setup.sign_out.store(true, Ordering::Release),
                     _ => {
                         let guard = claim_setup(host, None).ok().unwrap();
                         let check = begin(host);
                         let says = if end == "work turned off" {
                             DISABLED
                         } else {
-                            PIN
+                            SIGN_IN
                         };
                         let gone = || true;
                         let pause = |_| Duration::ZERO;
@@ -2507,7 +3276,7 @@ mod tests {
             script,
             &|by_itself| {
                 let bind = IpAddr::from([127, 0, 0, 1]);
-                install(host, bind, Arc::new(NoBrowser), false, by_itself)
+                install(host, bind, Arc::new(NoBrowser), false, by_itself, false)
             },
             &|_| (),
         );

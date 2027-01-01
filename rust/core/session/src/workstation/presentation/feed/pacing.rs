@@ -94,6 +94,7 @@ const QUIET_LOOK: Duration = Duration::from_millis(250);
 pub(super) struct Pacing {
     pub(super) format: StreamFormat,
     governor: WorkstationGovernor,
+    custom: bool,
     cadence: Cadence,
     origin: Instant,
     last_tick: Instant,
@@ -115,6 +116,7 @@ impl Pacing {
         Self {
             format,
             governor,
+            custom: false,
             decision,
             origin,
             last_tick: origin,
@@ -125,6 +127,31 @@ impl Pacing {
             discontinuous: false,
             service: None,
             poll_due: None,
+        }
+    }
+
+    fn set_choices(&mut self, choices: UserChoices) {
+        self.custom = true;
+        self.governor.set_choices(choices);
+        self.decision = self.governor.current_decision();
+    }
+
+    fn video_limits(&self) -> rubylight_native_api::workstation::VideoLimits {
+        use rubylight_native_api::workstation::{VideoLimits, VideoProfile};
+        let profile = if self.custom {
+            VideoProfile::Custom
+        } else {
+            match self.governor.profile() {
+                Profile::Balanced => VideoProfile::Balanced,
+                Profile::ProtectLocalGaming => VideoProfile::ProtectLocalGaming,
+                Profile::WorkstationPriority => VideoProfile::WorkstationPriority,
+                Profile::Custom(_) => VideoProfile::Custom,
+            }
+        };
+        VideoLimits {
+            profile,
+            target_fps: self.decision.target_fps,
+            target_bitrate_kbps: self.decision.target_bitrate_kbps,
         }
     }
 
@@ -285,8 +312,7 @@ impl<S: WindowSource> Feed<S> {
     /// Apply only this stream's explicit choices, preserving negotiated caps.
     pub fn set_choices(&mut self, choices: UserChoices) -> Result<(), CoordinatorError> {
         let pacing = self.pacing.as_mut().ok_or_else(stale)?;
-        pacing.governor.set_choices(choices);
-        pacing.decision = pacing.governor.current_decision();
+        pacing.set_choices(choices);
         Ok(())
     }
 
@@ -360,6 +386,13 @@ impl<S: WindowSource> Feed<S> {
         sample: Sample,
         limit: u32,
     ) -> Result<Tick, CoordinatorError> {
+        // Read a cached worker count only once a minute, outside the coordinator lock.
+        if let (Some(rates), Some(pacing)) = (&mut self.rates, &self.pacing)
+            && rates.due(pacing.last_tick)
+        {
+            let updates = self.source.as_ref().and_then(WindowSource::windows_updates);
+            rates.report(pacing.last_tick, updates, pacing.target_fps());
+        }
         // Before the lock: the window's input may be using the same pipe.
         let arrived = match &mut self.source {
             Some(source) if self.pending.is_none() => {
@@ -379,6 +412,12 @@ impl<S: WindowSource> Feed<S> {
             // A synchronous control block can outlast the next deadline.
             // Observe the live clock after waiting for the coordinator.
             let now = clock();
+            if self.rates.is_none()
+                && host.presentation_target()
+                    == Some(crate::workstation::PresentationTarget::Desktop)
+            {
+                self.rates = Some(super::rates::Rates::new(now));
+            }
             pacing.record(now, sample)?;
             if !polling {
                 pacing.hear(arrived, wanted);
@@ -396,7 +435,10 @@ impl<S: WindowSource> Feed<S> {
                     service_time: None,
                 });
             }
-            (now, polling, pacing.decision.target_bitrate_kbps.min(limit))
+            let mut limits = pacing.video_limits();
+            limits.target_bitrate_kbps = limits.target_bitrate_kbps.min(limit);
+            host.video_limits = Some((self.surface.publisher.id, limits));
+            (now, polling, limits.target_bitrate_kbps)
         };
         // No wait or external call since validate_live above. The tick
         // already retires a failed feed, including a failed worker poll.
@@ -433,6 +475,34 @@ mod tests {
     use super::*;
 
     const MS: Duration = Duration::from_millis(1);
+
+    #[test]
+    fn video_limits_report_the_accepted_rate_and_profile_after_caps() {
+        use rubylight_native_api::workstation::VideoProfile;
+        let format = StreamFormat::new(60_000, 30_000, false).unwrap();
+        let mut pacing = Pacing::new(format, Instant::now());
+        assert_eq!(pacing.video_limits().profile, VideoProfile::Balanced);
+        pacing.governor.set_profile(Profile::ProtectLocalGaming);
+        pacing.decision = pacing.governor.current_decision();
+        assert_eq!(
+            pacing.video_limits().profile,
+            VideoProfile::ProtectLocalGaming
+        );
+        pacing.set_choices(UserChoices {
+            max_fps: Some(120),
+            max_bitrate_kbps: Some(18_000),
+            ..Default::default()
+        });
+        let limited = pacing.video_limits();
+        assert_eq!(limited.profile, VideoProfile::Custom);
+        assert_eq!(limited.target_fps, 60);
+        assert_eq!(limited.target_bitrate_kbps, 18_000);
+        pacing.set_choices(UserChoices {
+            max_fps: Some(50),
+            ..Default::default()
+        });
+        assert_eq!(pacing.video_limits().target_fps, 50);
+    }
 
     /// Lets a loop that wakes every millisecond attend to a window which has a new picture
     /// at each of `pictures`, and says so if it `tells`. Returns the times of its looks and

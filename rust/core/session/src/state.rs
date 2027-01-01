@@ -652,6 +652,14 @@ impl PairedState {
     pub fn save(&self, path: &Path) -> Result<()> {
         self.write_in_order(path, self.next_revision())
     }
+    /// An intervening save (including a rename undone before the next
+    /// timer tick) invalidates a local question about a paired device.
+    pub fn watch_pairing(&self) -> impl Fn() -> bool + use<> {
+        let saves = self.saves.clone();
+        let revision = saves.taken.load(std::sync::atomic::Ordering::Acquire);
+        move || saves.taken.load(std::sync::atomic::Ordering::Acquire) == revision
+    }
+
     fn next_revision(&self) -> u64 {
         self.saves
             .taken

@@ -1537,5 +1537,10 @@
     "source": "Ez a számítógép mérte az eszköz jelentései alapján. Semmit sem küldött el sehová.",
     "promise": "A módosítás a következő streamtől korlátozza a bitrátát itt: {device}. További néhány este után a Rubylight ellenőrzi, hogy segített-e."
   },
-  "mcp_troubleshooting_enabled": "MI-asszisztens keresheti a streamelési hibákat"
+  "mcp_troubleshooting_enabled": "MI-asszisztens keresheti a streamelési hibákat",
+  "work_password": {
+    "title": "A Windowsnak szüksége van a jelszavára",
+    "text": "A Rubylight egy második asztalt nyit meg ezen a gépen. A Windows a saját ablakában kéri a jelszót.",
+    "button": "Jelszó megadása"
+  }
 }

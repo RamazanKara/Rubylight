@@ -94,6 +94,65 @@ fn an_entry_removed_during_the_tree_check_is_told_from_other_errors() -> Result<
     Ok(())
 }
 #[test]
+fn recovery_keeps_the_program_and_its_folder_in_place_until_spawn() -> Result<()> {
+    use std::fs;
+    let root = tempfile::tempdir()?;
+    let install = root.path().join("custom install");
+    fs::create_dir(&install)?;
+    let host = install.join("butterpollo.exe");
+    fs::copy(std::env::current_exe()?, &host)?;
+    let moved_file = root.path().join("moved.exe");
+    let moved_dir = root.path().join("moved");
+    let replacement = root.path().join("replacement");
+    fs::write(&replacement, b"fixture")?;
+    let in_place = |path: &Path| -> Result<()> {
+        assert!(fs::rename(path, &moved_file).is_err(), "host moved");
+        assert!(fs::rename(&install, &moved_dir).is_err(), "folder moved");
+        assert!(fs::rename(&replacement, path).is_err(), "host replaced");
+        assert!(fs::OpenOptions::new().write(true).open(path).is_err());
+        Ok(())
+    };
+    let mut child = security::with_checked_program(
+        &host,
+        |path| {
+            in_place(path)?;
+            require_matching_host(file_version(path).as_deref())
+        },
+        |path| {
+            in_place(path)?;
+            let mut command = recovery_command(path, &install)?;
+            let path = command
+                .get_envs()
+                .find(|(name, _)| *name == "PATH")
+                .unwrap()
+                .1
+                .unwrap();
+            let paths = std::env::split_paths(path).collect::<Vec<_>>();
+            assert_eq!(paths.len(), 2);
+            assert_eq!(paths[0], paths[1].join("System32"));
+            Ok(command.arg("--list").spawn()?)
+        },
+    )?;
+    assert!(
+        wait_for_exit(&mut child, Duration::from_secs(30))?
+            .unwrap()
+            .success()
+    );
+    // Setup can remove the package as soon as the task ends.
+    fs::rename(&host, &moved_file)?;
+    fs::rename(&replacement, &moved_file)?;
+    fs::rename(&install, &moved_dir)?;
+    Ok(())
+}
+
+#[test]
+fn an_old_or_missing_host_is_never_started_for_audio_recovery() {
+    assert!(require_matching_host(None).is_err());
+    assert!(require_matching_host(Some("8.3.1")).is_err());
+    assert!(require_matching_host(Some(env!("CARGO_PKG_VERSION"))).is_ok());
+}
+
+#[test]
 fn setup_loads_no_dll_planted_beside_it() -> Result<()> {
     // setup.exe runs elevated from Downloads: a DLL it imports that is not
     // a KnownDLL would be loaded from beside it first. These are the

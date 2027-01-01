@@ -73,6 +73,12 @@ threads-required = "num-test-threads"
 filter = 'test(=gamepad_thread::tests::audio_lifecycle::idle_reports_fast_path_skips_mutexes_and_audio_input_wakes_outside_poll_interval)'
 threads-required = "num-test-threads"
 
+# Twelve screen changes at once, each with two threads and real limits of 300 ms to 2 s: on a full
+# PC a request ran out of time before its thread had a turn.
+[[profile.default.overrides]]
+filter = 'test(=screen_change::worker::tests::whatever_comes_whenever_the_last_word_wins)'
+threads-required = "num-test-threads"
+
 # Background game sound older than 50 ms is left out, and these three count what arrives: on a full
 # PC the test and the worker wait their turn longer than that, and rightly less sound arrives.
 [[profile.default.overrides]]

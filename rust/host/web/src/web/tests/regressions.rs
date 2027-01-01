@@ -894,3 +894,50 @@ async fn startup_is_hidden_for_an_isolated_host_and_writes_need_csrf() {
         assert!(refused["error"].as_str().unwrap().contains("CSRF"));
     }
 }
+
+#[cfg(any(windows, target_os = "linux"))]
+#[tokio::test]
+async fn ask_for_password_rejects_remote_lan_and_basic_auth() {
+    use axum::{Extension, body::Body, http::Request};
+    use tower::ServiceExt;
+    let f = Fixture::new();
+    signed_up(&f);
+    let session = log_in(&f).await;
+    for (remote, basic, forwarded) in [
+        (true, true, false),
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
+        let mut connection = f.connection(true);
+        if remote {
+            connection.peer = "192.168.1.50:54321".parse().unwrap();
+        }
+        let mut request =
+            Request::post("/api/workstations").header(header::CONTENT_TYPE, "application/json");
+        if forwarded {
+            request = request.header("Forwarded", "for=192.0.2.1");
+        }
+        request = if basic {
+            request.header(header::AUTHORIZATION, "Basic dXNlcjpwYXNzd29yZDE=")
+        } else {
+            request
+                .header(
+                    header::AUTHORIZATION,
+                    format!("Bearer {}", session["access_token"].as_str().unwrap()),
+                )
+                .header("X-CSRF-Token", session["csrf_token"].as_str().unwrap())
+        };
+        let body = json!({"action":"repair", "repair_id":"ask_for_password"});
+        let response = router(f.host.clone())
+            .layer(Extension(connection))
+            .oneshot(request.body(Body::from(body.to_string())).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::FORBIDDEN,
+            "{remote} {basic} {forwarded}"
+        );
+    }
+}

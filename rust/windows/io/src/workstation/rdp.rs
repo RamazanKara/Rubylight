@@ -7,7 +7,7 @@ use butterpollo_session::workstation::supervisor::RefusalStep;
 use std::mem::{offset_of, size_of};
 use windows::{
     Win32::{
-        Foundation::{ERROR_INSUFFICIENT_BUFFER, NO_ERROR, WIN32_ERROR},
+        Foundation::{ERROR_FILE_NOT_FOUND, ERROR_INSUFFICIENT_BUFFER, NO_ERROR, WIN32_ERROR},
         NetworkManagement::IpHelper::*,
         Networking::WinSock::{AF_INET, AF_INET6},
         System::{Registry::*, Services::*},
@@ -16,13 +16,31 @@ use windows::{
 };
 
 const PORT: u16 = 3389;
+/// Windows' own switch: 1 refuses connections.
+pub(super) const SWITCH_KEY: PCWSTR = w!(r"SYSTEM\CurrentControlSet\Control\Terminal Server");
+pub(super) const SWITCH: PCWSTR = w!("fDenyTSConnections");
+
+const POLICY: PCWSTR = w!(r"SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services");
+
+/// The same switch as a policy, which Windows goes by instead. `None`: none is set.
+pub fn policy() -> Option<u32> {
+    optional(POLICY, SWITCH).ok().flatten()
+}
 
 pub(super) fn setting(key: PCWSTR, name: PCWSTR) -> Result<u32> {
+    optional(key, name)?.context("missing Windows setting")
+}
+
+fn effective(key: PCWSTR, name: PCWSTR) -> Result<u32> {
+    optional(POLICY, name)?.map_or_else(|| setting(key, name), Ok)
+}
+
+fn optional(key: PCWSTR, name: PCWSTR) -> Result<Option<u32>> {
     let mut value = 0u32;
     let mut size = size_of::<u32>() as u32;
     // SAFETY: Both strings are static and the buffer is the size of one DWORD.
     unsafe {
-        RegGetValueW(
+        let result = RegGetValueW(
             HKEY_LOCAL_MACHINE,
             key,
             name,
@@ -30,10 +48,13 @@ pub(super) fn setting(key: PCWSTR, name: PCWSTR) -> Result<u32> {
             None,
             Some((&raw mut value).cast()),
             Some(&mut size),
-        )
-        .ok()?;
+        );
+        if result == ERROR_FILE_NOT_FOUND {
+            return Ok(None);
+        }
+        result.ok()?;
     }
-    Ok(value)
+    Ok(Some(value))
 }
 
 /// Windows' service or its listener isn't there yet, and nothing else is in the way.
@@ -54,22 +75,22 @@ pub fn may_come_up(error: &anyhow::Error) -> bool {
 
 /// The service PID alone cannot tell which DLL Windows is configured to host.
 /// RegGetValueW expands REG_EXPAND_SZ. Never load the configured DLL or
-/// resolve its path on disk. Unknown settings leave the usual checks in place.
+/// resolve its path on disk. An unknown setting cannot prove this is the Windows service.
 pub fn replacement_configured() -> bool {
     let Some(value) = crate::steam::registry_string(
         HKEY_LOCAL_MACHINE,
         r"SYSTEM\CurrentControlSet\Services\TermService\Parameters",
         "ServiceDll",
     ) else {
-        return false;
+        return true;
     };
-    crate::os_helpers::system_directory().is_ok_and(|dir| replacement(&value, &dir))
+    crate::os_helpers::system_directory().map_or(true, |dir| replacement(&value, &dir))
 }
 
 fn replacement(value: &str, system: &std::path::Path) -> bool {
     let value = value.trim().trim_matches('"').replace('/', r"\");
     let path = value.strip_prefix(r"\\?\").unwrap_or(&value);
-    std::path::Path::new(path).is_absolute()
+    !value.eq_ignore_ascii_case("termsrv.dll")
         && !path.eq_ignore_ascii_case(&system.join("termsrv.dll").to_string_lossy())
 }
 
@@ -179,12 +200,14 @@ fn inspect(
 /// Require NLA and a loopback listener owned by the Windows Remote Desktop service.
 pub fn check() -> Result<()> {
     ensure!(
-        setting(
-            w!(r"SYSTEM\CurrentControlSet\Control\Terminal Server"),
-            w!("fDenyTSConnections")
+        !replacement_configured(),
+        at(
+            RefusalStep::RemoteDesktopService,
+            "cannot verify the Windows Remote Desktop service"
         )
-        .context(RefusalStep::RemoteDesktopOff)?
-            == 0,
+    );
+    ensure!(
+        effective(SWITCH_KEY, SWITCH).context(RefusalStep::RemoteDesktopOff)? == 0,
         at(RefusalStep::RemoteDesktopOff, "Remote Desktop is disabled")
     );
     let key = w!(r"SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp");
@@ -196,7 +219,7 @@ pub fn check() -> Result<()> {
         )
     );
     ensure!(
-        setting(key, w!("UserAuthentication")).context(RefusalStep::RemoteDesktopNla)? == 1,
+        effective(key, w!("UserAuthentication")).context(RefusalStep::RemoteDesktopNla)? == 1,
         at(
             RefusalStep::RemoteDesktopNla,
             "network level authentication is required"
@@ -246,12 +269,17 @@ mod tests {
         for value in [
             r"D:\WINDOWS\system32\TermSrv.DLL",
             r"\\?\D:\Windows\System32\termsrv.dll",
-            "",
             "termsrv.dll",
         ] {
             assert!(!replacement(value, system));
         }
-        for value in [r"D:\Windows\System32\TermWrap.dll", r"D:\Other\termsrv.dll"] {
+        for value in [
+            "other.dll",
+            r".\termsrv.dll",
+            "",
+            r"D:\Windows\System32\TermWrap.dll",
+            r"D:\Other\termsrv.dll",
+        ] {
             assert!(replacement(value, system));
         }
     }

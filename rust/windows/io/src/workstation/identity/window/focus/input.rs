@@ -1,6 +1,8 @@
 //! Window-addressed input inside the supervised child. A focus transition
 //! never redirects a release to the new foreground window.
 
+mod desktop;
+
 use super::dropdown::DropDown;
 use super::keys::{Control, Message, Modifiers, SharedKeys, key};
 use super::pointer::Pointer;
@@ -381,6 +383,8 @@ fn release_pen_with<C, E>(
     outcome
 }
 
+type ApprovedWindow = Box<dyn Fn(&BoundWindow) -> bool + Send>;
+
 /// Shares the capture's process and worker pins. Keyboard and mouse use
 /// window-addressed Win32 messages; native stylus uses one lazily-created
 /// child-session `PT_PEN` synthetic pointer device destroyed on release/drop.
@@ -389,6 +393,7 @@ pub struct WindowInput {
     held: Vec<Held>,
     shared: SharedKeys,
     desktop_origin: Option<(i32, i32)>,
+    approved: Option<ApprovedWindow>,
     // Raw `HSYNTHETICPOINTERDEVICE` stored as `usize` because `WindowInput`
     // implements `Endpoint: Send` while strictly enforcing single-thread access.
     pen_device: Option<usize>,
@@ -476,6 +481,7 @@ impl BoundWindow {
             held: vec![],
             shared: SharedKeys::default(),
             desktop_origin: None,
+            approved: None,
             pen_device: None,
             pen_state: PenState::default(),
             pen_target: None,
@@ -562,7 +568,17 @@ impl WindowInput {
         Ok(())
     }
 
+    /// Follow changes of focus only among approved instances. A shell window
+    /// or an arbitrary program in the same child is never a substitute.
+    pub fn restrict_to(mut self, approved: impl Fn(&BoundWindow) -> bool + Send + 'static) -> Self {
+        self.approved = Some(Box::new(approved));
+        self
+    }
+
     fn check(&self) -> Result<()> {
+        if let Some(approved) = &self.approved {
+            ensure!(approved(&self.window), InputStop::NotInFront);
+        }
         ensure!(!self.retired && self.thread == std::thread::current().id());
         self.window.recheck().context(InputStop::WindowChanged)?;
         self.window.worker.require_supervised_child()

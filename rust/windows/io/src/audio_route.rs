@@ -24,6 +24,7 @@ mod steam_driver;
 #[cfg(test)]
 mod tests;
 mod watch;
+pub mod work;
 pub mod workstation;
 
 #[cfg(test)]

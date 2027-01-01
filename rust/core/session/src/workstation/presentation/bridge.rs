@@ -292,6 +292,8 @@ enum Request {
     },
     OpenInput {
         image: u64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        whole_desktop: bool,
     },
     SendInput {
         stream: u64,
@@ -396,6 +398,8 @@ enum Reply {
     Idle {},
     Captured {
         age_ns: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        windows_updates: Option<u64>,
     },
     Pending {
         image: u64,
@@ -471,6 +475,7 @@ struct Exchange<P> {
     sequence: u64,
     pending: Option<u64>,
     captured: Option<u64>,
+    windows_updates: Option<u64>,
     last_picture: Option<u64>,
     next: NextPicture,
     // Consumed once after the exact authenticated SendInput reply. Any
@@ -685,7 +690,11 @@ impl<P: Port> Exchange<P> {
         self.await_news();
         match reply {
             Reply::Idle {} => Ok(None),
-            Reply::Captured { age_ns } => {
+            Reply::Captured {
+                age_ns,
+                windows_updates,
+            } => {
+                self.windows_updates = windows_updates;
                 // Instant has no cross-process representation. The capture
                 // predates the worker observation by exactly age_ns. The
                 // request start is a conservative lower bound on that
@@ -762,7 +771,14 @@ impl<P: Port + Send + 'static> WindowSource for Remote<P> {
     }
 
     fn open_input(&mut self) -> Result<Option<Box<dyn super::feed::input::Endpoint>>> {
-        input::open(&self.exchange)
+        self.open_input_for(false)
+    }
+
+    fn open_input_for(
+        &mut self,
+        whole_desktop: bool,
+    ) -> Result<Option<Box<dyn super::feed::input::Endpoint>>> {
+        input::open(&self.exchange, whole_desktop)
     }
 
     fn observe_target(&mut self, target: InputTarget) -> Result<TargetObservation> {
@@ -794,6 +810,10 @@ impl<P: Port + Send + 'static> WindowSource for Remote<P> {
             worker.await_news();
             Ok(())
         })
+    }
+
+    fn windows_updates(&self) -> Option<u64> {
+        self.exchange.lock().ok()?.as_ref()?.windows_updates
     }
 
     fn arrived(&mut self) -> Result<Option<bool>> {
@@ -870,6 +890,7 @@ pub(in crate::workstation) fn connect<P: Port + Send + 'static>(
         sequence: 0,
         pending: None,
         captured: None,
+        windows_updates: None,
         last_picture: None,
         next: NextPicture::None,
         input_checked: false,

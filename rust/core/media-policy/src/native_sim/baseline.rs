@@ -450,3 +450,47 @@ fn shared_bar_counts_hidden_and_distinguishes_slow_from_uneven() {
     assert_eq!(native.scores(&today, 10_000), [3, 3, 60_001, 1, 1, 21_000]);
     assert_eq!(native.hitches(), 1);
 }
+
+/// Use the same 64-sample horizon as encoder_backlog. Its production
+/// overlap rule uses the minimum. Here the slow tail gates only raises.
+#[test]
+fn slow_encoder_holds_a_climb_but_never_a_cut() {
+    use crate::{native_budget::Pictures, stream_settings::Negotiated};
+    use rubylight_wire::native_budget::{Budget, Path};
+    use std::time::{Duration, Instant};
+    let mode = Negotiated {
+        bitrate_kbps: 75_000,
+        fps: 60,
+        packet_size: 1392,
+        ..Default::default()
+    };
+    let period = crate::reconfigure::Mode::of(&mode).period();
+    for seed in 0..8 {
+        let mut rng = super::Rng::new(seed + 556);
+        let mut samples = (0..64)
+            .map(|_| 8_000 + rng.below(4_000))
+            .collect::<Vec<_>>();
+        let mut policy = Pictures::new(&mode, Instant::now());
+        let mut send = Budget::new(0);
+        policy.weight(0, 1);
+        let mut tick = |now, mbps: u64, service| {
+            let path = Path {
+                measured_bps: mbps * 1_000_000,
+                ..Path::default()
+            };
+            send.feedback(now, path);
+            policy.tick(&mut send, now, path, service);
+            policy.kbps(0)
+        };
+        let start = tick(0, 45, Duration::ZERO);
+        samples[..4].fill(20_000);
+        let p95 = |xs: &[u64]| Duration::from_micros(percentile(xs.to_vec(), 95));
+        assert_eq!(tick(50_000, 150, p95(&samples)), start);
+        let cut = tick(100_000, 20, p95(&samples));
+        assert!(cut < start);
+        samples[0] = 8_000;
+        assert!(tick(150_000, 150, p95(&samples)) > cut);
+        assert!(tick(200_000, 20, period) < start);
+        assert!(tick(250_000, 150, period) > cut);
+    }
+}

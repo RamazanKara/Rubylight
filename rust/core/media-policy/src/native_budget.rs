@@ -379,7 +379,9 @@ impl Pictures {
 
     /// Tick with the measured total path rate. The same link and congestion algorithms
     /// as a single stream constrain the aggregate, before dividing it among tracks.
-    pub fn tick(&mut self, send: &mut Budget, now_us: u64, path: Path) {
+    /// Supply the worst encoder's recent 95th percentile of service time
+    /// at this cadence. Zero means no samples yet.
+    pub fn tick(&mut self, send: &mut Budget, now_us: u64, path: Path, encode_p95: Duration) {
         let at = self.base + Duration::from_micros(now_us);
         let rtt = Duration::from_micros(path.rtt_us);
         self.fec.tick(at, self.packets);
@@ -422,7 +424,7 @@ impl Pictures {
         } else {
             bound
         };
-        if path.measured_bps == 0 {
+        if path.measured_bps == 0 || encode_p95 > self.period {
             ceiling = ceiling.min(self.kbps);
         }
         // Where four parity shards per track dominate, even 100% parity
@@ -522,7 +524,7 @@ mod tests {
                 ..Path::default()
             };
             send.feedback(0, path);
-            p.tick(&mut send, 0, path);
+            p.tick(&mut send, 0, path, Duration::ZERO);
             assert_eq!(send.pace(), expected);
         }
     }
@@ -703,11 +705,11 @@ mod tests {
                 ..Path::default()
             };
             send.feedback(0, path);
-            p.tick(&mut send, 0, path);
+            p.tick(&mut send, 0, path, Duration::ZERO);
             assert_eq!(p.kbps(0), mode.bitrate_kbps);
             path.reader_stalled = true;
             send.feedback(50_000, path);
-            p.tick(&mut send, 50_000, path);
+            p.tick(&mut send, 50_000, path, Duration::ZERO);
             assert!(u64::from(p.kbps(0)) * 1000 < send.receiver_bps(p.datagram));
         }
     }
@@ -733,7 +735,7 @@ mod tests {
         );
         send.set_pace(50_000_000);
         p.reset(&mut send, 1_000_000, &mode);
-        p.tick(&mut send, 1_008_000, Path::default());
+        p.tick(&mut send, 1_008_000, Path::default(), Duration::ZERO);
         assert!(p.kbps(0) <= 25_000 && send.pace() <= 50_000_000);
         assert!(send.pace() > 0);
     }

@@ -647,7 +647,8 @@ impl Run {
             run.hear(now);
             if now % 8_000 == 0 {
                 let pipe = &mut run.pipe[0];
-                run.policy.tick(&mut pipe.send, now, pipe.path);
+                run.policy
+                    .tick(&mut pipe.send, now, pipe.path, std::time::Duration::ZERO);
             }
             run.admit(now);
             if now < case.end() {

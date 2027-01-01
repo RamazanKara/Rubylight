@@ -207,6 +207,7 @@ pub(super) async fn maintain(service: Arc<Service>) {
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     loop {
         tick.tick().await;
+        service.sessions.expire(false);
         let now = service.h.page_revisions();
         let due = safety.elapsed() >= Duration::from_secs(30);
         let cached = !service.publisher.cache.lock().unwrap().is_empty();

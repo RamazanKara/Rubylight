@@ -144,7 +144,7 @@ impl Sink for Active {
             reason::MOVED
         } else if failed {
             reason::ENCODER
-        } else if state.ending {
+        } else if state.ending && state.lost.is_none() {
             reason::ASKED
         } else {
             reason::GONE
@@ -156,6 +156,11 @@ impl Sink for Active {
                 .is_some_and(|active| std::ptr::eq(active.as_ref(), self))
         {
             link.output.end_stream();
+            if self.session.get().is_none() {
+                // Refused at the last PLAY gate. No track ever started.
+                *link.active.lock().unwrap() = None;
+                return;
+            }
             for track in state
                 .answer
                 .tracks
@@ -196,6 +201,9 @@ impl Sink for Active {
     }
 
     fn audio(&self, data: &[u8], when: Instant, position: u64) -> Result<()> {
+        let Some(session) = self.session().filter(|s| !s.stopping()) else {
+            return Ok(());
+        };
         let (link, a) = {
             let state = self.state.lock().unwrap();
             let Some(link) = state.link.upgrade().filter(|l| l.live() && !state.ending) else {
@@ -219,7 +227,7 @@ impl Sink for Active {
             data,
         );
         let mut state = self.state.lock().unwrap();
-        if state.on(&link) && link.live() && !state.ending {
+        if state.on(&link) && !session.stopping() && link.live() && !state.ending && link.viewer() {
             result?;
             if !state.sounding {
                 state.sounding = true;
@@ -394,7 +402,13 @@ impl Sink for Active {
             || !s.stopping() && link.live() && self.state.lock().unwrap().sending(&link, track),
         );
         let mut state = self.state.lock().unwrap();
-        if state.sending(&link, track) && link.live() && result? && !state.ready {
+        if state.sending(&link, track)
+            && !s.stopping()
+            && link.live()
+            && link.viewer()
+            && result?
+            && !state.ready
+        {
             state.ready = true;
             link.notify(Urgent::TrackReady {
                 track: track.id,

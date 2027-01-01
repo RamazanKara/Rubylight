@@ -188,6 +188,55 @@ fn exercise(percent: u32) {
     );
 }
 
+#[test]
+fn native_stream_picture_batches_stay_on_the_proven_port_until_confirmation() {
+    use rubylight_wire::native_budget::Class;
+    let (host, control, pictures) = (socket(), socket(), socket());
+    let peer = |socket: &UdpSocket| socket.local_addr().unwrap();
+    let keys = |role, peer| connection(Zeroizing::new([45; 32]), MediaSuite::Aes128Gcm, role, peer);
+    let (sealer, _) = keys(StreamRole::Host, peer(&control));
+    let (_, mut receiver) = keys(StreamRole::Client, peer(&host));
+    let out = Output::new(Socket::new(host).unwrap(), peer(&control), sealer);
+    out.configure(80_000, 256, Duration::from_millis(16));
+    let probe = dg::Path {
+        step: dg::Step::Probe,
+        class: dg::Class::Pictures,
+        token: [0; 16],
+    };
+    out.path(peer(&pictures), probe).unwrap();
+    let mut packet = [0; dg::FIRST_DATAGRAM];
+    let n = pictures.recv(&mut packet).unwrap();
+    let opened = receiver.open(&mut packet[..n]).unwrap();
+    let (_, Part::Path(challenge)) = Part::decode(opened.part, Side::Host).unwrap() else {
+        panic!("missing challenge")
+    };
+    let mut confirm = dg::Path {
+        step: dg::Step::Confirm,
+        ..challenge
+    };
+    confirm.token[0] ^= 1;
+    assert!(out.path(peer(&pictures), confirm).is_err());
+    let batches = |expected: &UdpSocket| {
+        for class in [Class::Picture, Class::Parity, Class::Resend] {
+            let mut data = [0; dg::FIRST_DATAGRAM];
+            out.send(class, 1, 1, &mut data).unwrap();
+            let mut received = [0; dg::FIRST_DATAGRAM];
+            assert_eq!(expected.recv(&mut received).unwrap(), data.len());
+            assert_eq!(received, data);
+        }
+    };
+    batches(&control);
+    confirm.token = challenge.token;
+    out.path(peer(&pictures), confirm).unwrap();
+    let n = pictures.recv(&mut packet).unwrap();
+    let opened = receiver.open(&mut packet[..n]).unwrap();
+    assert!(
+        matches!(Part::decode(opened.part, Side::Host), Some((_, Part::Path(p))) if p.step == dg::Step::Moved)
+    );
+    assert!(out.path(peer(&socket()), probe).is_err());
+    batches(&pictures);
+}
+
 #[tokio::test]
 async fn native_stream_picture_socket_requires_sealed_challenge_on_paired_connection() {
     use crate::{identity, listen};
@@ -286,11 +335,23 @@ async fn native_stream_picture_socket_requires_sealed_challenge_on_paired_connec
     pictures.send_to(&probe, address).await.unwrap();
     let challenge = get(receive(vec![0; 1200]).await);
     assert_eq!(challenge.step, dg::Step::Challenge);
+    let silent = || async {
+        let mut packet = [0; dg::FIRST_DATAGRAM];
+        assert!(
+            tokio::time::timeout(Duration::from_millis(80), pictures.recv(&mut packet))
+                .await
+                .is_err()
+        );
+    };
     pictures.send_to(&probe, address).await.unwrap();
+    silent().await;
+    let mut wrong = challenge.token;
+    wrong[0] ^= 1;
     pictures
-        .send_to(&seal(dg::Step::Confirm, [3; 16]), address)
+        .send_to(&seal(dg::Step::Confirm, wrong), address)
         .await
         .unwrap();
+    silent().await;
     pictures
         .send_to(&seal(dg::Step::Confirm, challenge.token), address)
         .await

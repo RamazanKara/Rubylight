@@ -16,8 +16,9 @@ use std::{
     time::Instant,
 };
 
-#[derive(Default)]
 pub(super) struct Window {
+    origin: Instant,
+    received_us: AtomicU64,
     limit: AtomicU64,
     in_flight: AtomicU64,
 }
@@ -30,6 +31,16 @@ impl Window {
             .downcast::<Play>()
             .ok()
             .map(|state| state.window)
+    }
+    /// QUIC ACKs and authenticated Play packets share one inactivity clock.
+    pub fn received(&self, at: Instant) {
+        self.received_us.fetch_max(
+            at.saturating_duration_since(self.origin).as_micros() as u64,
+            Ordering::Relaxed,
+        );
+    }
+    pub fn last_received(&self) -> Instant {
+        self.origin + std::time::Duration::from_micros(self.received_us.load(Ordering::Relaxed))
     }
     pub fn update(&self, budget: &Budget, now: u64) {
         let flight = Flight {
@@ -51,7 +62,12 @@ impl ControllerFactory for Factory {
     fn build(self: Arc<Self>, now: Instant, mtu: u16) -> Box<dyn Controller> {
         Box::new(Play {
             quic: Cubic::new(Arc::new(CubicConfig::default()), now, mtu),
-            window: Arc::default(),
+            window: Arc::new(Window {
+                origin: now,
+                received_us: AtomicU64::new(0),
+                limit: AtomicU64::new(0),
+                in_flight: AtomicU64::new(0),
+            }),
         })
     }
 }
@@ -75,6 +91,7 @@ impl Controller for Play {
         limited: bool,
         rtt: &RttEstimator,
     ) {
+        self.window.received(now);
         self.quic.on_ack(now, sent, bytes, limited, rtt);
     }
     fn on_end_acks(&mut self, now: Instant, flight: u64, limited: bool, largest: Option<u64>) {

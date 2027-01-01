@@ -234,13 +234,24 @@ pub struct Answer {
     /// This co-op slot owns gamepads and cannot drive the desktop.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub controllers_only: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "bounded::<_, _, 16>")]
     pub warnings: Vec<Warning>,
+}
+
+// Same UTF-8 byte limits as the shared launch warning sent by the host.
+fn warning_text<'de, D: Deserializer<'de>, const N: usize>(d: D) -> Result<String, D::Error> {
+    let text = String::deserialize(d)?;
+    if text.len() > N {
+        return Err(de::Error::custom("launch warning too long"));
+    }
+    Ok(text)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Warning {
+    #[serde(deserialize_with = "warning_text::<_, 64>")]
     pub code: String,
+    #[serde(deserialize_with = "warning_text::<_, 512>")]
     pub message: String,
 }
 

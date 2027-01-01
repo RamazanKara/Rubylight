@@ -264,6 +264,14 @@ async fn handshake(
 
 type Ready = (Endpoint, Connection, Stream, [u8; 16]);
 
+// A timer for "now" can still sleep until the next Windows clock tick.
+// Only the stagger between outstanding attempts needs a timer.
+async fn wait_for_attempt(next: tokio::time::Instant) {
+    if next > tokio::time::Instant::now() {
+        tokio::time::sleep_until(next).await;
+    }
+}
+
 // Start the other family after the same stagger as HTTPS. A fast error
 // advances immediately. Dropping the set cancels every losing handshake.
 async fn race(
@@ -283,7 +291,7 @@ async fn race(
                     Err(error) => { last = error; next = tokio::time::Instant::now(); }
                 }
             },
-            _ = tokio::time::sleep_until(next), if addresses.len() > 0 => {
+            _ = wait_for_attempt(next), if addresses.len() > 0 => {
                 let addr = addresses.next().unwrap();
                 let name = transport::tls_server_name(host, addr).to_str().into_owned();
                 attempts.spawn(connect(addr, name, config.clone()));

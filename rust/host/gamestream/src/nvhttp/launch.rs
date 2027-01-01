@@ -284,9 +284,9 @@ impl DeviceProtocol for Moonlight {
         launch: &Launch,
         control: Option<Control>,
         (scheme, port): Self::Ticket,
-    ) -> Started {
+    ) -> anyhow::Result<Started> {
         let url = rtsp_url(scheme, self.connection.local.ip(), port);
-        started(h, launch, control, self.reply, url)
+        Ok(started(h, launch, control, self.reply, url))
     }
     fn log_parameters(&self, launch: &Launch, resume: bool, mode: &str) {
         let args = &self.parameters;

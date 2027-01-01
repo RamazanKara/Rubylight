@@ -190,7 +190,7 @@ pub(crate) fn check_microphone(h: &Shared, launch: &Launch) -> Result<()> {
 
 impl DeviceProtocol for Native<'_> {
     type Ticket = ();
-    type Started = Result<Answer>;
+    type Started = Answer;
     type Reply = Result<Answer, Failure>;
 
     fn transport(&self) -> Transport {
@@ -236,7 +236,7 @@ impl DeviceProtocol for Native<'_> {
         launch: &Launch,
         control: Option<Control>,
         (): (),
-    ) -> Self::Started {
+    ) -> Result<Self::Started> {
         let result = tokio::runtime::Handle::current().block_on(self.start(h, launch, control));
         if result.is_err() {
             let canceled = h.sessions.lock().unwrap().pending.remove(&launch.id);
@@ -249,9 +249,7 @@ impl DeviceProtocol for Native<'_> {
     }
     fn reply(&self, outcome: DeviceOutcome<Self::Started>) -> Self::Reply {
         match outcome {
-            DeviceOutcome::Stream { result, .. } => {
-                result.and_then(|outcome| outcome).map_err(failed)
-            }
+            DeviceOutcome::Stream { result, .. } => result.map_err(failed),
             DeviceOutcome::Unauthorized(message) => {
                 let mut error = fail(Reason::Forbidden, message);
                 error.0 = 401;
@@ -267,7 +265,6 @@ impl DeviceProtocol for Native<'_> {
                     Reason::Unavailable,
                     "Rubylight is installing an update. Reconnect shortly.",
                 ),
-                Action::NothingRunning => fail(Reason::Conflict, "No application is running"),
                 Action::RemoteSessionActive => fail(
                     Reason::Conflict,
                     "This device already has a Remote Input or Remote Monitor session. End it first, then try again.",

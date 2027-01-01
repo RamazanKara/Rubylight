@@ -46,6 +46,25 @@ fn moved() -> Failure {
 }
 
 impl Book {
+    /// Use the service's existing maintenance tick, including for a parked
+    /// session. A disconnect never starts a second timeout.
+    pub(crate) fn expire(&self, shutdown: bool) {
+        self.sessions.lock().unwrap().retain(|_, entry| {
+            let Some(active) = entry.upgrade() else {
+                return false;
+            };
+            let mut state = active.state.lock().unwrap();
+            if !state.ending && (shutdown || state.expired(active.hold)) {
+                if !shutdown {
+                    // QUIC may still carry TrackEnded after a silent line.
+                    state.lost = state.last_received();
+                }
+                active.stop(&mut state);
+            }
+            !state.ending
+        });
+    }
+
     fn next_id(&self) -> Option<u32> {
         self.next
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
@@ -114,7 +133,7 @@ impl Book {
         });
         link.attach(&active, &answer, buffer)?;
         let mut table = self.sessions.lock().unwrap();
-        table.retain(|_, current| current.strong_count() > 0);
+        ensure!(!*service.stopping.borrow());
         table.insert(answer.attachment.session, Arc::downgrade(&active));
         Ok((active, answer))
     }
@@ -144,12 +163,19 @@ impl Book {
         if active.owner != device_key(device).map_err(|_| stale())? || !device.viewer() {
             return Err(stale());
         }
-        let mut state = active.state.lock().unwrap();
         let session = active.session().ok_or_else(stale)?;
+        butterpollo_stream::launch::negotiate::check_attachment(
+            &service.h,
+            &session.launch,
+            "native_resume",
+        )
+        .map_err(crate::launch::failed)?;
+        let mut state = active.state.lock().unwrap();
         if state.ending
             || state.answer.attachment != old
             || state.on(link)
-            || state.lost.is_some_and(|lost| lost.elapsed() >= active.hold)
+            || state.expired(active.hold)
+            || *service.stopping.borrow()
             || session.stopping()
         {
             return Err(stale());
@@ -188,6 +214,7 @@ impl Book {
             .map_err(|_| stale())?;
         if let Some(old) = state.link.upgrade() {
             // The old connection may not have noticed the loss yet.
+            old.closed.store(true, Ordering::Release);
             old.connection.close(close::DONE);
         }
         *active.input_route.lock().unwrap() = input::Route::new(link, &answer);
@@ -208,7 +235,6 @@ impl Link {
         !self.closed.load(Ordering::Acquire) && self.connection.close_reason().is_none()
     }
     fn attach(&self, active: &Arc<Active>, answer: &Answer, buffer: u32) -> Result<()> {
-        let mut current = self.active.lock().unwrap();
         ensure!(self.live());
         if let Some(p) = answer.plan.pictures.first() {
             self.output.configure(
@@ -229,19 +255,33 @@ impl Link {
             .map_or(0, |t| (u32::from(t.id) << 16) | u32::from(t.epoch));
         self.voice_track.store(voice, Ordering::Release);
         self.heard(self.output.now());
-        *current = Arc::downgrade(active);
+        // Never hold this lock while configuring the output: each send turn
+        // checks the current session before sealing a batch.
+        self.window.received(Instant::now());
+        *self.active.lock().unwrap() = Some(Arc::downgrade(active));
         Ok(())
     }
     pub(crate) fn current(&self) -> Option<Arc<Active>> {
-        self.active.lock().unwrap().upgrade()
+        self.active.lock().unwrap().as_ref()?.upgrade()
+    }
+    // Called with the send turn held. Do not lock QUIC or the stream state:
+    // both can themselves be waiting for a turn.
+    pub(super) fn may_send(&self) -> bool {
+        !self.closed.load(Ordering::Acquire)
+            && self.viewer()
+            && self.active.lock().unwrap().as_ref().is_none_or(|active| {
+                active
+                    .upgrade()
+                    .and_then(|a| a.session())
+                    .is_some_and(|s| !s.stopping())
+            })
     }
     pub fn require(&self) -> Result<Arc<Active>, Failure> {
         self.current().ok_or_else(stale)
     }
     fn notify(&self, event: Urgent<'_>) {
-        let queued = self.events.get().is_some_and(|tx| {
-            crate::device::Event::new(event).is_ok_and(|record| tx.try_send(record).is_ok())
-        });
+        let queued = crate::device::Event::new(event)
+            .is_ok_and(|record| self.events.try_send(record).is_ok());
         if !queued {
             self.connection.close(close::LIMIT);
         }
@@ -258,22 +298,11 @@ impl Link {
             active.stop(&mut state);
             return;
         }
-        let lost = Instant::now();
-        state.lost = Some(lost);
+        state.lost = Some(self.window.last_received());
         state.link = Weak::new();
-        let wait = active.hold;
-        drop(state);
-        let weak = Arc::downgrade(&active);
-        // No connection keys or promises to restart a game survive this timer.
-        tokio::spawn(async move {
-            tokio::time::sleep(wait).await;
-            if let Some(active) = weak.upgrade() {
-                let mut state = active.state.lock().unwrap();
-                if state.lost == Some(lost) {
-                    active.stop(&mut state);
-                }
-            }
-        });
+        if state.expired(active.hold) {
+            active.stop(&mut state);
+        }
     }
 
     pub fn action(&self, action: Urgent<'_>) -> Result<(), u16> {
@@ -363,6 +392,14 @@ struct State {
     sounding: bool,
 }
 impl State {
+    fn last_received(&self) -> Option<Instant> {
+        self.lost
+            .or_else(|| self.link.upgrade().map(|l| l.window.last_received()))
+    }
+    fn expired(&self, hold: Duration) -> bool {
+        self.last_received()
+            .is_none_or(|last| last.elapsed() >= hold)
+    }
     fn on(&self, link: &Link) -> bool {
         std::ptr::eq(self.link.as_ptr(), link)
     }
@@ -449,6 +486,9 @@ impl Active {
         Ok(answer.clone())
     }
     pub(super) fn feedback(&self, link: &Link, report: &Feedback) {
+        let Some(session) = self.session().filter(|s| !s.stopping()) else {
+            return;
+        };
         let state = self.state.lock().unwrap();
         if !state.on(link) || state.parked() {
             return;
@@ -465,9 +505,7 @@ impl Active {
             return;
         };
         if status.need != Need::Nothing {
-            if let Some(session) = self.session() {
-                session.request_client_keyframe();
-            }
+            session.request_client_keyframe();
         } else if !report.missing.is_empty()
             && let Ok(mut video) = self.video.try_lock()
         {
@@ -476,7 +514,9 @@ impl Active {
             video
                 .packets
                 .resend(&link.output, track, &report.missing, || {
-                    self.state.lock().unwrap().sending(link, track)
+                    !session.stopping()
+                        && link.live()
+                        && self.state.lock().unwrap().sending(link, track)
                 });
         }
     }

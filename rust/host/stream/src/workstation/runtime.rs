@@ -629,9 +629,9 @@ fn without_picture(e: &CoordinatorError, starting: bool) -> Option<&'static str>
         return None;
     }
     Some(if starting {
-        "Work didn't start, because its program opened no window that can be shown. Try again."
+        "The second desktop didn't start, because its program opened no window that can be shown. Try again."
     } else {
-        "Work is still running on the PC, but none of its windows can be shown right now. Try again in a moment."
+        "The second desktop is still running on the PC, but none of its windows can be shown right now. Try again in a moment."
     })
 }
 /// The session that the local check left open, until this runtime is there for devices. Without
@@ -791,7 +791,7 @@ impl WorkstationRuntime {
             h.work_runtime.get().is_none()
                 && h.workspaces.get().is_none()
                 && h.background_games.get().is_none(),
-            "Work already registered"
+            "Second desktop already registered"
         );
         let verified = evidence
             .verify()
@@ -809,7 +809,7 @@ impl WorkstationRuntime {
         if standing.is_none() {
             resources
                 .recover()
-                .map_err(|_| anyhow::anyhow!("Work recovery needs local repair"))?;
+                .map_err(|_| anyhow::anyhow!("Second desktop recovery needs local repair"))?;
         }
         let book = Book::load(h)?;
         ensure!(
@@ -824,7 +824,7 @@ impl WorkstationRuntime {
         let checked = {
             let mut session = live
                 .lock()
-                .map_err(|_| anyhow::anyhow!("Work unavailable"))?;
+                .map_err(|_| anyhow::anyhow!("Second desktop unavailable"))?;
             session.set_desktop_presentation_verified(services.capabilities().desktop_presentation);
             // Adopt before any other fallible operation. After this point the
             // coordinator is the only one with authority to sign this session out.
@@ -873,12 +873,12 @@ impl WorkstationRuntime {
         watch_lock(&instance, h);
         h.workspaces
             .set(endpoint)
-            .map_err(|_| anyhow::anyhow!("Work catalog busy"))?;
+            .map_err(|_| anyhow::anyhow!("Second desktop catalog busy"))?;
         if games {
             h.background_games
                 .set(Arc::new(games::Registered(Arc::downgrade(h)))
                     as Arc<dyn games::BackgroundGames>)
-                .map_err(|_| anyhow::anyhow!("Work games busy"))?;
+                .map_err(|_| anyhow::anyhow!("Second desktop games busy"))?;
             // A game may now open in a Windows session of its own. It reads every controller
             // it can open there, so the pads of this session's streams stay with this session.
             #[cfg(windows)]
@@ -886,12 +886,12 @@ impl WorkstationRuntime {
         }
         h.work_runtime
             .set(instance)
-            .map_err(|_| anyhow::anyhow!("Work runtime busy"))?;
+            .map_err(|_| anyhow::anyhow!("Second desktop runtime busy"))?;
         if start.send(()).is_err() {
             h.work_runtime.take();
             h.workspaces.take();
             h.background_games.take();
-            anyhow::bail!("Work listener unavailable");
+            anyhow::bail!("Second desktop listener unavailable");
         }
         // Only a published, listening runtime can keep this desktop alive.
         pending.generation = None;
@@ -946,14 +946,14 @@ impl WorkstationRuntime {
             let mut gate = self
                 .retired
                 .try_write()
-                .map_err(|_| anyhow::anyhow!("Work is busy"))?;
+                .map_err(|_| anyhow::anyhow!("Second desktop is busy"))?;
             let _admission = self
                 .admission
                 .try_lock()
-                .map_err(|_| anyhow::anyhow!("Work is starting"))?;
+                .map_err(|_| anyhow::anyhow!("Second desktop is starting"))?;
             ensure!(
                 !*gate && self.engine.game_available(),
-                "End Work before changing the provider"
+                "End the second desktop before changing the provider"
             );
             ensure!(
                 !self.resources.services.games().is_some_and(|g| g.busy()),
@@ -961,7 +961,7 @@ impl WorkstationRuntime {
             );
             self.resources
                 .recover()
-                .map_err(|_| anyhow::anyhow!("Work recovery is pending"))?;
+                .map_err(|_| anyhow::anyhow!("Second desktop recovery is pending"))?;
             *gate = true;
             self.listening.store(false, Ordering::Release);
             self.interrupt();
@@ -982,7 +982,7 @@ impl WorkstationRuntime {
         {
             handle
                 .join()
-                .map_err(|_| anyhow::anyhow!("Work listener failed"))?;
+                .map_err(|_| anyhow::anyhow!("Second desktop listener failed"))?;
         }
         h.maintain_wake().notify_one();
         Ok(())
@@ -1322,17 +1322,17 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
         let mut live = self
             .live
             .lock()
-            .map_err(|_| anyhow::anyhow!("Work unavailable"))?;
+            .map_err(|_| anyhow::anyhow!("Second desktop unavailable"))?;
         live.set_share_policy(revision, policy.clone())?;
         self.bump_auth_epoch();
         self.resources
             .services
             .change_policy(revision, policy)
-            .map_err(|_| anyhow::anyhow!("Work share policy unavailable"))?;
+            .map_err(|_| anyhow::anyhow!("Second desktop share policy unavailable"))?;
         let mut book = self
             .book
             .lock()
-            .map_err(|_| anyhow::anyhow!("Work unavailable"))?;
+            .map_err(|_| anyhow::anyhow!("Second desktop unavailable"))?;
         book.receipts.clear();
         book.update(h);
         Ok(())
@@ -1342,13 +1342,13 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
         let mut live = self
             .live
             .lock()
-            .map_err(|_| anyhow::anyhow!("Work unavailable"))?;
+            .map_err(|_| anyhow::anyhow!("Second desktop unavailable"))?;
         let result = live.retry_cleanup();
         // Windows may still have such a session with its programs, and its owner ends it.
         #[cfg(target_os = "linux")]
         let result = result.and_then(|()| live.end_lost());
         drop(live);
-        let result = result.map_err(|_| anyhow::anyhow!("Work cleanup pending"));
+        let result = result.map_err(|_| anyhow::anyhow!("Second desktop cleanup pending"));
         self.bump_auth_epoch();
         result
     }

@@ -200,7 +200,8 @@ mod tests {
         let args = |args: &[&str]| crate::cli::Args::try_parse_from(args);
         assert!(args(&["butterpollo", "--put-windows-back"]).is_err());
         let name = format!("butterpollo-put-back-{}", uuid::Uuid::new_v4());
-        let profile = std::env::temp_dir().join(name);
+        // The long spelling: the helper refuses a folder spelled with a short 8.3 name.
+        let profile = std::env::temp_dir().canonicalize().unwrap().join(name);
         let folder = profile.to_str().unwrap();
         let parsed = args(&["butterpollo", "--put-windows-back", "--config-dir", folder]).unwrap();
         assert!(parsed.put_windows_back);

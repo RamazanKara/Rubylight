@@ -85,7 +85,7 @@
 {/if}
 {#if extras.length}
   <div class="group">
-    <h3>Work opens without these</h3>
+    <h3>The second desktop opens without these</h3>
     {@render rows(extras)}
   </div>
 {/if}

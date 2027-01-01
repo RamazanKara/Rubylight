@@ -294,6 +294,12 @@ async fn coop_join_seats_the_device_and_answers_each_refusal() {
     // Joining again returns the device to its own slot.
     let again = join(&s, &s.connection, &body).await;
     assert_eq!(again.json()["slot"], 1);
+    // A prior reservation still names this device. Revoking Join hides
+    // names immediately, even before the reservation expires.
+    set_coop_join(&s, 0, false);
+    let revoked = coop(&s.get("/coop").await);
+    assert!(!revoked.sessions[0].joinable);
+    assert!(revoked.sessions[0].players.iter().all(|p| p.name.is_none()));
     // Full for a third device.
     let third = device(&s.f, "third");
     let full = join(&s, &third, &body).await;

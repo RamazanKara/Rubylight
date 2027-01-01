@@ -4,6 +4,9 @@
   import Field from '../Field.svelte';
   import Toggle from '../Toggle.svelte';
   import DisplayTopologyCanvas from './DisplayTopologyCanvas.svelte';
+  import SavedDisplayLayouts from './SavedDisplayLayouts.svelte';
+  import { arrangementChanged, boxesFromDisplays, type LayoutBox } from './display-topology';
+  import type { SavedDisplayLayout } from './saved-layouts';
   import type { ArrangeDisplayItem, DisplayDevice } from '../../lib/api';
   import {
     DISPLAY_OVERRIDE_OPTIONS,
@@ -22,6 +25,9 @@
     hostLayout,
     modeInvalid,
     onarrange,
+    savedLayouts = [],
+    savedLayoutsError = '',
+    onsavelayouts,
   }: {
     uid: string;
     draft: Draft;
@@ -30,7 +36,40 @@
     hostLayout: string;
     modeInvalid: boolean;
     onarrange?: (displays: ArrangeDisplayItem[]) => Promise<void>;
+    savedLayouts?: readonly SavedDisplayLayout[];
+    savedLayoutsError?: string;
+    onsavelayouts?: (layouts: SavedDisplayLayout[]) => Promise<void>;
   } = $props();
+
+  let layoutDraft = $state<LayoutBox[] | null>(null);
+  let layoutAnnouncement = $state('');
+  let loadedLayoutId = $state('');
+
+  const initialBoxes = $derived(displays ? boxesFromDisplays(displays) : null);
+  const activeBoxes = $derived(layoutDraft ?? initialBoxes);
+  const showSavedLayouts = $derived(
+    Boolean(
+      onarrange &&
+        onsavelayouts &&
+        (savedLayouts.length > 0 || Boolean(savedLayoutsError) || (initialBoxes && initialBoxes.length > 1)),
+    ),
+  );
+
+  $effect(() => {
+    if (!layoutDraft) loadedLayoutId = '';
+  });
+
+  function loadSavedLayout(layout: SavedDisplayLayout, boxes: LayoutBox[]) {
+    if (initialBoxes && !arrangementChanged(initialBoxes, boxes)) {
+      layoutDraft = null;
+      loadedLayoutId = layout.id;
+      layoutAnnouncement = `${layout.name} already matches the current display arrangement.`;
+      return;
+    }
+    layoutDraft = boxes;
+    loadedLayoutId = layout.id;
+    layoutAnnouncement = `${layout.name} loaded into the preview. Review the map and choose Apply arrangement to move displays.`;
+  }
 
   const displayOptions = $derived.by(() => {
     const current = draft.output_name_override;
@@ -90,6 +129,17 @@
   {@render scaling()}
 </div>
 {:else}
+{#if showSavedLayouts && onsavelayouts}
+  <SavedDisplayLayouts
+    layouts={savedLayouts}
+    {displays}
+    {activeBoxes}
+    loadError={savedLayoutsError}
+    loadedId={loadedLayoutId}
+    onload={loadSavedLayout}
+    onsave={onsavelayouts}
+  />
+{/if}
 {#if displays?.length}
   <DisplayTopologyCanvas
     {displays}
@@ -97,6 +147,8 @@
     targetLabel="This device streams here"
     editable={Boolean(onarrange)}
     onapply={onarrange}
+    bind:draftBoxes={layoutDraft}
+    bind:announcement={layoutAnnouncement}
   />
 {/if}
 <div class="form-grid">

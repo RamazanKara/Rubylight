@@ -65,7 +65,7 @@ pub fn start(updating: bool) -> &'static str {
 pub fn streams(activity: Activity, updating: bool, previous_host: bool) -> Option<&'static str> {
     if activity == Activity::Open {
         Some(
-            "No device is streaming, but Rubylight reports that a game or Work is still open on this PC. If so, save your work first: installing closes it. If nothing is open, go on: Rubylight 8.0 can report this by mistake.",
+            "No device is streaming, but Rubylight reports that a game or the second desktop is still open on this PC. If so, save your work first: installing closes it. If nothing is open, go on: Rubylight 8.0 can report this by mistake.",
         )
     } else if activity == Activity::Streaming {
         Some(

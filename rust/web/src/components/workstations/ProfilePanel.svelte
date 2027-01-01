@@ -78,13 +78,13 @@
     {#if enabled}
       Choose how the private desktop shares this PC with local games. Limits apply only to the private desktop and never use a global game limiter.
     {:else}
-      Choose how a future Work session shares this PC with local games. Saving this preference has no effect while Work streaming is unavailable.
+      Choose how a future second desktop session shares this PC with local games. Saving this preference has no effect while second desktop streaming is unavailable.
     {/if}
   </p>
 
   <form class="profile-form" onsubmit={handleSubmit}>
     <Choices
-      legend="Future Work resource profile"
+      legend="Future second desktop resource profile"
       hideLegend
       pairs
       choices={availableOptions.map((option) => ({ ...option, icon: ICONS[option.id], tag: option.recommended ? 'Default' : undefined }))}
@@ -95,7 +95,7 @@
 
     {#if draft === 'custom'}
       <fieldset class="custom-panel" disabled={saving || disabled}>
-        <legend>Custom Work limits</legend>
+        <legend>Custom second desktop limits</legend>
         <p class="custom-note">
           Leave a field empty to let Rubylight decide.
         </p>
@@ -115,7 +115,7 @@
                 value={customDraft.cpu_percent ?? ''}
                 oninput={(e) => updateCustomField('cpu_percent', e.currentTarget.value)}
               />
-              <span class="range-hint">{capabilities.cpu_percent.min}–{capabilities.cpu_percent.max}% of Work CPU allocation</span>
+              <span class="range-hint">{capabilities.cpu_percent.min}–{capabilities.cpu_percent.max}% of second desktop CPU allocation</span>
             </div>
           {/if}
 
@@ -134,7 +134,7 @@
                 value={customDraft.bandwidth_mbps ?? ''}
                 oninput={(e) => updateCustomField('bandwidth_mbps', e.currentTarget.value)}
               />
-              <span class="range-hint">{capabilities.bandwidth_mbps.min}–{capabilities.bandwidth_mbps.max} Mbps for Work streams</span>
+              <span class="range-hint">{capabilities.bandwidth_mbps.min}–{capabilities.bandwidth_mbps.max} Mbps for second desktop streams</span>
             </div>
           {/if}
 
@@ -153,13 +153,13 @@
                 value={customDraft.max_fps ?? ''}
                 oninput={(e) => updateCustomField('max_fps', e.currentTarget.value)}
               />
-              <span class="range-hint">{capabilities.max_fps.min}–{capabilities.max_fps.max} fps Work capture cap</span>
+              <span class="range-hint">{capabilities.max_fps.min}–{capabilities.max_fps.max} fps second desktop capture cap</span>
             </div>
           {/if}
 
           {#if capabilities.gpu_limit_supported && capabilities.gpu_limit_percent}
             <div class="limit-field">
-              <label for="{fieldPrefix}-gpu">Work GPU budget (%)</label>
+              <label for="{fieldPrefix}-gpu">Second desktop GPU budget (%)</label>
               <input
                 id="{fieldPrefix}-gpu"
                 class="input num"
@@ -172,7 +172,7 @@
                 value={customDraft.gpu_limit_percent ?? ''}
                 oninput={(e) => updateCustomField('gpu_limit_percent', e.currentTarget.value)}
               />
-              <span class="range-hint">{capabilities.gpu_limit_percent.min}–{capabilities.gpu_limit_percent.max}% provider-enforced Work GPU cap</span>
+              <span class="range-hint">{capabilities.gpu_limit_percent.min}–{capabilities.gpu_limit_percent.max}% provider-enforced second desktop GPU cap</span>
             </div>
           {/if}
         </div>
@@ -191,7 +191,7 @@
           {#if draft !== saved}
             Change from <strong>{profileLabel(saved)}</strong> to <strong>{profileLabel(draft)}</strong> when saved.
           {:else}
-            Updated custom Work limits will apply when saved.
+            Updated custom second desktop limits will apply when saved.
           {/if}
         </p>
         <div class="buttons" use:returnFocus>

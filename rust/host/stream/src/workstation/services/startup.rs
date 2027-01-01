@@ -35,21 +35,24 @@ use std::{
 };
 
 #[cfg(target_os = "macos")]
-const PARENT: &str = "Work needs a supported desktop.";
+const PARENT: &str = "Second desktop needs a supported desktop environment.";
 #[cfg(target_os = "macos")]
-const CHECKING: &str = "Checking Work settings.";
+const CHECKING: &str = "Checking second desktop settings.";
 #[cfg(target_os = "macos")]
-const APPS_READY: &str = "Work applications are ready.";
+const APPS_READY: &str = "Second desktop applications are ready.";
 #[cfg(target_os = "macos")]
-const RECOVER: &str = "Work desktop recovery isn't available on macOS yet.";
+const RECOVER: &str = "Second desktop recovery isn't available on macOS yet.";
 
-const DISABLED: &str = "Work is off. Choose approved applications and turn on Work in Setup.";
-const CONFIG: &str = "Review approved applications, local folder paths and the Work port in Setup.";
-const PORT_OVERLAP: &str = "The Work port overlaps a host service. Choose another port.";
+const DISABLED: &str =
+    "The second desktop is off. Choose approved applications and turn it on in Setup.";
+const CONFIG: &str =
+    "Review approved applications, local folder paths and the second desktop port in Setup.";
+const PORT_OVERLAP: &str = "The second desktop port overlaps a host service. Choose another port.";
 const PORT_TAKEN: &str =
-    "The configured Work TLS port is unavailable. Choose a free port in Setup.";
+    "The configured second desktop TLS port is unavailable. Choose a free port in Setup.";
 #[cfg(target_os = "linux")]
-const PARENT: &str = "Sign in to a graphical desktop on this PC and check Work again.";
+const PARENT: &str =
+    "Sign in to a graphical desktop on this PC and check the second desktop again.";
 #[cfg(windows)]
 const PARENT: &str =
     "Sign in to Windows at this PC, then check again. If that does not help, restart the PC.";
@@ -57,45 +60,42 @@ const PARENT: &str =
 const LISTENER: &str = "Windows Remote Desktop must own the loopback RDP listener.";
 #[cfg(any(windows, test))]
 pub(super) const EDITION: &str =
-    "Work requires a verified Windows Pro, Education, or Enterprise edition.";
-const NOT_THEIRS: &str =
-    "Work doesn’t start by itself for this Windows account yet. Check again to use Work with it.";
+    "Second desktop requires a verified Windows Pro, Education, or Enterprise edition.";
+const NOT_THEIRS: &str = "The second desktop doesn’t start by itself for this Windows account yet. Check again to use it with this account.";
 #[cfg(any(windows, test))]
 pub(super) const NOT_INSTALLED: &str =
     "Start the installed host service in the signed-in console session.";
 #[cfg(windows)]
-const REPLACED: &str = "Another program is configured to handle Remote Desktop. Work needs the built-in Windows service.";
+const REPLACED: &str = "Another program is configured to handle Remote Desktop. The second desktop needs the built-in Windows service.";
 #[cfg(any(windows, all(test, target_os = "linux")))]
-const RDP_SOCKET: &str = "Work could not connect to Remote Desktop on this PC (516).";
+const RDP_SOCKET: &str = "The second desktop could not connect to Remote Desktop on this PC (516).";
 /// Windows had no sign-in to pass on to Work, and only whoever sits at the PC can help it.
-const PASSWORD: &str = "Windows needs your password before Work can open.";
+const PASSWORD: &str = "Windows needs your password before the second desktop can open.";
 /// The same at every start, so the reason has to be said.
-const PASSWORD_EACH_TIME: &str =
-    "Credential Guard is running. Windows may ask for your password each time Work opens.";
+const PASSWORD_EACH_TIME: &str = "Credential Guard is running. Windows may ask for your password each time the second desktop opens.";
 const PASSWORD_CLOSED: &str =
-    "The window for your Windows password was closed, so Work did not open.";
+    "The window for your Windows password was closed, so the second desktop did not open.";
 const PASSWORD_LATE: &str = "The sign-in window timed out. Try again.";
 const PASSWORD_LOCKED: &str = "This PC was locked. Unlock it and try again.";
 const PASSWORD_FRONT: &str =
     "Another window came to the front, so Windows did not ask for your password.";
 /// It asked, and still did not open the session.
 const PASSWORD_REFUSED: &str =
-    "Windows did not open Work with this password. Restart the PC, then try again.";
-const ACL: &str = "Work can't use its settings: there is a link on the way to Rubylight's settings folder. Put a normal folder there, then check again.";
-pub const STALE_SETUP: &str = "Work settings changed or are being saved. Refresh Setup and review the current settings before saving again.";
+    "Windows did not open the second desktop with this password. Restart the PC, then try again.";
+const ACL: &str = "The second desktop can't use its settings: there is a link on the way to Rubylight's settings folder. Put a normal folder there, then check again.";
+pub const STALE_SETUP: &str = "Second desktop settings changed or are being saved. Refresh Setup and review the current settings before saving again.";
 #[cfg(target_os = "linux")]
-const CHECKING: &str = "Checking the private Linux desktop and the saved Work settings.";
+const CHECKING: &str = "Checking the private Linux desktop and the saved second desktop settings.";
 #[cfg(windows)]
-const CHECKING: &str = "Checking the isolated Windows child and the saved Work settings.";
-const READY: &str = "Work is ready.";
+const CHECKING: &str = "Checking the isolated Windows child and the saved second desktop settings.";
+const READY: &str = "The second desktop is ready.";
 const NOTHING_OPENS: &str = RefusalReason::Application.text();
 #[cfg(target_os = "linux")]
-const APPS_READY: &str =
-    "Work applications are ready. The private desktop did not produce a verified picture.";
+const APPS_READY: &str = "Second desktop applications are ready. The private desktop did not produce a verified picture.";
 #[cfg(windows)]
-const APPS_READY: &str = "Work applications are ready. Windows could not verify isolated full desktop capture. Check the child monitor and hardware encoder, then run verification again.";
+const APPS_READY: &str = "Second desktop applications are ready. Windows could not verify isolated full desktop capture. Check the child monitor and hardware encoder, then run verification again.";
 const BUSY: &str =
-    "Save your changes, end the current Work session, then apply these settings again.";
+    "Save your changes, end the current second desktop session, then apply these settings again.";
 const MEASURE: &str = RefusalReason::WorkerCheck.text();
 const CLIPBOARD_HISTORY: &str = RefusalReason::ClipboardHistory.text();
 const CLIPBOARD_ROAMING: &str = RefusalReason::ClipboardRoaming.text();
@@ -113,9 +113,9 @@ const CHILD_DESKTOP: &str = RefusalReason::ChildDesktop.text();
 /// The host crashed or was ended while a background game ran.
 const GAME_LEFT: &str = "A background game from before Rubylight restarted is still open on this PC, in a Windows session of its own that shows no window. To close it, save your work, sign out of Windows and sign in again. What the game has not saved is lost.";
 #[cfg(target_os = "linux")]
-const RECOVER: &str = "Work could not confirm that the previous private desktop closed. Check for an existing session before retrying cleanup.";
+const RECOVER: &str = "Rubylight could not confirm that the previous second desktop closed. Check for an existing session before retrying cleanup.";
 #[cfg(windows)]
-const RECOVER: &str = "Work recovery could not confirm cleanup. Check the existing Windows child session and recovery journal locally.";
+const RECOVER: &str = "Second desktop recovery could not confirm cleanup. Check the existing Windows child session and recovery journal locally.";
 
 /// Which readiness check row best explains the last startup refusal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -537,11 +537,11 @@ pub fn setup_state(h: &Shared) -> (&'static str, String) {
             state,
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             format!(
-                "Work is ready, but can't open {names}. Check the paths and permissions of the approved programs in Setup."
+                "The second desktop is ready, but can't open {names}. Check the paths and permissions of the approved programs in Setup."
             ),
             #[cfg(windows)]
             format!(
-                "Work is ready, but can't open {names}. Either the file was moved, Windows does not let Work open it, or it was just being updated. Check the approved applications in Setup."
+                "The second desktop is ready, but can't open {names}. Either the file was moved, Windows does not let it open the file, or it was just being updated. Check the approved applications in Setup."
             ),
         );
     }
@@ -721,7 +721,7 @@ pub(super) fn claim_setup(
     }
     if crate::updater::installing(h) {
         return Err(
-            "Rubylight is installing an update. Wait for it to restart before changing Work settings.",
+            "Rubylight is installing an update. Wait for it to restart before changing second desktop settings.",
         );
     }
     Ok(guard)
@@ -808,8 +808,7 @@ fn set_up(
         changes::before_saving(h, existing.as_ref(), &policy, true)?;
         if setup::save_provisioning(&h.directory, &policy).is_err() {
             changes::before_saving(h, existing.as_ref(), &policy, false)?;
-            let message =
-                "Work settings could not be saved. Check profile permissions and available space.";
+            let message = "Second desktop settings could not be saved. Check profile permissions and available space.";
             if h.work_runtime.get().is_none() {
                 report(&h.directory, message);
             }
@@ -883,8 +882,11 @@ fn set_up(
             );
         })
         .map_err(|_| {
-            report(&h.directory, "The Work startup check could not start.");
-            "The Work startup check could not start."
+            report(
+                &h.directory,
+                "The second desktop startup check could not start.",
+            );
+            "The second desktop startup check could not start."
         })?;
     Ok(())
 }
@@ -906,7 +908,7 @@ fn sound_is_free(h: &Shared) -> Option<std::sync::MutexGuard<'_, ()>> {
 
 #[cfg(windows)]
 const SOUND_IN_USE: &str =
-    "A stream, a game or Work uses this PC now. End it first, then try again.";
+    "A stream, a game or the second desktop uses this PC now. End it first, then try again.";
 /// Puts the PC's sound right for Work, after somebody pressed for it, and checks Work again.
 /// `speakers` is the device they said yes to.
 #[cfg(windows)]
@@ -1653,7 +1655,7 @@ fn install(
         .map_err(|_| CONFIG)?
     };
     WorkstationRuntime::register(h, &proof, Arc::new(services), socket, desktop, kept).map_err(
-        |_| "Work registration failed. Check the TLS identity, local policy and recovery journal.",
+        |_| "Second desktop registration failed. Check the TLS identity, local policy and recovery journal.",
     )?;
     Ok(())
 }

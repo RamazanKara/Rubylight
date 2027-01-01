@@ -71,7 +71,7 @@ impl RecoveryJournalV2 {
             Ok(bytes) => {
                 ensure!(
                     bytes.len() <= 1024 * 1024,
-                    "Work recovery journal too large"
+                    "Second desktop recovery journal too large"
                 );
                 serde_json::from_slice(&bytes)?
             }
@@ -112,7 +112,7 @@ impl RecoveryJournalV2 {
         let saved = (|| -> Result<()> {
             ensure!(
                 serde_json::to_vec_pretty(&self.records)?.len() < 1024 * 1024,
-                "Work journal full"
+                "Second desktop journal full"
             );
             write_json(&self.path, &self.records)
         })();

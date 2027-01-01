@@ -140,8 +140,8 @@ pub fn confirm_browser(
     available: impl Fn() -> bool + Send + Sync + 'static,
     show: impl FnOnce(ApprovalRequest) -> bool,
 ) -> bool {
-    confirm("Allow this browser to control Work once?",
-        "A browser with the current Work invitation is asking to take control of your private applications. Allow only if you just requested this.".into(),
+    confirm("Allow this browser to control the second desktop once?",
+        "A browser with the current second desktop invitation is asking to take control of your private applications. Allow only if you just requested this.".into(),
         None, available, show)
 }
 

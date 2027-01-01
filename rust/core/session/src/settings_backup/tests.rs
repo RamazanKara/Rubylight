@@ -456,10 +456,8 @@ fn settings_backup_restored_pairings_need_fresh_work_approval_even_for_legacy_gr
         write(&path, r#"{"root":{"named_devices":[]}}"#);
         let preview = inspect_reader(Cursor::new(&bytes), root).unwrap();
         assert!(
-            preview
-                .changes
-                .iter()
-                .any(|change| change.item == "pairing" && change.detail.contains("Work access"))
+            preview.changes.iter().any(|change| change.item == "pairing"
+                && change.detail.contains("second desktop access"))
         );
         let mut previous = client.extra.get(access::BINDING_KEY).cloned();
         for staged in [false, true] {

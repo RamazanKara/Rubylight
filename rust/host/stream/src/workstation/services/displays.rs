@@ -189,7 +189,7 @@ impl DesktopServices {
             #[cfg(target_os = "linux")]
             return self.private_desktop_closed();
             #[cfg(target_os = "macos")]
-            anyhow::bail!("Work display recovery isn't available on macOS yet.");
+            anyhow::bail!("Second desktop display recovery isn't available on macOS yet.");
         };
         let (current, _) = self
             .snapshot(&session)

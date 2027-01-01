@@ -6,6 +6,7 @@ use butterpollo_session::audio_scope::Identity;
 use butterpollo_session::nucleus::window::{self, Rect, Window};
 use butterpollo_session::steam::Process;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::time::{Duration, Instant};
 
 /// What a session reads and changes on the desktop: Win32 on the PC, fakes
 /// in tests.
@@ -35,6 +36,19 @@ pub trait Desktop: Send {
     fn button(&mut self, processes: &BTreeSet<u32>, name: &str) -> Result<Option<u64>>;
     /// Click it as the mouse would; refused while another window covers it.
     fn click(&mut self, label: u64) -> Result<()>;
+    /// The foreground window and its process.
+    fn foreground(&mut self) -> Option<(u64, u32)>;
+    /// Recheck after the asynchronous move. A window on screen retains focus.
+    fn parked(&mut self, game: (u64, u32), monitors: &[Rect]) -> bool {
+        self.windows().is_ok_and(|windows| {
+            windows.iter().any(|w| {
+                (w.id, w.pid) == game && w.visible && !window::on_monitor(w.rect, monitors)
+            })
+        })
+    }
+    /// Only while the same game is still in front, give the foreground
+    /// back to the PC's last window or, if gone, the Windows desktop.
+    fn return_focus(&mut self, game: (u64, u32), previous: Option<(u64, u32)>);
     /// Bring a window to the front, activated: whether it is in front.
     fn to_front(&mut self, window: u64) -> bool;
     /// Whether nobody uses the PC: no local input for a while, or only the
@@ -187,6 +201,8 @@ struct Slot {
     /// The last one there was: on a locked PC none is seen.
     last: Option<u64>,
     requested_size: Option<(u32, u32)>,
+    /// Outer rectangle a layered game restored around its parked picture.
+    reframe: Option<Rect>,
     tries: u32,
     stuck: bool,
     gone: bool,
@@ -224,9 +240,53 @@ pub struct Keeper {
     /// When Nucleus started (FILETIME): an older process is not an instance.
     since: u64,
     slots: Vec<Slot>,
+    pc: Option<PcFocus>,
+}
+
+/// Only pad players, with no handler that locks the PC's input. The helper
+/// can bring a game to the front as it installs hooks. Parking it without
+/// activation leaves that invisible window receiving the PC's keys (#516).
+#[derive(Default)]
+struct PcFocus {
+    previous: Option<(u64, u32)>,
+    attempted: Option<(u64, u32)>,
+    returns: Vec<Instant>,
+}
+
+impl PcFocus {
+    fn on_pc(&mut self, front: (u64, u32)) {
+        // Our own successful return is not the player choosing another app.
+        if self.previous != Some(front) {
+            self.returns.clear();
+            self.previous = Some(front);
+        }
+        self.attempted = None;
+    }
+
+    fn try_return(&mut self, game: (u64, u32), now: Instant) -> bool {
+        // One try per activation, including when Windows refuses. A game
+        // insisting on focus three times in ten seconds wins until the
+        // player switches apps. Time alone never restarts that fight.
+        if self.attempted == Some(game) || self.returns.len() == 3 {
+            return false;
+        }
+        self.attempted = Some(game);
+        self.returns
+            .retain(|at| now.duration_since(*at) < Duration::from_secs(10));
+        self.returns.push(now);
+        true
+    }
 }
 
 impl Keeper {
+    /// Remember the person's window before the helper opens.
+    pub fn keep_pc_focus(&mut self, previous: Option<(u64, u32)>) {
+        self.pc = Some(PcFocus {
+            previous,
+            ..Default::default()
+        });
+    }
+
     pub fn new(players: usize, executables: &[String], content: &str, since: u64) -> Self {
         let mut content = content.replace('/', "\\").to_lowercase();
         if !content.ends_with('\\') {
@@ -236,6 +296,7 @@ impl Keeper {
             executables: executables.iter().map(|e| e.to_lowercase()).collect(),
             content,
             since,
+            pc: None,
             slots: (0..players)
                 .map(|_| Slot {
                     root: None,
@@ -243,6 +304,7 @@ impl Keeper {
                     window: None,
                     last: None,
                     requested_size: None,
+                    reframe: None,
                     tries: 0,
                     stuck: false,
                     gone: false,
@@ -453,6 +515,7 @@ impl Keeper {
                 }
                 if picked.is_some() && picked != slot.last {
                     slot.last = picked;
+                    slot.reframe = None;
                     slot.still = false;
                     slot.again = false;
                     slot.bare = 0;
@@ -498,6 +561,7 @@ impl Keeper {
             // player's. Give each new request its own placement attempts.
             if slot.requested_size != Some((width, height)) {
                 slot.requested_size = Some((width, height));
+                slot.reframe = None;
                 slot.stuck = false;
                 slot.tries = 0;
             }
@@ -518,6 +582,22 @@ impl Keeper {
             // Minimised or on a monitor, the stream shows nothing and the
             // PC's keyboard and mouse reach the game: it always goes back.
             let in_sight = window.minimized || window::on_monitor(window.rect, &monitors);
+            // Some older games put exactly the same border back at each
+            // movie transition (#516). Forcing another resize can blank
+            // their device. A settled pass between transitions resets the
+            // ordinary retry count, so remember the frame across those passes.
+            if !in_sight
+                && window.layered
+                && window.framed
+                && window::framed_in_place(window.rect, parked)
+            {
+                if slot.tries == 0 && slot.reframe == Some(window.rect) {
+                    continue;
+                }
+                slot.reframe = Some(window.rect);
+            } else {
+                slot.reframe = None;
+            }
             if slot.stuck {
                 if !in_sight {
                     continue;
@@ -548,6 +628,33 @@ impl Keeper {
             }
             if let Err(error) = desktop.place(window.id, parked) {
                 tracing::debug!(%error, slot = index, "The co-op instance window could not be moved");
+            }
+        }
+        if let Some(pc) = &mut self.pc
+            && let Some(front @ (id, pid)) = desktop.foreground()
+        {
+            let usable = |target: (u64, u32)| {
+                !job.contains(&target.1)
+                    && !processes_of_instances.contains(&target.1)
+                    && windows.iter().any(|w| {
+                        (w.id, w.pid) == target
+                            && w.visible
+                            && !w.tool
+                            && window::on_monitor(w.rect, &monitors)
+                    })
+            };
+            if usable(front) {
+                pc.on_pc(front);
+            } else if !pass.windows.contains(&Some(id)) || !processes_of_instances.contains(&pid) {
+                pc.attempted = None;
+            } else if pc.attempted != Some(front)
+                && desktop.parked(front, &monitors)
+                && pc.try_return(front, Instant::now())
+            {
+                desktop.return_focus(front, pc.previous.filter(|&target| usable(target)));
+                if desktop.foreground().is_some_and(|now| now != front) {
+                    pc.attempted = None;
+                }
             }
         }
         desktop.unthrottle(&processes_of_instances);

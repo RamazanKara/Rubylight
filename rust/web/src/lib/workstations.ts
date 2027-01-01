@@ -34,7 +34,7 @@ function windowsSwitches(value: unknown): WindowsSwitch[] {
 
 /** What turning Work off puts back in Windows; empty when nothing was changed. */
 export function putBackNote(changed: readonly WindowsSwitch[]): string {
-  return changed.length ? `If you turn Work off, Rubylight puts back what it changed in Windows: ${joinNames(changed.map((one) => WINDOWS_SWITCHES[one]))}.` : '';
+  return changed.length ? `If you turn the second desktop off, Rubylight puts back what it changed in Windows: ${joinNames(changed.map((one) => WINDOWS_SWITCHES[one]))}.` : '';
 }
 
 /** One thing that keeps Work from opening (`blocks`), or that Work opens without. */
@@ -665,14 +665,14 @@ export const GRANT_META: Readonly<Record<GrantKey, GrantMeta>> = {
   notifications: {
     key: 'notifications',
     label: 'Forward notifications',
-    hint: 'Show Work application notifications on this device.',
+    hint: 'Show second desktop application notifications on this device.',
     group: 'data',
     requires: 'control',
   },
   playback: {
     key: 'playback',
     label: 'Audio playback',
-    hint: 'Receive audio from Work on this device.',
+    hint: 'Receive audio from the second desktop on this device.',
     group: 'peripherals',
     requires: 'control',
   },
@@ -697,7 +697,7 @@ export const GRANT_META: Readonly<Record<GrantKey, GrantMeta>> = {
   printer: {
     key: 'printer',
     label: 'Printer',
-    hint: 'Forward Work print jobs to this device’s printers.',
+    hint: 'Forward the second desktop print jobs to this device’s printers.',
     group: 'peripherals',
     requires: 'control',
   },
@@ -724,12 +724,12 @@ export const GRANT_META: Readonly<Record<GrantKey, GrantMeta>> = {
     group: 'peripherals',
     requires: 'control',
     sensitive: 'sensitive',
-    confirmReason: 'Allows this device to answer security key and passkey requests from Work apps.',
+    confirmReason: 'Allows this device to answer security key and passkey requests from second desktop apps.',
   },
   terminal: {
     key: 'terminal',
     label: 'Integrated terminal',
-    hint: linuxHost ? 'Run shell commands inside the private desktop.' : 'Open a shell in Work under your signed-in Windows account.',
+    hint: linuxHost ? 'Run shell commands inside the private desktop.' : 'Open a shell on the second desktop under your signed-in Windows account.',
     group: 'system',
     requires: 'control',
     sensitive: 'sensitive',
@@ -782,7 +782,7 @@ export const PROFILE_OPTIONS: readonly ProfileOption[] = [
   {
     id: 'balanced',
     label: 'Balanced',
-    hint: 'Balances Work responsiveness with local gaming and scales back Work capture under contention.',
+    hint: 'Balances second desktop responsiveness with local gaming and scales back its capture under contention.',
     recommended: true,
   },
   {
@@ -792,13 +792,13 @@ export const PROFILE_OPTIONS: readonly ProfileOption[] = [
   },
   {
     id: 'workstation_priority',
-    label: 'Work priority',
-    hint: 'Prioritizes crisp desktop text, input responsiveness and Work capture consistency.',
+    label: 'Second desktop priority',
+    hint: 'Prioritizes crisp desktop text, input responsiveness and second desktop capture consistency.',
   },
   {
     id: 'custom',
     label: 'Custom',
-    hint: 'Set explicit Work CPU, bandwidth, frame rate and supported GPU limits without affecting local games.',
+    hint: 'Set explicit the second desktop CPU, bandwidth, frame rate and supported GPU limits without affecting local games.',
   },
 ] as const;
 
@@ -843,7 +843,7 @@ export const IDLE_MODE_OPTIONS: readonly {
   },
   {
     id: 'idle_timeout',
-    label: 'End Work after idle timeout',
+    label: 'End second desktop after idle timeout',
     hint: linuxHost
       ? 'End the private desktop after the last device disconnects and the timer runs out. Reconnecting stops the timer.'
       : 'Sign out after the last device disconnects and the timer runs out. Reconnecting stops the timer. Unsaved work may be lost.',
@@ -934,29 +934,29 @@ interface ActivityEventMeta {
 
 const UNKNOWN_EVENT_META: ActivityEventMeta = {
   label: 'Other activity',
-  detail: 'Recorded Work event.',
+  detail: 'Recorded second desktop event.',
   tone: 'neutral',
 };
 
 const ACTIVITY_EVENT_META: Readonly<Record<WorkstationEventKind, ActivityEventMeta>> = {
   started: {
     label: 'Started',
-    detail: 'Started a new Work session.',
+    detail: 'Started a new second desktop session.',
     tone: 'ok',
   },
   resumed: {
     label: 'Resumed',
-    detail: 'Reconnected to the running Work session.',
+    detail: 'Reconnected to the running second desktop session.',
     tone: 'ok',
   },
   handoff: {
     label: 'Control transferred',
-    detail: 'Took control of the running Work session.',
+    detail: 'Took control of the running second desktop session.',
     tone: 'accent',
   },
   viewer_joined: {
     label: 'Viewer joined',
-    detail: 'Joined the Work session in view-only mode.',
+    detail: 'Joined the second desktop session in view-only mode.',
     tone: 'accent',
   },
   declined: {
@@ -981,22 +981,22 @@ const ACTIVITY_EVENT_META: Readonly<Record<WorkstationEventKind, ActivityEventMe
   },
   access_saved: {
     label: 'Access saved',
-    detail: 'Saved Work permissions for this device.',
+    detail: 'Saved second desktop permissions for this device.',
     tone: 'neutral',
   },
   revoked: {
     label: 'Access revoked',
-    detail: 'Removed saved Work permissions for this device.',
+    detail: 'Removed saved second desktop permissions for this device.',
     tone: 'warn',
   },
   emergency_disconnect: {
-    label: 'Work disconnected at PC',
+    label: 'Second desktop disconnected at PC',
     detail: 'Everyone was disconnected. Saved permissions stayed the same.',
     tone: 'warn',
   },
   revoked_all: {
     label: 'All access revoked',
-    detail: 'Removed saved Work permissions for all devices.',
+    detail: 'Removed saved second desktop permissions for all devices.',
     tone: 'danger',
   },
 };
@@ -1206,7 +1206,7 @@ function pendingLabel(check: WorkstationCheck, { setupState, capabilities }: Che
   if (check.id === 'controllers') return 'Checked when a background game starts';
   if (setupState !== undefined && isOptionalWorkstationCheck(check, { capabilities })) return 'Optional';
   if (isTransitionalSetupState(setupState)) return 'Being checked';
-  return setupState === 'unconfigured' ? 'Checked when you turn on Work' : 'Not confirmed yet';
+  return setupState === 'unconfigured' ? 'Checked when you turn on the second desktop' : 'Not confirmed yet';
 }
 
 /** Whether a check asks for nothing yet: Work is still off and answers it, or it runs without it. */
@@ -1868,15 +1868,15 @@ export function validateWindowsDrivePath(
 /** What is said about an app from the Microsoft Store that can't open in Work, alone or for several. */
 export const STORE_APP_REASONS: Readonly<Record<StoreAppReason, string>> = {
   shared_window:
-    'Windows shows this kind of app in a window that belongs to another program, so Work can’t tell it from apps you didn’t approve.',
-  sandboxed: 'Windows runs this kind of app in a sandbox that Work can’t check.',
+    'Windows shows this kind of app in a window that belongs to another program, so the second desktop can’t tell it from apps you didn’t approve.',
+  sandboxed: 'Windows runs this kind of app in a sandbox that the second desktop can’t check.',
   no_program: 'This kind of app runs inside another program, such as a browser.',
-  unsigned: 'This app’s package has no signature that Windows trusts, so Work can’t be sure what is in it.',
+  unsigned: 'This app’s package has no signature that Windows trusts, so the second desktop can’t be sure what is in it.',
   ordinary_folder: 'This app is in an ordinary folder. Add its .exe file by path instead.',
   shared_drafts:
-    'This app keeps unsaved work in files that all its copies share. Open at the PC and in Work at the same time, one copy could overwrite the other’s work.',
+    'This app keeps unsaved work in files that all its copies share. Open at the PC and on the second desktop at the same time, one copy could overwrite the other’s work.',
   missing: 'The app isn’t installed for the person signed in at the PC, or an update moved its program. Choose it from the list again.',
-  not_started: 'Windows doesn’t let Work start this app, or not while it is open at the PC.',
+  not_started: 'Windows doesn’t let the second desktop start this app, or not while it is open at the PC.',
 };
 
 const isStoreAppReason = (value: unknown): value is StoreAppReason =>
@@ -2188,7 +2188,7 @@ export function validateProvisioning(
     draft.shared_folders.some((folder) => Boolean(folder.unsafe_id));
   if (hasUnsafeIds) {
     unsafeIdsError =
-      'Saved Work provisioning contains an ID outside JavaScript’s safe integer range. Update the host configuration directly before saving from the browser.';
+      'Saved second desktop provisioning contains an ID outside JavaScript’s safe integer range. Update the host configuration directly before saving from the browser.';
     summary.push(unsafeIdsError);
   }
 
@@ -2202,7 +2202,7 @@ export function validateProvisioning(
     summary.push(portError);
   } else if (portValue === 0) {
     if (enabled) {
-      portError = `Enter a TCP port between 1 and 65535 before enabling Work (recommended: ${DEFAULT_WORK_PORT}).`;
+      portError = `Enter a TCP port between 1 and 65535 before enabling the second desktop (recommended: ${DEFAULT_WORK_PORT}).`;
       summary.push(portError);
     }
   } else if (isHostReservedPort(portValue, reservations)) {
@@ -2300,14 +2300,14 @@ export function validateProvisioning(
       summary.push(presentationError);
     }
     if (draft.presentation_default === 'apps' && draft.applications.length === 0) {
-      applicationsBanner = 'Add at least one approved application before enabling Work.';
+      applicationsBanner = 'Add at least one approved application before enabling the second desktop.';
       summary.push(applicationsBanner);
     }
   }
 
   const serializedBytes = serializedProvisioningBytes(draft);
   if (serializedBytes > MAX_WORKSTATION_POLICY_BYTES) {
-    policySizeError = `Work configuration is ${serializedBytes} bytes, exceeding the ${MAX_WORKSTATION_POLICY_BYTES}-byte (64 KiB) host policy limit. Shorten names/paths or remove unused entries.`;
+    policySizeError = `Second desktop configuration is ${serializedBytes} bytes, exceeding the ${MAX_WORKSTATION_POLICY_BYTES}-byte (64 KiB) host policy limit. Shorten names/paths or remove unused entries.`;
     summary.push(policySizeError);
   }
 
@@ -2424,7 +2424,7 @@ export function manualRepairGuidance(repair: WorkstationRepairAction): ManualRep
       };
     case 'configure_virtual_audio':
       return {
-        note: 'Work plays its sound through Steam Streaming Speakers. Rubylight adds it from Steam the first time a stream needs it. Make sure Windows Sound settings list it as enabled and not as a default device, or turn off isolated playback, then re-check PC readiness.',
+        note: 'The second desktop plays its sound through Steam Streaming Speakers. Rubylight adds it from Steam the first time a stream needs it. Make sure Windows Sound settings list it as enabled and not as a default device, or turn off isolated playback, then re-check PC readiness.',
         actionLabel: 'Re-check PC',
         opensSetup: false,
       };
@@ -2457,7 +2457,7 @@ export function setupStateLabel(state?: WorkstationSetupState): string {
     case 'checking':
       return 'Checking isolation';
     case 'starting':
-      return 'Starting Work';
+      return 'Starting second desktop';
     case 'repairing':
       return 'Applying repair';
     case 'needs_restart':
@@ -2873,7 +2873,7 @@ export function normalizeAccess(raw: unknown): WorkstationAccess {
   // for editing grants. Never synthesize a revision or omit devices.
   if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0 ||
       !profile || !VALID_PROFILES.has(profile) || !Array.isArray(devices) || devices.length > 256) {
-    throw new Error('The host returned invalid Work settings. Refresh to try again.');
+    throw new Error('The host returned invalid second desktop settings. Refresh to try again.');
   }
   const seen = new Set<string>();
   const normalizedDevices: WorkstationDevice[] = [];

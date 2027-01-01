@@ -93,7 +93,7 @@
   );
   const requiredPendingCount = $derived(Math.max(0, summary.pending - optionalPendingCount - gameCheckCount));
   const pendingCount = $derived.by(() => {
-    if (setupState === 'unconfigured') return `${requiredPendingCount} checked when you turn on Work`;
+    if (setupState === 'unconfigured') return `${requiredPendingCount} checked when you turn on the second desktop`;
     if (isTransitionalSetupState(setupState)) return `${requiredPendingCount} being checked`;
     return `${requiredPendingCount} not confirmed yet`;
   });
@@ -115,22 +115,22 @@
   );
 
   const heading = $derived.by(() => {
-    if (stale) return 'Work status is out of date';
+    if (stale) return 'Second desktop status is out of date';
     if (asking === 'button') return 'Press the button on the PC’s screen';
     if (asking === 'windows') return 'Type your password into the window from Windows';
     if (asking === 'again') return 'Windows did not accept that password';
-    if (asking === 'signing_in') return 'Work is opening…';
+    if (asking === 'signing_in') return 'Second desktop is opening…';
     if (onlyPassword) return 'Windows needs your password';
-    if (setupState === 'checking') return 'Checking Work isolation…';
-    if (setupState === 'starting') return 'Starting Work…';
-    if (setupState === 'repairing') return 'Applying Work repair…';
+    if (setupState === 'checking') return 'Checking second desktop isolation…';
+    if (setupState === 'starting') return 'Starting second desktop…';
+    if (setupState === 'repairing') return 'Applying second desktop repair…';
     if (setupState === 'needs_restart') return 'Restart Windows to finish setup';
-    if (setupState === 'blocked') return 'Work setup needs attention';
+    if (setupState === 'blocked') return 'Second desktop setup needs attention';
     if (setupState === 'ready' || (!linuxHost && enabled)) {
       if (!checks.length || first || inTheWay) return 'Review this PC’s checks';
-      return 'Work is ready';
+      return 'Second desktop is ready';
     }
-    return 'Set up Work';
+    return 'Set up the second desktop';
   });
 
   const leadBody = $derived.by(() => {
@@ -151,16 +151,16 @@
       return 'Rubylight is verifying session, display, input, audio and clipboard isolation on this PC.';
     }
     if (setupState === 'starting') {
-      return 'Rubylight is starting the Work listener and preparing isolated sessions on this PC.';
+      return 'Rubylight is starting the second desktop listener and preparing isolated sessions on this PC.';
     }
     if (setupState === 'repairing') {
-      return 'Rubylight is applying the requested Work repair and re-verifying PC readiness.';
+      return 'Rubylight is applying the requested second desktop repair and re-verifying PC readiness.';
     }
     if (setupState === 'needs_restart') {
-      return 'Applied Work changes require a Windows restart before isolated sessions can start.';
+      return 'Applied second desktop changes require a Windows restart before isolated sessions can start.';
     }
     if (setupState === 'blocked') {
-      return 'Resolve the blocked PC checks below, then save your approved apps and enable Work.';
+      return 'Resolve the blocked PC checks below, then save your approved apps and enable the second desktop.';
     }
     if (setupState === 'ready' || (!linuxHost && enabled)) {
       if (!checks.length) return 'PC checks will appear when Rubylight finishes starting.';

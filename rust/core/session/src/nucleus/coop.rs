@@ -164,6 +164,7 @@ pub struct Session {
     kicked: BTreeSet<String>,
     ready_since: Option<Instant>,
     empty_since: Option<Instant>,
+    ended_at: Option<Instant>,
 }
 
 impl Session {
@@ -217,6 +218,7 @@ impl Session {
             kicked: BTreeSet::new(),
             ready_since: None,
             empty_since: None,
+            ended_at: None,
         })
     }
 
@@ -230,6 +232,12 @@ impl Session {
             .position(|s| s.seat.as_ref().is_some_and(|seat| seat.device == device))
     }
 
+    /// The owner may return even with Join co-op disabled. This is the
+    /// same permission for the Resume button and the actual admission.
+    pub fn allows_join(&self, device: &str, permitted: bool) -> bool {
+        permitted || self.owner.as_deref() == Some(device)
+    }
+
     /// Take a slot, or return to the device's own. `permitted` is the
     /// device's Join co-op permission; only the session's owner needs none to
     /// return, so taking the permission away also keeps a joined player from
@@ -237,7 +245,7 @@ impl Session {
     /// its title.
     pub fn join(&mut self, device: &str, name: &str, permitted: bool) -> Result<Joined, Refused> {
         let seated = self.slot_of(device);
-        if !permitted && self.owner.as_deref() != Some(device) {
+        if !self.allows_join(device, permitted) {
             return Err(Refused::NotPermitted);
         }
         let title = self.title.clone();
@@ -245,6 +253,15 @@ impl Session {
             return Err(Refused::Ended { title });
         }
         if let Some(slot) = seated {
+            // A Join can beat the next tick to a vacated seat. It must
+            // not reset an already expired reservation or Resume.
+            if self.kind == Kind::Coop
+                && self
+                    .rejoin_left(slot, Instant::now())
+                    .is_some_and(|left| left.is_zero())
+            {
+                return Err(Refused::Ended { title });
+            }
             if let Some(seat) = self.slots[slot].seat.as_mut() {
                 seat.away_since = None;
                 seat.name = name.into();
@@ -324,10 +341,20 @@ impl Session {
 
     /// End the session; the first reason stays.
     pub fn end(&mut self, why: End) -> bool {
+        self.end_at(why, Instant::now())
+    }
+
+    /// The first end, even when the registry observes it much later.
+    pub fn ended_at(&self) -> Option<Instant> {
+        self.ended_at
+    }
+
+    fn end_at(&mut self, why: End, now: Instant) -> bool {
         if self.ended() {
             return false;
         }
         self.phase = Phase::Ended(why);
+        self.ended_at = Some(now);
         true
     }
 
@@ -396,7 +423,7 @@ impl Session {
             self.empty_since = None;
         } else {
             let empty_since = *self.empty_since.get_or_insert(since);
-            if now.duration_since(empty_since) >= GRACE && self.end(End::Empty) {
+            if now.duration_since(empty_since) >= GRACE && self.end_at(End::Empty, now) {
                 events.push(Event::Ended(End::Empty));
             }
         }

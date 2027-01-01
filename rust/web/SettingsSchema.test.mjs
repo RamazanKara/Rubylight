@@ -1475,7 +1475,7 @@ test('background games default to Workstation and keep the helper an explicit ho
   assert.equal(mode.default, 'workstation');
   assert.deepEqual(mode.control.options.map(option => option.value), ['workstation', 'coop_helper']);
   assert.ok(!mode.overrideAllowed);
-  assert.match(mode.description, /Work runs it in a Windows session of its own once set up/);
+  assert.match(mode.description, /Second desktop runs it in a Windows session of its own once set up/);
 });
 
 test('Steam Controller stick touch is an overridable percentage', async () => {

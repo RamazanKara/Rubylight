@@ -811,4 +811,23 @@ voice_chat_apps=["private-call.exe|opaque-choice"]
         assert!(!leftover.exists());
         assert!(keep.exists());
     }
+
+    #[test]
+    fn failed_sign_in_log_lines_leave_no_full_address_in_support_bundle() {
+        let (f, _) = fixture();
+        std::fs::write(
+            f.host.directory.join("logs/butterpollo.log"),
+            "2026-11-26T10:00:00Z  WARN butterpollo_web::auth: console sign-in failed source=192.168.1.x reason=\"invalid_credentials\" attempts=3 suppressed=2 grouped=false\n2026-11-26T10:00:05Z  WARN butterpollo_web::auth: console sign-in failed source=192.168.1.42 reason=\"invalid_credentials\" attempts=1\n",
+        )
+        .unwrap();
+        let files = entries(&bundle(&f.host, false).unwrap());
+        let log = &files
+            .iter()
+            .find(|(name, _)| name == "logs/butterpollo.log")
+            .unwrap()
+            .1;
+        assert!(log.contains("source=192.168.1.x"), "{log}");
+        assert!(log.contains("attempts=3 suppressed=2"), "{log}");
+        assert!(!log.contains("192.168.1.42"), "{log}");
+    }
 }

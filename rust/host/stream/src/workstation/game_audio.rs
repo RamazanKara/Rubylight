@@ -160,7 +160,7 @@ struct Stream {
 impl Stream {
     #[cfg(target_os = "macos")]
     fn open(_: &AudioProcess, _: Format, _: &Ended) -> Result<Self> {
-        anyhow::bail!("Work audio capture isn't available on macOS yet.")
+        anyhow::bail!("Second desktop audio capture isn't available on macOS yet.")
     }
 
     #[cfg(not(target_os = "macos"))]

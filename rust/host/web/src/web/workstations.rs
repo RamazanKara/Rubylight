@@ -92,7 +92,7 @@ fn discover(_: &Shared) -> (ProviderHints, Vec<Check>) {
         vec![Check::new(
             "provider",
             State::Blocked,
-            "Work",
+            "Second desktop",
             butterpollo_stream::workstation::MACOS_UNAVAILABLE,
         )],
     )
@@ -116,28 +116,28 @@ fn discover(h: &Shared) -> (ProviderHints, Vec<Check>) {
     let (provider, programs) = if !setup::installed(false) {
         (Blocked, setup::DESKTOP_REQUIRED)
     } else if ready {
-        (Pass, "Work opened and closed a private Linux desktop.")
+        (Pass, "Rubylight opened and closed a private Linux desktop.")
     } else {
         (
             Pending,
-            "The desktop programs are installed. Run the Work check to verify isolation.",
+            "The desktop programs are installed. Run the second desktop check to verify isolation.",
         )
     };
     let (encoder, video) = if ready {
         (
             Pass,
-            "Work captured and encoded a picture using software H.264.",
+            "The second desktop captured and encoded a picture using software H.264.",
         )
     } else {
         (
             Pending,
-            "Work checks the H.264 software encoder on the private display.",
+            "Second desktop checks the H.264 software encoder on the private display.",
         )
     };
     let (audio, sound) = if setup::installed(true) {
         (
             Pending,
-            "Work checks its own private PipeWire server when sound is enabled.",
+            "Second desktop checks its own private PipeWire server when sound is enabled.",
         )
     } else {
         (Blocked, setup::AUDIO_REQUIRED)
@@ -166,13 +166,13 @@ fn discover(h: &Shared) -> (ProviderHints, Vec<Check>) {
                 "isolation",
                 Pending,
                 "Display and input isolation",
-                "Work verifies its private screen, keyboard and mouse at startup.",
+                "The second desktop verifies its private screen, keyboard and mouse at startup.",
             ),
             Check::new(
                 "clipboard",
                 Pending,
                 "Clipboard privacy",
-                "Work uses a separate clipboard on the private display.",
+                "The second desktop uses a separate clipboard on the private display.",
             ),
         ],
     )
@@ -349,7 +349,7 @@ impl Discovery {
                 Some(workstation::Edition::Home) => (
                     Blocked,
                     format!(
-                        "Work hasn’t been verified on Windows Home build {n}, so use Games on this PC."
+                        "The second desktop hasn’t been verified on Windows Home build {n}, so use Games on this PC."
                     ),
                 ),
                 Some(edition) => {
@@ -416,11 +416,11 @@ impl Discovery {
                 "Windows did not report whether an independent child session is available.",
             ),
         };
-        let default_output = "Windows uses the virtual output as a default sound or communications device. Work needs a dedicated output. Check the Windows sound defaults after other sessions end, then refresh.";
+        let default_output = "Windows uses the virtual output as a default sound or communications device. The second desktop needs a dedicated output. Check the Windows sound defaults after other sessions end, then refresh.";
         let (playback, output) = match self.routes.playback {
             Ok(()) => (
                 Pending,
-                "Steam Streaming Speakers is available as a separate output. Rubylight checks the sound itself when Work starts.",
+                "Steam Streaming Speakers is available as a separate output. Rubylight checks the sound itself when the second desktop starts.",
             ),
             Err(
                 PinRefusal::SharedEndpoint
@@ -437,7 +437,7 @@ impl Discovery {
             Err(PinRefusal::DefaultOutput) => (Blocked, default_output),
             Err(PinRefusal::RenderCandidate) => (
                 Blocked,
-                "Work plays its sound through Steam Streaming Speakers, and Windows lists no such device that Work could use. Install Steam and stream to a device once so Rubylight adds it, or turn off playback.",
+                "The second desktop plays its sound through Steam Streaming Speakers, and Windows lists no such device that it could use. Install Steam and stream to a device once so Rubylight adds it, or turn off playback.",
             ),
             Err(_) => (
                 Unknown,
@@ -490,25 +490,25 @@ impl Discovery {
         let (clipboard_state, clipboard_detail) = match self.clipboard {
             ClipboardPreflight::HistoryEnabled => (
                 Blocked,
-                "Windows Clipboard history is turned on for this account. Turn off Clipboard history and sync across devices before starting Work.",
+                "Windows Clipboard history is turned on for this account. Turn off Clipboard history and sync across devices before starting the second desktop.",
             ),
             ClipboardPreflight::RoamingEnabled => (
                 Blocked,
-                "Windows Clipboard sync across devices is turned on for this account. Turn off Clipboard history and sync before starting Work.",
+                "Windows Clipboard sync across devices is turned on for this account. Turn off Clipboard history and sync before starting the second desktop.",
             ),
             ClipboardPreflight::BothEnabled => (
                 Blocked,
-                "Windows Clipboard history and sync across devices are turned on for this account. Turn both off before starting Work.",
+                "Windows Clipboard history and sync across devices are turned on for this account. Turn both off before starting the second desktop.",
             ),
             ClipboardPreflight::Clear => (
                 Pending,
-                "Clipboard history and sync across devices are off, as Work needs them. Rubylight checks this again when Work starts.",
+                "Clipboard history and sync across devices are off, as the second desktop needs them. Rubylight checks this again when it starts.",
             ),
             // No switch is offered: what keeps the settings from being read, such as nobody being
             // signed in at the PC, keeps them from being changed too.
             ClipboardPreflight::Unknown => (
                 Unknown,
-                "Rubylight could not read the clipboard settings of this Windows account. Clipboard history and sync across devices must be off. Rubylight checks this when Work starts.",
+                "Rubylight could not read the clipboard settings of this Windows account. Clipboard history and sync across devices must be off. Rubylight checks this when the second desktop starts.",
             ),
         };
         vec![
@@ -521,7 +521,7 @@ impl Discovery {
                 "audio",
                 Pending,
                 "Isolated microphone",
-                "Work gives the control its own private recording device, so this PC needs no virtual microphone. The route is checked when Work starts.",
+                "The second desktop gives the control its own private recording device, so this PC needs no virtual microphone. The route is checked when it starts.",
             ),
             Check::new(
                 "controllers",
@@ -533,7 +533,7 @@ impl Discovery {
                 "isolation",
                 Pending,
                 "Display and input isolation",
-                "Work gets a screen, keyboard and mouse of its own. Rubylight checks them when Work starts, before a device can connect.",
+                "The second desktop gets a screen, keyboard and mouse of its own. Rubylight checks them when it starts, before a device can connect.",
             ),
             Check::new(
                 "clipboard",
@@ -549,15 +549,15 @@ fn refused(reason: AccessError) -> Response {
     match reason {
         AccessError::Conflict => error(
             StatusCode::CONFLICT,
-            "Work access changed, so check the latest permissions before saving again.",
+            "Second desktop access changed, so check the latest permissions before saving again.",
         ),
         AccessError::Invalid => error(
             StatusCode::BAD_REQUEST,
-            "Check the device and its Work permissions.",
+            "Check the device and its second desktop permissions.",
         ),
         AccessError::Unavailable => error(
             StatusCode::SERVICE_UNAVAILABLE,
-            "Work permissions are unavailable, so check the PC’s profile and try again.",
+            "Second desktop permissions are unavailable, so check the PC’s profile and try again.",
         ),
     }
 }
@@ -756,14 +756,14 @@ fn repair(kind: SetupRepairKind, blocker: Option<StartupBlocker>) -> Value {
     use SetupRepairKind::*;
     let mut action = SetupRepairAction::for_kind(kind);
     if kind == ConfigureApplications && blocker == Some(StartupBlocker::Setup) {
-        action.title = "Review the Work setup".to_owned();
-        action.detail = "Work can't start with the saved setup. Check the approved applications, the shared folders and the port, then save it.".to_owned();
+        action.title = "Review the second desktop setup".to_owned();
+        action.detail = "The second desktop can't start with the saved setup. Check the approved applications, the shared folders and the port, then save it.".to_owned();
     }
     let summary = match kind {
         EnableChildSessions => "Enable Windows child sessions.".to_owned(),
         DisableClipboardSync => "Turn off clipboard history and cloud sync for the signed-in Windows account. Confirm to change both settings.".to_owned(),
         VerifyRdpListener => "Ask the PC administrator to verify Remote Desktop Services, Network Level Authentication and the local RDP listener on port 3389. Keep firewall protections in place.".to_owned(),
-        ConfigureVirtualAudio => "Work plays its sound through Steam Streaming Speakers. Enable it in the Windows sound settings without making it a default device, or turn off playback. The microphone needs no virtual device.".to_owned(),
+        ConfigureVirtualAudio => "The second desktop plays its sound through Steam Streaming Speakers. Enable it in the Windows sound settings without making it a default device, or turn off playback. The microphone needs no virtual device.".to_owned(),
         _ => action.detail,
     };
     json!({"id":kind,"label":action.title,"summary":summary,
@@ -886,11 +886,11 @@ fn enrich(
     if recovery {
         state = "blocked";
         message =
-            "Work cleanup is pending. Retry cleanup to check the changes made by Work.".into();
+            "Second desktop cleanup is pending. Retry cleanup to check the changes it made.".into();
         value["repair"] = repair(RetryCleanup, None);
     } else if isolation_lost {
         state = "blocked";
-        message = "Work stopped because a session isolation check failed. Verify the child session and its devices.".into();
+        message = "The second desktop stopped because a session isolation check failed. Verify the child session and its devices.".into();
     }
     let blocker = services::blocker(&h.directory);
     let next = answers
@@ -900,7 +900,7 @@ fn enrich(
     let policy = configured.unwrap_or_default();
     if runtime.is_some() && state == "unconfigured" {
         state = "ready";
-        message = "Work is ready.".into();
+        message = "The second desktop is ready.".into();
     }
     let caps = runtime
         .as_ref()
@@ -1065,7 +1065,7 @@ fn enrich(
                 {
                     row["state"] = json!("unknown");
                     row["detail"] = json!(
-                        "Rubylight could not read the saved setup, so it does not know whether Work uses this."
+                        "Rubylight could not read the saved setup, so it does not know whether the second desktop uses this."
                     );
                     continue;
                 }
@@ -1089,7 +1089,8 @@ fn enrich(
                 }
                 Some("playback") if state == "ready" => {
                     row["state"] = json!("pass");
-                    row["detail"] = json!("Work verified its isolated playback route.");
+                    row["detail"] =
+                        json!("The second desktop verified its isolated playback route.");
                     continue;
                 }
                 Some("audio")
@@ -1115,7 +1116,8 @@ fn enrich(
                         row["detail"] = json!("Microphone forwarding is off.");
                     } else if state == "ready" {
                         row["state"] = json!("pass");
-                        row["detail"] = json!("Work verified its isolated microphone route.");
+                        row["detail"] =
+                            json!("The second desktop verified its isolated microphone route.");
                     }
                     continue;
                 }
@@ -1124,7 +1126,7 @@ fn enrich(
                 Some("playback") => continue,
                 Some("clipboard" | "isolation") if state == "ready" => {
                     row["state"] = json!("pass");
-                    row["detail"] = json!("Checked when Work started.");
+                    row["detail"] = json!("Checked when the second desktop started.");
                     continue;
                 }
                 Some("clipboard") if discovery.windows && row["state"] == json!("blocked") => {
@@ -1243,7 +1245,10 @@ async fn check_grant(h: &Shared, revision: u64, id: &str, grant: Grant) -> Resul
             StatusCode::TOO_MANY_REQUESTS,
             "The PC declined. Wait 60 seconds before asking again.",
         )),
-        Ok(Err(AccessError::Invalid)) => Err(error(StatusCode::FORBIDDEN, "Work access denied.")),
+        Ok(Err(AccessError::Invalid)) => Err(error(
+            StatusCode::FORBIDDEN,
+            "Second desktop access denied.",
+        )),
         Ok(Err(reason)) => Err(refused(reason)),
         Err(_) => Err(refused(AccessError::Unavailable)),
     }
@@ -1496,7 +1501,7 @@ pub(super) async fn handle(
                 refused(AccessError::Invalid)
             }
             Ok(Err(ErrorCode::PermissionRequired)) => {
-                error(StatusCode::FORBIDDEN, "Work access denied.")
+                error(StatusCode::FORBIDDEN, "Second desktop access denied.")
             }
             _ => refused(AccessError::Unavailable),
         };
@@ -2071,7 +2076,10 @@ mod tests {
             enrich(&f.host, true, &mut value, unavailable().hints(), None).unwrap();
             let message = value["setup_message"].as_str().unwrap().to_owned();
             let offered = value["repair"]["id"] == "retry_cleanup";
-            assert_eq!(message.starts_with("Work cleanup is pending"), offered);
+            assert_eq!(
+                message.starts_with("Second desktop cleanup is pending"),
+                offered
+            );
             assert_eq!(
                 value["setup_state"] == "blocked",
                 offered,
@@ -2081,8 +2089,11 @@ mod tests {
         };
         let left_over = || json!({"id": "retry_cleanup"});
         for (gone, expected) in [
-            (&[][..], "Work is ready."),
-            (&["Mail"][..], "Work is ready, but can't open Mail."),
+            (&[][..], "The second desktop is ready."),
+            (
+                &["Mail"][..],
+                "The second desktop is ready, but can't open Mail.",
+            ),
         ] {
             services::pretend_checked(&f.host, gone);
             for phase in ["starting", "active", "detached"] {
@@ -2306,7 +2317,10 @@ mod tests {
         for text in ["label", "summary"] {
             let said = offered[text].as_str().unwrap();
             assert!(said.contains("application"), "{said}");
-            assert!(!said.contains("desktop"), "a dead end here: {said}");
+            assert!(
+                !said.contains("full desktop") && !said.contains("whole desktop"),
+                "a dead end here: {said}"
+            );
         }
     }
 
@@ -2398,7 +2412,7 @@ mod tests {
             assert_eq!(check(&page, "provider")["repair"]["id"], row);
             assert_eq!(page["repair"]["id"].as_str(), top);
             if top.is_some() {
-                assert_eq!(page["repair"]["label"], "Review the Work setup");
+                assert_eq!(page["repair"]["label"], "Review the second desktop setup");
             }
         }
     }

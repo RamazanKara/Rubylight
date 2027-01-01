@@ -64,9 +64,20 @@ pub fn pick(windows: &[Window], instance: &BTreeSet<u32>) -> Option<u64> {
 
 /// Gap between parked windows and the desktop.
 const GAP: i32 = 64;
+
 /// Window messages carry positions as signed 16-bit numbers; a window past
 /// this would read its own position as negative.
 const LIMIT: i64 = i16::MAX as i64;
+
+/// A game put its frame back around the parked picture. Only tolerate the
+/// extra border within the gap reserved between neighbouring windows.
+pub fn framed_in_place(rect: Rect, parked: Rect) -> bool {
+    rect.x == parked.x
+        && rect.y == parked.y
+        && (0..GAP).contains(&(rect.width.saturating_sub(parked.width)))
+        && (0..GAP).contains(&(rect.height.saturating_sub(parked.height)))
+        && rect != parked
+}
 
 /// Where slot `slot`'s window waits while it streams at `size`: in a row
 /// right of `desktop` (the virtual screen, every monitor), never on it.
@@ -155,6 +166,42 @@ mod tests {
         splash.rect = all[1].rect;
         splash.id = 9;
         assert_eq!(pick(&[splash, all[1].clone()], &instance), Some(2));
+    }
+
+    #[test]
+    fn only_a_frame_that_still_fits_at_the_parked_position_is_tolerated() {
+        let parked = parking(DESKTOP, 0, (1920, 1080)).unwrap();
+        let framed = Rect {
+            width: 1926,
+            height: 1109,
+            ..parked
+        };
+        assert!(framed_in_place(framed, parked));
+        for other in [
+            parked,
+            Rect {
+                x: parked.x - 1,
+                ..framed
+            },
+            Rect {
+                y: parked.y + 1,
+                ..framed
+            },
+            Rect {
+                width: parked.width - 1,
+                ..framed
+            },
+            Rect {
+                width: parked.width + GAP,
+                ..framed
+            },
+            Rect {
+                height: parked.height + GAP,
+                ..framed
+            },
+        ] {
+            assert!(!framed_in_place(other, parked), "{other:?}");
+        }
     }
 
     const DESKTOP: Rect = Rect {

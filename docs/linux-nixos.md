@@ -74,7 +74,7 @@ From another computer, reach the console through SSH: `ssh -L 47990:localhost:47
 - Your system's configuration decides what starts by itself, with `autoStart` and `beforeSignIn`. The console
   doesn't show its switches for that.
 - Updates come with your system, not from the console. Your settings and pairings stay in your home folder.
-- Work desktops and a separate Steam home for a game need programs in `/usr/bin` and don't start on NixOS.
+- Second desktops and a separate Steam home for a game need programs in `/usr/bin` and don't start on NixOS.
 - The capture worker with raised GPU priority isn't set up. Normal priority remains available.
 
 ## Check a change

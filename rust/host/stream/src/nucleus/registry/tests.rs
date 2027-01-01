@@ -270,3 +270,49 @@ fn second_screen_cannot_claim_a_coop_slot_via_registry_join() {
         "second screen must not reserve a free co-op slot"
     );
 }
+
+#[test]
+fn only_an_away_players_previous_stream_can_resume_until_its_deadline() {
+    let (_, registry, _, client, seat) = first_player();
+    let mut second = client.clone();
+    second.uuid = "B".into();
+    assert!(registry.held_coop(&client).is_none());
+    registry.join(seat.session, &second).unwrap();
+    assert!(registry.held_coop(&second).is_none());
+    registry.leave(seat, "a");
+    let mut launch_only = client.clone();
+    launch_only.perm = butterpollo_session::state::LAUNCH_APPS;
+    let held = registry.held_coop(&launch_only).unwrap();
+    assert_eq!(held.0, seat.session);
+    assert!(held.1 != 0);
+    let mut revoked = client.clone();
+    revoked.perm = 0;
+    assert!(registry.held_coop(&revoked).is_none());
+    let session = registry.instance(seat.session).unwrap();
+    session.session(|s| {
+        s.slots[seat.slot].seat.as_mut().unwrap().away_since = Some(Instant::now() - coop::GRACE);
+    });
+    assert!(registry.held_coop(&client).is_none());
+    assert!(registry.join(seat.session, &client).is_err());
+    assert!(registry.player_launches().is_empty());
+    assert_eq!(session.session(|s| s.slot_of(&second.uuid)), Some(1));
+}
+
+#[test]
+fn a_kick_forgets_the_devices_coop_game_immediately() {
+    let (_, registry, _, client, seat) = first_player();
+    let mut second = client.clone();
+    second.uuid = "B".into();
+    registry.join(seat.session, &second).unwrap();
+    registry.leave(seat, "a");
+    registry.kick(seat.session, seat.slot).unwrap();
+    assert!(registry.last_coop(&client.uuid).is_none());
+}
+
+#[test]
+fn unpairing_forgets_the_devices_coop_game_immediately() {
+    let (_, registry, _, client, seat) = first_player();
+    registry.leave(seat, "a");
+    registry.release_device(&client.uuid);
+    assert!(registry.last_coop(&client.uuid).is_none());
+}

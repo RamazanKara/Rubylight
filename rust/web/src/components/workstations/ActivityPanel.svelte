@@ -45,9 +45,9 @@
     {/if}
 
     {#if count === 0}
-      <p class="empty">No Work activity since Rubylight started.</p>
+      <p class="empty">No second desktop activity since Rubylight started.</p>
     {:else}
-      <ol id={listId} class="activity-list" aria-label="Recent Work activity">
+      <ol id={listId} class="activity-list" aria-label="Recent second desktop activity">
         {#each visibleItems as event, index (`${index}-${event.at_ms}-${event.kind}`)}
           {@const meta = activityEventMeta(event.kind)}
           {@const device = activityDeviceLabel(event.kind, event.device)}

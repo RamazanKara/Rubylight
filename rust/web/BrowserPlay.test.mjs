@@ -225,7 +225,7 @@ test('a rumble lasts until the host changes it, the pad goes or the stream ends'
 
 test('both pages keep the pads still in the menu, behind another window and in a hidden tab', () => {
   for (const [file, when] of [['play/Play.svelte', 'menu || isPlayGamepadPaused'], ['guest/Guest.svelte', 'isGuestGamepadPaused']]) {
-    const page = readFileSync(new URL(`./src/${file}`, import.meta.url), 'utf8');
+    const page = readFileSync(new URL(`./src/${file}`, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
     assert.ok(page.includes(`pauseRumble(${when}(document.hidden, windowFocused))`), file);
     // Whatever changes the focus says so before anything else.
     const changes = page.match(/^ +windowFocused = .*;\n.*$/gm);

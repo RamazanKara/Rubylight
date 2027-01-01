@@ -214,7 +214,7 @@ async fn run(target: Arc<Peer>, device: Identity, mut closed: oneshot::Receiver<
             target.clone(),
             revisions.clone(),
         ));
-        let (files, drained) = file::register(target.clone(), None, config, &connection, run);
+        let (files, mut drained) = file::register(target.clone(), None, config, &connection, run);
         link.ready(Arc::new(Live {
             push,
             connection: connection.clone(),
@@ -231,7 +231,7 @@ async fn run(target: Arc<Peer>, device: Identity, mut closed: oneshot::Receiver<
                 // Stop dispatching new work first. Existing calls, including
                 // queued ones, hold the transport until their I/O returns.
                 drop(files);
-                let _=drained.await;
+                let _=drained.changed().await;
             } => false,
             error = connection.closed() => retryable(error),
             result = control(&mut urgent) => result.is_err()

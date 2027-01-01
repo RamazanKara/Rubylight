@@ -687,6 +687,8 @@ async fn drive(
             if next.hello.run != attachment.run {
                 return Err(Failure::Stale);
             }
+            // END can no longer target the old owner once RESUME is sent.
+            old.connection.close(close::DONE);
             dispatched.set(true);
             let bytes = change(
                 &next.connection,
@@ -718,7 +720,10 @@ async fn drive(
             }
             next = &mut reconnect => match next {
                 Ok(next) => open=next,
-                Err(failure) => return Exit::Peer(failure.termination()),
+                Err(failure) => {
+                    old.connection.close(close::DONE);
+                    return Exit::Peer(failure.termination());
+                }
             },
         }
     }

@@ -23,7 +23,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::{
-    sync::{Semaphore, mpsc as buffers, oneshot},
+    sync::{Semaphore, mpsc as buffers, oneshot, watch},
     time::timeout,
 };
 
@@ -31,7 +31,7 @@ struct Files {
     pool: Arc<Pool>,
     owner: std::sync::Mutex<Option<Worker>>,
     slots: Arc<Semaphore>,
-    _drained: oneshot::Sender<()>,
+    lifetime: watch::Sender<()>,
 }
 
 pub(super) fn register(
@@ -40,7 +40,7 @@ pub(super) fn register(
     mut config: rubylight_native::quinn::ClientConfig,
     parent: &Connection,
     run: [u8; 16],
-) -> (impl Drop + use<>, oneshot::Receiver<()>) {
+) -> (impl Drop + use<>, watch::Receiver<()>) {
     let name = transport::tls_server_name(&peer.host, parent.remote_address())
         .to_str()
         .into_owned();
@@ -58,7 +58,7 @@ pub(super) fn register(
         run,
         child: Default::default(),
     });
-    let (closed, drained) = oneshot::channel();
+    let (lifetime, drained) = watch::channel(());
     let entry = file::register(
         peer,
         play,
@@ -66,7 +66,7 @@ pub(super) fn register(
             pool,
             owner: Default::default(),
             slots: Arc::new(Semaphore::new(rubylight_native::file::FILES)),
-            _drained: closed,
+            lifetime,
         }),
     );
     (entry, drained)
@@ -221,13 +221,25 @@ impl file::Transport for Files {
         let pool = self.pool.clone();
         let (tx, rx) = mpsc::channel();
         let (recycle, spare) = buffers::channel(2);
+        let lifetime = self.lifetime.clone();
         let task = owner.spawn(async move {
-            // copy() observes cancellation and the stall limit even while
-            // queued. Aborting this task also drops the waiting permit.
-            let Ok(_slot) = slots.acquire_owned().await else {
-                return;
+            // A hidden page retains its receiver until every caller drains.
+            // Retiring a Play attachment drops the receiver immediately,
+            // including while a route check has paused all upload writes.
+            let work = async {
+                // copy() observes cancellation and the stall limit even while
+                // queued. Aborting this task also drops the waiting permit.
+                let _slot = slots
+                    .acquire_owned()
+                    .await
+                    .map_err(|_| io::ErrorKind::Interrupted)?;
+                exchange(pool, route, &tx, spare).await
             };
-            let result = exchange(pool, route, &tx, spare).await;
+            let result = tokio::select! {
+                biased;
+                _=lifetime.closed()=>Err(io::ErrorKind::ConnectionAborted.into()),
+                result=work=>result,
+            };
             let _ = tx.send(Event::End(result));
         });
         let result = copy(&mut call, rx, recycle);
@@ -405,6 +417,10 @@ fn transfer_error(error: io::Error) -> io::Error {
         Some(close::LIMIT) => io::Error::new(
             io::ErrorKind::WouldBlock,
             "The PC has reached its transfer limit.",
+        ),
+        None if error.kind() == io::ErrorKind::ConnectionAborted => io::Error::new(
+            error.kind(),
+            "The connection changed during the file transfer. Please retry.",
         ),
         _ => io::Error::new(
             error.kind(),

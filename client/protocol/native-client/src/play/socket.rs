@@ -145,6 +145,7 @@ impl Sockets {
     }
 
     pub fn stop(&self) {
+        self.route.finish();
         if let Some(inputs) = &self.inputs {
             inputs.closed.store(true, Ordering::Release);
         }

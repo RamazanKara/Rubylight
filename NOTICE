@@ -144,9 +144,9 @@ Nightjar updated audio reordering and timeout handling in
 client/protocol/client/src/audio/{queue.rs,mod.rs} and session/audio.rs
 (moonlight-common-c, Cameron Gutman and contributors, GPL-3.0).
 
-2026-12-30 — Nightjar updated PyroWave bitrate fallback in GameConnection.java, nvstream/NvConnection.java and NvConnectionPreflight.java (Moonlight Android) and client/protocol/client/src/rtsp/handshake.rs (moonlight-common-c), Cameron Gutman and contributors, GPL-3.0.
+2026-12-30 — Nightjar updated PyroWave bitrate fallback in GameConnection.java, nvstream/NvConnection.java and NvConnectionPreflight.java (Moonlight Android) and client/protocol/client/src/gamestream/rtsp/handshake.rs (moonlight-common-c), Cameron Gutman and contributors, GPL-3.0.
 
-2026-12-30 — Nightjar updated HEVC Main10 negotiation in client/protocol/client/src/rtsp/describe.rs (Moonlight Android and moonlight-common-c, Cameron Gutman and contributors, GPL-3.0).
+2026-12-30 — Nightjar updated HEVC Main10 negotiation in client/protocol/client/src/gamestream/rtsp/describe.rs (Moonlight Android and moonlight-common-c, Cameron Gutman and contributors, GPL-3.0).
 
 2026-12-28 — RamazanKara's Rubylight (formerly Butterpollo)
 https://github.com/RamazanKara/Rubylight — GPL-3.0-only

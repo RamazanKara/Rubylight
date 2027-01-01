@@ -98,8 +98,8 @@ class Filters(unittest.TestCase):
             self.assertEqual(ci.branch_matches(branches, 'wip/x'), key not in ('macos', 'ios', 'mirror', 'macos-host'), key)
             self.assertFalse(ci.branch_matches(branches, 'RamazanKara/nj-redesign'), key)
         self.assertEqual(ci.expected('wip/x', ['docs/building.md', 'rust/RELEASE_NOTES.md', 'client/docs/settings.md']), ['www'])
-        self.assertEqual(ci.expected('main', ['client/docs/settings.md']), ['www', 'mirror', 'macos-host'])
-        self.assertEqual(ci.expected('main', ['client/LICENSE.txt']), ['mirror', 'macos-host'])
+        self.assertEqual(ci.expected('main', ['client/docs/settings.md']), ['www', 'mirror'])
+        self.assertEqual(ci.expected('main', ['client/LICENSE.txt']), ['mirror'])
         self.assertEqual(ci.expected('wip/x', ['client/LICENSE.txt']), [])
         self.assertEqual(ci.expected('wip/x', ['.github/workflows/nightjar-windows-arm64.yml']), ['tools', 'windows-arm64'])
         self.assertEqual(ci.expected('wip/x', ['rust/core/session/src/lib.rs']), ['host', 'tools'])
@@ -117,7 +117,7 @@ class Filters(unittest.TestCase):
         self.assertEqual(ci.expected('wip/x', ['AGENTS.md']), ['tools', 'www'])
         self.assertEqual(ci.expected('wip/x', ['client/AGENTS.md']), ['tools', 'www'])
         self.assertEqual(ci.expected('wip/x', ['.agents/skills/merge-pr/SKILL.md']), ['tools', 'www'])
-        self.assertEqual(ci.expected('main', ['client/protocol/android/src/lib.rs']), ['android', 'macos', 'ios', *common, 'mirror', 'macos-host'])
+        self.assertEqual(ci.expected('main', ['client/protocol/android/src/lib.rs']), ['android', 'macos', 'ios', *common, 'mirror'])
         self.assertEqual(ci.expected('feature/x', ['rust/core/session/src/lib.rs']), [])
 
     def test_main_keeps_its_triggers(self):
@@ -1345,7 +1345,14 @@ class PullRequestRunners(unittest.TestCase):
 
     def test_host_mac_pushes_replace_only_each_other_and_never_sign(self):
         workflow = yaml.safe_load((ci.ROOT / '.github/workflows/macos-host.yml').read_text(encoding='utf-8'))
-        self.assertEqual(workflow[True]['push'], {'branches': ['main']})
+        self.assertEqual(workflow[True]['push']['branches'], ['main'])
+        for path in ('rust/mac/io/src/lib.rs', 'rust/web/package-lock.json', 'Cargo.toml', 'Cargo.lock',
+                     'client/protocol/traverse/src/lib.rs', 'client/protocol/desktop/package-macos.py',
+                     'packaging/macos/opus.sh', 'tools/dev.py', '.github/workflows/macos-host.yml',
+                     '.github/actions/setup-windows-rust/action.yml'):
+            self.assertIn('macos-host', ci.expected('main', [path]), path)
+        for path in ('docs/building.md', 'www/src/app.js', 'client/docs/settings.md', 'rust/README.md'):
+            self.assertNotIn('macos-host', ci.expected('main', [path]), path)
         self.assertEqual(self._started(workflow, self.PUSH), {'package'})
         group = workflow['concurrency']['group']
         self.assertTrue(workflow['concurrency']['cancel-in-progress'])

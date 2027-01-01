@@ -269,18 +269,15 @@ class CiJsonAndDigest(unittest.TestCase):
     def test_docs_require_website_and_client_docs_also_require_the_main_mirror(self):
         website = _run_item(1, 'Website')
         mirror = _run_item(2, 'Nightjar mirror', event='workflow_run')
-        mac = _run_item(4, 'macOS host')
-        jobs = {1: _jobs('Pages'), 2: _jobs('mirror'), 4: _jobs('package')}
+        jobs = {1: _jobs('Pages'), 2: _jobs('mirror')}
         args = dict(files=['client/docs/settings.md'], jobs_by_id=jobs)
         self.assertTrue(self.snapshot(website, **args)['ready'])
-        self.assertEqual(self.snapshot(website, mac, branch='main', **args)['missing'], ['Nightjar mirror'])
-        self.assertFalse(self.snapshot(website, mirror, mac, branch='main', **args)['ready'])
+        self.assertEqual(self.snapshot(website, branch='main', **args)['missing'], ['Nightjar mirror'])
+        self.assertFalse(self.snapshot(website, mirror, branch='main', **args)['ready'])
         jobs[2][0]['steps'] = _jobs('Run actions/create-github-app-token@abc', 'Run auth=...')
-        self.assertTrue(self.snapshot(website, mirror, mac, branch='main', **args)['ready'])
-        manual = dict(mac, event='workflow_dispatch')
-        self.assertEqual(self.snapshot(website, mirror, manual, branch='main', **args)['missing'], ['macOS host'])
+        self.assertTrue(self.snapshot(website, mirror, branch='main', **args)['ready'])
         unrelated = dict(mirror, databaseId=3, conclusion='skipped')
-        self.assertTrue(self.snapshot(website, mirror, mac, unrelated, branch='main', **args)['ready'])
+        self.assertTrue(self.snapshot(website, mirror, unrelated, branch='main', **args)['ready'])
 
     def test_arm_compile_is_optional_and_dispatch_is_not_a_batch_verdict(self):
         tools = _run_item(1, 'Developer workflow checks')
@@ -473,8 +470,7 @@ class CiJsonAndDigest(unittest.TestCase):
         url = f'https://github.com/{ci.REPO}/actions/runs/8'
 
         def replay(source, log=(f'##[notice]{sha} already passed in {url}',)):
-            return self.snapshot(host, _run_item(10, 'macOS host'), branch='main', files=['packaging/linux/a'],
-                                 jobs_by_id={**jobs, 10: _jobs('package')},
+            return self.snapshot(host, branch='main', files=['packaging/linux/a'], jobs_by_id=jobs,
                                  sources={'actions/runs/8': source}, gate_log=log)
         good = replay(earlier)
         self.assertTrue(good['ready'], good)
@@ -538,6 +534,8 @@ class CiJsonAndDigest(unittest.TestCase):
 
     def test_default_branch_and_main_read_only_status(self):
         runs = [_run_item(501, 'Rubylight Windows'), _run_item(502, 'Developer workflow checks')]
+        manual = _run_item(503, 'macOS host', event='workflow_dispatch')
+        self.assertEqual(self.snapshot(*runs, manual, branch='main')['missing'], ['macOS host'])
         runs.append(_run_item(503, 'macOS host'))
         with mock.patch.object(ci, 'current_branch', return_value='main'):
             code, out, _ = self._invoke(['--json', '--no-wait'], runs, branch=None,

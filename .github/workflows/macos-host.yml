@@ -2,6 +2,26 @@ name: macOS host
 on:
   push:
     branches: [main]
+    paths:
+      - 'rust/**'
+      - 'Cargo.*'
+      - 'rust-toolchain.toml'
+      - '.cargo/**'
+      - 'clippy.toml'
+      - 'client/protocol/Cargo.*'
+      - 'client/protocol/client/**'
+      - 'client/protocol/core/**'
+      - 'client/protocol/native-api/**'
+      - 'client/protocol/policy/**'
+      - 'client/protocol/traverse/**'
+      - 'client/protocol/vendor/rusty_enet/**'
+      - 'client/protocol/wire/**'
+      - 'client/protocol/desktop/*.py'
+      - 'packaging/macos/**'
+      - 'tools/*.py'
+      - '.github/workflows/macos-host.yml'
+      - '.github/actions/**'
+      - '!**/*.md'
   # Only when the maintainer asks with the label `full checks`, for the commit the pull request is at then
   # (docs/building.md, "What a pull request runs"). A later push runs nothing here and stops what still runs.
   pull_request:

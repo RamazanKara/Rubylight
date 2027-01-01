@@ -222,7 +222,12 @@ fn cancel_after_admission_prevents_publication_and_releases_only_that_seat() {
     opening.identify(&launch.id);
     let seat = admit_coop(h, &client, &launch.id, &coop).unwrap();
     launch.nucleus = Some(seat);
-    launch.held = Some(Arc::new(crate::nucleus::Held::new(h, seat, &launch.id)));
+    launch.held = Some(Arc::new(crate::nucleus::Held::new(
+        h,
+        seat,
+        &launch.id,
+        Some(opening),
+    )));
     assert_eq!(
         quit::cancel_start(h, &client.uuid, receipt(h, &client.uuid)),
         QuitOutcome::Done

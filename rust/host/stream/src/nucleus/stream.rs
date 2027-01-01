@@ -10,15 +10,20 @@ pub struct Held {
     host: Weak<Host>,
     seat: Seat,
     launch: String,
-    opening: Option<Arc<butterpollo_win_io::process::CommandCancellation>>,
+    quit: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 impl Held {
-    pub fn new(host: &Shared, seat: Seat, launch: &str) -> Self {
+    pub(crate) fn new(
+        host: &Shared,
+        seat: Seat,
+        launch: &str,
+        opening: Option<&crate::quit::starts::Opening>,
+    ) -> Self {
         Self {
             host: Arc::downgrade(host),
             seat,
             launch: launch.into(),
-            opening: host.launch_cancellation(),
+            quit: opening.map(|start| start.quit.clone()),
         }
     }
 }
@@ -28,9 +33,9 @@ impl Drop for Held {
             // The helper may already have admitted us when Cancel signals
             // the start. Do not retain an orphaned seat or private game.
             if self
-                .opening
+                .quit
                 .as_ref()
-                .is_some_and(|signal| signal.requested())
+                .is_some_and(|quit| quit.load(std::sync::atomic::Ordering::Acquire))
                 && let Some(player) = h
                     .nucleus
                     .player_launches()

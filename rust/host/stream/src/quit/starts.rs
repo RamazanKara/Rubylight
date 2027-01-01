@@ -5,7 +5,10 @@ use butterpollo_session::state::device_uuid;
 use butterpollo_win_io::process::CommandCancellation;
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, OnceLock, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -33,7 +36,9 @@ pub struct Ticket {
 
 #[cfg_attr(test, derive(Clone))]
 enum State {
-    Opening(Option<Signal>),
+    /// Only an explicit Cancel releases an already admitted seat. The
+    /// preparation signal alone also covers interruptions that keep it.
+    Opening(Option<Signal>, Arc<AtomicBool>),
     Running,
     Held,
     Ended(Instant),
@@ -46,7 +51,7 @@ struct Start {
     /// The helper can end on its own thread, long before the next reap.
     end: Option<End>,
     /// Second screens and Work visits live only as long as their stream.
-    stream: Option<std::sync::Weak<std::sync::atomic::AtomicBool>>,
+    stream: Option<std::sync::Weak<AtomicBool>>,
 }
 
 impl Start {
@@ -113,14 +118,14 @@ impl Book {
         if list.iter().any(|s| {
             s.ticket.seq > seq
                 && same_slot(s.ticket.kind, kind)
-                && !matches!(s.state, State::Opening(_))
+                && !matches!(s.state, State::Opening(..))
         }) {
             return false;
         }
         let Some(start) = list.iter_mut().find(|s| s.ticket.seq == seq) else {
             return false;
         };
-        if let State::Opening(Some(signal)) = &start.state
+        if let State::Opening(Some(signal), _) = &start.state
             && signal.requested()
         {
             return false;
@@ -147,11 +152,13 @@ impl Book {
         if start.ticket.seq < ticket.seq || start.ended().is_some() {
             return Claim::Gone;
         }
-        if let State::Opening(signal) = &start.state {
+        if let State::Opening(signal, quit) = &start.state {
             let Some(signal) = signal else {
                 return Claim::Busy;
             };
+            quit.store(true, Ordering::Release);
             if signal.cancel().is_err() {
+                quit.store(false, Ordering::Release);
                 return Claim::Busy;
             }
             // Publishing checks the same entry under this lock. Even if
@@ -194,13 +201,15 @@ impl Starts {
     }
 
     fn open(self: &Arc<Self>, book: &mut Book, device: &str, signal: Option<Signal>) -> Opening {
+        let quit = Arc::new(AtomicBool::new(false));
         let seq = book.push(
             device,
             Kind::Preparing,
             String::new(),
-            State::Opening(signal),
+            State::Opening(signal, quit.clone()),
         );
         Opening {
+            quit,
             starts: self.clone(),
             device: device_uuid(device).to_owned(),
             seq,
@@ -236,7 +245,7 @@ impl Starts {
             .list(device, Instant::now())?
             .iter()
             .rev()
-            .find(|s| !matches!(s.state, State::Opening(_)))?;
+            .find(|s| !matches!(s.state, State::Opening(..)))?;
         match latest.ticket.kind {
             Kind::Coop(session) => Some(session),
             _ => None,
@@ -247,7 +256,7 @@ impl Starts {
         let mut book = self.lock();
         let current = book.devices.get_mut(device_uuid(device)).and_then(|list| {
             list.iter_mut()
-                .find(|s| s.ticket.id == launch && matches!(s.state, State::Opening(_)))
+                .find(|s| s.ticket.id == launch && matches!(s.state, State::Opening(..)))
         });
         if let Some(start) = current {
             start.ticket.kind = kind;
@@ -311,6 +320,7 @@ impl Starts {
 
 /// A failed launch leaves the previous entry untouched.
 pub(crate) struct Opening {
+    pub(crate) quit: Arc<AtomicBool>,
     starts: Arc<Starts>,
     device: String,
     seq: u64,
@@ -325,7 +335,7 @@ impl Opening {
             .is_some_and(|list| {
                 list.iter().any(|s| {
                     s.ticket.seq == self.seq
-                        && !matches!(&s.state, State::Opening(Some(signal)) if signal.requested())
+                        && !matches!(&s.state, State::Opening(Some(signal), _) if signal.requested())
                 })
             })
     }
@@ -385,12 +395,7 @@ impl Opening {
         !self.cancelled()
     }
 
-    pub(crate) fn stream(
-        &self,
-        kind: Kind,
-        id: &str,
-        life: &Arc<std::sync::atomic::AtomicBool>,
-    ) -> bool {
+    pub(crate) fn stream(&self, kind: Kind, id: &str, life: &Arc<AtomicBool>) -> bool {
         let mut book = self.starts.lock();
         if !book.publish(&self.device, self.seq, kind, id) {
             return false;
@@ -418,7 +423,7 @@ impl Drop for Opening {
             .devices
             .get_mut(device_uuid(&self.device))
         {
-            list.retain(|s| s.ticket.seq != self.seq || !matches!(s.state, State::Opening(_)));
+            list.retain(|s| s.ticket.seq != self.seq || !matches!(s.state, State::Opening(..)));
         }
     }
 }

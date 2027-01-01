@@ -986,7 +986,12 @@ pub fn launch_back_half(
             launch.nucleus = Some(seat);
             // Every copy holds the slot: a failure here, the launch's expiry
             // or replacement, or the end of its stream gives it back.
-            launch.held = Some(std::sync::Arc::new(crate::nucleus::Held::new(h, seat, &id)));
+            launch.held = Some(std::sync::Arc::new(crate::nucleus::Held::new(
+                h,
+                seat,
+                &id,
+                opening.as_ref(),
+            )));
         }
         None => replace_launch_app(h, &launch, resume)?,
     }

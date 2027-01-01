@@ -1263,6 +1263,13 @@ fn release_spectator_resources(mut lease: SpectatorDisplayLease) {
     }
 }
 
+#[cfg(windows)]
+#[derive(PartialEq)]
+struct DesktopTarget {
+    output: Option<String>,
+    monitor: windows_capture::ResolvedMonitor,
+}
+
 /// Host stream backend implementing [`HostMcpBackend`] against [`Host`].
 ///
 /// Lock order invariants:
@@ -1285,7 +1292,7 @@ pub struct StreamMcpBackend {
     #[cfg(target_os = "linux")]
     desktop: Mutex<Option<(butterpollo_win_io::input::agent::Target, u64)>>,
     #[cfg(windows)]
-    desktop: Mutex<Option<((Option<String>, windows_capture::ResolvedMonitor), u64)>>,
+    desktop: Mutex<Option<(DesktopTarget, u64)>>,
     panic_hotkey: HotkeyLivenessTracker,
     #[cfg(target_os = "linux")]
     agent_input: Mutex<Option<butterpollo_win_io::input::agent::Input>>,
@@ -2000,7 +2007,7 @@ impl HostMcpBackend for StreamMcpBackend {
                     "the signed-in display could not be verified",
                 )
             })?;
-            (output, monitor)
+            DesktopTarget { output, monitor }
         };
         let mut current = self.desktop.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((old, generation)) = current.as_ref()

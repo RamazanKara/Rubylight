@@ -332,7 +332,7 @@ def plan(file, rehearse):
     # The jobs after the login run the beta's own commit's scripts, and Nightjar's its whole workflow.
     if not git('ls-tree', commit, '--', 'rust/release/next-version'):
         return none(f'{commit} is older than the daily beta itself')
-    if why := signing_logins.refusal():
+    if why := patient(signing_logins.refusal):
         raise Refused(why)
     tag = next_tag(commit, every, releases(NIGHTJAR))
     output(tag=tag, main=commit)  # Nightjar's beta takes both, also on a day without a change to the host.

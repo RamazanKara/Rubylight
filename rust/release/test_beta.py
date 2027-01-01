@@ -509,6 +509,8 @@ class Runs(unittest.TestCase):
                 ('client/.github/workflows/release.yml', 'sign-windows', 'scripts/signing_logins.py --turn', sign)):
             jobs = yaml.safe_load((ROOT / workflow).read_text(encoding='utf-8'))['jobs']
             made = jobs[job]
+            import signing_turn
+            self.assertEqual(made.get('name', job), signing_turn.JOBS[signing_turn.HOST if job == 'sign' else signing_turn.APP])
             self.assertIn('turn', made['needs'])
             self.assertNotIn('environment', jobs['turn'])
             self.assertNotIn('CERTUM_TOTP_SECRET', str(jobs['turn']))

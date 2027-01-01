@@ -217,15 +217,18 @@ def others():
     busy = []
     for repository, workflow in LOGINS:
         try:
-            made = api(f'actions/workflows/{workflow}/runs', '.workflow_runs[] | {id, status, head_sha} | tojson', repository)
+            made = list(signing_logins.active(repository or signing_logins.SIGNING_CHECK[0], workflow))
         except RuntimeError as reason:
             # Nightjar has no such workflow, and so no run of it, until the mirror brought it over. No other missing answer is a no.
             if workflow != 'release-build.yml' or 'HTTP 404' not in str(reason):
                 raise
             made = []
-        busy += [f'{workflow} run {run["id"]} is {run["status"]}' for run in made if run['status'] != 'completed'
-                 and not (workflow == 'release.yml' and run.get('head_sha')
-                          and signing_logins.coordinated(repository, workflow, run['head_sha']))]
+        for run in made:
+            # The mirror and dispatcher can only start a release on Nightjar main.
+            sha = run.get('head_sha') if workflow == 'release.yml' else 'main' if run.get('head_sha') else None
+            if sha and signing_logins.coordinated(*signing_logins.WORKFLOWS[1], sha):
+                continue
+            busy.append(f'{workflow} run {run["id"]} is {run["status"]}')
     if busy:
         raise Refused(f'never two logins at once: {"; ".join(busy)}. Nothing was sent, no login was used. Wait for the end, then run this again')
 

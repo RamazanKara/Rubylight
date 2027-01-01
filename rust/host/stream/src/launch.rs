@@ -592,11 +592,10 @@ fn resume_seat(
     control: Option<Control>,
 ) -> Result<Option<(u32, rubylight_native_api::session::GameTarget)>> {
     let seat = held_coop_for(h, client, game);
-    if control.is_some() {
-        return Ok(seat);
-    }
     let previous = h.nucleus.last_coop(&client.uuid);
-    if requested == 0 {
+    // Resume and Running Game tiles carry a control id, not an app id.
+    // Like /resume without an id, they still belong to the last player.
+    if requested == 0 || control.is_some() {
         if seat.is_none()
             && previous.is_some()
             && game.is_none_or(|g| !same_device(&g.owner, &client.uuid))

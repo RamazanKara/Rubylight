@@ -432,7 +432,7 @@ fn coop_resume_and_both_quits_can_only_reach_the_devices_held_seat() {
         nucleus::{Admission, Game},
         quit::{self, QuitOutcome, QuitTarget},
     };
-    use butterpollo_session::remote::Owner;
+    use butterpollo_session::remote::{Control, Owner};
     for (named, expired) in [(false, false), (true, false), (false, true)] {
         let (f, client, coop) = coop_fixture();
         let h = &f.host;
@@ -511,12 +511,30 @@ fn coop_resume_and_both_quits_can_only_reach_the_devices_held_seat() {
             let stale = || {
                 let game = super::remote_game(h);
                 // The very first check runs before admission as a guest.
-                assert_eq!(
-                    super::resume_seat(h, &client, game.as_ref(), coop.id(), None)
-                        .unwrap_err()
-                        .to_string(),
-                    super::NOTHING_TO_RESUME
-                );
+                for (id, tile) in [
+                    (coop.id(), None),
+                    (2147483501, Some(Control::Resume)),
+                    (2147483507, Some(Control::RunningGame)),
+                ] {
+                    assert_eq!(
+                        super::resume_seat(h, &client, game.as_ref(), id, tile)
+                            .unwrap_err()
+                            .to_string(),
+                        super::NOTHING_TO_RESUME
+                    );
+                    assert!(
+                        resolve_launch_app(
+                            h,
+                            &Default::default(),
+                            &client,
+                            id,
+                            tile,
+                            Owner::None,
+                            true
+                        )
+                        .is_err()
+                    );
+                }
                 assert!(named_resume(&client, coop.id()).is_err());
                 assert!(resume(&client).is_err());
             };

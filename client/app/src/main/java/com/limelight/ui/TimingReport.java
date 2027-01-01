@@ -2,6 +2,7 @@
 package com.limelight.ui;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.view.View;
@@ -32,17 +33,50 @@ public final class TimingReport {
     private WeakReference<MaterialButton> primary = new WeakReference<>(null);
     private String previous;
     private boolean closed;
+    private WeakReference<ControlCenterPage> page = new WeakReference<>(null);
+    private File shared;
+    private final android.os.Handler expiry = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable expireShare = this::revoke;
 
-    public TimingReport(Activity activity, NativeApiClient client) {
+    static Uri uri(Context context, File file) {
+        return FileProvider.getUriForFile(context, context.getPackageName() + ".reports", file);
+    }
+
+    private static void remove(Context context, File file) {
+        try {
+            context.revokeUriPermission(uri(context, file), Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (IllegalArgumentException | SecurityException ignored) {
+            // No provider grant remains. Delete the private file in either case.
+        }
+        file.delete();
+    }
+
+    public static void onAppStart(Context context) {
+        new Thread(() -> {
+            File[] files = new File(context.getCacheDir(), "reports/timing").listFiles();
+            if (files != null) for (File file : files) remove(context, file);
+        }, "timing-cleanup").start();
+    }
+
+    private void revoke() {
+        expiry.removeCallbacks(expireShare);
+        File file = shared;
+        shared = null;
+        if (file == null) return;
+        Context context = activity.getApplicationContext();
+        new Thread(() -> remove(context, file), "timing-revoke").start();
+    }
+
+    TimingReport(Activity activity, boolean television) {
         this.activity = activity;
         cache = new File(activity.getCacheDir(), "reports/timing");
-        tv = ControlCenterCards.television(activity);
+        tv = television;
         spacing = ActionSheetRows.spacing(activity);
+    }
+
+    public TimingReport(Activity activity, NativeApiClient client) {
+        this(activity, ControlCenterCards.television(activity));
         new Thread(() -> {
-            File[] files = cache.listFiles();
-            if (files != null) for (File file : files) {
-                if (file.lastModified() < System.currentTimeMillis() - 1800000L) file.delete();
-            }
             if (client == null) return;
             try {
                 client.callJson("timing.connect", "{}");
@@ -54,33 +88,45 @@ public final class TimingReport {
 
     public void close() {
         closed = true;
+        revoke();
         card.clear();
         clock = null;
     }
 
     MaterialButton show(ControlCenterPage page) {
+        return show(page, NightjarSessionJni.timingReport("view", null));
+    }
+
+    MaterialButton show(ControlCenterPage page, String state) {
+        this.page = new WeakReference<>(page);
         card = new WeakReference<>(page.addGroup());
         previous = null;
         primary.clear();
-        refresh();
+        refresh(state);
         return primary.get();
     }
 
     /** Called with the existing stream health sample. No additional network poll. */
     public void tick() {
         if (closed || activity.isFinishing()) return;
+        String state = NightjarSessionJni.timingReport("view", null);
+        if (shared != null && (state == null || !"ready".equals(Json.parseObject(state).optString("phase")))) revoke();
         String raw = NightjarSessionJni.timingReport("event", null);
         if (raw != null) {
             Json.Obj event = Json.parseObject(raw);
             switch (event.optString("event")) {
-                case "share": share(new File(event.optString("file"))); break;
+                case "share":
+                    if (state != null && "ready".equals(Json.parseObject(state).optString("phase"))) {
+                        share(new File(event.optString("file")), Json.parseObject(state).optInt("remaining", 0));
+                    }
+                    break;
                 case "consent": notice(R.string.timing_consent); break;
                 case "recording": notice(R.string.timing_notice); break;
                 default: notice(R.string.timing_failed);
             }
         }
         LinearLayout group = card.get();
-        if (group != null && group.isAttachedToWindow()) refresh();
+        if (group != null && group.isAttachedToWindow()) refresh(state);
         else { clock = null; card.clear(); }
     }
 
@@ -88,9 +134,12 @@ public final class TimingReport {
         Toast.makeText(activity, message, Toast.LENGTH_LONG).show();
     }
 
-    private void share(File file) {
+    private void share(File file, int remaining) {
+        revoke();
+        shared = file;
+        expiry.postDelayed(expireShare, Math.max(0, remaining));
         try {
-            Uri uri = FileProvider.getUriForFile(activity, activity.getPackageName() + ".reports", file);
+            Uri uri = uri(activity, file);
             Intent send = new Intent(Intent.ACTION_SEND).setType("application/zip")
                     .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             activity.startActivity(Intent.createChooser(send, activity.getText(R.string.timing_share)));
@@ -101,12 +150,7 @@ public final class TimingReport {
 
     private void press(String command) {
         NightjarSessionJni.timingReport(command, cache.getAbsolutePath());
-        if ("discard".equals(command)) {
-            new Thread(() -> {
-                File[] files = cache.listFiles();
-                if (files != null) for (File file : files) file.delete();
-            }, "timing-discard").start();
-        }
+        if ("discard".equals(command)) revoke();
     }
 
     private void primary(LinearLayout group, int label, int icon, String command) {
@@ -118,8 +162,9 @@ public final class TimingReport {
     }
 
     private void secondary(LinearLayout group, int label, int icon, String command) {
-        ActionSheetRows.addAction(activity, group, icon, activity.getText(label), spacing, tv)
-                .setOnClickListener(v -> press(command));
+        MaterialButton button = ActionSheetRows.addAction(activity, group, icon, activity.getText(label), spacing, tv);
+        if (primary.get() == null) primary = new WeakReference<>(button);
+        button.setOnClickListener(v -> press(command));
     }
 
     private TextView note(LinearLayout group, int label) {
@@ -130,19 +175,28 @@ public final class TimingReport {
         return String.format(Locale.ROOT, "%02d:%02d", ms / 60000, ms / 1000 % 60);
     }
 
-    private void refresh() {
+    void refresh(String raw) {
         LinearLayout group = card.get();
-        String raw = NightjarSessionJni.timingReport("view", null);
-        if (raw == null || group == null) return;
+        if (group == null) return;
+        if (raw == null) raw = "{}";
         Json.Obj view = Json.parseObject(raw);
         String phase = view.optString("phase");
         boolean local = view.optBoolean("local");
-        if (phase.isEmpty() && !local) return;
+        boolean gone = view.optBoolean("gone");
+        boolean start = view.optBoolean("can_start");
+        group.setVisibility(phase.isEmpty() && !local && !gone ? View.GONE : View.VISIBLE);
+        if (group.getVisibility() == View.GONE) {
+            group.removeAllViews();
+            primary.clear();
+            previous = null;
+            clock = null;
+            return;
+        }
         boolean consent = !local && view.isNull("consent");
         boolean saving = view.optBoolean("saving");
         boolean failed = view.optBoolean("failed");
         boolean solo = view.optBoolean("host_only");
-        String state = phase + consent + saving + failed + solo + local + view.optBoolean("consent");
+        String state = phase + gone + start + view.optInt("partial", 0) + consent + saving + failed + solo + local + view.optBoolean("consent");
         int elapsedMs = view.optInt("elapsed", 0);
         String elapsed = time("ready".equals(phase) ? Math.min(120000, elapsedMs) : elapsedMs);
         int minutes = view.optInt("remaining", 0) / 60000;
@@ -155,6 +209,7 @@ public final class TimingReport {
         }
         previous = state;
         boolean focused = group.hasFocus();
+        primary.clear();
         group.removeAllViews();
         clock = null;
         int title;
@@ -172,7 +227,8 @@ public final class TimingReport {
                 ? R.drawable.ic_check : R.drawable.ic_chart, 0, 0, 0);
         heading.setCompoundDrawablePadding(spacing);
         if (failed) note(group, R.string.timing_failed);
-        if (local && tv) { note(group, R.string.timing_upgrade); return; }
+        if (gone) note(group, R.string.timing_gone);
+        if (local && (tv || !start)) { note(group, R.string.timing_upgrade); return; }
         int ends = local ? R.string.timing_device : view.optBoolean("consent") && view.optInt("partial", 0) != 3
                 ? R.string.timing_both : R.string.timing_pc;
         if ("ready".equals(phase) || "recording".equals(phase)) {
@@ -181,6 +237,7 @@ public final class TimingReport {
         }
         switch (phase) {
             case "": case "idle":
+                if (!start) break;
                 note(group, local ? R.string.timing_device : R.string.timing_location);
                 note(group, R.string.timing_privacy);
                 primary(group, R.string.timing_start, R.drawable.ic_play, "start");
@@ -203,7 +260,8 @@ public final class TimingReport {
                 ActionSheetRows.addNote(activity, group, String.format(Locale.getDefault(),
                         "stream-timing.zip · %s · %s · %.1f MiB", activity.getText(ends),
                         elapsed, view.optInt("bytes", 0) / 1048576.0), false, spacing);
-                if (view.optInt("partial", 0) != 0) note(group, R.string.timing_missing);
+                int partial = view.optInt("partial", 0);
+                if (partial != 0) note(group, partial <= 3 ? R.string.timing_none : R.string.timing_missing);
                 if (tv) note(group, R.string.timing_tv);
                 else if (saving) note(group, R.string.timing_preparing);
                 else {
@@ -221,6 +279,10 @@ public final class TimingReport {
         if (!saving && ("ready".equals(phase) || "waiting".equals(phase) || "failed".equals(phase))) {
             secondary(group, R.string.timing_discard, R.drawable.ic_delete, "discard");
         }
-        if (focused) group.requestFocus();
+        MaterialButton first = primary.get();
+        if (first != null && page.get() != null) page.get().setFirstAction(first);
+        // Keep a deliberate focus target through the short preparing state.
+        group.setFocusable(first == null);
+        if (focused) (first == null ? group : first).requestFocus();
     }
 }

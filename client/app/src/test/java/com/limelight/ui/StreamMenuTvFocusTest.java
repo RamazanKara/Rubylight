@@ -304,6 +304,44 @@ public class StreamMenuTvFocusTest {
     }
 
     // The sheet's window draws no frames here: measure and lay it out at 1080p so focus search sees the rows.
+    @Test
+    public void timingCardKeepsTheRemoteThroughStopAndReady() {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup().visible()) {
+            Activity activity = controller.get();
+            activity.setTheme(R.style.StreamTheme);
+            ControlCenterPage page = new ControlCenterPage(activity);
+            activity.setContentView(page.scroll());
+            Object root = ReflectionHelpers.callInstanceMethod(activity.getWindow().getDecorView(), "getViewRootImpl");
+            ReflectionHelpers.callInstanceMethod(root, "ensureTouchMode", ReflectionHelpers.ClassParameter.from(boolean.class, false));
+            TimingReport report = new TimingReport(activity, true);
+            View first = report.show(page, "{\"phase\":\"idle\",\"can_start\":true}");
+            assertNotNull(first);
+            assertTrue(first.requestFocus());
+            for (String phase : new String[]{"recording", "recording", "draining", "preparing", "waiting", "failed", "ready", "idle"}) {
+                boolean consent = "recording".equals(phase) && first != page.firstAction();
+                report.refresh("{\"phase\":\"" + phase + "\",\"can_start\":true,\"host_only\":true"
+                        + (consent ? ",\"consent\":true" : "") + "}");
+                ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS);
+                View card = page.content().getChildAt(0);
+                assertTrue(phase, card.hasFocus());
+                List<View> buttons = card.getFocusables(View.FOCUS_FORWARD);
+                if (buttons.isEmpty()) continue;
+                assertSame(phase, buttons.get(0), card.findFocus());
+                for (int i = 1; i < buttons.size(); i++) {
+                    View next = card.findFocus().focusSearch(View.FOCUS_DOWN);
+                    assertSame(phase, buttons.get(i), next);
+                    assertTrue(next.requestFocus());
+                }
+                for (int i = buttons.size() - 2; i >= 0; i--) {
+                    View up = card.findFocus().focusSearch(View.FOCUS_UP);
+                    assertSame(phase, buttons.get(i), up);
+                    assertTrue(up.requestFocus());
+                }
+            }
+            report.close();
+        }
+    }
+
     private static void layOut(StreamMenu menu) {
         ShadowLooper.idleMainLooper(400, TimeUnit.MILLISECONDS);
         View sheet = menu.sheet().getWindow().getDecorView();

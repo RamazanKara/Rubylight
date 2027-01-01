@@ -117,6 +117,7 @@ public class NightjarApplication extends Application {
         com.limelight.tips.StreamTips.followSetting(this);
         NotPausedForSleep.install(this);
         if (mainProcess) {
+            com.limelight.ui.TimingReport.onAppStart(this);
             com.limelight.utils.ProblemReport.watchUsb(this);
             com.limelight.ui.UiSoundscape.install(this);
             com.limelight.console.OpenPlay.install(this);

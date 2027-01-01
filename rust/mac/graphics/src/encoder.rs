@@ -16,6 +16,7 @@ mod failure;
 mod limit;
 mod panel;
 mod plan;
+mod references;
 mod session;
 mod throughput;
 mod worker;
@@ -49,6 +50,7 @@ pub fn focus_cursor(image: &GpuImage, target: (u32, u32)) -> Option<(i32, i32)> 
 
 pub struct Encoder {
     worker: Worker,
+    ltr: bool,
     plan: Plan,
     adapter: String,
     /// The GPU its pictures come from.
@@ -74,6 +76,12 @@ pub struct Encoder {
 /// needs scaling, HDR, higher precision or a different chroma layout.
 pub fn native_capture(stream: &Negotiated, config: &Config) -> Option<crate::capture::Yuv420> {
     Plan::new(stream, config).ok()?.native_capture()
+}
+
+/// DESCRIBE comes before a client chooses a codec or bitrate. Only offer repair
+/// when 8-bit HEVC fits low-latency control even at the lowest bitrate.
+pub fn offers_invalidation(stream: &Negotiated, config: &Config) -> bool {
+    Plan::new(stream, config).is_ok_and(|plan| plan.can_repair())
 }
 
 fn open(stream: &Negotiated, device: &Device, tuning: &Config, probe: bool) -> Result<Encoder> {
@@ -110,6 +118,7 @@ fn session_for<S>(mut plan: Plan, open: impl Fn(&Plan) -> Result<S>) -> Result<(
 
 fn start(plan: Plan, session: session::Session, device: &Device, probe: bool) -> Result<Encoder> {
     Ok(Encoder {
+        ltr: session.view.is_some(),
         worker: Worker::start(plan, session, probe)?,
         plan,
         adapter: device.display.adapter.clone(),
@@ -443,19 +452,22 @@ impl Encoder {
         "videotoolbox"
     }
 
-    /// The host asks for a keyframe after a loss.
     pub fn supports_invalidation(&self) -> bool {
-        false
+        self.ltr
     }
 
-    pub fn invalidate_ref_frames(&mut self, _first: u64, _last: u64) -> bool {
-        false
+    pub fn invalidate_ref_frames(&mut self, first: u64, last: u64) -> bool {
+        self.ltr && self.worker.repair(first, last)
     }
 
-    pub fn acknowledge_references(&mut self, _repair: &butterpollo_media_policy::ltr::Repair) {}
+    pub fn acknowledge_references(&mut self, repair: &butterpollo_media_policy::ltr::Repair) {
+        if self.ltr && !repair.confirmed.is_empty() {
+            self.worker.acknowledge(repair);
+        }
+    }
 
     pub fn needs_recovery_confirmation(&self) -> bool {
-        false
+        self.ltr
     }
 
     pub fn poll(&mut self) -> Result<Vec<Encoded>> {
@@ -479,7 +491,10 @@ impl Encoder {
     pub fn join_slices(&mut self) {}
 
     pub fn set_next_frame(&mut self, frame: u64) {
-        self.next = frame.max(1);
+        self.next = frame;
+        if self.ltr {
+            self.worker.restart(self.next);
+        }
     }
 
     /// Draws the couch menu's panel into the next pictures, or stops.

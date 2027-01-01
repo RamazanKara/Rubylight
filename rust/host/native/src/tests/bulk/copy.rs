@@ -348,3 +348,62 @@ async fn bulk_unknown_length_requires_clean_fin_and_drops_partial_on_error() {
         .unwrap();
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bulk_clipboard_ranges_chunk_refusals_and_app_art() {
+    use butterpollo_session::session::Role;
+    use butterpollo_stream::stream::clipboard_blobs::{CLIPBOARD_BLOBS as store, CopyProgress};
+
+    let f = Fixture::new();
+    let mut device = f.client(u32::MAX);
+    device.uuid = "bulk-parts".into();
+    let id = device.uuid.clone();
+    f.host.paired.write().unwrap().clients[0].uuid = id.clone();
+    let _stream = f.session(device, Role::Stream);
+    f.host
+        .config
+        .write()
+        .unwrap()
+        .values
+        .insert("file_transfer".into(), "true".into());
+    let path = f.host.config_path.parent().unwrap().join("offer");
+    let size = (4 << 20) + 1;
+    // The first range spans four MiB. Check the last byte in a second request.
+    std::fs::File::create(&path).unwrap().set_len(size).unwrap();
+    let offer = store.register_host_offer(&id, &[path]).unwrap();
+    let routes = Router::new().route(
+        "/appasset",
+        get(|| async { Body::new(Generated::new(100_000, false)) }),
+    );
+    let (h, _) = setup_with(&f, routes);
+    let (_page, client) = open(&f, h.endpoint.local_addr().unwrap().port()).await;
+    tokio::task::spawn_blocking(move || {
+        let stop = TransferCancel::new();
+        let mut sink = Checksum::default();
+        let n = client
+            .download_clipboard_file_to_writer(&offer.id, 0, size, &mut sink, &stop)
+            .unwrap();
+        assert_eq!(n, size);
+        let mut sum = Sha256::new();
+        for _ in 0..64 {
+            sum.update([0; CHUNK]);
+        }
+        sum.update([0]);
+        assert!(sink.0.finalize() == sum.finalize());
+        let ticket = || store.register_chunk_ticket(&id, 64, CopyProgress::new(64));
+        let (part, rx) = ticket();
+        client
+            .upload_file_transfer_chunk(&part, &[7; 64], &stop)
+            .unwrap();
+        assert!(rx.try_recv().unwrap().unwrap() == [7; 64]);
+        let (part, rx) = ticket();
+        client
+            .reject_file_transfer_chunk(&part, "unavailable")
+            .unwrap();
+        assert!(rx.try_recv().unwrap().is_err());
+        assert_eq!(client.box_art(1).unwrap().len(), 100_000);
+        store.release_device(&id);
+    })
+    .await
+    .unwrap();
+}

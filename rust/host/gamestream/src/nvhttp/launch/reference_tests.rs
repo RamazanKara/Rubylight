@@ -177,6 +177,7 @@ fn compare(client: &Client, query: &str) {
     assert_eq!(ext.party_audio, trimmed("rlPartyAudio"));
     assert_eq!(ext.motion_cover, on("rlMotionCover"));
     assert_eq!(ext.launch_curtain, on("rlLaunchCurtain"));
+    assert_eq!(ext.launch_curtain_progress, on("rlCurtainProgress"));
     assert_eq!(ext.running_game, on("rlRunningGame"));
     assert_eq!(ext.input_repeat, trimmed("rlInputRepeat"));
     assert_eq!(ext.clipboard_sync, on("rlClipboardSync"));

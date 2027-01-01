@@ -17,7 +17,7 @@ use butterpollo_session::launch_curtain::{Curtain, GameWindow, Look};
 use butterpollo_win_graphics::foreground::ForegroundWindow;
 use rubylight_native_api::curtain::LaunchCurtainSnapshot;
 use rubylight_protocol::launch_curtain::{
-    CurtainState, Download, PROGRESS_PARAMETER, Phase, flags,
+    CurtainState, Download, Phase, flags,
 };
 use std::{
     collections::BTreeSet,
@@ -339,10 +339,7 @@ pub fn begin_for(
         resume || !waits || crate::gamescope::held(launch),
         display,
     );
-    if launch
-        .options
-        .get(PROGRESS_PARAMETER)
-        .is_some_and(|v| v == "1")
+    if launch.options.extensions.launch_curtain_progress
         && h.curtain.up()
         && let Some(appid) = app.and_then(|app| crate::game_updates::steam_app(app, None))
     {

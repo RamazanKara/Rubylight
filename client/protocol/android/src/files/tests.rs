@@ -18,6 +18,19 @@ fn run<H: FileHost>(
 }
 
 #[test]
+fn bulk_wait_keeps_the_running_row() {
+    let mut list = Transfers::new();
+    let id = list.queue_download("x", "x", 10);
+    let active = list.start_next().pop().unwrap();
+    list.progress(id, 5, 10);
+    *active.cancel.wait_state().lock().unwrap() = Some(std::time::Instant::now());
+    let shown = row(list.get(id).unwrap());
+    assert_eq!(shown["state"], "running");
+    assert_eq!(shown["done"], 5);
+    assert_eq!(shown["waiting"], true);
+}
+
+#[test]
 fn a_download_finishes_only_after_publication_and_skips_it_on_cancel() {
     for cancel_at_end in [true, false] {
         let handle = create();

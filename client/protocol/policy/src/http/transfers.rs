@@ -183,6 +183,7 @@ pub struct Transfer {
     pub state: State,
     cancel: Arc<TransferCancel>,
     cancelling: bool,
+    shown_wait: Option<std::time::Instant>,
 }
 
 impl std::fmt::Debug for Transfer {
@@ -308,6 +309,7 @@ impl Transfers {
             state: State::Queued,
             cancel: Arc::new(TransferCancel::new()),
             cancelling: false,
+            shown_wait: None,
         });
         self.next_id
     }
@@ -356,11 +358,13 @@ impl Transfers {
         let Some(t) = self.get_mut(id) else {
             return false;
         };
+        let waiting = t.waiting_since();
         match &mut t.state {
             State::Running {
                 done: shown,
                 total: of,
-            } if done >= *shown && (done, total) != (*shown, *of) => {
+            } if done >= *shown && (done, total, waiting) != (*shown, *of, t.shown_wait) => {
+                t.shown_wait = waiting;
                 *shown = done;
                 *of = total;
                 if t.direction == Direction::Download {

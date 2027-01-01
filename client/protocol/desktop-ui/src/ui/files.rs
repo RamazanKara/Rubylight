@@ -728,6 +728,7 @@ pub fn status(transfer: &Transfer, folder: Option<&Path>) -> String {
     match &transfer.state {
         State::Queued => tr("Waiting").to_owned(),
         State::Running { .. } if transfer.is_cancelling() => tr("Cancelling…").to_owned(),
+        State::Running { .. } if transfer.waiting_since().is_some() => tr("Waiting").to_owned(),
         State::Running { done, total } if *total > 0 => {
             let percent = (transfer.fraction().unwrap_or(0.0) * 100.0) as u32;
             let template = if upload {

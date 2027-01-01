@@ -155,6 +155,8 @@ public class FileTransferScreenTest {
         String head = "\"direction\":\"upload\",\"name\":\"a_.txt\",\"local_name\":\"a?.txt\",\"size\":2048,";
         assertEquals(context.getString(R.string.files_queued),
                 FileTransferActivity.describe(context, row("{\"id\":1," + head + "\"state\":\"queued\"}")));
+        assertEquals(context.getString(R.string.files_queued), FileTransferActivity.describe(context,
+                row("{\"id\":1," + head + "\"state\":\"running\",\"done\":1024,\"total\":2048,\"waiting\":true}")));
         String sending = FileTransferActivity.describe(context,
                 row("{\"id\":1," + head + "\"state\":\"running\",\"done\":1024,\"total\":2048}"));
         assertTrue(sending, sending.contains("50%"));

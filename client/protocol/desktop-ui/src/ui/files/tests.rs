@@ -23,6 +23,19 @@ pub(crate) fn native(features: &str, upload: bool, download: bool) -> NativeCapa
 pub(crate) const BOTH: &str = "\"files.upload\",\"files.download\"";
 
 #[test]
+fn bulk_wait_keeps_the_progress_bar_and_cancel_action() {
+    let mut list = Transfers::new();
+    let id = list.queue_download("x", "x", 10);
+    let active = list.start_next().pop().unwrap();
+    list.progress(id, 5, 10);
+    *active.cancel.wait_state().lock().unwrap() = Some(Instant::now());
+    assert_eq!(status(list.get(id).unwrap(), None), tr("Waiting"));
+    assert_eq!(list.get(id).unwrap().fraction(), Some(0.5));
+    assert!(list.cancel(id));
+    assert_eq!(status(list.get(id).unwrap(), None), tr("Cancelling…"));
+}
+
+#[test]
 fn a_renamed_transfer_is_titled_in_glyphs_the_font_has() {
     let mut transfers = Transfers::new();
     let down = transfers.queue_download("report.pdf", "report (1).pdf", 1);

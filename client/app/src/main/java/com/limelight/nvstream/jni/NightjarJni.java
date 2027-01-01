@@ -78,6 +78,13 @@ public final class NightjarJni {
 
     private static native String nativeConnectionRoad(String uuid);
 
+    /** Only for a native timeout followed by a successful Moonlight start. */
+    public static String connectionNotice() {
+        return isAvailable() && NightjarHostsJni.nativeConnectionEnabled() ? nativeConnectionNotice() : null;
+    }
+
+    private static native String nativeConnectionNotice();
+
     /** Why {@link #isAvailable()} is false, or null while it is true. */
     public static String loadFailure() {
         Throwable forced = unavailableForTest;

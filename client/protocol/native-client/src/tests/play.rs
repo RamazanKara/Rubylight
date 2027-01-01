@@ -287,7 +287,15 @@ use nightjar_engine::{
     stream_settings::CAPABILITY_DIRECT_SUBMIT,
     video::Frame,
 };
-impl Listener for Output {}
+impl Listener for Output {
+    fn control_event(&self, event: nightjar_engine::control::ControlEvent) {
+        if let nightjar_engine::control::ControlEvent::CaptureClock { reply, .. } = event {
+            self.0
+                .try_send(reply.client_us.to_le_bytes().to_vec())
+                .unwrap();
+        }
+    }
+}
 impl VideoDecoder for Output {
     fn setup(&mut self, setup: &VideoSetup) -> Result<(), i32> {
         assert_eq!((setup.width, setup.height), (1280, 720));
@@ -428,6 +436,33 @@ async fn both_sockets_reach_direct_and_queued_renderers_and_end() {
                     _ => panic!(),
                 }
             }
+            let stamp = 9_000_000_000u64;
+            started.playback.play.capture_clock_probe(stamp).unwrap();
+            loop {
+                let (_, mut bytes) = incoming.recv().await.unwrap();
+                let opened = opener.open(&mut bytes).unwrap();
+                if let Part::Clock(mut echo) = Part::decode(opened.part, Side::Client).unwrap().1
+                    && echo.asked_us == stamp
+                {
+                    echo.received_us = 40;
+                    echo.answered_us = 40;
+                    let mut data = vec![0; dg::HEADER_BYTES];
+                    data.extend_from_slice(
+                        &PartHead {
+                            kind: kind::CLOCK,
+                            flags: dg::CLOCK_ANSWER,
+                            ..Default::default()
+                        }
+                        .encode(),
+                    );
+                    data.extend_from_slice(&echo.encode());
+                    data.resize(data.len() + dg::TAG_BYTES, 0);
+                    seal.seal(&mut data).unwrap();
+                    socket.send_to(&data, conn.remote_address()).unwrap();
+                    break;
+                }
+            }
+            assert_eq!(rx.recv().await.unwrap(), stamp.to_le_bytes());
             drop(started);
             let (s, q) = request(&conn).await;
             assert_eq!(q.method, method::END);

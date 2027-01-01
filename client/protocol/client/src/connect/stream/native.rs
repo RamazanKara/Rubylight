@@ -21,7 +21,6 @@ use std::{
 };
 
 const TICKET: &str = "nightjar:play";
-const TIMEOUT: &str = "Moonlight (no answer on the native connection)";
 const SCREENS: &str = "Moonlight (second screen)";
 const USB: &str = "Moonlight (USB devices)";
 const GUEST: &str = "Moonlight (shared session)";
@@ -241,10 +240,12 @@ fn fallback(
             reasons.pop_front();
         }
         reasons.push_back((id(key), reason));
-        ok.warning.get_or_insert_with(|| LaunchWarning {
-            code: "moonlight".into(),
-            message: Some(reason.into()),
-        });
+        if reason != TIMEOUT {
+            ok.warning.get_or_insert_with(|| LaunchWarning {
+                code: "moonlight".into(),
+                message: Some(reason.into()),
+            });
+        }
     }
     Ok(launch)
 }

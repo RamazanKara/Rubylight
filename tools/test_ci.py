@@ -270,6 +270,23 @@ chmod +x "$2"/configure"""
                         self.assertIn('${{ env.DEPENDENCY_CACHE }}', cache, f'{name}/{job_name}')
                         self.assertNotIn('hashFiles', cache, f'{name}/{job_name}')
 
+    def test_weekly_ucrt_toolchain_only_feeds_checks(self):
+        action = yaml.safe_load((ci.ROOT / '.github/actions/setup-windows-rust/action.yml').read_text(encoding='utf-8'))
+        steps = action['runs']['steps']
+        restore = next(s for s in steps if s.get('id') == 'tools-cache')
+        save = next(s for s in steps if 'cache/save@' in s.get('uses', ''))
+        self.assertEqual(save['with']['path'], restore['with']['path'])
+        self.assertIn('steps.week.outputs.key', restore['with']['key'])
+        self.assertLess(next(i for i, s in enumerate(steps) if s.get('id') == 'tools'), steps.index(save))
+        main = PullRequestRunners.PUSH | {'github.job': 'windows', 'env.SIGNPATH_ENABLED': 'false'}
+        self.assertFalse(_expression(restore['if'], main))
+        self.assertTrue(_expression(restore['if'], main | {'github.job': 'test-build'}))
+        self.assertTrue(_expression(save['if'], main | {'github.job': 'test-build'}))
+        self.assertFalse(_expression(save['if'], main | {'github.job': 'test-build', 'github.ref': 'refs/heads/wip/a'}))
+        build = (ci.ROOT / 'rust/build.ps1').read_text(encoding='utf-8')
+        self.assertEqual([line.split('--profile fixture ')[1] for line in build.splitlines() if '--profile fixture ' in line],
+                         ['-p butterpollo-probes --bin installed_driver_probe'])
+
     def test_promotable_host_packages_do_not_restore_compiled_output(self):
         jobs = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))['jobs']
         for name in ('linux-package', 'windows', 'nvidia'):

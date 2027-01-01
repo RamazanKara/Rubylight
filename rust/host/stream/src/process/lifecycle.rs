@@ -364,11 +364,22 @@ impl RunningApp {
         let starts = matches!(owner, Owner::Account(_)) && !self.waits_for_another(&owner);
         starts.then(|| self.deferred.take()).flatten()
     }
-    /// Whether its device came back for somebody else than `owner`.
+    /// Whether its device came back for, or its deferred launch is bound to, somebody else
+    /// than `owner`.
     pub fn waits_for_another(&self, owner: &Owner) -> bool {
         self.returned
             .as_ref()
             .is_some_and(|(_, returned)| returned.ends_for(owner))
+            || self.deferred_sid.as_deref().is_some_and(|expected| {
+                matches!(owner, Owner::Account(actual) if actual != expected)
+            })
+    }
+    /// The Windows user SID this deferred launch is bound to, if any (from [`Self::deferred_sid`]
+    /// or [`Self::returned`]).
+    pub fn deferred_expected_sid(&self) -> Option<String> {
+        self.deferred_sid
+            .clone()
+            .or_else(|| self.returned.as_ref().and_then(|(_, r)| r.0.clone()))
     }
     /// The next [`Self::take_ready_deferred`] looks without waiting out its second.
     #[cfg(test)]

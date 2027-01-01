@@ -306,6 +306,9 @@ fn launch_in(
             if runs_commands(h, app) {
                 tracing::info!(app = %app.name, %error, "no signed-in user; the application starts after sign-in");
                 running.deferred = Some((app.clone(), args.clone()));
+                if let Owner::Account(sid) = butterpollo_win_io::process::own_session_owner() {
+                    running.deferred_sid = Some(sid);
+                }
             }
             return Ok(running);
         }

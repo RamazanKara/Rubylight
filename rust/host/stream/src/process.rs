@@ -168,6 +168,9 @@ pub struct RunningApp {
     settings_watch: std::time::Instant,
     /// An app launched before anyone signed in, started once a user does.
     pub deferred: Option<(App, HashMap<String, String>)>,
+    /// The Windows user SID that a deferred launch is bound to, when known: it never runs
+    /// under another Windows user's token.
+    pub deferred_sid: Option<String>,
     deferred_check: std::time::Instant,
     /// The device that came back to it by itself after a Windows session switch, and for whom: it
     /// starts for nobody else ([`crate::session_return`]).
@@ -502,6 +505,7 @@ impl RunningApp {
             connected: false,
             state_events: None,
             deferred: None,
+            deferred_sid: None,
             deferred_check: std::time::Instant::now(),
             returned: None,
             steam: None,

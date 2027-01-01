@@ -733,3 +733,38 @@ fn console_coop_adopts_a_running_game_before_starting_any_copies() {
     f.host.stop_app(crate::state::AppStop::Test);
     assert_eq!(read(&file), "pc");
 }
+
+#[test]
+fn retry_and_adoption_leave_another_windows_users_swap_untouched() {
+    const USER_A: &str = "S-1-5-21-1001";
+    const USER_B: &str = "S-1-5-21-1002";
+
+    let f = Fixture::new();
+    let (app, file, environment) = game(&f);
+    let swap = launching_for(&f.host, &app, &args("tv"), &environment, Some(USER_A))
+        .unwrap()
+        .unwrap();
+    // Simulate User A's host crashing while User A's game process is still listed.
+    locked(&RUNNING).insert((7310, 140));
+    crashed(swap, &[watched(7310, 140)]);
+    std::fs::write(&file, "user-a-tv").unwrap();
+
+    // User B signs in: User B must NOT adopt User A's game and must NOT recover User A's files
+    // or receive any warning naming User A's app/device.
+    assert!(!retry_for(&f.host, Some(USER_B)));
+    assert!(f.host.current_app.lock().unwrap().is_none());
+    assert!(f.host.warnings.snapshot().is_empty());
+    assert_eq!(read(&file), "user-a-tv");
+    assert_eq!(store(&f.host.directory).journal().unwrap().swaps.len(), 1);
+
+    // Even after User A's process exits, User B still leaves User A's swap alone.
+    locked(&RUNNING).remove(&(7310, 140));
+    assert!(!retry_for(&f.host, Some(USER_B)));
+    assert_eq!(read(&file), "user-a-tv");
+    assert_eq!(store(&f.host.directory).journal().unwrap().swaps.len(), 1);
+
+    // When User A returns, User A's host recovers User A's swap cleanly.
+    assert!(!retry_for(&f.host, Some(USER_A)));
+    assert_eq!(read(&file), "pc");
+    assert!(store(&f.host.directory).journal().unwrap().swaps.is_empty());
+}

@@ -575,6 +575,50 @@ fn a_damaged_journal_is_deleted_and_the_host_starts_idle() {
 }
 
 #[test]
+fn another_windows_users_journal_is_stashed_without_leaking_and_recovered_when_they_return() {
+    const USER_A: &str = "S-1-5-21-1001";
+    const USER_B: &str = "S-1-5-21-1002";
+
+    let directory = Fixture::profile();
+    let now = now_ms();
+    let journal_a = Journal {
+        version: 1,
+        state: State::Streaming,
+        owner: Some("device-a".into()),
+        app: Some(rubylight_native_api::session::SessionApp {
+            install_id: "id-a".into(),
+            app_id: 7,
+            title: "Alice's Private Game".into(),
+        }),
+        since_unix_ms: now.saturating_sub(20_000),
+        last_seen_unix_ms: now.saturating_sub(10_000),
+        windows_sid: Some(USER_A.into()),
+    };
+    std::fs::write(directory.join(JOURNAL), journal_a.to_bytes()).unwrap();
+
+    // User B starts: must NOT see User A's interrupted game or warning, and `session.json`
+    // must be removed so ApolloService's heartbeat watchdog never kills User B's idle host.
+    let host_b = Fixture::load(directory.clone());
+    assert_eq!(host_b.host.recover_session_for(Some(USER_B)), None);
+    assert!(
+        !directory.join(JOURNAL).exists(),
+        "session.json cleared so HeartbeatWatch cannot trip"
+    );
+    assert!(host_b.host.session_history.entries().is_empty());
+    assert!(
+        host_b.host.warnings.snapshot().is_empty(),
+        "User B must see no interrupted-session warning from User A"
+    );
+
+    // When User A returns, User A recovers their stashed journal once.
+    let host_a = Fixture::load(directory.clone());
+    let recovered = host_a.host.recover_session_for(Some(USER_A)).unwrap();
+    assert_eq!(recovered, journal_a);
+    assert_eq!(host_a.host.session_history.entries().len(), 1);
+    assert_eq!(host_a.host.recover_session_for(Some(USER_A)), None);
+}
+
+#[test]
 fn a_clean_shutdown_leaves_no_journal_to_recover() {
     let setup = Setup::new("");
     let session = setup.streaming();

@@ -252,6 +252,35 @@ impl Store {
         registry: &[String],
         live: &dyn Fn() -> BTreeSet<String>,
     ) -> Result<Begun> {
+        self.begin_with_registry_for(
+            id,
+            app,
+            app_name,
+            device,
+            device_name,
+            files,
+            registry,
+            None,
+            live,
+        )
+    }
+
+    /// Like [`Self::begin_with_registry`], tagging the swap with `windows_sid` so recovery
+    /// never runs it under another Windows user's token and another user's `HKCU` swap does
+    /// not collide with this user's registry hive.
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_with_registry_for(
+        &self,
+        id: &str,
+        app: &str,
+        app_name: &str,
+        device: &str,
+        device_name: &str,
+        files: &[(String, PathBuf)],
+        registry: &[String],
+        windows_sid: Option<&str>,
+        live: &dyn Fn() -> BTreeSet<String>,
+    ) -> Result<Begun> {
         let mut seen: BTreeMap<String, &str> = BTreeMap::new();
         for (written, path) in files {
             if let Some(other) = seen.insert(normal(&path.to_string_lossy()), written) {
@@ -278,20 +307,29 @@ impl Store {
         if journal.swaps.iter().any(|swap| swap.id == id) {
             bail!("game settings swap {id} exists already");
         }
-        let stale: Vec<String> = journal
+        let stale: Vec<(String, bool)> = journal
             .swaps
             .iter()
-            .filter(|swap| {
-                files.iter().any(|(_, path)| swap.holds(path))
-                    || canonical_registry
+            .filter_map(|swap| {
+                let same_user = swap.belongs_to(windows_sid);
+                let file_conflict = files.iter().any(|(_, path)| swap.holds(path));
+                // HKCU registry keys are per-Windows-user hives: another SID's HKCU swap
+                // does not touch this user's hive.
+                let reg_conflict = same_user
+                    && canonical_registry
                         .iter()
-                        .any(|key| swap.holds_registry(key))
+                        .any(|key| swap.holds_registry(key));
+                (file_conflict || reg_conflict).then(|| (swap.id.clone(), same_user))
             })
-            .map(|swap| swap.id.clone())
             .collect();
-        for id in stale {
+        for (id, same_user) in stale {
             let swap = journal.swaps.iter().find(|swap| swap.id == id).unwrap();
             let who = swap.who();
+            if !same_user {
+                // Never run finish_in on another Windows user's swap under the current
+                // user's token.
+                bail!("the settings files are in use by another Windows user's unfinished session");
+            }
             if live.contains(&id) {
                 bail!("the settings files are in use by {who}, which is still running");
             }
@@ -349,6 +387,7 @@ impl Store {
             registry: swapped_registry,
             processes: Vec::new(),
             error: None,
+            windows_sid: windows_sid.map(str::to_owned),
         });
         if let Err(error) = self.save(&journal) {
             let _ = std::fs::remove_dir_all(&originals);
@@ -576,13 +615,24 @@ impl Store {
         &self,
         live: &dyn Fn() -> BTreeSet<String>,
     ) -> Result<Vec<(Swap, Result<Report>)>> {
+        self.recover_for(None, live)
+    }
+
+    /// Like [`Self::recover`], but only finishes swaps belonging to `current_sid` (plus legacy
+    /// swaps with no recorded SID). Swaps owned by another Windows user stay untouched in the
+    /// journal until that user signs back in.
+    pub fn recover_for(
+        &self,
+        current_sid: Option<&str>,
+        live: &dyn Fn() -> BTreeSet<String>,
+    ) -> Result<Vec<(Swap, Result<Report>)>> {
         let _lock = lock();
         let live = live();
         let mut journal = self.journal()?;
         let ids: Vec<String> = journal
             .swaps
             .iter()
-            .filter(|swap| !live.contains(&swap.id))
+            .filter(|swap| !live.contains(&swap.id) && swap.belongs_to(current_sid))
             .map(|swap| swap.id.clone())
             .collect();
         let mut results = Vec::new();

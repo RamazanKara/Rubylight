@@ -185,7 +185,7 @@ pub fn watches(h: &Host) -> bool {
             .lock()
             .unwrap()
             .as_ref()
-            .is_some_and(|app| app.returned.is_some())
+            .is_some_and(|app| app.returned.is_some() || app.deferred_sid.is_some())
 }
 
 /// Looks who is signed in, about once a second.
@@ -396,6 +396,47 @@ mod tests {
         watch_for(&f.host, &account(BOB));
         assert!(!session.stopping());
         assert!(starts_for(&f, account(BOB)));
+    }
+
+    #[test]
+    fn a_deferred_launch_bound_to_a_sid_never_starts_under_another_windows_user() {
+        let f = Fixture::new();
+        let session = stream(&f, None);
+        waiting_game(&f, &session);
+        {
+            let mut app = f.host.current_app.lock().unwrap();
+            app.as_mut().unwrap().deferred_sid = Some(ANN.into());
+        }
+        assert!(watches(&f.host));
+        // Nobody / Windows own account still wait.
+        for nobody in [Owner::Nobody, Owner::Windows, Owner::Unknown] {
+            watch_for(&f.host, &nobody);
+            assert!(f.host.current_app.lock().unwrap().is_some(), "{nobody:?}");
+        }
+        // Bob signing in must not start Ann's deferred launch.
+        assert!(!starts_for(&f, account(BOB)));
+        // And `watch_for` stops the waiting game with OtherAccount.
+        watch_for(&f.host, &account(BOB));
+        assert!(f.host.current_app.lock().unwrap().is_none());
+
+        // Ann signing in DOES start Ann's deferred launch.
+        waiting_game(&f, &session);
+        {
+            let mut app = f.host.current_app.lock().unwrap();
+            app.as_mut().unwrap().deferred_sid = Some(ANN.into());
+        }
+        assert_eq!(
+            f.host
+                .current_app
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .deferred_expected_sid()
+                .as_deref(),
+            Some(ANN)
+        );
+        assert!(starts_for(&f, account(ANN)));
     }
 
     #[test]

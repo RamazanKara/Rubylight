@@ -397,6 +397,13 @@ fn raise(h: &Host, error: &str) {
     );
 }
 
+fn current_windows_sid() -> Option<String> {
+    match butterpollo_win_io::process::own_session_owner() {
+        butterpollo_session::session::session_return::Owner::Account(sid) => Some(sid),
+        _ => None,
+    }
+}
+
 /// The stream's app (expanded) is about to start for the device in `args` (`clientUuid`,
 /// `clientName`): swap its game settings files in. `environment` is the Windows user's, for
 /// `%VAR%`. None when the app lists no files or the launch has no device.
@@ -405,6 +412,16 @@ pub fn launching(
     app: &App,
     args: &HashMap<String, String>,
     environment: &BTreeMap<String, String>,
+) -> anyhow::Result<Option<Swap>> {
+    launching_for(h, app, args, environment, current_windows_sid().as_deref())
+}
+
+fn launching_for(
+    h: &Shared,
+    app: &App,
+    args: &HashMap<String, String>,
+    environment: &BTreeMap<String, String>,
+    windows_sid: Option<&str>,
 ) -> anyhow::Result<Option<Swap>> {
     let written = game_settings::paths(&app.extra)?;
     let reg_keys = game_settings::registry_keys(&app.extra)?;
@@ -439,7 +456,7 @@ pub fn launching(
         // Live before it is journaled: the retry thread never takes it for a crash's.
         locked(&LIVE).insert(id.clone());
         let begun = store(&h.directory)
-            .begin_with_registry(
+            .begin_with_registry_for(
                 &id,
                 &game_settings::app_key(app),
                 &app.name,
@@ -447,6 +464,7 @@ pub fn launching(
                 device_name,
                 &files,
                 &reg_keys,
+                windows_sid,
                 &active_swaps,
             )
             .map(|begun| (begun, files.into_iter().map(|(_, path)| path).collect()));
@@ -499,11 +517,11 @@ pub fn adopt(h: &Shared) {
         return;
     }
     let _adopting = locked(&ADOPT);
-    adopt_locked(h);
+    adopt_locked(h, current_windows_sid().as_deref());
 }
 
 /// [`adopt`] with [`ADOPT`] held, for the retry, which also reads the journal under it.
-fn adopt_locked(h: &Shared) -> bool {
+fn adopt_locked(h: &Shared, current_sid: Option<&str>) -> bool {
     if h.current_app.lock().unwrap().is_some() {
         return false;
     }
@@ -519,11 +537,11 @@ fn adopt_locked(h: &Shared) -> bool {
     }
     drop(live);
     let adopted = locked(&ADOPTED).clone();
-    let Some(swap) = journal
-        .swaps
-        .iter()
-        .find(|swap| !adopted.contains(&swap.id) && verified_running(&swap.processes))
-    else {
+    let Some(swap) = journal.swaps.iter().find(|swap| {
+        !adopted.contains(&swap.id)
+            && swap.belongs_to(current_sid)
+            && verified_running(&swap.processes)
+    }) else {
         return false;
     };
     // The app is listed to clients by its uuid: a swap whose app was removed has no client to
@@ -601,18 +619,23 @@ fn adopt_locked(h: &Shared) -> bool {
 
 /// Finish what earlier runs or failed finishes left, and show what is still left. True while
 /// something is. A swap whose game verifiably still runs is adopted first ([`adopt`]).
+#[cfg(test)]
 fn retry(h: &Shared) -> bool {
+    retry_for(h, current_windows_sid().as_deref())
+}
+
+fn retry_for(h: &Shared, current_sid: Option<&str>) -> bool {
     // One adoption or recovery of the journal at a time: a launch or the console may adopt too.
     let _adopting = locked(&ADOPT);
-    retry_locked(h)
+    retry_locked(h, current_sid)
 }
 
 /// [`retry`] with [`ADOPT`] held: one adoption and recovery pass over the journal.
-fn retry_locked(h: &Shared) -> bool {
-    adopt_locked(h);
+fn retry_locked(h: &Shared, current_sid: Option<&str>) -> bool {
+    adopt_locked(h, current_sid);
     let live = active_swaps();
     let store = store(&h.directory);
-    let results = match store.recover(&|| live.clone()) {
+    let results = match store.recover_for(current_sid, &|| live.clone()) {
         Ok(results) => results,
         Err(error) => {
             let error = format!("{error:#}");
@@ -670,22 +693,23 @@ fn retrier(host: &Weak<Host>) {
             .join(game_settings::FOLDER)
             .join(game_settings::JOURNAL_FILE);
         let has_swaps = if journal.exists() {
+            let sid = current_windows_sid();
             if !nobody_signed_in() {
                 if let Ok(_transition) = h.launch_transition.try_lock() {
-                    let left = retry(&h);
+                    let left = retry_for(&h, sid.as_deref());
                     drop(_transition);
-                    left || store(&h.directory)
-                        .journal()
-                        .map_or(true, |j| !j.swaps.is_empty())
+                    left || store(&h.directory).journal().map_or(true, |j| {
+                        j.swaps.iter().any(|s| s.belongs_to(sid.as_deref()))
+                    })
                 } else {
                     // A launch is in progress; retry on the next tick instead of adopting
                     // or racing recovery while `launch_transition` is held.
                     true
                 }
             } else {
-                store(&h.directory)
-                    .journal()
-                    .map_or(true, |j| !j.swaps.is_empty())
+                store(&h.directory).journal().map_or(true, |j| {
+                    j.swaps.iter().any(|s| s.belongs_to(sid.as_deref()))
+                })
             }
         } else {
             false
@@ -745,7 +769,7 @@ pub fn release(h: &Shared, id: &str) -> anyhow::Result<Report> {
     };
     drop(swap);
     log_finished("(put back from the console)", &report);
-    retry_locked(h);
+    retry_locked(h, current_windows_sid().as_deref());
     Ok(report)
 }
 
@@ -837,11 +861,12 @@ pub fn status(h: &Host, uuid: &str) -> anyhow::Result<Value> {
         .collect();
     let live = locked(&LIVE).clone();
     let adopted = locked(&ADOPTED).clone();
+    let current_sid = current_windows_sid();
     let pending: Vec<Value> = store
         .journal()?
         .swaps
         .into_iter()
-        .filter(|swap| swap.app == key)
+        .filter(|swap| swap.app == key && swap.belongs_to(current_sid.as_deref()))
         .map(|swap| {
             json!({
                 "id": swap.id,

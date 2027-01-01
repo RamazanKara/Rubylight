@@ -33,13 +33,16 @@
 //!
 //! - A new address is tried with a [`Candidate`], which has the next fresh id, while media keeps its
 //!   own. Once media moves there, [`Sealer::commit`] makes the candidate's id the current one.
-//! - [`CANDIDATES`] are open at most; one more ends the oldest. No fresh id is further ahead than
-//!   that, so that the other side still knows it: when as many failed, the current address takes the
-//!   next fresh id itself, and its candidates count from there. So they never run out.
-//! - With `c` current and `c + 1`, `c + 2` failed, the current address goes on with `c + 3` and
-//!   tries `c + 4` and `c + 5`. Packets with `c` may still be under way then, so a receiver keeps
-//!   [`IDS_BEHIND`] ids before the newest. That holds if a candidate fails by its time and not at
-//!   once. Retry an unsent check on its original path.
+//! - [`CANDIDATES`] are open at most (one split-socket pair: pictures and rest, or two
+//!   single-socket addresses); one more ends the oldest. When candidates fill up and a current
+//!   path has sent packets on its id, that path takes a fresh id so ongoing media advances the
+//!   receiver's window; an unanswered hop whose current-path id was never sealed does not burn
+//!   another id.
+//! - With [`MAX_UNANSWERED_ATTEMPTS`] unanswered attempts at most (matching QUIC's four spare
+//!   connection ids), a split-socket sender advances at most [`IDS_AHEAD`] ids beyond the
+//!   receiver's newest proven id even while active media keeps sealing to a dead old address, and
+//!   a receiver keeps [`IDS_BEHIND`] ids behind the newest proven one so in-flight media on either
+//!   old socket is not evicted before the move finishes.
 //! - Before answering a check or allocating an id, use [`Opened::may_answer_path`] with the
 //!   address history. Reuse an open candidate for retries. A socket moving ahead of the other
 //!   can get [`SealError::Ended`] too. Revalidate it with a fresh candidate or move both together.
@@ -72,15 +75,20 @@ pub use zeroize::Zeroizing;
 
 pub const EXPORTER_LABEL: &[u8] = b"EXPORTER-Rubylight-Media-v1";
 
-/// Ids after the current one that a receiver takes. A change of address uses the next.
-pub const IDS_AHEAD: usize = 8;
-
-/// Addresses a side tries at the same time.
+/// Addresses a side tries at the same time (or one split-socket pair: pictures and rest).
 pub const CANDIDATES: usize = 2;
 
-/// Ids before the newest proven one that a receiver takes: the current address's last one and all
-/// that were given out since.
-pub const IDS_BEHIND: usize = 2 * CANDIDATES + 1;
+/// Unanswered attempts before falling back to a fresh connection (matches QUIC's four spare CIDs).
+pub const MAX_UNANSWERED_ATTEMPTS: usize = 4;
+
+/// Ids after the newest proven one that a receiver takes. Covers the exact split-socket worst case
+/// of [`MAX_UNANSWERED_ATTEMPTS`] unanswered attempts (first pair plus three hops of two current
+/// and two candidate ids).
+pub const IDS_AHEAD: usize = CANDIDATES + (MAX_UNANSWERED_ATTEMPTS - 1) * (2 * CANDIDATES);
+
+/// Ids before the newest proven one that a receiver takes so in-flight old-path media on either
+/// socket (including `rest` one below `pictures`) still opens after the worst-case jump.
+pub const IDS_BEHIND: usize = IDS_AHEAD + 1;
 
 /// Numbers end before this one.
 const END: u64 = u64::MAX;
@@ -260,14 +268,17 @@ struct Sealing {
     period: u64,
     /// None after the end.
     key: Option<Arc<PacketKey>>,
-    /// The current id's counter, at most [`CANDIDATES`] below `issued`.
+    /// The current id's counter, at most [`CANDIDATES`] below `issued` while active.
     counter: u64,
     name: Name,
+    /// Whether `name` sealed a packet since it was assigned; an unanswered hop keeps an unused id.
+    rest_used: bool,
     /// The newest id that was given out.
     issued: u64,
     destination: SocketAddr,
     // A validated second socket is a destination, no longer a probe.
     pictures: Option<Pending>,
+    pictures_used: bool,
     open: [Option<Pending>; CANDIDATES],
 }
 
@@ -291,9 +302,11 @@ impl Sealer {
                 key: Some(Arc::new(direction.key(0))),
                 counter: 0,
                 name: direction.name(0),
+                rest_used: true,
                 issued: 0,
                 destination,
                 pictures: None,
+                pictures_used: false,
                 open: Default::default(),
                 direction,
             }),
@@ -311,7 +324,9 @@ impl Sealer {
         let mut state = self.state();
         let name = state.name.clone();
         let destination = state.destination;
-        state.claim(count, name, destination)
+        let batch = state.claim(count, name, destination)?;
+        state.rest_used = true;
+        Ok(batch)
     }
 
     /// For one more address to try, or for a socket that moves before the connection's other one.
@@ -332,26 +347,37 @@ impl Sealer {
         if state.key.is_none() {
             return Err(SealError::Stopped);
         }
+        let free = state.open.iter().filter(|p| p.is_none()).count();
         let current = state
             .pictures
             .as_ref()
             .map_or(state.counter, |p| state.counter.max(p.counter));
-        let hop = state.issued.saturating_sub(current) + needed > CANDIDATES as u64;
+        let hop = free < needed as usize
+            && state.issued.saturating_sub(current) + needed > CANDIDATES as u64;
         let split = state.pictures.is_some();
+        let hop_pictures = hop && split && state.pictures_used;
+        let hop_rest = hop && state.rest_used;
+        let advance = 1 + u64::from(hop_pictures) + u64::from(hop_rest);
         let counter = state
             .issued
-            .checked_add(if hop { 2 + u64::from(split) } else { 1 })
+            .checked_add(advance)
             .ok_or(SealError::Stopped)?;
-        if hop {
-            if split {
-                let name = state.direction.name(counter - 2);
-                let pictures = state.pictures.as_mut().unwrap();
-                pictures.counter = counter - 2;
-                pictures.name = name;
-            }
-            state.counter = counter - 1;
-            state.name = state.direction.name(state.counter);
+        let mut next_id = state.issued;
+        if hop_pictures {
+            next_id += 1;
+            let name = state.direction.name(next_id);
+            let pictures = state.pictures.as_mut().unwrap();
+            pictures.counter = next_id;
+            pictures.name = name;
+            state.pictures_used = false;
         }
+        if hop_rest {
+            next_id += 1;
+            state.counter = next_id;
+            state.name = state.direction.name(next_id);
+            state.rest_used = false;
+        }
+        debug_assert_eq!(next_id + 1, counter);
         state.issued = counter;
         for slot in &mut state.open {
             if slot
@@ -361,10 +387,21 @@ impl Sealer {
                 *slot = None;
             }
         }
+        while state.open.iter().filter(|p| p.is_none()).count() < needed as usize {
+            let Some(oldest) = state
+                .open
+                .iter()
+                .enumerate()
+                .filter_map(|(i, slot)| slot.as_ref().map(|p| (i, p.counter)))
+                .min_by_key(|&(_, c)| c)
+                .map(|(i, _)| i)
+            else {
+                break;
+            };
+            state.open[oldest] = None;
+        }
         let handle = Arc::new(());
         let name = state.direction.name(counter);
-        // Among the last CANDIDATES + 1 ids at least one belongs to the current
-        // address, so there is always room for the fresh candidate.
         let slot = state
             .open
             .iter_mut()
@@ -382,12 +419,20 @@ impl Sealer {
     /// [`Self::claim`] for what goes to that address.
     pub fn claim_for(&self, candidate: &Candidate, count: u16) -> Result<Batch, SealError> {
         let mut state = self.state();
-        let pending = match state.pictures.as_ref() {
-            Some(p) if Arc::ptr_eq(&p.handle, &candidate.0) => p,
-            _ => state.open(candidate)?,
+        let (is_pictures, name, destination) = match state.pictures.as_ref() {
+            Some(p) if Arc::ptr_eq(&p.handle, &candidate.0) => {
+                (true, p.name.clone(), p.destination)
+            }
+            _ => {
+                let pending = state.open(candidate)?;
+                (false, pending.name.clone(), pending.destination)
+            }
         };
-        let (name, destination) = (pending.name.clone(), pending.destination);
-        state.claim(count, name, destination)
+        let batch = state.claim(count, name, destination)?;
+        if is_pictures {
+            state.pictures_used = true;
+        }
+        Ok(batch)
     }
 
     /// Keep a proven picture destination available to claim_for while the
@@ -417,6 +462,7 @@ impl Sealer {
         state.close(&rest);
         state.counter = counter;
         state.name = name;
+        state.rest_used = true;
         state.destination = destination;
         Ok(())
     }
@@ -441,8 +487,10 @@ impl Sealer {
         state.direction.secret.zeroize();
         state.key = None;
         state.name = Name::default();
+        state.rest_used = false;
         state.open = Default::default();
         state.pictures = None;
+        state.pictures_used = false;
     }
 }
 
@@ -458,6 +506,7 @@ impl Sealing {
             })
             .ok_or(SealError::Ended)?;
         self.pictures = slot.take();
+        self.pictures_used = true;
         Ok(())
     }
 

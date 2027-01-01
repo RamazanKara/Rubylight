@@ -14,19 +14,42 @@ struct Check {
 }
 
 impl Check {
-    fn new(seal: &Sealer, remote: SocketAddr, class: Class, token: [u8; 16]) -> io::Result<Self> {
+    fn issue(
+        seal: &Sealer,
+        remote: SocketAddr,
+        class: Class,
+        token: [u8; 16],
+        pair: bool,
+    ) -> io::Result<Self> {
+        let id = if pair {
+            seal.first_of_pair(remote)
+        } else {
+            seal.candidate(remote)
+        }
+        .map_err(|_| io::ErrorKind::NotConnected)?;
         Ok(Self {
             request: Path {
                 step: Step::Probe,
                 class,
                 token,
             },
-            id: seal
-                .candidate(remote)
-                .map_err(|_| io::ErrorKind::NotConnected)?,
+            id,
             challenge: None,
             moved: false,
         })
+    }
+
+    fn new(seal: &Sealer, remote: SocketAddr, class: Class, token: [u8; 16]) -> io::Result<Self> {
+        Self::issue(seal, remote, class, token, false)
+    }
+
+    fn first_of_pair(
+        seal: &Sealer,
+        remote: SocketAddr,
+        class: Class,
+        token: [u8; 16],
+    ) -> io::Result<Self> {
+        Self::issue(seal, remote, class, token, true)
     }
 
     fn send(&self, udp: &UdpSocket, seal: &Sealer) -> io::Result<()> {
@@ -138,15 +161,6 @@ impl Sockets {
         } else {
             None
         };
-        let token = crypto::random();
-        let (mut video, mut control) = {
-            let pair = self.seal.lock().unwrap();
-            let video = pictures
-                .as_ref()
-                .map(|_| Check::new(&pair.0, remote, Class::Pictures, token))
-                .transpose()?;
-            (video, Check::new(&pair.0, remote, Class::Rest, token)?)
-        };
         let (next, mut answers) = async_queue::channel(8);
         let hook = Arc::new(Rest {
             host: remote,
@@ -156,6 +170,15 @@ impl Sockets {
         let began = now_us();
         let rebind = || rubylight_native::rebind(endpoint, rest.try_clone()?, hook.clone());
         rebind()?;
+        let token = crypto::random();
+        let (mut video, mut control) = {
+            let pair = self.seal.lock().unwrap();
+            let video = pictures
+                .as_ref()
+                .map(|_| Check::first_of_pair(&pair.0, remote, Class::Pictures, token))
+                .transpose()?;
+            (video, Check::new(&pair.0, remote, Class::Rest, token)?)
+        };
         // A confirm can beat Quinn's first packet on a fast LAN. Retry
         // promptly, then keep the two sockets below the 32 replies per
         // second limit while noticing a returning line within 100 ms.

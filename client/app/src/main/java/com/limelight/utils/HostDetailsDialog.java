@@ -99,7 +99,7 @@ public final class HostDetailsDialog {
 
         section(R.string.host_details_host);
         row(R.string.host_details_software, details.caps.familyLabel(activity));
-        row(R.string.pc_settings_connection, com.limelight.nvstream.jni.NightjarJni.connectionRoad());
+        row(R.string.pc_settings_connection, com.limelight.nvstream.jni.NightjarJni.connectionRoad(details.uuid));
         row(R.string.host_details_id, details.uuid);
         row(R.string.host_details_features, features(details.caps));
 

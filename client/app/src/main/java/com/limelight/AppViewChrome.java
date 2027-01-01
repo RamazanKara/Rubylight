@@ -86,7 +86,10 @@ final class AppViewChrome {
 
     private void onOffers(String uuid) {
         view.runOnUiThread(() -> {
-            if (view.computer != null && uuid.equals(view.computer.uuid)) updateWorkTab();
+            if (view.computer != null && uuid.equals(view.computer.uuid)) {
+                if (view.inForeground) view.syncHostPage();
+                updateWorkTab();
+            }
         });
     }
 

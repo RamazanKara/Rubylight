@@ -36,6 +36,8 @@ pub enum HubSnapshotResult {
     reason = "keeps snapshot/profile payloads unboxed for callers"
 )]
 pub enum HubPutResult {
+    /// OPERATION confirmed acceptance before the new revision was available.
+    Accepted,
     Saved {
         profile: SyncProfile,
         etag: Option<String>,
@@ -49,6 +51,8 @@ pub enum HubPutResult {
 /// Result of `DELETE /api/native/v1/hub/profiles/{id}`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HubDeleteResult {
+    /// OPERATION confirmed acceptance before the new revision was available.
+    Accepted,
     Deleted(ProfileDeleteResult),
     Conflict {
         error: Box<ApiError>,
@@ -184,6 +188,9 @@ impl<P> crate::http::Client<P> {
             Some(Body::json(&json_bytes)),
             PROFILE_BODY_LIMIT,
         )?;
+        if response.status == 202 && response.body == b"{}" {
+            return Ok(HubPutResult::Accepted);
+        }
         if (200..=299).contains(&response.status) {
             let etag = response.header("ETag").map(str::to_owned);
             let profile: SyncProfile = serde_json::from_slice(&response.body)
@@ -212,6 +219,9 @@ impl<P> crate::http::Client<P> {
             None,
             PROFILE_BODY_LIMIT,
         )?;
+        if response.status == 202 && response.body == b"{}" {
+            return Ok(HubDeleteResult::Accepted);
+        }
         if (200..=299).contains(&response.status) {
             let deleted: ProfileDeleteResult = serde_json::from_slice(&response.body)
                 .map_err(|e| Error::Malformed(format!("native API {path}: {e}")))?;

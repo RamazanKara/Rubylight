@@ -68,10 +68,15 @@ public final class NightjarJni {
 
     /** Absent in player builds and before opening a PC page. */
     public static String connectionRoad() {
-        return isAvailable() ? nativeConnectionRoad() : null;
+        return isAvailable() ? nativeConnectionRoad(null) : null;
     }
 
-    private static native String nativeConnectionRoad();
+    /** Details of a particular PC must never display another PC's last connection. */
+    public static String connectionRoad(String uuid) {
+        return uuid != null && isAvailable() ? nativeConnectionRoad(uuid) : null;
+    }
+
+    private static native String nativeConnectionRoad(String uuid);
 
     /** Why {@link #isAvailable()} is false, or null while it is true. */
     public static String loadFailure() {

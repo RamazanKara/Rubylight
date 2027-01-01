@@ -3,7 +3,7 @@
 
 mod push;
 mod route;
-use nightjar_engine::http::{Client, ClientIdentity, page::Peer};
+use nightjar_engine::http::{Client, ClientIdentity, page::Peer, transport};
 use route::{Link, Live};
 use rubylight_native::{
     Connection, Identity, Stream, client_config, endpoint,
@@ -19,37 +19,49 @@ use std::{
     io,
     net::{SocketAddr, UdpSocket},
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{runtime::Builder, sync::oneshot, time::timeout};
 
 const CONNECT: Duration = Duration::from_secs(2);
 const PAGE_LIMIT: Duration = Duration::from_secs(5 * 60);
 
-async fn address(target: &Peer) -> io::Result<SocketAddr> {
+async fn addresses(target: &Peer) -> io::Result<Vec<SocketAddr>> {
     let port = target
         .base
         .checked_sub(5)
         .filter(|n| *n != 0)
         .ok_or(io::ErrorKind::InvalidInput)?;
-    let mut addr = tokio::net::lookup_host((target.host.name.as_str(), port))
+    let mut all: Vec<_> = tokio::net::lookup_host((target.host.name.as_str(), port))
         .await?
-        .next()
-        .ok_or(io::ErrorKind::AddrNotAvailable)?;
-    if let SocketAddr::V6(v6) = &mut addr {
-        v6.set_scope_id(target.host.scope_id);
+        .collect();
+    for addr in &mut all {
+        if let SocketAddr::V6(v6) = addr
+            && target.host.scope_id != 0
+        {
+            v6.set_scope_id(target.host.scope_id);
+        }
     }
-    Ok(addr)
+    Ok(transport::interleave_address_families(&all))
 }
 
 fn identity(id: &ClientIdentity) -> Identity {
     Identity {
         certificate: id.certificate_der().to_vec().into(),
-        key: rustls::pki_types::PrivatePkcs8KeyDer::from(id.private_key_pkcs8().to_vec()).into(),
+        key: rustls_pki_types::PrivatePkcs8KeyDer::from(id.private_key_pkcs8().to_vec()).into(),
     }
 }
 
+/// Only an explicit Native selection may wait for a connection.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Policy {
+    Automatic,
+    Required,
+    Unavailable,
+}
+
 struct Page {
+    policy: Policy,
     target: Arc<Peer>,
     link: Arc<Link>,
     // Dropping the sender also cancels DNS, connect and the hello.
@@ -63,52 +75,105 @@ impl Drop for Page {
 }
 
 #[derive(Default)]
-pub struct Pages(Mutex<Option<Page>>);
+pub struct Pages {
+    page: Mutex<Option<Page>>,
+    misses: Mutex<Vec<Miss>>,
+}
+
+struct Miss {
+    host: transport::Host,
+    base: u16,
+    at: Instant,
+}
+
+const RETRY_AFTER: Duration = Duration::from_secs(10 * 60);
 
 impl Pages {
     pub const fn new() -> Self {
-        Self(Mutex::new(None))
+        Self {
+            page: Mutex::new(None),
+            misses: Mutex::new(Vec::new()),
+        }
     }
 
     pub fn hide(&self) {
-        self.0.lock().unwrap().take();
+        self.retire(&mut self.page.lock().unwrap());
+    }
+
+    pub fn reset_network(&self) {
+        let mut page = self.page.lock().unwrap();
+        page.take();
+        self.misses.lock().unwrap().clear();
+    }
+
+    fn retire(&self, page: &mut Option<Page>) {
+        if let Some(old) = page.take()
+            && let Some(&at) = old.link.timed_out.get()
+        {
+            let mut misses = self.misses.lock().unwrap();
+            if misses.len() == 64 {
+                misses.remove(0);
+            }
+            misses.push(Miss {
+                host: old.target.host.clone(),
+                base: old.target.base,
+                at,
+            });
+        }
+    }
+
+    fn blocked(&self, target: &Peer) -> bool {
+        let mut misses = self.misses.lock().unwrap();
+        misses.retain(|m| m.at.elapsed() < RETRY_AFTER);
+        misses
+            .iter()
+            .any(|m| m.host == target.host && m.base == target.base)
     }
 
     pub fn show<P>(&self, pc: &Client<P>) {
-        let mut page = self.0.lock().unwrap();
+        self.open(pc, Policy::Automatic);
+    }
+
+    pub fn open<P>(&self, pc: &Client<P>, policy: Policy) {
+        let mut page = self.page.lock().unwrap();
         let peer = pc.page_peer();
         if page
             .as_ref()
-            .is_some_and(|p| Some(&*p.target) == peer.as_ref())
+            .is_some_and(|p| p.policy == policy && Some(&*p.target) == peer.as_ref())
         {
             return;
         }
-        page.take();
+        self.retire(&mut page);
         let (Some(target), Some(device)) = (peer, pc.identity()) else {
             return;
         };
         let target = Arc::new(target);
-        let remote = target.clone();
         let link = Arc::new(Link::default());
+        let (stop, closed) = oneshot::channel();
+        *page = Some(Page {
+            target: target.clone(),
+            policy,
+            link: link.clone(),
+            _stop: stop,
+        });
+        if policy == Policy::Unavailable || self.blocked(&target) {
+            link.close();
+            return;
+        }
         let worker = link.clone();
         let device = identity(device);
-        let (stop, closed) = oneshot::channel();
         if std::thread::Builder::new()
             .name("host-page".into())
             .spawn(move || {
                 if let Ok(runtime) = Builder::new_current_thread().enable_all().build() {
-                    runtime.block_on(run(remote, device, closed, &worker));
+                    runtime.block_on(run(target, device, closed, &worker));
                     runtime.shutdown_background();
                 }
                 worker.close();
             })
-            .is_ok()
+            .is_err()
         {
-            *page = Some(Page {
-                target,
-                link,
-                _stop: stop,
-            });
+            link.close();
         }
     }
 }
@@ -122,10 +187,14 @@ async fn run(target: Arc<Peer>, device: Identity, mut closed: oneshot::Receiver<
             _ = tokio::time::sleep_until(until) => return,
             result = timeout(CONNECT, handshake(&target, &device)) => match result {
                 Ok(Ok(ready)) => ready,
-                _ => return,
+                Err(_) => {
+                    let _ = link.timed_out.set(Instant::now());
+                    return;
+                }
+                Ok(Err(_)) => return,
             }
         };
-        let push = Arc::new(push::Push::default());
+        let push = Arc::new(push::Push::new(target.second));
         // Carry only the revision numbers across a reconnect to the same PC run.
         // Even an equal revision needs a fresh body under the current permissions.
         let revisions = previous
@@ -148,11 +217,9 @@ async fn run(target: Arc<Peer>, device: Identity, mut closed: oneshot::Receiver<
             biased;
             _ = &mut closed => false,
             _ = tokio::time::sleep_until(until) => false,
-            error = connection.closed() => match error {
-                ConnectionError::ApplicationClosed(e) => e.error_code == close::AGAIN.into(),
-                _ => true,
-            },
-            _ = control(&mut urgent) => false,
+            error = connection.closed() => retryable(error),
+            result = control(&mut urgent) => result.is_err()
+                && connection.close_reason().is_some_and(retryable),
         };
         listener.abort();
         // One new handshake on loss or AGAIN. Do not reconnect to a revoked device or
@@ -168,6 +235,14 @@ async fn run(target: Arc<Peer>, device: Identity, mut closed: oneshot::Receiver<
     }
 }
 
+fn retryable(error: ConnectionError) -> bool {
+    match error {
+        ConnectionError::ApplicationClosed(e) => e.error_code == close::AGAIN.into(),
+        ConnectionError::LocallyClosed => false,
+        _ => true,
+    }
+}
+
 async fn handshake(
     target: &Peer,
     device: &Identity,
@@ -176,7 +251,51 @@ async fn handshake(
         certificate: device.certificate.clone(),
         key: device.key.clone_key(),
     };
-    let addr = address(target).await?;
+    let config = client_config(
+        device,
+        Some(&target.pin),
+        rubylight_wire::aead_media::current_target_prefers_chacha20(),
+    )?;
+    race(&target.host, addresses(target).await?, config).await
+}
+
+type Ready = (Endpoint, Connection, Stream, [u8; 16]);
+
+// Start the other family after the same stagger as HTTPS. A fast error
+// advances immediately. Dropping the set cancels every losing handshake.
+async fn race(
+    host: &transport::Host,
+    addresses: Vec<SocketAddr>,
+    config: rubylight_native::quinn::ClientConfig,
+) -> io::Result<Ready> {
+    let mut attempts = tokio::task::JoinSet::new();
+    let mut addresses = addresses.into_iter();
+    let mut last = io::ErrorKind::AddrNotAvailable.into();
+    let mut next = tokio::time::Instant::now();
+    loop {
+        tokio::select! {
+            result = attempts.join_next(), if !attempts.is_empty() => {
+                match result.unwrap().map_err(io::Error::other)? {
+                    Ok(ready) => return Ok(ready),
+                    Err(error) => { last = error; next = tokio::time::Instant::now(); }
+                }
+            },
+            _ = tokio::time::sleep_until(next), if addresses.len() > 0 => {
+                let addr = addresses.next().unwrap();
+                let name = transport::tls_server_name(host, addr).to_str().into_owned();
+                attempts.spawn(connect(addr, name, config.clone()));
+                next = tokio::time::Instant::now() + transport::HAPPY_EYEBALLS_DELAY;
+            }
+            else => return Err(last),
+        }
+    }
+}
+
+async fn connect(
+    addr: SocketAddr,
+    name: String,
+    config: rubylight_native::quinn::ClientConfig,
+) -> io::Result<Ready> {
     let socket = if addr.ip().is_loopback() {
         UdpSocket::bind((addr.ip(), 0))?
     } else {
@@ -188,9 +307,8 @@ async fn handshake(
     };
     let endpoint = endpoint(socket, None, Arc::new(()))?;
     let chacha = rubylight_wire::aead_media::current_target_prefers_chacha20();
-    let config = client_config(device, Some(&target.pin), chacha)?;
     let pending = endpoint
-        .connect_with(config, addr, &target.host.name)
+        .connect_with(config, addr, &name)
         .map_err(io::Error::other)?;
     let connection = Connection::new(pending.await?)?;
     let mut urgent = connection.open(stream::URGENT).await?;

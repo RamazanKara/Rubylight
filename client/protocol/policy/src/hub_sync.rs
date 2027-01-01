@@ -352,6 +352,13 @@ impl SyncEngine {
         self.outbox = compact_outbox(std::mem::take(&mut self.outbox));
     }
 
+    /// A pending receipt consumes the write. Fetch the actual revision on the next pass.
+    pub fn on_change_accepted(&mut self, id: &str) {
+        self.outbox.retain(|op| op.id() != id);
+        self.snapshot_etag = None;
+        self.apply_snapshot_304();
+    }
+
     /// Pops the next queued op once the server acknowledges it.
     pub fn on_put_succeeded(&mut self, updated: SyncProfile) {
         let id = updated.id.clone();

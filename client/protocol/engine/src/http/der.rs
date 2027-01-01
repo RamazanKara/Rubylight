@@ -26,12 +26,10 @@ pub const TAG_CONTEXT_0: u8 = 0xa0;
 
 /// 1.2.840.113549.1.1.1
 #[doc(hidden)]
-pub const OID_RSA_ENCRYPTION: &[u8] =
-    &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01];
+pub const OID_RSA_ENCRYPTION: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01];
 /// 1.2.840.113549.1.1.11
 #[doc(hidden)]
-pub const OID_SHA256_WITH_RSA: &[u8] =
-    &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b];
+pub const OID_SHA256_WITH_RSA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b];
 /// 1.2.840.10045.4.3.2
 #[doc(hidden)]
 pub const OID_ECDSA_WITH_SHA256: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02];
@@ -65,32 +63,7 @@ pub type Tlv<'a> = (u8, &'a [u8], &'a [u8], &'a [u8]);
 /// One tag-length-value at the start of `input`.
 #[doc(hidden)]
 pub fn read(input: &[u8]) -> Result<Tlv<'_>, Error> {
-    let (&tag, after_tag) = input.split_first().ok_or_else(malformed)?;
-    let (&first, mut rest) = after_tag.split_first().ok_or_else(malformed)?;
-    let length = if first < 0x80 {
-        first as usize
-    } else {
-        let count = (first & 0x7f) as usize;
-        if count == 0 || count > 4 || rest.len() < count {
-            return Err(malformed());
-        }
-        let mut length = 0usize;
-        for &b in &rest[..count] {
-            length = (length << 8) | b as usize;
-        }
-        rest = &rest[count..];
-        length
-    };
-    if rest.len() < length {
-        return Err(malformed());
-    }
-    let header = input.len() - rest.len();
-    Ok((
-        tag,
-        &rest[..length],
-        &input[..header + length],
-        &rest[length..],
-    ))
+    rubylight_protocol::der::read(input).ok_or_else(malformed)
 }
 
 /// (content, rest) of an element that must have `tag`.
@@ -120,55 +93,14 @@ pub struct CertificateParts {
 
 #[doc(hidden)]
 pub fn parse_certificate(der: &[u8]) -> Result<CertificateParts, Error> {
-    let (certificate, rest) = expect(der, TAG_SEQUENCE)?;
-    if !rest.is_empty() {
-        return Err(malformed());
-    }
-    let (tbs_tag, tbs, tbs_raw, after_tbs) = read(certificate)?;
-    if tbs_tag != TAG_SEQUENCE {
-        return Err(malformed());
-    }
-    let (sig_alg, after_algorithm) = expect(after_tbs, TAG_SEQUENCE)?;
-    let (signature_algorithm, _) = expect(sig_alg, TAG_OID)?;
-    let (signature_raw, sig_trailing) = expect(after_algorithm, TAG_BIT_STRING)?;
-    if !sig_trailing.is_empty() {
-        return Err(malformed());
-    }
-    let signature = bit_string(signature_raw)?;
-
-    let mut fields = tbs;
-    if fields.first() == Some(&TAG_CONTEXT_0) {
-        fields = read(fields)?.3;
-    }
-    // serialNumber, signature, issuer, validity, subject
-    fields = expect(fields, TAG_INTEGER)?.1;
-    let (tbs_sig_alg, after_tbs_sig) = expect(fields, TAG_SEQUENCE)?;
-    let (tbs_sig_oid, _) = expect(tbs_sig_alg, TAG_OID)?;
-    if tbs_sig_oid != signature_algorithm {
-        return Err(malformed());
-    }
-    fields = after_tbs_sig;
-    for _ in 0..3 {
-        fields = expect(fields, TAG_SEQUENCE)?.1;
-    }
-    let (spki, _) = expect(fields, TAG_SEQUENCE)?;
-    let (algorithm, key) = expect(spki, TAG_SEQUENCE)?;
-    let (key_algorithm, parameters) = expect(algorithm, TAG_OID)?;
-    let key_parameters = match read(parameters) {
-        Ok((TAG_OID, oid, _, [])) => Some(oid.to_vec()),
-        _ => None,
-    };
-    let (public_key, key_trailing) = expect(key, TAG_BIT_STRING)?;
-    if !key_trailing.is_empty() {
-        return Err(malformed());
-    }
+    let cert = rubylight_protocol::der::parse_certificate(der).ok_or_else(malformed)?;
     Ok(CertificateParts {
-        tbs: tbs_raw.to_vec(),
-        signature_algorithm: signature_algorithm.to_vec(),
-        signature: signature.to_vec(),
-        key_algorithm: key_algorithm.to_vec(),
-        key_parameters,
-        public_key: bit_string(public_key)?.to_vec(),
+        tbs: cert.tbs.to_vec(),
+        signature_algorithm: cert.signature_algorithm.to_vec(),
+        signature: cert.signature.to_vec(),
+        key_algorithm: cert.key_algorithm.to_vec(),
+        key_parameters: cert.key_parameters.map(<[u8]>::to_vec),
+        public_key: cert.public_key.to_vec(),
     })
 }
 
@@ -189,13 +121,6 @@ pub fn rsa_public_key(der_key: &[u8]) -> Result<(&[u8], &[u8]), Error> {
     }
     let trim = |b: &[u8]| -> usize { b.iter().take_while(|&&x| x == 0).count() };
     Ok((&modulus[trim(modulus)..], &exponent[trim(exponent)..]))
-}
-
-fn bit_string(content: &[u8]) -> Result<&[u8], Error> {
-    match content.split_first() {
-        Some((0, bits)) => Ok(bits),
-        _ => Err(malformed()),
-    }
 }
 
 /// Appends a DER element.
@@ -403,6 +328,23 @@ pub fn certificate_sha256_pem(pem: &str) -> Option<[u8; 32]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pairing_and_native_pin_reject_the_same_unknown_certificate_version() {
+        let cert = crate::http::identity::tests::fixture();
+        let mut der = cert.certificate_der().to_vec();
+        let shared = rubylight_protocol::der::parse_certificate(&der).unwrap();
+        assert_eq!(
+            parse_certificate(&der).unwrap().public_key,
+            shared.public_key
+        );
+        let v = der
+            .windows(4)
+            .position(|w| w == [TAG_CONTEXT_0, 3, TAG_INTEGER, 1])
+            .unwrap();
+        der[v + 4] = 3;
+        assert!(parse_certificate(&der).is_err());
+    }
 
     #[test]
     fn base64_round_trips_every_length() {

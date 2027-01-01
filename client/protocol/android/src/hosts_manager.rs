@@ -84,10 +84,20 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarHostsJni_nativeCo
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_nativeConnectionRoad(
-    env: JNIEnv,
+    mut env: JNIEnv,
     _: JClass,
+    uuid: JString,
 ) -> jstring {
-    nightjar_core::host_page::road().map_or(ptr::null_mut(), |road| new_jstring(&env, road))
+    let uuid = if uuid.is_null() {
+        None
+    } else {
+        let Some(id) = jstr(&mut env, &uuid) else {
+            return ptr::null_mut();
+        };
+        Some(id)
+    };
+    nightjar_core::host_page::road_for(uuid.as_deref())
+        .map_or(ptr::null_mut(), |road| new_jstring(&env, road))
 }
 
 #[unsafe(no_mangle)]
@@ -122,7 +132,7 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarHostsJni_visibleH
             let mode = jstr(&mut env, &mode)
                 .and_then(|s| serde_json::from_value(serde_json::Value::String(s)).ok())
                 .unwrap_or_default();
-            host_page::visible(&pc, &info.capabilities, listing.as_ref(), mode);
+            host_page::visible_for(&uuid, &pc, &info.capabilities, listing.as_ref(), mode);
             return;
         }
     }

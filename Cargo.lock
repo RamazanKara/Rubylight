@@ -2732,9 +2732,10 @@ dependencies = [
  "nightjar-engine",
  "rubylight-native",
  "rubylight-wire",
- "rustls",
+ "rustls-pki-types",
  "serde_json",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

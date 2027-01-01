@@ -1143,17 +1143,20 @@ fn poll_connect_ready(
 /// Server name for rustls: uses `host.name` when it is a valid DNS name or IP literal, and
 /// falls back to the connected `peer.ip()` for LAN/NetBIOS names (such as `GAMING_PC`) that
 /// rustls rejects as DNS names. Certificate identity is always enforced by the pinned cert.
-pub(super) fn tls_server_name(host: &Host, peer: SocketAddr) -> ServerName<'static> {
+#[doc(hidden)]
+pub fn tls_server_name(host: &Host, peer: SocketAddr) -> ServerName<'static> {
     ServerName::try_from(host.name.clone()).unwrap_or_else(|_| ServerName::from(peer.ip()))
 }
 
 /// Delay before starting the next address in Happy Eyeballs (RFC 8305 §5, matching
 /// `session::net::PREFERENCE_WAIT`).
-const HAPPY_EYEBALLS_DELAY: Duration = Duration::from_millis(250);
+#[doc(hidden)]
+pub const HAPPY_EYEBALLS_DELAY: Duration = Duration::from_millis(250);
 
 /// Orders resolved addresses per RFC 8305 §4, alternating address families starting with the
 /// resolver's first address so a blackholed family falls back after one stagger interval.
-fn interleave_address_families(addresses: &[SocketAddr]) -> Vec<SocketAddr> {
+#[doc(hidden)]
+pub fn interleave_address_families(addresses: &[SocketAddr]) -> Vec<SocketAddr> {
     let Some(first) = addresses.first() else {
         return Vec::new();
     };

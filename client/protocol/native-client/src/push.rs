@@ -9,7 +9,7 @@ use nightjar_engine::http::{
 };
 use rubylight_native::{
     Connection, Request,
-    push::{self, Subscribe, Subscribed},
+    push::{self, Subscribed, Subscription},
     wire::{
         record::{
             FETCH, State,
@@ -21,12 +21,17 @@ use rubylight_native::{
 };
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
 };
 use tokio::{task::JoinHandle, time::timeout};
 
 pub(super) type Revisions = Arc<Mutex<BTreeMap<u16, u64>>>;
 
+const STALE: Duration = Duration::from_secs(5);
 const WANTED: [u16; 5] = [SESSION, GUESTS, DISPLAYS, AUDIO, HOST];
 
 #[derive(Default)]
@@ -44,23 +49,56 @@ impl Drop for Slot {
     }
 }
 
-#[derive(Default)]
-pub(super) struct Push(Mutex<BTreeMap<u16, Slot>>);
+pub(super) struct Push {
+    slots: Mutex<BTreeMap<u16, Slot>>,
+    second: bool,
+    stale: AtomicBool,
+}
 
 impl Push {
+    pub fn new(second: bool) -> Self {
+        Self {
+            slots: Mutex::default(),
+            second,
+            stale: AtomicBool::new(false),
+        }
+    }
+
+    pub fn stale(&self) -> bool {
+        self.stale.load(Ordering::Acquire)
+    }
+
+    // Only STATE activity proves the publisher is alive. QUIC acknowledgments
+    // may carry on indefinitely after the publisher has stopped.
+    async fn timely<T>(&self, read: impl Future<Output = std::io::Result<T>>) -> Option<T> {
+        timeout(STALE, read)
+            .await
+            .inspect_err(|_| self.stale.store(true, Ordering::Release))
+            .ok()?
+            .ok()
+    }
+
     pub fn status(&self, port: u16) -> Option<ServerInfo> {
-        let slots = self.0.lock().unwrap();
+        let slots = self.slots.lock().unwrap();
+        if self.stale() {
+            return None;
+        }
         let body = slots.get(&HOST)?.body.as_deref()?;
         ServerInfo::parse(std::str::from_utf8(body).ok()?, port).ok()
     }
 
     pub fn get(&self, target: &str, limit: usize) -> Option<Response> {
         // Only the unfiltered form. A call's own query is always before uniqueid.
-        let (path, _) = target.split_once("?uniqueid=")?;
+        let (path, query) = target.split_once("?uniqueid=")?;
+        let (_, uuid) = query.split_once("&uuid=")?;
+        let suffix = uuid.split_once('&').map(|(_, tail)| tail);
+        if suffix != self.second.then_some("rlSecondScreen=1") || self.stale() {
+            return None;
+        }
         let &(id, _) = push::RESOURCES
             .iter()
             .find(|(_, url)| url.strip_prefix('/') == Some(path))?;
-        let slots = self.0.lock().unwrap();
+        let slots = self.slots.lock().unwrap();
         let body = slots.get(&id)?.body.as_ref().filter(|b| b.len() <= limit)?;
         Some(Response {
             status: 200,
@@ -74,7 +112,7 @@ impl Push {
     pub async fn listen(self: Arc<Self>, conn: Connection, peer: Arc<Peer>, revisions: Revisions) {
         let _ = self.subscribe(&conn, &peer, &revisions).await;
         // A reset or an unknown record form ends the stream's authority over all GETs.
-        self.0.lock().unwrap().clear();
+        self.slots.lock().unwrap().clear();
     }
 
     async fn subscribe(
@@ -85,22 +123,20 @@ impl Push {
     ) -> Option<()> {
         let subscribe = Request {
             method: method::SUBSCRIBE,
-            json: serde_json::to_vec(&Subscribe {
+            json: serde_json::to_vec(&Subscription {
+                second_screen: self.second,
                 resources: WANTED.to_vec(),
             })
             .ok()?,
             ..Default::default()
         };
-        let reply = timeout(READ_TIMEOUT, conn.request(&subscribe, 0))
-            .await
-            .ok()?
-            .ok()?;
+        let reply = self.timely(conn.request(&subscribe, 0)).await?;
         if reply.status != 200 {
             return None;
         }
         let reply: Subscribed = serde_json::from_slice(&reply.json).ok()?;
         {
-            let mut slots = self.0.lock().unwrap();
+            let mut slots = self.slots.lock().unwrap();
             for id in reply.accepted {
                 if !WANTED.contains(&id)
                     || reply.refused.iter().any(|r| r.resource == id)
@@ -113,16 +149,17 @@ impl Push {
                 return None;
             }
         }
-        let mut state = conn.accept().await.ok()?;
+        let mut state = self.timely(conn.accept()).await?;
         if state.kind() != stream::STATE {
             state.reset(close::UNKNOWN_STREAM);
             return None;
         }
         let mut buf = Vec::new();
         loop {
-            let change = State::decode(state.read_record(&mut buf).await.ok()?)?;
-            let mut slots = self.0.lock().unwrap();
+            let change = State::decode(self.timely(state.read_record(&mut buf)).await?)?;
+            let mut slots = self.slots.lock().unwrap();
             match change {
+                State::Heartbeat => continue,
                 State::SubscriptionEnded { resource, .. } => {
                     slots.remove(&resource);
                 }
@@ -157,7 +194,8 @@ impl Push {
                             slot.fetching = Some(tokio::spawn(async move {
                                 let body = fetch(&conn, target, resource, port).await;
                                 if let Some(slots) = slots.upgrade()
-                                    && let Some(slot) = slots.0.lock().unwrap().get_mut(&resource)
+                                    && let Some(slot) =
+                                        slots.slots.lock().unwrap().get_mut(&resource)
                                     && slot.revision == Some(revision)
                                 {
                                     slot.body = body;
@@ -193,15 +231,16 @@ async fn fetch(conn: &Connection, target: String, resource: u16, port: u16) -> O
         target,
         ..Default::default()
     };
+    let limit = rubylight_native::routes::lookup("GET", &get.target)?.reply_limit;
     let request = Request {
         method: method::ROUTE,
-        json: get.encode()?.into_bytes(),
+        json: get.encode().ok()?.into_bytes(),
         ..Default::default()
     };
     let limit = if resource == HOST {
-        MAX_XML_RESPONSE_BYTES
+        limit.min(MAX_XML_RESPONSE_BYTES)
     } else {
-        1 << 20
+        limit
     };
     let answer = timeout(READ_TIMEOUT, conn.request(&request, limit))
         .await

@@ -690,6 +690,12 @@ fn other_errors_have_a_kind_and_the_status_when_the_host_answered() {
     ))));
     assert_eq!(io["error"]["kind"], "network");
     assert!(io["error"].get("http_status").is_none());
+    assert!(io["error"].get("code").is_none());
+    let lost = parse(&error_envelope(
+        &nightjar_core::http::page::unknown_outcome(),
+    ));
+    assert_eq!(lost["error"]["code"], "outcome_unknown");
+    assert!(lost["error"].get("http_status").is_none());
 }
 
 #[test]

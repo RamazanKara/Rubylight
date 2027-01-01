@@ -8,7 +8,14 @@ pub const ENABLED: bool = cfg!(feature = "native-connection");
 #[cfg(feature = "native-connection")]
 static PAGES: nightjar_native::Pages = nightjar_native::Pages::new();
 #[cfg(feature = "native-connection")]
-static LAST: std::sync::Mutex<Option<bool>> = std::sync::Mutex::new(None);
+static LAST: std::sync::Mutex<Option<Shown>> = std::sync::Mutex::new(None);
+
+#[cfg(feature = "native-connection")]
+struct Shown {
+    uuid: String,
+    road: &'static str,
+    active: bool,
+}
 
 pub fn visible(
     pc: &HostClient,
@@ -16,36 +23,107 @@ pub fn visible(
     listing: Option<&NativeCapabilities>,
     mode: Mode,
 ) {
+    visible_for("", pc, caps, listing, mode)
+}
+
+pub fn visible_for(
+    uuid: &str,
+    pc: &HostClient,
+    caps: &HostCapabilities,
+    listing: Option<&NativeCapabilities>,
+    mode: Mode,
+) {
     #[cfg(feature = "native-connection")]
-    if mode.use_native(caps, listing) {
-        let _ = crate::http::page::TRANSPORT.set(&PAGES);
-        PAGES.show(pc);
-    } else {
-        PAGES.hide();
-        *LAST.lock().unwrap() = Some(false);
+    {
+        use nightjar_native::Policy;
+        let mut last = LAST.lock().unwrap();
+        let offered = mode.use_native(caps, listing);
+        if mode == Mode::Native || offered {
+            let _ = crate::http::page::TRANSPORT.set(&PAGES);
+            let policy = match (mode, offered) {
+                (Mode::Native, true) => Policy::Required,
+                (Mode::Native, false) => Policy::Unavailable,
+                _ => Policy::Automatic,
+            };
+            PAGES.open(pc, policy);
+        } else {
+            PAGES.hide();
+        }
+        *last = Some(Shown {
+            uuid: uuid.to_owned(),
+            road: PAGES.road().unwrap_or("Moonlight"),
+            active: true,
+        });
     }
     #[cfg(not(feature = "native-connection"))]
-    let _ = (pc, caps, listing, mode);
+    let _ = (uuid, pc, caps, listing, mode);
+}
+
+pub(crate) fn reset_network() {
+    #[cfg(feature = "native-connection")]
+    {
+        let mut last = LAST.lock().unwrap();
+        PAGES.reset_network();
+        *last = None;
+    }
+}
+
+pub fn is_visible() -> bool {
+    #[cfg(feature = "native-connection")]
+    {
+        LAST.lock().unwrap().as_ref().is_some_and(|s| s.active)
+    }
+    #[cfg(not(feature = "native-connection"))]
+    {
+        false
+    }
 }
 
 pub fn hide() {
     #[cfg(feature = "native-connection")]
-    if let Some(native) = PAGES.connected() {
-        *LAST.lock().unwrap() = Some(native);
+    if let Some(shown) = LAST.lock().unwrap().as_mut()
+        && shown.active
+    {
+        shown.road = PAGES.road().unwrap_or(shown.road);
+        shown.active = false;
         PAGES.hide();
     }
 }
 
-/// The current PC page, or the last one for a report written after leaving it.
-/// Keep neither an address nor an identifier. No line before the first page.
+/// Support reports get the last road alone. A details page must name its PC.
 pub fn road() -> Option<&'static str> {
+    road_for(None)
+}
+
+pub fn road_for(uuid: Option<&str>) -> Option<&'static str> {
     #[cfg(feature = "native-connection")]
     {
-        let native = PAGES.connected().or_else(|| *LAST.lock().unwrap())?;
-        Some(if native { "Native" } else { "Moonlight" })
+        let last = LAST.lock().unwrap();
+        let shown = last
+            .as_ref()
+            .filter(|s| uuid.is_none_or(|id| id.eq_ignore_ascii_case(&s.uuid)))?;
+        PAGES.road().or(Some(shown.road))
     }
     #[cfg(not(feature = "native-connection"))]
-    None
+    {
+        let _ = uuid;
+        None
+    }
+}
+
+#[cfg(all(test, feature = "native-connection"))]
+#[test]
+fn the_report_can_use_the_last_road_but_another_pc_cannot() {
+    *LAST.lock().unwrap() = Some(Shown {
+        uuid: "pc-a".into(),
+        road: "Native",
+        active: false,
+    });
+    assert_eq!(road(), Some("Native"));
+    assert_eq!(road_for(Some("PC-A")), Some("Native"));
+    assert_eq!(road_for(Some("pc-b")), None);
+    reset_network();
+    assert_eq!(road(), None);
 }
 
 #[cfg(all(test, not(feature = "native-connection")))]

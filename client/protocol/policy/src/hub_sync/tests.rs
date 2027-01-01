@@ -208,3 +208,24 @@ fn save_as_copy_keeps_remote_create_and_prunes_remote_delete() {
     del_engine.on_delete_succeeded("gone", 9);
     assert!(del_engine.conflict.is_none());
 }
+
+#[test]
+fn an_accepted_profile_is_not_replayed_or_assigned_a_made_up_revision() {
+    let mut engine = SyncEngine::default();
+    engine.apply_snapshot_200(
+        HubSnapshot {
+            profiles: vec![profile(5, 60, 1000, None)],
+            ..Default::default()
+        },
+        None,
+    );
+    engine.queue_put("couch".into(), ProfileWrite::default(), 1);
+    engine.queue_delete("other", 2);
+    engine.on_change_accepted("couch");
+    assert_eq!(engine.outbox.len(), 1);
+    assert_eq!(engine.outbox[0].id(), "other");
+    assert_eq!(engine.snapshot.as_ref().unwrap().profiles[0].revision, 5);
+    assert!(engine.snapshot_etag.is_none());
+    engine.on_change_accepted("other");
+    assert!(engine.outbox.is_empty());
+}

@@ -1253,6 +1253,7 @@ pub struct Started {
     target: Option<String>,
     /// The stream shows the PC's desktop: there is no game to quit.
     desktop: bool,
+    controllers_only: bool,
 }
 /// The session URL a launch reply names, on the address the client reached.
 pub(super) fn rtsp_url(scheme: &str, local: std::net::IpAddr, port: u16) -> String {
@@ -1296,6 +1297,7 @@ pub fn started(
         warning: launch_warning(launch, control),
         target,
         desktop,
+        controllers_only: launch.nucleus.is_some(),
     }
 }
 pub fn launch_response(
@@ -1313,6 +1315,7 @@ pub fn launch_response(
             auto_rate,
             target,
             desktop,
+            controllers_only,
         }) => {
             let mut fields = vec![
                 (key.as_str(), "1".into()),
@@ -1328,6 +1331,11 @@ pub fn launch_response(
             }
             if desktop {
                 fields.push((super::GAME_IS_DESKTOP, "1".into()));
+            }
+            // A co-op player's keyboard, mouse, touch and pen reach nothing
+            // (`nucleus::Player::input`), so the client may leave them to its own device.
+            if controllers_only {
+                fields.push(("ControllersOnly", "1".into()));
             }
             if let Some((code, message)) = warning {
                 fields.push(("clientWarning", code));

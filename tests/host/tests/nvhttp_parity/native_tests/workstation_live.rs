@@ -656,6 +656,27 @@ async fn wait_setup_idle(s: &Setup) {
     .unwrap();
 }
 #[tokio::test]
+async fn registered_idle_work_waits_for_the_password_without_starting_again() {
+    let s = Setup::with(VIEW_BIT);
+    grant_work(&s, true, false, false);
+    services::pretend_password(s.host(), true);
+    for id in 1..=2 {
+        let status = status_json(&s, &s.connection).await;
+        assert_eq!(status["ready"], false);
+        let reply = post_json(
+            &s,
+            &s.connection,
+            wire::SESSION_PATH,
+            session_body("", id, 0, 0, json!({"action":"start"})),
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::OK);
+        assert_eq!(reply.json()["code"], "password_needed");
+    }
+    assert!(!s.host().work_runtime.get().unwrap().is_busy());
+}
+
+#[tokio::test]
 async fn paired_tls_binds_microphone_refusal_and_detaches_on_close() {
     let s = Setup::with(VIEW_BIT);
     let ticket = start(&s).await;
@@ -856,44 +877,16 @@ async fn console_setup_has_a_stable_contract_before_and_after_registration() {
             for field in ["id", "label", "summary"] {
                 assert!(!repair[field].as_str().unwrap().is_empty());
             }
-            for field in [
-                "requires_elevation",
-                "requires_restart",
-                "requires_sign_out",
-                "automated",
-            ] {
+            for field in ["requires_elevation", "requires_restart", "automated"] {
                 assert!(repair[field].is_boolean());
             }
         };
-        // Work is off and nothing is approved, so only what Windows itself has to change can be
-        // repaired from here. What passed or waits for a start never offers anything.
-        // Away from the console session, Windows may not say whether a child session is free.
-        let at_console = checks
-            .iter()
-            .any(|row| row["id"] == "console" && row["state"] == "pass");
+        // A test executable is a portable copy, even with a provider registered.
+        // Its setup page must offer no Windows repair or one-press changes.
+        assert!(status["repair"].is_null());
+        assert!(status["one_press"].is_null());
         for row in checks {
-            let id = row["id"].as_str().unwrap();
-            let offered = row.get("repair");
-            if let Some(repair) = offered {
-                complete(repair);
-                let kind = repair["id"].as_str().unwrap();
-                let unanswered =
-                    !at_console && kind == "verify_rdp_listener" && row["state"] == "unknown";
-                assert!(row["state"] == "blocked" || unanswered, "{row}");
-                assert!(
-                    matches!(
-                        (id, kind),
-                        ("provider", "enable_child_sessions" | "verify_rdp_listener")
-                            | ("clipboard", "disable_clipboard_sync")
-                    ),
-                    "{row}"
-                );
-            } else {
-                assert!(id != "clipboard" || row["state"] != "blocked", "{row}");
-            }
-        }
-        if !status["repair"].is_null() {
-            complete(&status["repair"]);
+            assert!(row.get("repair").is_none(), "{row}");
         }
         let post = |body| web(&s, "/api/workstations", Some(body), Some(&auth));
         for id in [
@@ -1064,6 +1057,142 @@ async fn console_reverification_retires_only_an_idle_registration_and_can_reinst
     let current = s.host().work_runtime.get().unwrap();
     assert!(!Arc::ptr_eq(&old, &current));
     assert!(current.management(s.host(), Management::Status).is_ok());
+}
+
+#[tokio::test]
+async fn whole_desktop_consent_with_a_live_provider() {
+    check_desktop_consent(true).await;
+}
+
+#[tokio::test]
+async fn whole_desktop_consent_without_a_provider() {
+    check_desktop_consent(false).await;
+}
+
+#[tokio::test]
+async fn whole_desktop_cooldown_does_not_prevent_restricting_access() {
+    use host::{access::Grant, provider::approval::confirm_desktop};
+    for live in [true, false] {
+        let s = Setup::with(VIEW_BIT);
+        let auth = login(&s);
+        if live {
+            register(&s);
+        }
+        let grant = Grant {
+            view: true,
+            control: true,
+            whole_desktop: true,
+            wan: true,
+            files_write: true,
+            ..Default::default()
+        };
+        let id = grant_device(&s, &s.client.name, grant);
+        let deny = |request: host::provider::approval::ApprovalRequest| {
+            request.decline();
+            true
+        };
+        assert!(!confirm_desktop("Tablet", &id, false, || true, deny));
+        let get = || web(&s, "/api/workstations", None, Some(&auth));
+        let save = |revision: u64, next: Grant| {
+            web(
+                &s,
+                "/api/workstations",
+                Some(json!({
+                    "op":"grant", "expected_revision":revision, "id":id, "grant":next
+                })),
+                Some(&auth),
+            )
+        };
+        let rev = get().await.json()["access"]["revision"].as_u64().unwrap();
+        let local = Grant {
+            wan: false,
+            ..grant
+        };
+        assert_eq!(save(rev, local).await.status, StatusCode::OK);
+        let ask = Grant {
+            require_approval: true,
+            ..local
+        };
+        assert_eq!(save(rev, ask).await.status, StatusCode::CONFLICT);
+        assert_eq!(save(rev + 1, ask).await.status, StatusCode::OK);
+        let reduced = Grant {
+            files_write: false,
+            ..ask
+        };
+        for edit in [
+            Grant {
+                wan: true,
+                ..reduced
+            },
+            Grant {
+                require_approval: false,
+                ..reduced
+            },
+            Grant {
+                terminal: true,
+                ..reduced
+            },
+            ask,
+        ] {
+            let denied = save(rev + 2, edit).await;
+            assert_eq!(denied.status, StatusCode::TOO_MANY_REQUESTS);
+            assert_eq!(
+                denied.json()["error"],
+                rubylight_native_api::workstation_refusals::APPROVAL_COOLDOWN
+            );
+        }
+        assert_eq!(save(rev + 2, reduced).await.status, StatusCode::OK);
+        assert_eq!(
+            get().await.json()["access"]["devices"][0]["grant"],
+            json!(reduced)
+        );
+    }
+}
+
+async fn check_desktop_consent(live: bool) {
+    let s = Setup::with(VIEW_BIT);
+    let auth = login(&s);
+    if live {
+        register(&s);
+    }
+    let get = || web(&s, "/api/workstations", None, Some(&auth));
+    let change = |access: &Value, whole| {
+        let device = &access["devices"][0];
+        let mut grant = device["grant"].clone();
+        grant["view"] = json!(true);
+        grant["control"] = json!(true);
+        grant["whole_desktop"] = json!(whole);
+        web(
+            &s,
+            "/api/workstations",
+            Some(json!({
+                "op": "grant", "expected_revision": access["revision"],
+                "id": device["id"], "grant": grant
+            })),
+            Some(&auth),
+        )
+    };
+    let before = get().await.json()["access"].clone();
+    assert_ne!(change(&before, true).await.status, StatusCode::OK);
+    assert_eq!(get().await.json()["access"], before);
+    grant_device(
+        &s,
+        &s.client.name,
+        host::access::Grant {
+            view: true,
+            control: true,
+            whole_desktop: true,
+            ..Default::default()
+        },
+    );
+    let saved = get().await.json()["access"].clone();
+    assert_eq!(saved["devices"][0]["grant"]["whole_desktop"], true);
+    assert_eq!(change(&before, true).await.status, StatusCode::CONFLICT);
+    assert_eq!(change(&saved, false).await.status, StatusCode::OK);
+    assert_ne!(
+        get().await.json()["access"]["devices"][0]["grant"]["whole_desktop"],
+        true
+    );
 }
 
 #[tokio::test]

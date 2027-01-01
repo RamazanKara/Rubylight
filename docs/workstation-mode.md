@@ -16,13 +16,13 @@ Rubylight checks the following requirements on the PC before accepting connectio
 
 - **Windows edition:** verified **Windows Pro**, **Windows Education**, or **Windows Enterprise**. Home editions are not supported.
 - **Installed service and local sign-in:** Rubylight must run as the installed Windows service (`SYSTEM`) while a user is signed in to the local console session. The portable host cannot start Work.
-- **Windows child sessions:** child sessions must be enabled before local sign-in, with no leftover child session active.
-- **Password sign-in:** sign in to Windows with your password. After a sign-in with a PIN, face, fingerprint or smart card, Windows may not be able to open the child session.
-- **Loopback RDP listener:** Windows Remote Desktop must own the loopback RDP listener.
-- **Clipboard history and roaming off:** both **Clipboard history** and **Sync across your devices** must stay off under **Windows Settings → System → Clipboard** for isolated clipboard access.
+- **Windows child sessions:** they must be enabled, with no leftover child session active. Rubylight can enable them for you.
+- **Your Windows account password** may be needed on this PC. If automatic sign-in fails, see [Windows password](#windows-password).
+- **Remote Desktop:** it must be switched on in Windows, on its usual port 3389 and with Network Level Authentication, and Windows itself must own the listener. Rubylight can switch it on for you, and nothing else of it.
+- **Clipboard history and roaming off:** both **Clipboard history** and **Sync across your devices** must stay off under **Windows Settings → System → Clipboard** for isolated clipboard access. Rubylight can switch both off for you.
 - **Dedicated free TCP port:** choose an unused port outside Rubylight's streaming range (`47984–48010` by default). The guided setup defaults to **`55421`**.
 
-Before opening the listener, Rubylight unwinds its recovery journal, opens an empty child session to verify the private display, encoder, input, audio, clipboard and device routes, then signs that child session out and confirms cleanup. If any check fails, Work stays off and **Work** in the console explains what needs attention. An approved application that can't be opened doesn't count as such: Work starts with the others, and **Work** names the one that is missing. After a restart of the PC, Rubylight starts before anybody has signed in, so it runs this check by itself about ten seconds after you sign in, as soon as the PC is unlocked and nothing streams or plays. That is one check for each sign-in: if you signed in with a PIN, face or fingerprint, **Work** then says that Windows needs your password. If Windows closes that empty session later than expected, Rubylight keeps asking until it is gone. Until then the PC counts as busy, so an update waits. While a second account is signed in, or nobody has signed in since a restart, Windows may not confirm it. Rubylight then waits until that account signs out or somebody signs in.
+Before opening the listener, Rubylight unwinds its recovery journal, opens an empty child session to verify the private display, encoder, input, audio, clipboard and device routes, then normally signs that child session out and confirms cleanup. If the check succeeds through Windows Security, the checked desktop stays open for your device. Stopping Rubylight can close it while it is still unused. If any check fails, Work stays off and **Work** in the console explains what needs attention. An approved application that can't be opened doesn't count as such: Work starts with the others, and **Work** names the one that is missing. After a restart of the PC, Rubylight starts before anybody has signed in, so it runs this check by itself about ten seconds after you sign in, as soon as the PC is unlocked and nothing streams or plays. It does so only for a Windows account that somebody turned Work on with: for anybody else on the same PC, Work waits until **Check again** is pressed while that account is signed in. That is one check for each sign-in. It never opens a window: if Windows wants your password, **Work** says so and waits for your press. If Windows closes that empty session later than expected, Rubylight retries for a limited time. Until Windows confirms the session is closed, the PC counts as busy and an update waits. While a second account is signed in, or nobody has signed in since a restart, Windows may not confirm it. Rubylight then waits until that account signs out or somebody signs in.
 
 ## Guided setup in the console
 
@@ -30,8 +30,8 @@ Work starts off. To enable it, open the console on this PC at **https://localhos
 
 1. Open **Work** in the console navigation.
 2. Under **Setup**, select **Set up** (**Edit setup** once it is on). Four steps open:
-   1. **PC checks** shows what’s missing. Review the proposed change before applying a fix, then select **Check again**. Some checks run only when you turn on Work.
-   2. Under **Approved applications**, add up to **32** local programs (`.exe`). Devices can launch or close only approved apps. End Work before updating them. **Choose a Microsoft Store app** also lists installed packages, with a reason beside any you can’t approve. See [Store apps](#store-apps) below.
+   1. **PC checks** shows each check. The issues appear above the setup in the order to resolve them. See [What’s in the way](#whats-in-the-way). Review the proposed change before applying a fix, then select **Check again**. Some checks run only when you turn on Work.
+   2. Under **Approved applications**, add up to **32** local programs (`.exe`). The **Apps** list lets devices start and close these programs. With **Control the whole desktop**, a device can also start other programs from Windows in **Full desktop**. End Work before updating them. **Choose a Microsoft Store app** also lists installed packages, with a reason beside any you can’t approve. See [Store apps](#store-apps) below.
    3. Optionally add up to **32** local **Shared folders** with read-only or read/write access. You can’t share a whole drive.
    4. Under **Picture and sound**, choose between **Approved applications** and **Full desktop**. **Isolated audio playback** needs verified virtual speakers that aren’t the PC’s default. **Isolated microphone** lets a device with **Microphone** permission use its microphone in Work. If you need a different TCP port, expand **Connection details**. The default is `55421`.
 3. Choose **Enable & verify Work**. Rubylight checks the paths, permissions and port, then starts Work without restarting the service. **Save draft** keeps your setup for later. Once Work is on, choose **Save changes** after edits.
@@ -42,13 +42,15 @@ Shared-folder changes take effect immediately. Changes to the port, approved pro
 
 Windows 11 24H2 and newer can start supported Store apps in Work. Older systems may refuse all of them. Rubylight checks when it starts. An approved app stays approved after a Store update and Work uses the new version on its next start.
 
-Some apps share windows or data in ways Work can’t isolate. Calculator and Settings use a window that belongs to Windows. Notepad shares unsaved tabs between copies. These apps and Terminal stay unavailable.
+Some apps share windows or data in ways Work can’t isolate. Calculator and Settings use a window that belongs to Windows. Notepad shares unsaved tabs between copies. These apps and Terminal stay unavailable in **Apps**. The list does not restrict what a device can run with control of the whole desktop.
 
 An approved Store app shares its data with the copy at the PC. If that copy is open, Nightjar asks before opening another. Select it again to proceed. Some apps allow only one copy. Save first because a forced update can close both copies.
 
 ## Manage access and sessions
 
 The **Work** page updates as devices and viewers come and go. It also shows **Work processes**, **Idle policy** and **Resource preference**. Choose **Balanced**, **Protect local gaming**, **Work priority** or **Custom** to decide how the PC shares resources.
+
+On Android, Nightjar remembers the quality mode, resource profile and custom limits separately for each paired PC. These choices stay on the device. Change the stream limits on the PC under **Work → Resource preference**. While streaming, Nightjar shows the profile and limits the PC reports separately from your saved choices. The measured rate can be lower.
 
 Every device starts with **no** Work access. This includes the first paired device and devices with **Everything** or **Host control**. Work uses your Windows account. Grant access only to trusted devices.
 
@@ -57,9 +59,12 @@ Under **Device access**, select **Edit access** for the paired device.
 | Choice | What the device can do |
 | --- | --- |
 | **View** | Watch the windows or desktop you share. |
-| **Control** | View and use the desktop, including keyboard and pointer input. |
-| **Full access** | Control the desktop and use all available local features, which can include files, clipboard, audio and a terminal. |
+| **Control** | Use the keyboard and pointer in approved apps. In **Full desktop**, the device can see the desktop and use the approved program in front. |
+| **Control the whole desktop** | Use the Start menu, taskbar and other windows in **Full desktop**. The device can run any program with your Windows account and access files available to that account. |
+| **Full access** | Use approved apps and local features including files, clipboard, audio and a terminal. Control of the whole desktop requires a separate choice. |
 | **Custom** | Choose individual permissions and review sensitive access. **Allow over the internet** always needs a separate choice here. |
+
+On Windows, **Control the whole desktop** starts off for every device, including ones you already approved. Select **Control**, turn on **Control the whole desktop**, choose **Save access** and confirm the device on the PC itself. Check that the eight characters of its ID match in both windows, especially if two devices share a name. End any ordinary game stream and assistant control first. Only the paired controller gets this permission. Viewers and browser invitations never get it. You can turn it off and save immediately, even during a session. The PC releases held input and disconnects the device. Programs it started can keep running.
 
 The presets keep **Require approval at this PC** on where supported. Review changes and choose **Save access**. Use **Clear all rights** and **Save access** to remove one device, or **Revoke all access** to remove all Work permissions.
 
@@ -142,12 +147,13 @@ These limits apply to the Windows child session.
 
 - **Displays.** You can change the resolution, scale (`100–500%`) and orientation of one virtual monitor while connected. You cannot add a second monitor.
 - **Windows Presentation Foundation (WPF) apps.** In Work and background games, Windows marks the child session’s display as remote (`DISPLAY_DEVICE_REMOTE`). Some WPF apps then draw their windows on the CPU instead of the GPU. Menus and animations can stutter and CPU use can rise even when the stream is smooth.
-- **Moving pictures.** Work suits documents, code and terminals better than video and games. It starts at 1920 × 1080 and 60 fps. Choose from 1280 × 720 at 30 fps to 3840 × 2160 at 120 fps with **Resolution** and **Frame rate** in the setup, or **Match device** for the size of the screen you connect from. When a window on the desktop is too large for a smaller screen, Work keeps its size until you make that window smaller. An older Nightjar then starts at 1920 × 1080; its button under **Displays** matches the screen. The change applies the next time Work starts. When the PC can't keep up, Work keeps the resolution and sends fewer pictures. At 30 fps in our test, a window that changes all the time showed about 30 pictures a second, also with **Isolated audio playback** on and with three such windows open at once. With Rubylight 8.1.0 it was 8 for one window, 6 with sound and 3 each with three windows, so update if Work feels slow. When one program opened a message, the others stood still for about 0.3 seconds, and that program for longer. Before you go back to an older version of Rubylight, end any background game. Set **Resolution** and **Frame rate** of Work to 1920 × 1080 and 60 fps too, or that version can't read Work's setup.
+- **Measuring frame rate.** Keep something moving for at least a minute. Look for **Work desktop fps** in the PC support log. It counts Windows Graphics Capture notifications, fresh captures, completed encodes and complete pictures sent to the controller. A notification can cover pictures that the worker never got to read. It does not measure how often Windows drew the desktop. The **Work video fps** line in Nightjar’s Android log counts pictures queued for decoding, decoded, sent to the screen surface and reported rendered by Android. An unavailable counter reads **unknown**. These are separate one-minute samples. Android can report rendering before the screen refreshes.
+- **Moving pictures.** Work suits documents, code and terminals better than video and games. It starts at 1920 × 1080 and 60 fps. Choose from 1280 × 720 at 30 fps to 3840 × 2160 at 120 fps with **Resolution** and **Frame rate** in the setup, or **Match device** for the size of the screen you connect from. When a window on the desktop is too large for a smaller screen, Work keeps its size until you make that window smaller. An older Nightjar then starts at 1920 × 1080; its button under **Displays** matches the screen. The change applies the next time Work starts. The frame rate is an upper limit. Windows can supply fewer pictures even on a moving desktop. Work keeps the resolution and sends fewer pictures when the PC can’t keep up. Android can also keep its current screen refresh rate. At 30 fps in our test, a window that changes all the time showed about 30 pictures a second, also with **Isolated audio playback** on and with three such windows open at once. With Rubylight 8.1.0 it was 8 for one window, 6 with sound and 3 each with three windows, so update if Work feels slow. When one program opened a message, the others stood still for about 0.3 seconds, and that program for longer. Before you go back to an older version of Rubylight, end any background game. Set **Resolution** and **Frame rate** of Work to 1920 × 1080 and 60 fps too, or that version can't read Work's setup.
 - **Audio.** You can listen to approved apps when playback is enabled. When **Isolated microphone** is enabled in setup, a device in control with **Microphone** permission can forward its microphone into Work through a private virtual capture endpoint; the host PC's physical microphone is never used.
 - **A game at the same time.** Work and an ordinary game stream can run side by side, from two devices or from one. With **Isolated audio playback** on, a stream that switches the PC's sound to other speakers ends the Work session, because Windows' sound devices changed under it. Save your work first, or turn **Isolated audio playback** off to use both together.
-- **Dialogs and menus.** A dialog such as **Save as** opens as a window of its own on your device. A program's own menus and tooltips aren't shown in app windows yet. While a classic Windows menu is open, for example after a right click in an older program, your next key press, shortcut or click only closes it. The one after that reaches the program again. The open list of a drop-down field shows only on the full desktop. There you scroll a long one with the wheel or the arrows of its scroll bar; dragging the scroll bar doesn't work yet. Lines that hang over the edge of the program's window can't be clicked yet; choose them with the arrow keys. In a program's own window, choose with the arrow keys or letters, then press `Enter`.
-- **Full desktop.** The mouse works inside the program in front. A click on the taskbar, on another window or on most title bars does nothing.
-- **Keyboard.** Shortcuts, capital letters and characters such as `@` reach the window you're typing in. Programs that read the keyboard directly, mostly games, may not notice a held `Ctrl`, `Alt` or `Shift`. The Windows key doesn't open the Start menu in Work.
+- **Dialogs and menus.** A dialog such as **Save as** opens as a window of its own on your device. A program's own menus and tooltips aren't shown in app windows yet. In **Apps** and without whole-desktop control, while a classic Windows menu is open, for example after a right click in an older program, your next key press, shortcut or click only closes it. The one after that reaches the program again. The open list of a drop-down field shows only on the full desktop. Without whole-desktop control, scroll a long one with the wheel or the arrows of its scroll bar; dragging the scroll bar doesn't work yet. Lines that hang over the edge of the program's window can't be clicked yet; choose them with the arrow keys. In a program's own window, choose with the arrow keys or letters, then press `Enter`.
+- **Full desktop.** With **Control the whole desktop**, click a window to bring it forward, drag its title bar to move it or drag an edge to resize it. Windows sends keys to the focused control. On Android, tap to click, hold and lift to right-click, drag to move and slide two fingers to scroll. Without this permission, only the approved program in front takes input. The first refused tap explains where to change access. The PC’s own desktop, sign-in screen, lock screen and Windows elevation prompts stay out of reach.
+- **Keyboard.** Shortcuts, capital letters and characters such as `@` reach the window you're typing in. Programs that read the keyboard directly, mostly games, may not notice a held `Ctrl`, `Alt` or `Shift`. The Windows key opens Start only in Full desktop when this device has permission to control the whole desktop.
 - **Controllers.** A program in Work that reads controllers itself, such as a game or a web page, can see the ones connected to this PC and those of its game streams, and can make them rumble. So a player's buttons can move that program. Work gets no keyboard or mouse input this way. Work cannot read a stream's **Xbox 360 (works without focus)** controller connected while **Games in the background** is on. Reconnect an existing controller to apply the change.
 - **Administrator rights.** Install programs on the PC itself, not in Work. When a program in Work asks for administrator rights, Windows puts its question where no device can see or answer it, and Work stops. No device can open it again then: end it under **Work**, which closes its programs without saving.
 - **Another account.** Work also stops when another account signs in or out on this PC, also with **Switch user** or through Remote Desktop. Rubylight can't end it then, so restart the PC, which closes its programs without saving.
@@ -164,12 +170,49 @@ Yes. Work has a Windows session of its own, so an ordinary game stream of the PC
 **Do I need to edit a JSON file or restart the service to turn it on?**
 No. Select **Work → Set up** in the console and choose **Enable & verify Work**.
 
+<a id="whats-in-the-way"></a>
+**What’s in the way, and what does Work open without?**
+**Work** in the console lists everything in the way on this PC at once. Go through the list from top to bottom. If you had turned Work on before, it checks by itself once you have signed in again with the same Windows account, also after a restart.
+
+At the top stands what Rubylight can change in Windows by itself. Each line says what it does, and one press does exactly these:
+
+- It allows a second Windows session beside yours. Windows may then ask for your [password](#windows-password).
+- It switches Remote Desktop on. The Windows firewall stays as it is, so other PCs still can't connect. If the firewall already lets them, the line says so.
+- It switches the clipboard history and the clipboard sync off for the account at the PC.
+
+Rubylight never changes the firewall. It also never changes a company's policy, another Remote Desktop port or Network Level Authentication: **Work** names these if they are in the way.
+
+Below that stands what Work opens without:
+
+- **Sound.** If this PC can't keep Work's sound apart from its own, Work has none. When Windows plays through Steam's virtual speakers, **Use the PC's speakers again** names the speakers it switches to before it does. When the virtual speakers are missing or switched off and Steam is installed, **Add the virtual speakers** brings them back. Without Steam, Work has no sound.
+- **Microphone, shared folders and single programs.** One that is missing costs only itself.
+- **Games in the background** stay off while Work has no sound, or while a controller is connected to this PC.
+
+<a id="what-goes-back"></a>
+**What happens to Windows when I turn Work off?**
+Rubylight puts back what it changed: the second session, Remote Desktop, the clipboard history and the clipboard sync. The page names them beside **Turn off Work**. Something stays as it is if it was set that way before, if somebody has changed it since, or if somebody needs it by then, for example while a Remote Desktop connection is open or after the firewall was opened for it. The clipboard settings belong to one Windows account, so they go back once that account is signed in at the PC. Uninstalling Rubylight does the same and names what it couldn't put back. Your choice of speakers stays. So does what a version before this one changed, because it kept no note of it.
+
+If you allowed the changes but never turned Work on, they stay until you turn Work on and off again or uninstall Rubylight. Before uninstalling, save any open documents and choose **End** in Work. If Windows still has a session open, the uninstaller tells you which settings it left on.
+
+<a id="windows-password"></a>
+**Why does Windows want my password?**
+Windows may need your password if you enabled the second session after signing in. When **Work** asks for it, open the Rubylight console on this PC, sign in and choose **Enter the password**.
+
+1. Press the button in the small Rubylight window on this PC.
+2. In **Windows Security**, select or enter the Windows account you are using on this PC if needed. Enter that account’s password. A PIN won’t work here.
+3. When the checks pass, your device can connect to the desktop that Windows just opened.
+
+If Windows Security offers to remember your password, you choose whether to check the box. Windows manages any saved sign-in. Rubylight does not collect, log or save the password.
+
+- **When Windows might ask again.** Reconnecting to the same desktop keeps its sign-in. Ending Work and starting it again can require another password. After you sign out of Windows and back in, or restart the PC, Windows may be able to open Work automatically.
+- **Credential Guard** can prevent automatic sign-in. Rubylight checks whether it is running and leaves it as it is.
+- **Starting from a device.** A device can tell you to confirm at the PC. It cannot open the password window.
+- **If sign-in stops**, unlock the PC and check the Work page. If you closed the window or ran out of time, wait a few seconds before trying again. Windows may let you correct a password in the same window.
+
 **Why do isolation checks fail?**
-Confirm you are on Windows Pro, Education, or Enterprise, running the installed Rubylight service (not portable), signed in locally with your password and with Windows child sessions enabled before sign-in, with no leftover child session, Windows Remote Desktop owning the loopback RDP listener, and both Windows clipboard history and roaming disabled. Use the repair buttons beside the checks in **Work** where offered, then **Check again**.
+Confirm you are on Windows Pro, Education, or Enterprise, running the installed Rubylight service (not portable), signed in locally and with Windows child sessions enabled, with no leftover child session, Windows Remote Desktop owning the loopback RDP listener, and both Windows clipboard history and roaming disabled. Use the buttons in the list in **Work** where offered.
 
-If the message says that Windows could not sign in to the child session, save your work, sign out of Windows and sign in again with your password, not with a PIN, face or fingerprint. If the sign-in screen offers no password, open **Windows Settings → Accounts → Sign-in options** and turn off **For improved security, only allow Windows Hello sign-in for Microsoft accounts on this device**, then sign out. The same message appears if child sessions were enabled after you signed in, and signing out and in again solves that too. Work requires a Windows account with a password.
-
-If it names **Credential Guard**, a new sign-in changes nothing: Credential Guard keeps Windows from passing your sign-in on to the child session. Work can't start while it is on. Rubylight only reads whether Credential Guard is running and never changes it.
+If the message says that Windows needs your password, choose **Enter the password** ([why](#windows-password)). If Windows still doesn't open Work with the right password, restart the PC and try again. Work requires a Windows account with a password.
 
 Work checks which service DLL Windows has configured for Remote Desktop. Another program can replace it while the listener still belongs to the same service. Rubylight only reads this setting. Code 516 means the local connection failed. Code 2055 means sign-in failed. After a restart, Work waits up to 20 seconds for Windows' Remote Desktop service. For a handshake failure, check the Windows System log for a Schannel event at the same time and share only its event ID and error code.
 

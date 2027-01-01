@@ -89,6 +89,7 @@ static const struct drm_driver drm_driver = {
 	RVD_DRIVER_DATE
 	.major = RVD_ABI_MAJOR,
 	.minor = RVD_ABI_MINOR,
+	.patchlevel = 1,
 };
 
 static const struct drm_driver drm_driver_hotspot = {
@@ -103,6 +104,7 @@ static const struct drm_driver drm_driver_hotspot = {
 	RVD_DRIVER_DATE
 	.major = RVD_ABI_MAJOR,
 	.minor = RVD_ABI_MINOR,
+	.patchlevel = 1,
 };
 
 /* The device the control node works on; NULL while none is bound. */

@@ -1537,5 +1537,10 @@
     "source": "由此電腦根據裝置回報的資料測得。未向任何地方傳送資料。",
     "promise": "此變更將從下次串流起限制 {device} 的位元速率。再玩幾個晚上後，Rubylight 會檢查是否有幫助。"
   },
-  "mcp_troubleshooting_enabled": "允許 AI 助理找出串流問題"
+  "mcp_troubleshooting_enabled": "允許 AI 助理找出串流問題",
+  "work_password": {
+    "title": "Windows 需要你的密碼",
+    "text": "Rubylight 正在這台電腦上開啟第二個桌面。Windows 會在自己的視窗中詢問密碼。",
+    "button": "輸入密碼"
+  }
 }

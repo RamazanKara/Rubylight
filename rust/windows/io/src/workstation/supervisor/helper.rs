@@ -14,7 +14,7 @@ use crate::workstation::{
     Readback,
     clipboard::{ClipboardPrivacyWatch, ClipboardRefusal},
     controllers::WorkerDevices,
-    desktop::{SignIn, child_desktop},
+    desktop::{self, Question, SignIn, Words, child_desktop},
     identity::{ApprovedExecutable, WorkerIdentity, WorkerPeer},
     readback_due,
 };
@@ -30,8 +30,8 @@ use butterpollo_session::workstation::{
     retained::RetainedDesktop,
     supervisor::{
         Application, Command, Endpoint, HelperArgs, HelperPlatform, LaunchBackend, LaunchQueue,
-        LaunchReply, LaunchRequest, Provision, Refusal, RefusalReason, RefusalStep, Request,
-        WorkerHandler, beside::Beside,
+        LaunchReply, LaunchRequest, Progress, Provision, Refusal, RefusalReason, RefusalStep,
+        Request, WorkerHandler, beside::Beside,
     },
 };
 pub use playback::PlaybackSource;
@@ -47,6 +47,9 @@ use std::{
 /// No window discovery, HWND or application path on the pipe.
 pub trait WindowFactory: LaunchBackend<WorkerIdentity> {
     type Source: WindowSource<Encoded = Vec<u8>>;
+    /// The words of the small window before Windows asks for the password, for a PC in
+    /// `language`.
+    fn password_words(language: &str) -> Words;
     fn configure_video(
         &mut self,
         video: butterpollo_media_policy::workstation::app_video::AppVideo,
@@ -384,7 +387,23 @@ fn serve<F: WindowFactory>(args: HelperArgs, factory: F) -> Result<()> {
         args.host != std::process::id() && !process::is_system() && !process::elevated()?,
         "workstation helper needs a limited user"
     );
-    let pipe = Pipe::workstation_client(&args.pipe, args.host)?;
+    if args.role == butterpollo_session::workstation::supervisor::Role::Owner {
+        use windows::Win32::System::{Diagnostics::Debug::*, ErrorReporting::*};
+        // This helper hosts Windows' sign-in control. Never initialize our crash
+        // reporter here, and keep WER UI, heap collection and snapshots off.
+        // SAFETY: these flags affect only this process, before loading the control.
+        unsafe {
+            SetErrorMode(THREAD_ERROR_MODE(GetErrorMode()) | SEM_NOGPFAULTERRORBOX);
+            WerSetFlags(WER_FAULT_REPORTING(
+                WER_FAULT_REPORTING_NO_UI
+                    | WER_FAULT_REPORTING_FLAG_NOHEAP.0
+                    | WER_FAULT_REPORTING_FLAG_NO_HEAP_ON_QUEUE
+                    | WER_FAULT_REPORTING_DISABLE_SNAPSHOT_CRASH
+                    | WER_FAULT_REPORTING_DISABLE_SNAPSHOT_HANG,
+            ))?;
+        }
+    }
+    let pipe = Arc::new(Pipe::workstation_client(&args.pipe, args.host)?);
     let served = attend(&pipe, args, factory);
     if let Err(error) = &served {
         // The host reads this once it misses an answer.
@@ -393,7 +412,7 @@ fn serve<F: WindowFactory>(args: HelperArgs, factory: F) -> Result<()> {
     served
 }
 
-fn attend<F: WindowFactory>(pipe: &Pipe, args: HelperArgs, mut factory: F) -> Result<()> {
+fn attend<F: WindowFactory>(pipe: &Arc<Pipe>, args: HelperArgs, mut factory: F) -> Result<()> {
     let until = Instant::now() + Duration::from_secs(12);
     let Setup {
         video,
@@ -463,6 +482,14 @@ fn attend<F: WindowFactory>(pipe: &Pipe, args: HelperArgs, mut factory: F) -> Re
         .map_err(|error| {
             crate::workstation::refusal::classify(&error, RefusalReason::OwnerPlayback)
         });
+    // The desktop's own thread says it, while this one waits for the desktop.
+    let tell = Arc::clone(pipe);
+    let question = Question {
+        words: F::password_words(&desktop::language()),
+        tell: Arc::new(move |asking| {
+            let _ = tell.send(&Progress { asking });
+        }),
+    };
     let mut endpoint = Endpoint::new(
         args.role,
         Windows {
@@ -474,6 +501,7 @@ fn attend<F: WindowFactory>(pipe: &Pipe, args: HelperArgs, mut factory: F) -> Re
             peer_checked: Cell::new(None),
             display,
             size,
+            question,
             playback_invalidator: playback_gate.invalidator(),
         },
     );
@@ -628,6 +656,7 @@ struct Windows {
     display: Option<crate::workstation::desktop::resize::DisplayPipe>,
     /// The hidden desktop's size as it opens.
     size: Option<(u32, u32)>,
+    question: Question,
     host: u32,
     control_id: String,
     playback: bool,
@@ -656,19 +685,14 @@ impl HelperPlatform for Windows {
         }
         let speakers = self.speakers()?;
         if let Some(display) = &self.display {
-            let sign_in = if prompt {
-                SignIn::LocalWindowsPrompt
-            } else {
-                SignIn::Automatic
-            };
-            return crate::workstation::desktop::provisioned(
-                sign_in,
+            return desktop::provisioned(
+                prompt.then(|| self.question.clone()),
                 speakers,
                 self.microphone,
                 display.clone(),
                 self.size,
             )
-            .map_err(|error| crate::workstation::desktop::owner_refusal(&error));
+            .map_err(|error| desktop::owner_refusal(&error));
         }
         if speakers.is_some() || self.microphone {
             return Err(ProviderError::Unavailable);

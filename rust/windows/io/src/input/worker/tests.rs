@@ -122,6 +122,125 @@ fn stalled_desktop_keeps_chords_in_order_and_releases_on_disconnect() -> Result<
 }
 
 #[test]
+fn desktop_permission_wakes_before_a_260ms_close_can_drop_a_queued_click() -> Result<()> {
+    use crate::workstation::approval;
+    use windows::core::w;
+
+    // A message-only stand-in for the local dialog. Without the wake, a
+    // modal move lasts past MAX_AGE and Progress discards the queued click.
+    let dialog = approval::try_local_approval().unwrap();
+    // SAFETY: Predefined class, no user data, created and destroyed here.
+    let hwnd = unsafe {
+        CreateWindowExW(
+            Default::default(),
+            w!("STATIC"),
+            None,
+            Default::default(),
+            0,
+            0,
+            0,
+            0,
+            Some(HWND_MESSAGE),
+            None,
+            None,
+            None,
+        )?
+    };
+    approval::set_live_window(Some(hwnd));
+    let mut wake = Vec::new();
+    click_while_closing(|deadline| {
+        while Instant::now() < deadline {
+            let mut msg = MSG::default();
+            // SAFETY: Read only messages for our own live test window.
+            if unsafe { PeekMessageW(&mut msg, Some(hwnd), 0, 0, PM_REMOVE) }.as_bool() {
+                wake.push(msg.message);
+                if msg.message == WM_APP {
+                    break;
+                }
+            } else {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        approval::set_live_window(None);
+        // SAFETY: We own this message-only window on this thread.
+        unsafe {
+            DestroyWindow(hwnd)?;
+        }
+        drop(dialog);
+        Ok(())
+    })?;
+    assert_eq!(wake, [WM_CANCELMODE, WM_APP]);
+    Ok(())
+}
+
+#[test]
+fn password_window_closes_before_a_260ms_wait_can_drop_a_queued_click() -> Result<()> {
+    use crate::workstation::approval::{PasswordPrompt, try_console_input};
+    let closed = std::cell::Cell::new(false);
+    let password = PasswordPrompt::try_open(|| {
+        assert!(try_console_input().is_none());
+        closed.set(true);
+    })
+    .unwrap();
+    click_while_closing(|deadline| {
+        // The supervisor checks between reads even when the owner helper
+        // is stuck in a modal loop and sends no progress.
+        while Instant::now() < deadline && !password.cancelled() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        drop(password);
+        assert!(closed.get());
+        Ok(())
+    })
+}
+
+fn click_while_closing(close: impl FnOnce(Instant) -> Result<()>) -> Result<()> {
+    let (tx, rx) = mpsc::channel();
+    let mut peer = Injector::new("", "vhf")?;
+    peer.desktop = Some(Desktop::start(
+        move || {
+            let mut device = recording(tx).unwrap();
+            device.input.policy.left_release_delay = Default::default();
+            device
+        },
+        |_, _, _| {},
+    )?);
+
+    peer.apply(&CTRL)?;
+    std::thread::sleep(Duration::from_millis(20));
+    assert!(rx.try_recv().is_err());
+    assert!(
+        peer.apply_all(&[
+            CLICK,
+            Event::MouseButton {
+                button: 1,
+                down: false
+            }
+        ])
+        .is_empty()
+    );
+    let (done, drained) = mpsc::channel();
+    peer.desktop
+        .as_ref()
+        .unwrap()
+        .update(move |_| done.send(()).unwrap());
+    let deadline = Instant::now() + Duration::from_millis(260);
+    close(deadline)?;
+    drained.recv_timeout(Duration::from_secs(3))?;
+    drop(peer);
+    assert_eq!(
+        rx.into_iter().collect::<Vec<_>>(),
+        [
+            (0, -1),
+            (MOUSEEVENTF_LEFTDOWN.0, 0),
+            (MOUSEEVENTF_LEFTUP.0, 0),
+            (KEYEVENTF_KEYUP.0, -1)
+        ]
+    );
+    Ok(())
+}
+
+#[test]
 fn connecting_while_devices_open_queues_each_edge_once() -> Result<()> {
     let (go, wait) = mpsc::channel();
     let (tx, rx) = mpsc::channel();

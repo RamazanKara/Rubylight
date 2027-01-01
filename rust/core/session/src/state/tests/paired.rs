@@ -44,11 +44,16 @@ fn a_paired_snapshot_written_late_never_replaces_a_newer_save() {
     let mut s = PairedState::load(&p).unwrap();
     s.document["root"]["last_seen"] = 1.into();
     // Taken under the lock, written after it was released...
+    let unchanged = s.watch_pairing();
+    assert!(unchanged());
     let older = s.snapshot();
+    assert!(!unchanged());
+    let unchanged = s.watch_pairing();
     // ...while a newer change was saved meanwhile, by a clone as a transaction saves.
     let mut next = s.clone();
     next.document["root"]["last_seen"] = 2.into();
     next.save(&p).unwrap();
+    assert!(!unchanged());
     older.save(&p).unwrap();
     assert_eq!(load_json(&p, Value::Null).unwrap()["root"]["last_seen"], 2);
     // A snapshot taken after that save is written.

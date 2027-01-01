@@ -336,6 +336,8 @@ pub struct Host {
     pub assets: PathBuf,
     /// Persistent Host Hub Sync store (`hub-sync.json`) and lazy SHA-256 cover cache.
     pub hub: Arc<crate::hub_store::HubStore>,
+    /// A complete bridge lifetime between two approval checks still ends the local turn.
+    pub(crate) mcp_installations: std::sync::atomic::AtomicU64,
     /// Separate, explicitly configured Work permissions. Pairing alone grants none.
     pub work_access: butterpollo_session::workstation::access::AccessStore,
     /// Installed only by an isolated provider. Normal game sessions never set this.

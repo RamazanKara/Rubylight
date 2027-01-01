@@ -1537,5 +1537,10 @@
     "source": "Uppmätt av den här datorn utifrån det enheten rapporterade. Inget har skickats någonstans.",
     "promise": "Ändringen begränsar bithastigheten för {device} från nästa ström. Efter ytterligare några kvällar kontrollerar Rubylight om den hjälpte."
   },
-  "mcp_troubleshooting_enabled": "Låt en AI-assistent söka efter strömningsproblem"
+  "mcp_troubleshooting_enabled": "Låt en AI-assistent söka efter strömningsproblem",
+  "work_password": {
+    "title": "Windows behöver ditt lösenord",
+    "text": "Rubylight öppnar ett andra skrivbord på den här datorn. Windows frågar efter ditt lösenord i ett eget fönster.",
+    "button": "Ange lösenordet"
+  }
 }

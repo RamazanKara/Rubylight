@@ -172,20 +172,25 @@ pub fn account_name(sid: &str) -> Option<String> {
 /// The accounts of the people with a profile on this PC, as `(domain, name)`. A profile's folder
 /// can have another name: the account's first one, or one Windows shortened or added to.
 pub fn profile_accounts() -> Vec<(String, String)> {
-    crate::library::registry::subkeys(
+    profile_sids()
+        .iter()
+        .filter_map(|sid| account_name(sid))
+        .map(|account| match account.split_once('\\') {
+            Some((domain, name)) => (domain.to_owned(), name.to_owned()),
+            None => (String::new(), account),
+        })
+        .collect()
+}
+/// The same accounts as Windows numbers them, with those that are gone and left their profile.
+pub fn profile_sids() -> Vec<String> {
+    let mut sids = crate::library::registry::subkeys(
         windows::Win32::System::Registry::HKEY_LOCAL_MACHINE,
         r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList",
     )
-    .unwrap_or_default()
-    .iter()
+    .unwrap_or_default();
     // Local and domain accounts, and those of Entra ID; not Windows' own.
-    .filter(|sid| sid.starts_with("S-1-5-21-") || sid.starts_with("S-1-12-1-"))
-    .filter_map(|sid| account_name(sid))
-    .map(|account| match account.split_once('\\') {
-        Some((domain, name)) => (domain.to_owned(), name.to_owned()),
-        None => (String::new(), account),
-    })
-    .collect()
+    sids.retain(|sid| sid.starts_with("S-1-5-21-") || sid.starts_with("S-1-12-1-"));
+    sids
 }
 pub(crate) fn token_user_sid(token: &OwnedHandle) -> Result<String> {
     use windows::Win32::Security::Authorization::ConvertSidToStringSidW;

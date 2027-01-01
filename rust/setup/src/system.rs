@@ -69,6 +69,68 @@ pub fn run(program: &str, args: &[&str], timeout: Duration) -> Result<(i32, Stri
     command.args(args);
     finish(command, program, timeout)
 }
+
+/// No inherited user or application directories in the recovery task's PATH.
+fn recovery_command(host: &Path, install: &Path) -> Result<Command> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
+    let mut buffer = [0u16; 32768];
+    // SAFETY: the writable buffer lives through the call.
+    let len = unsafe { GetSystemWindowsDirectoryW(Some(&mut buffer)) } as usize;
+    ensure!(len > 0 && len < buffer.len(), "cannot locate Windows");
+    let windows = PathBuf::from(std::ffi::OsString::from_wide(&buffer[..len]));
+    let mut command = Command::new(host);
+    command
+        .current_dir(install)
+        .env(
+            "PATH",
+            std::env::join_paths([windows.join("System32"), windows])?,
+        )
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW);
+    Ok(command)
+}
+
+/// Run only this setup's matching host, in its trusted installation. Older
+/// releases do not implement the audio task. Never fix ACLs and then execute
+/// a file that someone else could have changed.
+pub fn run_audio_recovery(install: &Path, profile: &Path, kind: &str) -> Result<()> {
+    let host = install.join("butterpollo.exe");
+    ensure!(host.is_absolute(), "expected an absolute host path");
+    let mut child = security::with_checked_program(
+        &host,
+        |host| {
+            no_reparse_ancestors(host)?;
+            trusted_tree(install, &[])?;
+            real_folder(host)?;
+            require_matching_host(file_version(host).as_deref())
+        },
+        |host| {
+            Ok(recovery_command(host, install)?
+                .args(["--restore-audio-on-removal", kind, "--config-dir"])
+                .arg(profile)
+                .spawn()?)
+        },
+    )?;
+    let status =
+        wait_for_exit(&mut child, Duration::from_secs(10))?.context("audio recovery timed out")?;
+    ensure!(
+        status.success(),
+        "audio recovery ({kind}) failed ({status})"
+    );
+    Ok(())
+}
+
+fn require_matching_host(version: Option<&str>) -> Result<()> {
+    ensure!(
+        version == Some(env!("CARGO_PKG_VERSION")),
+        "missing or different host version"
+    );
+    Ok(())
+}
+
 /// Run `program` directly via `CreateProcessW` (no `cmd.exe` shell parsing)
 /// with `raw_args` appended verbatim to the command line. Used for legacy
 /// uninstallers (including NSIS `_?=<folder>` with spaces or `&` in paths).
@@ -138,6 +200,31 @@ pub fn run_cmd(line_text: &str, timeout: Duration) -> Result<(i32, String)> {
 pub fn cmd_line(line_text: &str) -> String {
     format!("/D /S /C \"{line_text}\"")
 }
+/// Reap a timed-out child before setup can start removing its files.
+fn wait_for_exit(
+    child: &mut std::process::Child,
+    timeout: Duration,
+) -> Result<Option<std::process::ExitStatus>> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(Some(status)),
+            Ok(None) => {}
+            Err(error) => {
+                let _ = child.kill();
+                child.wait()?;
+                return Err(error.into());
+            }
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            child.wait()?;
+            return Ok(None);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 fn finish(mut command: Command, program: &str, timeout: Duration) -> Result<(i32, String)> {
     let mut child = command
         // A PowerShell 7 parent (a script running setup) leaves its module
@@ -185,18 +272,7 @@ fn finish(mut command: Command, program: &str, timeout: Duration) -> Result<(i32
         });
     }
     drop(tx);
-    let deadline = Instant::now() + timeout;
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break Some(status);
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    };
+    let status = wait_for_exit(&mut child, timeout)?;
     let mut outputs: Vec<(usize, String)> = Vec::new();
     let grace_deadline = Instant::now() + Duration::from_secs(2);
     while outputs.len() < reader_count {
@@ -375,7 +451,7 @@ pub fn run_as_system(
 /// Non-recursive trust check for an existing directory: must be a real
 /// directory (no reparse point), owned by SYSTEM/Administrators/TrustedInstaller,
 /// and writable by no other account.
-fn trusted_dir_only(folder: &Path) -> Result<()> {
+pub(crate) fn trusted_dir_only(folder: &Path) -> Result<()> {
     let metadata = std::fs::symlink_metadata(folder)?;
     security::real_folder(folder)?;
     ensure!(metadata.is_dir(), "{} is not a directory", folder.display());

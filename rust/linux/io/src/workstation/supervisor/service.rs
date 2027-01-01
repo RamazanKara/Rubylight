@@ -5,7 +5,10 @@ use anyhow::{Context, Result, bail, ensure};
 use butterpollo_session::workstation::{
     IsolationEvidence,
     provider::ProviderSession,
-    supervisor::rpc::{self, CallChannel, media_wire as wire},
+    supervisor::{
+        extras::Without,
+        rpc::{self, CallChannel, media_wire as wire},
+    },
 };
 use std::{
     os::fd::AsFd,
@@ -24,6 +27,7 @@ pub struct WorkerLink {
     pub(super) video: Option<AppVideo>,
     pub(super) card: Option<super::card::Offer>,
     missing: Arc<Mutex<LeftOut>>,
+    without: Without,
     current: Arc<Mutex<Weak<Client>>>,
 }
 pub(super) struct Client {
@@ -187,6 +191,10 @@ impl WorkerLink {
     }
     pub fn left_out(&self) -> LeftOut {
         self.missing.lock().unwrap().clone()
+    }
+    /// The extras that the newest session goes on without.
+    pub fn without(&self) -> Without {
+        self.without.clone()
     }
     pub fn leave_out(&self, ids: LeftOut) {
         *self.missing.lock().unwrap() = ids;

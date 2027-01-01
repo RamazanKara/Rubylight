@@ -314,7 +314,7 @@ static void display_unplug(struct rvd_display *display)
 
 	spin_lock_irqsave(&slot->lock, flags);
 	slot->display = NULL;
-	slot->stale |= slot->probed;
+	WRITE_ONCE(slot->stale, slot->stale || slot->probed);
 	slot->probed = false;
 	slot->hide = false;
 	if (!display->blocked) {
@@ -798,6 +798,8 @@ static int ioctl_configure(void *context, void *arg, struct rvd_fds *fds)
 		hotplug |= (old_flags ^ in->flags) & plugged_properties;
 		if (old_flags & ~in->flags & RVD_DISPLAY_STANDBY)
 			end_standby(display, now);
+		if ((old_flags ^ in->flags) & RVD_DISPLAY_CURSOR)
+			WRITE_ONCE(display->cursor_disabled, !(in->flags & RVD_DISPLAY_CURSOR));
 		WRITE_ONCE(display->flags, in->flags);
 	}
 	display->config_hash = config_hash(display);
@@ -1358,7 +1360,8 @@ static __poll_t display_poll(struct file *file, poll_table *wait)
 					    (display->next && display->next_ready)))
 			events |= EPOLLIN | EPOLLRDNORM;
 		if (display->seen_state != slot->scan.state_serial ||
-		    display->seen_cursor != slot->scan.cursor_serial)
+		    (rvd_display_has(display, RVD_DISPLAY_CURSOR) &&
+		     display->seen_cursor != slot->scan.cursor_serial))
 			events |= EPOLLPRI;
 	}
 	spin_unlock_irqrestore(&slot->lock, flags);
@@ -1523,6 +1526,7 @@ static bool display_reattach(struct rvd_display *display, struct rvd_display *ne
 	swap(display->edid, new->edid);
 	display->width_mm = new->width_mm;
 	display->height_mm = new->height_mm;
+	WRITE_ONCE(display->cursor_disabled, false);
 	WRITE_ONCE(display->flags, new->flags);
 	WRITE_ONCE(display->grace_ms, new->grace_ms);
 	WRITE_ONCE(display->hold_vblanks, new->hold_vblanks);

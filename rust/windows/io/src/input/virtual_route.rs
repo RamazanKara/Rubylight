@@ -149,6 +149,7 @@ impl Injector {
         }
         self.vanish_wake_pending.set(virtual_hid::VanishWake::Armed);
         if self.cursor_wake {
+            let _turn = crate::workstation::approval::stream_input();
             virtual_hid::wake_suppressed_cursor_for_absolute(&self.vanish_wake_pending);
         }
     }
@@ -162,6 +163,9 @@ impl Injector {
         routes: &[MouseRoute],
         forced: Option<MouseRoute>,
     ) -> usize {
+        // Teardown and delayed releases can reach either driver without
+        // passing through the ordinary input queue again.
+        let _turn = crate::workstation::approval::stream_input();
         let routed = self.virtual_mouse_ready();
         let kb_routed = self.virtual_keyboard_ready();
         if self.virtual_mouse
@@ -299,6 +303,7 @@ impl Injector {
         if !self.touchpad {
             return;
         }
+        let _turn = crate::workstation::approval::stream_input();
         butterpollo_input_policy::local_use::sent();
         let now = Instant::now();
         if self.vhf_touchpad {

@@ -67,7 +67,7 @@ function baseStatus(overrides = {}) {
           label: 'Enable child sessions',
           summary: 'Enables native Windows child-session support.',
           requires_elevation: true,
-          requires_sign_out: true,
+          requires_restart: true,
           automated: true,
         },
       },
@@ -184,16 +184,16 @@ test('Guided Workstation Setup walks through checks, repair confirmation, PathPi
       if (body.action === 'repair') {
         status.checks = status.checks.map((c) =>
           c.id === 'provider'
-            ? { id: 'provider', state: 'pass', title: 'Child sessions', detail: 'Enabled; sign out to activate.' }
+            ? { id: 'provider', state: 'pass', title: 'Child sessions', detail: 'Enabled; restart to activate.' }
             : c,
         );
-        status.setup_state = 'needs_sign_out';
-        status.setup_message = 'Sign out and back in to activate child sessions.';
+        status.setup_state = 'needs_restart';
+        status.setup_message = 'Restart to activate child sessions.';
         return {
           json: {
             status,
-            message: 'Enabled Windows child sessions. Sign out and back in to activate.',
-            requires_sign_out: true,
+            message: 'Enabled Windows child sessions. Restart to activate.',
+            requires_restart: true,
           },
         };
       }
@@ -222,15 +222,15 @@ test('Guided Workstation Setup walks through checks, repair confirmation, PathPi
   assert.equal(/This build can.t stream a separate Windows desktop/i.test(pageText), false);
   assert.equal(/workstation-windows\.json/i.test(pageText), false);
 
-  // Step 1: Inline repair opens confirmation dialog showing elevation & sign-out impact before applying.
+  // Step 1: Inline repair opens confirmation dialog showing elevation & restart impact before applying.
   const setupSection = main.locator('#workstation-setup');
   await setupSection.getByRole('button', { name: 'Enable child sessions' }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByText('Apply repair: Enable child sessions?').waitFor();
   await dialog.getByText('Administrator confirmation', { exact: true }).waitFor();
-  await dialog.getByText('Windows sign-out required', { exact: true }).waitFor();
+  await dialog.getByText('Windows restart required', { exact: true }).waitFor();
   await dialog.getByRole('button', { name: 'Apply repair' }).click();
-  await main.getByText('Enabled Windows child sessions. Sign out and back in to activate.').waitFor();
+  await main.getByText('Enabled Windows child sessions. Restart to activate.').waitFor();
   assert.deepEqual(requests[0], { action: 'repair', repair_id: 'enable_child_sessions' });
 
   // Step 2: Add application via PathPicker Browse + Import from Games & Apps + reorder.

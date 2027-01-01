@@ -1,0 +1,1 @@
+- Nightjar can use your Steam controller layout as a game starts, including games added with a Steam launch link or imported from Steam.

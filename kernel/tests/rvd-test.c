@@ -665,6 +665,72 @@ static int cursor_commit(struct setup *s, const struct buffer *b, int x, int y, 
 	return ret;
 }
 
+/* Mutter can light the desktop and set a cursor before the host starts capture. */
+static void t_first_cursor(void)
+{
+	struct rvd_configure cfg = { .mask = RVD_CONFIGURE_FLAGS, .flags = RVD_DISPLAY_CURSOR };
+	uint8_t pixels[32 * 32 * 4];
+	struct rvd_cursor cur = { .image_ptr = PTR(pixels), .image_len = sizeof(pixels) };
+	struct drm_color_lut lut[1024] = {};
+	uint32_t gamma;
+	drmModeAtomicReqPtr req;
+	struct setup s;
+
+	setup_flags(&s, 640, 480, 60, 1, 0);
+	EQ(buffer_new(s.c.fd, &s.b[0], 640, 480, DRM_FORMAT_XRGB8888), 0);
+	EQ(buffer_new(s.c.fd, &s.b[1], 32, 32, DRM_FORMAT_ARGB8888), 0);
+	buffer_fill(&s.b[0], 1);
+	buffer_fill(&s.b[1], 2);
+	for (int i = 0; i < ARRAY_LEN(lut); i++)
+		lut[i].red = lut[i].green = lut[i].blue = i * 65535 / (ARRAY_LEN(lut) - 1);
+	EQ(drmModeCreatePropertyBlob(s.c.fd, lut, sizeof(lut), &gamma), 0);
+	req = modeset_req(&s.c, &s.b[0]);
+	crtc_add(&s.c, req, "GAMMA_LUT", gamma);
+	plane_set(&s.c, req, s.c.cursor, s.b[1].fb, 0, 0, 32, 32, 100, 200, 32, 32);
+	EQ(commit(&s.c, req, DRM_MODE_ATOMIC_ALLOW_MODESET), 0);
+	drmModeAtomicFree(req);
+	expect_picture(s.fd, &s.b[0], 1);
+	EQ(state(s.fd).display_flags, 0);
+	EQ(wait_fd(s.fd, POLLPRI, 0), 0);
+
+	/* No further update from the compositor is needed to get the image. */
+	EQ(xioctl(s.fd, RVD_IOC_CONFIGURE, &cfg), 0);
+	EQ(state(s.fd).display_flags, RVD_DISPLAY_CURSOR);
+	CHECK(wait_fd(s.fd, POLLPRI, 0) & POLLPRI);
+	EQ(xioctl(s.fd, RVD_IOC_CURSOR, &cur), 0);
+	EQ(cur.visible, 1);
+	EQ(cur.x, 100);
+	EQ(cur.y, 200);
+	EQ(cur.image_len, sizeof(pixels));
+	EQ(cur.pitch, 32 * 4);
+	for (int i = 0; i < sizeof(pixels); i++)
+		EQ(pixels[i], pattern(2, i / cur.pitch * s.b[1].pitch + i % cur.pitch));
+	EQ(wait_fd(s.fd, POLLPRI, 0), 0);
+	/* A non-neutral ramp still needs a consumer that applies it. */
+	lut[512].green = 0;
+	EQ(drmModeCreatePropertyBlob(s.c.fd, lut, sizeof(lut), &gamma), 0);
+	req = drmModeAtomicAlloc();
+	crtc_add(&s.c, req, "GAMMA_LUT", gamma);
+	EQ(commit(&s.c, req, DRM_MODE_ATOMIC_TEST_ONLY), -EINVAL);
+	drmModeAtomicFree(req);
+
+	/* Turn off both planes with the CRTC. The next desktop has no cursor. */
+	req = drmModeAtomicAlloc();
+	conn_add(&s.c, req, "CRTC_ID", 0);
+	crtc_add(&s.c, req, "MODE_ID", 0);
+	crtc_add(&s.c, req, "ACTIVE", 0);
+	plane_set(&s.c, req, s.c.primary, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+	plane_set(&s.c, req, s.c.cursor, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+	EQ(commit(&s.c, req, DRM_MODE_ATOMIC_ALLOW_MODESET), 0);
+	drmModeAtomicFree(req);
+	EQ(comp_modeset(&s.c, &s.b[0]), 0);
+	cur = (struct rvd_cursor){};
+	EQ(xioctl(s.fd, RVD_IOC_CURSOR, &cur), 0);
+	EQ(cur.visible, 0);
+	EQ(cur.image_serial, 0);
+	teardown(&s);
+}
+
 static void t_cursor(void)
 {
 	uint8_t *image = malloc(256 * 256 * 4);
@@ -2026,7 +2092,7 @@ static void t_crc(void)
 			((uint32_t *)rotated.map)[(239 - y) * rotated.pitch / 4 + 319 - x] = px;
 		}
 	snprintf(path, sizeof(path), "/sys/kernel/debug/dri/%u/crtc-%u/crc/data",
-		 driver_info().drm_minor, s.in.assigned_slot - 1);
+		 driver_info().drm_minor, s.c.crtc_index);
 	f = open(path, O_RDONLY);
 	if (f < 0)
 		skip("no %s", path);
@@ -2093,7 +2159,7 @@ static void t_unbind(void)
 
 /* Random */
 
-static uint64_t rng = 88172645463325252ull;
+static _Thread_local uint64_t rng = 88172645463325252ull;
 
 static uint64_t rnd(void)
 {
@@ -2136,6 +2202,8 @@ static void *fuzz(void *arg)
 	static const uint32_t control_cmds[] = { RVD_IOC_INFO, RVD_IOC_CREATE, RVD_IOC_LIST };
 	struct rvd_mode *page;
 	union {
+		/* Even a completely random command may return _IOC_SIZE(cmd) bytes. */
+		uint8_t bytes[1U << _IOC_SIZEBITS];
 		uint32_t u32[256];
 		uint64_t u64[128];
 		struct rvd_create create;
@@ -2143,6 +2211,8 @@ static void *fuzz(void *arg)
 		struct rvd_release release;
 	} data;
 
+	if (!f->flips)
+		rng ^= 0x9e3779b97f4a7c15ull; /* A different seed for each thread. */
 	page = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	mprotect((char *)page + 4096, 4096, PROT_NONE);
 	while (now_ns() < f->end) {
@@ -2173,7 +2243,7 @@ static void *fuzz(void *arg)
 				data.u32[rnd() % (size / 4)] = v;
 		}
 		if (rnd() % 16 == 0)
-			cmd = _IOC(_IOC_DIR(cmd), RVD_IOC_MAGIC, _IOC_NR(cmd), rnd() % sizeof(data));
+			cmd = _IOC(_IOC_DIR(cmd), RVD_IOC_MAGIC, _IOC_NR(cmd), rnd() % sizeof(data.u32));
 		if (rnd() % 64 == 0)
 			cmd = rnd();
 		ret = xioctl(on_control ? control : s->fd, cmd, &data);
@@ -2433,6 +2503,7 @@ static const struct {
 	{ "newest-wins", t_newest_wins },
 	{ "overrun", t_overrun },
 	{ "damage", t_damage },
+	{ "first-cursor", t_first_cursor },
 	{ "cursor", t_cursor },
 	{ "hdr", t_hdr },
 	{ "color", t_color },

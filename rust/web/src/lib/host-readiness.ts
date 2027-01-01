@@ -1,4 +1,5 @@
 import { linuxHost, windowsHost, macHost, posixHost } from './platform';
+import { joinNames } from './i18n';
 import type { Metadata, PowerStatus } from './api';
 
 export type Tone = 'neutral' | 'ok' | 'warn' | 'danger';
@@ -44,7 +45,6 @@ export interface Check {
 /** A fix that saves settings which apply at once. */
 const setting = (label: string, values: Record<string, string | boolean>, done: string): Fix => ({ kind: 'settings', label, values, done });
 
-const list = new Intl.ListFormat('en', { style: 'long', type: 'conjunction' });
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 const CAPTURE: Record<string, string> = {
@@ -107,16 +107,16 @@ function encoder(meta: Metadata): Check {
       tone: 'warn',
       state: 'Limited',
       headline: 'Some devices can’t stream',
-      text: `Encodes ${list.format(codecs)}.${full} Devices that only decode H.264 can't stream.`,
+      text: `Encodes ${joinNames(codecs)}.${full} Devices that only decode H.264 can't stream.`,
     };
   }
-  return { ...base, tone: 'ok', state: 'Ready', headline: 'Ready', text: `Encodes ${list.format(codecs)}.${full}` };
+  return { ...base, tone: 'ok', state: 'Ready', headline: 'Ready', text: `Encodes ${joinNames(codecs)}.${full}` };
 }
 
 /** The native YUV 4:4:4 modes as a sentence, empty when there are none. */
 function yuv444(modes: string[] | undefined): string {
   const names = (modes ?? []).map((mode) => mode.replace(/ 4:4:4$/, ''));
-  return names.length ? ` YUV 4:4:4 in ${list.format(names)}.` : '';
+  return names.length ? ` YUV 4:4:4 in ${joinNames(names)}.` : '';
 }
 
 /** Monitors Windows lists as on. */

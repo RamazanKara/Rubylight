@@ -312,6 +312,9 @@ fn key(code: u16, up: bool) -> INPUT {
     }
 }
 fn send(inputs: &[INPUT]) -> bool {
+    let Some(_turn) = crate::workstation::approval::try_console_input() else {
+        return false;
+    };
     // SAFETY: `inputs` outlives the call, its length is passed by the slice, and the size is
     // INPUT's.
     let sent = unsafe { SendInput(inputs, size_of::<INPUT>() as i32) as usize == inputs.len() };

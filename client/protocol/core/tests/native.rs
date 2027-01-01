@@ -14,7 +14,7 @@ use rubylight_protocol::native::feedback::{Feedback, Missing, Need, TrackState};
 use rubylight_protocol::native::hello::{BulkHello, ClientHello, CodecOffer, HostHello};
 use rubylight_protocol::native::input::{
     Applies, CONTROLLER, CONTROLLERS, Event, InputPart, InputReceiver, InputSender, KEYBOARD,
-    LongRead, MOUSE, Pc, Place, Taken, What,
+    LongRead, MARKER, MOUSE, Pc, Place, Taken, What,
 };
 use rubylight_protocol::native::picture::{Description, PictureHead, PictureKind, Shard};
 use rubylight_protocol::native::record::{
@@ -176,7 +176,7 @@ fn routes() {
                 headers: headers(&REQUEST_HEADERS),
             };
             assert_eq!(head.encode().unwrap().as_bytes(), v.bytes, "{}", v.name);
-            assert_eq!(RouteRequest::decode(&v.bytes), Some(head), "{}", v.name);
+            assert_eq!(RouteRequest::decode(&v.bytes), Ok(head), "{}", v.name);
         } else {
             let head = RouteAnswer {
                 kind,
@@ -633,17 +633,18 @@ fn defined(module: &str, source: &str, out: &mut BTreeMap<String, u64>) {
 /// `numbers.txt` as path and number, each space's numbers only once.
 fn listed(file: &str) -> Result<BTreeMap<String, u64>, String> {
     let mut all = BTreeMap::new();
+    let mut given = BTreeSet::new();
     for space in file.split("\n\n") {
         let mut lines = space.lines().filter(|line| !line.starts_with('#'));
-        let Some(path) = lines.next().and_then(|head| head.split(' ').next()) else {
+        let Some(space) = lines.next().and_then(|head| head.split(' ').next()) else {
             continue;
         };
-        let mut given = BTreeSet::new();
+        let path = space.split_once('/').map_or(space, |(path, _)| path);
         for line in lines {
             let (number, name) = line.split_once(' ').ok_or(line)?;
             let number = value(number, &BTreeMap::new());
-            if !given.insert(number) {
-                return Err(format!("{path}: {number} twice"));
+            if !given.insert((space, number)) {
+                return Err(format!("{space}: {number} twice"));
             }
             let retired = name.starts_with("retired: ");
             if !retired && all.insert(format!("{path}::{name}"), number).is_some() {
@@ -756,6 +757,9 @@ fn datagrams() {
                     });
                 }
                 let sound = Sound {
+                    captured_us: (head.kind == part_kind::SOUND)
+                        .then(|| v.n("captured_us"))
+                        .filter(|&t| t != 0),
                     position: v.n("position"),
                     format: v.n("format"),
                     piece: v.n("piece"),
@@ -763,8 +767,8 @@ fn datagrams() {
                     packet: &bytes,
                     copies,
                 };
-                assert!(sound.encode_into(&mut out));
-                assert_eq!(sound.encoded_len(), out.len() - 6);
+                assert!(sound.encode_into(head.kind, &mut out));
+                assert_eq!(sound.encoded_len(head.kind), out.len() - 6);
                 assert_eq!(part, Part::Sound(sound), "{}", v.name);
                 assert_eq!(out, v.bytes, "{}", v.name);
                 return;
@@ -1025,6 +1029,8 @@ fn event<'a>(v: &Vector) -> What<'a> {
             y: v.n("y"),
             place: v.place(),
         },
+        "resume" => What::Resume(v.n("previous")),
+        "reset" => What::Reset,
         "focus" | "focus-without-click" => What::Focus {
             keyboard: v.n("keyboard"),
             button: v.n("button"),
@@ -1124,6 +1130,8 @@ fn focused(surface: u16, button: u8, place: Option<Place>) -> String {
 struct Host(Vec<String>);
 
 impl Pc for Host {
+    fn lost(&mut self, _: u16) {}
+
     fn focus(&mut self, _: u16, surface: u16, button: u8, place: Option<Place>) -> bool {
         self.0.push(focused(surface, button, place));
         true
@@ -1140,6 +1148,11 @@ fn input() {
     let mut events = BTreeMap::new();
     each(include_str!("native/input.txt"), |v| {
         match v.name {
+            "marker" => {
+                assert_eq!(v.bytes, MARKER);
+                assert_eq!(Event::decode(&v.bytes), None);
+                return;
+            }
             "part" => return a_whole_part(&events, &v.bytes),
             "part-full" => return a_full_part(&events, &v.bytes),
             _ => {}
@@ -1160,7 +1173,7 @@ fn input() {
 /// The sender's first part is `expected`, and a receiver takes all of it. What it applied.
 fn exchange(sender: &mut InputSender, expected: &[u8]) -> Vec<String> {
     let mut part = Vec::new();
-    assert!(sender.write(&mut part));
+    assert!(sender.write(0, &mut part));
     assert_eq!(part, expected);
     let Some((head, Part::Input(input))) = Part::decode(&part, Side::Client) else {
         panic!("no input");
@@ -1260,7 +1273,7 @@ fn long_edges_take_their_turn_in_the_log() {
         let sent = Long::decode(next(&stream, MAX_TEXT).unwrap().unwrap().0).unwrap();
         assert_eq!(receiver.long(&sent, &mut host), LongRead::Early);
         let mut part = Vec::new();
-        assert!(sender.write(&mut part));
+        assert!(sender.write(0, &mut part));
         let Some((head, Part::Input(input))) = Part::decode(&part, Side::Client) else {
             panic!("no input");
         };
@@ -1269,4 +1282,74 @@ fn long_edges_take_their_turn_in_the_log() {
         let expected = format!("{} {:?}", long.device, event.what);
         assert_eq!(host.0.last(), Some(&expected), "{}", v.name);
     });
+}
+
+#[test]
+fn retired_numbers_stay_retired_across_sections() {
+    assert!(
+        listed("record::kind existing\n0x8005 retired: old\n\nrecord::kind additions\n0x8005 NEW")
+            .is_err()
+    );
+}
+
+#[test]
+fn hub_targets_have_the_https_prefix() {
+    for v in vectors(include_str!("native/routes.txt")) {
+        if matches!(v.name, "request-create" | "request-unchanged") {
+            assert!(v.fields["target"].starts_with("/api/native/v1/hub/"));
+        }
+    }
+}
+
+#[test]
+fn ranges_and_saved_clips_are_not_ordinary_routes() {
+    for (target, code) in [
+        ("/api/native/v1/library", stream::close::RANGE),
+        (
+            "/api/native/v1/dvr/clips/123/content?download=1",
+            stream::close::USE_FILE,
+        ),
+    ] {
+        for name in ["Range", "range", "RANGE"] {
+            let json = format!(
+                r#"{{"verb":"GET","target":"{target}","bytes":0,"headers":{{"{name}":"bytes=0-99"}}}}"#
+            );
+            assert_eq!(RouteRequest::decode(json.as_bytes()), Err(code));
+            let request = RouteRequest {
+                verb: "GET".into(),
+                target: target.into(),
+                headers: vec![(name, "bytes=0-99".into())],
+                ..Default::default()
+            };
+            assert_eq!(request.encode(), Err(code));
+        }
+    }
+    for (path, file) in [
+        ("123/content", true),
+        ("123/content?q", true),
+        ("123", false),
+        ("123/content/more", false),
+        ("123/4/content", false),
+        ("123?x=/content", false),
+    ] {
+        let json =
+            format!(r#"{{"verb":"GET","target":"/api/native/v1/dvr/clips/{path}","bytes":0}}"#);
+        assert_eq!(
+            RouteRequest::decode(json.as_bytes()).err(),
+            file.then_some(stream::close::USE_FILE)
+        );
+    }
+}
+
+#[test]
+fn sound_includes_the_host_clock_and_microphone_does_not() {
+    for v in vectors(include_str!("native/datagrams.txt")) {
+        match v.name {
+            "sound-piece" | "sound-last-piece" => {
+                assert_eq!(v.bytes[10..14], 0x12345678u32.to_le_bytes())
+            }
+            "microphone" => assert_eq!(v.bytes[10..14], [0, 0, 1, 0]),
+            _ => {}
+        }
+    }
 }

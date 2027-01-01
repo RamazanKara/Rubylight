@@ -9,8 +9,12 @@ use rubylight_protocol::native::datagram::{Part, Side};
 const SUITES: [MediaSuite; 2] = [MediaSuite::Aes128Gcm, MediaSuite::ChaCha20Poly1305];
 const EXPORTED: [u8; 32] = [7; 32];
 
+fn address(port: u16) -> SocketAddr {
+    ([127, 0, 0, 1], port).into()
+}
+
 fn end(exported: [u8; 32], suite: MediaSuite, role: StreamRole) -> (Sealer, Opener) {
-    connection(Zeroizing::new(exported), suite, role)
+    connection(Zeroizing::new(exported), suite, role, address(0))
 }
 
 /// What the PC seals with and Nightjar opens with.
@@ -53,7 +57,9 @@ fn id_of(packet: &[u8]) -> ConnectionId {
 
 /// Everything moves to a new address.
 fn moves(sealer: &Sealer) {
-    sealer.commit(sealer.candidate().unwrap()).unwrap();
+    sealer
+        .commit(sealer.candidate(address(1)).unwrap())
+        .unwrap();
 }
 
 /// Lets `opener` have opened `highest`.
@@ -464,7 +470,7 @@ fn stop_wipes_secrets_and_drops_keys() {
     let (sealer, mut opener) = host();
     let key = sealer.state().key.clone().unwrap();
     let batch = sealer.claim(1).unwrap();
-    let candidate = sealer.candidate().unwrap();
+    let candidate = sealer.candidate(address(1)).unwrap();
     sealer.stop();
     {
         let state = sealer.state();
@@ -472,7 +478,7 @@ fn stop_wipes_secrets_and_drops_keys() {
         assert!(state.key.is_none());
         assert_eq!((state.name.id, state.name.offset), ([0; 6], 0));
     }
-    assert_eq!(sealer.candidate().err(), Some(SealError::Stopped));
+    assert_eq!(sealer.candidate(address(1)).err(), Some(SealError::Stopped));
     let claimed = sealer.claim_for(&candidate, 1);
     assert_eq!(claimed.err(), Some(SealError::Stopped));
     assert_eq!(sealer.commit(candidate), Err(SealError::Stopped));
@@ -535,7 +541,7 @@ fn candidate_path_uses_next_id_while_old_path_continues() {
     let (sealer, mut opener) = host();
     // Two addresses are tried, media stays, and then it moves to the first.
     let mut old = vec![sealed(&sealer, 0)];
-    let [first, second] = [0; 2].map(|_| sealer.candidate().unwrap());
+    let [first, second] = [1, 2].map(|port| sealer.candidate(address(port)).unwrap());
     let mut to_first = vec![tries(&sealer, &first)];
     let mut to_second = vec![tries(&sealer, &second)];
     old.push(sealed(&sealer, 0));
@@ -543,7 +549,7 @@ fn candidate_path_uses_next_id_while_old_path_continues() {
     sealer.commit(first).unwrap();
     to_first.push(sealed(&sealer, 3));
     // The second one's id is spent, though it is the next after the current one.
-    let third = sealer.candidate().unwrap();
+    let third = sealer.candidate(address(3)).unwrap();
     let mut to_third = vec![tries(&sealer, &third)];
     sealer.commit(third).unwrap();
     to_third.push(sealed(&sealer, 3));
@@ -567,7 +573,9 @@ fn candidate_path_uses_next_id_while_old_path_continues() {
 #[test]
 fn one_more_candidate_ends_the_oldest() {
     let (sealer, _) = host();
-    let open: Vec<Candidate> = (0..6).map(|_| sealer.candidate().unwrap()).collect();
+    let open: Vec<Candidate> = (0..6)
+        .map(|_| sealer.candidate(address(1)).unwrap())
+        .collect();
     for (n, candidate) in open.iter().enumerate() {
         let claimed = sealer.claim_for(candidate, 1).err();
         assert_eq!(claimed, (n < 4).then_some(SealError::Ended), "{n}");
@@ -607,7 +615,7 @@ fn ten_failed_candidates_leave_the_current_address_alone() {
                 open.clear();
                 for _ in 0..if now < 1_000 { fresh } else { 0 } {
                     tried += 1;
-                    open.push((tried, sealer.candidate().unwrap()));
+                    open.push((tried, sealer.candidate(address(tried as u16)).unwrap()));
                 }
             }
             let mut sent = vec![(current, sealed(&sealer, 1))];
@@ -687,7 +695,7 @@ fn sizes_are_checked_before_a_number_is_used() {
     for len in [MIN_DATAGRAM, MAX_DATAGRAM] {
         let mut packet = packet(1, len);
         assert_eq!(
-            sealer.seal(&mut packet).unwrap(),
+            sealer.seal(&mut packet).unwrap().0,
             u64::from(len != MIN_DATAGRAM)
         );
         assert!(opener.open(&mut packet).is_ok());
@@ -758,7 +766,11 @@ fn the_vectors_hold() {
         let mut packet = packet(0, HEADER_BYTES);
         packet.extend_from_slice(&part);
         packet.extend_from_slice(&[0; TAG_LEN]);
-        assert_eq!(sealer.seal(&mut packet), Ok(sequence), "{name}");
+        assert_eq!(
+            sealer.seal(&mut packet).map(|p| p.0),
+            Ok(sequence),
+            "{name}"
+        );
         assert_eq!(packet, expected, "{name}");
         let opened = opener.open(&mut packet).unwrap();
         assert_eq!((opened.sequence, opened.moved), (sequence, changes != 0));
@@ -798,5 +810,161 @@ proptest! {
         // A sender that is proven may still send nonsense.
         let _ = Part::decode(opened.part, Side::Host);
         let _ = Part::decode(opened.part, Side::Client);
+    }
+}
+
+#[test]
+fn candidates_are_local_even_when_both_ends_issued_the_same_number() {
+    let (a, _) = host();
+    let (b, _) = host();
+    let foreign = a.candidate(address(1)).unwrap();
+    let own = b.candidate(address(1)).unwrap();
+    assert_eq!(b.claim_for(&foreign, 1).err(), Some(SealError::Ended));
+    assert_eq!(b.commit(foreign), Err(SealError::Ended));
+    b.commit(own).unwrap();
+    let future = a.candidate(address(1)).unwrap();
+    assert_eq!(b.claim_for(&future, 1).err(), Some(SealError::Ended));
+}
+
+#[test]
+fn the_claim_keeps_its_address_if_another_thread_moves() {
+    let (sealer, _) = host();
+    let mut before = sealer.claim(2).unwrap();
+    let next = sealer.candidate(address(1)).unwrap();
+    let probe = sealer.claim_for(&next, 1).unwrap();
+    std::thread::scope(|s| s.spawn(|| sealer.commit(next)).join().unwrap().unwrap());
+    assert_eq!(before.take(1).destination(), address(0));
+    assert_eq!(before.destination(), address(0));
+    assert_eq!(probe.destination(), address(1));
+    let after = sealer.claim(1).unwrap();
+    assert_eq!(after.destination(), address(1));
+    assert_eq!(probe.name.id, after.name.id);
+    assert_ne!(before.name.id, after.name.id);
+    assert_eq!(sealer.seal(&mut packet(1, 60)).unwrap().1, address(1));
+}
+
+/// The first two paths either never got through or lost every return challenge. Their
+/// last probes race two live paths. In-flight media on the original address still arrives.
+#[test]
+fn late_probes_do_not_displace_live_paths() {
+    use rubylight_protocol::native::datagram::{Class, PartHead, Path, Step, kind};
+    let check = |sealer: &Sealer, candidate: &Candidate, step: Step| {
+        let mut bytes = vec![0; HEADER_BYTES];
+        bytes.extend(
+            PartHead {
+                kind: kind::PATH,
+                ..Default::default()
+            }
+            .encode(),
+        );
+        bytes.extend(
+            Path {
+                step,
+                class: Class::Rest,
+                token: [7; 16],
+            }
+            .encode(),
+        );
+        bytes.extend([0; TAG_LEN]);
+        sealer
+            .claim_for(candidate, 1)
+            .unwrap()
+            .seal(&mut bytes)
+            .unwrap();
+        bytes
+    };
+    for seed in 0..50_u64 {
+        let suite = SUITES[seed as usize % 2];
+        let (client, mut from_host) = end(EXPORTED, suite, StreamRole::Client);
+        let (host, mut from_client) = end(EXPORTED, suite, StreamRole::Host);
+        let mut old_client = sealed(&client, 1);
+        let mut old_host = sealed(&host, 1);
+        let mut random = (seed + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let mut jitter = || {
+            random ^= random << 13;
+            random ^= random >> 7;
+            random ^= random << 17;
+            random % 10
+        };
+        let blocked = seed % 2 == 0;
+        let mut events = Vec::new();
+        let mut live = Vec::new();
+        for port in 1..=4 {
+            let path = client.candidate(address(port)).unwrap();
+            if port <= 2 && blocked {
+                let mut probe = check(&client, &path, Step::Probe);
+                assert!(from_client.open(&mut probe).unwrap().may_answer_path(false));
+                let reply = host.candidate(address(port)).unwrap();
+                // One-way loss until these paths time out.
+                drop(check(&host, &reply, Step::Challenge));
+            }
+            for retry in 0..4 {
+                let bytes = check(&client, &path, Step::Probe);
+                if retry != 0 && jitter() < 3 {
+                    continue;
+                }
+                let at = match port {
+                    4 => 408,
+                    3 => 420,
+                    _ => 411 + jitter() * 2,
+                };
+                events.push((at + retry * 10, port, bytes));
+            }
+            if port > 2 {
+                live.push(path);
+            }
+        }
+        events.sort_by_key(|e| e.0);
+        let mut replies = std::collections::BTreeMap::new();
+        for (_, port, mut probe) in events {
+            let opened = from_client.open(&mut probe).unwrap();
+            assert!(matches!(
+                Part::decode(opened.part, Side::Client),
+                Some((
+                    _,
+                    Part::Path(Path {
+                        step: Step::Probe,
+                        ..
+                    })
+                ))
+            ));
+            assert_eq!(
+                opened.behind,
+                match port {
+                    1 => 4,
+                    2 => 3,
+                    3 => 1,
+                    _ => 0,
+                }
+            );
+            assert!(!opened.may_answer_path(true));
+            if !opened.may_answer_path(blocked && port <= 2) {
+                continue;
+            }
+            let reply = replies
+                .entry(port)
+                .or_insert_with(|| host.candidate(address(port)).unwrap());
+            let mut challenge = check(&host, reply, Step::Challenge);
+            assert!(
+                from_host
+                    .open(&mut challenge)
+                    .unwrap()
+                    .may_answer_path(false)
+            );
+        }
+        assert!(replies.keys().copied().eq([3, 4]));
+        assert_eq!(from_client.open(&mut old_client).unwrap().behind, 5);
+        from_host.open(&mut old_host).unwrap();
+        for (path, reply) in live.into_iter().zip(replies.into_values()) {
+            let mut confirm = check(&client, &path, Step::Confirm);
+            assert!(
+                from_client
+                    .open(&mut confirm)
+                    .unwrap()
+                    .may_answer_path(false)
+            );
+            host.commit(reply).unwrap();
+            client.commit(path).unwrap();
+        }
     }
 }

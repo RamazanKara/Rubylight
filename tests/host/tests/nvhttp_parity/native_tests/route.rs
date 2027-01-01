@@ -1,7 +1,7 @@
 //! The Hub's routes as the native protocol carries them (`rubylight_protocol::native::route`): a
 //! request and its answer go through the JSON of that method and back, and the PC's router is the
 //! one that answers over HTTPS. Each answer is the one HTTPS has, and no header of it is missing.
-use super::hub::{add_device, png_bytes, send_with_headers};
+use super::hub::{add_device, png_bytes, send_target, send_with_headers};
 use super::*;
 use rubylight_protocol::native::route::{
     HEADERS, Headers, REQUEST_HEADERS, RouteAnswer, RouteRequest,
@@ -21,7 +21,7 @@ async fn by_route(
     };
     let sent = RouteRequest {
         verb: method.to_owned(),
-        target: path.to_owned(),
+        target: format!("{PREFIX}{path}"),
         kind: of("Content-Type"),
         bytes: body.len() as u64,
         headers: named(&REQUEST_HEADERS, of),
@@ -31,7 +31,7 @@ async fn by_route(
     let others = sent.headers.iter().map(|(name, value)| (*name, &**value));
     let headers: Vec<(&str, &str)> = kind.chain(others).collect();
     assert_eq!(sent.bytes, body.len() as u64);
-    let reply = send_with_headers(
+    let reply = send_target(
         &s.f,
         &s.connection,
         &sent.verb,

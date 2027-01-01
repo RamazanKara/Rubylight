@@ -70,7 +70,7 @@ impl Packets for Rest {
 }
 
 pub(super) struct Sockets {
-    pub inputs: super::input::Records,
+    pub inputs: Option<super::input::Records>,
     pub voice: Mutex<super::microphone::Voice>,
     pub motors: Mutex<super::motors::Motors>,
     pub pictures: Mutex<Option<UdpSocket>>,
@@ -144,7 +144,9 @@ impl Sockets {
     }
 
     pub fn stop(&self) {
-        self.inputs.closed.store(true, Ordering::Release);
+        if let Some(inputs) = &self.inputs {
+            inputs.closed.store(true, Ordering::Release);
+        }
         self.seal.lock().unwrap().0.stop();
         self.receive.lock().unwrap().stop();
     }
@@ -173,6 +175,9 @@ pub(super) async fn open(
     };
     let bind = |bytes, qos| net::bind_udp_sized(local, bytes, qos, location, true, |_| {});
     let (socket, audio) = bind(256 << 10, Qos::Audio)?;
+    // The send side holds the shared sealer through send_to. Do not rely on
+    // Quinn making this handle nonblocking when it registers its duplicate.
+    socket.set_nonblocking(true)?;
     // At most 128 datagrams (150 KiB) and 50 ms, enforced again by the consumer.
     let (ring, rest) = mpsc::sync_channel(128);
     let hook = Rest {
@@ -221,7 +226,7 @@ pub(super) async fn open(
     }
     let picture_wake = net::NextSocket::default();
     let (pictures, buffer) = if microphone_only {
-        (socket.try_clone()?, None)
+        (None, None)
     } else {
         let (pictures, buffer) = bind(4 << 20, Qos::Video)?;
         pictures.connect(addr)?;
@@ -234,14 +239,15 @@ pub(super) async fn open(
         }
         let pictures = udp.into_std()?;
         picture_wake.prepare(&pictures)?;
-        (pictures, buffer)
+        (Some(pictures), buffer)
     };
     let kib = [buffer, audio].map(|b| b.map_or(0, |b| b.granted_kib()));
     let sockets = Arc::new(Sockets {
         voice: Default::default(),
         motors: Default::default(),
-        inputs: super::input::Records::new(&connection, hello.kinds.contains(&kind::INPUT)),
-        pictures: Mutex::new(Some(pictures)),
+        inputs: (!microphone_only && hello.kinds.contains(&kind::INPUT))
+            .then(|| super::input::Records::new(&connection)),
+        pictures: Mutex::new(pictures),
         location,
         route,
         split: !microphone_only,

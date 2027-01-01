@@ -4,6 +4,7 @@
 
 mod desktop;
 mod failure;
+mod goodbye;
 mod input;
 mod microphone;
 mod motors;
@@ -15,6 +16,7 @@ mod setup;
 mod socket;
 use super::{CONNECT, addresses, greet, identity, route};
 use failure::Cause;
+use goodbye::Exit;
 use nightjar_engine::{
     http::{Client, page::Peer, transport},
     session::error,
@@ -352,7 +354,7 @@ pub struct Play {
     live: Arc<Live>,
     paused: watch::Sender<bool>,
     plans: tokio::sync::mpsc::Sender<Change>,
-    stop: Option<tokio::sync::oneshot::Sender<mpsc::SyncSender<()>>>,
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
     worker: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -376,7 +378,7 @@ impl Play {
                 let Ok(runtime) = Builder::new_current_thread().enable_all().build() else {
                     return;
                 };
-                runtime.block_on(async move {
+                let goodbye = runtime.block_on(async move {
                     let started = async {
                         let open = dial.connect(&launch.plan).await?;
                         if launch.plan.microphone && !open.hello.kinds.contains(&kind::MICROPHONE) {
@@ -408,8 +410,9 @@ impl Play {
                     .await;
                     match started {
                         Ok((open, live)) => {
-                            let reason =
+                            let exit =
                                 drive(dial, open, &live, pause, requests, stopping, ready).await;
+                            let reason = exit.reason();
                             let latest = live.current();
                             latest.sockets.stop();
                             let _ = live.termination.set(reason);
@@ -420,13 +423,15 @@ impl Play {
                             {
                                 session.terminate(reason);
                             }
+                            Some(exit)
                         }
                         Err(error) => {
                             let _ = ready.send(Err(error));
+                            None
                         }
                     }
                 });
-                runtime.shutdown_background();
+                goodbye::finish(runtime, goodbye);
             })
             .map_err(|_| Failure::Invalid)?;
         Ok(Self {
@@ -442,20 +447,18 @@ impl Play {
     /// Even a stalled control loop cannot hold up the media stop signals.
     pub fn begin_stop(&mut self) {
         let Some(stop) = self.stop.take() else { return };
-        let (done, wait) = mpsc::sync_channel(1);
-        if stop.send(done).is_ok() {
-            if let Some(session) = self.live.listener() {
-                session.stopping.store(true, Ordering::SeqCst);
-            }
-            let _ = wait.recv_timeout(END_WAIT);
+        if let Some(session) = self.live.listener() {
+            session.stopping.store(true, Ordering::SeqCst);
         }
+        let _ = stop.send(());
     }
 
-    fn join_control(&mut self) {
+    /// Join the control worker after signalling all readers. Network-only
+    /// close work may continue after the control thread returns.
+    pub fn join_control(&mut self, deadline: std::time::Instant) {
         let Some(worker) = self.worker.take() else {
             return;
         };
-        let deadline = std::time::Instant::now() + RETURN_ON_STOP + END_WAIT + END_WAIT;
         let _ = nightjar_engine::session::shared::join_bounded(
             worker,
             "native-play",
@@ -501,7 +504,7 @@ impl Play {
 impl Drop for Play {
     fn drop(&mut self) {
         self.begin_stop();
-        self.join_control();
+        self.join_control(std::time::Instant::now() + Duration::from_millis(200));
     }
 }
 
@@ -513,13 +516,6 @@ type Change = (
 // Once a RESUME has left, its answer may already own the stream. Give
 // that one exchange a short chance to identify which attachment to end.
 const RETURN_ON_STOP: Duration = Duration::from_millis(150);
-const END_WAIT: Duration = Duration::from_millis(25);
-
-async fn end(connection: &Connection, attachment: Attachment) {
-    let end = change(connection, method::END, serde_json::to_vec(&attachment));
-    let _ = timeout(END_WAIT, end).await;
-    connection.close(close::DONE);
-}
 
 async fn drive(
     dial: Dial,
@@ -527,9 +523,9 @@ async fn drive(
     live: &Arc<Live>,
     mut pause: watch::Receiver<bool>,
     mut plans: tokio::sync::mpsc::Receiver<Change>,
-    mut stop: tokio::sync::oneshot::Receiver<mpsc::SyncSender<()>>,
+    mut stop: tokio::sync::oneshot::Receiver<()>,
     ready: mpsc::SyncSender<Result<Arc<Live>, Failure>>,
-) -> i32 {
+) -> Exit {
     let mut ready = Some(ready);
     loop {
         let files = super::file::register(
@@ -543,7 +539,7 @@ async fn drive(
             let _ = ready.send(Ok(live.clone()));
         }
         let Ok((mut reader, mut writer)) = open.urgent.split_urgent() else {
-            return error::HOST_FAILED;
+            return Exit::Peer(error::HOST_FAILED);
         };
         let mut buf = vec![];
         let (reject, mut rejections) = tokio::sync::mpsc::channel(8);
@@ -655,14 +651,12 @@ async fn drive(
         let ended = |e: io::Error| Cause::stream(&e).termination();
         let reason = tokio::select! {
             biased;
-            done = &mut stop => {
-                end(&open.connection, live.current().answer.attachment).await;
-                if let Ok(done) = done { let _ = done.send(()); }
-                return error::GRACEFUL;
+            _ = &mut stop => {
+                return goodbye::end(open.endpoint, open.connection, live.current().answer.attachment, (reader, writer));
             }
             result = command => result.map_or_else(ended, |_| Some(error::GRACEFUL)),
             _ = planning => Some(error::GRACEFUL),
-            result = desktop::serve(live) => result.map_or_else(ended, |_| Some(error::GRACEFUL)),
+            result = desktop::serve(live), if open.sockets.inputs.is_some() => result.map_or_else(ended, |_| Some(error::GRACEFUL)),
             error = open.connection.closed() => Cause::connection(&error).termination(),
             result = listen => result.map_or_else(ended, Some),
             result = live.roam.monitor(live, &open.endpoint, &open.connection, &open.sockets) => result,
@@ -673,15 +667,20 @@ async fn drive(
         let attachment = old.answer.attachment;
         if let Some(reason) = reason {
             open.connection.close(close::DONE);
-            let _ = timeout(END_WAIT, open.endpoint.wait_idle()).await;
-            return reason;
+            let _ = timeout(Duration::from_millis(25), open.endpoint.wait_idle()).await;
+            return Exit::Peer(reason);
         }
+        // Before dispatch we still know the owner. Once RESUME may have
+        // reached the host, only its validated reply can identify a target
+        // for the single END worker.
+        let dispatched = std::cell::Cell::new(false);
         let reconnect = async {
             let plan = old.snapshot().plan;
             let next = live.roam.recover(&dial, &old, &plan).await?;
             if next.hello.run != attachment.run {
                 return Err(Failure::Stale);
             }
+            dispatched.set(true);
             let bytes = change(
                 &next.connection,
                 method::RESUME,
@@ -700,20 +699,23 @@ async fn drive(
         };
         tokio::pin!(reconnect);
         tokio::select! {
+            biased;
+            _ = &mut stop => {
+                if !dispatched.get() {
+                    return goodbye::end(open.endpoint, open.connection, attachment, (reader, writer));
+                }
+                if let Ok(Ok(next)) = timeout(RETURN_ON_STOP,&mut reconnect).await {
+                    return goodbye::end(next.endpoint, next.connection, live.current().answer.attachment, next.urgent);
+                }
+                return Exit::Peer(error::GRACEFUL);
+            }
             next = &mut reconnect => match next {
                 Ok(next) => {
                     open=next;
                     if *pause.borrow() { pause.mark_changed(); }
                 },
-                Err(failure) => return failure.termination(),
+                Err(failure) => return Exit::Peer(failure.termination()),
             },
-            done = &mut stop => {
-                if let Ok(Ok(next)) = timeout(RETURN_ON_STOP,&mut reconnect).await {
-                    end(&next.connection, live.current().answer.attachment).await;
-                }
-                if let Ok(done) = done { let _ = done.send(()); }
-                return error::GRACEFUL;
-            }
         }
     }
 }

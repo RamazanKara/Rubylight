@@ -88,7 +88,7 @@ impl Play {
         mut drain: impl FnMut(Instant, &mut Sender) -> Option<Instant> + Send + 'static,
     ) -> io::Result<Option<Driver>> {
         let active = self.live.current();
-        if !active.sockets.inputs.enabled {
+        if active.sockets.inputs.is_none() {
             return Ok(None);
         }
         let Some(p) = active.answer.tracks.pictures.first().copied() else {
@@ -108,14 +108,12 @@ impl Play {
             while !stopping.load(Ordering::Acquire) && live.termination.get().is_none() {
                 let active = live.current();
                 let sockets = &active.sockets;
-                if !sockets.inputs.enabled {
-                    break;
-                }
-                if sockets.inputs.closed.load(Ordering::Acquire) {
+                let Some(inputs) = &sockets.inputs else { break };
+                if inputs.closed.load(Ordering::Acquire) {
                     thread::park();
                     continue;
                 }
-                sockets.inputs.driver.get_or_init(thread::current);
+                inputs.driver.get_or_init(thread::current);
                 if id != active.answer.attachment.id {
                     id = active.answer.attachment.id;
                     sender.text.clear();
@@ -163,7 +161,7 @@ impl Play {
                 } else if sender.log.repeat_after_ms().is_none() {
                     retry = None
                 }
-                if !sockets.inputs.queue(&mut sender.text, &mut sender.state) {
+                if !inputs.queue(&mut sender.text, &mut sender.state) {
                     active.connection.close(close::INPUT_STALLED);
                     break;
                 }
@@ -186,7 +184,6 @@ impl Play {
 
 type Batch = (Instant, Vec<u8>);
 pub(super) struct Records {
-    enabled: bool,
     driver: Arc<OnceLock<thread::Thread>>,
     pub closed: AtomicBool,
     text: tokio::sync::mpsc::Sender<Batch>,
@@ -194,10 +191,9 @@ pub(super) struct Records {
     pub offers: rubylight_native::fetch::Offers,
 }
 impl Records {
-    pub fn new(connection: &Connection, enabled: bool) -> Self {
+    pub fn new(connection: &Connection) -> Self {
         let driver = Arc::new(OnceLock::new());
         Self {
-            enabled,
             offers: Default::default(),
             closed: AtomicBool::new(false),
             text: writer(connection, stream::TEXT, driver.clone()),
@@ -243,7 +239,12 @@ fn writer(
                 }
                 let mut rest = &bytes[..];
                 while !rest.is_empty() {
-                    let (_, n) = record::next(rest, record::MAX_TEXT)
+                    let max = if kind == stream::STATE {
+                        record::MAX_STATE
+                    } else {
+                        record::MAX_TEXT
+                    };
+                    let (_, n) = record::next(rest, max)
                         .ok()
                         .flatten()
                         .ok_or(io::ErrorKind::InvalidData)?;

@@ -45,7 +45,7 @@ async fn address(target: &Peer) -> io::Result<SocketAddr> {
 fn identity(id: &ClientIdentity) -> Identity {
     Identity {
         certificate: id.certificate_der().to_vec().into(),
-        key: rustls::pki_types::PrivatePkcs8KeyDer::from(id.private_key_pkcs8().to_vec()).into(),
+        key: rustls_pki_types::PrivatePkcs8KeyDer::from(id.private_key_pkcs8().to_vec()).into(),
     }
 }
 

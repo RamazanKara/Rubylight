@@ -10,7 +10,7 @@ rust-version.workspace = true
 nightjar-engine = { path = "../engine" }
 rubylight-native = { path = "../native" }
 rubylight-wire = { path = "../wire" }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+rustls-pki-types = "1"
 serde_json = "1"
 tokio = { version = "1", features = ["rt", "net", "time", "sync", "macros"] }
 
@@ -20,6 +20,7 @@ tokio = { version = "1", features = ["rt", "net", "time", "sync", "macros"] }
 tracing = { version = "0.1", default-features = false, features = ["release_max_level_info"] }
 
 [dev-dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 nightjar-engine = { path = "../engine", features = ["test-support"] }
 
 [lints]

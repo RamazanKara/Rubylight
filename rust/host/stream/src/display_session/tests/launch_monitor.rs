@@ -129,7 +129,11 @@ fn a_guest_does_not_choose_the_monitor() {
         let mut launch = naming(&f, Some("mon-b"));
         // Guest rooms are opened by browsers.
         launch.transport = butterpollo_session::session::Transport::WebRtc;
-        launch.options.insert(guest.into(), "1".into());
+        if guest == butterpollo_session::session::GUEST_ROOM_OPTION {
+            launch.options.guest_room = true;
+        } else {
+            launch.options.guest = Some(1);
+        }
         assert_eq!(
             selected(&f, &launch, &config, false),
             ("usual".into(), Named::default()),
@@ -269,8 +273,7 @@ fn device(f: &Fixture, uuid: &str, guest: bool) -> Launch {
     let mut launch = f.launch(client, Role::Stream);
     launch.app_id = f.host.apps.read().unwrap()[0].id();
     if guest {
-        let option = butterpollo_session::multiclient::LAUNCH_OPTION;
-        launch.options.insert(option.into(), "1".into());
+        launch.options.guest = Some(1);
     }
     launch
 }

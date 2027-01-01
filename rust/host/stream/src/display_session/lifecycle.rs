@@ -2130,10 +2130,7 @@ mod monitor_switch_tests {
         let owner = f.session(owner_client, Role::Stream);
 
         let mut guest_launch = f.launch(guest_client, Role::Stream);
-        guest_launch.options.insert(
-            butterpollo_session::multiclient::LAUNCH_OPTION.into(),
-            "1".into(),
-        );
+        guest_launch.options.guest = Some(1);
         let guest = Session::new(guest_launch.clone(), Default::default());
         f.host
             .sessions

@@ -443,7 +443,7 @@ mod tests {
     fn server_commands_are_refused_for_guest_sessions() {
         use crate::state::test_support::Fixture;
         use butterpollo_media_policy::rtsp::Negotiated;
-        use butterpollo_session::{multiclient::LAUNCH_OPTION, session::Role};
+        use butterpollo_session::session::Role;
         use serde_json::json;
 
         let f = Fixture::new();
@@ -463,9 +463,7 @@ mod tests {
         let _other = f.guest_stream(client.clone().second_screen());
         assert!(session_server_command(&f.host, &monitor, &[0], true, &mut None).is_none());
         let mut guest_launch = f.launch(client, Role::Stream);
-        guest_launch
-            .options
-            .insert(LAUNCH_OPTION.into(), "1".into());
+        guest_launch.options.guest = Some(1);
         let guest = Session::new(guest_launch, Negotiated::default());
         let mut guest_at = None;
         assert_eq!(

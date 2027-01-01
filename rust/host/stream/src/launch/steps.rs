@@ -397,12 +397,16 @@ pub fn build_launch(
             .map_or(0, |rate| rate.0),
         curtain: Default::default(),
         audio_preparation: Default::default(),
-        options: args
-            .options
-            .iter()
-            .filter(|(k, _)| k.as_str() != "rlAutoRateTicket")
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect(),
+        options: butterpollo_session::session::LaunchOptions {
+            confirm_replace: args.confirm_replace,
+            remaining: args
+                .options
+                .iter()
+                .filter(|(k, _)| k.as_str() != "rlAutoRateTicket")
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+            ..Default::default()
+        },
         preparing: Default::default(),
         transport: Default::default(),
         roaming_offered: Default::default(),
@@ -574,11 +578,8 @@ pub(crate) fn replace_launch_app(h: &Shared, launch: &Launch, resume: bool) -> R
     }
     Ok(())
 }
-/// Launch parameter of Rubylight clients: `1` when this request is the user's
-/// answer to the host's prompt, `0` otherwise.
-const CONFIRM_REPLACE: &str = "rlConfirmReplace";
 /// Whether `launch` may close the running game. A client that sends
-/// [`CONFIRM_REPLACE`] confirms on that request only, so no launch of it
+/// an explicit answer confirms on that request only, so no launch of it
 /// redeems a prompt the user cancelled or never saw: a remembered launch, a
 /// retry, a frontend starting the game again. Its `1` answers the prompt this
 /// host showed it for the game still running; with none pending (another game
@@ -588,8 +589,8 @@ const CONFIRM_REPLACE: &str = "rlConfirmReplace";
 fn replacement_confirmed(h: &Shared, launch: &Launch, generation: &str) -> bool {
     let mut book = h.confirmations.lock().unwrap();
     let (client, now) = (&launch.client.uuid, Instant::now());
-    match launch.options.get(CONFIRM_REPLACE).map(String::as_str) {
-        Some("1")
+    match launch.options.confirm_replace {
+        Some(true)
             if book.answer(
                 client,
                 remote::Confirmation::Replace,

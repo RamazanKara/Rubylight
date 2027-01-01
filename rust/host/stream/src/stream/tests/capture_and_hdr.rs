@@ -4,7 +4,7 @@ use super::super::*;
 
 #[test]
 fn a_browser_on_this_pc_keeps_the_monitors_it_shows_the_stream_on() {
-    use crate::display_session::{BROWSER_ON_THIS_PC, launch_display_layout};
+    use crate::display_session::launch_display_layout;
     use butterpollo_session::session::Transport;
     let f = crate::state::test_support::Fixture::new();
     let config = butterpollo_config::config::Config::default();
@@ -20,7 +20,7 @@ fn a_browser_on_this_pc_keeps_the_monitors_it_shows_the_stream_on() {
         launch_display_layout(&config, &launch, None, None),
         "exclusive"
     );
-    launch.options.insert(BROWSER_ON_THIS_PC.into(), "1".into());
+    launch.options.browser_on_this_pc = true;
     assert_eq!(
         launch_display_layout(&config, &launch, None, None),
         "extended_primary"
@@ -42,14 +42,12 @@ fn a_browser_on_this_pc_keeps_the_monitors_it_shows_the_stream_on() {
 }
 #[test]
 fn a_browser_on_this_pc_keeps_its_monitors_however_the_setting_is_spelled() {
-    use crate::display_session::{
-        BROWSER_ON_THIS_PC, browser_keeps_monitors, launch_display_layout,
-    };
+    use crate::display_session::{browser_keeps_monitors, launch_display_layout};
     use butterpollo_session::session::Transport;
     let f = crate::state::test_support::Fixture::new();
     let mut launch = f.launch(f.client(u32::MAX), Role::Stream);
     launch.transport = Transport::WebRtc;
-    launch.options.insert(BROWSER_ON_THIS_PC.into(), "1".into());
+    launch.options.browser_on_this_pc = true;
     let layout = |launch: &Launch, value: &str| {
         let config =
             butterpollo_config::config::Config::parse(&format!("virtual_display_layout={value}\n"))
@@ -99,7 +97,7 @@ fn a_browser_on_this_pc_keeps_its_monitors_however_the_setting_is_spelled() {
         false
     ));
     launch.transport = Transport::WebRtc;
-    launch.options.remove(BROWSER_ON_THIS_PC);
+    launch.options.browser_on_this_pc = false;
     assert!(!browser_keeps_monitors(
         &launch,
         "ensure_only_display",

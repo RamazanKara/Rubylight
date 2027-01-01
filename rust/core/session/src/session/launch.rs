@@ -58,7 +58,7 @@ pub struct Launch<P = (), A = ()> {
     pub vrr_requested: bool,
     pub host_audio: bool,
     pub requested_rate: u32,
-    pub options: BTreeMap<String, String>,
+    pub options: LaunchOptions,
     /// Host-owned privacy guard between application launch and capture.
     /// Pending launch expiry or rejection must drop it even without RTSP.
     pub curtain: Arc<std::sync::Mutex<Option<Box<dyn std::any::Any + Send>>>>,
@@ -132,6 +132,31 @@ impl<P, A> Clone for Launch<P, A> {
         }
     }
 }
+/// Facts set by admission and choices held through the lifetime of a stream.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LaunchOptions {
+    pub guest: Option<u32>,
+    pub guest_room: bool,
+    pub guest_room_output: Option<String>,
+    pub returned: Option<Returned>,
+    pub resumes_game: bool,
+    pub browser_on_this_pc: bool,
+    pub confirm_replace: Option<bool>,
+    pub remaining: BTreeMap<String, String>,
+}
+
+impl std::ops::Deref for LaunchOptions {
+    type Target = BTreeMap<String, String>;
+    fn deref(&self) -> &Self::Target {
+        &self.remaining
+    }
+}
+impl std::ops::DerefMut for LaunchOptions {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.remaining
+    }
+}
+
 /// Set on a WebRTC launch that opens this PC directly to browser guests with no local tab stream.
 /// Set only by the host; stripped from client query parameters.
 pub const GUEST_ROOM_OPTION: &str = "rlGuestRoom";
@@ -152,13 +177,10 @@ impl<P, A> Launch<P, A> {
     }
     /// Whom the device came back for by itself; `None` for a launch somebody pressed.
     pub fn returned(&self) -> Option<Returned> {
-        self.options
-            .get(RETURNED_FOR_OPTION)
-            .map(|account| Returned((!account.is_empty()).then(|| account.clone())))
+        self.options.returned.clone()
     }
     pub fn set_returned(&mut self, returned: Returned) {
-        self.options
-            .insert(RETURNED_FOR_OPTION.into(), returned.0.unwrap_or_default());
+        self.options.returned = Some(returned);
     }
     /// Its game runs beside the host's own app and the PC's desktop, in a
     /// co-op instance or a Windows session of its own. It neither ends the
@@ -169,19 +191,15 @@ impl<P, A> Launch<P, A> {
     /// Whether this launch is a PC-owned browser guest room (`rlGuestRoom=1`): streams a physical
     /// display directly to browser guests without a local browser-tab receiver or display changes.
     pub fn is_guest_room(&self) -> bool {
-        self.role == Role::Stream
-            && self.transport == Transport::WebRtc
-            && self
-                .options
-                .get(GUEST_ROOM_OPTION)
-                .is_some_and(|v| v == "1")
+        self.role == Role::Stream && self.transport == Transport::WebRtc && self.options.guest_room
     }
     /// The physical display override chosen when opening a browser guest room, if any.
     pub fn guest_room_output(&self) -> Option<&str> {
         self.is_guest_room()
             .then(|| {
                 self.options
-                    .get(GUEST_ROOM_OUTPUT_OPTION)
+                    .guest_room_output
+                    .as_ref()
                     .map(String::as_str)
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
@@ -264,9 +282,7 @@ impl<P, A> Launch<P, A> {
     /// The guest id this launch streams as, when it joined another device's game as a guest
     /// ([`crate::multiclient`]). The host sets it; it removes the option from every request.
     pub fn guest(&self) -> Option<u32> {
-        self.options
-            .get(crate::multiclient::LAUNCH_OPTION)
-            .and_then(|id| id.parse().ok())
+        self.options.guest
     }
     /// The lease an RTSP request at `now` gives this launch.
     pub(super) fn lease(&self, now: Instant) -> Instant {

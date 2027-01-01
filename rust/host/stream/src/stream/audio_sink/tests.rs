@@ -794,10 +794,7 @@ fn webrtc_audio_ready_tracks_sink_receivers_and_guest_room_never_times_out_ping(
         butterpollo_session::session::Role::Stream,
     );
     launch.transport = butterpollo_session::session::Transport::WebRtc;
-    launch.options.insert(
-        butterpollo_session::session::GUEST_ROOM_OPTION.into(),
-        "1".into(),
-    );
+    launch.options.guest_room = true;
     let session = Session::new(
         launch,
         butterpollo_media_policy::rtsp::Negotiated::default(),

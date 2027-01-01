@@ -71,7 +71,7 @@ impl<'a> CouchAudio<'a> {
             muted,
         )?;
         audio.memory = Some((memory, client, app));
-        audio.options = s.launch.options.clone();
+        audio.options = s.launch.options.remaining.clone();
         audio.private_game = crate::gamescope::held(&s.launch);
         Ok(audio)
     }

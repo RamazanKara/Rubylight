@@ -317,10 +317,7 @@ mod tests {
 
         let guest_client = f.client(u32::MAX);
         let mut guest_launch = f.launch(guest_client, Role::Stream);
-        guest_launch.options.insert(
-            butterpollo_session::multiclient::LAUNCH_OPTION.into(),
-            "1".into(),
-        );
+        guest_launch.options.guest = Some(1);
         let guest = Session::new(guest_launch.clone(), Default::default());
 
         let mut remote_client = f.client(u32::MAX);

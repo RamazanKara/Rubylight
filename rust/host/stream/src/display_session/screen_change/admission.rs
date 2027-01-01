@@ -252,8 +252,7 @@ mod tests {
             ("input only", |l| l.role = Role::InputOnly),
             ("browser", |l| l.transport = Transport::WebRtc),
             ("guest", |l| {
-                let guest = butterpollo_session::multiclient::LAUNCH_OPTION;
-                l.options.insert(guest.into(), "1".into());
+                l.options.guest = Some(1);
             }),
             ("co-op player", |l| {
                 l.nucleus = Some(butterpollo_session::session::Seat {

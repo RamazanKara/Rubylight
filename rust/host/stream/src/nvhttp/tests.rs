@@ -431,7 +431,7 @@ fn a_left_desktop_is_replaced_without_asking() {
         }
         let mut launch = f.launch(client, Role::Stream);
         launch.app_id = f.host.current_app.lock().unwrap().as_ref().unwrap().id + 1;
-        launch.options.insert("rlConfirmReplace".into(), "0".into());
+        launch.options.confirm_replace = Some(false);
         assert_eq!(
             super::streams_elsewhere(&f.host, &launch.client),
             asks,
@@ -473,7 +473,7 @@ fn a_desktop_another_device_is_connecting_to_is_asked_for() {
         sessions.lock().unwrap().pending.insert(id.clone(), pending);
         let mut launch = f.launch(client, Role::Stream);
         launch.app_id = f.host.current_app.lock().unwrap().as_ref().unwrap().id + 1;
-        launch.options.insert("rlConfirmReplace".into(), "0".into());
+        launch.options.confirm_replace = Some(false);
         assert_eq!(
             super::streams_elsewhere(&f.host, &launch.client),
             asks,
@@ -550,7 +550,7 @@ fn a_client_that_sends_the_confirmation_replaces_only_on_that_request() {
         .map(|app| (app.id, app.generation.clone()))
         .unwrap();
     launch.app_id = id + 1;
-    launch.options.insert("rlConfirmReplace".into(), "0".into());
+    launch.options.confirm_replace = Some(false);
     let asking = || {
         f.host.confirmations.lock().unwrap().active(
             &launch.client.uuid,
@@ -567,7 +567,7 @@ fn a_client_that_sends_the_confirmation_replaces_only_on_that_request() {
         // Serverinfo still shows the game while the client asks.
         assert!(asking());
     }
-    launch.options.insert("rlConfirmReplace".into(), "1".into());
+    launch.options.confirm_replace = Some(true);
     replace_app(&f.host, &launch).unwrap();
     assert!(f.host.current_app.lock().unwrap().is_none());
     assert!(!asking());
@@ -580,7 +580,7 @@ fn a_confirmation_closes_only_the_game_its_prompt_named() {
     running_app(&f, "owner");
     let mut launch = f.launch(f.client(u32::MAX), Role::Stream);
     launch.app_id = f.host.current_app.lock().unwrap().as_ref().unwrap().id + 1;
-    launch.options.insert("rlConfirmReplace".into(), "1".into());
+    launch.options.confirm_replace = Some(true);
     let refused = |launch: &crate::state::Launch| {
         let error = replace_app(&f.host, launch).unwrap_err().to_string();
         assert!(error.contains("already running"), "{error}");
@@ -1629,10 +1629,7 @@ async fn guest_rights_block_quit_after_leaving_only_for_the_game_joined() {
         multiclient::{Gate, Join},
         state::test_support::Fixture,
     };
-    use butterpollo_session::{
-        multiclient::{JOIN_SETTING, LAUNCH_OPTION},
-        session::Role,
-    };
+    use butterpollo_session::{multiclient::JOIN_SETTING, session::Role};
 
     let f = Fixture::new();
     let h = &f.host;
@@ -1661,7 +1658,7 @@ async fn guest_rights_block_quit_after_leaving_only_for_the_game_joined() {
         panic!("expected a guest")
     };
     let mut launch = f.launch(client.clone(), Role::Stream);
-    launch.options.insert(LAUNCH_OPTION.into(), id.to_string());
+    launch.options.guest = Some(id);
     assert!(h.device_guests.joined(id, &launch));
     let guest = crate::state::Session::new(launch, Default::default());
     h.sessions

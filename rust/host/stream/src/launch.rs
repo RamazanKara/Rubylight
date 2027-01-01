@@ -445,12 +445,7 @@ pub fn start_stream<P: DeviceProtocol>(
         );
         launch.timeline = timing.0.clone();
         crate::session_return::bind(&h, &mut launch)?;
-        if let Some(id) = guest {
-            launch.options.insert(
-                butterpollo_session::multiclient::LAUNCH_OPTION.into(),
-                id.to_string(),
-            );
-        }
+        launch.options.guest = guest;
         if launch.speakers_only() {
             crate::stream::check_speakers(&crate::stream::effective_config(&h, &launch)?)?;
         }
@@ -806,8 +801,7 @@ pub(crate) fn launch_back_half(
         .unwrap()
         .as_ref()
         .map(|running| (running.id, running.owner.clone()));
-    launch.options.remove(crate::display_session::RESUMES_GAME);
-    if should_resume_game_display(
+    launch.options.resumes_game = should_resume_game_display(
         resume,
         role,
         in_nucleus,
@@ -817,11 +811,7 @@ pub(crate) fn launch_back_half(
         running_app
             .as_ref()
             .map(|(id, owner)| (*id, owner.as_str())),
-    ) {
-        launch
-            .options
-            .insert(crate::display_session::RESUMES_GAME.into(), "1".into());
-    }
+    );
     keep_background_sound_off_the_pc(&mut launch);
     if !in_nucleus {
         ask_before_replacing(h, &launch, resume, owner)?;
@@ -1414,28 +1404,15 @@ pub fn launch_webrtc(
         );
         launch.transport = Transport::WebRtc;
         launch.timeline = timing.0.clone();
-        if request.this_pc {
-            launch.options.insert(
-                crate::display_session::BROWSER_ON_THIS_PC.into(),
-                "1".into(),
-            );
-        }
+        launch.options.browser_on_this_pc = request.this_pc;
         if request.guest_room {
-            launch.options.insert(
-                butterpollo_session::session::GUEST_ROOM_OPTION.into(),
-                "1".into(),
-            );
-            if let Some(output) = request
+            launch.options.guest_room = true;
+            launch.options.guest_room_output = request
                 .output
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-            {
-                launch.options.insert(
-                    butterpollo_session::session::GUEST_ROOM_OUTPUT_OPTION.into(),
-                    output.to_owned(),
-                );
-            }
+                .map(str::to_owned);
             launch.background = Some(false);
         } else {
             launch.background = Some(coop.is_none() && validate_background_launch(h, &launch)?);
@@ -2062,7 +2039,7 @@ mod tests {
             };
             let mut launch = f.launch(client, Role::Stream);
             launch.app_id = desktop.id() + 1;
-            launch.options.insert("rlConfirmReplace".into(), "0".into());
+            launch.options.confirm_replace = Some(false);
             let args = LaunchRequest {
                 mode: Some("1280x720x60".into()),
                 ..Default::default()

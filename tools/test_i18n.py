@@ -107,11 +107,12 @@ class LiveRepoCheckTests(unittest.TestCase):
         self.assertEqual(data['surfaces']['android']['base_locales'], 14)
         self.assertEqual(data['surfaces']['android']['tv_locales'], 14)
 
-    def test_strict_host_surfaces_legacy_missing_keys(self):
-        rc, out, _ = run_cli(['check', '--surface', 'host', '--strict-host', '--json'])
-        self.assertEqual(rc, 1)
+    def test_strict_host_has_no_legacy_missing_keys(self):
+        rc, out, err = run_cli(['check', '--surface', 'host', '--strict-host', '--json'])
+        self.assertEqual(rc, 0, out + err)
         data = json.loads(out)
-        self.assertGreater(len(data['surfaces']['host']['issues']), 0)
+        self.assertEqual(data['surfaces']['host']['issues'], [])
+        self.assertEqual(data['surfaces']['host']['legacy_baselined'], 0)
 
 
 class HostSurfaceTests(unittest.TestCase):

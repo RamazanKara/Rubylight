@@ -762,3 +762,5 @@ fn coop_resume_and_both_quits_can_only_reach_the_devices_held_seat() {
         assert_eq!(h.nucleus.player_launches().len(), 1);
     }
 }
+
+mod cancel_order;

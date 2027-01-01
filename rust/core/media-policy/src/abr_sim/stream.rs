@@ -6,47 +6,30 @@
 //! Copyright (c) 2026 unom - Enrico Bühler, used under the MIT license); modified for Rubylight
 //! in 2026.
 //!
-//! The controllers are the production ones: [`LinkRate`] (bitrate), [`HostAdaptiveFec`]
-//! (repair packets), [`AdaptivePacing`] and [`KeyframeLoss`] (send speed), the optional
-//! congestion [`Control`], [`BitrateShare`] (what a slower game's pictures get), and the sender's
-//! [`Pacer`] with its batches.
+//! The controllers are the production ones, wired in [`PictureControl`]; beside them the sender
+//! has [`BitrateShare`] (what a slower game's pictures get) and its [`Pacer`] with its batches.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use super::link::{Fate, Link};
 use super::{Agenda, Event, Fnv, Rng, StreamCfg, Who};
-use crate::adaptive_pacing::{AdaptivePacing, Traffic};
-use crate::congestion::{self, Control, PacketResult};
+use crate::congestion::{self, PacketResult};
 use crate::encoder_backlog;
-use crate::keyframe_loss::{KeyframeLoss, LatchKind, Latched};
-use crate::link_control::{BYTE_SHARE, LinkControl};
-use crate::link_rate::{self, LinkRate};
+use crate::link_rate;
 use crate::network_pacing::{self, Pacer};
-use crate::packet::VideoPacketizer;
-use crate::performance::Block;
+use crate::picture_control::{PictureControl, Route};
 use crate::rtsp::{FEC_STATUS_FEATURE, Negotiated};
-use crate::statistical_fec::HostAdaptiveFec;
 use crate::stream_policy::BitrateShare;
 use rubylight_protocol::transport_feedback::INTERVAL_US;
 use rubylight_wire::fec_status::Status;
 
-/// The repair share taken off the user's bitrate, which a stream starts with, and the most the
-/// host raises it to. With a client that tells the speed of its wired port only pictures that
-/// repair a loss start with it, the others with [`FEC_WIRED`] (`WIRED_LAN_DEFAULT_PERCENT`).
-const FEC: usize = 20;
-const FEC_WIRED: usize = 10;
-const FEC_MOST: usize = 50;
-/// The fewest repair packets of a block, as Nightjar and Moonlight ask.
-const FEC_LEAST: usize = 2;
 /// Nightjar's packet size, the datagram with its RTP header, and that on the wire.
 const PACKET_SIZE: usize = 1392;
 const DATAGRAM: usize = PACKET_SIZE + 16;
 fn wire_bytes() -> usize {
     DATAGRAM + network_pacing::overhead(false)
 }
-/// The host's own port, unless its client's is faster.
-const HOST_PORT_BPS: u64 = 1_000_000_000;
 /// How often the control loop runs the controllers, the client pings, and ENet does.
 const TICK_US: u64 = 8_000;
 const PING_US: u64 = 100_000;
@@ -72,72 +55,26 @@ pub(super) enum Report {
     Arrivals(Vec<PacketResult>),
 }
 
-/// The host's controllers and the few flags the session keeps between them.
-struct Host {
-    link: LinkControl,
-    fec: HostAdaptiveFec,
-    loss: KeyframeLoss,
-    pacing: AdaptivePacing,
-    /// [`AdaptivePacing`] owns the send speed: from the start on Wi-Fi and from afar, after
-    /// losses elsewhere.
-    automatic: bool,
-    seeded: bool,
-    last_pace: u64,
-    was_fast: bool,
-    /// The session's bitrate, after both controllers' limits, and the pace congestion control sets.
-    kbps: u32,
-    congestion: Control,
-    congestion_bps: Option<u64>,
-    share: BitrateShare,
-}
-
-impl Host {
-    fn new(cfg: &StreamCfg, stream: &Negotiated, period: Duration) -> Self {
-        let automatic = cfg.wireless || cfg.away;
-        let start_fec = if cfg.port_mbps > 0 { FEC_WIRED } else { FEC };
-        let mut loss = KeyframeLoss::new(!automatic);
-        loss.set_reports_losses(cfg.reports);
-        let mut pacing = AdaptivePacing::new(automatic);
-        pacing.set_wireless_unknown_link(automatic);
-        pacing.set_fec_percent(start_fec);
-        Host {
-            link: LinkControl::new(LinkRate::new(cfg.link_rate, stream, 0, start_fec), 0),
-            fec: HostAdaptiveFec::new(start_fec, FEC_MOST),
-            loss,
-            pacing,
-            automatic,
-            seeded: false,
-            last_pace: 0,
-            was_fast: false,
-            kbps: cfg.requested_kbps,
-            congestion: Control::new(stream, cfg.congestion, 0, false),
-            congestion_bps: None,
-            share: BitrateShare::new(period),
-        }
-    }
-
-    /// `Session::encoder_bitrate`: while repair is raised, video and repair share the budget.
-    fn encoder_kbps(&self, requested: u32) -> u32 {
-        if !self.fec.boosted() {
-            return self.kbps;
-        }
-        let budget = u64::from(requested) * 100 / (100 - FEC as u64);
-        (budget * 100 / (100 + self.fec.percent() as u64)).min(u64::from(self.kbps)) as u32
-    }
-}
-
 /// The client's socket. A small one overflows when the thread that reads it is away: once a
 /// second here, for the 16 ms the host reckons with. How long real devices are away has not been
 /// measured.
-struct Socket {
+pub(super) struct Socket {
     packets: u64,
     seed: u64,
     unread: u64,
 }
 
 impl Socket {
+    pub(super) fn new(recv_buf_kib: u32, seed: u64) -> Self {
+        Self {
+            packets: u64::from(recv_buf_kib) * 2 * 1_024 / PACKET_HELD,
+            seed: seed ^ 0x534F_434B,
+            unread: 0,
+        }
+    }
+
     /// When the client has a packet that reaches it at `us`; `None` if the buffer was full.
-    fn read_us(&mut self, us: u64) -> Option<u64> {
+    pub(super) fn read_us(&mut self, us: u64) -> Option<u64> {
         const SECOND_US: u64 = 1_000_000;
         let second = us / SECOND_US;
         let from =
@@ -215,8 +152,9 @@ pub(super) struct Stream {
     /// The timer's chances, and what the pictures show, which no controller may change.
     rng: Rng,
     content: Rng,
-    host: Host,
-    socket: Socket,
+    control: PictureControl,
+    share: BitrateShare,
+    pub(super) socket: Socket,
     captured: u64,
     frame: u32,
     keyframe_due: bool,
@@ -236,8 +174,6 @@ pub(super) struct Stream {
     waiting: VecDeque<Picture>,
     sending: Option<Sending>,
     pacer: Pacer,
-    traffic: Traffic,
-    last_begun: Option<u32>,
     latest_seen: u32,
     rtt_ms: Option<u64>,
     pub trace: Trace,
@@ -284,12 +220,20 @@ impl Stream {
             period,
             rng: Rng::new(seed ^ 0x5157_0001),
             content: Rng::new(seed ^ 0x434F_4E54),
-            host: Host::new(cfg, &stream, period),
-            socket: Socket {
-                packets: u64::from(cfg.recv_buf_kib) * 2 * 1_024 / PACKET_HELD,
-                seed: seed ^ 0x534F_434B,
-                unread: 0,
-            },
+            control: PictureControl::new(
+                &stream,
+                base,
+                Route {
+                    wireless: cfg.wireless,
+                    away: cfg.away,
+                    port_bps: u64::from(cfg.port_mbps) * 1_000_000,
+                    recv_buf_kib: cfg.recv_buf_kib,
+                },
+                cfg.link_rate,
+                cfg.congestion,
+            ),
+            share: BitrateShare::new(period),
+            socket: Socket::new(cfg.recv_buf_kib, seed),
             cfg: cfg.clone(),
             captured: 0,
             frame: 0,
@@ -305,8 +249,6 @@ impl Stream {
             waiting: VecDeque::new(),
             sending: None,
             pacer: Pacer::new(base),
-            traffic: Traffic::default(),
-            last_begun: None,
             latest_seen: 0,
             rtt_ms: None,
             trace: Trace {
@@ -326,37 +268,17 @@ impl Stream {
         self.base + Duration::from_micros(us)
     }
 
-    /// `Session::frame_fec_percent`.
-    fn share(&self, recovery: bool) -> usize {
-        let least = if recovery { FEC } else { 0 };
-        self.host.fec.percent().max(least)
-    }
-
-    fn packetizer(&self, recovery: bool) -> VideoPacketizer {
-        VideoPacketizer {
-            sequence: 0,
-            frame: 1,
-            iv_counter: 0,
-            packet_size: PACKET_SIZE,
-            fec_percent: self.share(recovery),
-            min_fec: FEC_LEAST,
-            key: None,
-        }
-    }
-
     pub(super) fn on(&mut self, now: u64, event: Event, link: &mut Link, agenda: &mut Agenda) {
         match event {
             Event::Capture => self.capture(now, agenda),
-            Event::Send => self.send(now, link, agenda),
+            Event::Send => self.send(now, link, agenda, |_, _, _, _, _| {}),
             Event::Tick => {
                 self.tick(now);
                 agenda.add(now + TICK_US, self.who, Event::Tick);
             }
             Event::Ping => {
-                let at = self.at(now);
                 let ping = rubylight_protocol::control::progress_ping(self.latest_seen);
-                self.host.link.rate.on_ping(at, &ping);
-                self.host.pacing.on_ping(at, &ping);
+                self.control.ping(now, &ping);
                 agenda.add(now + PING_US, self.who, Event::Ping);
             }
             Event::RoundTrip => {
@@ -382,7 +304,7 @@ impl Stream {
         }
         self.trace.frames.push(Seen {
             at_us: now,
-            kbps: self.host.encoder_kbps(self.cfg.requested_kbps),
+            kbps: self.control.encoder_kbps(),
             delay_us: None,
         });
         let jitter = u64::from(self.cfg.size_jitter_pct);
@@ -410,13 +332,13 @@ impl Stream {
             return;
         };
         let (phase, scale) = (self.cfg.phase(captured.at_us / 1_000), captured.size_pct);
-        let kbps = self.host.encoder_kbps(self.cfg.requested_kbps);
+        let kbps = self.control.encoder_kbps();
         let keyframe = std::mem::take(&mut self.keyframe_due);
         let repair = !keyframe && std::mem::take(&mut self.repair_due);
         let budget = |kbps: u32| u64::from(kbps) * 125 * self.period.as_micros() as u64 / 1_000_000;
         let at = self.at(now);
-        let most = self.raised_kbps(kbps);
-        let share = &mut self.host.share;
+        let most = self.control.raised_kbps(kbps);
+        let share = &mut self.share;
         let raised = if keyframe || repair || phase.idle {
             share.end(at);
             kbps
@@ -464,6 +386,7 @@ impl Stream {
             frame: self.frame,
             captured_us: captured.at_us,
             blocks: self
+                .control
                 .packetizer(keyframe || repair)
                 .block_layout(bytes as usize),
             keyframe,
@@ -471,96 +394,35 @@ impl Stream {
         });
     }
 
-    /// What the route allows, what the stream needs, and the pace after losses.
-    fn route(&self) -> (u64, u64, u64) {
-        let kbps = self.host.kbps;
-        let port = u64::from(self.cfg.port_mbps) * 1_000_000;
-        let own = port.max(HOST_PORT_BPS);
-        let packetizer = self.packetizer(false);
-        let needed = network_pacing::video_wire_rate_bps(&packetizer, kbps, self.period, false);
-        let paced = self.cfg.wireless && !self.host.automatic;
-        let route =
-            network_pacing::rate_bps_following_client(0, kbps, own, paced, needed, port, true);
-        let held = self.cfg.recv_buf_kib;
-        let route = network_pacing::apply_recv_buf_pace_cap(route, 0, held, kbps, needed);
-        let safe = network_pacing::rate_bps(0, kbps, own, true, needed);
-        (route, needed, safe)
+    /// The native simulation may only spend a gap once every track has drained.
+    pub(super) fn pending(&self) -> usize {
+        self.waiting.len()
+            + usize::from(self.sending.is_some())
+            + usize::from(self.newest.is_some())
     }
 
-    /// The most a picture may get so that it takes hardly longer to send.
-    fn raised_kbps(&self, kbps: u32) -> u32 {
-        let ((route, needed, safe), host) = (self.route(), &self.host);
-        let bps = if host.automatic {
-            host.pacing.preview_rate(route, needed, host.kbps)
-        } else {
-            host.loss.bps(route, safe)
-        };
-        let bps = bps.min(host.congestion_bps.unwrap_or(u64::MAX));
-        network_pacing::raised_kbps(kbps, needed, bps, self.period)
-    }
-
-    /// The pace of one picture, as the sender's `Pace` and `Session::video_pacing_bps` choose it.
-    fn pace(&mut self, picture: &Picture, now: u64) -> u64 {
-        let (wireless, at) = (self.cfg.wireless, self.at(now));
-        let (route, needed, safe) = self.route();
-        let host = &mut self.host;
-        let kbps = host.kbps;
-        let mut base = route;
-        if host.automatic {
-            host.pacing.set_fec_percent(host.fec.percent());
-            base = host.pacing.rate(route, needed, kbps);
-            host.seeded = true;
-            if picture.keyframe || picture.repair {
-                base = host.pacing.preview_rate(route, needed, kbps);
-            }
-        }
-        if let Some(limit) = host.congestion_bps {
-            base = base.min(limit);
-        }
-        host.loss.sending_at(picture.frame, picture.keyframe, at);
-        let mut bps = if host.automatic && host.seeded {
-            base
-        } else {
-            host.loss.bps(base, safe)
-        };
-        if picture.keyframe || picture.repair {
-            bps = network_pacing::recovery_pace_bps(bps, safe, 0, false, wireless, self.cfg.away);
-        }
-        if host.automatic && !(wireless || self.cfg.away) {
-            host.last_pace = bps;
-        } else if !host.loss.latched() && !host.automatic {
-            host.last_pace = if bps > safe { bps } else { 0 };
-        }
-        host.was_fast = bps > safe;
-        if picture.keyframe {
-            host.link.rate.on_keyframe_sent(picture.frame, at);
-        }
-        if host.loss.take_lifted().is_some() {
-            host.link.rate.on_unlatch(at, host.was_fast);
-        }
-        bps
-    }
-
-    /// The send thread: one batch, then the pacer's wait.
-    fn send(&mut self, now: u64, link: &mut Link, agenda: &mut Agenda) {
+    /// The send thread: one batch, then the pacer's wait. The observer accounts
+    /// packets in the native budget, without any control over their pace or fate.
+    pub(super) fn send(
+        &mut self,
+        now: u64,
+        link: &mut Link,
+        agenda: &mut Agenda,
+        mut observe: impl FnMut(u32, bool, u64, Fate, Option<u64>),
+    ) {
         if self.sending.is_none() {
             let Some(picture) = self.waiting.pop_front() else {
                 return;
             };
-            let bps = self.pace(&picture, now);
             let packets: usize = picture
                 .blocks
                 .iter()
                 .map(|(data, parity)| data + parity)
                 .sum();
-            let wire = (packets * wire_bytes()) as u32;
-            let at = self.at(now);
-            self.host
-                .link
-                .rate
-                .on_sent(picture.frame, packets as u32, wire, at);
-            self.last_begun = Some(picture.frame);
-            self.traffic.frames += 1;
+            let size = (packets as u32, (packets * wire_bytes()) as u32);
+            let bps =
+                self.control
+                    .begin(now, picture.frame, size, picture.keyframe, picture.repair);
             self.trace.packets.0 += packets as u64;
             self.trace.packets.1 += picture.blocks.iter().map(|&(_, p)| p as u64).sum::<u64>();
             self.sending = Some(Sending {
@@ -598,10 +460,12 @@ impl Stream {
         let back_us = link.base_delay_us(now) + self.cfg.feedback_ms * 1_000;
         for i in s.next..s.next + batch {
             let bytes = wire_bytes() as u64;
-            let arrival_us = match link.offer(now, bytes) {
+            let fate = link.offer(now, bytes);
+            let arrival_us = match fate {
                 Fate::Arrived(us) => self.socket.read_us(us),
                 Fate::Lost | Fate::Refused => None,
             };
+            observe(s.picture.frame, i < data, bytes, fate, arrival_us);
             if let Some(second) = self.trace.offered.get_mut((now / 1_000_000) as usize) {
                 *second += bytes;
             }
@@ -640,8 +504,8 @@ impl Stream {
             }
         }
         s.next += batch;
-        self.traffic.packets += batch as u64;
-        self.traffic.bytes += (batch * DATAGRAM) as u64;
+        self.control.traffic.packets += batch as u64;
+        self.control.traffic.bytes += (batch * DATAGRAM) as u64;
         self.pacer.sent(at, batch * DATAGRAM, batch, false, s.bps);
         if s.next == data + parity {
             // The client rebuilds a block from the first packets that are enough, and reports it
@@ -674,7 +538,7 @@ impl Stream {
                         parity: parity as u16,
                         received_data: got_data as u16,
                         received_parity: (got.len() - got_data) as u16,
-                        percentage: self.host.fec.percent() as u8,
+                        percentage: self.control.fec.percent() as u8,
                         block: s.block as u8,
                         blocks: s.picture.blocks.len() as u8,
                     };
@@ -711,15 +575,17 @@ impl Stream {
     }
 
     fn report(&mut self, now: u64, report: Report) {
-        let at = self.at(now);
         match report {
             Report::Progress(frame) => self.latest_seen = self.latest_seen.max(frame),
-            Report::Status(status, keyframe) => self.status(&status, keyframe, now),
+            Report::Status(status, keyframe) => {
+                if let Some((from, to)) = self.control.status(now, &status, keyframe) {
+                    self.trace
+                        .decisions
+                        .log(now, format_args!("fec {from} {to}"));
+                }
+            }
             Report::Lost(first, last) => {
-                let host = &mut self.host;
-                let network = host.loss.network_request(at);
-                let (from, to) = (u64::from(first), u64::from(last));
-                host.link.rate.on_invalidation(from, to, network, at);
+                self.control.invalidated(now, first, last);
                 // As `ltr.rs` answers: a repair on its way is enough, and a loss right after a
                 // keyframe leaves no older picture to predict from.
                 if last >= self.repaired {
@@ -727,113 +593,27 @@ impl Stream {
                         self.repair_due = true;
                     } else {
                         self.keyframe_due = true;
-                        if let Some(latched) = host.loss.requested(at) {
-                            self.latched(latched, at);
-                        }
+                        self.control.keyframe_requested(now);
                     }
                 }
             }
-            Report::Arrivals(packets) => self.host.congestion.on_packets(now, &packets),
-        }
-    }
-
-    fn status(&mut self, status: &Status, keyframe: bool, now: u64) {
-        let (at, period) = (self.at(now), self.period);
-        let last = self.last_begun.unwrap_or(0);
-        let failed = status.received_data + status.received_parity < status.data;
-        let host = &mut self.host;
-        let network = failed && host.loss.network_loss(status.frame, at);
-        let latched = failed
-            .then(|| host.loss.unrecoverable(status.frame, last, period, at))
-            .flatten();
-        // Match Session::link_status_parsed even during the first keyframe's grace period.
-        let startup_loss = failed && !network && host.loss.startup_window(at);
-        host.link.rate.on_status(status, at);
-        if (network || startup_loss) && host.link.rate.frame_lost(status) {
-            if startup_loss {
-                host.link.rate.on_startup_loss(status, at);
-            } else {
-                host.link.rate.on_unrecoverable(status.frame, keyframe, at);
-            }
-        }
-        if let Some(latched) = latched {
-            self.latched(latched, at);
-        }
-        let host = &mut self.host;
-        let sent = self.traffic.packets;
-        if failed && let Some((from, to)) = host.fec.on_unrecoverable(status.frame, at, sent) {
-            self.trace
-                .decisions
-                .log(now, format_args!("fec {from} {to}"));
-        }
-        let block = if failed {
-            Block::Unrecoverable
-        } else if status.received_data < status.data {
-            Block::Recovered {
-                lost: status.data - status.received_data,
-                data: status.data,
-            }
-        } else {
-            Block::Clean
-        };
-        host.pacing
-            .on_block_kind(status.frame, last, period, block, keyframe);
-    }
-
-    /// Losses slowed the stream.
-    fn latched(&mut self, latched: Latched, at: Instant) {
-        let (host, last) = (&mut self.host, self.last_begun.unwrap_or(0));
-        host.link
-            .rate
-            .on_latch(at, host.was_fast, !latched.confirmed);
-        if latched.kind == LatchKind::Sustained
-            && !latched.host_only
-            && self.cfg.reports
-            && !(self.cfg.wireless || self.cfg.away)
-        {
-            // Losses went on: the send speed is measured from here, as on Wi-Fi.
-            let pace = (host.last_pace > 0).then_some(host.last_pace);
-            if !host.automatic {
-                host.pacing = AdaptivePacing::new_after_loss(Some(last), pace);
-                host.automatic = true;
-                host.seeded = false;
-            } else if host.pacing.confirm_remembered_loss(Some(last), pace) {
-                host.seeded = false;
-            }
-            host.pacing.set_fec_percent(host.fec.percent());
+            Report::Arrivals(packets) => self.control.congestion.on_packets(now, &packets),
         }
     }
 
     /// The control loop's pass over the controllers.
     fn tick(&mut self, now: u64) {
-        let (at, period, trace) = (self.at(now), self.period, &mut self.trace);
         let rtt = Duration::from_millis(self.rtt_ms.unwrap_or(0));
-        let host = &mut self.host;
-        if let Some((from, to)) = host.fec.tick(at, self.traffic.packets) {
+        let changes = self.control.tick(now, rtt);
+        let trace = &mut self.trace;
+        if let Some((from, to)) = changes.fec {
             trace.decisions.log(now, format_args!("fec {from} {to}"));
         }
-        let fec = host.fec.percent();
-        let current = host.kbps;
-        host.pacing.set_fec_percent(fec);
-        let last = self.last_begun;
-        if let Some(step) = host
-            .pacing
-            .tick_step(at, self.traffic, last, period, current, rtt)
-        {
+        if let Some(step) = changes.pacing {
             let to = step.new_bps / 1_000;
             trace.decisions.log(now, format_args!("pace {to}"));
         }
-        let (frames, bytes) = (self.traffic.frames, self.traffic.bytes);
-        let busy = host
-            .link
-            .busy(at, frames, bytes, period, current, BYTE_SHARE);
-        // `Session::tick_link_rate`, then `Session::tick_congestion`.
-        let held = host.congestion.link_wanted;
-        let held = held.is_some_and(|wanted| current < wanted);
-        host.link.rate.set_probe_capped(held);
-        let target = host.link.rate.tick(at, rtt, fec, period, current, busy);
-        host.kbps = target.unwrap_or(self.cfg.requested_kbps);
-        if let Some(change) = host.link.rate.take_change() {
+        if let Some(change) = changes.link {
             use link_rate::ChangeKind;
             match change.kind {
                 ChangeKind::StepDown | ChangeKind::Floor => trace.cuts += 1,
@@ -844,30 +624,13 @@ impl Stream {
             let (kind, to) = (change.kind, change.to_kbps);
             trace.decisions.log(now, format_args!("lr {kind:?} {to}"));
         }
-        if host.congestion.active() {
-            host.congestion.link_wanted = target;
-            host.kbps = host.congestion.combine(current);
-            let (source, running) = (
-                host.link.source_share(),
-                host.encoder_kbps(self.cfg.requested_kbps),
-            );
-            let (congestion, before) = (&mut host.congestion, host.kbps);
-            host.congestion_bps = congestion.tick(now, rtt, fec, period, source, running);
-            host.kbps = congestion.combine(before);
-            if target.is_some_and(|wanted| host.kbps < wanted)
-                && let Some(previous) = host.link.rate.cap_probe(at, fec, period)
-            {
-                congestion.link_wanted = Some(previous);
-                host.kbps = congestion.combine(before);
+        if let Some(change) = changes.congestion {
+            use congestion::ChangeKind;
+            if matches!(change.kind, ChangeKind::Overuse | ChangeKind::Loss) {
+                trace.cuts += 1;
             }
-            if let Some(change) = congestion.take_change() {
-                use congestion::ChangeKind;
-                if matches!(change.kind, ChangeKind::Overuse | ChangeKind::Loss) {
-                    trace.cuts += 1;
-                }
-                let (kind, to) = (change.kind, change.to_bps / 1_000);
-                trace.decisions.log(now, format_args!("cc {kind:?} {to}"));
-            }
+            let (kind, to) = (change.kind, change.to_bps / 1_000);
+            trace.decisions.log(now, format_args!("cc {kind:?} {to}"));
         }
     }
 }

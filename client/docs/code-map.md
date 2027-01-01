@@ -46,6 +46,7 @@ Most features keep one name everywhere: `quick_suspend`, `dvr`, `party_audio`, `
 | Native QUIC connection | `protocol/native/src/lib.rs` shared with Rubylight. Loopback tests in `rubylight-native`. |
 | Input | `protocol/engine/src/input/`; `gamestream/src/input/repeat.rs` repeats what the host has not confirmed (0x5554), with both ends in `protocol/core/src/input_repeat.rs`: test `cargo --client -- nextest run -p rubylight-protocol -p nightjar-core -p nightjar-engine -p nightjar-gamestream -E 'test(repeat) + test(input_loss)'` |
 | Physical monitor privacy curtain | `protocol/policy/src/privacy_curtain.rs`, `protocol/native-api/src/privacy_curtain.rs`, `GameHostActionsTest` |
+| Native send order, upload and USB windows | `protocol/wire/src/native_budget.rs`, shared with the host. Test `native_budget` in `rubylight-wire`. |
 | Native API, files | `protocol/engine/src/http/native.rs`, one `native_*.rs` per feature beside it |
 | Leave and restore PC, Quit game | `protocol/native-api/src/session.rs` defines the launch target. `HostClient::session_action_for` in `protocol/engine/src/http/native.rs` sends it. Check `protocol/client/tests/http_api/native_api.rs` and Android's `NvConnectionNativeActionsTest`. |
 

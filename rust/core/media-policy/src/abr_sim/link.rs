@@ -50,6 +50,8 @@ pub(super) struct LinkCfg {
     pub bundle_us: u64,
     /// A 5G cell sends it ([`Link::through_cell`]).
     pub cell: bool,
+    /// Stop both loss processes at this time.
+    pub loss_until_us: u64,
     /// Independent packet loss.
     pub loss_ppm: u32,
     /// Gilbert-Elliott, stepped per packet: odds to enter and leave the bad state, and the
@@ -84,6 +86,7 @@ impl Default for LinkCfg {
             strays_us: 0,
             bundle_us: 1,
             cell: false,
+            loss_until_us: u64::MAX,
             loss_ppm: 0,
             burst_in_ppm: 0,
             burst_out_ppm: 500_000,
@@ -342,12 +345,8 @@ impl Link {
         self.through_us
     }
 
-    /// Offer one packet of `bytes` at `t_us`. Offers must come in time order.
-    pub(super) fn offer(&mut self, t_us: u64, bytes: u64) -> Fate {
-        self.admit_cross(t_us);
-        if !self.enqueue(t_us, bytes) {
-            return Fate::Refused;
-        }
+    /// Also used by the native simulator to pair the same erasures across file loads.
+    pub(super) fn loses(&mut self) -> bool {
         let random = self.cfg.loss_ppm > 0 && self.rng.chance_ppm(self.cfg.loss_ppm);
         let burst = if self.cfg.burst_in_ppm > 0 {
             self.ge_bad = if self.ge_bad {
@@ -359,7 +358,22 @@ impl Link {
         } else {
             false
         };
-        if random || burst {
+        random || burst
+    }
+
+    /// Offer one packet of `bytes` at `t_us`. Offers must come in time order.
+    pub(super) fn offer(&mut self, t_us: u64, bytes: u64) -> Fate {
+        self.offer_with(t_us, bytes, None)
+    }
+
+    /// An independent sequence of erasures lets paired runs share their
+    /// media loss draws even when one has extra bulk packets.
+    pub(super) fn offer_with(&mut self, t_us: u64, bytes: u64, loss: Option<&mut Link>) -> Fate {
+        self.admit_cross(t_us);
+        if !self.enqueue(t_us, bytes) {
+            return Fate::Refused;
+        }
+        if t_us < self.cfg.loss_until_us && loss.unwrap_or(self).loses() {
             Fate::Lost
         } else {
             let left = if self.cfg.cell {

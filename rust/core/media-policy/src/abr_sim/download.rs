@@ -133,6 +133,19 @@ impl Download {
 
     /// Sends what the window allows, ten packets at most, and comes back for the rest.
     pub(super) fn send(&mut self, now_us: u64, who: Who, link: &mut Link, agenda: &mut Agenda) {
+        self.send_with(now_us, who, link, agenda, None);
+    }
+
+    /// When comparing the same pictures beside different file senders,
+    /// keep the file's loss draws independent of those for media.
+    pub(super) fn send_with(
+        &mut self,
+        now_us: u64,
+        who: Who,
+        link: &mut Link,
+        agenda: &mut Agenda,
+        mut loss: Option<&mut Link>,
+    ) {
         let mut burst = 0;
         while (self.flying + 1) * 1_000 <= self.window {
             if burst == 10 {
@@ -141,7 +154,7 @@ impl Download {
             }
             burst += 1;
             self.flying += 1;
-            let (due, what) = match link.offer(now_us, PACKET) {
+            let (due, what) = match link.offer_with(now_us, PACKET, loss.as_deref_mut()) {
                 Fate::Arrived(us) => (us + PATH_US, Heard::Arrived(now_us)),
                 // Later packets, which waited in the same queue, tell of the gap.
                 Fate::Lost | Fate::Refused => (

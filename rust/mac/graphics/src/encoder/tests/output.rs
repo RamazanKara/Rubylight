@@ -367,6 +367,11 @@ fn only_streams_that_macos_would_slow_down_are_hurried() {
     assert_eq!(hurried(1, 1280, 720, 120), Some(240.));
     let capped = hurried(0, 1728, 1080, 126).unwrap();
     assert!((240. ..250.).contains(&capped), "{capped}");
+    // Where macOS gives no picture at the high rate, every later session expects the former one.
+    plan::expect_fast(false);
+    let former = hurried(1, 2560, 1440, 120);
+    plan::expect_fast(true);
+    assert_eq!(former, Some(240.));
 }
 
 #[test]

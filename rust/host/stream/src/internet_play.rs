@@ -291,8 +291,8 @@ pub fn console_status(h: &Shared) -> Result<Value> {
     }))
 }
 
-pub(crate) fn ports(config: &Config, native_play: Option<u16>) -> Result<Ports> {
-    let ports = config.ports()?;
+fn ports(started: &Config, config: &Config, native_play: Option<u16>) -> Result<Ports> {
+    let ports = started.ports()?;
     Ok(Ports {
         http: ports.http,
         https: ports.https,
@@ -552,9 +552,15 @@ pub(crate) fn wait_for_stun(max_wait: Duration) {
     }
 }
 
-pub(crate) fn hints(config: &Config, native_play: Option<u16>) -> Result<Hints> {
+// Port edits take effect on restart. A failed Play lease belongs to the socket
+// that actually bound, even after the console has saved another base port.
+fn running_ports(h: &Shared, config: &Config) -> Result<Ports> {
+    ports(&h.started_config, config, h.native_play_port())
+}
+
+pub(crate) fn hints(h: &Shared, config: &Config) -> Result<Hints> {
     let status = service().map(|service| (service.session(), service.status()));
-    let ports = ports(config, native_play)?;
+    let ports = running_ports(h, config)?;
     Ok(Hints {
         ports,
         session: status.as_ref().map(|(session, _)| *session),
@@ -696,8 +702,7 @@ pub fn describe(h: &Shared, certificate: &str) -> Result<Value> {
         ensure(h);
     }
     let on = enabled(&config) || invited;
-    let native_play = h.native_play_port();
-    let ports = ports(&config, native_play)?;
+    let ports = running_ports(h, &config)?;
     let mapping = mapping();
     let mut answer = json!({
         "version": VERSION,
@@ -711,7 +716,7 @@ pub fn describe(h: &Shared, certificate: &str) -> Result<Value> {
         "ports": ports_json(ports),
     });
     if ports.native {
-        answer["nativeMappedPort"] = json!(native_mapped_port(&mapping, native_play));
+        answer["nativeMappedPort"] = json!(native_mapped_port(&mapping, Some(ports.https)));
     }
     if on {
         answer["secret"] = Value::String(hex::encode(secret(h, certificate)?));
@@ -882,7 +887,7 @@ pub fn start(h: Shared, bind: IpAddr) -> Option<InternetPlay> {
         traverse::overlay::set_enabled(false);
         return None;
     }
-    if let Ok(ports) = ports(&h.config_snapshot(), None) {
+    if let Ok(ports) = ports(&h.started_config, &h.config_snapshot(), None) {
         let host = std::sync::Arc::downgrade(&h);
         let (address, _) = own_address(bind, crate::network::listens_ipv4(bind));
         if address.is_ipv6() {
@@ -924,7 +929,7 @@ pub(crate) fn ensure(h: &Shared) {
         return;
     }
     let config = h.config_snapshot();
-    let ports = match ports(&config, None) {
+    let ports = match ports(&h.started_config, &config, None) {
         Ok(ports) => ports,
         Err(error) => {
             tracing::warn!(error = %format!("{error:#}"), "Play over the internet could not read the ports");

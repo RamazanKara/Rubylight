@@ -561,6 +561,28 @@ mod tests {
     }
 
     #[test]
+    fn native_duplicates_of_the_mapping_flag_disable_direct_and_pending_hints() {
+        let old = r#"{"networks":[{"id":"a","address":"192.0.2.1:47998"}]}"#;
+        for first in ["false", "null"] {
+            let flags = format!(r#""nativeMappedPort":{first},"nativeMappedPort":true"#);
+            let raw = REPLY
+                .replace(
+                    r#""version":1"#,
+                    &format!(r#""version":1,"networksPending":true,{flags}"#),
+                )
+                .replace(r#""http":47989"#, r#""native":47984,"http":47989"#);
+            let merged = merge_pending_with(Some(old), raw.clone(), true);
+            assert!(merged.contains(r#""networks":["#));
+            assert!(!merged.contains("native"));
+            for text in [raw, merged] {
+                let read = InternetPlay::parse_with(&text, true).unwrap();
+                assert!(!read.ports.native && !read.native_mapped_port);
+                assert!(read.mapped_ports);
+            }
+        }
+    }
+
+    #[test]
     fn native_duplicates_stay_unavailable_after_a_pending_network_merge() {
         let old = r#"{"networks":[{"id":"a","address":"192.0.2.1:47998"}]}"#;
         for extra in [

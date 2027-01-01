@@ -224,6 +224,8 @@ struct DeviceState {
     tag: [u8; 8],
     /// Window, time, endpoints and Play hint of the last confirmed publication.
     published: Option<(u64, Millis, Vec<SocketAddr>, bool)>,
+    #[cfg(test)]
+    published_payload: Option<Vec<u8>>,
     publish_retry_at: Option<Millis>,
     publish_failures: u32,
     last_poll: Option<Millis>,
@@ -492,6 +494,8 @@ impl HostService {
                         keys,
                         tag,
                         published: None,
+                        #[cfg(test)]
+                        published_payload: None,
                         publish_retry_at: None,
                         publish_failures: 0,
                         last_poll: None,

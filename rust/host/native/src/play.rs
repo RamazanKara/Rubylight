@@ -23,11 +23,11 @@ fn reserved(h: &Shared, port: u16, work: Option<u16>) -> Option<&'static str> {
             return Some("WebRTC media");
         }
         if (1..=MAX_GUESTS).contains(&port.saturating_sub(media)) {
-            return Some("a WebRTC guest seat");
+            return Some("WebRTC guest seat");
         }
     }
     if config.dsu_server_port() == Some(port) {
-        return Some("controller motion");
+        return Some("Controller motion");
     }
     (work == Some(port)).then_some("Work")
 }
@@ -44,6 +44,10 @@ pub fn start_play(
         .filter(|p| p.enabled)
         .map(|p| p.port);
     start_on(h, bind, port, work, router)
+}
+
+fn port_taken(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::AddrInUse || cfg!(windows) && error.raw_os_error() == Some(10013)
 }
 
 fn start_on(
@@ -65,10 +69,7 @@ fn start_on(
     let socket = match network::udp((bind, port).into()) {
         Ok(socket) => socket,
         Err(error) => {
-            let message = if error
-                .downcast_ref::<io::Error>()
-                .is_some_and(|e| e.kind() == io::ErrorKind::AddrInUse)
-            {
+            let message = if error.downcast_ref::<io::Error>().is_some_and(port_taken) {
                 native_port_taken(port, &error.to_string())
             } else {
                 format!("Nightjar's own connection could not listen on UDP port {port}: {error}.")
@@ -88,19 +89,19 @@ fn start_on(
 }
 
 /// Owned by the accept thread, including when it exits before the server drops its handle.
-pub(super) struct Listening(Shared);
+pub(super) struct Listening(Shared, u16);
 
 impl Listening {
     pub(super) fn ready(h: Shared, port: u16) -> Self {
         h.warnings.clear(NATIVE_PORT);
-        h.record_native_play_bind(Some(port));
-        Self(h)
+        h.record_native_play_bind(port);
+        Self(h, port)
     }
 }
 
 impl Drop for Listening {
     fn drop(&mut self) {
-        self.0.record_native_play_bind(None);
+        self.0.withdraw_native_play_bind(self.1);
     }
 }
 
@@ -124,6 +125,32 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(2), h.guest_net.mapping_changed())
             .await
             .expect("lease loop was not notified");
+    }
+
+    #[test]
+    fn native_play_reserved_or_busy_port_gets_base_port_guidance() {
+        assert!(port_taken(&io::Error::from(io::ErrorKind::AddrInUse)));
+        assert_eq!(
+            port_taken(&io::Error::from_raw_os_error(10013)),
+            cfg!(windows)
+        );
+        assert!(!port_taken(&io::Error::from(
+            io::ErrorKind::AddrNotAvailable
+        )));
+    }
+
+    #[tokio::test]
+    async fn native_play_old_listener_cannot_withdraw_a_replacement() {
+        let f = Fixture::new();
+        let old = Listening::ready(f.host.clone(), 47984);
+        mapping_changed(&f.host).await;
+        let new = Listening::ready(f.host.clone(), 48984);
+        mapping_changed(&f.host).await;
+        drop(old);
+        assert_eq!(f.host.native_play_port(), Some(48984));
+        drop(new);
+        mapping_changed(&f.host).await;
+        assert_eq!(f.host.native_play_port(), None);
     }
 
     #[tokio::test]

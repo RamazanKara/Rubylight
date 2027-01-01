@@ -382,12 +382,20 @@ impl Host {
 
     /// The configured Play accept thread owns this value from readiness through exit.
     /// The router loop's notification retains a permit even during a renewal.
-    pub fn record_native_play_bind(&self, port: Option<u16>) {
-        let port = port.unwrap_or_default();
+    pub fn record_native_play_bind(&self, port: u16) {
+        use std::sync::atomic::Ordering;
+        if self.native_play_port.swap(port, Ordering::AcqRel) != port {
+            self.guest_net.notify_mapping_changed();
+        }
+    }
+
+    /// An older accept thread can unwind after a replacement has already started.
+    pub fn withdraw_native_play_bind(&self, port: u16) {
+        use std::sync::atomic::Ordering;
         if self
             .native_play_port
-            .swap(port, std::sync::atomic::Ordering::AcqRel)
-            != port
+            .compare_exchange(port, 0, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
         {
             self.guest_net.notify_mapping_changed();
         }

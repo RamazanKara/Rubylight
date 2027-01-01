@@ -539,7 +539,7 @@ fn native_port_in_internet_play_records_requires_bound_matching_port() {
     for (cfg, expected_native) in [("", 47984u16), ("port = 48989\n", 48984u16)] {
         let config = Config::parse(cfg).unwrap();
         // Unbound (None) never advertises native even when the gate is on.
-        let unbound = ports(&config, None).unwrap();
+        let unbound = ports(&config, &config, None).unwrap();
         assert!(!unbound.native);
         assert!(ports_json(unbound).get("native").is_none());
         if cfg.is_empty() {
@@ -551,12 +551,12 @@ fn native_port_in_internet_play_records_requires_bound_matching_port() {
         }
 
         // Mismatched port is ignored.
-        let mismatch = ports(&config, Some(12345)).unwrap();
+        let mismatch = ports(&config, &config, Some(12345)).unwrap();
         assert!(!mismatch.native);
         assert!(ports_json(mismatch).get("native").is_none());
 
         // Bound matching port advertises native at base - 5.
-        let bound = ports(&config, Some(expected_native)).unwrap();
+        let bound = ports(&config, &config, Some(expected_native)).unwrap();
         assert!(bound.native);
         assert_eq!(ports_json(bound)["native"], json!(expected_native));
     }
@@ -609,6 +609,25 @@ fn failed_or_renumbered_native_udp_does_not_hide_moonlight_route() {
         }],
         ..Default::default()
     };
+    let fixture = crate::state::test_support::Fixture::new();
+    let h = &fixture.host;
+    h.record_native_play_bind(47984);
+    h.config
+        .write()
+        .unwrap()
+        .values
+        .insert("port".into(), "48989".into());
+    assert_eq!(h.config_snapshot().ports().unwrap().https, 48984);
+    h.config
+        .write()
+        .unwrap()
+        .values
+        .insert("stream_mic".into(), "false".into());
+    let running = running_ports(h, &h.config_snapshot()).unwrap();
+    assert_eq!(running.mic, 0);
+    assert_eq!(running.https, 47984);
+    assert!(running.native);
+    assert!(mapped_ports(&refused, running.https));
     assert!(mapped_ports(&refused, 47984));
     assert!(!native_mapped_port(&refused, Some(47984)));
     assert_eq!(refused.failed.len(), 1);

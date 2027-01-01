@@ -94,6 +94,11 @@ fn native_play_changes_republish_without_changing_the_rendezvous() {
             .is_some(),
             "no publication after port changed to {port}"
         );
+        let devices = host.shared.devices.lock().unwrap();
+        let bytes = devices[0].published_payload.as_deref().unwrap();
+        let record = Record::decode_with(bytes, true).unwrap();
+        assert_eq!(record.ports.unwrap().native, expected);
+        assert_eq!(record.session, host.shared.session);
     }
     host.stop();
 }

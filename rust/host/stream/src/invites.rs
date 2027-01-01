@@ -130,7 +130,7 @@ fn link(
 ) -> Result<(String, bool)> {
     use sha2::Digest;
     let config = h.config_snapshot();
-    let hints = crate::internet_play::hints(&config, h.native_play_port())?;
+    let hints = crate::internet_play::hints(h, &config)?;
     let has_fallback = !hints.ipv6.is_empty() || hints.mapped_ports || !hints.lan_ipv4.is_empty();
     let p = hints.ports;
     let uri = InviteUri {

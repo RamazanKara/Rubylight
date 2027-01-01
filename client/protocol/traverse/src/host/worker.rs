@@ -320,6 +320,12 @@ impl HostService {
             if let Some(state) = devices.iter_mut().find(|state| state.device.id == id) {
                 if confirmed > 0 {
                     state.published = Some((window, now, public.clone(), ports.native));
+                    #[cfg(test)]
+                    {
+                        // Exercise the announced record with the wire feature enabled
+                        // without ever enabling it for the running service.
+                        state.published_payload = Some(record.encode_with(true));
+                    }
                     state.publish_retry_at = None;
                     state.publish_failures = 0;
                 } else {

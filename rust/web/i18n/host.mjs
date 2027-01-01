@@ -10,6 +10,7 @@ const RUST = process.env.RUBYLIGHT_RUST_SOURCES || fileURLToPath(new URL('../../
 
 /** Where the words of the console's API come from. Nightjar's API and log lines are not shown here. */
 const PLACES = [
+  'host/native/src/play.rs',
   'host/web/src/web.rs', 'host/web/src/web', 'host/stream/src/web_sessions.rs',
   'host/webrtc/src/guests.rs', 'host/webrtc/src/guests', 'host/webrtc/src/workstation.rs',
   'host/webrtc/src/session/actor.rs', 'host/webrtc/src/server',

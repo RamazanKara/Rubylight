@@ -7,7 +7,10 @@ mod rate;
 mod setup;
 mod socket;
 use super::{CONNECT, addresses, greet, identity, retryable, route};
-use nightjar_engine::http::{Client, page::Peer, transport};
+use nightjar_engine::{
+    http::{Client, page::Peer, transport},
+    session::error,
+};
 pub use pipeline::{Playback, Source, Started};
 use rubylight_native::{
     Connection, Identity, Request, Stream, client_config, endpoint,
@@ -30,8 +33,8 @@ use std::{
     io,
     net::{SocketAddr, UdpSocket},
     sync::{
-        Arc, Mutex, RwLock,
-        atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering},
+        Arc, Mutex, OnceLock, RwLock,
+        atomic::{AtomicU16, AtomicU32, Ordering},
         mpsc,
     },
     time::Duration,
@@ -235,6 +238,18 @@ struct Active {
 }
 
 impl Active {
+    fn concerns(&self, what: u8, id: u32) -> bool {
+        match what {
+            record::target::DEVICE => id == 0,
+            record::target::ATTACHMENT => id == self.answer.attachment.id,
+            record::target::TRACK => {
+                id == u32::from(self.answer.tracks.pictures[0].track.id)
+                    || id == u32::from(self.answer.tracks.sounds[0].track.id)
+            }
+            _ => false,
+        }
+    }
+
     fn new(connection: Connection, sockets: Arc<Sockets>, answer: Answer) -> Arc<Self> {
         let video = answer.tracks.pictures[0];
         let audio = answer.tracks.sounds[0];
@@ -256,7 +271,7 @@ fn sound_id(epoch: u16, format: u8) -> u32 {
 
 struct Live {
     pub active: RwLock<Arc<Active>>,
-    pub ended: AtomicBool,
+    termination: OnceLock<i32>,
     rate_change: bool,
 }
 
@@ -309,7 +324,7 @@ impl Play {
                                 open.sockets.clone(),
                                 answer,
                             )),
-                            ended: AtomicBool::new(false),
+                            termination: OnceLock::new(),
                             rate_change: launch.options.rate_change == Some(true),
                         });
                         Ok((open, live))
@@ -318,9 +333,9 @@ impl Play {
                     match started {
                         Ok((open, live)) => {
                             let _ = ready.send(Ok(live.clone()));
-                            drive(dial, open, &live, pause, requests).await;
+                            let reason = drive(dial, open, &live, pause, requests).await;
                             live.current().sockets.stop();
-                            live.ended.store(true, Ordering::Release);
+                            let _ = live.termination.set(reason);
                         }
                         Err(error) => {
                             let _ = ready.send(Err(error));
@@ -338,7 +353,7 @@ impl Play {
     }
 
     pub fn ended(&self) -> bool {
-        self.live.ended.load(Ordering::Acquire)
+        self.live.termination.get().is_some()
     }
     pub fn answer(&self) -> Answer {
         self.live.current().answer.clone()
@@ -386,10 +401,10 @@ async fn drive(
     live: &Live,
     mut pause: watch::Receiver<bool>,
     mut plans: Plans,
-) {
+) -> i32 {
     loop {
         let Ok((mut reader, mut writer)) = open.urgent.split_urgent() else {
-            return;
+            return error::HOST_FAILED;
         };
         let mut buf = vec![];
         let (reject, mut rejections) = tokio::sync::mpsc::channel(8);
@@ -399,9 +414,20 @@ async fn drive(
                     let incoming = reader.read_record(&mut buf).await?;
                     let active = live.current();
                     match Urgent::decode(incoming) {
-                        Some(
-                            Urgent::Revoke { .. } | Urgent::Stop { .. } | Urgent::TrackEnded { .. },
-                        ) => return Ok::<(), io::Error>(()),
+                        Some(Urgent::Revoke { what, id, .. } | Urgent::Stop { what, id })
+                            if active.concerns(what, id) =>
+                        {
+                            return Ok::<_, io::Error>(error::GRACEFUL);
+                        }
+                        Some(Urgent::TrackEnded { track, reason })
+                            if active.concerns(record::target::TRACK, track.into()) =>
+                        {
+                            return Ok(if reason == record::reason::ENCODER {
+                                error::HOST_FAILED
+                            } else {
+                                error::GRACEFUL
+                            });
+                        }
                         Some(
                             Urgent::TrackReady {
                                 track,
@@ -464,17 +490,20 @@ async fn drive(
                 }
             }
         };
-        let retry = tokio::select! {
+        // A takeover, a refusal or a deliberate stop must also stop the
+        // app's recovery loop. DISCONNECTED there would start a fresh launch.
+        let closed = |e| (!retryable(e)).then_some(error::GRACEFUL);
+        let reason = tokio::select! {
             biased;
-            _ = command => false,
-            _ = planning => false,
-            error = open.connection.closed() => retryable(error),
-            result = listen => result.is_err() && open.connection.close_reason().is_some_and(retryable),
+            result = command => result.map_or_else(|_| open.connection.close_reason().and_then(closed), |_| Some(error::GRACEFUL)),
+            _ = planning => Some(error::GRACEFUL),
+            error = open.connection.closed() => closed(error),
+            result = listen => result.map_or_else(|_| open.connection.close_reason().and_then(closed), Some),
         };
         open.sockets.stop();
         let old = live.current();
         let attachment = old.answer.attachment;
-        if !retry {
+        if let Some(reason) = reason {
             if pause.has_changed().is_err() {
                 let end = change(
                     &open.connection,
@@ -485,7 +514,7 @@ async fn drive(
             }
             open.connection.close(close::DONE);
             let _ = timeout(Duration::from_millis(250), open.endpoint.wait_idle()).await;
-            return;
+            return reason;
         }
         let reconnect = async {
             let next = dial.connect(&old.answer.plan).await?;
@@ -507,8 +536,13 @@ async fn drive(
             Ok(next)
         };
         tokio::select! {
-            next = reconnect => match next { Ok(next) => open=next, Err(_) => return },
-            _ = async { while pause.changed().await.is_ok() {} } => return,
+            next = reconnect => match next {
+                Ok(next) => open=next,
+                Err(Failure::Offline) => return error::DISCONNECTED,
+                Err(Failure::Stale | Failure::Refused(..)) => return error::GRACEFUL,
+                Err(Failure::Invalid | Failure::Unknown) => return error::HOST_FAILED,
+            },
+            _ = async { while pause.changed().await.is_ok() {} } => return error::GRACEFUL,
         }
     }
 }

@@ -221,6 +221,25 @@ async fn play_returns_only_to_its_attachment_and_stops_on_takeover() {
             serde_json::from_slice::<Attachment>(&returning.json).unwrap(),
             answer(2).attachment
         );
+        struct Termination(mpsc::Sender<i32>);
+        impl Listener for Termination {
+            fn connection_terminated(&self, code: i32) {
+                self.0.try_send(code).unwrap();
+            }
+        }
+        let (tx, mut terminated) = mpsc::channel(1);
+        let session = Arc::new(Shared::new(Arc::new(Termination(tx)), false, false));
+        let (output, _rx) = mpsc::channel(1);
+        let started = play
+            .start_media(
+                SessionConfig::default(),
+                Box::new(Output(output.clone())),
+                Box::new(Output(output)),
+                session.clone(),
+                Arc::new(AudioShared::default()),
+            )
+            .unwrap();
+        session.started();
         let refusal = api::Refusal {
             reason: api::Reason::Moved,
             message: "moved".into(),
@@ -236,7 +255,11 @@ async fn play_returns_only_to_its_attachment_and_stops_on_takeover() {
         )
         .await
         .unwrap();
-        until(|| play.ended()).await;
+        assert_eq!(
+            terminated.recv().await,
+            Some(nightjar_engine::session::error::GRACEFUL)
+        );
+        assert!(started.playback.play.ended());
         assert!(
             timeout(Duration::from_millis(100), server.accept())
                 .await

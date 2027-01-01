@@ -251,7 +251,7 @@ fn receive(
     } else {
         config.first_video_wait
     };
-    while !shared.stopping.load(Ordering::Acquire) && !live.ended.load(Ordering::Acquire) {
+    while !shared.stopping.load(Ordering::Acquire) && live.termination.get().is_none() {
         let active = live.current();
         let sockets = &active.sockets;
         let track = active.answer.tracks.pictures[0].track;
@@ -269,7 +269,7 @@ fn receive(
         let mut batch =
             BatchReceiver::new(&sockets.pictures, MAX_DATAGRAM, config.receive_coalescing);
         while !shared.stopping.load(Ordering::Acquire)
-            && !live.ended.load(Ordering::Acquire)
+            && live.termination.get().is_none()
             && Arc::ptr_eq(&active, &live.current())
         {
             let count = batch.receive(&sockets.pictures)?;
@@ -343,8 +343,8 @@ fn receive(
             }
         }
     }
-    if live.ended.load(Ordering::Acquire) {
-        shared.terminate(error::DISCONNECTED);
+    if let Some(&reason) = live.termination.get() {
+        shared.terminate(reason);
     }
     Ok(())
 }

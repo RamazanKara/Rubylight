@@ -10,7 +10,7 @@ rust-version.workspace = true
 test-support = []
 
 [dependencies]
-nightjar-engine = { path = "../engine" }
+nightjar-engine = { path = "../engine", default-features = false }
 rubylight-protocol = { path = "../core" }
 rubylight-native-api = { path = "../native-api" }
 rubylight-native = { path = "../native" }

@@ -225,6 +225,10 @@ impl Injector {
         self.input.set_feedback_waker(waker)
     }
 
+    pub fn set_forward_rumble(&mut self, forward_rumble: bool) {
+        self.input.set_forward_rumble(forward_rumble)
+    }
+
     pub fn feedback_allowed(&self, kind: u16) -> bool {
         self.input.feedback_allowed(kind)
     }

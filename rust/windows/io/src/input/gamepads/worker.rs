@@ -68,6 +68,12 @@ impl Pads<WaitSource> for Gamepads {
     fn set_policy(&mut self, policy: Policy) -> Result<()> {
         Gamepads::set_policy(self, policy)
     }
+    fn set_haptics(&mut self, enabled: bool) {
+        Gamepads::set_haptics(self, enabled);
+    }
+    fn reset_feedback_state(&mut self) {
+        Gamepads::reset_feedback_state(self);
+    }
     fn apply(&mut self, event: &Event) -> Result<()> {
         let applied = Gamepads::apply(self, event);
         self.note(applied)

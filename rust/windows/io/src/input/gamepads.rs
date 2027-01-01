@@ -183,6 +183,8 @@ pub struct Gamepads {
     usb_stopped: Vec<u16>,
     /// A converted hit must stop even if the last USB controller left before its next poll.
     converted_stops: u16,
+    /// Mirrors the client's Haptics setting for converted DualSense actuator audio.
+    haptics_on: bool,
     /// The battery state and percentage each controller's client last reported. Clients report
     /// a change only, so a pad made later gets it from here ([`Gamepads::restore_battery`]).
     batteries: BTreeMap<u16, (u8, u8)>,
@@ -346,6 +348,15 @@ impl Gamepads {
                 .map_back_grips(buttons, left_trigger, right_trigger)
         }
     }
+    pub(super) fn set_haptics(&mut self, enabled: bool) {
+        self.haptics_on = enabled;
+    }
+    pub(super) fn reset_feedback_state(&mut self) {
+        for pad in self.dualsenses.values() {
+            pad.reset_feedback_state();
+        }
+        self.converted_stops = 0;
+    }
     pub(super) fn set_policy(
         &mut self,
         policy: butterpollo_input_policy::input_policy::Policy,
@@ -450,6 +461,7 @@ impl Gamepads {
             usb_lost_at: BTreeMap::new(),
             usb_stopped: Vec::new(),
             converted_stops: 0,
+            haptics_on: true,
             batteries: BTreeMap::new(),
             identities: BTreeMap::new(),
             warnings,

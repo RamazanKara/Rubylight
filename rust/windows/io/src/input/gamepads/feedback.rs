@@ -264,7 +264,7 @@ impl Gamepads {
         }
         for (id, pad) in &self.dualsenses {
             reports.extend(
-                pad.feedback_with_policy(&self.policy)
+                pad.feedback_with_policy(&self.policy, self.haptics_on)
                     .into_iter()
                     .map(|(kind, data)| (*id, kind, data)),
             );

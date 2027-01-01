@@ -52,7 +52,7 @@ pub struct DualSense {
     pending: u8,
     waveform: bool,
     fallback: rumble::Rumble,
-    noted_haptics: bool,
+    noted_haptics: Option<&'static str>,
     packetizer: haptics::Packetizer,
     pcm: haptics::Queue,
     speaker_packetizer: haptics::Packetizer,
@@ -100,7 +100,7 @@ impl DualSense {
             pending: 0,
             waveform: false,
             fallback: Default::default(),
-            noted_haptics: false,
+            noted_haptics: None,
             packetizer: Default::default(),
             pcm: Default::default(),
             speaker_packetizer: Default::default(),
@@ -187,7 +187,7 @@ impl DualSense {
     pub fn capabilities(&mut self, caps: u16) {
         let waveform = caps & haptics::CAPABILITY != 0;
         if waveform != self.waveform {
-            self.noted_haptics = false;
+            self.noted_haptics = None;
         }
         self.waveform = waveform;
         self.dual_touch = caps & 0x100 != 0;
@@ -247,9 +247,13 @@ impl DualSense {
         frames
     }
     pub fn suspend_audio(&mut self) {
-        self.noted_haptics = false;
+        self.noted_haptics = None;
         self.audio_flags = 0;
         self.clear_pcm();
+    }
+    pub fn reset_feedback_state(&mut self) {
+        self.noted_haptics = None;
+        self.fallback.reset_sent();
     }
     pub fn clear_pcm(&mut self) {
         self.fallback.clear();
@@ -506,8 +510,7 @@ impl DualSense {
         let (heard, fallback) =
             self.fallback
                 .poll(now, vibration && convert && !self.waveform, hid);
-        if heard && !self.noted_haptics {
-            self.noted_haptics = true;
+        if heard {
             let action = if !vibration {
                 "dropped (controller vibration off)"
             } else if !convert {
@@ -517,7 +520,10 @@ impl DualSense {
             } else {
                 "turned into rumble"
             };
-            tracing::info!(controller = self.client, action, "DualSense actuator audio");
+            if self.noted_haptics != Some(action) {
+                self.noted_haptics = Some(action);
+                tracing::info!(controller = self.client, action, "DualSense actuator audio");
+            }
         }
         if let Some(motors) = fallback {
             messages.push((0x010b, motors.to_vec()));

@@ -274,7 +274,7 @@ pub(in crate::stream) fn haptics_negotiated(
 #[derive(Default)]
 pub(in crate::stream) struct RumbleForwarded {
     running: [[bool; 2]; 16],
-    waveform_noted: u16,
+    waveform_noted: [Option<&'static str>; 16],
     /// Until when a tick (a short low rumble burst the couch menu asked
     /// for) still holds each controller's main motor, if it is ticking.
     tick_until: [Option<Instant>; 16],
@@ -287,16 +287,16 @@ const TICK_HOLD: std::time::Duration = std::time::Duration::from_millis(70);
 const TICK_STRENGTH: u8 = 28;
 
 impl RumbleForwarded {
-    fn note_waveform(&mut self, id: u16, samples: &[u8], action: &str) {
-        if id < 16
-            && self.waveform_noted & (1 << id) == 0
+    fn note_waveform(&mut self, id: u16, samples: &[u8], action: &'static str) {
+        if let Some(slot) = self.waveform_noted.get_mut(usize::from(id))
+            && *slot != Some(action)
             && samples
                 .as_chunks::<2>()
                 .0
                 .iter()
                 .any(|s| i16::from_le_bytes(*s).unsigned_abs() > 64)
         {
-            self.waveform_noted |= 1 << id;
+            *slot = Some(action);
             tracing::info!(controller = id, action, "DualSense actuator audio");
         }
     }

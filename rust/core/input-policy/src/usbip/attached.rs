@@ -223,6 +223,21 @@ impl<H: Importer, S: Slot> DualSensePad<H, S> {
             pad.iso(1, false, &samples, samples.len()).unwrap();
         });
     }
+    /// Feed 1 ms of 60 Hz actuator audio through the virtual USB endpoint.
+    #[cfg(any(test, feature = "test-internals"))]
+    pub fn actuator_wave(&self, ms: usize) {
+        use crate::usbip::Device;
+        let samples: Vec<u8> = (ms * 48..(ms + 1) * 48)
+            .flat_map(|i| {
+                let phase = i as f32 * std::f32::consts::TAU * 60. / 48_000.;
+                let s = (22_000. * phase.sin()) as i16;
+                [0i16, 0, s, s].into_iter().flat_map(i16::to_le_bytes)
+            })
+            .collect();
+        self.export.as_ref().unwrap().with(|pad| {
+            pad.iso(1, false, &samples, samples.len()).unwrap();
+        });
+    }
     /// The battery byte of the report Windows reads, asked for as its HID driver does.
     #[cfg(any(test, feature = "test-internals"))]
     pub fn battery(&self) -> u8 {
@@ -320,6 +335,7 @@ impl<H: Importer, S: Slot> DualSensePad<H, S> {
     pub fn feedback_with_policy(
         &self,
         policy: &crate::input_policy::Policy,
+        haptics_on: bool,
     ) -> Vec<(u16, Vec<u8>)> {
         self.export
             .as_ref()
@@ -327,12 +343,17 @@ impl<H: Importer, S: Slot> DualSensePad<H, S> {
                 e.with(|pad| {
                     pad.feedback_at(
                         std::time::Instant::now(),
-                        policy.forward_rumble,
+                        policy.forward_rumble && haptics_on,
                         policy.dualsense_rumble,
                     )
                 })
             })
             .unwrap_or_default()
+    }
+    pub fn reset_feedback_state(&self) {
+        if let Some(export) = &self.export {
+            export.with(DualSense::reset_feedback_state);
+        }
     }
     pub fn converting(&self) -> bool {
         self.export

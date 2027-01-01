@@ -631,7 +631,7 @@ impl Gamepads {
 
 /// A driver whose answers a test scripts, for the paths that only a real
 /// sleep can otherwise reach.
-fn scripted_pads() -> Gamepads {
+pub(super) fn scripted_pads() -> Gamepads {
     let mut pads = broken_pads();
     pads.profile = butterpollo_input_policy::input_policy::VHF_XBOX_SERIES;
     pads.available = 1 << (butterpollo_input_policy::input_policy::VHF_XBOX_SERIES - 1);

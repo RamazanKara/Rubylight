@@ -135,6 +135,7 @@ pub(super) fn run<D: Driver, P: Pads<D::Source>>(
     let mut polling = false;
     let mut known_controllers = 0u16;
     let mut synced_warnings_version = 0u64;
+    let mut haptics_on_synced: Option<bool> = None;
     let mut last_haptics_retained = u16::MAX;
     let mut last_audio_retained = u16::MAX;
     let mut events = VecDeque::new();
@@ -189,7 +190,11 @@ pub(super) fn run<D: Driver, P: Pads<D::Source>>(
                     || queue.policy.is_some()
                     || !queue.guide_overrides.is_empty()
                     || !queue.events.is_empty()
-                    || (pads.is_some() && shared.audio_input_pending.load(Ordering::Acquire))
+                    || (pads.is_some()
+                        && (shared.audio_input_pending.load(Ordering::Acquire)
+                            || shared.fresh.load(Ordering::Acquire)
+                            || haptics_on_synced
+                                != Some(shared.haptics_on.load(Ordering::Acquire))))
                 {
                     queued = queue.oldest.take();
                     let taken = queue.take_into(&mut events, &mut guides);
@@ -240,6 +245,7 @@ pub(super) fn run<D: Driver, P: Pads<D::Source>>(
             shared
                 .steam_pads
                 .store(pads_now.steam_pads(), Ordering::Release);
+            poll_at = Instant::now();
         }
         if policy_taken {
             let queue = shared.queue.lock().unwrap();
@@ -277,6 +283,7 @@ pub(super) fn run<D: Driver, P: Pads<D::Source>>(
         if forget_lost(shared, &mut pads, &mut losses, &mut retry, &poll) {
             (known_controllers, polling) = (0, false);
             synced_warnings_version = 0;
+            haptics_on_synced = None;
             last_haptics_retained = u16::MAX;
             last_audio_retained = u16::MAX;
             steam.retain(0);
@@ -295,9 +302,10 @@ pub(super) fn run<D: Driver, P: Pads<D::Source>>(
                 shared.warnings.lock().unwrap().clear(DRIVER_LOST);
             }
             losses.memory = memory;
-            // Pads kept from an earlier stream: the sign-in keyboard they started may have the
-            // scale of another layout.
+            // Pads kept from an earlier stream: reset converted rumble dedup and
+            // refresh any sign-in keyboard running at another scale.
             if let Some(pads_now) = &mut pads {
+                pads_now.reset_feedback_state();
                 pads_now.refresh_sign_in_keyboard();
             }
         }
@@ -323,6 +331,7 @@ pub(super) fn run<D: Driver, P: Pads<D::Source>>(
             // The controllers arrive again without waiting for input.
             pads = Some(opened);
             synced_warnings_version = 0;
+            haptics_on_synced = None;
             last_haptics_retained = u16::MAX;
             last_audio_retained = u16::MAX;
             for kept in std::mem::take(&mut setup).into_iter().rev() {
@@ -346,6 +355,7 @@ pub(super) fn run<D: Driver, P: Pads<D::Source>>(
                 opened.set_wake(Arc::clone(&attach_wake));
                 pads = Some(opened);
                 synced_warnings_version = 0;
+                haptics_on_synced = None;
                 last_haptics_retained = u16::MAX;
                 last_audio_retained = u16::MAX;
                 for kept in std::mem::take(&mut setup).into_iter().rev() {
@@ -362,6 +372,7 @@ pub(super) fn run<D: Driver, P: Pads<D::Source>>(
                 if forget_lost(shared, &mut pads, &mut losses, &mut retry, &poll) {
                     (known_controllers, polling) = (0, false);
                     synced_warnings_version = 0;
+                    haptics_on_synced = None;
                     last_haptics_retained = u16::MAX;
                     last_audio_retained = u16::MAX;
                     steam.retain(0);
@@ -395,6 +406,7 @@ pub(super) fn run<D: Driver, P: Pads<D::Source>>(
                 opened.set_wake(Arc::clone(&attach_wake));
                 pads = Some(opened);
                 synced_warnings_version = 0;
+                haptics_on_synced = None;
                 last_haptics_retained = u16::MAX;
                 last_audio_retained = u16::MAX;
                 if !setup.is_empty() {
@@ -455,6 +467,7 @@ pub(super) fn run<D: Driver, P: Pads<D::Source>>(
                 if forget_lost(shared, &mut pads, &mut losses, &mut retry, &poll) {
                     (known_controllers, polling) = (0, false);
                     synced_warnings_version = 0;
+                    haptics_on_synced = None;
                     last_haptics_retained = u16::MAX;
                     last_audio_retained = u16::MAX;
                     steam.retain(0);
@@ -564,6 +577,14 @@ pub(super) fn run<D: Driver, P: Pads<D::Source>>(
             keep_setup(&mut setup, &event);
         }
         let now = Instant::now();
+        if let Some(pads_now) = &mut pads {
+            let haptics_on = shared.haptics_on.load(Ordering::Acquire);
+            if haptics_on_synced != Some(haptics_on) {
+                pads_now.set_haptics(haptics_on);
+                haptics_on_synced = Some(haptics_on);
+                poll_at = now;
+            }
+        }
         if let Some(queued) = queued.take()
             && depth > 0
             && pads.is_some()
@@ -677,6 +698,7 @@ pub(super) fn run<D: Driver, P: Pads<D::Source>>(
         if forget_lost(shared, &mut pads, &mut losses, &mut retry, &poll) {
             (known_controllers, polling) = (0, false);
             synced_warnings_version = 0;
+            haptics_on_synced = None;
             last_haptics_retained = u16::MAX;
             last_audio_retained = u16::MAX;
             steam.retain(0);

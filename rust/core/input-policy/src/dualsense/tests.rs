@@ -771,3 +771,340 @@ fn waveform_pad_gets_original_actuator_bytes_and_no_converted_rumble() {
     assert_eq!(pad.take_pcm_at(start)[0].samples, expected);
     assert!(pad.take_feedback().is_empty());
 }
+
+fn motors_from(data: &[u8]) -> [u16; 2] {
+    [
+        u16::from_le_bytes([data[0], data[1]]),
+        u16::from_le_bytes([data[2], data[3]]),
+    ]
+}
+
+#[test]
+fn actuator_ramp_and_mixed_effects_stay_bounded() {
+    let start = Instant::now();
+    // 500 ms modulated ramp polled every 4 ms.
+    let mut pad = DualSense::new(0, 0);
+    let mut ramp_sent: Vec<(u64, [u16; 2])> = vec![];
+    for ms in 0..500u64 {
+        let at = start + Duration::from_millis(ms);
+        let amp = 2500. + 25_500. * (ms as f32 / 500.);
+        pad.fallback
+            .push(&actuator_packet(ms as usize, 60., amp, [1, 1]), at);
+        if ms % 4 == 3 {
+            for (kind, data) in pad.feedback_at(at, true, true) {
+                assert_eq!(kind, 0x010b);
+                let motors = motors_from(&data);
+                assert_eq!(motors[0] & 0x0fff, 0, "low step must be 0x1000: {motors:?}");
+                assert_eq!(
+                    motors[1] & 0x0fff,
+                    0,
+                    "high step must be 0x1000: {motors:?}"
+                );
+                if let Some(&(prev_ms, prev)) = ramp_sent.last()
+                    && prev != [0, 0]
+                    && motors != [0, 0]
+                    && ms - prev_ms < 32
+                {
+                    let louder = (0..2).any(|i| {
+                        motors[i] != 0 && (prev[i] == 0 || motors[i] >= prev[i].saturating_mul(2))
+                    });
+                    assert!(
+                        louder,
+                        "non-zero update {} ms after previous without doubling: {prev:?} -> {motors:?}",
+                        ms - prev_ms
+                    );
+                }
+                ramp_sent.push((ms, motors));
+            }
+        }
+    }
+    assert!(
+        ramp_sent.len() <= 18,
+        "500 ms ramp sent too many messages ({}): {ramp_sent:?}",
+        ramp_sent.len()
+    );
+    assert!(
+        ramp_sent.len() >= 2,
+        "500 ms ramp should send updates: {ramp_sent:?}"
+    );
+
+    // 10 s mixed effect (swells, bursts, spikes, silences) polled every 4 ms.
+    let mut pad = DualSense::new(0, 0);
+    let mut mixed_sent: Vec<(u64, [u16; 2])> = vec![];
+    for ms in 0..10_000u64 {
+        let at = start + Duration::from_millis(ms);
+        let phase = ms % 1000;
+        let (hz, amp) = if phase < 250 {
+            (60., 3000. + 24_000. * (phase as f32 / 250.))
+        } else if phase < 500 {
+            if phase % 60 < 20 {
+                (300., 24_000.)
+            } else {
+                (300., 0.)
+            }
+        } else if phase < 750 {
+            (180., 4000. + 22_000. * ((phase % 80) as f32 / 80.))
+        } else {
+            (60., 0.)
+        };
+        pad.fallback
+            .push(&actuator_packet(ms as usize, hz, amp, [1, -1]), at);
+        if ms % 4 == 3 {
+            for (kind, data) in pad.feedback_at(at, true, true) {
+                assert_eq!(kind, 0x010b);
+                let motors = motors_from(&data);
+                assert_eq!(motors[0] & 0x0fff, 0, "low step must be 0x1000: {motors:?}");
+                assert_eq!(
+                    motors[1] & 0x0fff,
+                    0,
+                    "high step must be 0x1000: {motors:?}"
+                );
+                mixed_sent.push((ms, motors));
+            }
+        }
+    }
+    assert!(mixed_sent.len() >= 20, "mixed effect should produce rumble");
+    for (i, &(t, _)) in mixed_sent.iter().enumerate() {
+        let in_window = mixed_sent[i..]
+            .iter()
+            .take_while(|&&(t2, _)| t2 < t + 1000)
+            .count();
+        assert!(
+            in_window <= 30,
+            "1 s window at {t} ms exceeded 30 reliable messages ({in_window})"
+        );
+    }
+}
+
+#[test]
+fn actuator_rejects_dc_quiet_hum_high_tones_and_single_spike() {
+    let start = Instant::now();
+    // Constant DC +350 on both actuator channels must stay silent.
+    let mut pad = DualSense::new(0, 0);
+    let dc_packet: Vec<u8> = (0..48)
+        .flat_map(|_| [0i16, 0, 350, 350].into_iter().flat_map(i16::to_le_bytes))
+        .collect();
+    for ms in 0..80u64 {
+        let at = start + Duration::from_millis(ms);
+        pad.fallback.push(&dc_packet, at);
+        if ms % 8 == 7 {
+            assert!(
+                pad.feedback_at(at, true, true).is_empty(),
+                "DC +350 triggered rumble at {ms} ms"
+            );
+        }
+    }
+
+    // Steady -39 dBFS hum (amplitude 368 on both channels) at 60 Hz and 300 Hz.
+    for hz in [60., 300.] {
+        let mut pad = DualSense::new(0, 0);
+        for ms in 0..80u64 {
+            let at = start + Duration::from_millis(ms);
+            pad.fallback
+                .push(&actuator_packet(ms as usize, hz, 368., [1, 1]), at);
+            if ms % 8 == 7 {
+                assert!(
+                    pad.feedback_at(at, true, true).is_empty(),
+                    "-39 dBFS {hz} Hz hum triggered rumble at {ms} ms"
+                );
+            }
+        }
+    }
+
+    // Voice/music tones at 2–4 kHz on both channels must stay silent.
+    for hz in [2000., 3000., 4000.] {
+        let mut pad = DualSense::new(0, 0);
+        for ms in 0..80u64 {
+            let at = start + Duration::from_millis(ms);
+            pad.fallback
+                .push(&actuator_packet(ms as usize, hz, 20_000., [1, 1]), at);
+            if ms % 8 == 7 {
+                assert!(
+                    pad.feedback_at(at, true, true).is_empty(),
+                    "{hz} Hz tone triggered rumble at {ms} ms"
+                );
+            }
+        }
+    }
+
+    // A single loud sample alone starts nothing.
+    let mut pad = DualSense::new(0, 0);
+    let mut spike = vec![0u8; 48 * 8];
+    spike[10 * 8 + 4..10 * 8 + 6].copy_from_slice(&i16::MAX.to_le_bytes());
+    spike[10 * 8 + 6..10 * 8 + 8].copy_from_slice(&i16::MAX.to_le_bytes());
+    pad.fallback.push(&spike, start);
+    assert!(
+        pad.feedback_at(start, true, true).is_empty(),
+        "single-sample spike triggered rumble"
+    );
+
+    // Steady level must not double over peak.
+    let mut pad = DualSense::new(0, 0);
+    let mut max_low = 0u16;
+    for ms in 0..48u64 {
+        let at = start + Duration::from_millis(ms);
+        pad.fallback
+            .push(&actuator_packet(ms as usize, 60., 10_000., [1, 1]), at);
+        if ms % 8 == 7 {
+            for (_, data) in pad.feedback_at(at, true, true) {
+                max_low = max_low.max(motors_from(&data)[0]);
+            }
+        }
+    }
+    assert!(
+        max_low > 0 && max_low <= 25_000,
+        "steady 10000 peak must not double over peak*2.5 (got {max_low})"
+    );
+}
+
+#[test]
+fn louder_actuator_strike_extends_the_hold() {
+    let start = Instant::now();
+    let mut pad = DualSense::new(0, 0);
+    let mut stopped_at = None;
+    let mut loud_seen = false;
+    for ms in 0..104u64 {
+        let at = start + Duration::from_millis(ms);
+        let packet = if ms < 8 {
+            actuator_packet(ms as usize, 60., 3_000., [1, 1])
+        } else if (32..40).contains(&ms) {
+            actuator_packet(ms as usize, 300., 22_000., [1, 1])
+        } else {
+            actuator_packet(ms as usize, 60., 0., [0, 0])
+        };
+        pad.fallback.push(&packet, at);
+        if ms % 8 == 7 {
+            for (_, data) in pad.feedback_at(at, true, true) {
+                let motors = motors_from(&data);
+                if ms >= 39 && motors[1] >= 0x8000 {
+                    loud_seen = true;
+                }
+                if loud_seen && motors == [0, 0] {
+                    stopped_at = Some(ms);
+                }
+            }
+        }
+    }
+    assert!(loud_seen, "strong late hit must register immediately");
+    let stop = stopped_at.expect("strong hit must eventually stop");
+    assert!(
+        stop >= 80,
+        "strong hit at t=39 ms was cut off early at t={stop} ms"
+    );
+}
+
+#[test]
+fn actuator_diagnostic_logs_every_action_change() {
+    use std::sync::{Arc, Mutex};
+    use tracing::{Event, Metadata, Subscriber, field::Visit, span};
+
+    #[derive(Default)]
+    struct ActionCollector(Arc<Mutex<Vec<String>>>);
+    struct ActionVisitor {
+        message: String,
+        action: Option<String>,
+    }
+    impl Visit for ActionVisitor {
+        fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+            if field.name() == "action" {
+                self.action = Some(value.to_string());
+            } else if field.name() == "message" {
+                self.message = value.to_string();
+            }
+        }
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            if field.name() == "message" {
+                self.message = format!("{value:?}");
+            }
+        }
+    }
+    impl Subscriber for ActionCollector {
+        fn enabled(&self, _: &Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
+            span::Id::from_u64(1)
+        }
+        fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
+        fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
+        fn event(&self, event: &Event<'_>) {
+            let mut visitor = ActionVisitor {
+                message: String::new(),
+                action: None,
+            };
+            event.record(&mut visitor);
+            if visitor.message.contains("DualSense actuator audio")
+                && let Some(action) = visitor.action
+            {
+                self.0.lock().unwrap().push(action);
+            }
+        }
+        fn enter(&self, _: &span::Id) {}
+        fn exit(&self, _: &span::Id) {}
+    }
+
+    let logged = Arc::new(Mutex::new(Vec::new()));
+    let collector = ActionCollector(logged.clone());
+    tracing::subscriber::with_default(collector, || {
+        let now = Instant::now();
+        let hit = actuator_packet(0, 300., 22_000., [1, 1]);
+        let mut pad = DualSense::new(0, 0);
+        let mut report = [0; 48];
+        report[..5].copy_from_slice(&[2, 1, 0, 9, 7]);
+        pad.output(3, &report);
+
+        // First effect while HID rumble runs: logged once, not repeated.
+        pad.fallback.push(&hit, now);
+        let _ = pad.feedback_at(now, true, true);
+        pad.fallback.push(&hit, now);
+        let _ = pad.feedback_at(now, true, true);
+
+        // HID stops -> conversion runs: logs transition.
+        report[3..5].fill(0);
+        pad.output(3, &report);
+        pad.fallback.push(&hit, now);
+        let _ = pad.feedback_at(now, true, true);
+
+        // Conversion disabled -> logs transition.
+        pad.fallback.push(&hit, now);
+        let _ = pad.feedback_at(now, true, false);
+
+        // Vibration disabled -> logs transition.
+        pad.fallback.push(&hit, now);
+        let _ = pad.feedback_at(now, false, true);
+
+        // Back to converting -> logs transition again.
+        pad.fallback.push(&hit, now);
+        let _ = pad.feedback_at(now, true, true);
+    });
+    assert_eq!(
+        *logged.lock().unwrap(),
+        [
+            "dropped (game rumble active)",
+            "turned into rumble",
+            "dropped (DualSense conversion off)",
+            "dropped (controller vibration off)",
+            "turned into rumble",
+        ]
+    );
+}
+
+#[test]
+fn actuator_filters_flush_tiny_tails_to_zero() {
+    let start = Instant::now();
+    let mut pad = DualSense::new(0, 0);
+    for ms in 0..8u64 {
+        let at = start + Duration::from_millis(ms);
+        pad.fallback
+            .push(&actuator_packet(ms as usize, 60., 22_000., [1, 1]), at);
+    }
+    let silent = vec![0u8; 48 * 8];
+    for ms in 8..2000u64 {
+        let at = start + Duration::from_millis(ms);
+        pad.fallback.push(&silent, at);
+    }
+    assert!(
+        !pad.fallback.filter_nonzero(),
+        "filter states must flush to exact zero during continuous silence"
+    );
+}

@@ -186,7 +186,7 @@ fn control_wait_tracks_release_and_repeat_deadlines() {
 fn rumble_feedback_obeys_forward_rumble_and_client_haptics() {
     let mut injector = recording();
     for forward in [false, true] {
-        injector.policy.forward_rumble = forward;
+        injector.set_forward_rumble(forward);
         for haptics in [false, true] {
             injector.apply(&Event::Haptics(haptics)).unwrap();
             for kind in [0x010b, 0x5500, 0x5503, 0x5504, 0x5601] {

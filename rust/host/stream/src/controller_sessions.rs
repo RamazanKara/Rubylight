@@ -372,6 +372,19 @@ impl Pool {
         }
     }
 
+    /// Update live rumble settings without replacing the active virtual pads.
+    pub(crate) fn set_rumble(&self, launch: &Launch, forward_rumble: bool, dualsense_rumble: bool) {
+        let mut entries = self.0.lock().unwrap();
+        if let Some(entry) = entries.get_mut(&key(launch))
+            && (entry.policy.forward_rumble != forward_rumble
+                || entry.policy.dualsense_rumble != dualsense_rumble)
+        {
+            entry.policy.forward_rumble = forward_rumble;
+            entry.policy.dualsense_rumble = dualsense_rumble;
+            entry.pads.set_policy(entry.policy.clone());
+        }
+    }
+
     /// Gives this stream's Xbox controllers that games can't see the XInput pad, or their own type
     /// back. The next stream starts with the settings again.
     pub fn set_xinput_instead(&self, launch: &Launch, instead: bool) {

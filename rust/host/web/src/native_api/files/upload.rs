@@ -204,12 +204,7 @@ async fn receive(
         },
     )
     .await?;
-    tracing::info!(
-        "File transfer received {} ({} bytes) from {}",
-        uploaded.name,
-        uploaded.size,
-        client.name
-    );
+    tracing::info!("File transfer received {} bytes", uploaded.size);
     Ok(json(StatusCode::CREATED, &uploaded))
 }
 

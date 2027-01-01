@@ -367,12 +367,6 @@ async fn receive(
         },
     )
     .await?;
-    tracing::info!(
-        "Shared folders received {} ({} bytes) in {} from {}",
-        uploaded.name,
-        uploaded.size,
-        folder.name,
-        client.name
-    );
+    tracing::info!("Shared folders received {} bytes", uploaded.size);
     Ok(json(StatusCode::CREATED, &uploaded))
 }

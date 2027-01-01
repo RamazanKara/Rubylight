@@ -147,6 +147,7 @@ pub fn http_router(state: GamestreamState) -> Router {
 pub fn native_page_routes(state: GamestreamState) -> Router<Shared> {
     Router::new()
         .route("/serverinfo", get(passive_serverinfo))
+        .route("/appasset", get(appasset))
         .with_state(state)
         .merge(page_actions())
 }

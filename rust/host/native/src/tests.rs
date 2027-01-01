@@ -416,3 +416,5 @@ fn second_device(f: &Fixture) -> Endpoint {
     );
     endpoint
 }
+
+mod bulk;

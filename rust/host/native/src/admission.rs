@@ -12,6 +12,7 @@ pub(crate) const UNPROVEN: usize = 8;
 const GROUP_HANDSHAKES: usize = HANDSHAKES / 2;
 const UNKNOWN: usize = 16;
 const PER_GROUP: usize = 2;
+pub(super) const FILES: usize = 4;
 const APPROVALS: usize = 4;
 
 pub(crate) struct Limits {
@@ -19,6 +20,7 @@ pub(crate) struct Limits {
     pub handshakes: Arc<Semaphore>,
     pub approvals: Semaphore,
     groups: Mutex<HashMap<IpAddr, Weak<Semaphore>>>,
+    files: Mutex<HashMap<[u8; 32], Weak<Semaphore>>>,
     large: Mutex<HashMap<[u8; 32], Weak<Semaphore>>>,
     waiting: Mutex<VecDeque<Entry>>,
 }
@@ -36,6 +38,7 @@ impl Default for Limits {
             approvals: Semaphore::new(APPROVALS),
             groups: Mutex::default(),
             large: Mutex::default(),
+            files: Mutex::default(),
             waiting: Mutex::default(),
         }
     }
@@ -57,6 +60,10 @@ fn slots<K: Eq + std::hash::Hash>(
 }
 
 impl Limits {
+    pub fn file(&self, device: [u8; 32]) -> Option<OwnedSemaphorePermit> {
+        slots(&self.files, device, FILES).try_acquire_owned().ok()
+    }
+
     pub fn large(&self, device: [u8; 32]) -> Option<OwnedSemaphorePermit> {
         slots(&self.large, device, 1).try_acquire_owned().ok()
     }

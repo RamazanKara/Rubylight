@@ -1,0 +1,175 @@
+//! The paired router drives the upload. One pull permits one slice, so a busy
+//! disk, a refusal, or a cancelled request stops more credits at the source.
+use crate::{device::Device, route::http_request};
+use axum::{
+    body::{Body, Bytes, HttpBody},
+    http::{StatusCode, header},
+    response::IntoResponse,
+};
+use butterpollo_stream::tls::ConnectionEnd;
+use http_body::{Frame, SizeHint};
+use rubylight_native::{
+    file::{CHUNK, CREDIT, File, STALL},
+    wire::{
+        route::{FileAnswer, HEADERS, RouteRequest},
+        stream::close,
+    },
+};
+use std::{
+    future::poll_fn,
+    io,
+    pin::Pin,
+    task::{Context, Poll, ready},
+};
+use tokio::{
+    sync::{mpsc, oneshot},
+    time::timeout,
+};
+use tower::ServiceExt;
+
+type Pull = oneshot::Sender<Bytes>;
+
+struct Upload {
+    left: u64,
+    request: mpsc::Sender<Pull>,
+    pending: Option<oneshot::Receiver<Bytes>>,
+}
+
+impl HttpBody for Upload {
+    type Data = Bytes;
+    type Error = io::Error;
+
+    fn size_hint(&self) -> SizeHint {
+        SizeHint::with_exact(self.left)
+    }
+    fn is_end_stream(&self) -> bool {
+        self.left == 0
+    }
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, io::Error>>> {
+        if self.left == 0 {
+            return Poll::Ready(None);
+        }
+        if self.pending.is_none() {
+            let (send, recv) = oneshot::channel();
+            let _ = self.request.try_send(send);
+            self.pending = Some(recv);
+        }
+        let result = ready!(Pin::new(self.pending.as_mut().unwrap()).poll(cx));
+        self.pending = None;
+        match result {
+            Ok(bytes) => {
+                self.left -= bytes.len() as u64;
+                Poll::Ready(Some(Ok(Frame::data(bytes))))
+            }
+            Err(_) => {
+                self.left = 0;
+                Poll::Ready(Some(Err(io::ErrorKind::UnexpectedEof.into())))
+            }
+        }
+    }
+}
+
+pub(super) async fn dispatch(
+    device: &Device,
+    file: &mut File,
+    route: RouteRequest,
+    end: ConnectionEnd,
+) -> Result<(), u32> {
+    let length = route.bytes;
+    let (request, mut rx) = mpsc::channel(1);
+    let source = Upload {
+        left: length,
+        request,
+        pending: None,
+    };
+    let http = http_request(device, route, end, Body::new(source)).map_err(|_| close::FORMAT)?;
+    if !device.authorized() {
+        return Err(close::REVOKED);
+    }
+    let route = device.service.router.clone().oneshot(http);
+    tokio::pin!(route);
+    let (mut sent, mut granted) = (0u64, 0u64);
+    let response = loop {
+        let pull = tokio::select! {
+            biased;
+            result=&mut route=>break result.unwrap(),
+            Some(pull)=rx.recv(), if sent<length=>pull,
+            _=tokio::time::sleep(STALL)=>return Err(close::TIME),
+        };
+        let next = length.min(sent.saturating_add(CREDIT));
+        if next > granted {
+            progress(file.credit(granted, next - granted)).await?;
+            granted = next;
+        }
+        let mut data = vec![0; (granted - sent).min(CHUNK as u64) as usize];
+        let mut at = 0;
+        while at < data.len() {
+            at += progress(file.read(&mut data[at..]))
+                .await?
+                .ok_or(close::FORMAT)?;
+        }
+        sent += data.len() as u64;
+        if sent == length {
+            progress(file.eof()).await?;
+        }
+        pull.send(data.into()).map_err(|_| close::CANCELLED)?;
+    };
+    // Never claim that a successful upload consumed an unread tail.
+    let response = if response.status().is_success() && sent != length {
+        StatusCode::BAD_REQUEST.into_response()
+    } else {
+        response
+    };
+    let (parts, mut body) = response.into_parts();
+    let field = |name: &str| parts.headers.get(name)?.to_str().ok().map(str::to_owned);
+    let bytes = match parts.headers.get(header::CONTENT_LENGTH) {
+        Some(n) => Some(
+            n.to_str()
+                .ok()
+                .and_then(|n| n.parse().ok())
+                .ok_or(close::FORMAT)?,
+        ),
+        None => body.size_hint().exact(),
+    };
+    let answer = FileAnswer {
+        bytes,
+        kind: field("content-type"),
+        headers: HEADERS
+            .into_iter()
+            .filter_map(|name| Some((name, field(name)?)))
+            .collect(),
+    };
+    progress(file.answer(parts.status.as_u16(), &answer)).await?;
+    let mut written = 0u64;
+    while let Some(frame) = timeout(STALL, poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)))
+        .await
+        .map_err(|_| close::TIME)?
+    {
+        let data = frame
+            .map_err(|_| close::CANCELLED)?
+            .into_data()
+            .map_err(|_| close::FORMAT)?;
+        written = written.checked_add(data.len() as u64).ok_or(close::LIMIT)?;
+        if bytes.is_some_and(|n| written > n) {
+            return Err(close::FORMAT);
+        }
+        for chunk in data.chunks(CHUNK) {
+            progress(file.write(chunk)).await?;
+        }
+    }
+    if bytes.is_some_and(|n| n != written) {
+        return Err(close::FORMAT);
+    }
+    Ok(())
+}
+
+async fn progress<T>(work: impl Future<Output = io::Result<T>>) -> Result<T, u32> {
+    timeout(STALL, work)
+        .await
+        .map_err(|_| close::TIME)?
+        .map_err(|_| close::CANCELLED)
+}

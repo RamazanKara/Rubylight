@@ -11,7 +11,8 @@ use butterpollo_session::webrtc::{
     protocol::{ContinueFrom, ErrorCode, HostSessionState, ServerMessage, SessionState},
 };
 use butterpollo_stream::{
-    nvhttp::{self, StopStreams, WebRtcLaunch, WebRtcLaunchError},
+    launch::{self, WebRtcLaunch, WebRtcLaunchError},
+    quit::{self, StopStreams},
     state::{Launch, Session, Shared},
     stream::Media,
 };
@@ -443,7 +444,7 @@ impl Actor {
     }
 
     /// `switch-session`: end the current stream, and the app unless it is the target, then start.
-    async fn switch(&mut self, request: Request, target: nvhttp::QuitTarget) -> Flow {
+    async fn switch(&mut self, request: Request, target: quit::QuitTarget) -> Flow {
         const KIND: &str = "switch-session";
         let checked = match self.check(KIND, &request) {
             Ok(checked) => checked,
@@ -456,7 +457,7 @@ impl Actor {
         let same = running == Some(self.h.app_id_now(checked.app_id));
         // Replacing or taking over a different running app must honor owner/remote-session/Continue Here
         // guards and WebRTC exclusivity before stopping any stream.
-        if !same && nvhttp::terminate_refused(&self.h, &checked.client.uuid) {
+        if !same && quit::terminate_refused(&self.h, &checked.client.uuid) {
             self.say(Self::not_the_owner(KIND));
             return Flow::Done;
         }
@@ -520,7 +521,7 @@ impl Actor {
     }
 
     /// `stop-host-session`: every stream and the app end.
-    async fn stop_host(&mut self, target: nvhttp::QuitTarget) -> Flow {
+    async fn stop_host(&mut self, target: quit::QuitTarget) -> Flow {
         const KIND: &str = "stop-host-session";
         let client = match crate::WebRtcRuntime::for_host(&self.h)
             .clients
@@ -543,7 +544,7 @@ impl Actor {
             return Flow::Done;
         }
         // The same guard as `cancel`, before anything is announced or stopped.
-        if nvhttp::terminate_refused(&self.h, &client.uuid) {
+        if quit::terminate_refused(&self.h, &client.uuid) {
             self.say(Self::not_the_owner(KIND));
             return Flow::Done;
         }
@@ -661,7 +662,7 @@ impl Actor {
         let request = checked.launch(self.peer.ip(), self.this_pc);
         let h = self.h.clone();
         let launched =
-            tokio::task::spawn_blocking(move || nvhttp::launch_webrtc(&h, request)).await;
+            tokio::task::spawn_blocking(move || launch::launch_webrtc(&h, request)).await;
         let launch = match launched {
             Ok(Ok(launch)) => launch,
             Ok(Err(error)) => {

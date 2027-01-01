@@ -208,14 +208,9 @@ fn opted_in_session(f: &Fixture, uuid: &str, guest: bool) -> Arc<Session> {
     client.name = uuid.into();
     f.host.paired.write().unwrap().clients.push(client.clone());
     let mut launch = f.launch(client, Role::Stream);
-    launch
-        .options
-        .insert(party_audio::LAUNCH_PARAMETER.into(), "1".into());
+    launch.options.extensions.party_audio = true;
     if guest {
-        launch.options.insert(
-            butterpollo_session::multiclient::LAUNCH_OPTION.into(),
-            "1".into(),
-        );
+        launch.options.guest = Some(1);
     }
     Session::new(launch, Negotiated::default())
 }

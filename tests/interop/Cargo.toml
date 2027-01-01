@@ -13,6 +13,7 @@ butterpollo-crypto = { path = "../../rust/core/crypto" }
 butterpollo-input-policy = { path = "../../rust/core/input-policy" }
 butterpollo-media-policy = { path = "../../rust/core/media-policy" }
 butterpollo-session = { path = "../../rust/core/session" }
+butterpollo-gamestream = { path = "../../rust/host/gamestream", features = ["test-support"] }
 butterpollo-stream = { path = "../../rust/host/stream", features = ["test-support"] }
 butterpollo-web = { path = "../../rust/host/web", features = ["test-support"] }
 butterpollo-win-display = { path = "../../rust/windows/display" }

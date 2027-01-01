@@ -6,6 +6,7 @@
 use crate::common::{LOADED, device, stream, stream_asking, stream_configured};
 use anyhow::Result;
 use butterpollo_crypto::aead_media::MediaSuite;
+use butterpollo_gamestream::reconnect_harness::{Harness, until};
 use butterpollo_input_policy::input::Input;
 use butterpollo_media_policy::{
     audio_passthrough::pcm_s24le_into,
@@ -17,7 +18,6 @@ use butterpollo_media_policy::{
 use butterpollo_session::direct_input::{
     DirectInputKeys, DirectInputTable, ReliableInput, seal_into,
 };
-use butterpollo_stream::stream::reconnect_harness::{Harness, until};
 use nightjar_core::{
     audio::{AudioConfig, AudioEncryption, AudioOutput, AudioReceiver},
     control::{ClientMessage, ControlEvent, FrameFecStatus},
@@ -43,6 +43,7 @@ use std::time::{Duration, Instant};
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn gf16_and_0x5502_0x5539_feedback_drive_host_controllers_over_live_enet() -> Result<()> {
     let h = Harness::configured(10_000, 1, "").await?;
+    h.h.offers_gf16.store(true, Ordering::Release);
     let client = device(&h, u32::MAX, &[])?;
     let (_launch, session, stream, recorder) = stream_configured(
         &h,
@@ -414,17 +415,14 @@ async fn direct_input_and_stream_fences_order_live_motion_and_reliable_0x0206() 
 /// twice, over ENet and in the direct datagrams.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn numbered_input_0x5554_reaches_the_game_once_and_in_order() -> Result<()> {
-    use rubylight_protocol::input_repeat::{INPUT_REPEAT_MESSAGE_TYPE, LAUNCH_PARAMETER};
+    use rubylight_protocol::input_repeat::INPUT_REPEAT_MESSAGE_TYPE;
     const TAPS: u16 = 12;
     const BUTTON: u32 = 0x1000;
     let h = Harness::configured(10_000, 1, "").await?;
     h.fixture.record_inputs.store(true, Ordering::Release);
     let client = device(&h, u32::MAX, &[])?;
     let (launch, _session, stream, _recorder) = stream(&h, &client).await?;
-    assert_eq!(
-        launch.options.get(LAUNCH_PARAMETER).map(String::as_str),
-        Some("1")
-    );
+    assert!(launch.options.extensions.input_repeat);
     assert!(
         stream
             .outcome()

@@ -201,7 +201,6 @@ impl TimingsWindow {
             output: output.to_owned(),
             backend,
             stream_mhz: stream.fps_millihz(),
-            given_mhz: prepared.given_refresh().map(|rate| rate.0),
             window,
         });
     }
@@ -482,7 +481,6 @@ mod tests {
                 output: "own".into(),
                 backend: "idd-push",
                 stream_mhz: 60_000,
-                given_mhz: None,
                 window: Some(window),
             });
         };
@@ -517,41 +515,6 @@ mod tests {
         end.join().unwrap();
     }
 
-    /// A game is only blamed for a rate below the one the host gave the display itself. The frame
-    /// limit's policy says at least 120 Hz also where the player chose 60, or another stream's display.
-    #[test]
-    fn a_game_is_not_blamed_for_a_refresh_the_host_chose() {
-        use butterpollo_media_policy::framegen::{Policy, Rate};
-        for (given_mhz, blamed) in [(Some(60_000), 0), (None, 0), (Some(120_000), 1)] {
-            let f = Fixture::new();
-            let s = f.session(f.client(u32::MAX), Role::Stream);
-            let policy =
-                Policy::resolve(&Default::default(), Rate(60_000), true, "none", false).unwrap();
-            assert!(policy.display_rate.0 >= 120_000);
-            *s.launch.limiter_policy.lock().unwrap() = Some(policy);
-            let mut timings =
-                TimingsWindow::new(&f.host, &s, Duration::from_micros(16_667), String::new());
-            timings.reports =
-                Reports::reading(&f.host, &s, String::new(), Arc::new(|_, _| Some(60_000)));
-            for _ in 0..3 {
-                let window = timings.end_window(Instant::now(), |_| {});
-                timings.reports.send(Tick {
-                    shown: "shown".into(),
-                    output: "own".into(),
-                    backend: "idd-push",
-                    stream_mhz: 60_000,
-                    given_mhz,
-                    window: Some(window),
-                });
-            }
-            // Its thread ends with every report done.
-            drop(timings);
-            let notices = s.launch.warnings.snapshot();
-            let held = notices.iter().filter(|n| n.code == "display_held").count();
-            assert_eq!(held, blamed, "{given_mhz:?}");
-        }
-    }
-
     /// The frame limit follows the display's mode: it must not stop with the thread.
     #[test]
     fn a_report_thread_that_dies_leaves_the_display_to_the_stream_thread() {
@@ -580,7 +543,6 @@ mod tests {
                 output: "own".into(),
                 backend: "idd-push",
                 stream_mhz: 60_000,
-                given_mhz: None,
                 window: Some(window),
             });
         };

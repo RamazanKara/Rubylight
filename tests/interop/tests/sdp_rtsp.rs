@@ -389,7 +389,7 @@ fn the_hosts_describe_answer_reads_back() {
 }
 
 // ---------------------------------------------------------------------------------------
-// RTSP over TCP against a server built from the host's RTSP code (rust/host/src/rtsp_server.rs).
+// RTSP over TCP against a server built from the host's RTSP code (rust/host/gamestream/src/rtsp_server.rs).
 
 struct RtspHost {
     port: u16,

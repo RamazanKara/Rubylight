@@ -1,4 +1,4 @@
-//! A stream's lease on a physical display or an owned, resizable SDR virtual display.
+//! A stream's lease on a physical display or an owned, resizable virtual display.
 
 use super::virtual_display::owner::Owner;
 use super::{
@@ -47,19 +47,25 @@ impl Guard {
         options: &VirtualOptions,
     ) -> Result<Self> {
         if virtual_mode {
+            let (display, view, attached_existing) = VirtualDisplay::acquire(
+                stable_id,
+                (width, height, rate.0),
+                hdr == Some(true),
+                options.clone(),
+            )?;
             // As on the other systems, the capture reports SDR and the stream goes on in 10-bit SDR.
-            if hdr == Some(true) {
-                tracing::warn!("a virtual display on macOS has no HDR and stays SDR");
+            if hdr == Some(true) && !view.look.hdr {
+                tracing::warn!(
+                    "the virtual display stays SDR: another stream uses it, or this Mac offers no HDR for it"
+                );
             }
-            let (display, view, attached_existing) =
-                VirtualDisplay::acquire(stable_id, (width, height, rate.0), options.clone())?;
             return Ok(Self {
                 output: display.name.clone(),
                 virtual_display: Some(display),
                 attached_existing,
                 generation: view.generation,
-                // Always SDR: an expected HDR would lay the screens out again on every return.
-                hdr: hdr.filter(|on| !on),
+                // Expecting what it did not get would lay the screens out again on every return.
+                hdr: hdr.filter(|&on| on == view.look.hdr),
             });
         }
         let monitor = modes::find(output)?;
@@ -87,12 +93,14 @@ impl Guard {
     }
 
     pub fn switch_hdr(&mut self, requested: Option<bool>) -> Result<bool> {
-        if self.virtual_display.is_none() || requested != Some(true) {
-            self.hdr = requested;
-            return Ok(true);
+        if let (Some(display), Some(on)) = (&self.virtual_display, requested)
+            && !display.request(move |owner, key| owner.set_hdr(key, on))?
+        {
+            tracing::warn!(output = %self.output, on, "the virtual display keeps its HDR state");
+            return Ok(false);
         }
-        tracing::warn!(output = %self.output, "a virtual display on macOS has no HDR and stays SDR");
-        Ok(false)
+        self.hdr = requested;
+        Ok(true)
     }
 
     pub fn rotate(&mut self, degrees: u16) -> Result<()> {
@@ -187,6 +195,7 @@ impl Guard {
             return Ok(false);
         }
         self.generation = view.generation;
+        self.hdr = self.hdr.filter(|&on| on == view.look.hdr);
         self.output.clone_from(&display.name);
         Ok(true)
     }
@@ -256,31 +265,44 @@ pub fn stream_display_rotation(output: &str) -> Result<(u16, (u32, u32))> {
     Ok((chosen.info.rotation, (mode.dmPelsWidth, mode.dmPelsHeight)))
 }
 
+/// What the stream got is what it finds on its return, so the screens stay as they are.
 #[test]
 #[ignore = "requires permission to wake the Mac's output and change its live display topology"]
-fn live_virtual_guard_expects_no_hdr_when_a_paused_stream_returns() -> Result<()> {
+fn live_virtual_guard_expects_the_hdr_it_got_when_a_paused_stream_returns() -> Result<()> {
     let awake = crate::awake::Hold::new()?;
     super::monitors()?;
-    let guard = Guard::new_virtual_options(
-        "",
-        true,
-        "rubylight-live-hdr-return",
-        1920,
-        1080,
-        Rate(60_000),
-        Some(true),
-        None,
-        None,
-        &VirtualOptions::default(),
-    )?;
-    let monitors = Topology::query()?.monitors();
-    let state = guard
-        .virtual_warm_state(&monitors)
-        .map(|(monitor, mode, hdr)| (monitor.hdr_enabled, mode, hdr));
-    drop(guard);
+    let mut states = Vec::new();
+    for asked in [true, false] {
+        let guard = Guard::new_virtual_options(
+            "",
+            true,
+            "rubylight-live-hdr-return",
+            1920,
+            1080,
+            Rate(60_000),
+            Some(asked),
+            None,
+            None,
+            &VirtualOptions::default(),
+        )?;
+        let monitors = Topology::query()?.monitors();
+        states.push(
+            guard
+                .virtual_warm_state(&monitors)
+                .map(|(monitor, mode, hdr)| (monitor.hdr_enabled, mode, hdr)),
+        );
+    }
     let removed = super::shutdown_virtual_displays();
     drop(awake);
-    assert_eq!(state, Some((false, (1920, 1080, 60_000), None)));
+    let mode = (1920, 1080, 60_000);
+    let has = super::virtual_display_hdr();
+    assert_eq!(
+        states,
+        [
+            Some((has, mode, has.then_some(true))),
+            Some((false, mode, Some(false)))
+        ]
+    );
     assert!(removed);
     Ok(())
 }

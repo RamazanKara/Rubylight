@@ -406,6 +406,7 @@ fn begin(
     let shared = Arc::new(Shared {
         session: Mutex::new(session),
         sizes: Mutex::new(vec![start.size; start.players]),
+        still: Default::default(),
         roots: Mutex::new(vec![None; start.players]),
     });
     let runner = Runner {
@@ -505,6 +506,12 @@ impl Running {
             .with_context(|| format!("the session has {players} players, not {}", slot + 1))?;
         *entry = size;
         Ok(())
+    }
+
+    /// Slot `slot`'s stream gets no new pictures of its window, which changes
+    /// from the next pass on ([`Keeper::still`]).
+    pub fn still(&self, slot: usize) {
+        self.shared.still.lock().unwrap().insert(slot);
     }
 
     /// A device's input: its controller drives its slot's pad while it

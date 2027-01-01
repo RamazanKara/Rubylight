@@ -44,7 +44,7 @@ thread_local! {
 /// Submits a layout as it is, and only where Windows refuses that lets it adjust the modes. With
 /// `SDC_ALLOW_CHANGES` it retimes displays nobody asked it to: a monitor beside the virtual display
 /// fell from 120 to 60 Hz when that one was placed or got another refresh.
-fn exactly_or_adjusted(submit: &mut dyn FnMut(SET_DISPLAY_CONFIG_FLAGS) -> i32) -> i32 {
+pub(super) fn exactly_or_adjusted(submit: &mut dyn FnMut(SET_DISPLAY_CONFIG_FLAGS) -> i32) -> i32 {
     let exact = SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG;
     match submit(exact) {
         0 => 0,

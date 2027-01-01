@@ -1,7 +1,7 @@
 //! Session display mode reporting and user-facing display warnings.
 use super::{AppliedMode, RequestedMode};
 use anyhow::Result;
-use butterpollo_media_policy::{display_swap_chain::Decision, framegen::Rate};
+use butterpollo_media_policy::display_swap_chain::Decision;
 use butterpollo_session::session::Warnings;
 use std::sync::{Arc, Mutex};
 
@@ -30,6 +30,8 @@ struct ModeReportState {
     /// A shared virtual display: another stream on it may have raised its
     /// refresh above the requested one, which serves this stream too.
     shared: bool,
+    /// The stream has no HDR and takes the picture of a display with HDR as it is.
+    takes_hdr: bool,
     /// The only refresh the stream's virtual display can have here.
     one_rate: Option<u32>,
     /// The exclusive layout stopped switching a display off because it kept coming back.
@@ -158,6 +160,7 @@ impl ModeReport {
             last: None,
             unfollowed: None,
             shared: false,
+            takes_hdr: false,
             one_rate: None,
             kept_on: false,
             switched_off: None,
@@ -278,20 +281,19 @@ impl ModeReport {
         self.0.lock().unwrap().shared = true;
         self
     }
+    /// `asked` is the HDR state the stream's settings ask for, where the report may leave it out
+    /// for a display that was there before. It stays out when the stream's rate changes.
+    pub(super) fn asked_hdr(self, asked: Option<bool>) -> Self {
+        {
+            let mut state = self.0.lock().unwrap();
+            state.takes_hdr = asked == Some(false) && state.requested.2.is_none();
+        }
+        self
+    }
     pub(super) fn publish(&self, actual: Result<AppliedMode>) {
         let mut state = self.0.lock().unwrap();
         state.last = Some(actual.map_err(|error| format!("{error:#}")));
         state.report();
-    }
-    /// The refresh Windows showed when the host last set the display's mode.
-    pub(super) fn given_refresh(&self) -> Option<Rate> {
-        let state = self.0.lock().unwrap();
-        state
-            .last
-            .as_ref()?
-            .as_ref()
-            .ok()
-            .map(|actual| Rate(actual.2))
     }
     pub(super) fn attach(&self, warnings: Arc<Warnings>) {
         let mut state = self.0.lock().unwrap();
@@ -304,6 +306,9 @@ impl ModeReport {
     pub(super) fn retime(&self, requested: RequestedMode, stream_rate: u32) {
         let mut state = self.0.lock().unwrap();
         state.requested = requested;
+        if state.takes_hdr {
+            state.requested.2 = requested.2.filter(|&hdr| hdr);
+        }
         state.stream_rate = stream_rate;
     }
     /// The running stream asks for another HDR state than it was prepared with.
@@ -336,6 +341,7 @@ impl ModeReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use butterpollo_media_policy::framegen::Rate;
 
     #[test]
     fn hdr_recovery_clears_fallback_latch_and_warning_without_restamping_stale_sdr() {

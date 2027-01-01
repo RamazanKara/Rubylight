@@ -1,0 +1,9 @@
+200 OK
+content-type: application/xml; charset=utf-8
+content-length: 222
+
+<?xml version="1.0" encoding="utf-8"?>
+<root status_code="200">
+<paired>1</paired>
+<challengeresponse>[96 hex digits]</challengeresponse>
+</root>

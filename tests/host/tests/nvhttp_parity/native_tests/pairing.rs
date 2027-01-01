@@ -2,13 +2,11 @@
 use super::super::parity_tests::{device_request, finish_pairing, one_time_pin};
 use super::*;
 use butterpollo_crypto::crypto;
+use butterpollo_gamestream::nvhttp::pairing::{do_pair, pairing_id};
 use butterpollo_session::state::{
     FIRST_DEVICE_PERMISSION, LATER_DEVICE_PERMISSION, PLAY_DEVICE_PERMISSION,
 };
-use butterpollo_stream::{
-    nvhttp::pairing::{do_pair, pairing_id},
-    pairing_approvals as pairing,
-};
+use butterpollo_stream::pairing_approvals as pairing;
 use rubylight_native_api::{capabilities::Capabilities, pairing::PairingRequests};
 use std::time::{Duration, Instant};
 
@@ -53,7 +51,7 @@ async fn asking_with(
     client: crypto::Identity,
 ) -> (crypto::Identity, String) {
     let request = device_request(&client, name, None);
-    let host = f.host.clone();
+    let host = f.gamestream.clone();
     tokio::spawn(async move { do_pair(host, &request, PEER.parse().unwrap()).await });
     let id = pairing_id(name, PEER.parse().unwrap());
     until("the device's request", || {
@@ -87,7 +85,12 @@ async fn run(f: &Fixture, approver: &Connection, name: &str, typed: &str, shown:
     let (reply, _) = tokio::join!(approve(f, approver, &id, typed), async {
         until("the PIN to reach the handshake", || {
             !f.host.pins.lock().unwrap().contains_key(&id)
-                && f.host.pairings.lock().unwrap().sessions.contains_key(&id)
+                && f.gamestream
+                    .pairings
+                    .lock()
+                    .unwrap()
+                    .sessions
+                    .contains_key(&id)
         })
         .await;
         let _ = finish_pairing(f, &client, name, shown).await;

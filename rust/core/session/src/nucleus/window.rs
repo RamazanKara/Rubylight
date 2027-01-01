@@ -45,6 +45,9 @@ pub struct Window {
     /// It has a title bar or a sizing border, which a stream of it would
     /// show around the game's picture.
     pub framed: bool,
+    /// Windows keeps its picture apart from the desktop's (`WS_EX_LAYERED`),
+    /// so it draws it where no monitor is, too.
+    pub layered: bool,
 }
 
 /// The instance's game window: the largest visible, unowned, non-tool
@@ -120,6 +123,7 @@ mod tests {
             owned: false,
             tool: false,
             framed: false,
+            layered: false,
         }
     }
 

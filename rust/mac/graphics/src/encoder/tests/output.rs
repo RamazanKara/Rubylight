@@ -20,7 +20,7 @@ fn asked_with_hdr_on(codec: u8, ten_bit: bool, full_range: bool) -> Negotiated {
     Negotiated::from_sdp(announce.as_bytes()).unwrap()
 }
 
-/// Issue #490: a virtual display on a Mac has no HDR, and the stream has to start all the same.
+/// Issue #490: a display on a Mac may have no HDR, and the stream has to start all the same.
 #[test]
 fn hdr_asked_for_without_an_hdr_picture_streams_the_colours_of_an_sdr_stream() {
     use butterpollo_media_policy::{hdr::restore_hdr, stream_policy::stream_sdr_10bit};
@@ -345,25 +345,32 @@ fn keeping_the_encoder_fast_costs_no_picture_and_no_level_beyond_5_2() {
 
 #[test]
 fn only_streams_that_macos_would_slow_down_are_hurried() {
-    let hurried = |codec, width, height, fps| {
+    let told = |codec, width, height, fps, fast| {
         let config = Negotiated {
             fps,
             ..stream(codec, width, height)
         };
         let plan = Plan::new(&config, &Config::default()).unwrap();
-        plan.hurried_fps()
+        plan.hurried_fps(fast)
     };
-    assert_eq!(hurried(1, 2560, 1440, 120), Some(240.));
-    assert_eq!(hurried(1, 1920, 1080, 120), Some(240.));
+    let hurried = |codec, width, height, fps| told(codec, width, height, fps, true);
+    // Twice the rate put it off by three seconds only.
+    assert!(hurried(1, 2560, 1440, 120).is_some_and(|fps| fps >= 10_000.));
+    assert!(hurried(0, 2560, 1440, 120).is_some_and(|fps| fps >= 10_000.));
+    assert!(hurried(1, 1920, 1080, 120).is_some_and(|fps| fps >= 10_000.));
+    assert!(hurried(0, 1728, 1080, 144).is_some_and(|fps| fps >= 10_000.));
+    // Low-latency control takes no picture at such a rate.
     assert_eq!(hurried(1, 1728, 1080, 120), Some(240.));
     assert_eq!(hurried(1, 1728, 1080, 60), Some(120.));
     assert_eq!(hurried(0, 1728, 1080, 60), None);
     assert_eq!(hurried(0, 1728, 1080, 120), Some(240.));
     assert_eq!(hurried(0, 1280, 720, 120), None);
     assert_eq!(hurried(1, 1280, 720, 120), Some(240.));
-    assert_eq!(hurried(0, 1728, 1080, 144), Some(288.));
     let capped = hurried(0, 1728, 1080, 126).unwrap();
     assert!((240. ..250.).contains(&capped), "{capped}");
+    // Where macOS refuses the high rate.
+    assert_eq!(told(1, 2560, 1440, 120, false), Some(240.));
+    assert_eq!(told(1, 1728, 1080, 60, false), Some(120.));
 }
 
 #[test]
@@ -378,7 +385,60 @@ fn low_latency_control_is_kept_to_what_it_can_carry() {
     assert_eq!(control(1920, 1080, 120), Control::Streaming);
     assert_eq!(control(2560, 1440, 60), Control::Bounded);
     assert_eq!(control(2560, 1440, 120), Control::Streaming);
-    assert_eq!(control(3840, 2160, 60), Control::Streaming);
+    assert_eq!(control(3840, 2160, 60), Control::Bounded);
+    assert_eq!(control(3840, 2160, 120), Control::Streaming);
+}
+
+/// What low-latency control was not measured with stays as it was: 4K in H.264 and AV1, 10 bits
+/// and 4:4:4.
+#[test]
+fn only_plain_hevc_gets_low_latency_control_at_4k() {
+    let plan = |codec, sdr_10bit, yuv444, hdr| {
+        let config = Negotiated {
+            sdr_10bit,
+            yuv444,
+            hdr,
+            ..stream(codec, 3840, 2160)
+        };
+        Plan::new(&config, &Config::default()).unwrap()
+    };
+    assert!(plan(1, false, false, false).throughput());
+    for (codec, ten_bit, yuv444, hdr) in [
+        (0, false, false, false),
+        (2, false, false, false),
+        (1, true, false, false),
+        (1, false, true, false),
+        (1, true, false, true),
+    ] {
+        let plan = plan(codec, ten_bit, yuv444, hdr);
+        assert_eq!(plan.control, Control::Streaming);
+        assert!(!plan.throughput());
+    }
+}
+
+/// Low-latency control took over 16 ms for a 4K picture where macOS refused the faster mode.
+#[test]
+fn without_the_faster_mode_4k_keeps_the_ordinary_control() {
+    let plan = |width, height| Plan::new(&stream(1, width, height), &Config::default()).unwrap();
+    let refused = |plan: &Plan| {
+        anyhow::ensure!(!plan.throughput(), "no such setting");
+        Ok(plan.control)
+    };
+    let (used, opened) = session_for(plan(3840, 2160), refused).unwrap();
+    assert_eq!(
+        (used.control, opened),
+        (Control::Streaming, Control::Streaming)
+    );
+    let (used, opened) = session_for(plan(2560, 1440), refused).unwrap();
+    assert_eq!((used.control, opened), (Control::Bounded, Control::Bounded));
+    // Any other failure stays one, and is not tried a second time.
+    let tries = std::cell::Cell::new(0);
+    let fails = |_: &Plan| -> Result<()> {
+        tries.set(tries.get() + 1);
+        anyhow::bail!("no encoder")
+    };
+    assert!(session_for(plan(2560, 1440), fails).is_err());
+    assert_eq!(tries.get(), 1);
 }
 
 #[test]

@@ -46,6 +46,13 @@ pub(super) fn synthetic_finger(touch: SDL_TouchID, native_pen: bool) -> bool {
         || (native_pen && touch == SDL_PEN_TOUCHID)
 }
 
+/// Whether the stream has the fingers on its picture: with the mouse and keyboard. An iPhone's or
+/// iPad's are also the on-screen controller and the taps, so there they stay in a co-op stream,
+/// which captures nothing; its PC leaves out what isn't a controller.
+pub(super) fn fingers_go_out(own_touch: bool, captured: bool, in_game: bool) -> bool {
+    captured || (own_touch && in_game)
+}
+
 /// The event filter and the main loop must agree on keys reserved for Nightjar.
 pub(super) fn remote_key(apple_tv: bool, which: SDL_KeyboardID) -> bool {
     apple_tv && which == SDL_KeyboardID(0)
@@ -387,7 +394,11 @@ impl Streaming {
         let unused = self.settings.mute_on_focus_loss
             && !focused
             && !cfg!(any(target_os = "ios", target_os = "tvos"));
-        output_unused(&self.shared.output_unused_us, unused, nightjar_core::session::now_us());
+        output_unused(
+            &self.shared.output_unused_us,
+            unused,
+            nightjar_core::session::now_us(),
+        );
     }
 
     /// The computer was locked or unlocked: the microphone and the sound are muted meanwhile, and
@@ -550,6 +561,7 @@ impl Streaming {
                             if self.captured {
                                 self.set_capture(window, false);
                                 self.captured = true; // recapture on focus
+                                self.in_game = true;
                             }
                         },
                     );
@@ -578,7 +590,7 @@ impl Streaming {
                     let m = event.motion;
                     self.direct_motion.track_unfiltered_motion(m);
                     if (self.facts.touch || cfg!(target_os = "ios"))
-                        && self.captured
+                        && self.fingers_go_out()
                         && matches!(m.which, SDL_TOUCH_MOUSEID | SDL_PEN_MOUSEID)
                     {
                         return;
@@ -664,7 +676,7 @@ impl Streaming {
                         return;
                     }
                     if (self.facts.touch || cfg!(target_os = "ios"))
-                        && self.captured
+                        && self.fingers_go_out()
                         && matches!(b.which, SDL_TOUCH_MOUSEID | SDL_PEN_MOUSEID)
                     {
                         return;
@@ -679,10 +691,8 @@ impl Streaming {
                             && !self.virtual_keyboard_visible
                             && !self.radial_wheel_visible
                         {
-                            if self.facts.role == AppRole::RemoteMonitor {
-                                self.show_toast(tr(
-                                    "Remote Monitor is view-only. Use Desktop for mouse and keyboard.",
-                                ));
+                            if let Some(why) = self.no_input_hint() {
+                                self.show_toast(why);
                                 return;
                             }
                             // The first click only takes the pointer; the launch curtain's buttons
@@ -786,7 +796,7 @@ impl Streaming {
                 | SDL_EVENT_FINGER_UP
                 | SDL_EVENT_FINGER_CANCELED => {
                     // A tap opens the Control Center also where nothing goes to the PC.
-                    let goes_out = self.captured || self.touches_beside_keyboard();
+                    let goes_out = self.fingers_go_out() || self.touches_beside_keyboard();
                     if !self.focused || self.audio_only() || !(goes_out || finger_taps::OFFERED) {
                         return;
                     }
@@ -1367,12 +1377,19 @@ impl Streaming {
         self.send_absolute_position(self.pointer_map(window, renderer).reference(x, y));
     }
 
+    /// [`fingers_go_out`] for this device and now.
+    fn fingers_go_out(&self) -> bool {
+        let own_touch = cfg!(any(target_os = "ios", target_os = "tvos"));
+        fingers_go_out(own_touch, self.captured, self.in_game)
+    }
+
     /// Whether a finger beside the PC keyboard goes to the PC: the keyboard holds the mouse and the
     /// controller, but there is room for a finger next to it.
     fn touches_beside_keyboard(&self) -> bool {
         finger_taps::OFFERED
             && self.virtual_keyboard_visible
             && !self.menu_visible
+            && self.takes_input()
             && self.overlay_capture.pre_overlay_capture() == Some(true)
     }
 
@@ -1434,16 +1451,30 @@ impl Streaming {
         // while input is captured. A paired keyboard still sends Pause and arrows to the PC.
         if remote_key(cfg!(target_os = "tvos"), k.which) {
             let typing = text_field::is_tv_typing(k.raw, self.text_field.active());
-            if !typing && self.remote_press(k) {
+            if !typing && (self.remote_pointer_press(k, window) || self.remote_press(k)) {
                 return;
             }
             if k.down && !k.repeat && k.scancode == SDL_SCANCODE_PAUSE {
                 self.toggle_menu(window, pads);
             } else if typing {
                 // What tvOS's keyboard types also comes as this keyboard's keys.
-                match text_field::typed(k.scancode, k.down, k.raw) {
-                    text_field::Typed::Key(key) if self.captured && self.focused => {
-                        self.send_pc_keys(&[(key, true, 0, 0), (key, false, 0, 0)]);
+                let active = self.text_field.active();
+                match text_field::typed(k.scancode, k.down, k.raw, active) {
+                    text_field::Typed::Key(key)
+                        if self.captured
+                            && self.focused
+                            && self.text_field.takes_key(key, Instant::now()) =>
+                    {
+                        self.send_typed(text_field::Out::Key(key));
+                        if k.scancode == SDL_SCANCODE_RETURN
+                            && self.remote_keys.on()
+                            && self.remote_pointer_on()
+                        {
+                            self.text_field.done();
+                        }
+                    }
+                    text_field::Typed::Clear if self.captured && self.focused => {
+                        self.text_field.clear_password();
                     }
                     text_field::Typed::Close => self.text_field.put_away(),
                     _ => {}
@@ -1535,6 +1566,10 @@ impl Streaming {
                     self.exit = Some(Exit::User);
                     return;
                 }
+                Some(Action::Capture) if self.facts.controllers_only => {
+                    self.controllers_only_key(k.scancode);
+                    return;
+                }
                 Some(Action::Capture) => {
                     let on = !self.captured && !self.agent_approval_holds_cursor;
                     self.raise_all_keys_with_pad_mask(pads.active_mask());
@@ -1573,7 +1608,7 @@ impl Streaming {
                     // Where it cannot, as it always has.
                     self.absolute = !self.absolute;
                     self.pointer_starts_at_pc();
-                    let on = self.captured;
+                    let on = self.in_game;
                     self.set_capture(window, false);
                     self.set_capture(window, on);
                     self.show_toast(if self.absolute {
@@ -1664,6 +1699,7 @@ impl Streaming {
             if self.curtain_press(launch_curtain::key_press(k.scancode), pads) {
                 return;
             }
+            self.controllers_only_key(k.scancode);
         }
         let Some(KeyInput {
             code,
@@ -1712,6 +1748,19 @@ impl Streaming {
         });
     }
 
+    /// A key in a stream that takes only controllers, once a stream: a modifier may be the
+    /// device's own Alt+Tab, so it says nothing yet.
+    fn controllers_only_key(&mut self, scancode: SDL_Scancode) {
+        if self.facts.controllers_only
+            && !self.controllers_only_told
+            && !(SDL_SCANCODE_LCTRL..=SDL_SCANCODE_RGUI).contains(&scancode)
+            && let Some(why) = self.no_input_hint()
+        {
+            self.controllers_only_told = true;
+            self.show_toast(why);
+        }
+    }
+
     /// Text from SDL text input: only what a touch keyboard typed goes to the PC, as UTF-8.
     pub(super) fn text(&mut self, text: &str) {
         let Some(text) = self.text_field.text(text) else {
@@ -1720,11 +1769,40 @@ impl Streaming {
         if !self.captured || !self.focused {
             return;
         }
-        self.session.input(|q| {
-            if let Err(error) = q.send_text(text) {
-                eprintln!("nightjar: text field: could not send text: {error}");
+        self.send_typed(text_field::Out::Text(text.to_owned()));
+    }
+
+    /// Sends what the system's keyboard typed, behind a password that is still being cleared.
+    fn send_typed(&mut self, out: text_field::Out) {
+        if let Some(out) = self.text_field.behind_clearing(out) {
+            self.send_out(out);
+        }
+    }
+
+    fn send_out(&mut self, out: text_field::Out) {
+        match out {
+            text_field::Out::Key(key) => {
+                self.send_keys_now(&[(key, true, 0, 0), (key, false, 0, 0)]);
             }
-        });
+            text_field::Out::Keys(events) => self.send_keys_now(&events),
+            text_field::Out::Text(text) => self.session.input(|q| {
+                if let Err(error) = q.send_text(&text) {
+                    eprintln!("nightjar: text field: could not send text: {error}");
+                }
+            }),
+        }
+    }
+
+    /// Apple TV: the next portion of a password that is being cleared, once per pass.
+    pub(super) fn clear_password_on(&mut self) {
+        if !self.text_field.is_sending() {
+            return;
+        }
+        let waiting = self.session.input(|q| q.len());
+        let takes = self.captured && self.focused && !self.menu_visible;
+        for out in self.text_field.portion(waiting, takes, Instant::now()) {
+            self.send_out(out);
+        }
     }
 }
 

@@ -867,9 +867,9 @@ async fn console_setup_has_a_stable_contract_before_and_after_registration() {
 async fn setup_reports_effective_host_port_and_rejects_all_advertised_reservations() {
     use butterpollo_stream::state::Host;
     let directory = canonical_profile();
-    let f = Fixture {
+    let f = Fixture::from(butterpollo_stream::state::test_support::Fixture {
         host: Host::load(directory.clone(), directory.join("assets"), Some(51234)).unwrap(),
-    };
+    });
     let s = Setup {
         client: f.client(VIEW_BIT),
         connection: f.connection(true),
@@ -2511,6 +2511,145 @@ async fn browser_viewer_incomplete_join_times_out_without_affecting_owner_or_att
             .any(|v| v["device"] == "Fresh viewer" && v["role"] == "viewer")
     );
     server.abort();
+}
+
+#[tokio::test]
+async fn a_week_long_browser_visit_goes_on_after_unused_codes_lapse_and_stays_ended() {
+    use butterpollo_stream::workstation::runtime::BrowserCommand::TestLapseCodes;
+    use butterpollo_webrtc::test_support::Ws;
+    butterpollo_webrtc::sdp::testing::install_crypto();
+    let s = Setup::with(VIEW_BIT);
+    let (_fail, _stub) = register_stub_with_tracked(&s, false, true);
+    grant_owner_control(&s);
+    let owner = start_granted(&s).await;
+    let browser = async |id: u64, operation: Value| {
+        post_json(
+            &s,
+            &s.connection,
+            wire::BROWSER_PATH,
+            request(&owner, id, operation),
+        )
+        .await
+    };
+    let week = wire::MAX_BROWSER_SECONDS;
+    let too_long = browser(2, json!({"op":"issue","seconds":week + 1})).await;
+    assert_ne!(too_long.status, StatusCode::OK);
+
+    let issued = browser(3, json!({"op":"issue","seconds":week}))
+        .await
+        .json();
+    let ends = issued["issued"]["expires_unix_ms"].as_u64().unwrap();
+    let code = issued["issued"]["token"].clone();
+    let visit = exchange_browser_ok(&s, &code, "Long viewer", "viewer").await;
+    assert_eq!(visit["expires_at_ms"].as_u64(), Some(ends));
+    let (addr, server) = spawn_guest_ws_server(&s).await;
+    let mut ws = Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
+    ws.send(json!({"version":2,"type":"work-authenticate","grant_token":visit["grant_token"],"role":"viewer","generation":owner.generation})).await;
+    ws.expect("work-authenticated").await;
+    ws.send(json!({"version":2,"type":"work-attach","generation":owner.generation,"presentation_id":"apps"})).await;
+    while ws.next().await.unwrap()["type"] != "offer" {}
+
+    // The hour of two more codes goes by unused, once while the PC sleeps.
+    let runtime = s.host().work_runtime.get().unwrap();
+    let mut unused = Value::Null;
+    for (id, slept) in [(4, true), (5, false)] {
+        unused = browser(id, json!({"op":"issue","seconds":week}))
+            .await
+            .json()["issued"]["token"]
+            .clone();
+        runtime.browser(s.host(), TestLapseCodes { slept }).unwrap();
+        let late = exchange_browser(&s, &unused, "Late", "viewer").await;
+        assert_eq!(late.status, StatusCode::FORBIDDEN);
+    }
+    let watches = async || {
+        status_json(&s, &s.connection).await["viewers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["device"] == "Long viewer")
+    };
+    assert!(watches().await);
+
+    // Ending the lapsed code is no error and ends nothing else.
+    let ended = browser(6, json!({"op":"revoke","token":unused})).await;
+    assert_eq!(ended.status, StatusCode::OK, "{}", ended.text());
+    assert!(watches().await);
+
+    // An ended visit stays ended, and ending it again is no error either.
+    for id in [7, 8] {
+        let ended = browser(id, json!({"op":"revoke","token":code})).await;
+        assert_eq!(ended.status, StatusCode::OK, "{}", ended.text());
+        assert!(ended.json()["grants"].as_array().unwrap().is_empty());
+        assert!(!watches().await);
+    }
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while ws.next().await.is_some() {}
+    })
+    .await
+    .expect("the browser is cut off");
+    let again = exchange_browser(&s, &code, "Again", "viewer").await;
+    assert_eq!(again.status, StatusCode::FORBIDDEN);
+    let mut stale = Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
+    stale.send(json!({"version":2,"type":"work-authenticate","grant_token":visit["grant_token"],"role":"viewer","generation":owner.generation})).await;
+    tokio::time::timeout(Duration::from_secs(5), stale.closed())
+        .await
+        .expect("an ended visit cannot come back");
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_controller_that_never_signs_in_gives_control_free_after_its_minute_or_a_lock() {
+    use butterpollo_stream::workstation::runtime::BrowserCommand::TestExpireViewerJoins;
+    use butterpollo_webrtc::test_support::Ws;
+    butterpollo_webrtc::sdp::testing::install_crypto();
+    for (locked, attached) in [(false, true), (true, true), (true, false)] {
+        let s = Setup::with(VIEW_BIT);
+        let (_fail, _stub) = register_stub_with_tracked(&s, true, true);
+        grant_owner_control(&s);
+        let owner = start_ticket(&s).await;
+        let code = issue_browser_code(&s, &owner, 2).await;
+        let next = issue_browser_code(&s, &owner, 3).await;
+        let gone = exchange_browser_ok(&s, &code, "Closed page", "controller").await;
+        // Until then it holds the place.
+        let second = exchange_browser(&s, &next, "Second", "controller").await;
+        assert_eq!(second.status, StatusCode::FORBIDDEN);
+        if !attached {
+            let rev = status_revision(&s, &s.connection).await;
+            disconnect_owner(&s, &owner, 4, rev).await;
+        }
+        let runtime = s.host().work_runtime.get().unwrap();
+        if locked {
+            runtime.lock_by_person(s.host());
+        } else {
+            runtime.browser(s.host(), TestExpireViewerJoins).unwrap();
+        }
+
+        let (addr, server) = spawn_guest_ws_server(&s).await;
+        let sign_in = async |grant: &Value| {
+            let mut ws = Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
+            ws.send(json!({"version":2,"type":"work-authenticate","grant_token":grant["grant_token"],"role":"controller","generation":grant["generation"]})).await;
+            ws
+        };
+        tokio::time::timeout(Duration::from_secs(5), sign_in(&gone).await.closed())
+            .await
+            .expect("it came too late");
+        if !locked {
+            // The owner kept control, and another browser may have it now.
+            assert_eq!(
+                status_json(&s, &s.connection).await["caller"]["control"],
+                true
+            );
+            let taken = exchange_browser_ok(&s, &next, "Second", "controller").await;
+            let mut ws = sign_in(&taken).await;
+            ws.expect("work-authenticated").await;
+            // Its minute is over with that.
+            runtime.browser(s.host(), TestExpireViewerJoins).unwrap();
+            ws.send(json!({"version":2,"type":"work-handoff","generation":taken["generation"]}))
+                .await;
+            expect_browser_handoff(&mut ws, taken["generation"].as_u64().unwrap()).await;
+        }
+        server.abort();
+    }
 }
 
 async fn expect_browser_handoff(ws: &mut butterpollo_webrtc::test_support::Ws, generation: u64) {

@@ -131,6 +131,27 @@ impl Shared {
     pub(crate) fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
+    pub(crate) fn wait_until(
+        &self,
+        deadline: Instant,
+        mut found: impl FnMut(&[Output]) -> bool,
+    ) -> Option<Vec<Output>> {
+        let mut state = self.lock();
+        loop {
+            if found(&state.outputs) {
+                return Some(state.outputs.clone());
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() || state.closed {
+                return None;
+            }
+            state = self
+                .changed
+                .wait_timeout(state, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
 }
 
 /// The watch, kept for the process: outputs are asked for all the time.
@@ -193,24 +214,9 @@ pub fn wait_outputs(
 /// Includes opening the watcher in the caller's deadline.
 pub fn wait_outputs_until(
     deadline: Instant,
-    mut found: impl FnMut(&[Output]) -> bool,
+    found: impl FnMut(&[Output]) -> bool,
 ) -> Result<Option<Vec<Output>>> {
-    let shared = watch_until(deadline)?;
-    let mut state = shared.lock();
-    loop {
-        if found(&state.outputs) {
-            return Ok(Some(state.outputs.clone()));
-        }
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() || state.closed {
-            return Ok(None);
-        }
-        state = shared
-            .changed
-            .wait_timeout(state, left)
-            .unwrap_or_else(PoisonError::into_inner)
-            .0;
-    }
+    Ok(watch_until(deadline)?.wait_until(deadline, found))
 }
 /// Hides the output `name` from now on: its monitor was just unplugged, and the compositor takes
 /// a moment to notice. A monitor plugged into the same connector meanwhile is a new output.

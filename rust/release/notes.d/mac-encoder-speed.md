@@ -1,0 +1,2 @@
+# Mac
+- **The picture stays quick for longer than a few seconds.** After six seconds of motion, macOS slowed the Mac's video encoder down. At 3200x2080 in 10-bit each picture then took three times as long, and about one in ten got lost. At 1440p and 120 fps each picture took twice as long. Now the encoder keeps its speed. In return, a stream's first half second is a little softer than before. Thanks to **yangzz05** (@yangzz05, [#495](https://github.com/RamazanKara/Rubylight/issues/495)).

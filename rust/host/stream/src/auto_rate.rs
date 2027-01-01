@@ -3,7 +3,6 @@
 //! in memory. A stream claims at most one answer and never inherits a rate.
 use crate::{
     network::{Reach, peer_reach},
-    nvhttp::Args,
     state::{Launch, Session, Shared},
     tls::Connection,
 };
@@ -279,14 +278,32 @@ impl Checks {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Path {
+    Local,
+    Remote,
+    Mobile,
+}
+
+/// An optional rate check. The ticket is used once and never stored on a session.
+pub struct LaunchCheck {
+    pub wanted_kbps: u32,
+    pub link_mbps: u32,
+    pub path: Path,
+    pub ticket: Option<String>,
+}
+
 /// Called after successful admission. Only a sole, unclaimed pending stream
 /// may run a check between its launch reply and RTSP.
-pub(crate) fn launch(h: &Shared, c: &Connection, launch: &Launch, args: &Args) -> Option<String> {
-    let wanted = args.get("rlAutoRateKbps")?.parse().ok()?;
-    let link = args.get("rlAutoRateLink")?.parse().ok()?;
-    let path = args.get("rlAutoRatePath")?.as_str();
-    if !matches!(path, "local" | "remote" | "mobile")
-        || !wire::RATE.contains(&wanted)
+pub(crate) fn launch(
+    h: &Shared,
+    c: &Connection,
+    launch: &Launch,
+    check: &LaunchCheck,
+) -> Option<String> {
+    let wanted = check.wanted_kbps;
+    let path = check.path;
+    if !wire::RATE.contains(&wanted)
         || !launch.plain_stream()
         || launch.guest().is_some()
         || launch.sound_only()
@@ -296,8 +313,8 @@ pub(crate) fn launch(h: &Shared, c: &Connection, launch: &Launch, args: &Args) -
         return None;
     }
     let port = port(h)?;
-    let route = Route::new(&launch.client.uuid, c.peer, link);
-    let remote = path != "local" || peer_reach(c.peer) > Reach::Lan;
+    let route = Route::new(&launch.client.uuid, c.peer, check.link_mbps);
+    let remote = path != Path::Local || peer_reach(c.peer) > Reach::Lan;
     let mut state = h.auto_rate.0.lock().unwrap();
     state.expire();
     let page = state
@@ -306,9 +323,9 @@ pub(crate) fn launch(h: &Shared, c: &Connection, launch: &Launch, args: &Args) -
         .position(|a| a.route.device == route.device)
         .map(|i| state.pages.swap_remove(i));
     if let Some(a) = page
-        && path != "mobile"
+        && path != Path::Mobile
         && a.route == route
-        && args.get("rlAutoRateTicket") == Some(&a.ticket)
+        && check.ticket.as_ref() == Some(&a.ticket)
         && if a.delivered == 0 {
             a.tested >= wanted
         } else {
@@ -341,7 +358,7 @@ pub(crate) fn launch(h: &Shared, c: &Connection, launch: &Launch, args: &Args) -
         Some(launch.id.clone()),
         port,
         wanted,
-        path == "mobile",
+        path == Path::Mobile,
     )?;
     Some(offer.launch_value())
 }

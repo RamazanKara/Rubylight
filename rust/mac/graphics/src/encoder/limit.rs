@@ -121,6 +121,7 @@ impl Limit {
         if !over {
             return None;
         }
+        let cap = if key { cap } else { cap / 2 };
         // A low floor did nothing: the encoder's own choice was coarser, about this much.
         let from = f64::from(floor).max(22.);
         let next = whole(from + (steps * (bytes as f64 / (0.85 * cap as f64)).log2()).max(2.));
@@ -141,16 +142,16 @@ impl Limit {
         }
     }
 
-    /// Learns from a picture that is sent.
-    pub fn sent(&mut self, key: bool, floor: u8, bytes: u64, cap: Option<u64>) {
+    /// Learns from a picture that is sent. `room` is the most bytes an inter picture should take.
+    pub fn sent(&mut self, key: bool, floor: u8, bytes: u64, room: Option<u64>) {
         let floor = f64::from(floor);
         self.since = self.since.saturating_add(1);
         if key {
             self.key = Some((floor, bytes.max(1) as f64));
             (self.inter, self.held) = (floor, floor);
         } else if self.held > f64::from(FREE) {
-            let half = cap.map_or(f64::MAX, |cap| cap as f64 / 2.);
-            let over = (bytes.max(1) as f64 / half).log2();
+            let room = room.map_or(f64::MAX, |room| room.max(1) as f64);
+            let over = (bytes.max(1) as f64 / room).log2();
             if over > 0. {
                 self.inter = (self.held + DOUBLES * over).min(COARSEST);
             } else {
@@ -199,7 +200,7 @@ mod tests {
                     (floor, tries) = (next, tries + 1);
                     continue;
                 }
-                limit.sent(true, floor, bytes, Some(cap));
+                limit.sent(true, floor, bytes, Some(cap / 2));
                 return (bytes, tries);
             }
         }
@@ -252,18 +253,18 @@ mod tests {
     fn pictures_after_a_coarse_keyframe_sharpen_slowly() {
         let mut limit = Limit::new(1920, 1080, 120.);
         let cap = Some(84_000);
-        limit.sent(true, 32, 80_000, cap);
+        limit.sent(true, 32, 80_000, cap.map(|cap| cap / 2));
         assert_eq!(limit.floor(false, cap), 32);
         // Nearly empty pictures are no sign that the next will be small too.
         for _ in 0..8 {
-            limit.sent(false, 32, 500, cap);
+            limit.sent(false, 32, 500, cap.map(|cap| cap / 2));
         }
         assert!((29..=31).contains(&limit.floor(false, cap)));
         // A large one makes the next coarser at once, by as much as it was over.
-        limit.sent(false, 30, 168_000, cap);
+        limit.sent(false, 30, 168_000, cap.map(|cap| cap / 2));
         assert!(limit.floor(false, cap) >= 36);
         for _ in 0..200 {
-            limit.sent(false, 1, 500, cap);
+            limit.sent(false, 1, 500, cap.map(|cap| cap / 2));
         }
         assert_eq!(limit.floor(false, cap), FREE);
     }
@@ -289,10 +290,10 @@ mod tests {
         assert!(limit.again(0, false, 1, 900_000, cap, 0).is_some());
         // Its keyframe may still be made again, or it would not fit.
         assert!(limit.again(1, true, 30, 200_000, cap, 0).is_some());
-        limit.sent(true, 36, 90_000, cap);
+        limit.sent(true, 36, 90_000, cap.map(|cap| cap / 2));
         for _ in 1..PAUSE {
             assert_eq!(limit.again(0, false, 1, 900_000, cap, 0), None);
-            limit.sent(false, 1, 900_000, cap);
+            limit.sent(false, 1, 900_000, cap.map(|cap| cap / 2));
         }
         assert!(limit.again(0, false, 1, 900_000, cap, 0).is_some());
     }

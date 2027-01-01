@@ -102,7 +102,7 @@ export const settings: Setting[] = [
   {
     key: 'notify_pre_releases',
     label: 'Beta releases',
-    description: 'Offers the daily beta releases too, for experienced players. New features and fixes arrive early, with a rough edge now and then.',
+    description: 'Offers beta releases too, for experienced players. New features and fixes arrive early, with a rough edge now and then.',
     category: 'general',
     group: 'Updates',
     control: { kind: 'toggle' },

@@ -19,7 +19,7 @@ use rubylight_native_api::session::{
     Session, SessionApp, State,
 };
 
-/// List apps, the same bits as `authenticated()` checks in `nvhttp.rs`.
+/// List apps, the same bits as `authenticated()` checks in `device_access.rs`.
 pub const LIST: u32 = 1 << 24;
 pub const VIEW: u32 = 1 << 25;
 pub const LAUNCH: u32 = 1 << 26;

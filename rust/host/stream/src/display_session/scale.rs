@@ -91,13 +91,13 @@ impl ScaleSetup {
 /// learned from Windows only when the device `keeps` one and none is configured or requested.
 pub(super) fn scale_setup(
     config: &Config,
-    options: &std::collections::BTreeMap<String, String>,
+    scale: Option<&butterpollo_media_policy::display_policy::DisplayScale>,
     virtual_layout: bool,
     keeps: bool,
     largest: impl FnOnce() -> Result<u32>,
 ) -> Result<ScaleSetup> {
     // Checked at /launch too, so a bad value never gets this far.
-    let requested = butterpollo_media_policy::display_policy::client_display_scale(options)?;
+    let requested = butterpollo_media_policy::display_policy::client_display_scale(scale)?;
     if let Some(chosen) = requested.filter(|_| virtual_layout) {
         let (scale, lowered) = fit_client_scale(chosen, largest());
         return Ok(ScaleSetup {
@@ -355,11 +355,7 @@ pub(super) fn render_scales(
         .and_then(|a| a.extra.get("scale-factor"))
         .and_then(serde_json::Value::as_i64)
         .unwrap_or(100);
-    let client = launch
-        .options
-        .get("scaleFactor")
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(100);
+    let client = launch.options.display.render_scale.unwrap_or(100);
     (client, app)
 }
 
@@ -382,12 +378,12 @@ pub(super) fn virtual_display_size(
 #[test]
 fn a_mac_shows_100_or_200_percent_and_says_so_only_when_a_device_asked_for_another() {
     let setup = |config: &Config, asked: Option<&str>| {
-        let options = asked.map(|asked| ("rlDisplayScale".to_owned(), asked.to_owned()));
-        scale_setup(config, &options.into_iter().collect(), true, false, || {
-            Ok(500)
-        })
-        .and_then(|setup| setup.on_a_mac((2752, 2064)))
-        .unwrap()
+        let scale = asked.map(|value| {
+            butterpollo_media_policy::display_policy::DisplayScale::parse(value.into())
+        });
+        scale_setup(config, scale.as_ref(), true, false, || Ok(500))
+            .and_then(|setup| setup.on_a_mac((2752, 2064)))
+            .unwrap()
     };
     let config = Config::default();
     for (asked, scale, told) in [("100", 100, false), ("200", 200, false), ("150", 200, true)] {

@@ -90,14 +90,16 @@ jobs:
           sparse-checkout: .github/actions
       - id: green
         uses: ./.github/actions/already-green
+        with:
+          jobs: windows-tests windows-lint
 
   windows-checks:
     needs: gate
     if: needs.gate.outputs.green != 'true'
-    name: Clippy and tests
+    name: windows-tests
     runs-on: windows-latest
     timeout-minutes: 60
-    env:
+    env: &check-env
       # The dev profile aborts on a panic as the release does, but tests always unwind: with a program in the same
       # command Cargo would compile all of its 190 dependencies twice.
       CARGO_PROFILE_DEV_PANIC: unwind
@@ -110,60 +112,61 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: ./client/.github/actions/windows-libraries
+      - &test-libraries
+        uses: ./client/.github/actions/windows-libraries
         with:
           arch: x86_64
           folder: client/
           pyrowave: 'false'
-      - name: Libraries for the build and the tests
+      - &test-path
+        name: Libraries for the build and the tests
         run: |
           printf '%s=%s\n' NIGHTJAR_FFMPEG_DIR "$GITHUB_WORKSPACE\ffprefix" \
             NIGHTJAR_LIBDE265_DIR "$GITHUB_WORKSPACE\ffprefix" LIBCLANG_PATH "$MSYS_ROOT\ucrt64\bin" >> "$GITHUB_ENV"
           # The tests load SDL3, Opus and FFmpeg from here. The last line comes first on PATH.
           printf '%s\n' "$MSYS_ROOT\ucrt64\bin" "$GITHUB_WORKSPACE\ffprefix\bin" >> "$GITHUB_PATH"
-      # Only main keeps the compiled dependencies up to date. A branch saves them once, while there
-      # are none at all: every run would otherwise compile them all until the job reaches main.
-      - &dependency-cache
-        name: Look for compiled dependencies
-        id: dependencies
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          save=false
-          if [ "$GITHUB_EVENT_NAME" = push ]; then
-            found=$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100&key=v0-rust-$DEPENDENCY_CACHE-$GITHUB_JOB-" \
-              --jq '[.actions_caches[] | select(.ref == "refs/heads/main" or .ref == env.GITHUB_REF)] | length') || found=unknown
-            if [ "$GITHUB_REF" = refs/heads/main ] || [ "$found" = 0 ]; then save=true; fi
-            echo "$found compiled-dependency caches for this branch, save: $save"
-          fi
-          echo "save=$save" >> "$GITHUB_OUTPUT"
       - &rust-cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           workspaces: 'client/protocol -> target'
           key: ${{ env.DEPENDENCY_CACHE }}
-          save-if: ${{ steps.dependencies.outputs.save }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@2b545d4fd42fdd72ed2a44eab8fedd1850e8f731 # nextest
+      # The interface's tests too: its settings list other rows on Windows.
+      - name: Test the Windows app
+        run: |
+          cd client/protocol
+          cargo nextest run --config profile.dev.package.nightjar-desktop-ui.opt-level=1 --config-file ../../.config/nextest.toml --profile ci -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-ui -p nightjar-desktop-media -p nightjar-desktop-usb --locked
+
+  windows-lint:
+    needs: gate
+    if: needs.gate.outputs.green != 'true'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env: *check-env
+    steps:
+      - *lf
+      - *checkout
+      - *test-libraries
+      - *test-path
+      - *rust-cache
       - name: Clippy for the pinned toolchain
         run: rustup component add clippy
       # Every crate with code of its own for Windows. The other crates' code is linted on Linux.
       - name: Lint the Windows app
         run: |
           cd client/protocol
-          cargo clippy -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-ui -p nightjar-desktop-media -p nightjar-desktop-usb -p nightjar-core -p rubylight-traverse --all-targets --keep-going --locked -- -D warnings
-      # The interface's tests too: its settings list other rows on Windows. Also after a Clippy finding: one run shows both.
-      - name: Test the Windows app
-        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
-        run: |
-          cd client/protocol
-          tests() {
-            cargo nextest run --config profile.dev.package.nightjar-desktop-ui.opt-level=1 --config-file ../../.config/nextest.toml --profile ci -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-ui -p nightjar-desktop-media -p nightjar-desktop-usb --locked "$@"
-          }
-          tests --no-run || echo "::notice::the tests do not build"
-          # rust-cache reads this at the end of the job: a failed test may keep the compiled
-          # dependencies, while a run cancelled before this point saves nothing.
-          echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
-          tests
+          cargo clippy -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-ui -p nightjar-desktop-media -p nightjar-desktop-usb -p nightjar-core -p nightjar-engine -p nightjar-gamestream -p rubylight-traverse --all-targets --keep-going --locked -- -D warnings
+
+  # Preserve the required check name for branch protection and tools/ci.py.
+  checks:
+    name: Clippy and tests
+    needs: [gate, windows-checks, windows-lint]
+    if: ${{ !cancelled() && needs.gate.result == 'success' && needs.gate.outputs.green != 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.windows-checks.result }}" = success && test "${{ needs.windows-lint.result }}" = success
+
   windows-package:
     needs: gate
     if: needs.gate.outputs.green != 'true'
@@ -181,7 +184,6 @@ jobs:
         with:
           arch: x86_64
           folder: client/
-      - *dependency-cache
       - *rust-cache
       # The app reports Android's versionName, and the installer check compares it.
       - name: Version

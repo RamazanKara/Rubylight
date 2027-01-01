@@ -215,7 +215,7 @@ pub fn report_mode_keeping_hdr(
 }
 
 /// Also for a codec without HDR, so it says nothing about the bits.
-pub const NO_HDR_ON_A_MAC: &str = "This display can't send HDR from a Mac, so this stream uses SDR. For HDR, choose a physical HDR display on a Mac with macOS 15 or later.";
+pub const NO_HDR_ON_A_MAC: &str = "This display can't send HDR from a Mac, so this stream uses SDR. For HDR, choose the virtual display or a physical HDR display on a Mac with macOS 15 or later.";
 
 fn report_mode_with(
     warnings: &(impl crate::WarningSink + ?Sized),
@@ -255,54 +255,6 @@ fn report_mode_with(
             warnings.set("display_hdr", &format!("Requested display HDR state was not applied; capture source HDR is {}. The display may lack HDR or be shared. Check Windows HDR and the display settings, or reconnect with HDR disabled.", if actual.3 { "on" } else { "off" }));
         } else {
             warnings.clear("display_hdr");
-        }
-    }
-}
-
-/// Notices a virtual display that a game in exclusive fullscreen holds at the stream's own rate
-/// or below. Windows gives the display driver one picture per refresh, so game and display then
-/// drift against each other and dozens of pictures get lost at every crossing (#460).
-#[derive(Debug, Default)]
-pub struct HeldDisplay {
-    readings: u8,
-    shown: bool,
-}
-
-impl HeldDisplay {
-    /// Two in a row: a game that starts or ends changes the mode for a moment.
-    const READINGS: u8 = 2;
-
-    /// One look, every five seconds. `pushed`: the pictures come from the display driver.
-    /// `given`: the refresh the host gave the display itself, if it is the stream's own. Without
-    /// one, or where that was the stream's rate already, no game can be blamed for it.
-    pub fn look(
-        &mut self,
-        warnings: &(impl crate::WarningSink + ?Sized),
-        pushed: bool,
-        given: Option<u32>,
-        shown: Option<u32>,
-        stream_rate: u32,
-    ) {
-        // Below 1.1 refreshes per picture a crossing lasts for seconds.
-        let slow = |rate: u32| u64::from(rate) * 10 < u64::from(stream_rate) * 11;
-        let held = match (given, shown) {
-            (Some(given), Some(shown)) if pushed => (!slow(given) && slow(shown)).then_some(shown),
-            // The display could not be read: neither better nor worse.
-            (Some(_), None) if pushed => return,
-            _ => None,
-        };
-        let Some(shown) = held else {
-            self.readings = 0;
-            if std::mem::take(&mut self.shown) {
-                warnings.clear("display_held");
-            }
-            return;
-        };
-        self.readings = self.readings.saturating_add(1);
-        if self.readings >= Self::READINGS && !self.shown {
-            self.shown = true;
-            let hz = shown.saturating_add(500) / 1000;
-            warnings.set("display_held", &format!("The streamed display runs at only {hz} Hz, as a game in fullscreen can set it, so the picture can stutter every few seconds: choose borderless instead of fullscreen in the game, or Windows Graphics Capture under Capture method in this app's settings."));
         }
     }
 }
@@ -399,18 +351,26 @@ pub const SECOND_SCREEN_SERVERINFO_FIELD: &str = "SecondScreenVersion";
 /// The display scales Windows offers, in percent.
 pub const DISPLAY_SCALES: [u32; 12] = [100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500];
 
-/// The client's `rlDisplayScale` choice: None when it sent none, an error for
-/// a scale Windows does not offer. A choice comes before the device, app and
-/// host `dd_virtual_display_scale`, as the client's display arrangement does.
-pub fn client_display_scale(
-    options: &std::collections::BTreeMap<String, String>,
-) -> Result<Option<i64>> {
-    let Some(value) = options.get(DISPLAY_SCALE_PARAMETER) else {
-        return Ok(None);
-    };
-    match value.trim().parse::<u32>() {
-        Ok(percent) if DISPLAY_SCALES.contains(&percent) => Ok(Some(i64::from(percent))),
-        _ => bail!(
+/// Keep a refused value for the diagnostic delivered after admission.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DisplayScale {
+    Percent(i64),
+    Invalid(String),
+}
+impl DisplayScale {
+    pub fn parse(value: String) -> Self {
+        match value.trim().parse::<u32>() {
+            Ok(percent) if DISPLAY_SCALES.contains(&percent) => Self::Percent(i64::from(percent)),
+            _ => Self::Invalid(value),
+        }
+    }
+}
+
+pub fn client_display_scale(scale: Option<&DisplayScale>) -> Result<Option<i64>> {
+    match scale {
+        None => Ok(None),
+        Some(DisplayScale::Percent(percent)) => Ok(Some(*percent)),
+        Some(DisplayScale::Invalid(value)) => bail!(
             "invalid {DISPLAY_SCALE_PARAMETER} {value:?}: Windows offers {DISPLAY_SCALES:?} percent"
         ),
     }

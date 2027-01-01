@@ -1,0 +1,1 @@
+- **Play over the internet:** starting a stream no longer hangs for 15 seconds now and then.

@@ -1,0 +1,2 @@
+# Mac
+- **HDR without an HDR screen.** The virtual display on a Mac now has HDR when your device asks for it, so a Mac mini without a monitor streams games and films in HDR too. It needs an Apple silicon Mac with macOS 15 or later, and HEVC. If ordinary windows look dim in HDR, turn up your device's brightness. Thanks to **yangzz05** (@yangzz05, [#495](https://github.com/RamazanKara/Rubylight/issues/495)).

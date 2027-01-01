@@ -21,6 +21,9 @@ pub(super) struct Shared {
     pub(super) session: Mutex<coop::Session>,
     /// Each slot's stream size: the first player's until the slot's own.
     pub(super) sizes: Mutex<Vec<(u32, u32)>>,
+    /// Slots whose stream gets no new pictures of their window, until the
+    /// next pass.
+    pub(super) still: Mutex<BTreeSet<usize>>,
     /// Each slot's instance root, for its audio.
     pub(super) roots: Mutex<Vec<Option<Identity>>>,
 }
@@ -140,6 +143,9 @@ impl Runner {
             return end;
         }
         let sizes = self.shared.sizes.lock().unwrap().clone();
+        for slot in std::mem::take(&mut *self.shared.still.lock().unwrap()) {
+            self.keeper.still(slot);
+        }
         let pass = match self.keeper.pass(self.desktop.as_mut(), &job, &sizes) {
             Ok(pass) => pass,
             Err(error) => return self.failed_pass(error),

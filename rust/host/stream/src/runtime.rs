@@ -1,7 +1,7 @@
 //! Host housekeeping and user actions, independent of listener setup.
 use crate::{
     maintenance,
-    nvhttp::QuitTarget,
+    quit::QuitTarget,
     state::{AppStop, Shared},
 };
 use butterpollo_session::{session::Role, tray::QuitGame};
@@ -390,7 +390,7 @@ fn apply_tray_bitrate(
             s.config.codec,
             requested,
         );
-        crate::nvhttp::set_client_bitrate(s, requested, applied);
+        crate::launch::bitrate::set_client_bitrate(s, requested, applied);
         tracing::info!(
             client = %s.launch.client.name,
             from_kbps = current_kbps,

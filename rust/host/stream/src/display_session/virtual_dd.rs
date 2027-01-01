@@ -56,10 +56,7 @@ pub(super) fn virtual_display_request<'a>(
     mode: &str,
     output_override: Option<&'a str>,
 ) -> butterpollo_media_policy::display_policy::VirtualDisplayRequest<'a> {
-    let client_virtual = launch
-        .options
-        .get("virtualDisplay")
-        .map(|value| value != "0");
+    let client_virtual = launch.options.display.virtual_display;
     butterpollo_media_policy::display_policy::VirtualDisplayRequest {
         client_requested: client_virtual == Some(true)
             || matches!(client_display, Some(HostDisplay::Virtual(_))),
@@ -101,10 +98,7 @@ pub(super) fn select_virtual_mode<'a>(
     keeps_physical: bool,
 ) -> Result<VirtualSelection<'a>> {
     let mode = virtual_display_mode(config, &launch.client, app, display::virtual_display_os());
-    let client_virtual = launch
-        .options
-        .get("virtualDisplay")
-        .map(|value| value != "0");
+    let client_virtual = launch.options.display.virtual_display;
     if keeps_physical {
         if launch.is_guest_room() {
             tracing::info!(

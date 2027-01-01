@@ -13,7 +13,7 @@ pub(crate) fn audio_layout(
         None => butterpollo_media_policy::audio::OpusLayout::select(
             s.config.audio_channels as usize,
             s.config.audio_quality,
-            s.launch.options.get("surroundParams").map(String::as_str),
+            s.launch.options.surround_params.as_deref(),
         ),
     }
 }

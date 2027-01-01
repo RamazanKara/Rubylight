@@ -77,9 +77,12 @@ pub fn native_capture(stream: &Negotiated, config: &Config) -> Option<crate::cap
 }
 
 fn open(stream: &Negotiated, device: &Device, tuning: &Config, probe: bool) -> Result<Encoder> {
-    let plan = Plan::new(stream, tuning)?;
     let started = Instant::now();
-    let encoder = start(plan, session::Session::open(&plan)?, device, probe)?;
+    let fast = plan::TAKES_FAST.load(std::sync::atomic::Ordering::Relaxed);
+    let (plan, session) = session_for(Plan::new(stream, tuning)?, |plan| {
+        session::Session::open(plan, fast)
+    })?;
+    let encoder = start(plan, session, device, probe)?;
     tracing::info!(
         codec = plan.codec.name(),
         width = plan.width,
@@ -89,6 +92,20 @@ fn open(stream: &Negotiated, device: &Device, tuning: &Config, probe: bool) -> R
         "video encoder opened"
     );
     Ok(encoder)
+}
+
+/// Opens what `plan` asks for. Where macOS refuses the faster mode that low-latency control needs
+/// for 4K, that control would miss every second picture: the ordinary one takes over, as before.
+fn session_for<S>(mut plan: Plan, open: impl Fn(&Plan) -> Result<S>) -> Result<(Plan, S)> {
+    let session = match open(&plan) {
+        Err(error) if plan.throughput() => {
+            tracing::warn!(%error, "no faster mode for low-latency control; the ordinary control takes this size");
+            plan.control = Control::Streaming;
+            open(&plan)?
+        }
+        opened => opened?,
+    };
+    Ok((plan, session))
 }
 
 fn start(plan: Plan, session: session::Session, device: &Device, probe: bool) -> Result<Encoder> {
@@ -268,6 +285,7 @@ impl Encoder {
                 Job {
                     image: image.clone(),
                     idr,
+                    repeat: self.repeat,
                     kbps: self.kbps,
                     cap: self.cap,
                     cut: self.cut,

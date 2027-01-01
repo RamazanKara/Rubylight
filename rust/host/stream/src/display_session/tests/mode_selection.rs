@@ -45,9 +45,8 @@ fn only_a_stream_takes_the_clients_display_choice() {
     let launch = |role: Role, value: Option<&str>| {
         let mut launch = f.launch(client.clone(), role);
         if let Some(value) = value {
-            launch
-                .options
-                .insert(HostDisplay::PARAMETER.into(), value.into());
+            launch.options.display.host =
+                Some(HostDisplay::parse(value).ok_or_else(|| value.to_owned()));
         }
         client_display(&launch)
     };
@@ -77,25 +76,23 @@ fn legacy_virtual_display_zero_leaves_the_host_settings_in_control() {
     let client = f.client(u32::MAX);
     let mut launch = f.launch(client, Role::Stream);
     assert_eq!(client_display(&launch), None);
-    launch.options.insert("virtualDisplay".into(), "1".into());
+    launch.options.display.virtual_display = Some(true);
     assert_eq!(client_display(&launch), None);
     // Apollo-compatible clients send 0 whenever their toggle is off; the
     // host's virtual display must still apply.
-    launch.options.insert("virtualDisplay".into(), "0".into());
+    launch.options.display.virtual_display = Some(false);
     assert_eq!(client_display(&launch), None);
     // An explicit hostDisplay=physical still selects the physical display.
-    launch
-        .options
-        .insert(HostDisplay::PARAMETER.into(), "physical".into());
+    launch.options.display.host =
+        Some(HostDisplay::parse("physical").ok_or_else(|| "physical".to_owned()));
     let physical = client_display(&launch);
     assert_eq!(physical, Some(HostDisplay::Physical));
     assert!(!HostDisplay::reusable(
         Some(HostDisplay::Virtual(Arrangement::Exclusive)),
         physical
     ));
-    launch
-        .options
-        .insert(HostDisplay::PARAMETER.into(), "extended".into());
+    launch.options.display.host =
+        Some(HostDisplay::parse("extended").ok_or_else(|| "extended".to_owned()));
     assert_eq!(
         client_display(&launch),
         Some(HostDisplay::Virtual(Arrangement::Extended))
@@ -225,10 +222,7 @@ fn background_display_ignores_shared_and_app_identity_overrides() {
     let mut config =
         Config::parse("virtual_display_mode=shared\nvirtual_display_layout=exclusive").unwrap();
     let mut launch = fixture.launch(fixture.client(u32::MAX), Role::Stream);
-    launch.options.insert(
-        "uniqueid".into(),
-        "00000000-0000-0000-0000-000000000001".into(),
-    );
+    launch.options.display.unique_id = Some("00000000-0000-0000-0000-000000000001".into());
     let app: butterpollo_session::state::App = serde_json::from_value(serde_json::json!({
         "name":"Game", "uuid":"app-display", "use-app-identity":true,
         "virtual-display-mode":"shared", "virtual-display-layout":"exclusive"
@@ -285,6 +279,8 @@ fn a_faster_stream_request_keeps_only_a_display_that_can_follow_it() {
         framegen: policy.clone(),
         _arrangement: None,
         _activation: None,
+        #[cfg(target_os = "macos")]
+        pause: Default::default(),
         _profile: None,
         _retained: None,
         _vulkan: None,
@@ -544,6 +540,8 @@ fn reconnect_preserves_retained_fractional_limiter_rate_and_detects_framegen_mis
         framegen: policy.clone(),
         _arrangement: None,
         _activation: None,
+        #[cfg(target_os = "macos")]
+        pause: Default::default(),
         _profile: None,
         _retained: None,
         _vulkan: None,
@@ -611,28 +609,6 @@ fn reconnect_preserves_retained_fractional_limiter_rate_and_detects_framegen_mis
     assert_eq!(display.framegen.lock().unwrap().rate, Rate(120_000));
     assert!(!display.matches(&launched, &config));
     drop(preparation);
-}
-
-/// What the notice about a game's slow display mode compares with: the rate Windows showed when
-/// the host set it, of the stream's own virtual display only.
-#[test]
-fn a_stream_knows_the_refresh_the_host_gave_its_own_virtual_display() {
-    use super::super::test_support::{retained_on, stream_on_monitor};
-    let f = crate::state::test_support::Fixture::new();
-    let config = f.host.config.read().unwrap().clone();
-    let given = |display: &Ready, hz: u32| {
-        display.note_hdr_switch(None, false, Ok((2560, 1440, hz * 1000, false)));
-        display.given_refresh()
-    };
-    let own = retained_on(&f.host, &config, "own", false);
-    assert_eq!(own.given_refresh(), None, "nobody could read it yet");
-    // Asked for 120 Hz, Windows kept it at 60.
-    assert_eq!(given(&own, 60), Some(Rate(60_000)));
-    assert_eq!(given(&own, 120), Some(Rate(120_000)));
-    let joined = retained_on(&f.host, &config, "another's", true);
-    assert_eq!(given(&joined, 60), None);
-    let monitor = stream_on_monitor(&f.host, &config, "monitor", false);
-    assert_eq!(given(&monitor.display, 60), None);
 }
 
 #[cfg(target_os = "linux")]

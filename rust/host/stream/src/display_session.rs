@@ -23,6 +23,8 @@ mod lifecycle;
 mod mac_release;
 mod mode_report;
 mod monitor_override;
+#[cfg(any(test, target_os = "macos"))]
+mod pause;
 mod policy;
 mod remembered;
 mod restore;
@@ -57,13 +59,13 @@ use mode_report::ModeReport;
 pub use monitor_override::MonitorOverride;
 #[cfg(test)]
 use policy::joined_report;
+pub use policy::{LEARNED_OVER, RESUMES_GAME, SET_BY_USER, client_display};
 pub(crate) use policy::{
-    BROWSER_ON_THIS_PC, REMEMBERED_RESOLUTION, REMEMBERED_SCALE, display_of_new_owner,
-    frame_policy, launch_display_layout, legacy_host_layout, legacy_layout_notice,
+    REMEMBERED_RESOLUTION, REMEMBERED_SCALE, display_of_new_owner, frame_policy,
+    launch_display_layout, legacy_host_layout, legacy_layout_notice,
     migrate_legacy_extended_layouts, record_game_display, take_retained_display,
     virtual_display_mode,
 };
-pub use policy::{LEARNED_OVER, RESUMES_GAME, SET_BY_USER, client_display};
 #[cfg(test)]
 pub(crate) use policy::{browser_keeps_monitors, virtual_display_layout};
 pub(crate) use screen_change::ScreenSlot;
@@ -88,6 +90,8 @@ pub struct Prepared {
     // Restore topology while the selected monitor still exists, then remove it.
     _arrangement: Option<display_arrangement::Lease>,
     _activation: Option<display_arrangement::Activation>,
+    #[cfg(target_os = "macos")]
+    pause: pause::Pause,
     _profile: Option<hdr_profile::Lease>,
     _retained: Option<Arc<Retained>>,
     _vulkan: Option<vulkan::Lease>,
@@ -97,7 +101,7 @@ pub struct Prepared {
     display_hdr: Option<bool>,
     client_display: Option<HostDisplay>,
     /// What else its launch asked of the display ([`lifecycle::display_options`]).
-    launch_options: crate::nvhttp::Args,
+    launch_options: butterpollo_session::session::DisplayRequest,
     virtual_layout: Option<String>,
     /// The device whose stream this is, when it keeps a layout the user chose
     /// during the stream: a stream on its own virtual display whose client did
@@ -170,6 +174,8 @@ impl Prepared {
             framegen,
             _arrangement: None,
             _activation: None,
+            #[cfg(target_os = "macos")]
+            pause: Default::default(),
             _profile: None,
             _retained: None,
             _vulkan: None,
@@ -309,10 +315,7 @@ fn command_output_with(
             .map_or_else(|| off(&output), |prior| prior == &output)
     {
         tracing::info!(%output, "using the monitor selected for preparation commands; choose a virtual display explicitly to override it");
-        launch.options.insert(
-            HostDisplay::PARAMETER.into(),
-            HostDisplay::Physical.name().into(),
-        );
+        launch.options.display.host = Some(Ok(HostDisplay::Physical));
     } else if previous.is_some() || request.uses_virtual(false, available) {
         return Ok(None);
     }

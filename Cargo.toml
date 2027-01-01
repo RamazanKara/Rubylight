@@ -25,6 +25,7 @@ members = [
     "rust/mac/graphics",
     "rust/mac/io",
     "rust/host",
+    "rust/host/gamestream",
     "rust/host/stream",
     "rust/host/webrtc",
     "rust/host/web",
@@ -51,7 +52,7 @@ resolver = "3"
 rusty_enet = { path = "client/protocol/vendor/rusty_enet" }
 
 [workspace.package]
-version = "8.3.1"
+version = "8.3.2-beta.2"
 edition = "2024"
 rust-version = "1.94"
 license = "GPL-3.0-only"
@@ -122,6 +123,10 @@ opt-level = 2
 # Every pixel of a software-encoded picture goes through it.
 [profile.dev.package.rubylight-linux-convert]
 opt-level = 3
+
+# Exercise the virtual display frame buffers with debug assertions still enabled.
+[profile.test.package.rubylight-vdisplay-proto]
+opt-level = 2
 
 [profile.release]
 lto = "thin"

@@ -28,9 +28,9 @@ pub(super) use machine::{
     resumed_profile,
 };
 
-/// A joined SDR viewer of a Windows virtual display takes the owner's
-/// picture as it is. With automatic HDR the converter supplies SDR, so the
-/// guest never asks Windows to turn HDR off. Still report an explicit mode
+/// A joined SDR viewer of a virtual display on Windows or a Mac takes the
+/// owner's picture as it is. With automatic HDR the converter or the capture
+/// supplies SDR, so the guest never asks for HDR to be turned off. Still report an explicit mode
 /// that could not be applied or missing highlights for an HDR viewer.
 pub(super) fn joined_hdr_request(
     config: &Config,
@@ -38,7 +38,7 @@ pub(super) fn joined_hdr_request(
     stream_hdr: bool,
     requested: Option<bool>,
 ) -> Option<bool> {
-    if cfg!(windows)
+    if cfg!(any(windows, target_os = "macos"))
         && virtual_display
         && !stream_hdr
         && config.get(butterpollo_config::config::HDR_OPTION, "auto") == "auto"
@@ -49,8 +49,6 @@ pub(super) fn joined_hdr_request(
     }
 }
 
-/// Set on a WebRTC launch whose browser runs on this PC.
-pub(crate) const BROWSER_ON_THIS_PC: &str = "rlBrowserOnThisPc";
 /// Set on a launch that asks for the running game (`/resume`, the prompt's Stream
 /// here too, a Resume tile). The host decides this, never the client's query.
 pub const RESUMES_GAME: &str = "rlResumesGame";
@@ -227,7 +225,7 @@ pub(super) fn asked_game_display(
     let ask = JoinAsk {
         client: &launch.client.uuid,
         role: launch.role,
-        resumes: launch.options.contains_key(RESUMES_GAME),
+        resumes: launch.options.resumes_game,
         launched: launched_app(launch, app),
         virtual_mode,
         display_mode,
@@ -495,7 +493,9 @@ pub(super) fn virtual_display_identity(
                 app_id,
                 launch
                     .options
-                    .get("uniqueid")
+                    .display
+                    .unique_id
+                    .as_ref()
                     .filter(|value| uuid::Uuid::parse_str(value).is_ok())
                     .unwrap_or(&launch.client.uuid),
             )
@@ -552,7 +552,7 @@ pub(crate) fn virtual_display_layout<'a>(
 pub(crate) fn browser_keeps_monitors(launch: &Launch, layout: &str, virtual_layout: bool) -> bool {
     machine::browser_keeps_monitors(
         session_transport(launch.transport),
-        launch.options.contains_key(BROWSER_ON_THIS_PC),
+        launch.options.browser_on_this_pc,
         layout,
         virtual_layout,
     )
@@ -687,10 +687,8 @@ pub fn client_display(launch: &Launch) -> Option<HostDisplay> {
     if launch.role != Role::Stream {
         return None;
     }
-    let value = launch.options.get(HostDisplay::PARAMETER);
-    let choice = value.and_then(|value| HostDisplay::parse(value));
-    if let Some(value) = value
-        && choice.is_none()
+    let choice = launch.options.display.host.as_ref();
+    if let Some(Err(value)) = choice
         && !value.trim().is_empty()
         && value.trim() != "default"
     {
@@ -700,7 +698,7 @@ pub fn client_display(launch: &Launch) -> Option<HostDisplay> {
     // whenever their own virtual display toggle is off, and Apollo reads it as
     // "not forced". Taking it as "physical" (2.5.6 to 2.5.9) overrode the host's
     // virtual display for those clients, which then mirrored the PC's monitor.
-    choice
+    choice.and_then(|selected| selected.as_ref().ok()).copied()
 }
 
 /// The HDR profile the device chose (`hdr_profile`), if any.

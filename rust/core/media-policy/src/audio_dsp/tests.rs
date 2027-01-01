@@ -241,7 +241,7 @@ fn the_report_warns_only_for_a_setting_that_is_on_and_clears_it() {
 #[test]
 fn precedence_is_live_then_launch_then_the_effective_config() {
     let mut config = butterpollo_config::config::Config::parse("audio_night_mode = on\n").unwrap();
-    let mut options = BTreeMap::new();
+    let mut options = LaunchChoices::default();
     assert_eq!(
         resolve(&config, &options, Live::default()),
         Settings {
@@ -254,8 +254,8 @@ fn precedence_is_live_then_launch_then_the_effective_config() {
         .values
         .insert("audio_headphone_surround".into(), "true".into());
     assert!(resolve(&config, &options, Live::default()).headphone_surround);
-    options.insert("audioNightMode".into(), "off".into());
-    options.insert("audioHeadphoneSurround".into(), "loud".into());
+    options.night_mode = Some("off".into());
+    options.headphone_surround = Some("loud".into());
     let start = resolve(&config, &options, Live::default());
     assert_eq!(
         start,
@@ -285,7 +285,7 @@ fn precedence_is_live_then_launch_then_the_effective_config() {
 #[test]
 fn a_remembered_live_choice_sits_between_the_launch_and_the_config() {
     let config = butterpollo_config::config::Config::parse("audio_night_mode = on\n").unwrap();
-    let mut options = BTreeMap::new();
+    let mut options = LaunchChoices::default();
     let remembered = Live {
         night_mode: Some(false),
         headphone_surround: Some(true),
@@ -297,7 +297,7 @@ fn a_remembered_live_choice_sits_between_the_launch_and_the_config() {
             headphone_surround: true
         }
     );
-    options.insert("audioHeadphoneSurround".into(), "off".into());
+    options.headphone_surround = Some("off".into());
     assert!(!resolve(&config, &options, remembered).headphone_surround);
 
     // Only live changes are remembered, merged per client and app.
@@ -332,8 +332,11 @@ fn a_choice_made_at_the_launch_is_not_remembered_from_live_changes() {
         night_mode: Some(true),
         headphone_surround: Some(false),
     };
-    assert_eq!(live.worth_remembering(&BTreeMap::new()), live);
-    let options = BTreeMap::from([("audioHeadphoneSurround".to_owned(), "on".to_owned())]);
+    assert_eq!(live.worth_remembering(&LaunchChoices::default()), live);
+    let options = LaunchChoices {
+        headphone_surround: Some(Choice::On),
+        ..Default::default()
+    };
     assert_eq!(
         live.worth_remembering(&options),
         Live {

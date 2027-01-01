@@ -145,7 +145,7 @@ class BuildLease(unittest.TestCase):
         self.assertEqual(build_lock.wait_child(child), 0)
         self.assertEqual(child.wait.call_count, 2)
 
-    @unittest.skipUnless(shutil.which('pwsh'), 'PowerShell 7')
+    @unittest.skipUnless(os.name == 'nt', 'the script asks Windows for its processes')
     def test_powershell_builds_share_python_lease_and_observe_release_priority(self):
         driver = self.root / 'lease.ps1'
         driver.write_text("""param([string]$Locks)
@@ -172,7 +172,7 @@ try { 'acquired' } finally { Exit-CheckLocks $held -NoPause }
         self.assertNotIn('acquired', child.stdout)
         self.assertFalse(self.lock.exists())
 
-    @unittest.skipUnless(shutil.which('pwsh'), 'PowerShell 7')
+    @unittest.skipUnless(os.name == 'nt', 'the script asks Windows for its processes')
     def test_full_build_lease_preserves_shell_environment_and_failure(self):
         repo = self.root / 'checkout with spaces'
         (repo / 'rust').mkdir(parents=True)
@@ -189,7 +189,7 @@ throw 'synthetic failure'
         shutil.copyfile(original.parent / 'release/check_streams.ps1', repo / 'rust/release/check_streams.ps1')
         env = dict(os.environ, RUBYLIGHT_LOCK_DIRECTORY=str(self.root))
         env.pop('BUTTERPOLLO_SHADER_PLACEHOLDERS', None)
-        for shell in ('pwsh', 'powershell') if os.name == 'nt' else ('pwsh',):
+        for shell in ('pwsh', 'powershell'):
             with self.subTest(shell=shell, refused='placeholder shaders'):
                 result = subprocess.run([shell, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script), '-DebugBuild', '-Package',
                                          '-SkipTests'], env={**env, 'BUTTERPOLLO_SHADER_PLACEHOLDERS': '1'},
@@ -485,7 +485,7 @@ class Lanes(unittest.TestCase):
             slot.release()
         self.assertFalse(build_lock.HandleSlot(pool / '1.lock').busy())
 
-    @unittest.skipUnless(shutil.which('pwsh'), 'PowerShell 7')
+    @unittest.skipUnless(os.name == 'nt', 'the script asks Windows for its processes')
     def test_build_ps1_lease_waits_for_the_stages_and_names_them_instead_of_failing(self):
         driver = self.root / 'lease.ps1'
         driver.write_text("""param([string]$Locks)

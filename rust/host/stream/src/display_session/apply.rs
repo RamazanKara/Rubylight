@@ -144,7 +144,7 @@ pub(crate) fn prepare_for_launch(
             stream,
             config,
             name.clone(),
-            Box::new(move || configured_window_open(&target).map(|()| name.clone())),
+            Box::new(move |_, _| configured_window_open(&target).map(|()| name.clone())),
             launch.warnings.clone(),
         );
     }
@@ -437,7 +437,9 @@ impl Prepared {
             display_ask(joined_mode, (width, height), own_rate, request.hdr);
         #[cfg(target_os = "macos")]
         if virtual_mode && joined_mode.is_none() && launch.role == Role::Stream {
-            super::mac_release::before_create(h, &shared_id, (width, height), stop)?;
+            let client = &launch.client.uuid;
+            let hdr = display_hdr == Some(true);
+            super::mac_release::before_create(h, &shared_id, client, (width, height), hdr, stop)?;
         }
         let activates = !virtual_mode
             && !keeps_physical
@@ -521,8 +523,14 @@ impl Prepared {
         let hdr_volume = crate::stream::effective_hdr_calibration(launch, config);
         #[cfg(target_os = "macos")]
         let mac_scale = |virtual_layout| {
-            scale_setup(config, &launch.options, virtual_layout, false, || Ok(500))?
-                .on_a_mac((width, height))
+            scale_setup(
+                config,
+                launch.options.display.scale.as_ref(),
+                virtual_layout,
+                false,
+                || Ok(500),
+            )?
+            .on_a_mac((width, height))
         };
         let virtual_options = display::VirtualOptions {
             peak_nits: hdr_volume.map_or_else(
@@ -548,6 +556,8 @@ impl Prepared {
                 && !background
                 && !super::mac_release::game_keeps(h, &shared_id))
             .then(|| launch.client.uuid.clone()),
+            #[cfg(target_os = "macos")]
+            device: Some(launch.client.uuid.clone()),
             skip_hotplug_settle: should_skip_hotplug_settle(
                 virtual_mode,
                 retained.is_some(),
@@ -640,7 +650,7 @@ impl Prepared {
         #[cfg(not(target_os = "macos"))]
         let setup = scale_setup(
             config,
-            &launch.options,
+            launch.options.display.scale.as_ref(),
             changes.scale,
             remember && display.is_some(),
             || display::largest_scale(&output),
@@ -716,7 +726,8 @@ impl Prepared {
             (turn.after, request.refresh, request.hdr)
         };
         let mut mode_report =
-            ModeReport::new(launch.warnings.clone(), requested, stream.fps_millihz());
+            ModeReport::new(launch.warnings.clone(), requested, stream.fps_millihz())
+                .asked_hdr(request.hdr);
         mode_report.unrepaired_at_start(
             layout
                 .arrangement
@@ -752,13 +763,13 @@ impl Prepared {
         mode_report.publish(applied);
         let revision = retained.as_ref().map_or(0, |r| r.capture_target().1);
         let owns_display = display.is_some();
-        let hold_layout_while_paused = holds_layout_while_paused(
-            config,
-            layout
-                .arrangement
-                .as_ref()
-                .is_some_and(display_arrangement::Lease::exclusive),
-        );
+        let exclusive = layout
+            .arrangement
+            .as_ref()
+            .is_some_and(display_arrangement::Lease::exclusive);
+        let hold_layout_while_paused = holds_layout_while_paused(config, exclusive);
+        #[cfg(target_os = "macos")]
+        let pause = super::pause::Pause::new(config, exclusive);
         let recovery_dimensions = display
             .as_ref()
             .filter(|d| d.attached_existing())
@@ -773,6 +784,8 @@ impl Prepared {
             framegen,
             _arrangement: layout.arrangement,
             _activation: activation,
+            #[cfg(target_os = "macos")]
+            pause,
             _profile: None,
             _retained: retained,
             _vulkan: vulkan,

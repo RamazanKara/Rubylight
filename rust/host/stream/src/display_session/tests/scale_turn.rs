@@ -39,15 +39,24 @@ fn rotation_config(option: &str, manual: &str) -> Config {
 #[test]
 fn the_clients_display_scale_comes_before_the_configured_one() {
     let mut config = Config::default();
-    let options = |pairs: &[(&str, &str)]| -> std::collections::BTreeMap<String, String> {
+    let options = |pairs: &[(&str, &str)]| {
         pairs
             .iter()
-            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
-            .collect()
+            .find(|(k, _)| *k == "rlDisplayScale")
+            .map(|(_, v)| {
+                butterpollo_media_policy::display_policy::DisplayScale::parse((*v).to_owned())
+            })
     };
     let unread = || -> Result<u32> { panic!("the scale range is read only for a request") };
     let setup = |config: &Config, pairs: &[(&str, &str)], virtual_layout, keeps| {
-        scale_setup(config, &options(pairs), virtual_layout, keeps, || Ok(500)).unwrap()
+        scale_setup(
+            config,
+            options(pairs).as_ref(),
+            virtual_layout,
+            keeps,
+            || Ok(500),
+        )
+        .unwrap()
     };
     let plain = |scale, learns| ScaleSetup {
         scale,
@@ -62,7 +71,7 @@ fn the_clients_display_scale_comes_before_the_configured_one() {
         .values
         .insert("dd_virtual_display_scale".into(), "125".into());
     assert_eq!(
-        scale_setup(&config, &options(&[]), true, true, unread).unwrap(),
+        scale_setup(&config, options(&[]).as_ref(), true, true, unread).unwrap(),
         plain(125, false),
         "a configured scale is applied and nothing is learned over it"
     );
@@ -80,7 +89,7 @@ fn the_clients_display_scale_comes_before_the_configured_one() {
     assert_eq!(
         scale_setup(
             &config,
-            &options(&[("scaleFactor", "200")]),
+            options(&[("scaleFactor", "200")]).as_ref(),
             true,
             true,
             unread
@@ -91,7 +100,7 @@ fn the_clients_display_scale_comes_before_the_configured_one() {
     assert!(
         scale_setup(
             &config,
-            &options(&[("rlDisplayScale", "275")]),
+            options(&[("rlDisplayScale", "275")]).as_ref(),
             true,
             true,
             unread
@@ -103,7 +112,7 @@ fn the_clients_display_scale_comes_before_the_configured_one() {
     assert_eq!(
         scale_setup(
             &config,
-            &options(&[("rlDisplayScale", "200")]),
+            options(&[("rlDisplayScale", "200")]).as_ref(),
             false,
             true,
             unread
@@ -115,7 +124,7 @@ fn the_clients_display_scale_comes_before_the_configured_one() {
     assert_eq!(
         scale_setup(
             &unset,
-            &options(&[("rlDisplayScale", "200")]),
+            options(&[("rlDisplayScale", "200")]).as_ref(),
             false,
             true,
             unread
@@ -126,7 +135,7 @@ fn the_clients_display_scale_comes_before_the_configured_one() {
     // Too large for the resolution: lowered, with the warning for the device.
     let lowered = scale_setup(
         &config,
-        &options(&[("rlDisplayScale", "300")]),
+        options(&[("rlDisplayScale", "300")]).as_ref(),
         true,
         false,
         || Ok(175),
@@ -688,7 +697,7 @@ fn a_window_stream_is_not_kept_for_a_reconnect_and_a_display_stream_is() {
         &stream,
         &config,
         r"window:5/9@\\.\DISPLAY1".into(),
-        Box::new(|| Ok(r"window:5/9@\\.\DISPLAY1".into())),
+        Box::new(|_, _| Ok(r"window:5/9@\\.\DISPLAY1".into())),
         Default::default(),
     )
     .unwrap();
@@ -739,20 +748,23 @@ fn a_rebuilt_display_keeps_the_scale_and_brightness_its_launch_asked_for() {
         f.client(u32::MAX),
         butterpollo_session::session::Role::Stream,
     );
-    let asked = [
-        ("scaleFactor", "150"),
-        ("rlDisplayScale", "200"),
-        ("rlHdrPeakNits", "800"),
-        ("uniqueid", "0123"),
-    ]
-    .map(|(key, value)| (key.to_owned(), value.to_owned()));
-    launch.options.extend(asked.clone());
-    launch.options.insert("rikey".into(), "secret".into());
+    launch.options.display = butterpollo_session::session::DisplayRequest {
+        render_scale: Some(150),
+        scale: Some(butterpollo_media_policy::display_policy::DisplayScale::parse("200".into())),
+        calibration: butterpollo_media_policy::hdr_calibration::HdrCalibrationVolume::parse_launch(
+            |key| (key == "rlHdrPeakNits").then_some("800"),
+        ),
+        unique_id: Some("0123".into()),
+        ..Default::default()
+    };
     let mut prepared = test_prepared(&f.host);
     prepared.launch_options = lifecycle::display_options(&launch);
     let config = Config::default();
     let limiter = limiter::Lease::acquire(&f.host.directory, &config, &prepared.framegen).unwrap();
     let display = Ready::prepare((prepared, limiter)).unwrap().display.clone();
     let (_, args) = display.paused_request();
-    assert_eq!(args, asked.into());
+    assert_eq!(args, launch.options.display);
+    assert_eq!(args.render_scale, Some(150));
+    assert_eq!(args.calibration.unwrap().peak_nits, 800);
+    assert_eq!(args.unique_id.as_deref(), Some("0123"));
 }

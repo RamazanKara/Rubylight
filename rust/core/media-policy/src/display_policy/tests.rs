@@ -63,22 +63,27 @@ fn node(id: &str, x: i32) -> Node {
 
 #[test]
 fn a_client_display_scale_is_one_windows_offers() {
-    use super::{DISPLAY_SCALE_PARAMETER, client_display_scale};
-    let options = |value: &str| {
-        std::collections::BTreeMap::from([(DISPLAY_SCALE_PARAMETER.to_owned(), value.to_owned())])
-    };
-    assert_eq!(client_display_scale(&Default::default()).unwrap(), None);
-    assert_eq!(client_display_scale(&options("150")).unwrap(), Some(150));
-    assert_eq!(client_display_scale(&options(" 500 ")).unwrap(), Some(500));
+    use super::{DisplayScale, client_display_scale};
+    let read = |s: &str| client_display_scale(Some(&DisplayScale::parse(s.to_owned())));
+    assert_eq!(client_display_scale(None).unwrap(), None);
+    assert_eq!(read("150").unwrap(), Some(150));
+    assert_eq!(read(" 500 ").unwrap(), Some(500));
     for refused in ["0", "275", "-1", "600", "big", ""] {
-        assert!(
-            client_display_scale(&options(refused)).is_err(),
-            "{refused}"
-        );
+        assert!(read(refused).is_err(), "{refused}");
     }
     // The render scale is a separate option and never reads as a display scale.
     let render = std::collections::BTreeMap::from([("scaleFactor".to_owned(), "200".to_owned())]);
-    assert_eq!(client_display_scale(&render).unwrap(), None);
+    assert_eq!(
+        client_display_scale(
+            render
+                .get(super::DISPLAY_SCALE_PARAMETER)
+                .cloned()
+                .map(DisplayScale::parse)
+                .as_ref()
+        )
+        .unwrap(),
+        None
+    );
 }
 
 #[test]
@@ -828,48 +833,4 @@ fn switching_rtx_hdr_during_an_hdr_stream_asks_for_the_displays_other_state() {
     let own_on = config("rtx_hdr = true\ndd_hdr_option = disabled", RTX_HDR);
     assert_eq!(change(&own, &own_on), Some(Some(false)));
     assert_eq!(change(&own_on, &own), Some(None));
-}
-
-#[test]
-fn a_display_a_game_holds_at_the_streams_rate_gets_one_notice() {
-    let warnings = crate::TestWarnings::default();
-    let mut held = super::HeldDisplay::default();
-    let mut look = |pushed, given, shown, stream| {
-        held.look(&warnings, pushed, given, shown, stream);
-        warnings.snapshot().len()
-    };
-    // The host's own rate, and a game's mode that is over again at the next look.
-    assert_eq!(look(true, Some(120_000), Some(120_000), 60_000), 0);
-    assert_eq!(look(true, Some(120_000), Some(60_000), 60_000), 0);
-    assert_eq!(look(true, Some(120_000), Some(120_000), 60_000), 0);
-    assert_eq!(look(true, Some(120_000), Some(60_000), 60_000), 0);
-    assert_eq!(look(true, Some(120_000), Some(60_000), 60_000), 1);
-    // A look that could not read the display changes nothing.
-    assert_eq!(look(true, Some(120_000), None, 60_000), 1);
-    assert_eq!(look(true, Some(120_000), Some(120_000), 60_000), 0);
-    // Slower than the stream counts too, twice its rate does not.
-    for (shown, notices) in [(60_000, 1), (240_000, 0)] {
-        look(true, Some(240_000), Some(shown), 119_880);
-        assert_eq!(
-            look(true, Some(240_000), Some(shown), 119_880),
-            notices,
-            "{shown}"
-        );
-    }
-    // The player chose the stream's own rate, or Windows Graphics Capture; or no rate is known.
-    for (pushed, given) in [
-        (true, Some(60_000)),
-        (true, Some(59_951)),
-        (false, Some(120_000)),
-        (true, None),
-    ] {
-        look(pushed, given, Some(60_000), 60_000);
-        assert_eq!(look(pushed, given, Some(60_000), 60_000), 0);
-    }
-    for _ in 0..2 {
-        held.look(&warnings, true, Some(120_000), Some(59_997), 60_000);
-    }
-    let shown = warnings.snapshot();
-    assert_eq!(shown[0].code, "display_held");
-    assert!(shown[0].message.contains("only 60 Hz"));
 }

@@ -169,6 +169,9 @@ impl Desktop for Screen {
     fn place(&mut self, window: u64, to: Rect) -> Result<()> {
         self.0.lock().unwrap().place(window, to)
     }
+    fn layer(&mut self, window: u64) -> Result<()> {
+        self.0.lock().unwrap().layer(window)
+    }
     fn unframe(&mut self, window: u64) -> Result<()> {
         self.0.lock().unwrap().unframe(window)
     }
@@ -323,6 +326,7 @@ fn runner(players: usize, screen: &Screen, probe: &Probe, t0: Instant) -> Runner
         shared: Arc::new(Shared {
             session: Mutex::new(session),
             sizes: Mutex::new(vec![(1280, 720); players]),
+            still: Default::default(),
             roots: Mutex::new(vec![None; players]),
         }),
         desktop: Box::new(screen.clone()),

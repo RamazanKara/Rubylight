@@ -76,18 +76,18 @@ impl Answer {
         &self.root.attributes["status_message"]
     }
 }
-async fn call(f: &Fixture, https: bool, request: HttpRequest<Body>) -> Response {
-    call_ending(f, https, &ConnectionEnd::default(), request).await
+/// These routes as the HTTPS port serves them. That the plain port has none of them is tested with
+/// its router.
+fn served(f: &Fixture) -> axum::Router {
+    crate::paired_https::served(f.host.clone(), super::routes())
+}
+async fn call(f: &Fixture, request: HttpRequest<Body>) -> Response {
+    call_ending(f, &ConnectionEnd::default(), request).await
 }
 /// `end` stands in for the connection; the test says how it ended.
-async fn call_ending(
-    f: &Fixture,
-    https: bool,
-    end: &ConnectionEnd,
-    request: HttpRequest<Body>,
-) -> Response {
-    crate::nvhttp::router(f.host.clone(), https)
-        .layer(Extension(f.connection(https)))
+async fn call_ending(f: &Fixture, end: &ConnectionEnd, request: HttpRequest<Body>) -> Response {
+    served(f)
+        .layer(Extension(f.connection(true)))
         .layer(Extension(end.clone()))
         .oneshot(request)
         .await
@@ -110,7 +110,7 @@ async fn capabilities(f: &Fixture) -> Answer {
     let request = HttpRequest::get("/power-actions/v1")
         .body(Body::empty())
         .unwrap();
-    answer(call(f, true, request).await).await
+    answer(call(f, request).await).await
 }
 fn sleep_request(token: &str) -> HttpRequest<Body> {
     HttpRequest::post(format!("/power-actions/v1/sleep?token={token}"))
@@ -120,7 +120,7 @@ fn sleep_request(token: &str) -> HttpRequest<Body> {
 /// A sleep request whose connection then closes cleanly.
 async fn sleep(f: &Fixture, token: &str) -> Answer {
     let end = ConnectionEnd::default();
-    let answer = answer(call_ending(f, true, &end, sleep_request(token)).await).await;
+    let answer = answer(call_ending(f, &end, sleep_request(token)).await).await;
     end.finish(true);
     answer
 }
@@ -145,21 +145,9 @@ const DESKTOP: SleepStates = SleepStates {
 const ANY_TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 #[tokio::test]
-async fn routes_are_https_only_and_need_a_paired_client() {
+async fn the_routes_need_a_paired_client() {
     let f = Fixture::new();
     let fake = fake(&f);
-    for request in [
-        HttpRequest::get("/power-actions/v1")
-            .body(Body::empty())
-            .unwrap(),
-        sleep_request(ANY_TOKEN),
-    ] {
-        assert_eq!(
-            call(&f, false, request).await.status(),
-            StatusCode::NOT_FOUND
-        );
-    }
-    // HTTPS, not paired.
     let unpaired = capabilities(&f).await;
     assert_eq!(unpaired.status, StatusCode::UNAUTHORIZED);
     assert_eq!(
@@ -171,7 +159,7 @@ async fn routes_are_https_only_and_need_a_paired_client() {
     let get = HttpRequest::get(format!("/power-actions/v1/sleep?token={ANY_TOKEN}"))
         .body(Body::empty())
         .unwrap();
-    let refused = answer(call(&f, true, get).await).await;
+    let refused = answer(call(&f, get).await).await;
     assert_eq!(
         (refused.status, refused.message()),
         (
@@ -258,7 +246,7 @@ async fn an_undelivered_answer_or_a_revoked_device_does_not_suspend() {
     // The connection failed after the answer was handed to hyper.
     let token = capabilities(&f).await.field("SleepToken");
     let end = ConnectionEnd::default();
-    let accepted = answer(call_ending(&f, true, &end, sleep_request(&token)).await).await;
+    let accepted = answer(call_ending(&f, &end, sleep_request(&token)).await).await;
     assert_eq!(accepted.status, StatusCode::ACCEPTED);
     end.finish(false);
     wait_for_gate(&f);
@@ -266,7 +254,7 @@ async fn an_undelivered_answer_or_a_revoked_device_does_not_suspend() {
     // Revoked while the answer is on its way: the opt-in is read again.
     let token = capabilities(&f).await.field("SleepToken");
     let end = ConnectionEnd::default();
-    let response = call_ending(&f, true, &end, sleep_request(&token)).await;
+    let response = call_ending(&f, &end, sleep_request(&token)).await;
     assert_eq!(response.status(), StatusCode::ACCEPTED);
     f.host.paired.write().unwrap().clients[0]
         .extra
@@ -379,7 +367,7 @@ async fn malformed_requests_are_refused_before_identity() {
             .body(Body::from(vec![b'x'; 2 << 20]))
             .unwrap(),
     ] {
-        let refused = answer(call(&f, true, request).await).await;
+        let refused = answer(call(&f, request).await).await;
         assert_eq!(
             (refused.status, refused.message()),
             (StatusCode::BAD_REQUEST, shape)
@@ -398,7 +386,7 @@ async fn a_connection_that_never_closes_does_not_suspend() {
     let token = capabilities(&f).await.field("SleepToken");
     let end = ConnectionEnd::default();
     let started = Instant::now();
-    let accepted = answer(call_ending(&f, true, &end, sleep_request(&token)).await).await;
+    let accepted = answer(call_ending(&f, &end, sleep_request(&token)).await).await;
     assert_eq!(accepted.status, StatusCode::ACCEPTED);
     // Still waiting for the connection to close, with the gate held.
     assert!(f.host.launch_transition.try_lock().is_err());
@@ -474,7 +462,7 @@ async fn over_tls_ending(
         },
         connection.peer,
         connection.local,
-        crate::nvhttp::router(f.host.clone(), true),
+        served(f),
         Some(acceptor),
     ));
     // TLS 1.2: no session tickets left in the pipe after the handshake.
@@ -567,7 +555,7 @@ async fn a_guest_or_controller_session_during_the_delivery_wait_stops_the_suspen
     // Neither takes the lifecycle gate the accepted request holds.
     let token = capabilities(&f).await.field("SleepToken");
     let end = ConnectionEnd::default();
-    let accepted = answer(call_ending(&f, true, &end, sleep_request(&token)).await).await;
+    let accepted = answer(call_ending(&f, &end, sleep_request(&token)).await).await;
     assert_eq!(accepted.status, StatusCode::ACCEPTED);
     f.host.webrtc_links.put(
         "guest".into(),
@@ -580,7 +568,7 @@ async fn a_guest_or_controller_session_during_the_delivery_wait_stops_the_suspen
     if !cfg!(target_os = "macos") {
         let token = capabilities(&f).await.field("SleepToken");
         let end = ConnectionEnd::default();
-        let accepted = answer(call_ending(&f, true, &end, sleep_request(&token)).await).await;
+        let accepted = answer(call_ending(&f, &end, sleep_request(&token)).await).await;
         assert_eq!(accepted.status, StatusCode::ACCEPTED);
         let controller = f
             .host
@@ -778,17 +766,9 @@ async fn nucleus_session_in_reconnect_grace_refuses_sleep() {
         "End all applications and sessions before requesting sleep"
     );
     assert_eq!(fake.suspends.load(Ordering::SeqCst), 0);
-    // Setup asks the same before it stops the service.
-    let open = async || {
-        let info = crate::nvhttp::serverinfo_xml(&f.host, None).await;
-        assert!(info.contains("<RustHostSessionCount>0</RustHostSessionCount>"));
-        info.contains("<RustHostApplicationActive>1</RustHostApplicationActive>")
-    };
-    assert!(open().await, "a quiet update would close the game");
 
     // Once the Nucleus session itself ends, sleep proceeds.
     f.host.nucleus.end(seat.session);
-    assert!(!open().await);
     assert_eq!(sleep(&f, &token).await.status, StatusCode::ACCEPTED);
     wait_for_gate(&f);
     assert_eq!(fake.suspends.load(Ordering::SeqCst), 1);

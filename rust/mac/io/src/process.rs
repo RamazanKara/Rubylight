@@ -22,7 +22,7 @@ pub use inspect::{
     creation_time, environment_of, find_program, image_path, now, processes, session_processes,
     shell_command, stop_processes, usage,
 };
-pub(crate) use inspect::{bundle_program, environment, variable, words};
+pub(crate) use inspect::{bundle_program, environment, record, variable, words};
 pub use job::Group;
 pub use seat::*;
 pub use security::*;

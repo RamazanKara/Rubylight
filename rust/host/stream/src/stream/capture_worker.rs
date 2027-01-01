@@ -14,7 +14,7 @@ use stall::{
     PHYSICAL_WGC_DUPLICATION_WARNING, PhysicalWgcRecovery, PhysicalWgcStall, QuietAfterChange,
 };
 pub(super) use state::{CaptureKey, CursorPolicy};
-use state::{ClaimGridTracker, CursorPolicyTracker, Targets};
+use state::{ClaimGridTracker, CursorPolicyTracker, StillWindow, Targets};
 
 pub(super) struct Source {
     /// Shared by every viewer of this capture. Count fallback decisions once at the worker.
@@ -682,6 +682,7 @@ impl Media {
                 // When to ask again whether a frozen display's picture is one
                 // Windows Graphics Capture cannot see; see the `Ok(None)` arm.
                 let mut stall_check = Instant::now();
+                let mut still = StillWindow::default();
                 let mut exit_probe = Instant::now();
                 // One attempt per capture worker while exclusive fullscreen stays
                 // in front; clears once the display exits exclusive fullscreen.
@@ -973,6 +974,10 @@ impl Media {
                     match captured {
                         Ok(Some(image)) => {
                             last_frame = Instant::now();
+                            still.picture(&target.0);
+                            if target.0.starts_with("window:") {
+                                worker_targets.picture();
+                            }
                             stall.on_frame();
                             capture_warnings.clear("capture_recovery");
                             let (captured, focus, desktop_updated) =
@@ -1034,6 +1039,9 @@ impl Media {
                             .ok()
                             .flatten()
                             .is_none();
+                            if !display && still.due(&target.0, last_frame, now) {
+                                worker_targets.still();
+                            }
                             // The shell's own answer first, at most twice a second: enumerating
                             // the windows and the displays behind it is the expensive part of
                             // the probe, and most still pictures have no exclusive-fullscreen

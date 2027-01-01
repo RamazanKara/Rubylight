@@ -282,7 +282,7 @@ struct StoredBlob {
 /// One paste can span many range requests or pull tickets. They share the time of
 /// the last arrival, so that only a real stall ends an upload.
 #[derive(Clone)]
-pub(crate) struct CopyProgress {
+pub struct CopyProgress {
     pub started: Instant,
     pub done: u64,
     pub total: u64,
@@ -493,8 +493,8 @@ impl ClipboardBlobs {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn blob_count(&self, device: &str) -> usize {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn blob_count(&self, device: &str) -> usize {
         let inner = self.inner.lock().unwrap();
         inner.blobs.iter().filter(|b| b.device == device).count()
     }
@@ -610,7 +610,7 @@ impl ClipboardBlobs {
     }
 
     /// Registers a one-shot chunk pull ticket for a client-to-host file transfer.
-    pub(crate) fn register_chunk_ticket(
+    pub fn register_chunk_ticket(
         &self,
         device: &str,
         expected_len: usize,

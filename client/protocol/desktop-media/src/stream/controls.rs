@@ -3,6 +3,25 @@
 use super::mouse_mode::{self, CursorMode};
 use super::*;
 
+/// What a click says in a stream whose PC takes no mouse and keyboard; `None` where it takes
+/// them. `controllers_only` is the PC's own word (`ControllersOnly`), never the app's name.
+pub(super) fn no_input_hint(role: AppRole, controllers_only: bool) -> Option<&'static str> {
+    if role == AppRole::RemoteMonitor {
+        return Some(tr(
+            "Remote Monitor is view-only. Use Desktop for mouse and keyboard.",
+        ));
+    }
+    controllers_only.then(|| {
+        tr("Co-op streams take controllers only: keyboard and mouse stay on the PC.")
+    })
+}
+
+/// Whether the player is in the game, as opposed to Nightjar's own controls: where the stream has
+/// the mouse and keyboard (`captured`), and where it would have them if its PC took any.
+pub(super) fn in_game(wanted: bool, captured: bool, controllers_only: bool) -> bool {
+    captured || (wanted && controllers_only)
+}
+
 /// Whether a session's controller input and feedback go to the PC.
 pub(super) fn sends_controllers_to_host(
     audio_only: bool,
@@ -453,6 +472,7 @@ impl Streaming {
     /// grab) once it comes to the front, as after a focus loss, not only at the first click.
     pub fn capture_on_focus(&mut self) {
         self.captured = self.takes_input();
+        self.in_game = in_game(true, self.captured, self.facts.controllers_only);
     }
 
     /// Whether the controllers are this window's. Steam's overlays in Game Mode take them without
@@ -529,7 +549,7 @@ impl Streaming {
         self.raise_all_keys();
         self.system_keys_toggled = Some(to_pc);
         if self.focused {
-            self.set_capture(window, self.captured);
+            self.reapply_capture(window);
         }
         self.show_toast(if to_pc {
             tr("System keys such as Alt+Tab now go to the PC.")
@@ -570,15 +590,21 @@ impl Streaming {
             // A key held across the change would stay down on the PC.
             self.raise_all_keys();
             if self.focused {
-                self.set_capture(window, self.captured);
+                self.reapply_capture(window);
             }
         }
     }
 
     /// Whether this stream captures the mouse and keyboard: not a view-only remote monitor, and
-    /// not Microphone only, which sends nothing but the microphone.
+    /// not a co-op stream, whose PC takes only controllers, and not Microphone only, which sends
+    /// nothing but the microphone.
     pub(super) fn takes_input(&self) -> bool {
-        self.facts.role != AppRole::RemoteMonitor && !self.audio_only()
+        no_input_hint(self.facts.role, self.facts.controllers_only).is_none() && !self.audio_only()
+    }
+
+    /// What a click says where the stream takes no mouse and keyboard.
+    pub(super) fn no_input_hint(&self) -> Option<&'static str> {
+        no_input_hint(self.facts.role, self.facts.controllers_only)
     }
 
     /// What the cursor request (`0x5540`) depends on now.
@@ -745,10 +771,17 @@ impl Streaming {
         self.raise_all_keys_with_pad_mask(pads.active_mask());
     }
 
+    /// Sets the capture again as it is, after something it depends on changed. A co-op stream holds no
+    /// mouse, but its player stays in the game.
+    pub(super) fn reapply_capture(&mut self, window: *mut SDL_Window) {
+        self.set_capture(window, self.in_game);
+    }
+
     /// Mouse capture: relative motion with a hidden, confined pointer.
     pub fn set_capture(&mut self, window: *mut SDL_Window, on: bool) {
         self.focused = unsafe { SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS != 0 };
-        let on = on && self.takes_input() && !self.agent_approval_holds_cursor;
+        let wanted = on && !self.agent_approval_holds_cursor;
+        let on = wanted && self.takes_input();
         if let Some(press) = self.mouse_auto.as_mut().and_then(|auto| {
             let origin =
                 auto.capture_changed(recovery::now_ms(), on, self.focused, self.menu_visible);
@@ -764,6 +797,7 @@ impl Streaming {
             }
         }
         self.captured = on;
+        self.in_game = in_game(wanted, on, self.facts.controllers_only);
         self.close_remote_pointer_if_blocked(window);
         #[cfg(target_os = "macos")]
         if !on || !self.focused {
@@ -853,6 +887,7 @@ impl Streaming {
         self.close_remote_pointer();
         // Its arrows go up with the other keys.
         self.remote_keys.forget();
+        self.text_field.forget_keys();
         self.release_shortcut();
         self.lone_modifier = None;
         if cfg!(target_os = "tvos") && std::mem::take(&mut self.physical_left_in_mouse_down) {
@@ -943,18 +978,24 @@ impl Streaming {
         if events.is_empty() {
             return;
         }
-        for &(vk, down, _, _) in events {
-            if down {
-                self.keys_down.insert(vk);
-            } else {
-                self.keys_down.remove(&vk);
-            }
+        // Not ahead of a password that is still being cleared, and its Done.
+        if self.text_field.is_sending() {
+            self.text_field
+                .behind_clearing(super::text_field::Out::Keys(events.to_vec()));
+        } else {
+            self.send_keys_now(events);
         }
-        self.session.input(|q| {
-            for &(vk, down, modifiers, flags) in events {
-                let _ = q.send_keyboard(0x8000 | vk, down, modifiers, flags);
-            }
-        });
+    }
+
+    pub(super) fn send_keys_now(&mut self, events: &[(u16, bool, u8, u8)]) {
+        let keys_down = &mut self.keys_down;
+        self.session.input(|q| send_keys(keys_down, events, q));
+    }
+
+    /// Whether the release of `key` has to go out: it is down on the PC, or its press still waits
+    /// behind a password. One too many does no harm.
+    pub(super) fn needs_release(&self, key: u16) -> bool {
+        self.keys_down.contains(&key) || self.text_field.is_sending()
     }
 
     /// Releases any currently-held Windows keys (`VK_LWIN`/`VK_RWIN`) while other modifiers stay
@@ -1670,7 +1711,7 @@ impl Streaming {
         // input) keep capture off until all overlays close and restore the saved pre-overlay state.
         let target = self
             .overlay_capture
-            .set_menu(self.menu_visible, self.captured, self.curtain_down())
+            .set_menu(self.menu_visible, self.in_game, self.curtain_down())
             .unwrap_or(false);
         self.set_capture(window, target);
         self.needs_redraw = true;
@@ -2385,6 +2426,24 @@ fn release_held_win_keys(
         if was_main || was_direct {
             let _ = q.send_keyboard(0x8000 | win_key, false, 0, 0);
         }
+    }
+}
+
+/// Sends `events` and notes in `keys_down` what they hold down on the PC. Keys that still wait
+/// behind a password are not noted yet: their release may be dropped there, and has to come from
+/// [`release_held_inputs`] then.
+pub(super) fn send_keys(
+    keys_down: &mut HashSet<u16>,
+    events: &[(u16, bool, u8, u8)],
+    q: &mut nightjar_core::input::InputQueue,
+) {
+    for &(vk, down, modifiers, flags) in events {
+        if down {
+            keys_down.insert(vk);
+        } else {
+            keys_down.remove(&vk);
+        }
+        let _ = q.send_keyboard(0x8000 | vk, down, modifiers, flags);
     }
 }
 

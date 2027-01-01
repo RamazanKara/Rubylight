@@ -1,5 +1,7 @@
 # Third-party code
 
+On 2027-01-01 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) ported Samsung Tizen EMSS codec profile/level selection, audio track configuration and packet timing into `client/tizen/wasm/src/emss.rs` from [Moonlight Tizen v2.0.0](https://github.com/brightcraft/moonlight-tizen) (`wasm/wasmplayer.cpp` and `wasm/main.cpp`, GPL-3.0, Moonlight Tizen and Moonlight ChromeOS contributors). See [NOTICE](../NOTICE).
+
 On 2027-01-01 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) added USB identification to the virtual Steam Deck controller and filtered host controllers in Nightjar. The existing controller code uses [InputPlumber](https://github.com/ShadowBlip/InputPlumber) (GPLv3), [SDL](https://github.com/libsdl-org/SDL) (zlib) and [Moonlight Qt](https://github.com/moonlight-stream/moonlight-qt) by Cameron Gutman and contributors (GPL-3.0). See [NOTICE](../NOTICE).
 
 On 2027-01-01 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) kept the HTTPS peer address for Nightjar controller routing. Its HTTP client is based on [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) by Cameron Gutman and contributors (GPL-3.0).

@@ -1,0 +1,8 @@
+200 OK
+content-type: application/xml; charset=utf-8
+content-length: 150
+
+<?xml version="1.0" encoding="utf-8"?>
+<root status_code="503" status_message="fixture application failed to start">
+<gamesession>0</gamesession>
+</root>

@@ -22,7 +22,7 @@ async fn send_with_headers(
     for (k, v) in headers {
         request = request.header(*k, *v);
     }
-    let response = nvhttp::router_with(f.host.clone(), true, Some(native_api::router()))
+    let response = nvhttp::router_with(f.gamestream.clone(), true, Some(native_api::router()))
         .layer(Extension(connection.clone()))
         .layer(Extension(butterpollo_stream::tls::ConnectionEnd::default()))
         .oneshot(request.body(Body::from(body)).unwrap())

@@ -467,7 +467,7 @@ async fn a_quit_after_the_stream_ended_ends_the_background_stream() -> Result<()
             .contains("status_code=\"200\"")
     );
     let first = pending_of(&h, 0).unwrap();
-    let queued = butterpollo_stream::nvhttp::QuitTarget::capture(&h.h).unwrap();
+    let queued = butterpollo_stream::quit::QuitTarget::capture(&h.h).unwrap();
     let first_target = rubylight_native_api::session::GameTarget::for_stream(portal, &first.id);
     let seat = vacate(&h);
     drop(first);
@@ -499,7 +499,7 @@ async fn a_quit_after_the_stream_ended_ends_the_background_stream() -> Result<()
     let previous = owner("0");
     let host = h.h.clone();
     let quit = tokio::task::spawn_blocking(move || {
-        butterpollo_stream::nvhttp::quit_nucleus_stream(&host, "0", false)
+        butterpollo_stream::quit::quit_nucleus_stream(&host, "0", false)
     })
     .await?
     .map_err(|failure| anyhow::anyhow!("{failure:?}"))?;

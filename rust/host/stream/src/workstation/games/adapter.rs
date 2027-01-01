@@ -5,7 +5,7 @@
 use super::{IsolatedStart, PrivateGames, Refusal};
 use crate::{
     controller_sessions,
-    nvhttp::{release_parked_pads, wait_for_teardown},
+    quit::{release_parked_pads, wait_for_teardown},
     state::{Launch, Session, Shared},
     stream::{Media, audio_encoder::launch_channels},
 };
@@ -517,10 +517,10 @@ where
         // Nightjar alone sends parameters of ours. Moonlight takes neither
         // whole frames nor encrypted sound, and would only find out after
         // the game is up.
-        if !launch.rtsp_encrypted || !launch.options.keys().any(|key| key.starts_with("rl")) {
+        if !launch.rtsp_encrypted || !launch.options.nightjar {
             bail!(Refusal::Client);
         }
-        if launch_channels(&launch.options) != 2 {
+        if launch_channels(launch.options.surround_audio_info) != 2 {
             bail!(Refusal::Surround);
         }
         let app = Self::app(h, game.id())?;

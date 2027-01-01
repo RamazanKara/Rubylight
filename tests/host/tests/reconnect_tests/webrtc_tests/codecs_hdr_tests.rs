@@ -406,10 +406,7 @@ async fn a_session_whose_launch_was_hdr_asks_for_hdr_display_mode() -> Result<()
     let (id, peer) = answer_case(&mut ws, &HEVC.hdr()).await;
     streaming(&mut ws, id).await;
     let session = web.session();
-    assert_eq!(
-        session.launch.options.get("hdrMode").map(String::as_str),
-        Some("1")
-    );
+    assert_eq!(session.launch.options.hdr, Some(true));
     drop(peer);
     Ok(())
 }

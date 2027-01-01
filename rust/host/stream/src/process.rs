@@ -38,8 +38,8 @@ pub(crate) use frame_generation::Waits;
 pub(crate) use launch::SDL_GAMEPAD_ARG;
 #[cfg(target_os = "linux")]
 pub(crate) use launch::launch_after_prep;
-#[cfg(test)]
-use launch::launch_with_environment;
+#[cfg(any(test, feature = "test-support"))]
+pub use launch::launch_with_environment;
 #[cfg(windows)]
 pub(crate) use launch::runs_commands;
 pub use launch::{BACKGROUND_ARG, LAUNCH_STOPPED, STEAM_BIG_PICTURE_ARG, launch, opens_desktop};
@@ -116,7 +116,7 @@ pub struct RunningApp {
     /// The devices that streamed it, its owner among them, each by its first screen's id: the ones
     /// with a stream of it to come back to. Continue here empties it, as the game is one device's
     /// from then on. A guest's place is kept apart ([`crate::multiclient`]).
-    pub(crate) streamed_by: std::collections::BTreeSet<String>,
+    pub streamed_by: std::collections::BTreeSet<String>,
     /// The identity of the virtual display the game is on, as streams lease it:
     /// not the owner's as such, since a press moves the owner while the game
     /// stays. None on a physical display, or before a stream showed it (a game
@@ -536,6 +536,10 @@ impl RunningApp {
             #[cfg(test)]
             stop_delay: None,
         }
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn environment(&self) -> &BTreeMap<String, String> {
+        &self.environment
     }
     pub fn with_environment(app: &App, environment: BTreeMap<String, String>) -> Result<Self> {
         Self::with_environment_cancellable(app, environment, None)

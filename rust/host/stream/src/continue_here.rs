@@ -480,7 +480,7 @@ impl Host {
             return Err(Refused::Blocked);
         }
         // The resume that follows would be refused with the other device's stream already gone.
-        crate::nvhttp::check_background_mode(self, caller, app_id)
+        crate::launch::check_background_mode(self, caller, app_id)
             .map_err(|error| Refused::Launch(format!("{error:#}")))?;
         let guests = self.webrtc_service().is_some_and(|svc| {
             svc.guests_status()
@@ -697,7 +697,7 @@ impl Host {
             // As at the press, but for a device that streams it again since.
             app.streamed_by.retain(|device| {
                 let mut returned = late.returned.iter();
-                returned.any(|uuid| crate::nvhttp::same_device(uuid, device))
+                returned.any(|uuid| crate::device_access::same_device(uuid, device))
             });
             app.display = crate::display_session::display_of_new_owner(
                 app.display.as_deref(),

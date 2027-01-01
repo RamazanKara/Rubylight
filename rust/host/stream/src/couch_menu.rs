@@ -868,7 +868,7 @@ fn client(h: &Shared, s: &Session, not_paired: &str) -> Result<Client, Failure> 
 fn act(h: &Shared, s: &Session, action: &Action, strings: &Strings) -> Result<(), Failure> {
     let session_action = |action| {
         let device = client(h, s, &strings.fail_not_paired)?;
-        let target = crate::nvhttp::QuitTarget::capture(h)
+        let target = crate::quit::QuitTarget::capture(h)
             .ok_or_else(|| Failure::new(ErrorCode::HostInUse, &strings.fail_command_changed))?
             .on_stream(s);
         session_actions::session_action_at(h, &device, action, Some(target))

@@ -4,7 +4,7 @@ use super::*;
 use butterpollo_input_policy::input::Input;
 use butterpollo_session::{
     config_ext::ConfigExt,
-    multiclient::{KICKED, LAUNCH_OPTION, Permission, REVOKED, Refusal},
+    multiclient::{KICKED, Permission, REVOKED, Refusal},
 };
 use butterpollo_stream::multiclient::{Gate, Join};
 use rubylight_native_api::guests::SessionGuests;
@@ -65,7 +65,7 @@ pub(super) async fn until(what: &str, ready: impl Fn() -> bool) {
 /// A guest's stream of the game, as its launch would make it.
 fn guest_stream(s: &Setup, client: Client, id: u32) -> Arc<Session> {
     let mut launch = s.f.launch(client, Role::Stream);
-    launch.options.insert(LAUNCH_OPTION.into(), id.to_string());
+    launch.options.guest = Some(id);
     let session = Session::new(launch, Default::default());
     s.host()
         .sessions

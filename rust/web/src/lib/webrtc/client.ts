@@ -205,7 +205,7 @@ function withTimeout<T>(promises: readonly Promise<T>[], ms: number, what: strin
 
 /**
  * The one refusal that quitting the running game solves, word for word (`launch_webrtc` in
- * rust/host/stream/src/nvhttp/launch.rs). The host gives every other conflict the same code: the
+ * rust/host/stream/src/launch.rs). The host gives every other conflict the same code: the
  * co-op helper is busy, another device holds the stream, or the game is another device's.
  */
 export const ANOTHER_GAME_RUNS = 'Another app is running; switch to this one or stop the host session first';

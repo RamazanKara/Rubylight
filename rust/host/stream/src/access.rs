@@ -63,13 +63,13 @@ pub(crate) fn sweep(h: &Shared) {
         h.notify_webrtc_clients_changed();
     }
     for uuid in ended {
-        crate::nvhttp::end_device(h, &uuid);
+        crate::device_access::end_device(h, &uuid);
         if let Some(live) = h.workspaces.get()
             && !live.invalidate(Some(&uuid))
         {
             tracing::warn!("Work provider cleanup pending after device access ended");
         }
-        crate::nvhttp::release_device(h, &uuid);
+        crate::device_access::release_device(h, &uuid);
     }
     if let Err(error) = snapshot.save(&h.paired_path) {
         tracing::warn!(%error, "Could not save device access checkpoint");
@@ -89,7 +89,7 @@ mod tests {
         let first = f.session(client.clone(), Role::Stream);
         let second = f.session(client.clone().second_screen(), Role::Stream);
         let connection = f.connection(true);
-        assert!(crate::nvhttp::authenticated(&f.host, &connection, 0).is_ok());
+        assert!(crate::device_access::authenticated(&f.host, &connection, 0).is_ok());
         client.set_access_duration(Some(access::FOUR_HOURS));
         f.host.paired.write().unwrap().clients[0] = client.clone();
         changed(&f.host);
@@ -102,7 +102,7 @@ mod tests {
         assert!(!f.host.device_guests.full_access(&first));
         assert!(!f.host.device_guests.usb_allowed(&second));
         for permission in [0, 1 << 24, 1 << 25, 1 << 26] {
-            assert!(crate::nvhttp::authenticated(&f.host, &connection, permission).is_err());
+            assert!(crate::device_access::authenticated(&f.host, &connection, permission).is_err());
         }
         sweep(&f.host);
         assert!(!pending(&f.host));

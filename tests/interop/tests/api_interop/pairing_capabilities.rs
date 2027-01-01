@@ -2,10 +2,11 @@
 
 use crate::common::{LOADED, device};
 use anyhow::Result;
+use butterpollo_gamestream::reconnect_harness::{HOST_VERSION, Harness};
 use butterpollo_session::power_action::SleepStates;
-use butterpollo_stream::stream::reconnect_harness::{HOST_VERSION, Harness};
 use nightjar_core::http::{
-    Availability, ClientIdentity, Family, Feature, HostClient, PairResult, Reason, ServerInfo,
+    Availability, ClientIdentity, Family, Feature, HostClient, HostProtocol, PairResult, Reason,
+    ServerInfo,
 };
 use std::sync::{
     Arc,
@@ -425,7 +426,8 @@ fn edited(raw: &str, name: &str, value: Option<&str>) -> Result<String> {
 fn reading(raw: &str, http_port: u16) -> String {
     match ServerInfo::parse(raw, http_port) {
         Ok(mut info) => {
-            info.raw.clear();
+            let HostProtocol::GameStream(reply) = &mut info.protocol;
+            reply.raw.clear();
             format!("{info:?}")
         }
         Err(refused) => format!("refused: {refused:?}"),
@@ -619,8 +621,8 @@ async fn nightjar_knows_every_capability_the_host_advertises() -> Result<()> {
     );
     assert!(info.capabilities.has(Feature::PairingGuide));
 
-    let mut sent = fields(&unpaired.raw)?;
-    sent.extend(fields(&info.raw)?);
+    let mut sent = fields(&unpaired.game_stream().raw)?;
+    sent.extend(fields(&info.game_stream().raw)?);
     sent.sort();
     sent.dedup();
     for name in &sent {
@@ -630,8 +632,8 @@ async fn nightjar_knows_every_capability_the_host_advertises() -> Result<()> {
         };
         let mut read = false;
         for reply in [&unpaired, &info] {
-            if fields(&reply.raw)?.contains(name) {
-                read |= reads(&reply.raw, name, h.ports.http)?;
+            if fields(&reply.game_stream().raw)?.contains(name) {
+                read |= reads(&reply.game_stream().raw, name, h.ports.http)?;
             }
         }
         match reading_of {
@@ -682,16 +684,22 @@ async fn pairing_guide_is_available_unpaired_only_from_the_hosts_known_version()
     let unpaired = client.server_info(true)?;
     assert!(!unpaired.paired);
     assert!(
-        unpaired.raw.contains("<PairingGuide>1</PairingGuide>"),
+        unpaired
+            .game_stream()
+            .raw
+            .contains("<PairingGuide>1</PairingGuide>"),
         "the host must send the exact field: {}",
-        unpaired.raw
+        unpaired.game_stream().raw
     );
     assert_eq!(
         unpaired.capabilities.availability(Feature::PairingGuide),
         Availability::Supported
     );
 
-    let without = unpaired.raw.replace("<PairingGuide>1</PairingGuide>", "");
+    let without = unpaired
+        .game_stream()
+        .raw
+        .replace("<PairingGuide>1</PairingGuide>", "");
     assert_eq!(
         ServerInfo::parse(&without, h.ports.http)?
             .capabilities
@@ -699,7 +707,7 @@ async fn pairing_guide_is_available_unpaired_only_from_the_hosts_known_version()
         Availability::Unsupported(None)
     );
     for bad in ["0", "-1", "x", "", "65536"] {
-        let reply = unpaired.raw.replace(
+        let reply = unpaired.game_stream().raw.replace(
             "<PairingGuide>1</PairingGuide>",
             &format!("<PairingGuide>{bad}</PairingGuide>"),
         );
@@ -711,7 +719,7 @@ async fn pairing_guide_is_available_unpaired_only_from_the_hosts_known_version()
             "{bad}"
         );
     }
-    let newer = unpaired.raw.replace(
+    let newer = unpaired.game_stream().raw.replace(
         "<PairingGuide>1</PairingGuide>",
         "<PairingGuide>2</PairingGuide>",
     );

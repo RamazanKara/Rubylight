@@ -505,8 +505,8 @@ fn close_on_disconnect_waits_for_a_launch_that_was_told_to_try_again() {
     let session = fixture.session(fixture.client(u32::MAX), Role::Stream);
     assert!(application_finished(host).is_none());
     session.stop();
-    let refusal = crate::nvhttp::still_closing(host);
-    assert_eq!(refusal.to_string(), crate::nvhttp::STILL_CLOSING);
+    let refusal = crate::launch::steps::still_closing(host);
+    assert_eq!(refusal.to_string(), crate::launch::STILL_CLOSING);
     assert!(application_finished(host).is_none());
     // It never came back.
     *host.retry_until.lock().unwrap() = Some(Instant::now());

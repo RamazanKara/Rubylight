@@ -1,0 +1,16 @@
+405 Method Not Allowed
+content-type: application/xml
+cache-control: no-store
+connection: close
+content-length: 420
+
+<?xml version="1.0" encoding="utf-8"?>\n<root status_code="405" status_message="Use POST for a sleep request">
+<PowerActionVersion>1</PowerActionVersion>
+<SleepSupported>0</SleepSupported>
+<SleepAllowed>0</SleepAllowed>
+<SleepAvailable>0</SleepAvailable>
+<SleepActiveSessionPolicy>idle-only</SleepActiveSessionPolicy>
+<SleepToken/>
+<SleepTokenLifetimeSeconds>30</SleepTokenLifetimeSeconds>
+<SleepAccepted>0</SleepAccepted>
+</root>

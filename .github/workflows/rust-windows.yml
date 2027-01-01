@@ -12,7 +12,7 @@ on:
     # Changes to docs and Markdown alone don't run CI. Such a commit can be released
     # after Run workflow on main has built it; without CERTUM_SIGNING the release builds
     # it itself. The host builds Nightjar's shared
-    # protocol crates (core, wire, native-api, traverse, client, policy,
+    # protocol crates (core, wire, native-api, traverse, engine, gamestream, client, policy,
     # vendor/rusty_enet) from client/protocol by path, not desktop/android/ffi/cli.
     paths: ['rust/**', '!rust/**/*.md', 'client/protocol/**', '!client/protocol/**/*.md', '!client/protocol/build-android.sh', '!client/protocol/desktop/**', '!client/protocol/desktop-config/**', '!client/protocol/desktop-media/**', '!client/protocol/desktop-ui/**', '!client/protocol/android/**', '!client/protocol/cli/**', '!client/protocol/ffi/**', '!client/protocol/vendor/sdl3-src/**', '!client/protocol/vendor/rav1d/**', '!client/protocol/vendor/egui_glow/**', 'tests/**', '!tests/**/*.md', 'packaging/linux/**', 'packaging/debian/**', 'packaging/dkms/**', 'kernel/rubylight-vdisplay/**', 'client/app/src/main/jni/pyrowave-renderer/prebuilt/include/**', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', '.signpath/**', 'clippy.toml', 'third-party/**', '.github/workflows/rust-windows.yml', '.github/workflows/driver-update.yml', '.github/actions/setup-windows-rust/**', 'tools/wincheck*.py']
   # Only the Linux jobs, unless the maintainer asks for all with the label `full checks`, for the commit the pull

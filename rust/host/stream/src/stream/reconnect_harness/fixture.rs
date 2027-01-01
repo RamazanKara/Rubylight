@@ -207,7 +207,7 @@ impl Fixture {
         }
         Ok(None)
     }
-    pub(crate) fn rtsp_deadline(&self) -> Option<Duration> {
+    pub fn rtsp_deadline(&self) -> Option<Duration> {
         let ms = self.rtsp_deadline_ms.load(Ordering::Acquire);
         (ms != 0).then(|| Duration::from_millis(ms))
     }
@@ -220,7 +220,7 @@ impl Fixture {
     pub(crate) fn retain_resources(&self) {
         self.resources_retained.fetch_add(1, Ordering::AcqRel);
     }
-    pub(crate) async fn before_rtsp_cleanup(&self) {
+    pub async fn before_rtsp_cleanup(&self) {
         if !self.hold_rtsp_cleanup.swap(false, Ordering::AcqRel) {
             return;
         }
@@ -250,7 +250,7 @@ impl Fixture {
             thread::sleep(Duration::from_millis(1));
         }
     }
-    pub(crate) fn prepare(self: &Arc<Self>, launch: &Launch) {
+    pub fn prepare(self: &Arc<Self>, launch: &Launch) {
         // The normal pending-launch slot and session worker own this lease.
         // Counting it verifies custody and teardown without creating a monitor.
         *launch.preparation.lock().unwrap() = Some(Box::new(Display {

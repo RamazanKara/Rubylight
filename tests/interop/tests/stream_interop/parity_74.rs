@@ -7,11 +7,11 @@
 
 use anyhow::Result;
 use butterpollo_crypto::aead_media::{MediaSuite, derive_chacha20_session_key};
+use butterpollo_gamestream::reconnect_harness::Harness;
 use butterpollo_media_policy::{
     fec_gf16::Gf16Fec,
     packet::{AudioPacketizer, ControlCiphers, FrameOptions, VideoPacketizer},
 };
-use butterpollo_stream::stream::reconnect_harness::Harness;
 use nightjar_core::{
     audio::{AudioConfig, AudioEncryption, AudioOutput, AudioReceiver},
     control::wire::{Opener as ControlOpener, Sealer as ControlSealer},

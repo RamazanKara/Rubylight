@@ -374,7 +374,7 @@ pub fn refresh(h: &Shared) {
 
 /// Whether a paired device's internet play is on: everyone's while the setting is on, else that
 /// of a device paired from an invite until its time ends.
-pub(crate) fn enabled_for(config: &Config, client: &butterpollo_session::state::Client) -> bool {
+pub fn enabled_for(config: &Config, client: &butterpollo_session::state::Client) -> bool {
     enabled(config) || crate::invites::invited_live(client)
 }
 

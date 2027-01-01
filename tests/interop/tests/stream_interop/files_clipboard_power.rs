@@ -2,11 +2,11 @@
 
 use crate::common::{LOADED, device, paired, stream};
 use anyhow::Result;
+use butterpollo_gamestream::reconnect_harness::{Harness, until};
 use butterpollo_session::{
     native::{FILE_DOWNLOAD, FILE_UPLOAD},
     power_action::SleepStates,
 };
-use butterpollo_stream::stream::reconnect_harness::{Harness, until};
 use nightjar_core::http::{
     Availability, EntryKind, Feature, FileError, FolderAccess, HostClient, PowerError, Reason,
     Refusal, TransferCancel, transfers::Problem,
@@ -423,8 +423,8 @@ async fn nightjar_browses_and_moves_files_through_shared_folders() -> Result<()>
 /// `clipboard_image_max_mb` or with a broken image, Nightjar reads the host's refusal.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn nightjar_copies_images_both_ways_while_it_streams() -> Result<()> {
+    use butterpollo_gamestream::nvhttp::clipboard;
     use butterpollo_session::clipboard_image::{Image, decode_png, encode_png};
-    use butterpollo_stream::nvhttp::clipboard;
     use nightjar_core::http::ImageClipboardError;
     let _turn = clipboard::TURN.lock().await;
     *clipboard::PNG.lock().unwrap() = None;

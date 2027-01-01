@@ -127,22 +127,22 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
         }
         ("POST", "/api/clients/unpair") => {
             h.unpair_with_network_history(Some(text("uuid")))?;
-            butterpollo_stream::nvhttp::end_device(h, text("uuid"));
+            butterpollo_stream::device_access::end_device(h, text("uuid"));
             h.notify_webrtc_clients_changed();
             // The device is gone; its session may linger for the grace period, its Radeon
             // settings and game file keys do not, its second screen's neither.
-            butterpollo_stream::nvhttp::release_device(h, text("uuid"));
+            butterpollo_stream::device_access::release_device(h, text("uuid"));
             json!({"status":true})
         }
         ("POST", "/api/clients/unpair-all") => {
             h.unpair_with_network_history(None)?;
-            butterpollo_stream::nvhttp::end_all_devices(h);
+            butterpollo_stream::device_access::end_all_devices(h);
             h.notify_webrtc_clients_changed();
-            butterpollo_stream::nvhttp::release_all_devices(h);
+            butterpollo_stream::device_access::release_all_devices(h);
             json!({"status":true})
         }
         ("POST", "/api/clients/disconnect") => {
-            butterpollo_stream::nvhttp::end_device(h, text("uuid"));
+            butterpollo_stream::device_access::end_device(h, text("uuid"));
             json!({"status":true})
         }
         ("POST", "/api/clients/reset-network-history") => {
@@ -325,13 +325,13 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
             // Other changes apply from the device's next stream; disabling
             // it or removing permissions ends what it is doing now.
             if revoked {
-                butterpollo_stream::nvhttp::end_device(h, text("uuid"));
+                butterpollo_stream::device_access::end_device(h, text("uuid"));
             }
             // Turning a device off ends its claim on the host's guests, parked controllers,
             // Radeon settings, game file keys, and Internet Play rendezvous. Removing a
             // permission does not: pending changes go back with the session.
             if data.get("enabled").and_then(Value::as_bool) == Some(false) {
-                butterpollo_stream::nvhttp::release_device(h, text("uuid"));
+                butterpollo_stream::device_access::release_device(h, text("uuid"));
             } else if enabled_changed || (timed && was_ended) {
                 butterpollo_stream::internet_play::refresh(h);
             }

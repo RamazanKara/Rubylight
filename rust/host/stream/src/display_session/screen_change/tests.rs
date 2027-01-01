@@ -7,9 +7,7 @@ use super::*;
 use crate::state::test_support::Fixture;
 use butterpollo_config::config::Config;
 use butterpollo_media_policy::rtsp::Negotiated;
-use butterpollo_media_policy::screen_change::{
-    LAUNCH_PARAMETER, OTHER_PARAMETER, Outcome, Panel, Request,
-};
+use butterpollo_media_policy::screen_change::{Outcome, Panel, Request};
 use butterpollo_session::session::Role;
 use std::thread;
 
@@ -159,12 +157,9 @@ fn a_display_counts_with_the_size_its_last_change_left() {
     let display = &preparation.display;
     let launch = |other: &str| {
         let mut launch = fixture.launch(fixture.client(u32::MAX), Role::Stream);
-        launch
-            .options
-            .insert(LAUNCH_PARAMETER.to_owned(), "1".to_owned());
-        launch
-            .options
-            .insert(OTHER_PARAMETER.to_owned(), other.to_owned());
+        launch.options.display.screen_change = Some(true);
+        launch.options.display.other_screen =
+            butterpollo_media_policy::screen_change::parse_size(other);
         launch
     };
     let (from_cover, from_inner) = (launch("2448x1848"), launch("1972x1248"));

@@ -1,4 +1,4 @@
-"""Nightjar's daily beta, vX.Y.Z-beta.N: the app's side of beta.yml. beta.py has the host's side, and picks the commit of
+"""Nightjar's beta, vX.Y.Z-beta.N: the app's side of beta.yml. beta.py has the host's side, and picks the commit of
 main and the number both share.
 
   python rust/release/nightjar_beta.py --clone <folder> --commit <sha of main> --tag <tag> [--rehearse]

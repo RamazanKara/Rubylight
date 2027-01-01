@@ -61,6 +61,10 @@ struct Cli {
     #[arg(long, conflicts_with_all = ["dev", "http"])]
     troubleshoot: bool,
 
+    /// Local combined tools with separate owner decisions. Requires --target host or nightjar.
+    #[arg(long, conflicts_with_all = ["troubleshoot", "dev", "doctor", "http", "token", "token_file", "json"])]
+    assistant: bool,
+
     /// Which localhost bridge to target.
     #[arg(long, value_enum, default_value_t = TargetArg::Auto)]
     target: TargetArg,
@@ -136,11 +140,18 @@ async fn main() -> Result<()> {
     validate_socket_override(target, cli.socket.as_deref(), manifest.as_ref())
         .map_err(anyhow::Error::msg)?;
 
-    let ipc = Arc::new(McpIpcClient::new_with_manifest(
-        target,
-        cli.socket.clone(),
-        manifest.as_ref(),
-    ));
+    let ipc = McpIpcClient::new_with_manifest(target, cli.socket.clone(), manifest.as_ref());
+    if cli.assistant {
+        let server = rubylight_mcp::assistant::AssistantServer::new(ipc, target)
+            .map_err(anyhow::Error::msg)?;
+        server
+            .serve(rmcp::transport::io::stdio())
+            .await?
+            .waiting()
+            .await?;
+        return Ok(());
+    }
+    let ipc = Arc::new(ipc);
 
     if cli.doctor {
         let probes = ipc.probe_candidates().await;
@@ -225,4 +236,26 @@ async fn main() -> Result<()> {
         .await
         .context("stdio MCP service failed")?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn assistant_is_stdio_only_and_separate_from_both_legacy_profiles() {
+        for option in [
+            "--dev",
+            "--doctor",
+            "--troubleshoot",
+            "--http=127.0.0.1:8080",
+            "--token-file=not-read",
+            "--token=unused",
+        ] {
+            assert!(
+                Cli::try_parse_from(["rubylight-mcp", "--assistant", "--target=host", option])
+                    .is_err()
+            );
+        }
+    }
 }

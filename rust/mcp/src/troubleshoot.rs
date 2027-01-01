@@ -120,6 +120,10 @@ impl TroubleshootServer {
             .collect()
     }
 
+    pub(crate) async fn check_connection(&self) -> Result<Value, String> {
+        self.ask(AssistCall::Status).await
+    }
+
     async fn ask(&self, call: AssistCall) -> Result<Value, String> {
         let op = McpOp::Assist {
             token: self.token.clone(),

@@ -1048,6 +1048,76 @@ mod unix_e2e {
     }
 
     #[tokio::test]
+    async fn assistant_checks_the_target_and_supervision_before_control_and_returns_no_hud() {
+        let config = AgentGuardConfig {
+            enabled: true,
+            ..AgentGuardConfig::default()
+        };
+        for (target, supervised, allowed) in [
+            ("nightjar", true, true),
+            ("host", true, false),
+            ("nightjar", false, false),
+        ] {
+            let bridge = MockBridge::start(config.clone()).await;
+            bridge.state.lock().await.bridge_info = Some(json!({
+                "target":target,
+                "capabilities": if supervised { vec!["supervised_assistant"] } else { vec![] },
+                "effective_guard_config":config,
+            }));
+            let mut client = StdioClient::spawn_args(
+                &[
+                    "--assistant".into(),
+                    "--target".into(),
+                    "nightjar".into(),
+                    "--socket".into(),
+                    bridge.socket_path.to_string_lossy().into_owned(),
+                ],
+                false,
+            )
+            .await;
+            let tools = client.list_tools().await;
+            assert!(tools.iter().any(|name| name == "request_access"));
+            for name in [
+                "clipboard_get",
+                "clipboard_set",
+                "session_status",
+                "dev_logs",
+                "agent_control",
+            ] {
+                assert!(!tools.iter().any(|n| n == name));
+                let refused = client
+                    .request("tools/call", json!({"name":name, "arguments":{}}))
+                    .await;
+                assert!(refused.get("error").is_some() || refused["result"]["isError"] == true);
+            }
+            let request = client
+                .call_tool("request_control", json!({"reason":"Fill out a form."}))
+                .await;
+            if allowed {
+                assert_eq!(text_json(&request), json!({"state":"awaiting_approval"}));
+            } else {
+                assert_eq!(request["isError"], true);
+            }
+            assert_eq!(
+                client.call_tool("screen_capture", json!({})).await["isError"],
+                true
+            );
+            let state = bridge.state.lock().await;
+            assert_eq!(state.capture_count, 0);
+            assert_eq!(
+                state.guard.state(state.now_ms()),
+                if allowed {
+                    AgentState::AwaitingApproval
+                } else {
+                    AgentState::Idle
+                }
+            );
+            drop(state);
+            client.close().await;
+        }
+    }
+
+    #[tokio::test]
     async fn stdio_default_profile_has_only_9_tools_and_enforces_disabled_by_default() {
         let bridge = MockBridge::start(AgentGuardConfig::default()).await;
         let mut client = StdioClient::spawn(&bridge.socket_path, false).await;

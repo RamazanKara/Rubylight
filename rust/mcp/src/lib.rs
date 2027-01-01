@@ -8,6 +8,7 @@
 //! Rubylight Host bridge over bounded localhost IPC using the shared
 //! [`rubylight_native_api::mcp_ipc`] wire protocol.
 
+pub mod assistant;
 pub mod http;
 pub mod image_util;
 pub mod ipc;

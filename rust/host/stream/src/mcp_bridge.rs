@@ -1905,6 +1905,7 @@ impl HostMcpBackend for StreamMcpBackend {
         let mut capabilities = vec!["session_status".to_owned(), "agent_control".to_owned()];
         if self.assist.enabled() {
             capabilities.push("troubleshoot".to_owned());
+            capabilities.push("supervised_assistant".to_owned());
         }
         if allow_dev {
             capabilities.extend([

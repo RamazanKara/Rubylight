@@ -11,7 +11,7 @@ use std::time::Duration;
 use rubylight_native_api::mcp_ipc::{
     AgentControlAction, BridgeInfo, DEFAULT_CAPTURE_DEADLINE_MS, DEFAULT_CONTROL_DEADLINE_MS,
     IPC_PROTOCOL_VERSION, MAX_IPC_REQUEST_BYTES, MAX_IPC_RESPONSE_BYTES, McpErrorCode, McpIpcError,
-    McpIpcRequest, McpIpcResponse, McpOp, McpProfile, McpResult, SessionStatusResult,
+    McpIpcRequest, McpIpcResponse, McpOp, McpProfile, McpResult, McpTarget, SessionStatusResult,
     windows_pipe_name,
 };
 use serde::Serialize;
@@ -647,6 +647,7 @@ async fn connect_path(path: &Path) -> std::io::Result<Box<dyn AsyncIpcStream>> {
 /// Persistent localhost IPC client with bounded framing, manifest identity
 /// verification on every connect/reconnect, and auto-reconnect.
 pub struct McpIpcClient {
+    assistant_target: Option<McpTarget>,
     candidates: Vec<PathBuf>,
     manifest: Option<RunManifest>,
     override_rejection: Option<String>,
@@ -675,6 +676,7 @@ impl McpIpcClient {
         let override_rejection =
             validate_socket_override(target, socket_override.as_deref(), manifest).err();
         Self {
+            assistant_target: None,
             candidates: resolve_candidates(target, socket_override, manifest),
             manifest: manifest.cloned(),
             override_rejection,
@@ -682,6 +684,17 @@ impl McpIpcClient {
             retired_captures: AtomicU64::new(0),
             conn: Mutex::new(None),
         }
+    }
+
+    pub(crate) fn for_assistant(mut self, target: IpcTargetMode) -> Result<Self, String> {
+        self.assistant_target = Some(match target {
+            IpcTargetMode::Nightjar => McpTarget::Nightjar,
+            IpcTargetMode::Host => McpTarget::Host,
+            IpcTargetMode::Auto => {
+                return Err("--assistant requires --target host or --target nightjar".into());
+            }
+        });
+        Ok(self)
     }
 
     /// Creates an independent [`McpIpcClient`] sharing this client's immutable
@@ -692,6 +705,7 @@ impl McpIpcClient {
     /// localhost IPC connection, bridge `conn_id`, and disconnect lease cleanup.
     pub fn spawn_session_client(&self) -> Self {
         Self {
+            assistant_target: self.assistant_target,
             candidates: self.candidates.clone(),
             manifest: self.manifest.clone(),
             override_rejection: self.override_rejection.clone(),
@@ -903,11 +917,10 @@ impl McpIpcClient {
         outcomes
     }
 
-    async fn verify_connection_against_manifest(
+    async fn verify_connection(
         &self,
         reader: &mut BufReader<Box<dyn AsyncIpcStream>>,
         path: &Path,
-        manifest: &RunManifest,
     ) -> Result<(), String> {
         let handshake_id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let encoded = encode_request(handshake_id, McpProfile::ComputerUse, McpOp::SessionStatus)
@@ -929,8 +942,29 @@ impl McpIpcClient {
         let bridge_info = raw
             .get("bridge_info")
             .and_then(|v| serde_json::from_value::<BridgeInfo>(v.clone()).ok());
-        let endpoint = path.to_string_lossy();
-        verify_bridge_info_against_manifest(&endpoint, bridge_info.as_ref(), manifest)
+        if let Some(target) = self.assistant_target
+            && !bridge_info.as_ref().is_some_and(|info| {
+                info.target == target
+                    && info
+                        .capabilities
+                        .iter()
+                        .any(|name| name == "supervised_assistant")
+                    && info
+                        .effective_guard_config
+                        .as_ref()
+                        .is_some_and(|cfg| cfg.require_session_approval)
+            })
+        {
+            return Err("Update the selected app and turn on Allow requests.".into());
+        }
+        if let Some(manifest) = &self.manifest {
+            verify_bridge_info_against_manifest(
+                &path.to_string_lossy(),
+                bridge_info.as_ref(),
+                manifest,
+            )?;
+        }
+        Ok(())
     }
 
     async fn connect_any(&self) -> Result<FramedConn, IpcError> {
@@ -953,10 +987,8 @@ impl McpIpcClient {
             match connect_path(path).await {
                 Ok(stream) => {
                     let mut reader = BufReader::with_capacity(IPC_READ_BUFFER_BYTES, stream);
-                    if let Some(manifest) = &self.manifest
-                        && let Err(reason) = self
-                            .verify_connection_against_manifest(&mut reader, path, manifest)
-                            .await
+                    if (self.manifest.is_some() || self.assistant_target.is_some())
+                        && let Err(reason) = self.verify_connection(&mut reader, path).await
                     {
                         errors.push(format!("{}: {reason}", path.display()));
                         continue;

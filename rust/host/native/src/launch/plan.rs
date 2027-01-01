@@ -36,12 +36,6 @@ fn offered(hello: &ClientHello, p: &Picture) -> bool {
 }
 
 pub(crate) fn check(hello: &ClientHello, plan: &Plan) -> Result<Negotiated, Failure> {
-    if plan.pictures.len() > 1 || plan.sounds.len() > 1 {
-        return Err(fail(
-            Reason::UnsupportedSource,
-            "This connection supports one display and one sound mix.",
-        ));
-    }
     let mic_only = plan.microphone && plan.pictures.is_empty() && plan.sounds.is_empty();
     if !plan.microphone && plan.pictures.is_empty() && plan.sounds.is_empty() {
         return Err(fail(
@@ -64,6 +58,12 @@ pub(crate) fn check(hello: &ClientHello, plan: &Plan) -> Result<Negotiated, Fail
         return Err(fail(
             Reason::DecoderLimit,
             "This device cannot receive that many tracks.",
+        ));
+    }
+    if plan.pictures.len() > 1 || plan.sounds.len() > 1 {
+        return Err(fail(
+            Reason::EncoderLimit,
+            "This connection supports one display and one sound mix.",
         ));
     }
     let mut n = Negotiated {

@@ -240,6 +240,13 @@ async fn native_stream_launch_plan_pause_return_and_takeover() {
     assert_eq!(answer.tracks.microphone.unwrap().epoch, 1);
     first.ready(1, true, false).await;
     assert_eq!(first.change(method::LAUNCH, 2, &request).await, answer);
+    let refused = first.call(method::LAUNCH, 9, &request).await;
+    assert_eq!(
+        serde_json::from_slice::<Refusal>(&refused.json)
+            .unwrap()
+            .reason,
+        Reason::Conflict
+    );
     let session = f
         .host
         .sessions
@@ -269,6 +276,18 @@ async fn native_stream_launch_plan_pause_return_and_takeover() {
             .as_deref(),
         Some(&new)
     );
+    let mut extra = PlanRequest {
+        attachment: answer.attachment,
+        plan: new.plan.clone(),
+    };
+    extra.plan.pictures.push(Picture {
+        id: 6,
+        ..extra.plan.pictures[0].clone()
+    });
+    let rejected = first.call(method::PLAN, 10, extra).await;
+    let refused = serde_json::from_slice::<Refusal>(&rejected.json).unwrap();
+    assert_eq!(refused.reason, Reason::DecoderLimit);
+    assert_eq!(refused.holding.as_deref(), Some(&new));
     first.pause(true).await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     first.pause(false).await;
@@ -394,6 +413,26 @@ async fn native_stream_only_microphone_starts_no_display_app_or_speakers() {
         },
         ..Default::default()
     };
+    f.host
+        .config
+        .write()
+        .unwrap()
+        .values
+        .insert("stream_mic".into(), "false".into());
+    let refused = peer.call(method::LAUNCH, 3, &request).await;
+    assert_eq!(
+        serde_json::from_slice::<Refusal>(&refused.json)
+            .unwrap()
+            .reason,
+        Reason::Forbidden
+    );
+    assert!(f.host.sessions.lock().unwrap().idle());
+    f.host
+        .config
+        .write()
+        .unwrap()
+        .values
+        .insert("stream_mic".into(), "true".into());
     let answer = peer.change(method::LAUNCH, 1, &request).await;
     assert!(answer.tracks.microphone.is_some());
     assert!(answer.tracks.pictures.is_empty() && answer.tracks.sounds.is_empty());

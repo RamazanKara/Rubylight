@@ -222,7 +222,7 @@ impl Link {
         *current = Arc::downgrade(active);
         Ok(())
     }
-    pub(super) fn current(&self) -> Option<Arc<Active>> {
+    pub(crate) fn current(&self) -> Option<Arc<Active>> {
         self.active.lock().unwrap().upgrade()
     }
     pub fn require(&self) -> Result<Arc<Active>, Failure> {

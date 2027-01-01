@@ -394,3 +394,30 @@ fn app_clock_echo_is_distinct_from_the_receiver_time_origin() {
     assert_eq!(sync.host_us(150), Some(1050));
     assert!(!sync.answer(response, 131));
 }
+
+#[test]
+fn epoch_can_restart_picture_numbers_before_or_after_track_changed() {
+    for urgent_first in [false, true] {
+        let mut video = Video::new(1, 2);
+        let old = video_head();
+        let new = PartHead { epoch: 3, ..old };
+        let key = picture(true);
+        assert!(video.push(old, one(64), &key, 0).is_some());
+        video.decoded(64);
+        assert!(
+            video
+                .push(old, Shard { data: 2, ..one(65) }, &key[..100], 1)
+                .is_none()
+        );
+        if urgent_first {
+            video.change(3);
+        }
+        let frame = video.push(new, one(1), &key, 2).unwrap();
+        assert_eq!((frame.epoch, frame.number), (3, 1));
+        assert_eq!(video.state.have, 0);
+        video.change(3);
+        assert!(video.push(old, one(66), &key, 3).is_none());
+        assert!(video.push(new, one(1), &key, 4).is_none());
+        assert!(video.push(new, one(2), &picture(false), 5).is_some());
+    }
+}

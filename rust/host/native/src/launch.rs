@@ -201,6 +201,12 @@ impl DeviceProtocol for Native<'_> {
             self.device.viewer() && self.link.live(),
             LaunchRefusal::Unpaired
         );
+        // An operation replay has already returned its saved answer. A
+        // different launch cannot replace this link's attachment in place.
+        ensure!(
+            self.link.current().is_none(),
+            LaunchRefusal::Conflict("This connection already has a stream.")
+        );
         if let Some(target) = &self.launch.running {
             let current = launch::remote_game(h).map(|game| game_target(h, &game));
             ensure!(

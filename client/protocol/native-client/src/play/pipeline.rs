@@ -34,6 +34,7 @@ use std::{
 pub struct Source {
     video: Video,
     origin: Option<u64>,
+    key_us: u64,
     buffers: Vec<Vec<FrameBuffer>>,
 }
 
@@ -108,6 +109,7 @@ impl Play {
         let source = Source {
             video: Video::new(track.id, track.epoch),
             origin: None,
+            key_us: 0,
             buffers: Vec::with_capacity(4),
         };
         let video = Arc::new(
@@ -278,9 +280,11 @@ fn receive(
             video.returns.take_into(&mut *source);
             let epoch = active.video_epoch.load(Ordering::Acquire);
             source.video.change(epoch);
-            source
-                .video
-                .decoded(video.counters.decoded_picture.load(Ordering::Acquire));
+            if video.counters.decoded_key_us.load(Ordering::Acquire) == source.key_us {
+                source
+                    .video
+                    .decoded(video.counters.decoded_picture.load(Ordering::Acquire));
+            }
             for i in 0..count {
                 let at = batch.arrival_us(i).unwrap_or(now);
                 let bytes = batch.datagram_mut(i);

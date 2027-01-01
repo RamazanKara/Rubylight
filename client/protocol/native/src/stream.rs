@@ -1,0 +1,392 @@
+//! One connection, one type per stream. The record encoders live in the wire crate.
+use crate::wire::{
+    ALPN, record,
+    route::{MAX_BYTES, RouteAnswer, RouteRequest},
+    stream::{self, AnswerHead, RequestHead, close, method},
+};
+use quinn::{RecvStream, SendStream};
+use rustls::pki_types::CertificateDer;
+use std::{io, net::SocketAddr, time::Duration};
+use tokio::time::timeout;
+
+const READ: Duration = Duration::from_secs(10);
+
+#[derive(Clone, Debug)]
+pub struct Connection(quinn::Connection);
+
+fn invalid() -> io::Error {
+    io::ErrorKind::InvalidData.into()
+}
+fn limit() -> io::Error {
+    io::ErrorKind::FileTooLarge.into()
+}
+
+impl Connection {
+    /// Call only after the handshake has completed. Never accept early data.
+    pub fn new(inner: quinn::Connection) -> io::Result<Self> {
+        let data = inner
+            .handshake_data()
+            .and_then(|d| d.downcast::<quinn::crypto::rustls::HandshakeData>().ok());
+        if data.and_then(|d| d.protocol).as_deref() != Some(ALPN) {
+            return Err(invalid());
+        }
+        let connection = Self(inner);
+        connection.peer_certificate()?;
+        Ok(connection)
+    }
+
+    pub fn peer_certificate(&self) -> io::Result<CertificateDer<'static>> {
+        self.0
+            .peer_identity()
+            .and_then(|p| p.downcast::<Vec<CertificateDer<'static>>>().ok())
+            .and_then(|c| c.into_iter().next())
+            .ok_or_else(invalid)
+    }
+    pub fn remote_address(&self) -> SocketAddr {
+        self.0.remote_address()
+    }
+    pub fn close(&self, code: u32) {
+        self.0.close(code.into(), b"");
+    }
+    pub async fn closed(&self) -> quinn::ConnectionError {
+        self.0.closed().await
+    }
+    pub fn paired(&self) {
+        self.0.set_receive_window((4u32 << 20).into());
+        self.0.set_max_concurrent_bi_streams(16u32.into());
+    }
+
+    pub async fn open(&self, kind: u16) -> io::Result<Stream> {
+        let (send, recv) = self.0.open_bi().await?;
+        let mut s = Stream::new(send, recv, kind)?;
+        s.send.write_all(&stream::head(kind)).await?;
+        Ok(s)
+    }
+
+    /// Cancel safe up to accepting a stream. A slow or unknown head resets only that stream.
+    pub async fn accept(&self) -> io::Result<Stream> {
+        let (mut send, mut recv) = self.0.accept_bi().await?;
+        let mut head = [0; stream::HEAD_BYTES];
+        let kind = match timeout(READ, recv.read_exact(&mut head)).await {
+            Err(_) => Err(close::TIME),
+            Ok(Err(_)) => Err(close::FORMAT),
+            Ok(Ok(())) => stream::open(head),
+        };
+        match kind {
+            Ok(kind) => Stream::new(send, recv, kind),
+            Err(code) => {
+                let _ = send.reset(code.into());
+                let _ = recv.stop(code.into());
+                Err(invalid())
+            }
+        }
+    }
+
+    /// The caller sets the overall timeout (approval can take five minutes). max_body is
+    /// the receiving route's limit, checked before reading any reply body.
+    pub async fn request(&self, request: &Request, max_body: usize) -> io::Result<Answer> {
+        let mut s = self.open(stream::REQUEST).await?;
+        let head = RequestHead {
+            method: request.method,
+            operation: request.operation,
+            flags: 0,
+            json: request.json.len().try_into().map_err(|_| limit())?,
+        };
+        if head.json > stream::json_limit(head.method) {
+            return Err(limit());
+        }
+        if request.length(MAX_BYTES as usize)? != request.body.len() {
+            return Err(invalid());
+        }
+        s.write_message(&head.encode(), &request.json, &request.body)
+            .await?;
+        let mut bytes = [0; stream::ANSWER_HEAD_BYTES];
+        s.read(&mut bytes).await?;
+        let head = AnswerHead::decode(&bytes, request.method)
+            .filter(|h| h.flags == 0)
+            .ok_or_else(invalid)?;
+        let json = s.bytes(head.json as usize).await?;
+        let len = answer_length(request.method, &json, max_body)?;
+        let body = s.body(len).await?;
+        Ok(Answer {
+            status: head.status,
+            json,
+            body,
+        })
+    }
+}
+
+#[derive(Default, Debug, Clone, PartialEq, Eq)]
+pub struct Request {
+    pub method: u16,
+    pub operation: u64,
+    pub json: Vec<u8>,
+    pub body: Vec<u8>,
+}
+
+impl Request {
+    fn length(&self, max_body: usize) -> io::Result<usize> {
+        if self.method != method::ROUTE {
+            return Ok(0);
+        }
+        let route = RouteRequest::decode(&self.json).ok_or_else(invalid)?;
+        checked_length(route.bytes, max_body)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answer {
+    pub status: u16,
+    pub json: Vec<u8>,
+    pub body: Vec<u8>,
+}
+
+fn checked_length(n: u64, max_body: usize) -> io::Result<usize> {
+    if n > MAX_BYTES || n > max_body as u64 {
+        return Err(limit());
+    }
+    Ok(n as usize)
+}
+
+fn answer_length(method: u16, json: &[u8], max_body: usize) -> io::Result<usize> {
+    if method != method::ROUTE {
+        return Ok(0);
+    }
+    checked_length(
+        RouteAnswer::decode(json).ok_or_else(invalid)?.bytes,
+        max_body,
+    )
+}
+
+#[derive(Debug)]
+pub struct Stream {
+    send: SendStream,
+    recv: RecvStream,
+    kind: u16,
+    first_read: bool,
+    first_write: bool,
+}
+
+impl Stream {
+    fn new(send: SendStream, recv: RecvStream, kind: u16) -> io::Result<Self> {
+        // Quinn sends the largest priority first.
+        let priority = match kind {
+            stream::URGENT | stream::TEXT => 4,
+            stream::STATE => 3,
+            stream::REQUEST => 2,
+            stream::USB => 1,
+            stream::FILE => 0,
+            _ => return Err(invalid()),
+        };
+        send.set_priority(priority).map_err(io::Error::other)?;
+        Ok(Self {
+            send,
+            recv,
+            kind,
+            first_read: true,
+            first_write: true,
+        })
+    }
+
+    pub fn kind(&self) -> u16 {
+        self.kind
+    }
+    pub fn reset(&mut self, code: u32) {
+        let _ = self.send.reset(code.into());
+        let _ = self.recv.stop(code.into());
+    }
+
+    async fn read(&mut self, buf: &mut [u8]) -> io::Result<()> {
+        self.recv.read_exact(buf).await.map_err(io::Error::other)
+    }
+    async fn bytes(&mut self, n: usize) -> io::Result<Vec<u8>> {
+        let mut buf = vec![0; n];
+        self.read(&mut buf).await?;
+        Ok(buf)
+    }
+
+    async fn body(&mut self, n: usize) -> io::Result<Vec<u8>> {
+        // Grow with received bytes, not a length claimed by a peer.
+        let bytes = self.recv.read_to_end(n).await.map_err(io::Error::other)?;
+        if bytes.len() != n {
+            return Err(invalid());
+        }
+        Ok(bytes)
+    }
+
+    fn record_limit(&self, first: bool) -> io::Result<usize> {
+        Ok(match self.kind {
+            stream::URGENT if first => record::MAX_HELLO,
+            stream::URGENT => record::MAX_URGENT,
+            stream::TEXT => record::MAX_TEXT,
+            stream::STATE => record::MAX_STATE,
+            stream::USB => record::MAX_USB,
+            _ => return Err(invalid()),
+        })
+    }
+
+    /// A complete encoded wire record, including its head.
+    pub async fn write_record(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let max = self.record_limit(self.first_write)?;
+        let parsed = if self.kind == stream::USB {
+            record::next_usb(bytes)
+        } else {
+            record::next(bytes, max)
+        };
+        if parsed
+            .map_err(|_| limit())?
+            .is_none_or(|(_, n)| n != bytes.len())
+        {
+            return Err(invalid());
+        }
+        self.send.write_all(bytes).await?;
+        self.first_write = false;
+        Ok(())
+    }
+
+    /// Borrows the caller's reusable buffer. Decoding the type belongs to its stream handler.
+    pub async fn read_record<'a>(
+        &mut self,
+        buf: &'a mut Vec<u8>,
+    ) -> io::Result<record::Record<'a>> {
+        let max = self.record_limit(self.first_read)?;
+        let mut head = [0; 6];
+        let usb = self.kind == stream::USB;
+        self.read(&mut head[..if usb { 6 } else { 4 }]).await?;
+        let n = u32::from_le_bytes([head[2], head[3], head[4], head[5]]) as usize;
+        if n > max {
+            self.reset(close::LIMIT);
+            return Err(limit());
+        }
+        buf.resize(n, 0);
+        self.read(buf).await?;
+        self.first_read = false;
+        Ok(record::Record {
+            kind: u16::from_le_bytes([head[0], head[1]]),
+            body: buf,
+        })
+    }
+
+    /// Decide whether to admit the method and how many raw bytes this route may take
+    /// before the body is read. The deadline covers the entire request, including FIN.
+    pub async fn read_request(
+        &mut self,
+        admit: impl FnOnce(u16, &[u8]) -> Result<usize, u32>,
+    ) -> io::Result<Request> {
+        if self.kind != stream::REQUEST {
+            return Err(invalid());
+        }
+        let result = timeout(READ, async {
+            let mut raw = [0; stream::REQUEST_HEAD_BYTES];
+            self.read(&mut raw).await?;
+            let head = RequestHead::decode(&raw).ok_or_else(limit)?;
+            if head.flags != 0 {
+                return Err(invalid());
+            }
+            let json = self.bytes(head.json as usize).await?;
+            let max = admit(head.method, &json).map_err(|code| {
+                self.reset(code);
+                io::Error::from(io::ErrorKind::PermissionDenied)
+            })?;
+            let mut request = Request {
+                method: head.method,
+                operation: head.operation,
+                json,
+                body: vec![],
+            };
+            request.body = self.body(request.length(max)?).await?;
+            Ok(request)
+        })
+        .await
+        .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()));
+        if let Err(e) = &result {
+            match e.kind() {
+                io::ErrorKind::PermissionDenied => {}
+                io::ErrorKind::TimedOut => self.reset(close::TIME),
+                io::ErrorKind::FileTooLarge => self.reset(close::LIMIT),
+                _ => self.reset(close::FORMAT),
+            }
+        }
+        result
+    }
+
+    async fn write_message(&mut self, head: &[u8], json: &[u8], body: &[u8]) -> io::Result<()> {
+        self.send.write_all(head).await?;
+        self.send.write_all(json).await?;
+        self.send.write_all(body).await?;
+        self.send.finish().map_err(io::Error::other)
+    }
+
+    pub async fn answer(mut self, method: u16, answer: &Answer) -> io::Result<()> {
+        if self.kind != stream::REQUEST || !(100..=599).contains(&answer.status) {
+            return Err(invalid());
+        }
+        if answer.json.len() > stream::json_limit(method) as usize {
+            return Err(limit());
+        }
+        if answer_length(method, &answer.json, MAX_BYTES as usize)? != answer.body.len() {
+            return Err(invalid());
+        }
+        let head = AnswerHead {
+            status: answer.status,
+            flags: 0,
+            json: answer.json.len() as u32,
+        };
+        self.write_message(&head.encode(), &answer.json, &answer.body)
+            .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::{connect, pair};
+
+    #[tokio::test]
+    async fn malformed_and_oversized_requests_reset_only_their_stream() {
+        let (server, client) = pair(false);
+        let (host, device) = connect(&server, &client).await;
+        let (mut send, _recv) = device.0.open_bi().await.unwrap();
+        send.write_all(&stream::head(u16::MAX)).await.unwrap();
+        assert!(host.accept().await.is_err());
+        assert_eq!(
+            send.stopped().await.unwrap(),
+            Some(close::UNKNOWN_STREAM.into())
+        );
+        for (size, extra) in [(stream::MAX_JSON + 1, false), (0, true)] {
+            let mut s = device.open(stream::REQUEST).await.unwrap();
+            let head = RequestHead {
+                method: method::IDENTIFY,
+                json: size,
+                ..Default::default()
+            };
+            s.send.write_all(&head.encode()).await.unwrap();
+            if extra {
+                s.send.write_all(&[1]).await.unwrap();
+            }
+            s.send.finish().unwrap();
+            let mut t = host.accept().await.unwrap();
+            assert!(t.read_request(|_, _| Ok(0)).await.is_err());
+        }
+        let mut s = device.open(stream::URGENT).await.unwrap();
+        s.send.write_all(&[1, 0, 255, 255]).await.unwrap();
+        let mut t = host.accept().await.unwrap();
+        let mut buf = vec![];
+        assert!(t.read_record(&mut buf).await.is_err());
+        assert_eq!(buf.capacity(), 0);
+    }
+
+    #[tokio::test]
+    async fn slow_request_cannot_extend_the_read_deadline() {
+        let (server, client) = pair(false);
+        let (host, device) = connect(&server, &client).await;
+        let _s = device.open(stream::REQUEST).await.unwrap();
+        let mut t = host.accept().await.unwrap();
+        tokio::time::pause();
+        let (result, ()) = tokio::join!(
+            t.read_request(|_, _| Ok(0)),
+            tokio::time::advance(READ + Duration::from_secs(1))
+        );
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
+    }
+}

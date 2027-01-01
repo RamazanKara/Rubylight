@@ -762,3 +762,18 @@ subject to the following conditions:
 ## Rubylight Quick Access panel
 
 On 2026-12-29 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) adapted the build, preview and panel conventions of its Nightjar Decky plugin (GPL-3.0-only, files in [NOTICE](../NOTICE)) for `rust/decky/`. Nightjar's architectural reference is [Punktfunk](https://git.unom.io/unom/punktfunk) (`clients/decky`, Copyright (c) 2026 unom - Enrico Bühler, MIT OR Apache-2.0). The plugin ZIP carries the notices for `@decky/api` and `react-icons` in `THIRD_PARTY_LICENSES.txt`.
+
+## Native QUIC connection
+
+2027-01-01 — [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight)
+(formerly Butterpollo) uses [Quinn](https://github.com/quinn-rs/quinn) in
+`client/protocol/native`. The crates `quinn`, `quinn-proto` and `quinn-udp`
+offer MIT or Apache-2.0. All three carry this MIT notice.
+
+Copyright (c) 2018 The quinn Developers
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

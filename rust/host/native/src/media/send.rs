@@ -54,22 +54,41 @@ impl Socket {
                 segment_size: (contents.len() > stride).then_some(stride),
                 src_ip: None,
             };
-            if let Err(e) = self.state.try_send((&self.udp).into(), &tx) {
-                if e.kind() == io::ErrorKind::WouldBlock {
-                    // Local pressure is loss. Never retry a stale batch under the send lock.
-                    return Ok(());
-                }
-                if tx.segment_size.is_none() {
-                    return Err(e);
-                }
-                // A route may reject offload even though the socket supports it.
-                for packet in contents.chunks(stride) {
-                    self.udp.send_to(packet, destination)?;
-                }
+            if let Err(error) = self.state.try_send((&self.udp).into(), &tx) {
+                fallback(error, contents, stride, |packet| {
+                    self.udp.send_to(packet, destination).map(|_| ())
+                })?;
             }
         }
         Ok(())
     }
+}
+
+/// A route may reject offload even when the socket supports it. Local
+/// pressure or a temporary route failure just loses the rest of this batch.
+fn fallback(
+    error: io::Error,
+    contents: &[u8],
+    stride: usize,
+    mut send: impl FnMut(&[u8]) -> io::Result<()>,
+) -> io::Result<()> {
+    use butterpollo_stream::network::datagram_lost;
+    if datagram_lost(&error) {
+        return Ok(());
+    }
+    if contents.len() <= stride {
+        return Err(error);
+    }
+    for packet in contents.chunks(stride) {
+        if let Err(error) = send(packet) {
+            return if datagram_lost(&error) {
+                Ok(())
+            } else {
+                Err(error)
+            };
+        }
+    }
+    Ok(())
 }
 
 struct Pictures {
@@ -447,6 +466,34 @@ mod tests {
             peer,
         );
         Arc::new(Output::new(Socket::new(socket).unwrap(), peer, seal))
+    }
+
+    #[test]
+    fn native_stream_datagram_loss_does_not_end_the_worker() {
+        use io::ErrorKind::{Unsupported, WouldBlock};
+        let offload = || io::Error::from(Unsupported);
+        for lost in [
+            io::Error::from(WouldBlock),
+            io::Error::from_raw_os_error(if cfg!(windows) {
+                10051
+            } else if cfg!(target_os = "macos") {
+                51
+            } else {
+                101
+            }),
+        ] {
+            let same = || {
+                lost.raw_os_error().map_or_else(
+                    || io::Error::from(lost.kind()),
+                    io::Error::from_raw_os_error,
+                )
+            };
+            fallback(same(), &[0; 8], 4, |_| panic!("do not retry lost packets")).unwrap();
+            fallback(same(), &[0; 4], 4, |_| unreachable!()).unwrap();
+            fallback(offload(), &[0; 8], 4, |_| Err(same())).unwrap();
+        }
+        assert!(fallback(offload(), &[0; 8], 4, |_| Err(offload())).is_err());
+        assert!(fallback(offload(), &[0; 4], 4, |_| unreachable!()).is_err());
     }
 
     #[test]

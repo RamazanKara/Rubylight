@@ -16,9 +16,7 @@ use crate::state::Shared;
 use butterpollo_session::launch_curtain::{Curtain, GameWindow, Look};
 use butterpollo_win_graphics::foreground::ForegroundWindow;
 use rubylight_native_api::curtain::LaunchCurtainSnapshot;
-use rubylight_protocol::launch_curtain::{
-    CurtainState, Download, Phase, flags,
-};
+use rubylight_protocol::launch_curtain::{CurtainState, Download, Phase, flags};
 use std::{
     collections::BTreeSet,
     sync::{

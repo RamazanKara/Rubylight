@@ -1986,3 +1986,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod order_tests;

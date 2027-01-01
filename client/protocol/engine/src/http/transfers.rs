@@ -122,7 +122,7 @@ fn open_part_file(dest: &Path) -> std::io::Result<(std::fs::File, std::path::Pat
     }
     Err(std::io::Error::new(
         std::io::ErrorKind::AlreadyExists,
-        format!("{}: all numbered part files are taken", part.display()),
+        "All numbered part files are taken",
     ))
 }
 
@@ -130,7 +130,7 @@ fn open_part_file(dest: &Path) -> std::io::Result<(std::fs::File, std::path::Pat
 /// and the file is on disk. The part file is `<dest>.part`, or a numbered one when that is
 /// taken (see [`open_part_file`]), and a file that took `dest` during the download is not
 /// replaced: that fails the download. On any other failure, a cancel included, the partial
-/// file is deleted (one that can't be is named in the error) and `dest` is left as it was: a
+/// file is deleted (failure to delete it is reported) and `dest` is left as it was: a
 /// short file never carries the name.
 pub fn download_into(
     dest: &Path,
@@ -139,7 +139,7 @@ pub fn download_into(
     let (mut file, part) = open_part_file(dest).map_err(|e| {
         FileError::Local(std::io::Error::new(
             e.kind(),
-            format!("{}: {e}", partial_path(dest).display()),
+            format!("Could not open the partial download ({})", e.kind()),
         ))
     })?;
     let result = fetch(&mut file).and_then(|size| {
@@ -158,22 +158,19 @@ pub fn download_into(
 }
 
 /// Moves the finished download `part` to `dest`, which must still be free: a file that took
-/// the name during the download is never replaced, and the move fails naming it.
+/// the name during the download is never replaced, and the move fails.
 pub(super) fn move_partial(part: &Path, dest: &Path) -> std::io::Result<()> {
     rename_new(part, dest).map_err(|e| match e.kind() {
         std::io::ErrorKind::AlreadyExists => std::io::Error::new(
             e.kind(),
-            format!(
-                "{} appeared during the download and was not replaced",
-                dest.display()
-            ),
+            "A file appeared during the download and was not replaced",
         ),
         _ => e,
     })
 }
 
 /// Deletes the partial file of a failed download and returns `error`, or, when the file stays,
-/// an error that names it beside `error`.
+/// an error that reports both failures without the local path.
 pub(super) fn discard_partial(part: &Path, error: FileError) -> FileError {
     match std::fs::remove_file(part) {
         Ok(()) => error,
@@ -181,8 +178,8 @@ pub(super) fn discard_partial(part: &Path, error: FileError) -> FileError {
         Err(e) => FileError::Local(std::io::Error::new(
             e.kind(),
             format!(
-                "{error}; the partial file {} is left, it could not be deleted: {e}",
-                part.display()
+                "{error}. The partial file could not be deleted ({})",
+                e.kind()
             ),
         )),
     }

@@ -93,7 +93,7 @@ pub(in crate::native_api) fn send_file(
             Ok(true)
         });
         if let Err(error) = sent {
-            tracing::warn!("File transfer stopped a download: {error}");
+            tracing::warn!(kind=?error.kind(), "File transfer stopped a download");
             // Sent before `tx` drops, so the body ends with it after the queued chunks.
             let _ = fail.send(error);
         }

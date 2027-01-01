@@ -401,8 +401,8 @@ fn write_part(
 }
 
 fn discard(part: PartFile) -> Result<Option<String>, UserFolderError> {
-    if let Err(error) = part.discard() {
-        tracing::warn!("File transfer could not delete an incomplete upload: {error}");
+    if part.discard().is_err() {
+        tracing::warn!("File transfer could not delete an incomplete upload");
     }
     Ok(None)
 }

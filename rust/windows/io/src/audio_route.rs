@@ -1,6 +1,7 @@
 //! Endpoint routing is shared by stream owners and restored after the last
 //! owner, including host crashes. Capture-only sinks never alter defaults.
 
+use crate::audio_app_route::{Player, voice};
 use anyhow::{Context, Result, bail};
 use butterpollo_config::config::Config;
 use butterpollo_session::session::AudioPreparation;
@@ -104,6 +105,9 @@ pub struct Route {
     virtual_sink: bool,
     host_audio: bool,
     requested_sink: String,
+    // Fields drop after Route::drop restores Windows defaults and releases
+    // both playback locks. A chat pin must not hold an Arc back to this route.
+    voice: voice::Retained,
     /// This stream's place among the users of the shared sink.
     id: u64,
 }
@@ -301,6 +305,7 @@ fn acquire_capture_only(
     Ok(Route {
         sink: selected.id.clone(),
         directory: directory.into(),
+        voice: Default::default(),
         keep_default: config.boolean("keep_sink_default", true),
         capture_only: true,
         virtual_sink: selected.virtual_sink,
@@ -311,6 +316,44 @@ fn acquire_capture_only(
 }
 
 impl Route {
+    pub(crate) fn directory(&self) -> &Path {
+        &self.directory
+    }
+
+    /// Desktop can keep the virtual speakers after the stream ends.
+    /// Returning chat to Default now would move the call back to them.
+    pub fn hold_voice(&self, routes: voice::Routes) {
+        if self.virtual_sink && !self.capture_only {
+            self.voice.keep(routes);
+        }
+    }
+
+    pub fn exclude_voice(&self, players: &mut Vec<Player>) {
+        self.voice.exclude(players, |pid, owner| {
+            voice::program(pid, owner).map(|(_, exe)| exe)
+        });
+    }
+
+    /// The user's actual communications output before this stream. Never
+    /// guess another speaker when the headset is missing or also captured.
+    pub(crate) fn voice_output(&self, sink: &str) -> Result<Option<Endpoint>> {
+        let Some(before) = self.voice_defaults()? else {
+            return Ok(None);
+        };
+        Ok(snapshot::voice_output(&endpoints()?, &before, sink).cloned())
+    }
+
+    fn voice_defaults(&self) -> Result<Option<[Option<String>; 3]>> {
+        if self.capture_only {
+            return defaults().map(Some);
+        }
+        let journal = read_journal(&self.directory)?;
+        Ok((journal.applied.eq_ignore_ascii_case(&self.sink)
+            && !journal.replacement.repair
+            && !journal.replacement.migration)
+            .then_some(journal.before))
+    }
+
     /// A route that owns no device and restores nothing when dropped. Only
     /// for tests of how long the host keeps a route (the `test-route`
     /// feature).
@@ -319,6 +362,7 @@ impl Route {
         Self {
             sink: String::new(),
             directory: directory.into(),
+            voice: Default::default(),
             keep_default: false,
             capture_only: true,
             virtual_sink: false,
@@ -710,6 +754,7 @@ impl Route {
         Ok(Self {
             sink: selected.id,
             directory: directory.into(),
+            voice: Default::default(),
             keep_default: config.boolean("keep_sink_default", true),
             capture_only,
             virtual_sink: managed_virtual,
@@ -936,6 +981,7 @@ fn acquire_shared_active(
     Ok(Some(Route {
         sink: shared.sink.clone(),
         directory: directory.into(),
+        voice: Default::default(),
         keep_default: config.boolean("keep_sink_default", true),
         capture_only: capture_only || !shared.owns_journal,
         virtual_sink: shared.virtual_sink,

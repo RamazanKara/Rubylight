@@ -304,6 +304,7 @@ fn route_matches_request_detects_host_audio_and_sink_changes_for_resume() -> Res
         virtual_sink: true,
         host_audio: false,
         requested_sink: "Steam Streaming Speakers".into(),
+        voice: Default::default(),
         id: DETACHED,
     };
     let same = Config::parse("virtual_sink = Steam Streaming Speakers\n")?;
@@ -322,6 +323,7 @@ fn route_matches_request_detects_host_audio_and_sink_changes_for_resume() -> Res
         virtual_sink: false,
         host_audio: true,
         requested_sink: String::new(),
+        voice: Default::default(),
         id: DETACHED,
     };
     assert!(host_route.matches_request(&same, true));
@@ -431,4 +433,31 @@ fn pre_display_snapshot_preserves_hdmi_default_when_exclusive_display_falls_back
         merged_partial,
         [Some("{hdmi-lg}".into()), Some("{dualsense}".into()), None]
     );
+}
+
+#[test]
+fn voice_chat_never_guesses_an_output_or_sends_to_the_captured_device() {
+    let ep = |id: &str, virtual_sink| Endpoint {
+        id: id.into(),
+        name: id.into(),
+        description: String::new(),
+        adapter: String::new(),
+        default: false,
+        virtual_sink,
+    };
+    let available = [ep("speaker", false), ep("calls", false), ep("stream", true)];
+    let pick = |calls: &str, sink: &str| {
+        snapshot::voice_output(
+            &available,
+            &[Some("speaker".into()), None, Some(calls.into())],
+            sink,
+        )
+        .map(|ep| ep.id.as_str())
+    };
+    assert_eq!(pick("calls", "stream"), Some("calls"));
+    assert_eq!(pick("calls", "speaker"), Some("calls"));
+    assert_eq!(pick("calls", "calls"), None);
+    assert_eq!(pick("gone", "stream"), None);
+    assert_eq!(pick("stream", "speaker"), None);
+    assert_eq!(pick("calls", ""), None);
 }

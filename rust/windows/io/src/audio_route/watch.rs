@@ -173,8 +173,19 @@ pub(super) fn notify_restore_resolved() {
     }
 }
 
-fn has_pending_restore(directory: &Path) -> bool {
+// A running stream or a paused Desktop owns its crash journal until the
+// last route drops. That release will arm the watcher if restoration fails.
+pub(super) fn playback_pending(directory: &Path, active: &Mutex<Option<super::Active>>) -> bool {
     has_pending_playback(directory)
+        && !active.try_lock().is_ok_and(|guard| {
+            guard
+                .as_ref()
+                .is_some_and(|route| route.owns_journal && route.directory == directory)
+        })
+}
+
+fn has_pending_restore(directory: &Path) -> bool {
+    playback_pending(directory, &super::ACTIVE)
         || microphone_pending(directory)
             .map(|pending| pending.is_some())
             .unwrap_or(false)
@@ -183,7 +194,7 @@ fn has_pending_restore(directory: &Path) -> bool {
 fn try_recover_once(directory: &Path) -> RecoverOutcome {
     let mut attempted_switch = false;
     let mut waiting_for_output = false;
-    if has_pending_playback(directory) {
+    if playback_pending(directory, &super::ACTIVE) {
         let (result, switched) = recover_quiet_report(directory);
         attempted_switch |= switched;
         match result {

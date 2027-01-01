@@ -136,7 +136,7 @@ jobs:
       - name: Test the Windows app
         run: |
           cd client/protocol
-          cargo nextest run --config profile.dev.package.nightjar-desktop-ui.opt-level=1 --config-file ../../.config/nextest.toml --profile ci -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-ui -p nightjar-desktop-media -p nightjar-desktop-usb --locked
+          cargo nextest run --config-file ../../.config/nextest.toml --profile ci -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-ui -p nightjar-desktop-media -p nightjar-desktop-usb --locked
 
   windows-lint:
     needs: gate

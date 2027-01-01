@@ -8,6 +8,11 @@
 //!   1 a part failed.
 //! - `--virtual-display-installed`: 0 the driver is there or switched off,
 //!   1 it is missing (standard output says why), 121 the handshake timed out.
+//!
+//! The uninstaller runs one more (rust/setup/src/uninstall.rs):
+//!
+//! - `--put-windows-back --config-dir PROFILE`: 0 nothing is left to put back, 1 something is, and a
+//!   line `LEFT: ` on standard output names it.
 use std::path::Path;
 
 /// Log lines for the service: without a time (service.log adds its own) or
@@ -47,6 +52,24 @@ pub fn restore_nucleus_exit_code(profile: &Path) -> i32 {
         0
     } else {
         1
+    }
+}
+
+/// What Work changed in Windows, put back for good as Rubylight goes.
+#[cfg(windows)]
+pub fn put_windows_back_exit_code(profile: &Path) -> i32 {
+    log_to_stderr();
+    match butterpollo_stream::workstation::services::put_back_for_good(profile) {
+        Ok(notice) => {
+            if let Some(message) = notice {
+                println!("NOTICE: {message}");
+            }
+            0
+        }
+        Err(error) => {
+            println!("LEFT: {error}");
+            1
+        }
     }
 }
 
@@ -115,6 +138,23 @@ mod tests {
         );
         // The restore needs the profile.
         assert!(parse(&["butterpollo", "--restore-nucleus-at-console"]).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_uninstallers_task_parses_and_does_nothing_without_a_note() {
+        let uninstaller = include_str!("../../setup/src/uninstall.rs");
+        assert!(uninstaller.contains("\"--put-windows-back\""));
+        assert!(uninstaller.contains("\"LEFT: \""));
+        let args = |args: &[&str]| crate::cli::Args::try_parse_from(args);
+        assert!(args(&["butterpollo", "--put-windows-back"]).is_err());
+        let name = format!("butterpollo-put-back-{}", uuid::Uuid::new_v4());
+        let profile = std::env::temp_dir().join(name);
+        let folder = profile.to_str().unwrap();
+        let parsed = args(&["butterpollo", "--put-windows-back", "--config-dir", folder]).unwrap();
+        assert!(parsed.put_windows_back);
+        assert_eq!(super::put_windows_back_exit_code(&profile), 0);
+        assert!(!profile.exists());
     }
 
     #[cfg(windows)]

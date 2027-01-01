@@ -22,6 +22,7 @@
     MATCH_DEVICE,
     WORK_HEIGHTS,
     WORK_RATES,
+    putBackNote,
     workPicture,
     DEFAULT_HOST_PORT_RESERVATIONS,
     DEFAULT_WORKSTATION_CAPABILITIES,
@@ -54,6 +55,8 @@
     type WorkstationApprovedApp,
     type WorkstationCapabilities,
     type WorkstationCheck,
+    type WindowsSwitch,
+    type WorkstationObstacle,
     type WorkstationProvisioning,
     type WorkstationRepairAction,
     type WorkstationSetupState,
@@ -72,6 +75,8 @@
     setupMessage,
     leftOut = {},
     repair = null,
+    obstacles,
+    changedInWindows = [],
     activeSessionRunning = false,
     endingSession = false,
     open = $bindable(true),
@@ -98,6 +103,10 @@
     setupMessage?: string;
     leftOut?: Record<number, StoreAppReason>;
     repair?: WorkstationRepairAction | null;
+    /** The list above this setup, whose buttons are not repeated here. */
+    obstacles?: WorkstationObstacle[];
+    /** What Rubylight changed in Windows, and puts back when Work is turned off. */
+    changedInWindows?: WindowsSwitch[];
     activeSessionRunning?: boolean;
     endingSession?: boolean;
     open?: boolean;
@@ -307,15 +316,6 @@
           'Rubylight is applying the repair and re-checking Work readiness.',
       };
     }
-    if (setupState === 'needs_sign_out') {
-      return {
-        tone: 'warn' as const,
-        title: 'Sign out and back in to finish setup',
-        body:
-          setupMessage ||
-          'Windows child sessions are now enabled. Save open work on this PC, sign out of Windows, and sign in again with your password, not a PIN, face or fingerprint.',
-      };
-    }
     if (setupState === 'needs_restart') {
       return {
         tone: 'warn' as const,
@@ -328,8 +328,25 @@
     return null;
   });
 
+  /** The checks' own repairs for what the list above changes in one go. */
+  const CHANGED_BY: Partial<Record<WindowsSwitch, string>> = {
+    child_sessions: 'enable_child_sessions',
+    clipboard_history: 'disable_clipboard_sync',
+    clipboard_sync: 'disable_clipboard_sync',
+  };
+  const offeredAbove = $derived(
+    new Set(
+      obstacles?.length
+        ? obstacles.flatMap(({ action }) => [action.repair?.id, ...(action.repair?.changes ?? []).map((one) => CHANGED_BY[one])])
+        : [repair?.id],
+    ),
+  );
   /** A repair is offered: that is the next step, not the setup. */
-  const repairFirst = $derived(Boolean(repair) || checks.some((check) => check.state === 'blocked' && check.repair));
+  const repairFirst = $derived(
+    Boolean(repair) ||
+      Boolean(obstacles?.some((one) => one.blocks && one.action.repair)) ||
+      checks.some((check) => check.state === 'blocked' && check.repair),
+  );
   const checksDone = $derived(dueChecks > 0 && dueChecks === checkSummary.pass);
 
   const picture = $derived(workPicture(draft));
@@ -647,7 +664,7 @@
                     primary={check.state === 'blocked'}
                     disabled={locked}
                     {repairing}
-                    onrepair={repair && check.repair?.id === repair.id ? undefined : onrepair}
+                    onrepair={offeredAbove.has(check.repair?.id) ? undefined : onrepair}
                   />
                 </li>
               {/each}
@@ -1019,6 +1036,9 @@
 
         {#if !enableValidation.valid && !saved.enabled}
           <p class="empty-note">To enable Work: {enableValidation.summary[0]}</p>
+        {/if}
+        {#if saved.enabled && changedInWindows.length}
+          <p class="empty-note">{putBackNote(changedInWindows)}</p>
         {/if}
       </footer>
     </div>

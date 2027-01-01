@@ -509,7 +509,7 @@ checksum = "72f5acc6cb2ba439de613abc23857ec3d78374d8ed5ac84e9d11336e87da8649"
 
 [[package]]
 name = "butterpollo"
-version = "8.3.1"
+version = "8.3.2-beta.2"
 dependencies = [
  "anyhow",
  "butterpollo-gamestream",
@@ -535,7 +535,7 @@ dependencies = [
 
 [[package]]
 name = "butterpollo-config"
-version = "8.3.1"
+version = "8.3.2-beta.2"
 dependencies = [
  "anyhow",
  "serde",
@@ -546,7 +546,7 @@ dependencies = [
 
 [[package]]
 name = "butterpollo-crypto"
-version = "8.3.1"
+version = "8.3.2-beta.2"
 dependencies = [
  "aes",
  "anyhow",
@@ -570,7 +570,7 @@ dependencies = [
 
 [[package]]
 name = "butterpollo-gamestream"
-version = "8.3.1"
+version = "8.3.2-beta.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -648,7 +648,7 @@ dependencies = [
 
 [[package]]
 name = "butterpollo-input-policy"
-version = "8.3.1"
+version = "8.3.2-beta.2"
 dependencies = [
  "ab_glyph_rasterizer",
  "anyhow",
@@ -664,7 +664,7 @@ dependencies = [
 
 [[package]]
 name = "butterpollo-media-policy"
-version = "8.3.1"
+version = "8.3.2-beta.2"
 dependencies = [
  "anyhow",
  "butterpollo-config",
@@ -685,7 +685,7 @@ dependencies = [
 
 [[package]]
 name = "butterpollo-probes"
-version = "8.3.1"
+version = "8.3.2-beta.2"
 dependencies = [
  "anyhow",
  "butterpollo-config",
@@ -716,7 +716,7 @@ dependencies = [
 
 [[package]]
 name = "butterpollo-session"
-version = "8.3.1"
+version = "8.3.2-beta.2"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -751,12 +751,13 @@ dependencies = [
 
 [[package]]
 name = "butterpollo-setup"
-version = "8.3.1"
+version = "8.3.2-beta.2"
 dependencies = [
  "anyhow",
  "butterpollo-config",
  "butterpollo-crypto",
  "butterpollo-session",
+ "butterpollo-win-io",
  "embed-resource",
  "png",
  "serde",
@@ -769,7 +770,7 @@ dependencies = [
 
 [[package]]
 name = "butterpollo-stream"
-version = "8.3.1"
+version = "8.3.2-beta.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -825,7 +826,7 @@ dependencies = [
 
 [[package]]
 name = "butterpollo-vulkan-layer"
-version = "8.3.1"
+version = "8.3.2-beta.2"
 dependencies = [
  "embed-resource",
  "windows",
@@ -833,7 +834,7 @@ dependencies = [
 
 [[package]]
 name = "butterpollo-web"
-version = "8.3.1"
+version = "8.3.2-beta.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -870,7 +871,7 @@ dependencies = [
 
 [[package]]
 name = "butterpollo-webrtc"
-version = "8.3.1"
+version = "8.3.2-beta.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -896,7 +897,7 @@ dependencies = [
 
 [[package]]
 name = "butterpollo-win-abi"
-version = "8.3.1"
+version = "8.3.2-beta.2"
 dependencies = [
  "bindgen",
  "sha2",
@@ -905,7 +906,7 @@ dependencies = [
 
 [[package]]
 name = "butterpollo-win-display"
-version = "8.3.1"
+version = "8.3.2-beta.2"
 dependencies = [
  "anyhow",
  "butterpollo-config",
@@ -927,7 +928,7 @@ dependencies = [
 
 [[package]]
 name = "butterpollo-win-graphics"
-version = "8.3.1"
+version = "8.3.2-beta.2"
 dependencies = [
  "anyhow",
  "butterpollo-config",
@@ -951,7 +952,7 @@ dependencies = [
 
 [[package]]
 name = "butterpollo-win-io"
-version = "8.3.1"
+version = "8.3.2-beta.2"
 dependencies = [
  "anyhow",
  "butterpollo-config",
@@ -983,7 +984,7 @@ dependencies = [
 
 [[package]]
 name = "butterpollo-win-pnp"
-version = "8.3.1"
+version = "8.3.2-beta.2"
 dependencies = [
  "anyhow",
  "windows",
@@ -3835,11 +3836,11 @@ dependencies = [
 
 [[package]]
 name = "rubylight-linux-convert"
-version = "8.3.1"
+version = "8.3.2-beta.2"
 
 [[package]]
 name = "rubylight-linux-desktop"
-version = "8.3.1"
+version = "8.3.2-beta.2"
 dependencies = [
  "anyhow",
  "bitflags",
@@ -3859,7 +3860,7 @@ dependencies = [
 
 [[package]]
 name = "rubylight-linux-display"
-version = "8.3.1"
+version = "8.3.2-beta.2"
 dependencies = [
  "anyhow",
  "butterpollo-config",
@@ -3878,7 +3879,7 @@ dependencies = [
 
 [[package]]
 name = "rubylight-linux-encode"
-version = "8.3.1"
+version = "8.3.2-beta.2"
 dependencies = [
  "cc",
  "pkg-config",
@@ -3886,7 +3887,7 @@ dependencies = [
 
 [[package]]
 name = "rubylight-linux-graphics"
-version = "8.3.1"
+version = "8.3.2-beta.2"
 dependencies = [
  "anyhow",
  "butterpollo-config",
@@ -3916,7 +3917,7 @@ dependencies = [
 
 [[package]]
 name = "rubylight-linux-io"
-version = "8.3.1"
+version = "8.3.2-beta.2"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -3959,14 +3960,14 @@ dependencies = [
 
 [[package]]
 name = "rubylight-linux-limiter"
-version = "8.3.1"
+version = "8.3.2-beta.2"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "rubylight-linux-screencast"
-version = "8.3.1"
+version = "8.3.2-beta.2"
 dependencies = [
  "async-io",
  "cc",
@@ -3983,14 +3984,14 @@ dependencies = [
 
 [[package]]
 name = "rubylight-linux-vdisplay"
-version = "8.3.1"
+version = "8.3.2-beta.2"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "rubylight-linux-wlcapture"
-version = "8.3.1"
+version = "8.3.2-beta.2"
 dependencies = [
  "libc",
  "rubylight-linux-desktop",
@@ -4001,7 +4002,7 @@ dependencies = [
 
 [[package]]
 name = "rubylight-mac-display"
-version = "8.3.1"
+version = "8.3.2-beta.2"
 dependencies = [
  "anyhow",
  "butterpollo-config",
@@ -4020,7 +4021,7 @@ dependencies = [
 
 [[package]]
 name = "rubylight-mac-graphics"
-version = "8.3.1"
+version = "8.3.2-beta.2"
 dependencies = [
  "anyhow",
  "block2",
@@ -4048,7 +4049,7 @@ dependencies = [
 
 [[package]]
 name = "rubylight-mac-io"
-version = "8.3.1"
+version = "8.3.2-beta.2"
 dependencies = [
  "anyhow",
  "block2",
@@ -4082,7 +4083,7 @@ dependencies = [
 
 [[package]]
 name = "rubylight-mcp"
-version = "8.3.1"
+version = "8.3.2-beta.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -4115,7 +4116,7 @@ version = "0.1.0"
 
 [[package]]
 name = "rubylight-transport"
-version = "8.3.1"
+version = "8.3.2-beta.2"
 dependencies = [
  "anyhow",
  "arrayvec",

@@ -36,7 +36,7 @@ pub use audience::AudienceMember;
 use super::{
     AccessPath, ActionId, ActionKind, Attachment, Effects, IsolationEvidence, IsolationLoss,
     LockPolicy, LockResult, Permissions, Phase, PresentationId, Refusal, Role, SessionIdentity,
-    Workstation,
+    VerifiedIsolation, Workstation,
     access::{ControllerAccess, Outcome},
     child::{ChildProvider, ChildWorker},
     presentation::{
@@ -1508,6 +1508,74 @@ impl<P: WorkstationProvider> Coordinator<P> {
         self.initialize_checked(attempt, || true)
     }
 
+    /// The session that the local check has just opened and left open becomes this one, with
+    /// nobody connected. A device continues it with its own grant, as after everybody has left.
+    /// A failure ends the session, as with every start.
+    pub fn take_over(
+        &mut self,
+        generation: u64,
+        lock_policy: LockPolicy,
+    ) -> Result<(), CoordinatorError> {
+        self.ensure_clean()?;
+        if self.phase != CoordinatorPhase::Idle || generation < self.next_generation {
+            return Err(CoordinatorError::Busy);
+        }
+        self.next_generation = generation.checked_add(1).ok_or(CoordinatorError::Busy)?;
+        let (session, evidence, verified) = self.open_proven(&ProviderStart {
+            generation,
+            device: String::new(),
+            role: Role::Control,
+            presentation: PresentationId::new(),
+        })?;
+        let mut policy = Workstation::start(verified, lock_policy);
+        policy.generation = generation;
+        // This generation has never admitted a device. If the empty desktop
+        // can't detach, close it before publishing any authority over it.
+        let effects = policy.detach();
+        let detached = self.provider.get().apply_effects(generation, effects);
+        if let Err(error) = detached {
+            return Err(self.close_start(generation, CoordinatorError::CleanupFailed(error)));
+        }
+        self.provider_session = Some(session);
+        self.policy = Some(policy);
+        self.last_evidence = Some(evidence);
+        self.phase = CoordinatorPhase::Detached;
+        Ok(())
+    }
+
+    /// The provider's session, once it has proven itself and its isolation.
+    fn open_proven(
+        &mut self,
+        start: &ProviderStart,
+    ) -> Result<(ProviderSession, IsolationEvidence, VerifiedIsolation), CoordinatorError> {
+        let generation = start.generation;
+        let session = self.provider.get().initialize(start);
+        let session = match session {
+            Ok(session) => session,
+            Err(error) => {
+                return Err(self.unwind_start(generation, CoordinatorError::Provider(error)));
+            }
+        };
+        if session.generation != generation {
+            return Err(self.unwind_start(generation, CoordinatorError::InvalidProviderSession));
+        }
+
+        let evidence = self.provider.get().observe(&session);
+        let evidence = match evidence {
+            Ok(evidence) => evidence,
+            Err(error) => {
+                return Err(self.unwind_start(generation, CoordinatorError::Provider(error)));
+            }
+        };
+        if evidence.session.target != session.identity {
+            return Err(self.unwind_start(generation, CoordinatorError::InvalidProviderIdentity));
+        }
+        match evidence.verify() {
+            Ok(verified) => Ok((session, evidence, verified)),
+            Err(loss) => Err(self.unwind_start(generation, CoordinatorError::Isolation(loss))),
+        }
+    }
+
     fn initialize_checked(
         &mut self,
         attempt: StartAttempt,
@@ -1532,40 +1600,12 @@ impl<P: WorkstationProvider> Coordinator<P> {
         }
         let generation = starting.attempt.generation;
         let request = starting.request;
-        let provider_start = ProviderStart {
+        let (session, _, verified) = self.open_proven(&ProviderStart {
             generation,
             device: request.device.device.clone(),
             role: request.role,
             presentation: request.presentation,
-        };
-
-        let session = self.provider.get().initialize(&provider_start);
-        let session = match session {
-            Ok(session) => session,
-            Err(error) => {
-                return Err(self.unwind_start(generation, CoordinatorError::Provider(error)));
-            }
-        };
-        if session.generation != generation {
-            return Err(self.unwind_start(generation, CoordinatorError::InvalidProviderSession));
-        }
-
-        let evidence = self.provider.get().observe(&session);
-        let evidence = match evidence {
-            Ok(evidence) => evidence,
-            Err(error) => {
-                return Err(self.unwind_start(generation, CoordinatorError::Provider(error)));
-            }
-        };
-        if evidence.session.target != session.identity {
-            return Err(self.unwind_start(generation, CoordinatorError::InvalidProviderIdentity));
-        }
-        let verified = match evidence.verify() {
-            Ok(verified) => verified,
-            Err(loss) => {
-                return Err(self.unwind_start(generation, CoordinatorError::Isolation(loss)));
-            }
-        };
+        })?;
 
         if !current() {
             return Err(self.unwind_start(generation, CoordinatorError::NotAuthenticated));
@@ -2678,6 +2718,10 @@ impl<P: WorkstationProvider> Coordinator<P> {
             self.phase = CoordinatorPhase::Blocked;
             return CoordinatorError::CleanupFailed(cleanup_error);
         }
+        self.close_start(generation, error)
+    }
+
+    fn close_start(&mut self, generation: u64, error: CoordinatorError) -> CoordinatorError {
         let ended = self.provider.get().shutdown(generation);
         match ended {
             Ok(()) => {

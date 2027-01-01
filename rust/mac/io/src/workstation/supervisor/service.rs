@@ -3,7 +3,9 @@ use super::{AppVideo, share::Documents};
 use crate::{user_folder::ExpectedUser, workstation::unsupported};
 use anyhow::Result;
 use butterpollo_session::workstation::{
-    IsolationEvidence, provider::ProviderSession, supervisor::rpc,
+    IsolationEvidence,
+    provider::ProviderSession,
+    supervisor::{extras::Without, rpc},
 };
 pub use rpc::{Answer, HelperStep, LastWords, Operation, PlaybackPacket, Process, during, fenced};
 use std::{
@@ -34,6 +36,7 @@ type LeftOut =
 #[derive(Clone, Default)]
 pub struct WorkerLink {
     missing: Arc<Mutex<LeftOut>>,
+    without: Without,
 }
 impl WorkerLink {
     pub fn in_profile(_profile: &Path) -> Self {
@@ -47,6 +50,9 @@ impl WorkerLink {
     }
     pub fn left_out(&self) -> LeftOut {
         self.missing.lock().unwrap().clone()
+    }
+    pub fn without(&self) -> Without {
+        self.without.clone()
     }
     pub fn leave_out(&self, ids: LeftOut) {
         *self.missing.lock().unwrap() = ids;

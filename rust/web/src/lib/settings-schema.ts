@@ -167,7 +167,7 @@ const GROUP_ORDER: Record<TabId, readonly string[]> = {
     'Remote monitors', 'Stream DVR and clips',
   ],
   sound: [
-    'Sound', 'Audio devices', 'Virtual speakers', 'Microphone', 'Input devices', 'Keyboard',
+    'Sound', 'Voice chat', 'Audio devices', 'Virtual speakers', 'Microphone', 'Input devices', 'Keyboard',
     'Mouse, pen and touch', 'Controllers', 'Couch menu', 'Steam Deck and back grips', 'USB devices',
   ],
   games: [

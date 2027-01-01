@@ -98,6 +98,7 @@ folded_groups = [
   "After a stream",
   "Remote monitors",
   "Stream DVR and clips",
+  "Voice chat",
   "Audio devices",
   "Virtual speakers",
   "Keyboard",
@@ -425,6 +426,8 @@ keys = [
   "stream_audio",
   "play_audio_on_pc",
   "audio_capture_mode",
+  "voice_chat_exclusion",
+  "voice_chat_apps",
   "audio_sink",
   "virtual_sink",
   "audio_sink_capture_only",
@@ -1543,6 +1546,33 @@ inactive_hint = "Enable Stream audio to use this setting."
 validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "system", label = "System audio" }, { value = "game", label = "Game only (stereo)" }, { value = "display", label = "Display app (stereo)" }] }
 visible_when = { ref = "streamsAudio" }
+
+[[setting]]
+key = "voice_chat_exclusion"
+search = ["voice chat", "echo"]
+part = "basics_io"
+type = "bool"
+default = false
+category = "audio"
+group = "Voice chat"
+label = "Leave voice chat out"
+description = "Play the selected apps on the PC while the stream keeps game and desktop sound. Chat needs a separate playback device."
+details = "Use virtual speakers for the stream and leave the chat app on Default. If you open the app while streaming, the first sound may come through briefly."
+control = { kind = "toggle" }
+visible_when = { ref = "systemAudio" }
+validate = { kind = "bool", error = "voice_chat_exclusion must be true or false" }
+
+[[setting]]
+key = "voice_chat_apps"
+part = "basics_io"
+type = "list"
+default = ["Discord.exe", "TeamSpeak.exe", "Mumble.exe"]
+category = "audio"
+group = "Voice chat"
+label = "Voice chat apps"
+description = "These apps play on the PC only. Others appear here while they play sound."
+control = { kind = "list" }
+visible_when = { all = [{ ref = "systemAudio" }, { on = "voice_chat_exclusion", default = false }] }
 
 [[setting]]
 key = "audio_night_mode"

@@ -101,6 +101,51 @@ pub(crate) fn popup_turn() -> std::sync::MutexGuard<'static, ()> {
     POPUP.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Both the button before sign-in and Windows' own dialog live in the
+/// limited owner helper. Reserve here in the host, before sending Open.
+/// Until the helper replies, even a broken pipe must close it before the
+/// first queued stream input can pass.
+pub(crate) struct PasswordPrompt<F: FnOnce()> {
+    close: Option<F>,
+    _input: Turn<'static>,
+    _popup: std::sync::MutexGuard<'static, ()>,
+    _question: Turn<'static>,
+}
+
+impl<F: FnOnce()> PasswordPrompt<F> {
+    pub(crate) fn try_open(close: F) -> Option<Self> {
+        let question = QUESTION.reserve()?;
+        // Never queue a sign-in behind a pairing request.
+        let popup = match POPUP.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return None,
+        };
+        Some(Self {
+            _input: CONSOLE.reserve()?,
+            _popup: popup,
+            _question: question,
+            close: Some(close),
+        })
+    }
+
+    pub(crate) fn cancelled(&self) -> bool {
+        CONSOLE.0.load(Ordering::Acquire) != -1
+    }
+
+    pub(crate) fn answered(mut self) {
+        self.close = None;
+    }
+}
+
+impl<F: FnOnce()> Drop for PasswordPrompt<F> {
+    fn drop(&mut self) {
+        if let Some(close) = self.close.take() {
+            close();
+        }
+    }
+}
+
 pub fn showing() -> bool {
     QUESTION.0.load(Ordering::Acquire) != 0
 }
@@ -154,6 +199,43 @@ pub(crate) fn stream_input() -> Turn<'static> {
 
 fn armed(visible: Option<Instant>, now: Instant) -> bool {
     visible.is_some_and(|start| now.duration_since(start) >= Duration::from_millis(700))
+}
+
+#[test]
+fn password_window_refuses_an_approval_until_the_helper_has_closed() {
+    let closed = Cell::new(false);
+    let password = PasswordPrompt::try_open(|| {
+        // The helper may still own the foreground while it is stopping.
+        assert!(try_console_input().is_none());
+        assert!(QUESTION.reserve().is_none());
+        closed.set(true);
+    })
+    .unwrap();
+    assert!(showing());
+    assert!(QUESTION.reserve().is_none());
+    assert!(POPUP.try_lock().is_err());
+    assert!(try_console_input().is_none());
+    drop(password);
+    assert!(closed.get());
+    assert!(QUESTION.reserve().is_some());
+    assert!(try_console_input().is_some());
+}
+
+#[test]
+fn desktop_permission_refuses_a_password_window_even_before_it_gets_the_foreground() {
+    let question = QUESTION.reserve().unwrap();
+    assert!(PasswordPrompt::try_open(|| panic!("no helper was asked")).is_none());
+    drop(question);
+    let turn = try_console_input().unwrap();
+    assert!(PasswordPrompt::try_open(|| panic!("input in progress")).is_none());
+    drop(turn);
+    let pairing = popup_turn();
+    assert!(PasswordPrompt::try_open(|| panic!("pairing in progress")).is_none());
+    drop(pairing);
+    let password = PasswordPrompt::try_open(|| panic!("the helper already answered")).unwrap();
+    password.answered();
+    assert!(!showing());
+    assert!(try_console_input().is_some());
 }
 
 #[test]

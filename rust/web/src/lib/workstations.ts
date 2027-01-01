@@ -1,7 +1,7 @@
 // Workstations setup, isolation readiness checks, resource profile preference and per-device grants.
 // Uses the console's authenticated same-origin JSON + CSRF protocol; never auto-replays 409 conflicts.
 import { readBackgroundStart, type BackgroundStart } from './background-start';
-import { sourceText } from './i18n';
+import { joinNames, sourceText } from './i18n';
 import { neutral } from './neutral';
 import { linuxHost } from './platform';
 
@@ -13,8 +13,40 @@ export interface WorkstationRepairAction {
   summary: string;
   requires_elevation?: boolean;
   requires_restart?: boolean;
-  requires_sign_out?: boolean;
   automated?: boolean;
+  /** The speakers this repair switches to. The host refuses it for any others. */
+  speakers?: string;
+  /** What a yes changes in Windows. The host changes only these. */
+  changes?: WindowsSwitch[];
+}
+
+export type WindowsSwitch = 'child_sessions' | 'remote_desktop' | 'clipboard_history' | 'clipboard_sync';
+const WINDOWS_SWITCHES: Record<WindowsSwitch, string> = {
+  child_sessions: 'the second session',
+  remote_desktop: 'Remote Desktop',
+  clipboard_history: 'the clipboard history',
+  clipboard_sync: 'the clipboard sync',
+};
+
+function windowsSwitches(value: unknown): WindowsSwitch[] {
+  return Array.isArray(value) ? value.filter((one): one is WindowsSwitch => typeof one === 'string' && Object.hasOwn(WINDOWS_SWITCHES, one)) : [];
+}
+
+/** What turning Work off puts back in Windows; empty when nothing was changed. */
+export function putBackNote(changed: readonly WindowsSwitch[]): string {
+  return changed.length ? `If you turn Work off, Rubylight puts back what it changed in Windows: ${joinNames(changed.map((one) => WINDOWS_SWITCHES[one]))}.` : '';
+}
+
+/** One thing that keeps Work from opening (`blocks`), or that Work opens without. */
+export interface WorkstationObstacle {
+  id: string;
+  blocks: boolean;
+  detail: string;
+  action: {
+    label: string;
+    repair?: WorkstationRepairAction;
+    open?: 'setup' | 'encoder';
+  };
 }
 
 export interface WorkstationCheck {
@@ -271,8 +303,10 @@ export type WorkstationSetupState =
   | 'repairing'
   | 'ready'
   | 'blocked'
-  | 'needs_restart'
-  | 'needs_sign_out';
+  | 'needs_restart';
+
+/** Where the question for the Windows password stands, as `Asking::code` in `refusal.rs` names it. */
+export type WorkstationAsking = 'button' | 'windows' | 'again' | 'signing_in';
 
 export type WorkstationPresentationDefault = 'apps' | 'desktop';
 
@@ -412,6 +446,8 @@ export interface WorkstationStatus {
   port_reservations?: HostPortReservations;
   setup_state?: WorkstationSetupState;
   setup_message?: string;
+  /** Only while a check asks for the Windows password. */
+  asking?: WorkstationAsking;
   /** Approved apps from the Microsoft Store that the last start could not open, by application ID. */
   left_out?: Record<number, StoreAppReason>;
   profile_capabilities?: WorkstationProfileCapabilities;
@@ -421,13 +457,18 @@ export interface WorkstationStatus {
   displays?: WorkstationDisplay[];
   peripherals?: WorkstationPeripheral[];
   repair?: WorkstationRepairAction | null;
+  /** In the order to settle them. Hosts before 8.3.2 send none. */
+  obstacles?: WorkstationObstacle[];
+  /** The one yes to everything in the list that Rubylight changes by itself. */
+  one_press?: WorkstationRepairAction;
+  /** What Rubylight changed in Windows for Work, and puts back with it. */
+  changed_in_windows?: WindowsSwitch[];
 }
 
 export interface WorkstationActionReply {
   status?: WorkstationStatus;
   access?: WorkstationAccess;
   message?: string;
-  requires_sign_out?: boolean;
   requires_restart?: boolean;
 }
 
@@ -866,8 +907,8 @@ const VALID_SETUP_STATES = new Set<string>([
   'ready',
   'blocked',
   'needs_restart',
-  'needs_sign_out',
 ]);
+const VALID_ASKING = new Set<string>(['button', 'windows', 'again', 'signing_in']);
 const VALID_PRESENTATION_DEFAULTS = new Set<string>(['apps', 'desktop']);
 
 const VALID_PROFILES = new Set<string>(PROFILE_OPTIONS.map((option) => option.id));
@@ -1138,8 +1179,6 @@ export function grantAccessLevel(grant: WorkstationGrant): 'none' | 'view' | 'co
   return normalized.control ? 'control' : 'view';
 }
 
-const listFormat = new Intl.ListFormat('en', { style: 'long', type: 'conjunction' });
-
 /** Concise plain-language summary of additional granted rights beyond base view/control. */
 export function extraGrantSummary(grant: WorkstationGrant): string {
   const normalized = normalizeGrant(grant);
@@ -1149,7 +1188,7 @@ export function extraGrantSummary(grant: WorkstationGrant): string {
     if (normalized[key]) labels.push(GRANT_META[key].label);
   }
   if (labels.length === 0) return '';
-  return listFormat.format(labels);
+  return joinNames(labels);
 }
 
 /** What decides how a check reads that has no answer yet. */
@@ -1459,10 +1498,33 @@ function normalizeRepairAction(entry: unknown): WorkstationRepairAction | undefi
     summary: hostText(entry.summary) ?? '',
     requires_elevation: entry.requires_elevation === true,
     requires_restart: entry.requires_restart === true,
-    ...(entry.requires_sign_out === true ? { requires_sign_out: true } : {}),
     ...(typeof entry.automated === 'boolean' ? { automated: entry.automated } : {}),
+    ...(typeof entry.speakers === 'string' ? { speakers: entry.speakers } : {}),
+    ...(Array.isArray(entry.changes) ? { changes: windowsSwitches(entry.changes) } : {}),
   };
   return repair;
+}
+
+function normalizeObstacles(value: unknown): WorkstationObstacle[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.flatMap((entry): WorkstationObstacle[] => {
+    if (!isRecord(entry) || typeof entry.id !== 'string' || !isRecord(entry.action)) return [];
+    const detail = hostText(entry.detail);
+    const label = hostText(entry.action.label);
+    if (!detail || !label) return [];
+    const repair = normalizeRepairAction(entry.action.repair);
+    const open = entry.action.open;
+    return [{
+      id: entry.id,
+      blocks: entry.blocks === true,
+      detail,
+      action: {
+        label,
+        ...(repair ? { repair } : {}),
+        ...(open === 'setup' || open === 'encoder' ? { open } : {}),
+      },
+    }];
+  });
 }
 
 const utf8Encoder = new TextEncoder();
@@ -2339,10 +2401,9 @@ export function isOptionalWorkstationCheck(
 export function repairNeeds(repair: WorkstationRepairAction): string {
   const needs = [
     repair.requires_elevation && 'administrator confirmation',
-    repair.requires_sign_out && 'signing out of Windows',
     repair.requires_restart && 'a Windows restart',
   ].filter((need): need is string => Boolean(need));
-  const listed = needs.length ? `Needs ${needs.join(needs.length > 2 ? ', ' : ' and ').replace(/, (?=[^,]*$)/, ' and ')}.` : '';
+  const listed = needs.length ? `Needs ${joinNames(needs)}.` : '';
   return repair.automated === false ? `A manual step. ${listed}`.trim() : listed;
 }
 
@@ -2398,8 +2459,6 @@ export function setupStateLabel(state?: WorkstationSetupState): string {
       return 'Starting Work';
     case 'repairing':
       return 'Applying repair';
-    case 'needs_sign_out':
-      return 'Sign out required';
     case 'needs_restart':
       return 'Restart required';
     case 'blocked':
@@ -2418,7 +2477,6 @@ export function setupStatePill(state?: WorkstationSetupState): 'ready' | 'warnin
     case 'checking':
     case 'starting':
     case 'repairing':
-    case 'needs_sign_out':
     case 'needs_restart':
       return 'warning';
     case 'blocked':
@@ -2891,6 +2949,9 @@ export function normalizeStatus(raw: unknown): WorkstationStatus {
   const displays = normalizeDisplays(data.displays);
   const peripherals = normalizePeripherals(data.peripherals);
   const repair = normalizeRepairAction(data.repair);
+  const obstacles = normalizeObstacles(data.obstacles);
+  const onePress = normalizeRepairAction(data.one_press);
+  const changed = windowsSwitches(data.changed_in_windows);
   const isolatedGame = normalizeIsolatedGame(data.background_game);
   const backgroundStart = readBackgroundStart(data.background_start);
   return {
@@ -2919,6 +2980,9 @@ export function normalizeStatus(raw: unknown): WorkstationStatus {
     ...(port_reservations !== undefined ? { port_reservations } : {}),
     ...(setup_state !== undefined ? { setup_state } : {}),
     ...(setup_message !== undefined ? { setup_message } : {}),
+    ...(typeof data.asking === 'string' && VALID_ASKING.has(data.asking)
+      ? { asking: data.asking as WorkstationAsking }
+      : {}),
     ...(leftOut !== undefined ? { left_out: leftOut } : {}),
     ...(profileCapabilities !== undefined ? { profile_capabilities: profileCapabilities } : {}),
     ...(session !== undefined ? { session } : {}),
@@ -2927,6 +2991,9 @@ export function normalizeStatus(raw: unknown): WorkstationStatus {
     ...(displays !== undefined ? { displays } : {}),
     ...(peripherals !== undefined ? { peripherals } : {}),
     ...(repair !== undefined ? { repair } : {}),
+    ...(obstacles !== undefined ? { obstacles } : {}),
+    ...(onePress !== undefined ? { one_press: onePress } : {}),
+    ...(changed.length ? { changed_in_windows: changed } : {}),
   };
 }
 
@@ -2947,9 +3014,8 @@ function normalizeIsolatedGame(raw: unknown): IsolatedGame | undefined {
 
 function normalizeActionReply(record: unknown): WorkstationActionReply {
   if (!isRecord(record)) return {};
-  const extras: Pick<WorkstationActionReply, 'message' | 'requires_sign_out' | 'requires_restart'> = {
+  const extras: Pick<WorkstationActionReply, 'message' | 'requires_restart'> = {
     ...(typeof record.message === 'string' && record.message.trim() ? { message: neutral(record.message.trim()) } : {}),
-    ...(record.requires_sign_out === true ? { requires_sign_out: true } : {}),
     ...(record.requires_restart === true ? { requires_restart: true } : {}),
   };
   if ('status' in record && isRecord(record.status)) {
@@ -3049,7 +3115,13 @@ export function workstationsEndpoints(call: WorkstationsCall) {
           ? { expected_revision: expectedRevision }
           : {}),
       }),
-    runRepair: (repairId: string) => postAction({ action: 'repair', repair_id: repairId }),
+    runRepair: (repair: Pick<WorkstationRepairAction, 'id' | 'speakers' | 'changes'>) =>
+      postAction({
+        action: 'repair',
+        repair_id: repair.id,
+        ...(repair.speakers !== undefined ? { speakers: repair.speakers } : {}),
+        ...(repair.changes !== undefined ? { changes: repair.changes } : {}),
+      }),
     /** With `launch`, the host refuses with 409 when another game runs by now. */
     stopBackgroundGame: async (launch?: string): Promise<void> => {
       await post({ action: 'stop_background_game', launch: launch ?? '' });

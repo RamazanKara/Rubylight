@@ -126,17 +126,6 @@ fn desktop_permission_wakes_before_a_260ms_close_can_drop_a_queued_click() -> Re
     use crate::workstation::approval;
     use windows::core::w;
 
-    let (tx, rx) = mpsc::channel();
-    let mut peer = Injector::new("", "vhf")?;
-    peer.desktop = Some(Desktop::start(
-        move || {
-            let mut device = recording(tx).unwrap();
-            device.input.policy.left_release_delay = Default::default();
-            device
-        },
-        |_, _, _| {},
-    )?);
-
     // A message-only stand-in for the local dialog. Without the wake, a
     // modal move lasts past MAX_AGE and Progress discards the queued click.
     let dialog = approval::try_local_approval().unwrap();
@@ -158,6 +147,65 @@ fn desktop_permission_wakes_before_a_260ms_close_can_drop_a_queued_click() -> Re
         )?
     };
     approval::set_live_window(Some(hwnd));
+    let mut wake = Vec::new();
+    click_while_closing(|deadline| {
+        while Instant::now() < deadline {
+            let mut msg = MSG::default();
+            // SAFETY: Read only messages for our own live test window.
+            if unsafe { PeekMessageW(&mut msg, Some(hwnd), 0, 0, PM_REMOVE) }.as_bool() {
+                wake.push(msg.message);
+                if msg.message == WM_APP {
+                    break;
+                }
+            } else {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        approval::set_live_window(None);
+        // SAFETY: We own this message-only window on this thread.
+        unsafe {
+            DestroyWindow(hwnd)?;
+        }
+        drop(dialog);
+        Ok(())
+    })?;
+    assert_eq!(wake, [WM_CANCELMODE, WM_APP]);
+    Ok(())
+}
+
+#[test]
+fn password_window_closes_before_a_260ms_wait_can_drop_a_queued_click() -> Result<()> {
+    use crate::workstation::approval::{PasswordPrompt, try_console_input};
+    let closed = std::cell::Cell::new(false);
+    let password = PasswordPrompt::try_open(|| {
+        assert!(try_console_input().is_none());
+        closed.set(true);
+    })
+    .unwrap();
+    click_while_closing(|deadline| {
+        // The supervisor checks between reads even when the owner helper
+        // is stuck in a modal loop and sends no progress.
+        while Instant::now() < deadline && !password.cancelled() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        drop(password);
+        assert!(closed.get());
+        Ok(())
+    })
+}
+
+fn click_while_closing(close: impl FnOnce(Instant) -> Result<()>) -> Result<()> {
+    let (tx, rx) = mpsc::channel();
+    let mut peer = Injector::new("", "vhf")?;
+    peer.desktop = Some(Desktop::start(
+        move || {
+            let mut device = recording(tx).unwrap();
+            device.input.policy.left_release_delay = Default::default();
+            device
+        },
+        |_, _, _| {},
+    )?);
+
     peer.apply(&CTRL)?;
     std::thread::sleep(Duration::from_millis(20));
     assert!(rx.try_recv().is_err());
@@ -177,25 +225,7 @@ fn desktop_permission_wakes_before_a_260ms_close_can_drop_a_queued_click() -> Re
         .unwrap()
         .update(move |_| done.send(()).unwrap());
     let deadline = Instant::now() + Duration::from_millis(260);
-    let mut wake = Vec::new();
-    while Instant::now() < deadline {
-        let mut msg = MSG::default();
-        // SAFETY: Read only messages for our own live test window.
-        if unsafe { PeekMessageW(&mut msg, Some(hwnd), 0, 0, PM_REMOVE) }.as_bool() {
-            wake.push(msg.message);
-            if msg.message == WM_APP {
-                break;
-            }
-        } else {
-            std::thread::sleep(Duration::from_millis(1));
-        }
-    }
-    approval::set_live_window(None);
-    // SAFETY: We own this message-only window on this thread.
-    unsafe {
-        DestroyWindow(hwnd)?;
-    }
-    drop(dialog);
+    close(deadline)?;
     drained.recv_timeout(Duration::from_secs(3))?;
     drop(peer);
     assert_eq!(
@@ -207,7 +237,6 @@ fn desktop_permission_wakes_before_a_260ms_close_can_drop_a_queued_click() -> Re
             (KEYEVENTF_KEYUP.0, -1)
         ]
     );
-    assert_eq!(wake, [WM_CANCELMODE, WM_APP]);
     Ok(())
 }
 

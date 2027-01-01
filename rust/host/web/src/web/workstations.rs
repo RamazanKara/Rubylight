@@ -15,6 +15,9 @@ use butterpollo_session::workstation::setup::{
 use butterpollo_session::workstation::store_app::Refusal;
 #[cfg(windows)]
 use butterpollo_session::workstation::store_app::Unsupported;
+#[cfg(any(windows, test))]
+use butterpollo_session::workstation::supervisor::RefusalStep;
+use butterpollo_session::workstation::windows_changes::Switch;
 use butterpollo_stream::workstation::approval::{DesktopConsent, confirm_desktop};
 use butterpollo_stream::workstation::services::{self, StartupBlocker};
 use butterpollo_stream::{state::Shared, workstation::runtime::Management};
@@ -22,13 +25,19 @@ use butterpollo_stream::{state::Shared, workstation::runtime::Management};
 use butterpollo_win_io::workstation::store_apps::StoreApp;
 #[cfg(any(windows, test))]
 use butterpollo_win_io::{
-    audio_route::workstation::{PinRefusal, RouteChecks},
+    audio_route::{
+        work::PcSound,
+        workstation::{PinRefusal, RouteChecks},
+    },
     workstation::{self, controllers::Exposure, supervisor::setup::ClipboardPreflight},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// Everything below it needs a signed-in console too, never an API token.
+mod obstacles;
+use obstacles::Obstacle;
+
 pub(super) const PATH: &str = "/api/workstations";
 /// The apps from the Microsoft Store to choose from in Setup.
 pub(super) const STORE_APPS: &str = "/api/workstations/store-apps";
@@ -69,9 +78,11 @@ impl Check {
 #[derive(Default)]
 struct ProviderHints {
     windows: bool,
+    missing: Option<services::WindowsRequirement>,
     children: Option<bool>,
     child_busy: Option<bool>,
     listener: Option<bool>,
+    obstacles: Vec<Obstacle>,
 }
 
 #[cfg(target_os = "macos")]
@@ -131,8 +142,20 @@ fn discover(h: &Shared) -> (ProviderHints, Vec<Check>) {
     } else {
         (Blocked, setup::AUDIO_REQUIRED)
     };
+    let found = obstacles::on_linux(
+        setup::installed(false)
+            .then_some(())
+            .ok_or(setup::DESKTOP_REQUIRED),
+        setup::signed_in(),
+        setup::installed(true)
+            .then_some(())
+            .ok_or(setup::AUDIO_REQUIRED),
+    );
     (
-        ProviderHints::default(),
+        ProviderHints {
+            obstacles: found,
+            ..Default::default()
+        },
         vec![
             Check::new("console", signed_in, "Local sign-in", login),
             Check::new("provider", provider, "Independent desktop", programs),
@@ -156,38 +179,73 @@ fn discover(h: &Shared) -> (ProviderHints, Vec<Check>) {
 }
 
 /// No WTS IDs, account names, COM error strings, GPU identifiers or endpoint
-/// names cross the console boundary. Never infer isolation from discovery.
+/// names cross the console boundary, but for the speakers a repair asks about. Never infer isolation from discovery.
 #[cfg(any(windows, test))]
 struct Discovery {
     build: Option<u32>,
     edition: Option<workstation::Edition>,
+    service: obstacles::Service,
     console: Option<bool>,
     children: Option<bool>,
     child_busy: Option<bool>,
     /// The open child session is the one the running check asked for.
     own_child: bool,
     listener: Option<bool>,
+    /// What about Remote Desktop is not as Work needs it.
+    listener_step: Option<RefusalStep>,
+    remote_desktop: RemoteDesktop,
+    /// Another program handles Remote Desktop.
+    replaced: bool,
     routes: RouteChecks,
+    sound: PcSound,
     controllers: Exposure,
     encoder: Option<&'static str>,
     clipboard: ClipboardPreflight,
 }
 
+/// Looked at only while Remote Desktop is off: what switching it on would mean.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Default)]
+struct RemoteDesktop {
+    /// A policy decides, and Rubylight never changes one.
+    policy: bool,
+    /// The firewall lets other PCs in to it.
+    reachable: Option<bool>,
+}
+
 #[cfg(any(windows, test))]
 impl Discovery {
+    fn missing(&self) -> Option<services::WindowsRequirement> {
+        services::windows_requirement(
+            self.build,
+            self.edition,
+            self.service == obstacles::Service::Runs,
+            self.encoder,
+        )
+    }
+
+    fn listener_starting(&self) -> bool {
+        self.listener.is_none()
+            && matches!(
+                self.listener_step,
+                Some(RefusalStep::RemoteDesktopService | RefusalStep::RemoteDesktopListener)
+            )
+    }
+
     fn hints(&self) -> ProviderHints {
         ProviderHints {
             windows: true,
+            missing: self.missing(),
             children: self.children,
             child_busy: self.child_busy,
             listener: self.listener,
+            obstacles: obstacles::on_windows(self),
         }
     }
 
     #[cfg(windows)]
     fn read(h: &Shared) -> Self {
         use butterpollo_win_io::workstation::{ConnectionStatus, SessionProtocol, controllers};
-        use std::sync::atomic::Ordering;
         // Asked first: the check can end while Windows answers, and its session is gone by then.
         let own_child = services::check_opens_child(h);
         let session = workstation::inventory().ok();
@@ -206,42 +264,81 @@ impl Discovery {
             .as_ref()
             .filter(|s| s.child_session_id_known)
             .map(|s| s.child_session_id.is_some());
-        // Avoid inspecting the listener at all when Windows cannot supply a child.
-        let listener = (children == Some(true)).then(|| workstation::rdp::check().is_ok());
-        let routes = RouteChecks::observe();
-        // Take the last completed probe result. Opening the page must never
-        // start an encoder, steal capacity from a game, or wait for a probe.
-        let encoder = if h.probing_codecs.load(Ordering::Acquire) {
-            None
-        } else if h
-            .encoder_probe_error
-            .lock()
-            .is_ok_and(|result| result.is_none())
-        {
-            h.probed_encoder.lock().ok().map(|encoder| *encoder)
-        } else {
-            Some("")
-        };
+        let at_the_pc = console == Some(true);
+        // None of these waits for another, and one of them takes as long as the rest together.
+        let ((step, starting, remote_desktop), routes, sound, controllers, clipboard) =
+            std::thread::scope(|looks| {
+                let rdp = looks.spawn(|| {
+                    let failure = workstation::rdp::check().err();
+                    let starting = services::listener_starting(
+                        h,
+                        failure.as_ref().is_some_and(workstation::rdp::may_come_up),
+                    );
+                    let step = failure.map(|error| {
+                        let fallback =
+                        butterpollo_session::workstation::supervisor::RefusalReason::OwnerConsole;
+                        workstation::refusal::classify(&error, fallback).step
+                    });
+                    let seen = if step == Some(Some(RefusalStep::RemoteDesktopOff)) {
+                        RemoteDesktop {
+                            policy: workstation::rdp::policy().is_some(),
+                            reachable: butterpollo_win_io::firewall::remote_desktop_reachable()
+                                .ok(),
+                        }
+                    } else {
+                        RemoteDesktop::default()
+                    };
+                    (step, starting, seen)
+                });
+                let routes = looks.spawn(RouteChecks::observe);
+                let sound = looks.spawn(|| PcSound::observe(&h.directory));
+                let controllers = looks.spawn(move || {
+                    if at_the_pc {
+                        controllers::observe()
+                    } else {
+                        Exposure::Unknown
+                    }
+                });
+                let clipboard = if at_the_pc {
+                    workstation::supervisor::setup::clipboard_privacy_preflight()
+                } else {
+                    ClipboardPreflight::Unknown
+                };
+                (
+                    rdp.join().unwrap(),
+                    routes.join().unwrap(),
+                    sound.join().unwrap(),
+                    controllers.join().unwrap(),
+                    clipboard,
+                )
+            });
+        let encoder = services::work_encoder(h);
         Self {
             build: workstation::windows_build(),
             edition: workstation::windows_edition(),
+            service: if workstation::changes::installed() {
+                obstacles::Service::Runs
+            } else if std::env::current_exe().is_ok_and(|exe| {
+                exe.parent()
+                    .is_some_and(butterpollo_win_io::service::installed_in)
+            }) {
+                obstacles::Service::Missing
+            } else {
+                obstacles::Service::Portable
+            },
             console,
             children,
             child_busy,
             own_child,
-            listener,
+            listener: (!starting).then_some(step.is_none()),
+            listener_step: step.flatten(),
+            remote_desktop,
+            replaced: workstation::rdp::replacement_configured(),
             routes,
-            controllers: if console == Some(true) {
-                controllers::observe()
-            } else {
-                Exposure::Unknown
-            },
+            sound,
+            controllers,
             encoder,
-            clipboard: if console == Some(true) {
-                workstation::supervisor::setup::clipboard_privacy_preflight()
-            } else {
-                ClipboardPreflight::Unknown
-            },
+            clipboard,
         }
     }
 
@@ -294,7 +391,7 @@ impl Discovery {
         let (provider, reason) = match (self.children, self.child_busy, self.listener) {
             (Some(false), _, _) => (
                 Blocked,
-                "Windows child sessions are disabled. Automatic sign-in requires them to be enabled before you sign in at the PC. Keep your current Windows and firewall settings while support is being verified.",
+                "Windows doesn’t allow a second session beside yours yet.",
             ),
             (Some(true), Some(true), _) if self.own_child => {
                 (Pass, "The supervised child session is running.")
@@ -303,6 +400,9 @@ impl Discovery {
                 Blocked,
                 "A child session is already in use. Rubylight will leave it running.",
             ),
+            (Some(true), Some(false), None) if self.listener_starting() => {
+                (Pending, "Checking the Windows session…")
+            }
             (Some(true), Some(false), Some(true)) => (
                 Pass,
                 "The child session slot is free and the local Windows listener passed its checks. Windows may ask you to sign in at the PC if you used a smart card or signed in before child sessions were enabled.",
@@ -471,6 +571,16 @@ enum SetupCommand {
     },
     Repair {
         repair_id: SetupRepairKind,
+        /// The speakers the person said yes to, as the repair named them.
+        #[cfg_attr(
+            not(windows),
+            allow(dead_code, reason = "only Windows has these repairs")
+        )]
+        #[serde(default)]
+        speakers: Option<String>,
+        /// The switches the person said yes to, as the page listed them.
+        #[serde(default)]
+        changes: Vec<Switch>,
     },
 }
 
@@ -529,7 +639,7 @@ pub(super) fn overview(h: &Shared) -> Option<Value> {
         let phase = state.phase.console_name();
         value["phase"] = json!(phase);
         value["viewer_count"] = json!(state.viewers);
-        value["readiness"] = if phase == "blocked" {
+        value["readiness"] = if phase == "blocked" || services::needs_password(h) {
             json!("blocked")
         } else {
             json!("ready")
@@ -650,7 +760,7 @@ fn repair(kind: SetupRepairKind, blocker: Option<StartupBlocker>) -> Value {
         action.detail = "Work can't start with the saved setup. Check the approved applications, the shared folders and the port, then save it.".to_owned();
     }
     let summary = match kind {
-        EnableChildSessions => "Enable Windows child sessions. Save your work, sign out of Windows and sign in again with your password.".to_owned(),
+        EnableChildSessions => "Enable Windows child sessions.".to_owned(),
         DisableClipboardSync => "Turn off clipboard history and cloud sync for the signed-in Windows account. Confirm to change both settings.".to_owned(),
         VerifyRdpListener => "Ask the PC administrator to verify Remote Desktop Services, Network Level Authentication and the local RDP listener on port 3389. Keep firewall protections in place.".to_owned(),
         ConfigureVirtualAudio => "Work plays its sound through Steam Streaming Speakers. Enable it in the Windows sound settings without making it a default device, or turn off playback. The microphone needs no virtual device.".to_owned(),
@@ -658,8 +768,7 @@ fn repair(kind: SetupRepairKind, blocker: Option<StartupBlocker>) -> Value {
     };
     json!({"id":kind,"label":action.title,"summary":summary,
         "requires_elevation":action.requires_elevation,"requires_restart":false,
-        "requires_sign_out":kind==EnableChildSessions,
-        "automated":matches!(kind, RetryCleanup | EnableChildSessions | DisableClipboardSync | RevalidatePolicy)})
+        "automated":matches!(kind, RetryCleanup | AskForPassword | EnableChildSessions | DisableClipboardSync | ChangeWindows | RestorePcSpeakers | AddVirtualSpeakers | RevalidatePolicy)})
 }
 
 /// Open Setup only when the last start refused the saved setup itself (an application
@@ -683,8 +792,11 @@ fn next_step(
 }
 
 /// Put the reason of the last refused start on the row it belongs to.
-fn name_refusal(h: &Shared, checks: &mut [Check]) {
+fn name_refusal(h: &Shared, local: bool, checks: &mut [Check]) {
     let readiness_msg = services::readiness(&h.directory);
+    if !local && services::named(readiness_msg) == Some("password") {
+        return;
+    }
     let clipboard_already_blocked = checks
         .iter()
         .any(|c| c.id == "clipboard" && c.state == State::Blocked);
@@ -716,8 +828,14 @@ fn name_refusal(h: &Shared, checks: &mut [Check]) {
         }
         Some(StartupBlocker::Provider | StartupBlocker::Setup) => {
             if let Some(provider) = checks.iter_mut().find(|c| c.id == "provider") {
+                // A stale refusal must not replace the live listener check.
+                #[cfg(any(windows, test))]
+                if provider.state == State::Pending {
+                    return;
+                }
                 provider.state = State::Blocked;
-                provider.detail = format!("{} {}", readiness_msg, provider.detail);
+                // Two sentences in one text are found in no language's list.
+                provider.detail = readiness_msg.to_owned();
             }
         }
         _ => {}
@@ -726,6 +844,7 @@ fn name_refusal(h: &Shared, checks: &mut [Check]) {
 
 fn enrich(
     h: &Shared,
+    local: bool,
     value: &mut Value,
     discovery: ProviderHints,
     guidance: Option<SetupRepairKind>,
@@ -738,8 +857,22 @@ fn enrich(
     value["provisioning_revision"] = json!(services::provisioning_revision(h));
     let configured = services::provisioning(h);
     let (mut state, mut message) = services::setup_state(h);
-    // A new check says nothing new while one runs, or before Windows has signed out.
-    let answers = !matches!(state, "checking" | "needs_sign_out");
+    // A successful check may have registered a kept desktop during discovery.
+    // Read the actual phase, cleanup and access together before interpreting its journal.
+    let runtime = h.work_runtime.get();
+    if value["session"].is_null()
+        && let Some(runtime) = &runtime
+    {
+        let status = runtime
+            .management(h, Management::Status)
+            .map_err(|_| AccessError::Unavailable)?;
+        value
+            .as_object_mut()
+            .ok_or(AccessError::Unavailable)?
+            .extend(status.as_object().ok_or(AccessError::Unavailable)?.clone());
+    }
+    // A new check says nothing new while one runs.
+    let answers = state != "checking";
     if let Err(reason) = configured.as_ref() {
         state = "blocked";
         message = (*reason).into();
@@ -763,9 +896,8 @@ fn enrich(
     let next = answers
         .then(|| next_step(configured.as_ref().ok(), blocker))
         .flatten();
-    let unreadable = configured.is_err();
+    let unreadable = configured.as_ref().err().copied();
     let policy = configured.unwrap_or_default();
-    let runtime = h.work_runtime.get();
     if runtime.is_some() && state == "unconfigured" {
         state = "ready";
         message = "Work is ready.".into();
@@ -804,7 +936,89 @@ fn enrich(
         .map(|app| json!({ "id": app.id, "reason": app.reason.map(Refusal::code) }))
         .collect();
     value["setup_state"] = json!(state);
+    // Where the question for the Windows password stands, while a check asks for it.
+    if local
+        && state == "checking"
+        && let Some(asking) = services::asking(h)
+    {
+        value["asking"] = json!(asking.code());
+    }
     value["setup_message"] = json!(message);
+    let refusal = if recovery {
+        Some("cleanup")
+    } else if isolation_lost {
+        Some("check")
+    } else {
+        unreadable
+            .or_else(|| Some(services::readiness(&h.directory)))
+            .and_then(services::named)
+    };
+    if !local && refusal == Some("password") {
+        value["setup_message"] = json!(obstacles::AT_THE_PC);
+    }
+    use services::WindowsRequirement;
+    if matches!(
+        discovery.missing,
+        Some(
+            WindowsRequirement::Version | WindowsRequirement::Edition | WindowsRequirement::Service
+        )
+    ) {
+        // A stale refusal, a legacy repair or even a previous setup must not add
+        // a Windows button to a PC that cannot run Work.
+        value["obstacles"] = json!(discovery.obstacles);
+        value["one_press"] = Value::Null;
+        // Cleaning up an existing session must remain available, even after a downgrade.
+        if !recovery {
+            value.as_object_mut().unwrap().remove("repair");
+        }
+        // A legacy console may explicitly request instructions. This is a read-only
+        // reply to that request, never an offer on the setup page.
+        if let Some(kind) = guidance {
+            value["repair"] = repair(kind, blocker);
+        }
+        return Ok(());
+    }
+    let without = services::without(h);
+    let mut list = obstacles::list(
+        discovery.obstacles,
+        &obstacles::Work {
+            policy: &policy,
+            unreadable: unreadable.is_some(),
+            ready: state == "ready",
+            open,
+            game: h
+                .background_games
+                .get()
+                .is_some_and(|games| games.busy() || games.status().is_some()),
+            refusal: refusal.map(|id| (id, message.clone())),
+            without,
+            programs: services::left_out(h)
+                .into_iter()
+                .map(|app| app.name)
+                .collect(),
+            folders: services::missing_folders(&policy),
+        },
+    );
+    if discovery.missing.is_some() {
+        obstacles::without_windows_changes(&mut list);
+    }
+    if !local {
+        obstacles::at_the_pc_only(&mut list);
+    }
+    value["one_press"] = json!(obstacles::one_press(&list));
+    value["obstacles"] = json!(list);
+    match services::changed_in_windows(h) {
+        Ok(made) => value["changed_in_windows"] = json!(made),
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+            value["setup_state"] = json!("checking");
+            value["setup_message"] = json!("Checking the Windows session…");
+        }
+        Err(error) => {
+            tracing::warn!(%error, "could not read the changes Work made in Windows");
+            value["setup_state"] = json!("blocked");
+            value["setup_message"] = json!(services::NOTE_ERROR);
+        }
+    }
     if let Some(kind) = guidance {
         let action = repair(kind, blocker);
         value["setup_message"] = action["summary"].clone();
@@ -837,6 +1051,7 @@ fn enrich(
                     row["detail"] = json!("The supervised child session is running.");
                     continue;
                 }
+                Some("provider") if pending => continue,
                 Some("provider") if runtime.is_none() && row["state"] != json!("pass") => {
                     match next {
                         Some(kind) => kind,
@@ -846,7 +1061,7 @@ fn enrich(
                 Some("provider") => continue,
                 // Nobody knows whether Work uses sound at all. A refused start keeps its reason.
                 Some(id @ ("playback" | "audio"))
-                    if unreadable && (pending || id == "playback") =>
+                    if unreadable.is_some() && (pending || id == "playback") =>
                 {
                     row["state"] = json!("unknown");
                     row["detail"] = json!(
@@ -859,6 +1074,19 @@ fn enrich(
                     row["detail"] = json!("Playback is off.");
                     continue;
                 }
+                // Work opened without it, whatever the PC looks like by now.
+                Some("playback") if state == "ready" && without.playback.is_some() => {
+                    row["state"] = json!("blocked");
+                    row["detail"] = json!(obstacles::NO_SOUND);
+                    continue;
+                }
+                Some("audio")
+                    if state == "ready" && policy.microphone && without.microphone.is_some() =>
+                {
+                    row["state"] = json!("blocked");
+                    row["detail"] = json!(obstacles::NO_MICROPHONE);
+                    continue;
+                }
                 Some("playback") if state == "ready" => {
                     row["state"] = json!("pass");
                     row["detail"] = json!("Work verified its isolated playback route.");
@@ -867,7 +1095,7 @@ fn enrich(
                 Some("audio")
                     if !discovery.windows
                         && !policy.microphone
-                        && !unreadable
+                        && unreadable.is_none()
                         && !matches!(
                             blocker,
                             Some(StartupBlocker::Audio | StartupBlocker::Microphone)
@@ -917,12 +1145,23 @@ fn enrich(
                 Some("encoder")
                     if row["state"] != json!("pass")
                         && next == Some(RevalidatePolicy)
-                        && !unreadable =>
+                        && unreadable.is_none() =>
                 {
                     RevalidatePolicy
                 }
                 _ => continue,
             };
+            if discovery.missing.is_some()
+                && matches!(
+                    kind,
+                    EnableChildSessions
+                        | DisableClipboardSync
+                        | VerifyRdpListener
+                        | ConfigureVirtualAudio
+                )
+            {
+                continue;
+            }
             row["repair"] = repair(kind, blocker);
         }
         clipboard_blocked = checks
@@ -932,7 +1171,7 @@ fn enrich(
             .iter()
             .any(|row| row["repair"]["id"] == json!(ConfigureApplications));
     }
-    if value.get("repair").is_none() && state != "ready" {
+    if discovery.missing.is_none() && value.get("repair").is_none() && state != "ready" {
         // The row of the independent desktop can have a repair of its own that comes first.
         if next == Some(ConfigureApplications) && !opens_setup {
             value["repair"] = repair(ConfigureApplications, blocker);
@@ -1010,7 +1249,12 @@ async fn check_grant(h: &Shared, revision: u64, id: &str, grant: Grant) -> Resul
     }
 }
 
-pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Response {
+pub(super) async fn handle(
+    h: Shared,
+    local: bool,
+    mut method: Method,
+    mut body: Bytes,
+) -> Response {
     if cfg!(target_os = "macos") {
         if method != Method::GET || !body.is_empty() {
             return error(
@@ -1112,20 +1356,37 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
         && let Ok(command) = serde_json::from_slice::<SetupCommand>(&body)
     {
         use SetupRepairKind::*;
+        if !local
+            && matches!(
+                command,
+                SetupCommand::Repair {
+                    repair_id: AskForPassword,
+                    ..
+                }
+            )
+        {
+            return error(StatusCode::FORBIDDEN, obstacles::AT_THE_PC);
+        }
         #[cfg(target_os = "linux")]
         if matches!(
             command,
             SetupCommand::Repair {
                 repair_id: EnableChildSessions
+                    | AskForPassword
                     | DisableClipboardSync
+                    | ChangeWindows
                     | VerifyRdpListener
                     | ConfigureVirtualAudio
+                    | RestorePcSpeakers
+                    | AddVirtualSpeakers,
+                ..
             }
         ) {
             return refused(AccessError::Invalid);
         }
         if let SetupCommand::Repair {
             repair_id: kind @ (VerifyRdpListener | ConfigureVirtualAudio | ConfigureApplications),
+            ..
         } = &command
         {
             guidance = Some(*kind);
@@ -1138,8 +1399,20 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
             } => services::configure(&host, Some(provisioning), None, expected_revision),
             SetupCommand::Repair {
                 repair_id: VerifyRdpListener | ConfigureVirtualAudio | ConfigureApplications,
+                ..
             } => Ok(()),
-            SetupCommand::Repair { repair_id } => {
+            #[cfg(windows)]
+            SetupCommand::Repair {
+                repair_id: kind @ (RestorePcSpeakers | AddVirtualSpeakers),
+                speakers,
+                ..
+            } => services::repair_sound(&host, kind, speakers.as_deref()),
+            SetupCommand::Repair {
+                repair_id: ChangeWindows,
+                changes,
+                ..
+            } => services::change_windows(&host, &changes),
+            SetupCommand::Repair { repair_id, .. } => {
                 services::configure(&host, None, Some(repair_id), None)
             }
         })
@@ -1188,7 +1461,7 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
             if status {
                 let (discovery, checks) = discover(&h);
                 value["checks"] = json!(checks);
-                enrich(&h, &mut value, discovery, guidance)
+                enrich(&h, local, &mut value, discovery, guidance)
                     .map_err(|_| rubylight_native_api::error::ErrorCode::Internal)?;
                 let config = h
                     .config
@@ -1255,7 +1528,7 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
     let result = tokio::task::spawn_blocking(move || -> Result<Value, AccessError> {
         let Some(request) = update else {
             let (discovery, mut checks) = discover(&h);
-            name_refusal(&h, &mut checks);
+            name_refusal(&h, local, &mut checks);
             let background_mode = {
                 let config = h.config.read().map_err(|_| AccessError::Unavailable)?;
                 match mode::parse(config.get(mode::KEY, "")) {
@@ -1272,7 +1545,7 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
                 "enabled": false, "checks": checks, "access": access,
                 "background_mode": background_mode, "background_start": background_start(&h),
             });
-            enrich(&h, &mut value, discovery, guidance)?;
+            enrich(&h, local, &mut value, discovery, guidance)?;
             attach_agent_hud(&h, &mut value);
             return Ok(value);
         };
@@ -1307,18 +1580,32 @@ mod tests {
     use super::*;
     use butterpollo_session::workstation::setup;
 
+    /// Nothing streams, and Steam's speakers are there beside the PC's own.
+    fn quiet_pc() -> PcSound {
+        PcSound {
+            streaming: false,
+            speakers: Some("Desk speakers".into()),
+            virtual_speakers: butterpollo_win_io::audio_route::work::VirtualSpeakers::Ready,
+        }
+    }
+
     fn unavailable() -> Discovery {
         Discovery {
             build: None,
             edition: None,
+            service: obstacles::Service::Runs,
             console: None,
             children: None,
             child_busy: None,
             own_child: false,
             listener: None,
+            listener_step: None,
+            remote_desktop: RemoteDesktop::default(),
+            replaced: false,
             routes: RouteChecks {
                 playback: Err(PinRefusal::Unknown),
             },
+            sound: quiet_pc(),
             controllers: Exposure::Unknown,
             encoder: None,
             clipboard: ClipboardPreflight::Unknown,
@@ -1523,7 +1810,7 @@ mod tests {
         assert_eq!(d.checks()[2].state, State::Unknown);
         d.children = Some(false);
         assert_eq!(d.checks()[2].state, State::Blocked);
-        assert!(d.checks()[2].detail.contains("before you sign in"));
+        assert!(d.checks()[2].detail.contains("second session"));
         d.children = Some(true);
         d.child_busy = Some(true);
         d.listener = Some(true);
@@ -1539,12 +1826,17 @@ mod tests {
             let d = Discovery {
                 build: Some(26100),
                 edition: Some(workstation::Edition::Pro),
+                service: obstacles::Service::Runs,
                 console: Some(true),
                 children: Some(true),
                 child_busy: Some(false),
                 own_child: false,
                 listener: Some(true),
+                remote_desktop: RemoteDesktop::default(),
+                listener_step: None,
+                replaced: false,
                 routes: RouteChecks { playback: Ok(()) },
+                sound: quiet_pc(),
                 controllers: Exposure::NoneVisible,
                 encoder: Some(encoder),
                 clipboard: ClipboardPreflight::Clear,
@@ -1740,8 +2032,7 @@ mod tests {
     }
 
     #[cfg(any(windows, target_os = "linux"))]
-    #[test]
-    fn an_open_session_is_no_leftover_and_its_missing_application_is_named() {
+    fn with_journal() -> butterpollo_stream::state::test_support::Fixture {
         use butterpollo_stream::state::test_support::Fixture;
         use butterpollo_stream::workstation::recovery::{Mutation, RecoveryJournalV2, Step};
         // By its real name: Work takes no short one ("RUNNER~1") for its settings.
@@ -1757,9 +2048,27 @@ mod tests {
         RecoveryJournalV2::open(&f.host.directory)
             .and_then(|mut journal| journal.prepare(1, vec![note]))
             .unwrap();
+        f
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn unregistered_journal_not_masked_as_ready() {
+        let f = with_journal();
+        services::pretend_checked(&f.host, &[]);
+        let page = setup_page(&f.host, &unavailable(), Value::Null);
+        assert_eq!(page["setup_state"], "blocked");
+        assert_eq!(page["repair"]["id"], "retry_cleanup");
+        assert!(!page["obstacles"].as_array().unwrap().is_empty());
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn an_open_session_is_no_leftover_and_its_missing_application_is_named() {
+        let f = with_journal();
         let said = |phase: &str, repair: Value| {
             let mut value = json!({"session": {"phase": phase}, "repair": repair});
-            enrich(&f.host, &mut value, unavailable().hints(), None).unwrap();
+            enrich(&f.host, true, &mut value, unavailable().hints(), None).unwrap();
             let message = value["setup_message"].as_str().unwrap().to_owned();
             let offered = value["repair"]["id"] == "retry_cleanup";
             assert_eq!(message.starts_with("Work cleanup is pending"), offered);
@@ -1789,16 +2098,21 @@ mod tests {
     }
 
     /// A PC on which everything that can be read before a start is as Work needs it.
-    fn prepared() -> Discovery {
+    pub(super) fn prepared() -> Discovery {
         Discovery {
             build: Some(26100),
             edition: Some(workstation::Edition::Pro),
+            service: obstacles::Service::Runs,
             console: Some(true),
             children: Some(true),
             child_busy: Some(false),
             own_child: false,
             listener: Some(true),
+            remote_desktop: RemoteDesktop::default(),
+            listener_step: None,
+            replaced: false,
             routes: RouteChecks { playback: Ok(()) },
+            sound: quiet_pc(),
             controllers: Exposure::NoneVisible,
             encoder: Some("amf"),
             clipboard: ClipboardPreflight::Clear,
@@ -1827,15 +2141,115 @@ mod tests {
 
     fn setup_page(host: &Shared, discovery: &Discovery, session: Value) -> Value {
         let mut checks = discovery.checks();
-        name_refusal(host, &mut checks);
+        name_refusal(host, true, &mut checks);
         let mut value = json!({ "checks": checks, "session": session });
-        enrich(host, &mut value, discovery.hints(), None).unwrap();
+        enrich(host, true, &mut value, discovery.hints(), None).unwrap();
         value
     }
 
     fn check<'a>(page: &'a Value, id: &str) -> &'a Value {
         let rows = page["checks"].as_array().unwrap();
         rows.iter().find(|row| row["id"] == id).unwrap()
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn unsupported_windows_never_offers_setup_repairs() {
+        use obstacles::Service::*;
+        use workstation::Edition::*;
+        let f = with_setup(&one_application());
+        for (build, edition, service) in [
+            (Some(9600), Some(Pro), Runs),
+            (Some(26100), Some(Home), Runs),
+            (Some(26100), Some(Pro), Portable),
+            (Some(26100), None, Runs),
+            (None, Some(Pro), Runs),
+        ] {
+            let mut d = prepared();
+            d.build = build;
+            d.edition = edition;
+            d.service = service;
+            d.children = Some(false);
+            d.clipboard = ClipboardPreflight::BothEnabled;
+            d.listener = Some(false);
+            let page = setup_page(&f.host, &d, json!({}));
+            assert!(page["repair"].is_null(), "{}", page["repair"]);
+            assert!(
+                page["checks"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|row| row["repair"].is_null())
+            );
+            assert!(page["one_press"].is_null());
+        }
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn enabling_child_sessions_never_predicts_a_sign_out() {
+        let f = with_setup(&one_application());
+        let d = Discovery {
+            children: Some(false),
+            ..prepared()
+        };
+        let page = setup_page(&f.host, &d, Value::Null);
+        assert!(page["one_press"].get("requires_sign_out").is_none());
+        assert!(
+            check(&page, "provider")["repair"]
+                .get("requires_sign_out")
+                .is_none()
+        );
+        assert!(!page["obstacles"].to_string().contains("sign_in_again"));
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn no_windows_switches_until_a_usable_encoder_is_known() {
+        let f = with_setup(&one_application());
+        for encoder in [Some(""), Some("software"), None] {
+            let d = Discovery {
+                children: Some(false),
+                clipboard: ClipboardPreflight::BothEnabled,
+                encoder,
+                ..prepared()
+            };
+            let page = setup_page(&f.host, &d, Value::Null);
+            assert!(page["one_press"].is_null());
+            assert!(page["repair"].is_null());
+            assert!(check(&page, "provider")["repair"].is_null());
+            assert!(check(&page, "clipboard")["repair"].is_null());
+            assert!(
+                page["obstacles"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|one| one["action"]["repair"].is_null())
+            );
+        }
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn a_listener_still_starting_does_not_ask_for_a_restart() {
+        let f = with_setup(&one_application());
+        for step in [
+            RefusalStep::RemoteDesktopService,
+            RefusalStep::RemoteDesktopListener,
+        ] {
+            let mut d = Discovery {
+                listener: None,
+                listener_step: Some(step),
+                ..prepared()
+            };
+            let page = setup_page(&f.host, &d, Value::Null);
+            assert_eq!(check(&page, "provider")["state"], "pending");
+            assert!(check(&page, "provider")["repair"].is_null());
+            assert!(!page["obstacles"].to_string().contains("Restart"));
+            d.listener = Some(false);
+            let page = setup_page(&f.host, &d, Value::Null);
+            assert!(page["obstacles"].to_string().contains("Restart"));
+        }
     }
 
     #[cfg(any(windows, target_os = "linux"))]
@@ -1917,22 +2331,35 @@ mod tests {
         }
     }
 
+    /// RL#332: the page blamed the PIN and sent people out of Windows.
     #[cfg(any(windows, target_os = "linux"))]
     #[test]
-    fn no_new_check_is_offered_before_windows_has_signed_out() {
+    fn a_missing_password_shows_one_button_and_says_when_it_is_asked_each_time() {
         let f = with_setup(&WorkstationProvisioning {
             enabled: true,
             ..one_application()
         });
-        services::pretend_sign_out(&f.host);
-        let d = Discovery {
-            encoder: Some(""),
-            ..prepared()
-        };
-        let page = setup_page(&f.host, &d, Value::Null);
-        assert_eq!(page["setup_state"], "needs_sign_out");
-        for row in page["checks"].as_array().unwrap() {
-            assert_eq!(row.get("repair"), None, "{row}");
+        for each_time in [false, true] {
+            services::pretend_password(&f.host, each_time);
+            let page = setup_page(&f.host, &prepared(), Value::Null);
+            assert_eq!(page["setup_state"], "blocked");
+            let obstacles = page["obstacles"].as_array().unwrap();
+            assert_eq!(obstacles.len(), 1, "{obstacles:?}");
+            assert_eq!(obstacles[0]["id"], "password");
+            assert_eq!(obstacles[0]["action"]["repair"]["id"], "ask_for_password");
+            let detail = obstacles[0]["detail"].as_str().unwrap();
+            assert_eq!(detail.contains("each time"), each_time, "{detail}");
+            assert_eq!(page.get("asking"), None, "nothing is asked right now");
+            let mut checks = prepared().checks();
+            name_refusal(&f.host, false, &mut checks);
+            let mut remote = json!({"checks": checks});
+            enrich(&f.host, false, &mut remote, prepared().hints(), None).unwrap();
+            assert_eq!(remote["setup_message"], obstacles::AT_THE_PC);
+            assert!(!remote.to_string().contains("Credential Guard"));
+            let action = &remote["obstacles"][0]["action"];
+            assert!(action["repair"].is_null());
+            assert_eq!(action["label"], obstacles::AT_THE_PC);
+            assert!(!remote.to_string().contains("ask_for_password"));
         }
     }
 
@@ -1950,6 +2377,7 @@ mod tests {
                 Discovery {
                     children: Some(false),
                     listener: None,
+                    remote_desktop: RemoteDesktop::default(),
                     ..prepared()
                 },
                 "enable_child_sessions",
@@ -1958,6 +2386,7 @@ mod tests {
             (
                 Discovery {
                     listener: Some(false),
+                    remote_desktop: RemoteDesktop::default(),
                     ..prepared()
                 },
                 "verify_rdp_listener",
@@ -2163,7 +2592,7 @@ mod tests {
         //    with a unique monotonic pending_request_id.
         request_control(1);
         let initial = crate::test_support::value(
-            handle(Arc::clone(&f.host), Method::GET, Bytes::new()).await,
+            handle(Arc::clone(&f.host), true, Method::GET, Bytes::new()).await,
             StatusCode::OK,
         )
         .await;
@@ -2182,7 +2611,7 @@ mod tests {
             Bytes::from_static(br#"{"action":"approve_agent"}"#),
             Bytes::from_static(br#"{"action":"approve_agent","request_id":"req-999"}"#),
         ] {
-            let resp = handle(Arc::clone(&f.host), Method::POST, bad_approve).await;
+            let resp = handle(Arc::clone(&f.host), true, Method::POST, bad_approve).await;
             assert_eq!(resp.status(), StatusCode::CONFLICT);
         }
 
@@ -2191,6 +2620,7 @@ mod tests {
         let approved = crate::test_support::value(
             handle(
                 Arc::clone(&f.host),
+                true,
                 Method::POST,
                 Bytes::from(
                     serde_json::to_vec(&json!({
@@ -2211,6 +2641,7 @@ mod tests {
         let paused = crate::test_support::value(
             handle(
                 Arc::clone(&f.host),
+                true,
                 Method::POST,
                 Bytes::from_static(br#"{"action":"pause_agent"}"#),
             )
@@ -2223,6 +2654,7 @@ mod tests {
         let killed = crate::test_support::value(
             handle(
                 Arc::clone(&f.host),
+                true,
                 Method::POST,
                 Bytes::from_static(br#"{"action":"takeover_agent"}"#),
             )
@@ -2236,6 +2668,7 @@ mod tests {
         let reset = crate::test_support::value(
             handle(
                 Arc::clone(&f.host),
+                true,
                 Method::POST,
                 Bytes::from_static(br#"{"action":"reset_agent"}"#),
             )
@@ -2250,6 +2683,7 @@ mod tests {
         let denied = crate::test_support::value(
             handle(
                 Arc::clone(&f.host),
+                true,
                 Method::POST,
                 Bytes::from_static(br#"{"action":"deny_agent"}"#),
             )

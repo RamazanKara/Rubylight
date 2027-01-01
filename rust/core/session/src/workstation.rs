@@ -18,6 +18,7 @@
 //! logon method and never stores or asks for a password.
 
 pub mod access;
+pub mod accounts;
 pub mod awake;
 pub mod catalog;
 pub mod child;
@@ -36,6 +37,7 @@ pub mod supervisor;
 pub(crate) mod test_provider;
 pub mod transfer;
 pub mod webauthn;
+pub mod windows_changes;
 
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;

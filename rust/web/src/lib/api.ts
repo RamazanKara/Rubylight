@@ -438,6 +438,7 @@ export const api = {
     get<BrowseListing>(`/api/browse?path=${encodeURIComponent(path)}&type=${type}`, ACTION_TIMEOUT_MS),
   config: {
     get: () => get<Config>('/api/config'),
+    audioApps: () => get<{ apps: { id: string; name: string; file: string }[] }>('/api/config/audio-apps'),
     testMicrophone: () => post<{
       endpoint: string | null; format: string | null; peak_db: number | null;
       clipped: boolean; delay_ms: number | null; error: string | null;

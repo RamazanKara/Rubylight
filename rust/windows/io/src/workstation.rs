@@ -19,6 +19,7 @@ use windows::Win32::System::RemoteDesktop::{
 use windows::core::{BOOL, PWSTR};
 
 pub mod approval;
+pub mod changes;
 pub mod clipboard;
 pub mod controllers;
 pub mod credential_guard;
@@ -533,6 +534,15 @@ pub fn signed_in_at_the_screen() -> Option<SignedIn> {
         since: logon_time(session)?,
         locked: crate::process::session_locked().unwrap_or(true),
     })
+}
+
+/// Windows' number for that person's account, to tell it from another one. `None`: nobody is there.
+pub fn account_at_the_screen() -> Result<Option<String>> {
+    let session = crate::process::current_session()?;
+    if crate::process::console_session() != session || !crate::process::user_signed_in() {
+        return Ok(None);
+    }
+    crate::process::session_user_sid(session).map(Some)
 }
 
 fn logon_time(session: u32) -> Option<i64> {

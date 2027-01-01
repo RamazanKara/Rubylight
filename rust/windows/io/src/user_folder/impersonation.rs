@@ -245,6 +245,11 @@ impl UserContext {
         Self::open(&ExpectedUser::default())
     }
 
+    /// The account's SID.
+    pub fn account(&self) -> &str {
+        &self.identity.account_sid
+    }
+
     /// Confirm that the live Windows session and user SID still match the
     /// identity captured when this context was opened.
     pub fn verify(&self) -> Result<(), UserFolderError> {

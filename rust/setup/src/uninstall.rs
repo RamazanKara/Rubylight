@@ -132,6 +132,117 @@ fn put_back_session_rate(root: HKEY, key: &str, profile: &Path) {
         let _ = std::fs::remove_file(note);
     }
 }
+/// What Work changed in Windows, as the host noted it
+/// (`butterpollo_session::workstation::windows_changes`).
+const WINDOWS_CHANGES: &str = "work-windows-changes.json";
+const WORK_RECOVERY: &str = "workstation-recovery-v2.json";
+
+/// Inspect from the root down. Never probe through a junction, even for absence.
+fn work_note(profile: &Path, name: &str) -> Result<Option<PathBuf>> {
+    for folder in profile.ancestors().collect::<Vec<_>>().into_iter().rev() {
+        system::real_folder(folder)?;
+    }
+    let note = profile.join(name);
+    let metadata = match std::fs::symlink_metadata(&note) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        other => other?,
+    };
+    system::real_folder(&note)?;
+    anyhow::ensure!(metadata.is_file(), "invalid Work note");
+    Ok(Some(note))
+}
+
+/// A desktop can outlive its helper even when all Windows settings predate
+/// Work. The journal is grounds for a warning only, never for a sign-out.
+fn check_work_closed(profile: &Path) -> Result<()> {
+    use std::{io::Read, os::windows::fs::OpenOptionsExt};
+    use windows::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+
+    let Some(path) = work_note(profile, WORK_RECOVERY)? else {
+        return Ok(());
+    };
+    let file = std::fs::File::options()
+        .read(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
+        .open(path)?;
+    // An empty journal fits in a few dozen bytes. Never read or log a large record.
+    let mut bytes = vec![];
+    file.take(1025).read_to_end(&mut bytes)?;
+    anyhow::ensure!(bytes.len() <= 1024);
+    let record: serde_json::Value = serde_json::from_slice(&bytes)?;
+    anyhow::ensure!(record == serde_json::json!({"version": 2, "pending": []}));
+    Ok(())
+}
+
+/// Lets the host, which knows each of these settings, put them back while it is still there. `run`
+/// starts it with the arguments. Without the host's note there is nothing to do.
+fn put_windows_back(
+    profile: &Path,
+    run: impl FnOnce(&[&str]) -> Result<(i32, String)>,
+) -> Option<String> {
+    let restore = || -> Result<(i32, String)> {
+        if work_note(profile, WINDOWS_CHANGES)?.is_none() {
+            return Ok((0, String::new()));
+        }
+        run(&[
+            "--put-windows-back",
+            "--config-dir",
+            &profile.display().to_string(),
+        ])
+    };
+    let reason = match restore() {
+        Ok((0, output)) => {
+            return output
+                .lines()
+                .find_map(|line| line.strip_prefix("NOTICE: ").map(str::to_owned));
+        }
+        Ok((code, output)) => output
+            .lines()
+            .find_map(|line| Some(line.split_once("LEFT: ")?.1.trim().to_owned()))
+            .unwrap_or_else(|| format!("the task exited with code {code}")),
+        Err(error) => format!("{error:#}"),
+    };
+    line(format!(
+        "warning: putting Windows back as it was before Work: {reason}"
+    ));
+    Some(format!(
+        "Not everything that Rubylight changed in Windows for Work could be put back: {}. Check Clipboard and Remote Desktop in Windows Settings. If child sessions are listed, ask your Windows administrator to review them.",
+        reason.trim_end_matches('.')
+    ))
+}
+
+/// No watcher will remain after removal. Even a failed last attempt
+/// must not leave a stale choice for a future installation.
+fn put_back_audio(profile: &Path, restore: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+    let file = profile.join("audio-recovery.json");
+    if !file.try_exists()? {
+        return Ok(());
+    }
+    system::no_reparse_ancestors(&file)?;
+    system::no_reparse_points(&file)?;
+    let result = restore(profile);
+    std::fs::remove_file(file).context("removing the speaker recovery file")?;
+    result
+}
+
+// Restore Windows defaults before returning an app to Default, while
+// both journals and the audio drivers are still available.
+fn restore_audio(
+    profile: &Path,
+    speakers: impl FnOnce(&Path) -> Result<()>,
+    apps: impl FnOnce(&Path) -> Result<bool>,
+) -> Vec<String> {
+    let mut notes = Vec::new();
+    if let Err(error) = put_back_audio(profile, speakers) {
+        line(format!(
+            "warning: speaker recovery during removal: {error:#}"
+        ));
+        notes.push("Rubylight could not finish restoring sound. Check your output in Windows Sound settings.".into());
+    }
+    notes.extend(audio_reset_note(|| apps(profile)));
+    notes
+}
+
 /// Remove Rubylight; the notes are problems the user must see, though the
 /// removal itself went through.
 pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
@@ -162,7 +273,15 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
     // Other programs' Vulkan layers are listed there too: only empty keys go.
     system::delete_empty_keys(HKEY_LOCAL_MACHINE, LAYERS, "SOFTWARE\\Khronos");
     remove_earlier_folder(&install);
-    let mut notes = Vec::new();
+    let mut notes = restore_audio(
+        &profile(),
+        |dir| {
+            system::trusted_tree(dir, &[dir.to_path_buf()])?;
+            system::trusted_tree(&dir.join("audio-recovery.json"), &[])?;
+            butterpollo_win_io::audio_route::restore_for_uninstall(dir)
+        },
+        butterpollo_win_io::audio_app_route::restore_for_removal,
+    );
 
     let powershell = format!(
         "{}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
@@ -175,6 +294,18 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
         Some(error) => Err(error),
         None => crate::install::lock_down(&install),
     };
+    if check_work_closed(&profile()).is_err() {
+        let note = "Rubylight could not confirm that the second desktop closed. Check Task Manager > Users for a disconnected session. Save your work before signing it out.";
+        line(format!("warning: {note}"));
+        notes.push(note.to_owned());
+    }
+    notes.extend(put_windows_back(&profile(), |args| {
+        system::trusted_dir_only(&profile())?;
+        system::trusted_tree(&profile().join(WINDOWS_CHANGES), &[])?;
+        own_folder()?;
+        let host = install.join("butterpollo.exe").display().to_string();
+        system::run_as_system(&install, &host, args, Duration::from_secs(60))
+    }));
     let drivers_trusted = if options.remove_drivers {
         match own_folder().and_then(|()| crate::install::verify_drivers_tree(&install)) {
             Ok(()) => true,
@@ -483,6 +614,13 @@ fn removal_outcome(
 
 #[cfg(test)]
 use files::*;
+
+fn audio_reset_note(restore: impl FnOnce() -> Result<bool>) -> Option<String> {
+    if matches!(restore(), Ok(false)) {
+        return None;
+    }
+    Some("Windows could not restore the sound output for some games or chat apps. Reopen any closed apps. In Windows Settings > System > Sound > Volume mixer, set each affected app’s output to Default. The Reset button affects all apps.".into())
+}
 
 #[cfg(test)]
 mod tests;

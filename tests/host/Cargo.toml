@@ -19,7 +19,7 @@ butterpollo-input-policy = { path = "../../rust/core/input-policy" }
 butterpollo-session = { path = "../../rust/core/session" }
 nightjar-core = { path = "../../client/protocol/client" }
 nightjar-policy = { path = "../../client/protocol/policy" }
-rubylight-native-api = { path = "../../client/protocol/native-api" }
+rubylight-native-api = { path = "../../client/protocol/native-api", features = ["test-control-fixtures"] }
 rubylight-protocol = { path = "../../client/protocol/core" }
 rubylight-traverse = { path = "../../client/protocol/traverse" }
 rubylight-wire = { path = "../../client/protocol/wire" }

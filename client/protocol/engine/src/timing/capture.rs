@@ -274,7 +274,7 @@ impl Window {
         }
         self.rows.push_back((now, r));
     }
-    fn summary(&mut self, mut row: Second, now: i64) {
+    pub(super) fn summary(&mut self, mut row: Second, now: i64) {
         self.expire(now);
         row.at_us = now - self.base;
         row.side = 1;

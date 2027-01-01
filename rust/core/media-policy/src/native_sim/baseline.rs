@@ -4,7 +4,7 @@
 use super::{Case, LATE_US, Run, Trace, direct::reference};
 use std::fmt::Write;
 
-const HEADER: &str = "case\tseed\tfiles\tinput99\tinput+99\tsound99\tsound+99\tmic99\tmic+99\tinputLost\tsoundLost\tmicLost\tpic+50\tpic+99\tstopMax\tanswerMax\tanswers\tacks\tunsent\trouter\tsocket\tbaseSocket\tinitialSocket\tbaseInitialSocket\tdownPm\tupPm\tgapMax\tusb\tretry\tkbps\tendKbps\trecoverUs\thitches\tbaseHitches\thidden\tbaseHidden\tbaseKbps\trefKbps\trefHitches\trefHidden\tgf16Kbps\tgf16Hitches\tgf16Hidden\ttcpKbps\tbaseTcpKbps\trefTcpKbps\tdownKbps\tupKbps\ttcpDownKbps\ttcpUpKbps\ttcpForeignKbps\ttcpVideoKbps\ttcpHitches\ttcpHidden\ttcpInput+99\ttcpSound+99\ttcpMic+99\ttcpInputLost\ttcpSoundLost\ttcpMicLost\tdeltaInputSend\tdeltaInputArrival\tdeltaSoundSend\tdeltaSoundArrival\tdeltaMicSend\tdeltaMicArrival\tbaseLate\tbaseUneven\tbaseP99\tbasePast50\tbaseFreezes\tbaseMedian\trefLate\trefUneven\trefP99\trefPast50\trefFreezes\trefMedian\tfileLate\tfileUneven\tfileP99\tfilePast50\tfileFreezes\tfileMedian\ttcpLate\ttcpUneven\ttcpP99\ttcpPast50\ttcpFreezes\ttcpMedian\tlater\tpic+max\tnewHidden\tpostDrops\tbasePostDrops\thealthyGap\tnullHidden\tnullMedian\tnullP99\tjointHealthyGap";
+const HEADER: &str = "case\tseed\tfiles\tinput99\tinput+99\tsound99\tsound+99\tmic99\tmic+99\tinputLost\tsoundLost\tmicLost\tpic+50\tpic+99\tstopMax\tanswerMax\tanswers\tacks\tunsent\trouter\tsocket\tbaseSocket\tinitialSocket\tbaseInitialSocket\tdownPm\tupPm\tgapMax\tusb\tkbps\tendKbps\trecoverUs\thidden\tbaseHidden\tbaseKbps\ttcpKbps\tbaseTcpKbps\tdownKbps\tupKbps\ttcpDownKbps\ttcpUpKbps\ttcpForeignKbps\ttcpVideoKbps\ttcpHidden\ttcpInput+99\ttcpSound+99\ttcpMic+99\ttcpInputLost\ttcpSoundLost\ttcpMicLost\tdeltaInputSend\tdeltaInputArrival\tdeltaSoundSend\tdeltaSoundArrival\tdeltaMicSend\tdeltaMicArrival\tbaseLate\tbaseUneven\tbaseP99\tbasePast50\tbaseFreezes\tbaseMedian\tfileLate\tfileUneven\tfileP99\tfilePast50\tfileFreezes\tfileMedian\ttcpLate\ttcpUneven\ttcpP99\ttcpPast50\ttcpFreezes\ttcpMedian\tlater\tpic+max\tnewHidden\tpostDrops\tbasePostDrops\thealthyGap\tnullHidden\tnullMedian\tnullP99\tjointHealthyGap";
 
 pub(super) fn percentile(mut values: Vec<u64>, p: usize) -> u64 {
     if values.is_empty() {
@@ -39,9 +39,6 @@ impl Trace {
     }
     fn hidden(&self) -> u64 {
         self.tracks.iter().map(|q| q.hidden).sum()
-    }
-    fn hitches(&self) -> u64 {
-        self.tracks.iter().map(|q| q.hitches()).sum()
     }
     /// Use the same threshold for both senders. A sender with a slow
     /// median otherwise earns a bigger allowance for every picture.
@@ -114,11 +111,10 @@ fn row(
     base: &Trace,
     t: &Trace,
     legacy: &Trace,
-    references: [&Trace; 2],
+    null: &Trace,
     failures: &mut Vec<String>,
 ) -> String {
-    let [gf, null] = references;
-    let loaded = c.changing().then(|| reference(c, false, dirs));
+    let loaded = c.changing().then(|| reference(c, dirs));
     let comparison = loaded.as_ref().unwrap_or(legacy);
     let (i, ia, il) = direct(&base.input, &t.input);
     let (s, sa, sl) = direct(&base.sound, &t.sound);
@@ -150,6 +146,12 @@ fn row(
     check(joint <= 1_000_000, "healthy file gap");
     if t.download == 0 && t.drops == [0, 0] {
         check(healthy <= 1_000_000, "missed file-free opportunity");
+    }
+    if dirs == 1 && c.stress == "24m" {
+        check(t.file_kbps[0] >= 12_000, "half the offered download");
+    }
+    if dirs == 1 && matches!(c.stress, "move" | "usb") {
+        check(t.files[0].0 >= 500, "half the residual download");
     }
     if c.stress == "recover" {
         check(t.recovered_us <= super::END, "recovery");
@@ -190,7 +192,6 @@ fn row(
         up,
         gap,
         t.usb,
-        0, // No native resends in the current picture path.
         t.rate(),
         t.end_kbps,
         if c.stress == "recover" {
@@ -198,27 +199,17 @@ fn row(
         } else {
             0
         },
-        t.hitches(),
-        base.hitches(),
         t.hidden(),
         base.hidden(),
         base.rate(),
-        legacy.rate(),
-        legacy.hitches(),
-        legacy.hidden(),
-        gf.rate(),
-        gf.hitches(),
-        gf.hidden(),
         t.download * 8_000 / c.end(),
         base.download * 8_000 / c.end(),
-        legacy.download * 8_000 / c.end(),
         t.file_kbps[0],
         t.file_kbps[1],
         comparison.file_kbps[0],
         comparison.file_kbps[1],
         comparison.download * 8_000 / c.end(),
         comparison.rate(),
-        comparison.hitches(),
         comparison.hidden(),
         direct(&legacy.input, &comparison.input).1,
         direct(&legacy.sound, &comparison.sound).1,
@@ -243,12 +234,7 @@ fn row(
         };
         write!(line, "\t{send}\t{receive}").unwrap();
     }
-    for (run, today) in [
-        (base, legacy),
-        (legacy, legacy),
-        (t, comparison),
-        (comparison, comparison),
-    ] {
+    for (run, today) in [(base, legacy), (t, comparison), (comparison, comparison)] {
         for value in run.scores(today, c.rtt * 500) {
             write!(line, "\t{value}").unwrap();
         }
@@ -336,18 +322,21 @@ fn table(first: u64, failures: &mut Vec<String>) -> String {
         for seed in first..first + 2 {
             let case = Case { seed, ..c };
             let base = &Run::run(case, 0);
-            let legacy = reference(case, false, 0);
+            let legacy = reference(case, 0);
             assert_eq!(base.tracks, legacy.tracks, "{case:?}");
             assert_eq!(base.pictures, legacy.pictures, "{case:?}");
             assert_eq!(base.end_kbps, legacy.end_kbps, "{case:?}");
-            let gf = reference(case, true, 0);
+            assert_eq!(base.input, legacy.input, "{case:?}");
+            assert_eq!(base.sound, legacy.sound, "{case:?}");
+            assert_eq!(base.mic, legacy.mic, "{case:?}");
             let null = Run::simulate(case, 0, super::Sender::Null);
+            assert_eq!(base.answers, null.answers, "{case:?}");
             assert_eq!(base.answers, case.end() / 50_000, "{case:?}");
             if case.tracks == 0 {
                 write!(
                     out,
                     "\n{}",
-                    row(case, 0, base, base, &legacy, [&gf, &null], failures)
+                    row(case, 0, base, base, &legacy, &null, failures)
                 )
                 .unwrap();
                 continue;
@@ -358,7 +347,7 @@ fn table(first: u64, failures: &mut Vec<String>) -> String {
                 write!(
                     out,
                     "\n{}",
-                    row(case, dirs, base, &t, &legacy, [&gf, &null], failures)
+                    row(case, dirs, base, &t, &legacy, &null, failures)
                 )
                 .unwrap();
             }
@@ -434,8 +423,7 @@ fn matrix_14_15() {
 fn paired_runs_repeat() {
     let case = cases()[0];
     let base = Run::run(case, 0);
-    let legacy = reference(case, false, 0);
-    let gf = reference(case, true, 0);
+    let legacy = reference(case, 0);
     let null = Run::simulate(case, 0, super::Sender::Null);
     let loaded = || {
         let t = Run::run(case, 2);
@@ -464,7 +452,7 @@ fn paired_runs_repeat() {
         assert!(busy[0] <= quiet[0] && busy[1] <= quiet[1]);
         assert!(t.hidden() <= legacy.hidden());
         let mut failures = Vec::new();
-        let line = row(case, 2, &base, &t, &legacy, [&gf, &null], &mut failures);
+        let line = row(case, 2, &base, &t, &legacy, &null, &mut failures);
         assert!(failures.is_empty(), "{failures:?}");
         line
     };
@@ -514,5 +502,28 @@ fn shared_bar_counts_hidden_and_distinguishes_slow_from_uneven() {
     }
     // One hidden, two over 15 ms, two changes over 5 ms, one gap of 59 ms.
     assert_eq!(native.scores(&today, 10_000), [3, 3, 60_001, 1, 1, 21_000]);
-    assert_eq!(native.hitches(), 1);
+}
+
+#[test]
+fn clean_downloads_use_half_the_spare_capacity_without_an_upload() {
+    for seed in 0..16 {
+        let c = Case {
+            stress: "link",
+            mbps: 150,
+            fps: 60,
+            rtt: 20,
+            loss: 0,
+            queue: 20,
+            tracks: 1,
+            requested: 50,
+            seed,
+        };
+        let t = Run::run(c, 1);
+        assert!(
+            t.files[0].0 >= 500,
+            "{c:?} {:?} kbps, {} per mille",
+            t.file_kbps,
+            t.files[0].0
+        );
+    }
 }

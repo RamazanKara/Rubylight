@@ -109,8 +109,6 @@ struct StreamCfg {
     width: u32,
     height: u32,
     fps: u32,
-    /// Use the optional GF(2^16) packetizer in a paired comparison.
-    gf16: bool,
     /// The client says it is on Wi-Fi (`clientWireless`, which stock Moonlight does not send):
     /// route pacing keeps twice the bitrate.
     wireless: bool,
@@ -160,7 +158,6 @@ impl Default for StreamCfg {
             width: 1920,
             height: 1080,
             fps: 60,
-            gf16: false,
             wireless: false,
             away: false,
             port_mbps: 0,

@@ -29,15 +29,8 @@ const INTERVAL: u64 = 50_000;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Sender {
     Current,
-    Gf16,
     Native,
     Null,
-}
-
-impl Sender {
-    fn reference(self) -> bool {
-        matches!(self, Self::Current | Self::Gf16)
-    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -147,14 +140,6 @@ impl Quality {
 
     fn mean(&self) -> u64 {
         self.rates.iter().map(|&r| u64::from(r)).sum::<u64>() / (self.rates.len() as u64).max(1)
-    }
-
-    fn hitches(&self) -> u64 {
-        let median = baseline::percentile(self.shown.clone(), 50);
-        self.shown
-            .iter()
-            .filter(|&&d| d > median.saturating_add(LATE_US))
-            .count() as u64
     }
 }
 
@@ -284,7 +269,11 @@ impl Run {
         match class {
             Picture => return false,
             Usb | File => {
-                let count = if class == Usb { 1 } else { offer };
+                let count = if class == Usb && self.case.stress != "usb" {
+                    1
+                } else {
+                    offer.max(1)
+                };
                 return self.pipe[side].bulk(now, grant, count);
             }
             _ => {
@@ -352,7 +341,7 @@ impl Run {
         let mut senders = direct::Senders::new(case, sender, directions);
         let mut run = Run {
             case,
-            reference: sender.reference(),
+            reference: sender == Sender::Current,
             pipe: [Pipe::new(case, false), Pipe::new(case, true)],
             ready: Default::default(),
             incoming: BTreeMap::new(),
@@ -400,9 +389,6 @@ impl Run {
                 }
             }
             if now < case.end() {
-                if sender == Sender::Null && now % 1_000_000 == 0 {
-                    run.ready[0].push(Work::small(now, Answer, 100));
-                }
                 if now % INTERVAL == 0 {
                     run.trace.healthy.push([false; 2]);
                 }
@@ -440,7 +426,9 @@ impl Run {
                     }
                 }
                 if now % 50_000 == 0 {
-                    run.ready[0].push(Work::small(now + 53, Answer, 900));
+                    // Perturb timing once per second without changing offered load.
+                    let shift = u64::from(sender == Sender::Null && now % 1_000_000 == 0) * STEP;
+                    run.ready[0].push(Work::small(now + 53 + shift, Answer, 900));
                     for side in 0..2 {
                         let peer = (case.stress == "air").then(|| run.pipe[1 - side].send.air(now));
                         if let Some((at, mut r)) = run.pipe[side].report(peer) {

@@ -1,6 +1,6 @@
 //! Judge file cost per link and direction over the same 16 seeds. Bootstrap
 //! paired changes in per-run picture percentiles, not percentiles of per-frame
-//! changes. The extra 100-byte packet per second is a separate noise control.
+//! changes. The null shifts one existing answer by one tick per second.
 
 use super::super::Rng;
 use std::{collections::BTreeMap, fmt::Write};
@@ -107,9 +107,12 @@ fn paired(saved: [&str; 2]) -> String {
     );
     for ((name, files), (seen, [base, loaded, null])) in groups {
         assert_eq!(seen, u16::MAX, "{name}");
-        for (kind, runs) in [("file", loaded), ("null", null)] {
-            write!(out, "{name}\t{files}\t{kind}").unwrap();
-            compare(&mut out, &base, &runs);
+        write!(out, "{name}\t{files}\tfile").unwrap();
+        compare(&mut out, &base, &loaded);
+        out.push('\n');
+        if files == "1" {
+            write!(out, "{name}\t0\tnull").unwrap();
+            compare(&mut out, &base, &null);
             out.push('\n');
         }
     }

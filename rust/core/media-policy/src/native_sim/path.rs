@@ -36,6 +36,8 @@ pub(super) struct Pipe {
     high: u64,
     previous: u64,
     last_arrival: u64,
+    train: (u64, u64, u8),
+    measured_bps: u64,
     delivery_bps: u64,
     pub drops: [u64; 2],
     pub initial_drops: u64,
@@ -97,6 +99,8 @@ impl Pipe {
             high: 0,
             previous: 0,
             last_arrival: 0,
+            train: Default::default(),
+            measured_bps: path.measured_bps,
             delivery_bps: 0,
             drops: [0; 2],
             initial_drops: 0,
@@ -122,6 +126,8 @@ impl Pipe {
         self.high = 0;
         self.previous = 0;
         self.last_arrival = 0;
+        self.train = Default::default();
+        self.measured_bps = 0;
         self.delivery_bps = 0;
         self.reader_stalled = false;
         self.path = Path::default();
@@ -218,6 +224,24 @@ impl Pipe {
                     .delivery_bps
                     .max(bytes * 8_000_000 / (at - self.last_arrival));
             }
+            // The initial speed check can land in a brief dip. A new measurement
+            // needs 32 actual arrivals, never a single pair or a reader wakeup.
+            if at > self.last_arrival && !self.reader_stalled {
+                let (start, total, count) = &mut self.train;
+                if *count == 0 {
+                    *start = at;
+                    *total = 0;
+                } else {
+                    *total += bytes;
+                }
+                *count += 1;
+                if *count == 32 {
+                    self.measured_bps = self.measured_bps.max(*total * 8_000_000 / (at - *start));
+                    *count = 0;
+                }
+            } else {
+                self.train = Default::default();
+            }
             self.last_arrival = self.last_arrival.max(at);
             let delay = at - now - base;
             self.low = self.low.min(delay);
@@ -243,11 +267,7 @@ impl Pipe {
         let count = samples.len().div_ceil(stride);
         assert!(count <= MAX_ENTRIES);
         let path = Path {
-            measured_bps: if self.path.measured_bps == 0 {
-                self.delivery_bps
-            } else {
-                self.path.measured_bps
-            },
+            measured_bps: self.measured_bps,
             delivery_bps: self.delivery_bps,
             peer,
             rtt_us: 2 * self.link.borrow().base_delay_us(at) + self.low,

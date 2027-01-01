@@ -13,12 +13,8 @@ pub(super) fn available(at: u64) -> bool {
     (at / STEP + at / 1_000) % 10 < 3
 }
 
-pub(super) fn reference(case: Case, gf16: bool, files: usize) -> Trace {
-    Run::simulate(
-        case,
-        files,
-        if gf16 { Sender::Gf16 } else { Sender::Current },
-    )
+pub(super) fn reference(case: Case, files: usize) -> Trace {
+    Run::simulate(case, files, Sender::Current)
 }
 
 pub(super) struct Senders {
@@ -42,8 +38,7 @@ impl Senders {
         let streams = (0..case.tracks)
             .map(|id| {
                 let mut cfg = case.stream();
-                if sender.reference() {
-                    cfg.gf16 = sender == Sender::Gf16;
+                if sender == Sender::Current {
                     cfg.requested_kbps /= u32::from(case.tracks);
                 } else {
                     cfg.requested_kbps = plan.kbps(id, cfg.requested_kbps);
@@ -59,7 +54,7 @@ impl Senders {
                 )
             })
             .collect();
-        if sender.reference() {
+        if sender == Sender::Current {
             for i in 0..files {
                 agenda.add(0, Who::Download(i), Event::Send);
             }

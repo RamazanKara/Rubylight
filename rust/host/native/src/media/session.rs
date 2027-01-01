@@ -661,6 +661,7 @@ impl Active {
                 p.bitrate_kbps,
                 applied,
             );
+            link.output.set_bitrate(applied);
             p.bitrate_kbps = applied;
         }
         answer.plan = wanted;

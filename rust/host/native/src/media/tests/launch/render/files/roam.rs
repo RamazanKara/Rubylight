@@ -1517,3 +1517,39 @@ async fn review_m5_lock_unlock_during_outage_revokes_saved_lease() {
 async fn review_m5_user_switch_during_outage_revokes_saved_lease() {
     outage_security_event(true).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn review_l2_plan_bitrate_survives_roam() {
+    let fixture = Fixture::new();
+    let run = start(&fixture, 1, Output::default()).await;
+    let play = &run.started.playback.play;
+    let mut plan = play.answer().plan;
+    plan.pictures[0].bitrate_kbps = 4_000;
+    let active = run.link.current().unwrap();
+    let revised = active
+        .revise(
+            &run.link,
+            rubylight_native_api::stream::PlanRequest {
+                attachment: play.answer().attachment,
+                plan,
+            },
+        )
+        .ok()
+        .unwrap();
+    assert_eq!(revised.plan.pictures[0].bitrate_kbps, 4_000);
+    assert_eq!(run.link.output.configured_bitrate_kbps(), Some(4_000));
+    assert_eq!(run.link.output.report_max_kbps(), Some(4_000));
+    run.signal(2);
+    run.moving(false).await;
+    assert_eq!(
+        run.link.output.configured_bitrate_kbps(),
+        Some(4_000),
+        "PLAN bitrate must survive roaming instead of reverting to initial launch bitrate"
+    );
+    assert_eq!(
+        run.link.output.report_max_kbps(),
+        Some(4_000),
+        "rebuilt Reports after roaming must keep the PLAN-revised bitrate ceiling"
+    );
+    run.stop().await;
+}

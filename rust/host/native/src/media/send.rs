@@ -214,6 +214,14 @@ impl Output {
         order.refresh(self.now());
     }
 
+    pub fn set_bitrate(&self, rate_kbps: u32) {
+        let mut order = self.order.lock().unwrap();
+        if let Some((_, period)) = order.settings {
+            order.settings = Some((rate_kbps, period));
+        }
+        order.reports.set_bitrate(rate_kbps);
+    }
+
     pub fn feedback(
         &self,
         report: &rubylight_native::wire::feedback::Feedback,
@@ -436,6 +444,19 @@ impl Output {
     }
     pub(super) fn batches(&self) -> [usize; 2] {
         self.order.lock().unwrap().batches
+    }
+
+    pub(crate) fn configured_bitrate_kbps(&self) -> Option<u32> {
+        self.order.lock().unwrap().settings.map(|(kbps, _)| kbps)
+    }
+
+    pub(crate) fn report_max_kbps(&self) -> Option<u32> {
+        self.order
+            .lock()
+            .unwrap()
+            .reports
+            .max_bps()
+            .map(|bps| (bps / 1000) as u32)
     }
 
     pub(super) fn model_path(&self, standing: bool) {

@@ -1,0 +1,6 @@
+200 OK
+content-type: application/octet-stream
+cache-control: no-store
+content-length: 33554432
+
+[a5 repeated 33554432 times]

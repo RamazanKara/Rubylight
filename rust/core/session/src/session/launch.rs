@@ -3,7 +3,6 @@ use super::{Role, Warnings, session_return::Returned};
 use crate::state::Client;
 use anyhow::{Result, bail};
 use std::{
-    collections::BTreeMap,
     net::IpAddr,
     sync::{
         Arc,
@@ -58,7 +57,7 @@ pub struct Launch<P = (), A = ()> {
     pub vrr_requested: bool,
     pub host_audio: bool,
     pub requested_rate: u32,
-    pub options: BTreeMap<String, String>,
+    pub options: LaunchOptions,
     /// Host-owned privacy guard between application launch and capture.
     /// Pending launch expiry or rejection must drop it even without RTSP.
     pub curtain: Arc<std::sync::Mutex<Option<Box<dyn std::any::Any + Send>>>>,
@@ -132,6 +131,65 @@ impl<P, A> Clone for Launch<P, A> {
         }
     }
 }
+/// The choices that can be retained when a paused game gives up its display.
+/// Keep invalid choices until the step that reports or ignores them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DisplayRequest {
+    pub host: Option<Result<butterpollo_media_policy::display_policy::HostDisplay, String>>,
+    pub virtual_display: Option<bool>,
+    pub monitor: Option<String>,
+    pub unique_id: Option<String>,
+    pub scale: Option<butterpollo_media_policy::display_policy::DisplayScale>,
+    pub render_scale: Option<i64>,
+    pub screen_change: Option<bool>,
+    pub other_screen: Option<(u16, u16)>,
+    pub calibration: Option<butterpollo_media_policy::hdr_calibration::HdrCalibrationVolume>,
+}
+
+/// Opt-ins carried from admission to the control and media channels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LaunchExtensions {
+    pub fec: butterpollo_media_policy::extensions::LaunchFec,
+    pub party_audio: bool,
+    pub motion_cover: bool,
+    pub running_game: bool,
+    pub input_repeat: bool,
+    pub clipboard_sync: bool,
+    pub launch_curtain: bool,
+    /// The client also draws how far Steam is with an update.
+    pub launch_curtain_progress: bool,
+    pub guests_changed: bool,
+    pub session_switch: bool,
+    pub ltr_ack: bool,
+}
+
+/// Facts set by admission and choices held through the lifetime of a stream.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LaunchOptions {
+    pub display: DisplayRequest,
+    /// Whether this client can play a private background game.
+    pub nightjar: bool,
+    pub extensions: LaunchExtensions,
+    pub usb_start: Option<String>,
+    pub gamepad: Option<&'static str>,
+    pub mic_only: bool,
+    pub speakers_only: bool,
+    pub audio: butterpollo_media_policy::audio_dsp::LaunchChoices,
+    pub surround_audio_info: Option<u32>,
+    pub surround_params: Option<String>,
+    pub hdr: Option<bool>,
+    pub hdr_dynamic: butterpollo_media_policy::extensions::LaunchSwitch,
+    pub enhancements: butterpollo_media_policy::nvidia_enhance::LaunchChoices,
+    pub guest: Option<u32>,
+    pub guest_room: bool,
+    pub guest_room_output: Option<String>,
+    pub returned: Option<Returned>,
+    pub resumes_game: bool,
+    pub browser_on_this_pc: bool,
+    pub confirm_replace: Option<bool>,
+    pub rate_change: butterpollo_media_policy::extensions::LaunchSwitch,
+}
+
 /// Set on a WebRTC launch that opens this PC directly to browser guests with no local tab stream.
 /// Set only by the host; stripped from client query parameters.
 pub const GUEST_ROOM_OPTION: &str = "rlGuestRoom";
@@ -146,19 +204,14 @@ pub const RETURNED_FOR_OPTION: &str = "rlReturnedFor";
 impl<P, A> Launch<P, A> {
     /// Whether the client wants to hear of a Windows session switch (`rlSessionSwitch=1`).
     pub fn asks_about_session_switch(&self) -> bool {
-        self.options
-            .get(super::SESSION_SWITCH_LAUNCH_PARAMETER)
-            .is_some_and(|value| value == "1")
+        self.options.extensions.session_switch
     }
     /// Whom the device came back for by itself; `None` for a launch somebody pressed.
     pub fn returned(&self) -> Option<Returned> {
-        self.options
-            .get(RETURNED_FOR_OPTION)
-            .map(|account| Returned((!account.is_empty()).then(|| account.clone())))
+        self.options.returned.clone()
     }
     pub fn set_returned(&mut self, returned: Returned) {
-        self.options
-            .insert(RETURNED_FOR_OPTION.into(), returned.0.unwrap_or_default());
+        self.options.returned = Some(returned);
     }
     /// Its game runs beside the host's own app and the PC's desktop, in a
     /// co-op instance or a Windows session of its own. It neither ends the
@@ -169,20 +222,15 @@ impl<P, A> Launch<P, A> {
     /// Whether this launch is a PC-owned browser guest room (`rlGuestRoom=1`): streams a physical
     /// display directly to browser guests without a local browser-tab receiver or display changes.
     pub fn is_guest_room(&self) -> bool {
-        self.role == Role::Stream
-            && self.transport == Transport::WebRtc
-            && self
-                .options
-                .get(GUEST_ROOM_OPTION)
-                .is_some_and(|v| v == "1")
+        self.role == Role::Stream && self.transport == Transport::WebRtc && self.options.guest_room
     }
     /// The physical display override chosen when opening a browser guest room, if any.
     pub fn guest_room_output(&self) -> Option<&str> {
         self.is_guest_room()
             .then(|| {
                 self.options
-                    .get(GUEST_ROOM_OUTPUT_OPTION)
-                    .map(String::as_str)
+                    .guest_room_output
+                    .as_deref()
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
             })
@@ -193,20 +241,16 @@ impl<P, A> Launch<P, A> {
     /// /resume. Without `hdrMode` the format stays HDR, as older and
     /// third-party clients expect.
     pub fn ten_bit_sdr_requested(&self) -> bool {
-        self.options.get("hdrMode").is_some_and(|v| v == "0")
+        self.options.hdr == Some(false)
     }
     /// A session that only carries the device's microphone (`rlMicOnly=1`,
     /// [`crate::mic::ONLY_OPTION`]): input-only, without input or sound.
     pub fn mic_only(&self) -> bool {
-        self.role == Role::InputOnly
-            && self
-                .options
-                .get(crate::mic::ONLY_OPTION)
-                .is_some_and(|v| v == "1")
+        self.role == Role::InputOnly && self.options.mic_only
     }
     /// Receive the PC's sound without a display, microphone, app or input.
     pub fn speakers_only(&self) -> bool {
-        self.role == Role::InputOnly && self.options.get("rlSpeakersOnly").is_some_and(|v| v == "1")
+        self.role == Role::InputOnly && self.options.speakers_only
     }
     /// Neither direction of a sound-only session takes ownership of remote input.
     pub fn sound_only(&self) -> bool {
@@ -264,9 +308,7 @@ impl<P, A> Launch<P, A> {
     /// The guest id this launch streams as, when it joined another device's game as a guest
     /// ([`crate::multiclient`]). The host sets it; it removes the option from every request.
     pub fn guest(&self) -> Option<u32> {
-        self.options
-            .get(crate::multiclient::LAUNCH_OPTION)
-            .and_then(|id| id.parse().ok())
+        self.options.guest
     }
     /// The lease an RTSP request at `now` gives this launch.
     pub(super) fn lease(&self, now: Instant) -> Instant {

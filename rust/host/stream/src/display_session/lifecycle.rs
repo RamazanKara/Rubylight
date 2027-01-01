@@ -145,22 +145,12 @@ impl Drop for StreamPreparation {
 
 /// The options of `launch` its display was made with, besides the mode, the choice of display
 /// and the monitor, which [`Ready`] keeps on their own.
-pub(super) fn display_options(launch: &Launch) -> crate::nvhttp::Args {
-    use butterpollo_media_policy::{display_policy, hdr_calibration, screen_change};
-    [
-        "scaleFactor",
-        display_policy::DISPLAY_SCALE_PARAMETER,
-        hdr_calibration::MIN_MILLINITS_PARAMETER,
-        hdr_calibration::PEAK_NITS_PARAMETER,
-        hdr_calibration::MAX_FALL_NITS_PARAMETER,
-        screen_change::LAUNCH_PARAMETER,
-        screen_change::OTHER_PARAMETER,
-        // The app's own display for each client.
-        "uniqueid",
-    ]
-    .into_iter()
-    .filter_map(|key| Some((key.to_owned(), launch.options.get(key)?.clone())))
-    .collect()
+pub(super) fn display_options(launch: &Launch) -> butterpollo_session::session::DisplayRequest {
+    let mut display = launch.options.display.clone();
+    display.host = None;
+    display.virtual_display = None;
+    display.monitor = None;
+    display
 }
 
 fn next_override_generation(current: u64) -> u64 {
@@ -203,7 +193,7 @@ pub struct Ready {
     headless_fallback: bool,
     client_display: Option<HostDisplay>,
     /// What else its launch asked of the display ([`display_options`]).
-    launch_options: crate::nvhttp::Args,
+    launch_options: butterpollo_session::session::DisplayRequest,
     virtual_layout: Option<String>,
     pub(super) exclusive_layout: bool,
     /// What the device or its app chose for the time after the stream
@@ -759,7 +749,9 @@ impl Ready {
 
     /// Recreate an idle display if Pause and play fails after releasing it.
     /// Keep only display choices, never the old session or its resources.
-    pub(crate) fn paused_request(&self) -> (Negotiated, crate::nvhttp::Args) {
+    pub(crate) fn paused_request(
+        &self,
+    ) -> (Negotiated, butterpollo_session::session::DisplayRequest) {
         let (width, height, _, hdr, vrr_low_latency) = self.held_mode();
         let rate = Rate(self.effective_rate.load(Ordering::Acquire));
         let stream = Negotiated {
@@ -771,20 +763,11 @@ impl Ready {
             rate_millihz: rate.0,
             ..Default::default()
         };
-        let mut args = self.launch_options.clone();
-        if let Some(choice) = self.client_display {
-            args.insert(HostDisplay::PARAMETER.into(), choice.name().into());
-        }
-        if self.virtual_mode {
-            args.insert("virtualDisplay".into(), "1".into());
-        }
-        if let Some(name) = &self.launch_monitor.named {
-            args.insert(
-                rubylight_native_api::launch_monitor::LAUNCH_OPTION.into(),
-                name.clone(),
-            );
-        }
-        (stream, args)
+        let mut request = self.launch_options.clone();
+        request.host = self.client_display.map(Ok);
+        request.virtual_display = self.virtual_mode.then_some(true);
+        request.monitor.clone_from(&self.launch_monitor.named);
+        (stream, request)
     }
 
     /// The display's state between two screen changes. None starts while it is held.
@@ -819,7 +802,8 @@ impl Ready {
         let listed = self.screens.screens()?;
         let (width, height, ..) = self.held_mode();
         let named = butterpollo_media_policy::screen_change::launch_screens(
-            &launch.options,
+            launch.options.display.screen_change,
+            launch.options.display.other_screen,
             (width, height),
         )?;
         named
@@ -2155,10 +2139,7 @@ mod monitor_switch_tests {
         let owner = f.session(owner_client, Role::Stream);
 
         let mut guest_launch = f.launch(guest_client, Role::Stream);
-        guest_launch.options.insert(
-            butterpollo_session::multiclient::LAUNCH_OPTION.into(),
-            "1".into(),
-        );
+        guest_launch.options.guest = Some(1);
         let guest = Session::new(guest_launch.clone(), Default::default());
         f.host
             .sessions

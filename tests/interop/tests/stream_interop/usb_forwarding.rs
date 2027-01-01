@@ -2,10 +2,8 @@
 
 use crate::common::{LOADED, Recorder, device, stream, stream_asking};
 use anyhow::{Context, Result};
-use butterpollo_stream::{
-    stream::reconnect_harness::{Harness, until},
-    usb_forward::test_support::FakeVhci,
-};
+use butterpollo_gamestream::reconnect_harness::{Harness, until};
+use butterpollo_stream::usb_forward::test_support::FakeVhci;
 use nightjar_core::{
     control::{ClientMessage, ControlEvent, SendError, ptype},
     http::{HostClient, LaunchRequest},

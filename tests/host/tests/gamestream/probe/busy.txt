@@ -1,0 +1,5 @@
+409 Conflict
+content-type: text/plain; charset=utf-8
+content-length: 39
+
+Stop streaming before testing bandwidth

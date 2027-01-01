@@ -319,7 +319,7 @@ async fn host_control_and_sleep_turned_off_in_the_console_stop_working_for_a_liv
     assert!(at_launch.allows_host_control() && at_launch.allows_sleep());
     let live = f.session(at_launch, Role::Stream);
     let status = |method: &'static str, path: &'static str| {
-        let app = butterpollo_stream::nvhttp::router_with(
+        let app = butterpollo_gamestream::nvhttp::router_with(
             f.host.clone(),
             true,
             Some(butterpollo_web::native_api::router()),

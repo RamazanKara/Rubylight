@@ -2,7 +2,6 @@
 //! through the router: the snapshot, a bitrate step-down and its undo, and
 //! every refusal.
 use super::*;
-use butterpollo_session::multiclient::LAUNCH_OPTION;
 use rubylight_native_api::doctor::{DoctorSnapshot, RemedyId};
 use std::sync::atomic::Ordering;
 
@@ -192,7 +191,7 @@ async fn guests_bodies_and_permissions_are_refused() {
     }
     // The caller plays along as a guest in another device's game.
     let mut launch = s.f.launch(s.client.clone(), Role::Stream);
-    launch.options.insert(LAUNCH_OPTION.into(), "7".into());
+    launch.options.guest = Some(7);
     let guest = Session::new(launch, Default::default());
     guest.set_client_encoder_bitrate(20_000);
     s.host()

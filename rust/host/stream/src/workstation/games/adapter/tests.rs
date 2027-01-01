@@ -56,7 +56,7 @@ impl Test {
     fn launch(&self) -> Launch {
         let mut launch = self.fixture.launch(self.client.clone(), Role::Stream);
         launch.background = Some(true);
-        launch.options.insert("rlTest".into(), "1".into());
+        launch.options.nightjar = true;
         launch
     }
 
@@ -483,11 +483,12 @@ fn a_refusal_opens_nothing_and_touches_no_other_stream() {
     type Change = fn(&Test, &mut Launch);
     let refused: [(Change, Refusal); 6] = [
         (|_, launch| launch.rtsp_encrypted = false, Refusal::Client),
-        (|_, launch| launch.options.clear(), Refusal::Client),
+        (|_, launch| launch.options.nightjar = false, Refusal::Client),
         (
             |_, launch| {
                 let surround = (0x3f_u32 << 16 | 6).to_string();
-                launch.options.insert("surroundAudioInfo".into(), surround);
+                launch.options.surround_audio_info =
+                    crate::stream::audio_encoder::surround_audio_info(&surround);
             },
             Refusal::Surround,
         ),

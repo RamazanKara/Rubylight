@@ -14,6 +14,7 @@ butterpollo-session = { path = "../core/session" }
 butterpollo-win-display = { path = "../windows/display" }
 butterpollo-win-graphics = { path = "../windows/graphics" }
 butterpollo-win-io = { path = "../windows/io" }
+butterpollo-gamestream = { path = "gamestream" }
 butterpollo-stream = { path = "stream" }
 butterpollo-webrtc = { path = "webrtc" }
 butterpollo-web = { path = "web" }

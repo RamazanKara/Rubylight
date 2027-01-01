@@ -1,0 +1,5 @@
+200 OK
+content-type: application/octet-stream
+cache-control: no-store
+
+[random: 65536 bytes]

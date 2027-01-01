@@ -41,7 +41,7 @@ fn merges_disjoint_three_way_edits_and_flags_same_field_collisions() {
             assert_eq!(merged.stream.fps, Some(90));
             assert_eq!(merged.stream.resolution_scale_pct, Some(75));
         }
-        MergeOutcome::Conflict(c) => panic!("unexpected conflict: {c:?}"),
+        other => panic!("expected disjoint edits to merge, got {other:?}"),
     }
 
     // Same field changed differently -> Conflict.
@@ -52,7 +52,7 @@ fn merges_disjoint_three_way_edits_and_flags_same_field_collisions() {
             assert_eq!(c.server_revision, 8);
             assert_eq!(c.conflicting_fields, vec!["stream.fps"]);
         }
-        MergeOutcome::Merged(_) => panic!("expected conflict on fps"),
+        other => panic!("expected conflict on fps, got {other:?}"),
     }
 }
 
@@ -232,4 +232,44 @@ fn a_fresh_snapshot_confirms_only_edits_that_reached_the_pc() {
     assert!(engine.confirm_saved_head());
     assert_eq!(engine.status, SyncStatus::Synced);
     assert!(engine.conflict.is_none() && engine.outbox.is_empty());
+}
+
+#[test]
+fn another_devices_fps_edit_does_not_repeat_an_acknowledged_bitrate_write() {
+    let base = profile(5, 60, 10_000, None);
+    let mut local = profile_to_write(&base);
+    local.stream.bitrate_kbps = Some(35_000);
+    let saved = profile(7, 90, 35_000, None);
+    let snapshot = |profile| HubSnapshot {
+        profiles: vec![profile],
+        ..Default::default()
+    };
+    let mut engine = SyncEngine::default();
+    engine.apply_snapshot_200(snapshot(base), None);
+    engine.queue_put("couch".into(), local, 1);
+    engine.apply_snapshot_200(snapshot(saved.clone()), None);
+    let mut conflict = engine.clone();
+    assert!(engine.confirm_saved_head());
+    assert!(conflict.reconcile_conflict("couch", Some(&saved)).is_none());
+    for confirmed in [engine, conflict] {
+        assert!(confirmed.outbox.is_empty() && confirmed.conflict.is_none());
+        assert_eq!(confirmed.snapshot.unwrap().profiles, [saved.clone()]);
+    }
+}
+
+#[test]
+fn created_profiles_need_a_full_match_after_host_normalization() {
+    let mut saved = profile(1, 60, 10_000, None);
+    let mut local = profile_to_write(&saved);
+    local.name = "  Couch ".into();
+    local.owner_device_uuid = Some("dev-1#screen2".into());
+    assert_eq!(merge_three_way(None, &local, &saved), MergeOutcome::Applied);
+    saved.stream.hdr = Some(true);
+    assert_ne!(merge_three_way(None, &local, &saved), MergeOutcome::Applied);
+    saved.stream.hdr = None;
+    saved.owner_device_uuid = "other".into();
+    assert!(matches!(
+        merge_three_way(None, &local, &saved),
+        MergeOutcome::Conflict(_)
+    ));
 }

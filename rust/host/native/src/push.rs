@@ -55,7 +55,7 @@ async fn change(
         return Ok(());
     }
     // A STATE stream belongs to one screen. Do not mix projections in it.
-    if !active.is_empty() && second_screen != device.peer.second_screen {
+    if !subscribed.is_empty() && second_screen != device.peer.second_screen {
         stream
             .answer(call.method, &json_answer(403, json!({})))
             .await?;

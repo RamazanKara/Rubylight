@@ -10,7 +10,7 @@ use nightjar_core::http::{
     Error, HostClient, HubCoverResult, HubDeleteResult, HubPutResult, HubSnapshotResult,
 };
 use nightjar_policy::hub_sync::{
-    MergeOutcome, OutboxOp, compact_outbox, covers_to_fetch, matches_saved_profile, merge_three_way,
+    MergeOutcome, OutboxOp, compact_outbox, covers_to_fetch, merge_three_way,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -247,14 +247,7 @@ pub fn policy(op: &str, argument: &str) -> String {
                 Err(e) => return err_arg(format!("merge_three_way: {e}")),
             };
             match merge_three_way(args.base.as_ref(), &args.local, &args.remote) {
-                // A lost reply to a rebased PUT can include edits from both devices.
-                MergeOutcome::Merged(ref write)
-                    if matches_saved_profile(write, &args.remote)
-                        && (args.base.is_some()
-                            || matches_saved_profile(&args.local, &args.remote)) =>
-                {
-                    ok_val(json!({"status":"applied"}))
-                }
+                MergeOutcome::Applied => ok_val(json!({"status":"applied"})),
                 MergeOutcome::Merged(write) => ok_val(json!({
                     "status": "merged",
                     "write": write,

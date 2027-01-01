@@ -498,7 +498,14 @@ pub(crate) fn sync_hub_cycle(
                 write,
                 ..
             } => {
-                if !replay_put(client, engine, &id, base_revision, &write) {
+                if !replay_put(
+                    engine,
+                    &id,
+                    base_revision,
+                    write,
+                    |revision, write| client.put_hub_profile(&id, revision, write),
+                    |engine| refresh_snapshot_for_conflict(client, engine),
+                ) {
                     break;
                 }
             }
@@ -575,62 +582,47 @@ fn refresh_snapshot_for_conflict(client: &HostClient, engine: &mut SyncEngine) -
 }
 
 fn replay_put(
-    client: &HostClient,
     engine: &mut SyncEngine,
     id: &str,
-    base_revision: u64,
-    write: &ProfileWrite,
+    mut base_revision: u64,
+    mut write: ProfileWrite,
+    mut put: impl FnMut(&str, &ProfileWrite) -> Result<HubPutResult, HttpError>,
+    mut refresh: impl FnMut(&mut SyncEngine) -> bool,
 ) -> bool {
-    match client.put_hub_profile(id, &base_revision.to_string(), write) {
-        Ok(HubPutResult::Saved { profile, .. }) => {
-            engine.on_put_succeeded(profile);
-            true
-        }
-        Ok(HubPutResult::Conflict { .. }) => {
-            if !refresh_snapshot_for_conflict(client, engine) {
-                return false;
+    let mut retried = false;
+    loop {
+        match put(&base_revision.to_string(), &write) {
+            Ok(HubPutResult::Saved { profile, .. }) => {
+                engine.on_put_succeeded(profile);
+                return true;
             }
-            let remote = engine
-                .snapshot
-                .as_ref()
-                .and_then(|s| s.profiles.iter().find(|p| p.id == id))
-                .cloned();
-            if let Some(OutboxOp::Put {
-                base_revision: new_rev,
-                write: merged,
-                ..
-            }) = engine.reconcile_conflict(id, remote.as_ref())
-            {
-                match client.put_hub_profile(id, &new_rev.to_string(), &merged) {
-                    Ok(HubPutResult::Saved { profile, .. }) => {
-                        engine.on_put_succeeded(profile);
-                        return true;
-                    }
-                    Ok(HubPutResult::Conflict { .. }) => {
-                        if !refresh_snapshot_for_conflict(client, engine) {
-                            return false;
-                        }
-                        let fresh_remote = engine
-                            .snapshot
-                            .as_ref()
-                            .and_then(|s| s.profiles.iter().find(|p| p.id == id))
-                            .cloned();
-                        if engine
-                            .reconcile_conflict(id, fresh_remote.as_ref())
-                            .is_some()
-                        {
-                            engine.on_offline(Some("Profile changed again during sync.".into()));
-                        }
-                        return false;
-                    }
-                    Err(err) => {
-                        return classify_replay_error(engine, &err);
-                    }
-                }
-            }
-            false
+            Err(err) => return classify_replay_error(engine, &err),
+            Ok(HubPutResult::Conflict { .. }) => {}
         }
-        Err(err) => classify_replay_error(engine, &err),
+        if !refresh(engine) {
+            return false;
+        }
+        let remote = engine
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.profiles.iter().find(|p| p.id == id))
+            .cloned();
+        let Some(OutboxOp::Put {
+            base_revision: revision,
+            write: merged,
+            ..
+        }) = engine.reconcile_conflict(id, remote.as_ref())
+        else {
+            // A 409 may confirm the edit. Keep draining unless the player must decide.
+            return engine.conflict.is_none();
+        };
+        if retried {
+            engine.on_offline(Some("Profile changed again during sync.".into()));
+            return false;
+        }
+        retried = true;
+        base_revision = revision;
+        write = merged;
     }
 }
 

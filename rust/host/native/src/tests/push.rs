@@ -293,6 +293,13 @@ async fn idle_pages_only_recheck_changed_grants_and_keep_a_heartbeat_after_right
         receive(&mut state, &mut data).await,
         State::Heartbeat
     ));
+    let other_screen = call(
+        &c,
+        method::SUBSCRIBE,
+        json!({"resources":ids, "second_screen":true}),
+    )
+    .await;
+    assert_eq!(other_screen.status, 403);
     assert_eq!(calls.load(Ordering::Relaxed), 3);
     assert_eq!(rebuilds.load(Ordering::Relaxed), 2);
 }

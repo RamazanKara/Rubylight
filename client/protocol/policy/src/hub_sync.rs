@@ -188,6 +188,8 @@ pub struct ProfileConflict {
     reason = "keeps Merged(ProfileWrite) unboxed beside boxed ProfileConflict"
 )]
 pub enum MergeOutcome {
+    /// The PC already has every local edit, including after a lost reply.
+    Applied,
     Merged(ProfileWrite),
     Conflict(Box<ProfileConflict>),
 }
@@ -213,19 +215,6 @@ pub fn profile_to_write(p: &SyncProfile) -> ProfileWrite {
         stream: p.stream.clone(),
         input_deck_id: p.input_deck_id.clone(),
     }
-}
-
-/// Compare the editable fields. An omitted owner lets the PC supply the default.
-pub fn matches_saved_profile(write: &ProfileWrite, saved: &SyncProfile) -> bool {
-    write.scope == saved.scope
-        && write
-            .owner_device_uuid
-            .as_deref()
-            .is_none_or(|id| id == saved.owner_device_uuid)
-        && write.name == saved.name
-        && write.network_matcher == saved.network_matcher
-        && write.stream == saved.stream
-        && write.input_deck_id == saved.input_deck_id
 }
 
 /// Strips optional weak indicator (`W/`) and surrounding quotes from an HTTP `ETag`.
@@ -377,10 +366,14 @@ impl SyncEngine {
                 OutboxOp::Put {
                     write,
                     base_revision,
+                    base,
                     ..
                 },
                 Some(saved),
-            ) => saved.revision > *base_revision && matches_saved_profile(write, saved),
+            ) => {
+                saved.revision > *base_revision
+                    && merge_three_way(base.as_ref(), write, saved) == MergeOutcome::Applied
+            }
             (OutboxOp::Delete { .. }, None) => true,
             _ => false,
         };
@@ -435,7 +428,8 @@ impl SyncEngine {
     }
 
     /// Reconciles a `409 RevisionConflict` against the freshly fetched `remote` profile.
-    /// Returns `Some(retry_op)` if changes auto-merged cleanly, or `None` if user decision needed.
+    /// Returns a retry only for unapplied, compatible edits. Otherwise check `conflict`
+    /// to distinguish an acknowledged edit from one needing a decision.
     pub fn reconcile_conflict(
         &mut self,
         id: &str,
@@ -444,12 +438,6 @@ impl SyncEngine {
         let idx = self.outbox.iter().position(|op| op.id() == id)?;
         let op = self.outbox[idx].clone();
         match (op, remote) {
-            (OutboxOp::Put { ref write, .. }, Some(saved))
-                if matches_saved_profile(write, saved) =>
-            {
-                self.on_put_succeeded(saved.clone());
-                None
-            }
             (
                 OutboxOp::Put {
                     base,
@@ -459,6 +447,10 @@ impl SyncEngine {
                 },
                 Some(remote_prof),
             ) => match merge_three_way(base.as_ref(), &write, remote_prof) {
+                MergeOutcome::Applied => {
+                    self.on_put_succeeded(remote_prof.clone());
+                    None
+                }
                 MergeOutcome::Merged(merged) => {
                     let next = OutboxOp::Put {
                         id: id.to_string(),

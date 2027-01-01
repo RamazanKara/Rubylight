@@ -157,3 +157,30 @@ impl ServerCertVerifier for HostProof {
             .supported_schemes()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn handshake_without_a_device_certificate_is_rejected() {
+        let (server, mut client) = crate::tests::pair(false);
+        let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(HostProof(None)))
+        .with_no_client_auth();
+        tls.alpn_protocols = vec![ALPN.to_vec()];
+        client.set_default_client_config(ClientConfig::new(Arc::new(
+            QuicClientConfig::try_from(tls).unwrap(),
+        )));
+        let connecting = client
+            .connect(server.local_addr().unwrap(), "localhost")
+            .unwrap();
+        let (host, _client) =
+            tokio::join!(async { server.accept().await.unwrap().await }, connecting);
+        assert!(host.is_err());
+    }
+}

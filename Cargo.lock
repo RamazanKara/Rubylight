@@ -684,6 +684,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "butterpollo-native"
+version = "8.3.1"
+dependencies = [
+ "anyhow",
+ "axum",
+ "butterpollo-crypto",
+ "butterpollo-session",
+ "butterpollo-stream",
+ "butterpollo-web",
+ "hex",
+ "rand 0.8.8",
+ "rubylight-native",
+ "rubylight-protocol",
+ "rustls-pemfile",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tower",
+]
+
+[[package]]
 name = "butterpollo-probes"
 version = "8.3.1"
 dependencies = [
@@ -4080,6 +4102,18 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rubylight-native"
+version = "0.1.0"
+dependencies = [
+ "quinn",
+ "rubylight-protocol",
+ "rustls",
+ "serde",
+ "tokio",
+ "x509-parser",
 ]
 
 [[package]]

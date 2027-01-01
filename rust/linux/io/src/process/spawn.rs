@@ -223,6 +223,15 @@ impl Process {
                 // The host's thread may run above normal priority; a game must not inherit it.
                 libc::setpriority(libc::PRIO_PROCESS, 0, 0);
                 crate::sched::restore_child_limit();
+                // Mark every inherited fd above stderr close-on-exec (CLOSE_RANGE_CLOEXEC = 1 << 2);
+                // ignore ENOSYS/EINVAL on older kernels. Async-signal-safe single syscall.
+                const CLOSE_RANGE_CLOEXEC: libc::c_uint = 1 << 2;
+                let _ = libc::syscall(
+                    libc::SYS_close_range,
+                    3 as libc::c_uint,
+                    libc::c_uint::MAX,
+                    CLOSE_RANGE_CLOEXEC,
+                );
                 Ok(())
             });
         }

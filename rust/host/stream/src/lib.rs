@@ -24,6 +24,7 @@ pub mod game_updates;
 #[cfg_attr(target_os = "macos", path = "gamepad_driver/macos.rs")]
 pub mod gamepad_driver;
 pub mod gamescope;
+pub mod hooks;
 pub mod host_warnings;
 pub mod hub_store;
 mod idle_memory;

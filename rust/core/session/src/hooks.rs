@@ -72,6 +72,10 @@ pub struct HookEntry {
     pub filter: Option<HookFilter>,
     /// Local command line to execute as the signed-in user.
     pub run: String,
+    /// When `false` (default), `run` is split into argv and executed directly
+    /// with no shell. Set `true` only when shell features are explicitly needed.
+    #[serde(default)]
+    pub shell: bool,
     /// Plain reason shown on the player's screen while holding a launch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -168,6 +172,44 @@ impl HookEntry {
         sanitize_reason(self.reason.as_deref())
     }
 
+    /// Short human-facing name for the hook (its `id`, else executable basename).
+    pub fn display_name(&self, index: usize) -> String {
+        if let Some(id) = self.id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let clean: String = id.chars().filter(|c| !c.is_control()).collect();
+            if !clean.is_empty() {
+                return clean;
+            }
+        }
+        let first = self
+            .run
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .trim_matches(['"', '\'']);
+        let base = first.rsplit(['/', '\\']).next().unwrap_or(first);
+        if base.is_empty() {
+            format!("hook {}", index + 1)
+        } else {
+            base.to_owned()
+        }
+    }
+
+    /// Waiting text shown on the player's screen while this hook holds a launch,
+    /// naming the hook and (when set) its reason.
+    pub fn waiting_message(&self, index: usize) -> String {
+        let name = self.display_name(index);
+        let text = match self
+            .reason
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(reason) => format!("Waiting for {name}: {reason}"),
+            None => format!("Waiting for {name}."),
+        };
+        sanitize_reason(Some(&text))
+    }
+
     /// Log-safe command label: executable basename plus a short hash, never arguments.
     pub fn log_label(&self) -> String {
         cmd_label(&self.run)
@@ -195,6 +237,11 @@ impl HooksConfig {
             }
             if h.run.len() > MAX_COMMAND_BYTES || h.run.contains('\0') {
                 return Err(at("`run` is too long or contains a NUL byte"));
+            }
+            if !h.shell
+                && let Err(msg) = split_command_line(&h.run)
+            {
+                return Err(at(&msg));
             }
             if let Some(secs) = h.timeout_s {
                 let max = if h.hold {
@@ -293,6 +340,70 @@ pub fn cmd_label(cmd: &str) -> String {
     format!("{label} #{hash:08x}")
 }
 
+/// Splits a direct-exec (`shell: false`) command line into `(program, args)`.
+///
+/// Supports ASCII whitespace separation, single quotes (literal), and double
+/// quotes (with `\"` and `\\` escapes). Rejects empty commands and unclosed quotes.
+pub fn split_command_line(cmd: &str) -> Result<(String, Vec<String>), String> {
+    let mut parts = Vec::new();
+    let mut cur = String::new();
+    let mut in_token = false;
+    let mut quote: Option<char> = None;
+    let mut chars = cmd.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match quote {
+            Some('\'') => {
+                if ch == '\'' {
+                    quote = None;
+                } else {
+                    cur.push(ch);
+                }
+            }
+            Some('"') => match ch {
+                '"' => quote = None,
+                '\\' => {
+                    if let Some(&next) = chars.peek()
+                        && matches!(next, '"' | '\\')
+                    {
+                        cur.push(chars.next().unwrap());
+                    } else {
+                        cur.push('\\');
+                    }
+                }
+                other => cur.push(other),
+            },
+            None => match ch {
+                '\'' | '"' => {
+                    quote = Some(ch);
+                    in_token = true;
+                }
+                c if c.is_ascii_whitespace() => {
+                    if in_token {
+                        parts.push(std::mem::take(&mut cur));
+                        in_token = false;
+                    }
+                }
+                other => {
+                    cur.push(other);
+                    in_token = true;
+                }
+            },
+            Some(_) => unreachable!(),
+        }
+    }
+    if quote.is_some() {
+        return Err("`run` has an unclosed quote".into());
+    }
+    if in_token {
+        parts.push(cur);
+    }
+    let mut iter = parts.into_iter();
+    let Some(program) = iter.next().filter(|p| !p.is_empty()) else {
+        return Err("`run` must name an executable".into());
+    };
+    Ok((program, iter.collect()))
+}
+
 fn sanitize_reason(raw: Option<&str>) -> String {
     let cleaned: String = raw
         .unwrap_or_default()
@@ -373,8 +484,31 @@ impl ConcurrencyGate {
             .map(|_| HookPermit { gate: self })
     }
 
+    /// Acquires one owned slot suitable for moving into a worker thread.
+    pub fn try_acquire_owned(self: &std::sync::Arc<Self>) -> Option<OwnedHookPermit> {
+        self.active
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                (n < self.limit).then_some(n + 1)
+            })
+            .ok()
+            .map(|_| OwnedHookPermit {
+                gate: std::sync::Arc::clone(self),
+            })
+    }
+
     pub fn active(&self) -> usize {
         self.active.load(Ordering::Acquire)
+    }
+}
+
+/// Owned RAII permit released when a background observer hook thread exits.
+pub struct OwnedHookPermit {
+    gate: std::sync::Arc<ConcurrencyGate>,
+}
+
+impl Drop for OwnedHookPermit {
+    fn drop(&mut self) {
+        self.gate.active.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -680,6 +814,7 @@ mod tests {
                     disabled: false,
                     filter: None,
                     run: "echo hi".into(),
+                    shell: false,
                     reason: None,
                     timeout_s: None,
                     debounce_ms: 0,
@@ -689,6 +824,41 @@ mod tests {
                 .collect(),
         };
         assert!(too_many.validate().is_err());
+    }
+
+    #[test]
+    fn split_command_line_and_waiting_message_behave() {
+        let (prog, args) =
+            split_command_line(r#""/opt/my tool/avr" --input 'HDMI 2' "a \"b\"""#).unwrap();
+        assert_eq!(prog, "/opt/my tool/avr");
+        assert_eq!(args, vec!["--input", "HDMI 2", r#"a "b""#]);
+        assert!(split_command_line("   ").is_err());
+        assert!(split_command_line(r#"/bin/foo "unclosed"#).is_err());
+
+        let entry = HookEntry {
+            id: Some("avr".into()),
+            on: "game.launching".into(),
+            disabled: false,
+            filter: None,
+            run: "/usr/bin/avr".into(),
+            shell: false,
+            reason: Some("Switching input".into()),
+            timeout_s: None,
+            debounce_ms: 0,
+            hold: true,
+            elevated: false,
+        };
+        assert!(!entry.shell);
+        assert_eq!(entry.waiting_message(0), "Waiting for avr: Switching input");
+        assert_eq!(
+            HookEntry {
+                id: None,
+                reason: None,
+                ..entry.clone()
+            }
+            .waiting_message(0),
+            "Waiting for avr."
+        );
     }
 
     #[test]
@@ -888,6 +1058,7 @@ mod tests {
             disabled: false,
             filter: None,
             run: "avr".into(),
+            shell: false,
             reason: Some(format!("ok\r\n{}", "é".repeat(200))),
             timeout_s: None,
             debounce_ms: 0,

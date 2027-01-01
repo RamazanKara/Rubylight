@@ -22,14 +22,10 @@
 
 #define DRIVER_NAME "rubylight-vdisplay"
 
-/* Some atomic clients infer cursor support for the whole card from any
- * cursor plane, even one on a disconnected CRTC. Require the virtual
- * cursor opt-in before exposing those planes to atomic clients.
- */
-bool rvd_cursor_hotspot = true;
+bool rvd_cursor_hotspot;
 module_param_named(cursor_hotspot, rvd_cursor_hotspot, bool, 0444);
 MODULE_PARM_DESC(cursor_hotspot,
-	"Give cursor planes hotspot properties. Hides them from compositors that do not know those (default: yes)");
+	"Give cursor planes hotspot properties. Hides them from compositors that do not know those (default: no)");
 
 bool rvd_linear_only;
 module_param_named(linear_only, rvd_linear_only, bool, 0444);

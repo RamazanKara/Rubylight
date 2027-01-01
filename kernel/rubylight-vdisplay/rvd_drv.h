@@ -2,8 +2,8 @@
 /*
  * Rubylight virtual display: internal declarations.
  *
- * One DRM device exists while the module is bound. It has fixed pipelines
- * (rvd_slot: primary, optional cursor, CRTC, encoder, connector). A
+ * One DRM device exists while the module is bound. It has RVD_SLOTS fixed
+ * pipelines (rvd_slot: primary and cursor plane, CRTC, encoder, connector). A
  * display (rvd_display) is the monitor userspace plugged into a slot, and lives
  * as long as its file, its grace period or an ioctl needs it.
  *
@@ -56,9 +56,7 @@
 
 #define RVD_VERSION		"1.0.1"
 
-#define RVD_SLOTS		16
-#define RVD_PIPELINES		(RVD_SLOTS + 8)
-#define RVD_KMS_FLAGS		(RVD_DISPLAY_CURSOR | RVD_DISPLAY_COLOR)
+#define RVD_SLOTS		16	/* DRM allows 32 planes: two per slot */
 #define RVD_MAX_MODES		64
 #define RVD_MAX_EDID		(8 * 128)
 #define RVD_MAX_HELD		8
@@ -226,8 +224,7 @@ struct rvd_plane {
 
 struct rvd_slot {
 	struct rvd_device *rvd;
-	u32 index;		/* userspace slot, shared by its alternative pipelines */
-	u32 kms_flags;
+	u32 index;
 	struct drm_plane *primary;
 	struct drm_plane *cursor;
 	struct drm_crtc crtc;
@@ -295,6 +292,7 @@ struct rvd_display {
 
 	/* Read without a lock. */
 	u32 flags;
+	bool cursor_disabled;	/* consumer explicitly turned off the cursor plane */
 	u32 grace_ms;
 	u32 hold_vblanks;
 	u32 vrr_min_mhz;
@@ -330,7 +328,7 @@ struct rvd_device {
 	struct list_head users;
 	struct workqueue_struct *commits;
 	struct workqueue_struct *grace;
-	struct rvd_slot slots[RVD_PIPELINES];
+	struct rvd_slot slots[RVD_SLOTS];
 };
 
 #define to_rvd(dev) container_of(dev, struct rvd_device, drm)

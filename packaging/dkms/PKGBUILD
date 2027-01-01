@@ -3,7 +3,7 @@
 pkgname=rubylight-vdisplay-dkms
 pkgver=$(awk -F'"' '/^#define RVD_VERSION[[:space:]]/ {print $2}' "$startdir/../../kernel/rubylight-vdisplay/rvd_drv.h")
 # Also of the .deb (package-deb.sh). Raise it with every change to the driver or its packaging.
-pkgrel=4
+pkgrel=5
 pkgdesc='Virtual displays for streaming: DRM/KMS driver of the Rubylight host (DKMS)'
 arch=(any)
 url='https://github.com/RamazanKara/Rubylight'

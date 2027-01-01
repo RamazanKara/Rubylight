@@ -67,7 +67,6 @@ static void setup_flags(struct setup *s, uint32_t width, uint32_t height, uint32
 	s->fd = create(&s->in);
 	CHECK(s->fd >= 0);
 	EQ(comp_open(&s->c, s->in.connector_id, s->in.crtc_id), 0);
-	EQ(!!s->c.cursor, !!(flags & RVD_DISPLAY_CURSOR));
 	CHECK(comp_probe(&s->c));
 }
 
@@ -652,50 +651,6 @@ static void t_damage(void)
 	teardown(&s);
 }
 
-/* A compositor can commit its first frame without trying an unsupported plane or LUT. */
-static void t_pipeline(void)
-{
-	const uint32_t flags[] = { 0, RVD_DISPLAY_CURSOR, RVD_DISPLAY_COLOR,
-				   RVD_DISPLAY_CURSOR | RVD_DISPLAY_COLOR, RVD_DISPLAY_HDR };
-	const char *props[] = { "DEGAMMA_LUT", "DEGAMMA_LUT_SIZE", "CTM",
-				"GAMMA_LUT", "GAMMA_LUT_SIZE" };
-	struct setup s;
-
-	/* Some clients decide whether to draw a pointer once for the whole card. */
-	if (driver_info().features & RVD_FEATURE_CURSOR_HOTSPOT) {
-		int fd = open_card();
-		drmModePlaneResPtr planes;
-
-		CHECK(fd >= 0);
-		EQ(drmSetClientCap(fd, DRM_CLIENT_CAP_ATOMIC, 1), 0);
-		planes = drmModeGetPlaneResources(fd);
-		CHECK(planes && planes->count_planes);
-		for (uint32_t i = 0; i < planes->count_planes; i++)
-			EQ(prop_value(fd, planes->planes[i], DRM_MODE_OBJECT_PLANE, "type"),
-			   DRM_PLANE_TYPE_PRIMARY);
-		drmModeFreePlaneResources(planes);
-		close(fd);
-	}
-
-	for (int i = 0; i < ARRAY_LEN(flags); i++) {
-		bool color = flags[i] & RVD_DISPLAY_COLOR;
-		drmModeCrtcPtr crtc;
-
-		setup_flags(&s, 640, 480, 60, 1, flags[i]);
-		crtc = drmModeGetCrtc(s.c.fd, s.c.crtc);
-		CHECK(crtc);
-		EQ(!!crtc->gamma_size, color);
-		drmModeFreeCrtc(crtc);
-		for (int j = 0; j < ARRAY_LEN(props); j++)
-			EQ(!!prop_id(s.c.fd, s.c.crtc, DRM_MODE_OBJECT_CRTC, props[j], NULL), color);
-		light(&s, DRM_FORMAT_XRGB8888);
-		expect_picture(s.fd, &s.b[0], 1);
-		EQ(comp_flip(&s.c, s.b[1].fb), 0);
-		expect_picture(s.fd, &s.b[1], 2);
-		teardown(&s);
-	}
-}
-
 /* Cursor */
 
 static int cursor_commit(struct setup *s, const struct buffer *b, int x, int y, uint32_t flags)
@@ -708,6 +663,72 @@ static int cursor_commit(struct setup *s, const struct buffer *b, int x, int y, 
 	ret = commit(&s->c, req, flags);
 	drmModeAtomicFree(req);
 	return ret;
+}
+
+/* Mutter can light the desktop and set a cursor before the host starts capture. */
+static void t_first_cursor(void)
+{
+	struct rvd_configure cfg = { .mask = RVD_CONFIGURE_FLAGS, .flags = RVD_DISPLAY_CURSOR };
+	uint8_t pixels[32 * 32 * 4];
+	struct rvd_cursor cur = { .image_ptr = PTR(pixels), .image_len = sizeof(pixels) };
+	struct drm_color_lut lut[1024] = {};
+	uint32_t gamma;
+	drmModeAtomicReqPtr req;
+	struct setup s;
+
+	setup_flags(&s, 640, 480, 60, 1, 0);
+	EQ(buffer_new(s.c.fd, &s.b[0], 640, 480, DRM_FORMAT_XRGB8888), 0);
+	EQ(buffer_new(s.c.fd, &s.b[1], 32, 32, DRM_FORMAT_ARGB8888), 0);
+	buffer_fill(&s.b[0], 1);
+	buffer_fill(&s.b[1], 2);
+	for (int i = 0; i < ARRAY_LEN(lut); i++)
+		lut[i].red = lut[i].green = lut[i].blue = i * 65535 / (ARRAY_LEN(lut) - 1);
+	EQ(drmModeCreatePropertyBlob(s.c.fd, lut, sizeof(lut), &gamma), 0);
+	req = modeset_req(&s.c, &s.b[0]);
+	crtc_add(&s.c, req, "GAMMA_LUT", gamma);
+	plane_set(&s.c, req, s.c.cursor, s.b[1].fb, 0, 0, 32, 32, 100, 200, 32, 32);
+	EQ(commit(&s.c, req, DRM_MODE_ATOMIC_ALLOW_MODESET), 0);
+	drmModeAtomicFree(req);
+	expect_picture(s.fd, &s.b[0], 1);
+	EQ(state(s.fd).display_flags, 0);
+	EQ(wait_fd(s.fd, POLLPRI, 0), 0);
+
+	/* No further update from the compositor is needed to get the image. */
+	EQ(xioctl(s.fd, RVD_IOC_CONFIGURE, &cfg), 0);
+	EQ(state(s.fd).display_flags, RVD_DISPLAY_CURSOR);
+	CHECK(wait_fd(s.fd, POLLPRI, 0) & POLLPRI);
+	EQ(xioctl(s.fd, RVD_IOC_CURSOR, &cur), 0);
+	EQ(cur.visible, 1);
+	EQ(cur.x, 100);
+	EQ(cur.y, 200);
+	EQ(cur.image_len, sizeof(pixels));
+	EQ(cur.pitch, 32 * 4);
+	for (int i = 0; i < sizeof(pixels); i++)
+		EQ(pixels[i], pattern(2, i / cur.pitch * s.b[1].pitch + i % cur.pitch));
+	EQ(wait_fd(s.fd, POLLPRI, 0), 0);
+	/* A non-neutral ramp still needs a consumer that applies it. */
+	lut[512].green = 0;
+	EQ(drmModeCreatePropertyBlob(s.c.fd, lut, sizeof(lut), &gamma), 0);
+	req = drmModeAtomicAlloc();
+	crtc_add(&s.c, req, "GAMMA_LUT", gamma);
+	EQ(commit(&s.c, req, DRM_MODE_ATOMIC_TEST_ONLY), -EINVAL);
+	drmModeAtomicFree(req);
+
+	/* Turn off both planes with the CRTC. The next desktop has no cursor. */
+	req = drmModeAtomicAlloc();
+	conn_add(&s.c, req, "CRTC_ID", 0);
+	crtc_add(&s.c, req, "MODE_ID", 0);
+	crtc_add(&s.c, req, "ACTIVE", 0);
+	plane_set(&s.c, req, s.c.primary, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+	plane_set(&s.c, req, s.c.cursor, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+	EQ(commit(&s.c, req, DRM_MODE_ATOMIC_ALLOW_MODESET), 0);
+	drmModeAtomicFree(req);
+	EQ(comp_modeset(&s.c, &s.b[0]), 0);
+	cur = (struct rvd_cursor){};
+	EQ(xioctl(s.fd, RVD_IOC_CURSOR, &cur), 0);
+	EQ(cur.visible, 0);
+	EQ(cur.image_serial, 0);
+	teardown(&s);
 }
 
 static void t_cursor(void)
@@ -911,13 +932,8 @@ static void t_color(void)
 
 	for (int i = 0; i < 1024; i++)
 		lut[i] = (struct drm_color_lut){ .red = i, .green = 2 * i, .blue = 65535 - i };
-	setup_flags(&s, 640, 480, 240, 1, RVD_DISPLAY_COLOR);
-	light(&s, DRM_FORMAT_XRGB8888);
+	setup_lit(&s, 640, 480, 240);
 	EQ(acquire(s.fd, 0, &a), 0);
-	/* A consumer may stop applying colour while the monitor stays plugged in. */
-	cfg.flags = 0;
-	EQ(xioctl(s.fd, RVD_IOC_CONFIGURE, &cfg), 0);
-	cfg.flags = RVD_DISPLAY_COLOR;
 	drmModeCreatePropertyBlob(s.c.fd, lut, sizeof(lut), &blob_lut);
 	drmModeCreatePropertyBlob(s.c.fd, &ctm, sizeof(ctm), &blob_ctm);
 	crtc_add(&s.c, req, "GAMMA_LUT", blob_lut);
@@ -1166,59 +1182,6 @@ static void t_grace(void)
 	in.create_flags = 0;
 	fd = create(&in);
 	EQ(xioctl(fd, RVD_IOC_DESTROY, NULL), 0);
-	close(fd);
-	EQ(display_count(), 0);
-}
-
-/* Changing the consumer in grace cannot leak its plane into a plain display. */
-static void t_pipeline_grace(void)
-{
-	struct rvd_mode m = mode(640, 480, 60, 1);
-	struct rvd_configure cfg = { .mask = RVD_CONFIGURE_FLAGS, .flags = RVD_DISPLAY_CURSOR };
-	struct rvd_create in, plain;
-	struct rvd_list_entry entry;
-	struct rvd_list list = { .entries_ptr = PTR(&entry), .count = 1,
-				 .entry_size = sizeof(entry) };
-	struct comp c;
-	int fd;
-
-	create_init(&in, &m, 1);
-	identity(&in, 5);
-	in.grace_ms = 60000;
-	fd = create(&in);
-	CHECK(fd >= 0);
-	EQ(comp_open(&c, in.connector_id, in.crtc_id), 0);
-	CHECK(c.cursor);
-	comp_close(&c);
-	create_init(&plain, &m, 1);
-	plain.flags = 0;
-	plain.create_flags = RVD_CREATE_EXACT_SLOT;
-	plain.slot = in.assigned_slot;
-	EQ(create(&plain), -EBUSY);
-	close(fd);
-	EQ(create(&plain), -EBUSY);
-	identity(&plain, 5);
-	plain.grace_ms = 60000;
-	fd = create(&plain);
-	CHECK(fd >= 0);
-	EQ(plain.reattached, 0);
-	EQ(plain.assigned_slot, in.assigned_slot);
-	CHECK(plain.connector_id != in.connector_id);
-	EQ(comp_open(&c, plain.connector_id, plain.crtc_id), 0);
-	EQ(c.cursor, 0);
-	EQ(xioctl(control, RVD_IOC_LIST, &list), 0);
-	EQ(list.count, 1);
-	EQ(entry.connector_id, plain.connector_id);
-	EQ(entry.slot, plain.assigned_slot);
-	comp_close(&c);
-	/* Capture can ask for the pointer after the compositor has lit the display. */
-	EQ(xioctl(fd, RVD_IOC_CONFIGURE, &cfg), 0);
-	close(fd);
-	plain.grace_ms = 0;
-	fd = create(&plain);
-	CHECK(fd >= 0);
-	EQ(plain.reattached, 1);
-	EQ(plain.connector_id, entry.connector_id);
 	close(fd);
 	EQ(display_count(), 0);
 }
@@ -2129,7 +2092,7 @@ static void t_crc(void)
 			((uint32_t *)rotated.map)[(239 - y) * rotated.pitch / 4 + 319 - x] = px;
 		}
 	snprintf(path, sizeof(path), "/sys/kernel/debug/dri/%u/crtc-%u/crc/data",
-		 driver_info().drm_minor, s.in.assigned_slot - 1);
+		 driver_info().drm_minor, s.c.crtc_index);
 	f = open(path, O_RDONLY);
 	if (f < 0)
 		skip("no %s", path);
@@ -2196,7 +2159,7 @@ static void t_unbind(void)
 
 /* Random */
 
-static uint64_t rng = 88172645463325252ull;
+static _Thread_local uint64_t rng = 88172645463325252ull;
 
 static uint64_t rnd(void)
 {
@@ -2239,6 +2202,8 @@ static void *fuzz(void *arg)
 	static const uint32_t control_cmds[] = { RVD_IOC_INFO, RVD_IOC_CREATE, RVD_IOC_LIST };
 	struct rvd_mode *page;
 	union {
+		/* Even a completely random command may return _IOC_SIZE(cmd) bytes. */
+		uint8_t bytes[1U << _IOC_SIZEBITS];
 		uint32_t u32[256];
 		uint64_t u64[128];
 		struct rvd_create create;
@@ -2246,6 +2211,8 @@ static void *fuzz(void *arg)
 		struct rvd_release release;
 	} data;
 
+	if (!f->flips)
+		rng ^= 0x9e3779b97f4a7c15ull; /* A different seed for each thread. */
 	page = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	mprotect((char *)page + 4096, 4096, PROT_NONE);
 	while (now_ns() < f->end) {
@@ -2276,7 +2243,7 @@ static void *fuzz(void *arg)
 				data.u32[rnd() % (size / 4)] = v;
 		}
 		if (rnd() % 16 == 0)
-			cmd = _IOC(_IOC_DIR(cmd), RVD_IOC_MAGIC, _IOC_NR(cmd), rnd() % sizeof(data));
+			cmd = _IOC(_IOC_DIR(cmd), RVD_IOC_MAGIC, _IOC_NR(cmd), rnd() % sizeof(data.u32));
 		if (rnd() % 64 == 0)
 			cmd = rnd();
 		ret = xioctl(on_control ? control : s->fd, cmd, &data);
@@ -2536,7 +2503,7 @@ static const struct {
 	{ "newest-wins", t_newest_wins },
 	{ "overrun", t_overrun },
 	{ "damage", t_damage },
-	{ "pipeline", t_pipeline },
+	{ "first-cursor", t_first_cursor },
 	{ "cursor", t_cursor },
 	{ "hdr", t_hdr },
 	{ "color", t_color },
@@ -2545,7 +2512,6 @@ static const struct {
 	{ "change-events", t_change_events },
 	{ "identity", t_identity },
 	{ "grace", t_grace },
-	{ "pipeline-grace", t_pipeline_grace },
 	{ "pool", t_pool },
 	{ "user-limits", t_user_limits },
 	{ "owner-death", t_owner_death },

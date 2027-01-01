@@ -79,7 +79,7 @@ struct buffer {
 
 struct comp {
 	int fd;
-	uint32_t connector, crtc, primary, cursor;
+	uint32_t connector, crtc, crtc_index, primary, cursor;
 	drmModeModeInfo mode;
 	uint32_t mode_blob;
 	uint32_t vblank;	/* of the last flip event */
@@ -181,6 +181,9 @@ static inline int comp_open(struct comp *c, uint32_t connector, uint32_t crtc)
 		if (res->crtcs[i] == crtc)
 			index = i;
 	drmModeFreeResources(res);
+	if (index < 0)
+		return -ENOENT;
+	c->crtc_index = index;
 	planes = drmModeGetPlaneResources(c->fd);
 	for (uint32_t i = 0; i < planes->count_planes; i++) {
 		drmModePlanePtr plane = drmModeGetPlane(c->fd, planes->planes[i]);
@@ -196,7 +199,7 @@ static inline int comp_open(struct comp *c, uint32_t connector, uint32_t crtc)
 		drmModeFreePlane(plane);
 	}
 	drmModeFreePlaneResources(planes);
-	return c->primary ? 0 : -ENOENT;
+	return c->primary && c->cursor ? 0 : -ENOENT;
 }
 
 static inline void comp_close(struct comp *c)
@@ -359,11 +362,9 @@ static inline drmModeAtomicReqPtr modeset_req(struct comp *c, const struct buffe
 	/* Properties outlive whoever set them. */
 	plane_add(c, req, c->primary, "rotation", DRM_MODE_ROTATE_0);
 	crtc_add(c, req, "VRR_ENABLED", 0);
-	if (prop_id(c->fd, c->crtc, DRM_MODE_OBJECT_CRTC, "GAMMA_LUT", NULL)) {
-		crtc_add(c, req, "DEGAMMA_LUT", 0);
-		crtc_add(c, req, "CTM", 0);
-		crtc_add(c, req, "GAMMA_LUT", 0);
-	}
+	crtc_add(c, req, "DEGAMMA_LUT", 0);
+	crtc_add(c, req, "CTM", 0);
+	crtc_add(c, req, "GAMMA_LUT", 0);
 	return req;
 }
 

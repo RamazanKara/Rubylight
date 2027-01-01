@@ -119,6 +119,12 @@ impl Host {
         config: &Config,
         stream: &Negotiated,
     ) -> Result<Option<String>> {
+        // The reconnect harness supplies encoded pictures and no real
+        // display. Never ask a graphics driver to probe that fixture.
+        #[cfg(any(test, feature = "test-support"))]
+        if self.reconnect_fixture().is_some() {
+            return Ok(None);
+        }
         if stream.codec > 2
             || stream.chroma_packing != 0
             || launch.role == butterpollo_session::session::Role::InputOnly

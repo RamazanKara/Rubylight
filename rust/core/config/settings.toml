@@ -1112,7 +1112,7 @@ label = "Nightjar's own connection"
 description = "Let Nightjar receive changes while the PC page is open. Leave this off if your network blocks the additional UDP port."
 control = { kind = "toggle" }
 rust_accessor = { kind = "bool", method = "native_connection", doc = "Whether to start Nightjar's own listener once the host supports it." }
-doc_summary = "Reserved for Nightjar. The host does not open this port yet."
+doc_hidden = true
 
 [[setting]]
 key = "port"

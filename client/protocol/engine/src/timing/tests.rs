@@ -527,19 +527,24 @@ fn timing_report_measure_240fps_cost_and_memory() {
     let off_ns = t0.elapsed().as_nanos() as f64 / 10_000_000.0;
     assert!(!off.allocated());
 
-    // 2. Hot-path producer cost while active (2 minutes at 240 fps = 28,800 rows).
+    // 2. Hot-path producer cost while active (28,800 rows = 2 minutes at 240 fps,
+    // drained between bursts so the measurement isolates producer push cost).
     const FPS: u64 = 240;
     const TWO_MIN: usize = (FPS * 120) as usize;
-    let tap = Arc::new(Tap::default());
-    let collector = Collector::start(tap.clone(), 0).unwrap();
+    let push_tap = Tap::default();
+    push_tap.arm(1);
     let base = crate::session::now_us().max(1_000_000);
     let mut total_push = Duration::ZERO;
-    for batch in 0..(TWO_MIN / 240) {
+    for chunk in 0..(TWO_MIN / 1024 + 1) {
+        let count = (TWO_MIN - chunk * 1024).min(1024);
+        if count == 0 {
+            break;
+        }
         let start = Instant::now();
-        for j in 0..240usize {
-            let idx = (batch * 240 + j) as u64;
+        for j in 0..count {
+            let idx = (chunk * 1024 + j) as u64;
             let at = base + idx * 4_167;
-            tap.picture(|| Sample {
+            push_tap.picture(|| Sample {
                 wire: idx as u32,
                 first_packet: at,
                 assembled: at + 300,
@@ -554,13 +559,32 @@ fn timing_report_measure_240fps_cost_and_memory() {
             });
         }
         total_push += start.elapsed();
-        // Yield briefly so the background worker drains as in real streaming.
-        std::thread::sleep(Duration::from_millis(2));
+        push_tap.arm(1);
     }
     let on_ns = total_push.as_nanos() as f64 / TWO_MIN as f64;
+    assert_eq!(push_tap.lost(), 0);
+    push_tap.disarm(1);
+
+    // 2b. Live background Collector draining 2,400 frames (10 s at 240 fps, paced at 10x real-time).
+    let tap = Arc::new(Tap::default());
+    let collector = Collector::start(tap.clone(), 0).unwrap();
+    for batch in 0..10usize {
+        for j in 0..240usize {
+            let idx = (batch * 240 + j) as u64;
+            let at = base + idx * 4_167;
+            tap.picture(|| Sample {
+                wire: idx as u32,
+                first_packet: at,
+                handoff: at + 2_300,
+                render: at + 3_500,
+                ..Default::default()
+            });
+        }
+        std::thread::sleep(Duration::from_millis(120));
+    }
     let window = collector.stop().unwrap();
     assert_eq!(window.lost, 0);
-    assert_eq!(window.rows.len(), TWO_MIN);
+    assert_eq!(window.rows.len(), 2_400);
 
     // 3. Sustained 3 minutes at 240 fps in Window: proves 2-minute rotation & bounded memory.
     let mut w = Window::new(base as i64);

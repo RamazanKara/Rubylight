@@ -112,6 +112,9 @@ impl ModeReportState {
         }
         // The advice for a single monitor would lead away from the cause.
         if self.kept_on && self.switched_off.is_none() {
+            #[cfg(target_os = "macos")]
+            self.warnings.set("display_kept_on", "A monitor kept coming back on. To avoid interrupting the stream, Rubylight has stopped trying to turn it off. Local screens may be visible. Check the monitor’s standby and input settings or choose Extend.");
+            #[cfg(not(target_os = "macos"))]
             self.warnings.set("display_kept_on", "Windows kept switching a monitor back on during the stream, so it stays on until the stream ends. A monitor that loses its signal in standby or scans its inputs (Auto Scan) reconnects like this; turn that off on the monitor, or use the Extended layout.");
         } else {
             self.warnings.clear("display_kept_on");
@@ -249,9 +252,15 @@ impl ModeReport {
     }
     /// The layout leaves a display that keeps coming back on for the rest of the stream.
     pub(super) fn keep_on(&self) {
+        self.set_kept_on(true);
+    }
+
+    pub(super) fn set_kept_on(&self, kept: bool) {
         let mut state = self.0.lock().unwrap();
-        state.kept_on = true;
-        state.report();
+        if state.kept_on != kept {
+            state.kept_on = kept;
+            state.report();
+        }
     }
     /// Something keeps switching the stream's display off. `exclusive`: the layout had turned the
     /// monitors off, which stay on now.

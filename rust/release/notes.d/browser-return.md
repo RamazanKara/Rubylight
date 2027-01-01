@@ -1,0 +1,1 @@
+- **Return to your second desktop in the browser.** Reload the page or reopen it in the same browser after a break. Your code still works only once, and your visit keeps its original end time. After 30 seconds away, you need approval on the PC again to take control. Choose **Leave** to finish your visit.

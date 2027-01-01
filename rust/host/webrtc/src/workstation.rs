@@ -216,6 +216,15 @@ impl BrowserPeers for Peers {
         }
         Ok(None)
     }
+    fn ready(&self, visit: u64) -> bool {
+        self.visits.lock().is_ok_and(|peers| {
+            peers.get(&visit).is_some_and(|p| {
+                p.ready.load(Ordering::Acquire)
+                    && p.session.connected.load(Ordering::Acquire)
+                    && (p.session.current)()
+            })
+        })
+    }
     fn alive(&self, visit: u64) -> bool {
         self.visits.lock().is_ok_and(|peers| {
             peers.get(&visit).is_some_and(|p| {

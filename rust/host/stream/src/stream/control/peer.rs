@@ -444,7 +444,7 @@ type ScaleSlot = Arc<std::sync::Mutex<Option<Result<u32>>>>;
 
 impl ScaleLookup {
     /// `output`'s scale once a lookup for it finished; None while it runs, after
-    /// starting it with `lookup`, which runs here only if no thread can start.
+    /// starting it with `lookup`. A failed start must not block control either.
     pub(in crate::stream) fn poll(
         &mut self,
         output: &str,
@@ -477,9 +477,8 @@ impl ScaleLookup {
                 None
             }
             Err(error) => {
-                tracing::warn!(%error, "display scale lookup thread did not start; looked up inline");
                 self.running = None;
-                Some(lookup(output))
+                Some(Err(error.into()))
             }
         }
     }

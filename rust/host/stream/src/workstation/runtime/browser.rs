@@ -10,6 +10,9 @@
 //! in both directions; a browser never becomes the paired owner by accident.
 use super::*;
 
+use butterpollo_session::workstation::browser_visit::{
+    Binding, BrowserApproval, Challenge, Moment, Presence, Proof,
+};
 use sha2::{Digest, Sha256};
 
 /// Maximum monotonic time after an invite code is exchanged for a browser
@@ -27,25 +30,51 @@ const CODE_LIFETIME: Duration = Duration::from_secs(3600);
 /// then the browser keeps others from control without being shown anywhere.
 const CONTROLLER_AUTH_TIMEOUT: Duration = Duration::from_secs(60);
 
+fn moment() -> Moment {
+    Moment {
+        at: Instant::now(),
+        wall_ms: now(),
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct BrowserLink {
+    pub visit: u64,
+    pub connection: u64,
+}
+
 pub enum BrowserCommand {
     Exchange {
         code: String,
+        binding: Binding,
         name: String,
         path: AccessPath,
         control: bool,
     },
     Authenticate {
         token: String,
+        origin: String,
+        challenge: Option<Challenge>,
+        signature: String,
         generation: u64,
         path: AccessPath,
         control: bool,
     },
     Message {
-        visit: u64,
+        link: BrowserLink,
         message: Value,
     },
-    Check(u64),
-    Close(u64),
+    /// The WebRTC data channel has the specific peer's id, never a visit token.
+    Data {
+        peer: u64,
+        message: Value,
+    },
+    Check(BrowserLink),
+    Heartbeat(BrowserLink),
+    Close(BrowserLink),
+    Reject(BrowserLink),
+    #[cfg(any(test, feature = "test-support"))]
+    TestLapseControl,
     /// Test hook: move every incomplete viewer join, and every controller that
     /// has not signed in, to its deadline so timeout cleanup is exercised
     /// deterministically without waiting.
@@ -81,7 +110,13 @@ pub(super) struct Grant {
     /// Releasing such a grant must disconnect that attachment.
     owns_attachment: bool,
     code: [u8; 32],
-    socket: Option<[u8; 32]>,
+    token: Option<[u8; 32]>,
+    binding: Option<Binding>,
+    presence: Presence,
+    approval: BrowserApproval,
+    // Media, input, transfers and late worker cleanup use a fresh id for every link.
+    peer: u64,
+    needs_consent: bool,
     expires: u64,
     deadline: Instant,
     /// Wall-clock end of an unused code beside its `join_deadline`, which may
@@ -100,6 +135,7 @@ pub(super) struct Grant {
     connected: bool,
     awaiting_approval: bool,
     attached: bool,
+    online: bool,
 }
 fn digest(value: &str) -> [u8; 32] {
     Sha256::digest(value.as_bytes()).into()
@@ -164,9 +200,24 @@ fn issuer_authorized(h: &Shared, g: &Grant) -> bool {
 }
 impl Book {
     pub(super) fn browser_controls(&self) -> bool {
+        self.grants.iter().any(|g| {
+            g.owns_attachment
+                && !g.needs_consent
+                && !g.presence.needs_approval(moment())
+                && active(g)
+        })
+    }
+
+    pub(super) fn offline_browser_holder(&self, owner: &Attachment) -> bool {
         self.grants
             .iter()
-            .any(|g| g.control && g.connected && active(g))
+            .any(|g| g.owns_attachment && !g.online && g.issuer == *owner && active(g))
+    }
+
+    pub(super) fn online_browser_controller(&self) -> bool {
+        self.grants
+            .iter()
+            .any(|g| g.owns_attachment && g.online && active(g))
     }
 
     pub(super) fn browser_publisher(&self, member: &Attachment) -> Option<&Attachment> {
@@ -183,10 +234,10 @@ impl Book {
             .map(|g| &g.issuer)
     }
 
-    pub(super) fn browser_activity(&self) -> impl Iterator<Item = Instant> + '_ {
+    pub(super) fn browser_activity(&self, offline: bool) -> impl Iterator<Item = Instant> + '_ {
         self.grants
             .iter()
-            .filter(|g| g.connected && active(g))
+            .filter(move |g| (g.connected || (offline && g.used.is_some())) && active(g))
             .filter_map(|g| g.last_active.lock().ok().map(|instant| *instant))
     }
     fn fence_paired(&mut self, issuer: &Attachment) {
@@ -218,7 +269,7 @@ impl Book {
         for (origin, member) in std::mem::take(&mut self.viewer_members) {
             let needed = self.grants.iter().any(|g| {
                 !g.control
-                    && (g.connected || g.socket.is_some())
+                    && (g.connected || g.token.is_some())
                     && active(g)
                     && g.origin == origin
                     && g.presentation == member.presentation
@@ -298,6 +349,7 @@ impl Book {
                 .ok_or(Stale)?;
             if join_open(g.join_deadline, g.attached, Instant::now()) {
                 g.attached = true;
+                g.join_deadline = None;
                 false
             } else {
                 true
@@ -311,13 +363,13 @@ impl Book {
     }
     fn any_control_grant(&self, except: Option<u64>) -> bool {
         self.grants.iter().any(|g| {
-            g.control && active(g) && (g.socket.is_some() || g.connected) && Some(g.visit) != except
+            g.control && active(g) && (g.token.is_some() || g.connected) && Some(g.visit) != except
         })
     }
     pub(super) fn has_viewer(&self, id: u64) -> bool {
         self.grants
             .iter()
-            .any(|g| g.visit == id && g.connected && !g.control && active(g))
+            .any(|g| g.visit == id && g.used.is_some() && !g.control && active(g))
     }
     pub(super) fn active_browser_viewers(&self) -> Vec<u64> {
         self.grants
@@ -326,11 +378,12 @@ impl Book {
             .map(|g| g.visit)
             .collect()
     }
-    pub(super) fn connected_browser_member_facts(&self) -> Vec<MemberFacts> {
+    pub(super) fn browser_member_facts(&self) -> Vec<MemberFacts> {
         self.grants
             .iter()
-            .filter(|g| g.connected && active(g))
+            .filter(|g| g.presence.connection().is_some() && active(g))
             .map(|g| MemberFacts {
+                away: !g.online,
                 role: if g.control {
                     wire::WorkRole::Control
                 } else {
@@ -351,16 +404,20 @@ impl Book {
             .map(|(_, member)| member.device.clone())
             .collect()
     }
-    pub(super) fn connected_browser_viewer_entries(
+    pub(super) fn browser_viewer_entries(
         &self,
         presentation: PresentationId,
     ) -> Vec<wire::ViewerEntry> {
         self.grants
             .iter()
             .filter(|g| {
-                g.connected && !g.control && active(g) && g.issuer.presentation == presentation
+                g.presence.connection().is_some()
+                    && !g.control
+                    && active(g)
+                    && g.issuer.presentation == presentation
             })
             .map(|g| wire::ViewerEntry {
+                away: !g.online,
                 visit: g.visit,
                 role: wire::WorkRole::Viewer,
                 device: g.name.clone(),
@@ -399,7 +456,7 @@ impl Book {
         while index < self.grants.len() {
             let g = &self.grants[index];
             let live_ok = if g.control {
-                let approved = services.browser_control(&g.issuer, g.visit);
+                let approved = g.needs_consent || services.browser_control(&g.issuer, g.peer);
                 if g.owns_attachment {
                     approved
                         && live.workstation().is_some_and(|ws| {
@@ -413,7 +470,7 @@ impl Book {
                     // fresh holder; an expired, revoked, blocked or ended
                     // session must never keep or disconnect the paired owner.
                     approved
-                        && g.socket.is_some()
+                        && g.token.is_some()
                         && live
                             .workstation()
                             .is_some_and(|ws| matches!(ws.phase(), Phase::Active | Phase::Detached))
@@ -430,11 +487,14 @@ impl Book {
                                 == Some((g.origin.id, g.presentation))
                         }))
             };
-            let keep = active(g)
-                && issuer_authorized(h, g)
-                && (!g.attached || services.browser_alive(g.visit))
-                && live_ok;
+            let keep = active(g) && issuer_authorized(h, g) && live_ok;
             if keep {
+                if g.connected
+                    && ((g.attached && !services.browser_alive(g.peer))
+                        || g.presence.needs_approval(moment()))
+                {
+                    self.pause_browser(h, index);
+                }
                 index += 1;
                 continue;
             }
@@ -445,10 +505,10 @@ impl Book {
                     ws.generation() == g.generation && ws.validate_attachment(&g.issuer).is_ok()
                 })
             {
-                services.close_browser(g.visit);
+                services.close_browser(g.peer);
                 let _ = live.disconnect(&g.issuer.device);
             } else {
-                services.close_browser(g.visit);
+                services.close_browser(g.peer);
             }
             removed = true;
         }
@@ -495,7 +555,12 @@ impl Book {
                     generation: m.generation,
                     owns_attachment: false,
                     code: digest(&code),
-                    socket: None,
+                    token: None,
+                    binding: None,
+                    presence: Presence::default(),
+                    approval: BrowserApproval::default(),
+                    peer: visit,
+                    needs_consent: false,
                     expires,
                     deadline,
                     code_expires: Some(code_expires(issued_ms, expires)),
@@ -508,6 +573,7 @@ impl Book {
                     connected: false,
                     awaiting_approval: false,
                     attached: false,
+                    online: false,
                 });
                 Some(wire::BrowserGrant {
                     token: code,
@@ -569,11 +635,12 @@ impl Book {
         let browsers = self
             .grants
             .iter()
-            .filter(|g| g.connected && active(g))
+            .filter(|g| g.presence.connection().is_some() && active(g))
             .map(|g| {
                 json!({
                     "id": g.visit.to_string(),
                     "name": g.name,
+                    "away": !g.online,
                     "role": role(g.control),
                     "path": path(g.path),
                     "connected_at_ms": g.used,
@@ -582,18 +649,26 @@ impl Book {
             });
         paired.chain(browsers).collect()
     }
-    /// Somebody locked this PC, which takes control away. A browser that was let
-    /// take it but has not signed in yet is among them.
-    pub(super) fn drop_unauthenticated_controllers(&mut self, h: &Shared) {
-        let waiting: Vec<u64> = self
-            .grants
-            .iter()
-            .filter(|g| g.control && !g.connected)
-            .map(|g| g.visit)
-            .collect();
-        for visit in waiting {
-            self.remove_browser(h, visit);
+    /// Keep a redeemed invitation and its original deadlines, but retire every
+    /// handle to this peer before a replacement can send input or media.
+    fn pause_browser(&mut self, h: &Shared, index: usize) {
+        let next = self.number();
+        let g = &mut self.grants[index];
+        g.connected = false;
+        g.online = false;
+        g.attached = false;
+        runtime(h).resources.services.pause_browser(g.peer, next);
+        g.peer = next;
+        self.update(h);
+    }
+
+    pub(super) fn end_browser_visits<D: ChildDesktop>(&mut self, h: &Shared, live: &mut Live<D>) {
+        for g in &mut self.grants {
+            if g.used.is_some() {
+                g.expires = 0;
+            }
         }
+        self.expire_grants_live(h, live);
     }
     pub(super) fn remove_browser(&mut self, h: &Shared, visit: u64) -> bool {
         let Some(index) = self.grants.iter().position(|g| g.visit == visit) else {
@@ -602,8 +677,8 @@ impl Book {
         if self.grants[index].control && self.grants[index].owns_attachment {
             return false;
         }
-        self.grants.remove(index);
-        runtime(h).resources.services.close_browser(visit);
+        let g = self.grants.remove(index);
+        runtime(h).resources.services.close_browser(g.peer);
         self.update(h);
         true
     }
@@ -623,12 +698,12 @@ impl Book {
                 ws.generation() == g.generation && ws.validate_attachment(&g.issuer).is_ok()
             })
         {
-            runtime(h).resources.services.close_browser(visit);
+            runtime(h).resources.services.close_browser(g.peer);
             live.disconnect(&g.issuer.device).map_err(error)?;
         }
         self.grants.retain(|x| x.visit != visit);
         self.cleanup_viewer_members(h, live);
-        runtime(h).resources.services.close_browser(visit);
+        runtime(h).resources.services.close_browser(g.peer);
         self.update(h);
         Ok(true)
     }
@@ -641,20 +716,21 @@ impl Book {
         if self.remove_browser_live(h, live, visit).is_ok() {
             return;
         }
-        let owned = self.grants.iter().find(|g| g.visit == visit).cloned();
-        if let Some(g) = owned
-            && g.control
+        let Some(g) = self.grants.iter().find(|g| g.visit == visit).cloned() else {
+            return;
+        };
+        if g.control
             && g.owns_attachment
             && live.workstation().is_some_and(|ws| {
                 ws.generation() == g.generation && ws.validate_attachment(&g.issuer).is_ok()
             })
         {
-            runtime(h).resources.services.close_browser(visit);
+            runtime(h).resources.services.close_browser(g.peer);
             let _ = live.disconnect(&g.issuer.device);
         }
         self.grants.retain(|x| x.visit != visit);
         self.cleanup_viewer_members(h, live);
-        runtime(h).resources.services.close_browser(visit);
+        runtime(h).resources.services.close_browser(g.peer);
         self.update(h);
     }
 }
@@ -662,18 +738,18 @@ impl<D: ChildDesktop> Engine<D> {
     pub(super) fn signal(&self, h: &Shared, cmd: BrowserCommand) -> Reply {
         self.signal_checked(h, cmd, None)
     }
-    fn signal_checked(&self, h: &Shared, cmd: BrowserCommand, approved: Option<u64>) -> Reply {
+    fn signal_checked(&self, h: &Shared, mut cmd: BrowserCommand, approved: Option<u64>) -> Reply {
         use BrowserCommand::*;
         // Reject malformed or unauthenticated Exchange/Authenticate attempts
         // before locking `self.live` or invoking `recheck_isolation()`.
-        if !matches!(cmd, Close(_))
+        if !matches!(cmd, Close(_) | Reject(_))
             && (h.work_interrupted()
                 || h.stop.load(Ordering::Acquire)
                 || h.restart.load(Ordering::Acquire))
         {
             return Err(Denied);
         }
-        match &cmd {
+        match &mut cmd {
             Exchange {
                 code, name, path, ..
             } => {
@@ -701,22 +777,44 @@ impl<D: ChildDesktop> Engine<D> {
                 generation,
                 path,
                 control,
+                origin,
+                signature,
+                challenge,
             } => {
                 if token.len() != 64 {
                     return Err(Denied);
                 }
-                let book = self.book.lock().map_err(|_| Unavailable)?;
-                let found = book.grants.iter().any(|g| {
-                    g.control == *control
-                        && !g.connected
-                        && !g.awaiting_approval
-                        && g.path == *path
-                        && g.generation == *generation
-                        && g.socket.is_some_and(|s| matches(token, &s))
-                        && active(g)
-                        && issuer_authorized(h, g)
-                });
-                if !found {
+                let binding = {
+                    let book = self.book.lock().map_err(|_| Unavailable)?;
+                    let g = book
+                        .grants
+                        .iter()
+                        .find(|g| {
+                            g.control == *control
+                                && g.generation == *generation
+                                && g.token.is_some_and(|s| matches(token, &s))
+                                && active(g)
+                                && issuer_authorized(h, g)
+                        })
+                        .ok_or(Denied)?;
+                    // Roaming is allowed. It never gives a LAN-only issuer WAN rights.
+                    if super::control(h, &g.client, *path).is_none() {
+                        return Err(Denied);
+                    }
+                    g.binding.clone().ok_or(Denied)?
+                };
+                if !binding.verify(
+                    challenge.take().ok_or(Denied)?,
+                    Proof {
+                        origin,
+                        certificate: &h.console.leaf_sha256_hex().ok_or(Denied)?,
+                        token,
+                        generation: *generation,
+                        control: *control,
+                        signature,
+                    },
+                    moment(),
+                ) {
                     return Err(Denied);
                 }
             }
@@ -724,22 +822,48 @@ impl<D: ChildDesktop> Engine<D> {
         }
         let mut live = self.live.lock().map_err(|_| Unavailable)?;
         let mut book = self.book.lock().map_err(|_| Unavailable)?;
-        if let Close(id) = cmd {
-            book.remove_browser_force(h, &mut live, id);
+        if let Close(link) | Reject(link) = cmd {
+            if let Some(index) = book.grants.iter().position(|g| {
+                g.visit == link.visit && g.connected && g.presence.current(link.connection)
+            }) {
+                if matches!(cmd, Reject(_)) {
+                    book.remove_browser_force(h, &mut live, link.visit);
+                } else {
+                    book.pause_browser(h, index);
+                }
+            }
             return Ok(Value::Null);
         }
         if h.work_interrupted()
             || h.stop.load(Ordering::Acquire)
             || h.restart.load(Ordering::Acquire)
+            || self.ending().is_some()
         {
             return Err(Denied);
         }
         live.recheck_isolation().map_err(error)?;
         book.prune(h, &mut live);
         let services = &self.resources.services;
+        let cmd = if let Data { peer, message } = cmd {
+            let g = book
+                .grants
+                .iter()
+                .find(|g| g.peer == peer && g.connected)
+                .ok_or(Denied)?;
+            Message {
+                link: BrowserLink {
+                    visit: g.visit,
+                    connection: g.presence.connection().ok_or(Denied)?,
+                },
+                message,
+            }
+        } else {
+            cmd
+        };
         match cmd {
             Exchange {
                 code,
+                binding,
                 name,
                 path: peer,
                 control: want,
@@ -772,15 +896,17 @@ impl<D: ChildDesktop> Engine<D> {
                     let visit = book.grants[index].visit;
                     if approved.is_none() {
                         let issuer = book.grants[index].issuer.clone();
+                        let approval = book.grants[index].approval.clone();
                         drop(book);
                         drop(live);
-                        if !services.approve_browser(&issuer, visit) {
-                            return Err(Denied);
-                        }
+                        approval
+                            .ask(Instant::now, || services.approve_browser(&issuer, visit))
+                            .map_err(|_| Denied)?;
                         let result = self.signal_checked(
                             h,
                             Exchange {
                                 code,
+                                binding,
                                 name,
                                 path: peer,
                                 control: want,
@@ -885,7 +1011,8 @@ impl<D: ChildDesktop> Engine<D> {
                     g.issuer = issuer;
                     g.owns_attachment = false;
                     g.generation = generation;
-                    g.socket = Some(digest(&secret));
+                    g.token = Some(digest(&secret));
+                    g.binding = Some(binding);
                     g.control = want;
                     // For a controller this pass began with the approval.
                     g.join_deadline = Some(if want {
@@ -904,6 +1031,7 @@ impl<D: ChildDesktop> Engine<D> {
                 // Authentication publishes the connected member below.
                 Ok(json!({
                     "grant_token": secret,
+                    "certificate": h.console.leaf_sha256_hex().ok_or(Denied)?,
                     "expires_at_ms": expires,
                     "host_name": host_name,
                     "generation": grant_generation,
@@ -931,33 +1059,97 @@ impl<D: ChildDesktop> Engine<D> {
                 generation,
                 path: peer,
                 control: want,
+                ..
             } => {
-                if token.len() != 64 {
-                    return Err(Denied);
-                }
                 let mut index = book
                     .grants
                     .iter()
                     .position(|g| {
                         g.control == want
-                            && !g.connected
-                            && !g.awaiting_approval
-                            && g.path == peer
                             && g.generation == generation
-                            && g.socket.is_some_and(|s| matches(&token, &s))
+                            && g.token.is_some_and(|s| matches(&token, &s))
                             && active(g)
                             && issuer_authorized(h, g)
+                            && super::control(h, &g.client, peer).is_some()
                     })
                     .ok_or(Denied)?;
+                // A reload during the local question must neither open another one
+                // nor consume the visit. The page can retry after the answer.
+                if book.grants[index].awaiting_approval {
+                    return Ok(json!({"type":"work-offline"}));
+                }
+                if book.grants[index].connected {
+                    book.pause_browser(h, index);
+                }
                 let mut snapshot = book.grants[index].clone();
                 let mut admitted_holder = None;
-                if want {
-                    if book.any_control_grant(Some(snapshot.visit)) {
+                let mut approved_again = false;
+                if want
+                    && snapshot.owns_attachment
+                    && (snapshot.needs_consent || snapshot.presence.needs_approval(moment()))
+                {
+                    // Exactly the first-visit prompt, with its local-only guard, arming
+                    // time and refusal cooldown. No coordinator locks while it is open.
+                    let id = snapshot.peer;
+                    book.grants[index].needs_consent = true;
+                    book.grants[index].awaiting_approval = true;
+                    services.close_browser(id);
+                    drop(book);
+                    drop(live);
+                    let answer = snapshot.approval.ask(Instant::now, || {
+                        services.approve_browser(&snapshot.issuer, id)
+                    });
+                    live = self.live.lock().map_err(|_| Unavailable)?;
+                    book = self.book.lock().map_err(|_| Unavailable)?;
+                    let position = book
+                        .grants
+                        .iter()
+                        .position(|g| g.peer == id && g.awaiting_approval);
+                    let Some(position) = position else {
+                        services.close_browser(id);
+                        return Err(Denied);
+                    };
+                    index = position;
+                    let g = &mut book.grants[index];
+                    g.awaiting_approval = false;
+                    if h.work_interrupted()
+                        || h.stop.load(Ordering::Acquire)
+                        || h.restart.load(Ordering::Acquire)
+                        || self.ending().is_some()
+                        || !issuer_authorized(h, g)
+                        || super::control(h, &g.client, peer).is_none()
+                        || live.recheck_isolation().is_err()
+                        || !live.workstation().is_some_and(|ws| {
+                            ws.generation() == generation
+                                && ws.validate_attachment(&g.issuer).is_ok()
+                        })
+                    {
+                        services.close_browser(id);
                         return Err(Denied);
                     }
-                    if !services.browser_control(&snapshot.issuer, snapshot.visit) {
+                    if let Err(pause) = answer {
+                        services.close_browser(id);
+                        let left = pause.until.saturating_duration_since(Instant::now());
+                        return Ok(json!({
+                            "type":"approval-declined",
+                            "code":if pause.unanswered { "approval-expired" } else { "approval-declined" },
+                            "retry_after_ms":left.as_micros().div_ceil(1000) as u64
+                        }));
+                    }
+                    if !services.browser_control(&g.issuer, id) {
+                        services.close_browser(id);
                         return Err(Denied);
                     }
+                    g.needs_consent = false;
+                    approved_again = true;
+                }
+                if want
+                    && (book.any_control_grant(Some(snapshot.visit))
+                        || !services.browser_control(&snapshot.issuer, snapshot.peer))
+                {
+                    return Err(Denied);
+                }
+                if want && !snapshot.owns_attachment {
                     let access = issuer_access(h, &snapshot).ok_or(Denied)?;
                     // It came in time. From here on it gets control or is
                     // closed, also after a question that the PC's user takes
@@ -981,7 +1173,7 @@ impl<D: ChildDesktop> Engine<D> {
                         ) {
                             Ok(session) => session.attachment,
                             Err(e) => {
-                                services.close_browser(snapshot.visit);
+                                services.close_browser(snapshot.peer);
                                 return Err(error(e));
                             }
                         }
@@ -992,7 +1184,7 @@ impl<D: ChildDesktop> Engine<D> {
                         if live.previous_presentation(&access)
                             != Some((snapshot.origin.id, snapshot.presentation))
                         {
-                            services.close_browser(snapshot.visit);
+                            services.close_browser(snapshot.peer);
                             return Err(Stale);
                         }
                         let attempt = match live.begin_browser_resume(
@@ -1002,12 +1194,12 @@ impl<D: ChildDesktop> Engine<D> {
                         ) {
                             Ok(attempt) => attempt,
                             Err(e) => {
-                                services.close_browser(snapshot.visit);
+                                services.close_browser(snapshot.peer);
                                 return Err(error(e));
                             }
                         };
                         let prompt = approval::prompt(h, &mut live, attempt).map_err(|e| {
-                            services.close_browser(snapshot.visit);
+                            services.close_browser(snapshot.peer);
                             error(e)
                         })?;
                         let answer = if let Some(mut pending) = prompt {
@@ -1026,11 +1218,11 @@ impl<D: ChildDesktop> Engine<D> {
                                     g.visit == snapshot.visit
                                         && g.awaiting_approval
                                         && !g.connected
-                                        && g.socket == snapshot.socket
+                                        && g.token == snapshot.token
                                         && g.issuer == snapshot.issuer
                                         && active(g)
                                         && issuer_authorized(h, g)
-                                        && services.browser_control(&g.issuer, g.visit)
+                                        && services.browser_control(&g.issuer, g.peer)
                                 });
                                 let Some(position) = current.filter(|_| {
                                     !h.work_interrupted()
@@ -1038,14 +1230,14 @@ impl<D: ChildDesktop> Engine<D> {
                                         && !h.restart.load(Ordering::Acquire)
                                 }) else {
                                     let _ = live.cancel_start(attempt);
-                                    services.close_browser(snapshot.visit);
+                                    services.close_browser(snapshot.peer);
                                     return Err(Denied);
                                 };
                                 if let Poll::Ready(result) = pending.poll(&mut live) {
                                     index = position;
                                     book.grants[index].awaiting_approval = false;
                                     break Some(result.map_err(|e| {
-                                        services.close_browser(snapshot.visit);
+                                        services.close_browser(snapshot.peer);
                                         error(e)
                                     })?);
                                 }
@@ -1060,7 +1252,7 @@ impl<D: ChildDesktop> Engine<D> {
                         match live.complete_paired_start(attempt, answer, current) {
                             Ok(session) => session.attachment,
                             Err(e) => {
-                                services.close_browser(snapshot.visit);
+                                services.close_browser(snapshot.peer);
                                 return Err(error(e));
                             }
                         }
@@ -1081,17 +1273,17 @@ impl<D: ChildDesktop> Engine<D> {
                         {
                             let _ = live.disconnect(&holder.device);
                         }
-                        services.close_browser(snapshot.visit);
+                        services.close_browser(snapshot.peer);
                         return Err(Stale);
                     }
-                    if !services.rebind_browser_control(&snapshot.issuer, &holder, snapshot.visit) {
+                    if !services.rebind_browser_control(&snapshot.issuer, &holder, snapshot.peer) {
                         if live
                             .workstation()
                             .is_some_and(|ws| ws.validate_attachment(&holder).is_ok())
                         {
                             let _ = live.disconnect(&holder.device);
                         }
-                        services.close_browser(snapshot.visit);
+                        services.close_browser(snapshot.peer);
                         return Err(Denied);
                     }
                     admitted_holder = Some((holder.clone(), holder_generation));
@@ -1106,7 +1298,7 @@ impl<D: ChildDesktop> Engine<D> {
                     .is_some_and(|ws| matches!(ws.phase(), Phase::Active | Phase::Detached))
                 {
                     return Err(Stale);
-                } else {
+                } else if !want {
                     // A viewer may authenticate after the paired publisher
                     // disconnected; reuse the membership secured at exchange
                     // or attach one now while the paired attachment is live.
@@ -1114,6 +1306,7 @@ impl<D: ChildDesktop> Engine<D> {
                         .ok_or(Denied)?;
                 }
                 let visit;
+                let connection;
                 let generation;
                 {
                     let g = &mut book.grants[index];
@@ -1122,9 +1315,15 @@ impl<D: ChildDesktop> Engine<D> {
                         g.owns_attachment = true;
                         g.generation = holder_generation;
                     }
-                    g.socket = None;
+                    connection = if !want || approved_again {
+                        g.presence.admit(moment())
+                    } else {
+                        g.presence.enter(moment())
+                    };
                     g.connected = true;
-                    *g.last_active.lock().map_err(|_| Unavailable)? = Instant::now();
+                    if connection == 1 {
+                        *g.last_active.lock().map_err(|_| Unavailable)? = Instant::now();
+                    }
                     visit = g.visit;
                     generation = g.generation;
                 }
@@ -1134,10 +1333,34 @@ impl<D: ChildDesktop> Engine<D> {
                     "type":"work-authenticated",
                     "generation":generation,
                     "visit":visit,
+                    "connection":connection,
+                    "path":path(peer),
+                    "active_presentation_id":services.presentation(),
                     "audience":audience
                 }))
             }
-            Check(visit) | Message { visit, .. } => {
+            Check(link) | Heartbeat(link) | Message { link, .. } => {
+                let visit = link.visit;
+                if let Some(g) = book.grants.iter_mut().find(|g| g.visit == visit) {
+                    if !g.presence.current(link.connection) {
+                        return Ok(json!({"type":"work-replaced"}));
+                    }
+                    if !g.connected {
+                        return Ok(json!({"type":"work-offline"}));
+                    }
+                    if matches!(cmd, Heartbeat(_)) {
+                        // An SDP offer or socket alone proves no desktop is connected.
+                        let ready = g.attached && services.browser_ready(g.peer);
+                        if !g.presence.heartbeat(link.connection, moment(), ready) {
+                            return Ok(json!({"type":"work-offline"}));
+                        }
+                        if ready && !g.online {
+                            g.online = true;
+                            book.update(h);
+                        }
+                        return Ok(Value::Null);
+                    }
+                }
                 let index = book
                     .grants
                     .iter()
@@ -1150,7 +1373,7 @@ impl<D: ChildDesktop> Engine<D> {
                     if !live.workstation().is_some_and(|ws| {
                         ws.generation() == snapshot.generation
                             && ws.validate_attachment(&snapshot.issuer).is_ok()
-                    }) || !services.browser_control(&snapshot.issuer, snapshot.visit)
+                    }) || !services.browser_control(&snapshot.issuer, snapshot.peer)
                     {
                         let _ = book.remove_browser_live(h, &mut live, visit);
                         return Err(Denied);
@@ -1210,7 +1433,7 @@ impl<D: ChildDesktop> Engine<D> {
                     "work-restart-session" if control => {
                         self.run(&mut live, Action::RestartApps, || {
                             issuer_authorized(h, &snapshot)
-                                && services.browser_control(&snapshot.issuer, visit)
+                                && services.browser_control(&snapshot.issuer, snapshot.peer)
                         })?;
                         live.detach().map_err(error)?;
                         let visits: Vec<u64> = book.grants.iter().map(|g| g.visit).collect();
@@ -1375,7 +1598,7 @@ impl<D: ChildDesktop> Engine<D> {
                             inv = self.run(&mut live, Action::Displays(op), || {
                                 deadline > Instant::now()
                                     && issuer_authorized(h, &snapshot)
-                                    && services.browser_control(&snapshot.issuer, visit)
+                                    && services.browser_control(&snapshot.issuer, snapshot.peer)
                             })?;
                             book.update(h);
                         }
@@ -1412,8 +1635,13 @@ impl<D: ChildDesktop> Engine<D> {
                         // grant is written while the worker opens the peer.
                         let grant_current = snapshot.grant_current.clone();
                         let expires = snapshot.expires;
+                        let presence = snapshot.presence.clone();
                         let current = Arc::new(move || {
-                            Instant::now() < deadline && now() < expires && grant_current()
+                            let at = moment();
+                            at.at < deadline
+                                && at.wall_ms < expires
+                                && presence.live(link.connection, at)
+                                && grant_current()
                         });
                         let activity = Arc::new(move || {
                             if let Ok(mut instant) = last_active.lock() {
@@ -1424,7 +1652,7 @@ impl<D: ChildDesktop> Engine<D> {
                             .clone()
                             .signal(
                                 &snapshot.issuer,
-                                visit,
+                                snapshot.peer,
                                 control,
                                 current,
                                 &message,
@@ -1462,7 +1690,9 @@ impl<D: ChildDesktop> Engine<D> {
                         }
                         if kind == "work-attach" {
                             book.finish_work_attach(h, &mut live, visit)?;
-                            record_activity();
+                            if link.connection == 1 {
+                                record_activity();
+                            }
                         }
                         return Ok(response.unwrap_or(Value::Null));
                     }
@@ -1473,7 +1703,20 @@ impl<D: ChildDesktop> Engine<D> {
                     json!({"type":"audience-updated","audience":book.audience(&services.presentation())}),
                 )
             }
-            Close(_) => unreachable!(),
+            Close(_) | Reject(_) | Data { .. } => unreachable!(),
+            #[cfg(any(test, feature = "test-support"))]
+            TestLapseControl => {
+                for g in &mut book.grants {
+                    if g.owns_attachment {
+                        // Model sleep with no progress on the monotonic clock.
+                        g.presence.admit(Moment {
+                            at: Instant::now(),
+                            wall_ms: now().saturating_sub(30_000),
+                        });
+                    }
+                }
+                Ok(Value::Null)
+            }
             #[cfg(any(test, feature = "test-support"))]
             TestLapseCodes { slept } => {
                 for g in book.grants.iter_mut().filter(|g| g.used.is_none()) {

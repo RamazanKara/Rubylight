@@ -91,6 +91,15 @@ def rs_str(value):
     return json.dumps(value, ensure_ascii=False)
 
 
+def rs_list(name, values):
+    # rustfmt keeps a list of up to 60 characters on one line.
+    items = [rs_str(value) for value in values]
+    short = ', '.join(items)
+    if len(short) <= 60:
+        return [f'{name} = &[{short}];']
+    return [f'{name} = &[', *(f'    {item},' for item in items), '];']
+
+
 def ts_str(value):
     # Prefer single quotes when there are no single quotes or newlines, matching existing TS style.
     if "'" not in value and '\n' not in value and '\r' not in value:
@@ -229,9 +238,7 @@ def render_rust_catalog(cat, _existing):
         'use std::path::PathBuf;',
         '',
         '/// Playback programs selected when voice chat routing is first enabled.',
-        'pub const DEFAULT_VOICE_CHAT_APPS: &[&str] = &[',
-        *(f'    {rs_str(name)},' for name in by_key['voice_chat_apps']['default']),
-        '];',
+        *rs_list('pub const DEFAULT_VOICE_CHAT_APPS: &[&str]', by_key['voice_chat_apps']['default']),
         '',
         '/// Hardware metrics the host may report (`hardware_metrics_selection`).',
         'pub const HARDWARE_METRICS: &[&str] = &[',

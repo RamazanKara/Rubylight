@@ -7,42 +7,139 @@ use butterpollo_session::workstation::{
     setup::SetupRepairKind,
     windows_changes::{Changes, Switch, Windows},
 };
+use std::io;
 #[cfg(windows)]
 use std::path::Path;
 
 type ThisPc = Box<dyn Windows + Send>;
 
+/// The same prerequisites apply to an offer, a direct repair and a real start.
+/// Undo deliberately has none of them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WindowsRequirement {
+    Version,
+    Edition,
+    Service,
+    CheckingEncoder,
+    Encoder,
+}
+
+pub fn windows_requirement(
+    build: Option<u32>,
+    edition: Option<workstation::Edition>,
+    service: bool,
+    encoder: Option<&str>,
+) -> Option<WindowsRequirement> {
+    use WindowsRequirement::*;
+    use workstation::Edition as Sku;
+    if !matches!(build, Some(10240..)) {
+        Some(Version)
+    } else if !matches!(edition, Some(Sku::Pro | Sku::Education | Sku::Enterprise)) {
+        Some(Edition)
+    } else if !service {
+        Some(Service)
+    } else {
+        match encoder {
+            None => Some(CheckingEncoder),
+            Some("qsv" | "amf" | "nvenc") => None,
+            Some(_) => Some(Encoder),
+        }
+    }
+}
+
+/// Read the existing probe. Opening the page must never start another one.
+pub fn work_encoder(h: &Shared) -> Option<&'static str> {
+    if h.probing_codecs.load(Ordering::Acquire) {
+        None
+    } else if h
+        .encoder_probe_error
+        .lock()
+        .is_ok_and(|error| error.is_none())
+    {
+        h.probed_encoder.lock().ok().map(|encoder| *encoder)
+    } else {
+        Some("")
+    }
+}
+
+#[cfg(any(windows, test))]
+pub(super) fn check_windows(h: &Shared) -> std::result::Result<(), &'static str> {
+    use WindowsRequirement::*;
+    #[cfg(test)]
+    let pretend = h.work_setup.windows.get().is_some();
+    #[cfg(not(test))]
+    let pretend = false;
+    let (build, edition, service) = if pretend {
+        (Some(26100), Some(workstation::Edition::Pro), true)
+    } else {
+        #[cfg(windows)]
+        {
+            (
+                workstation::windows_build(),
+                workstation::windows_edition(),
+                workstation::changes::installed(),
+            )
+        }
+        #[cfg(not(windows))]
+        {
+            return Err(super::startup::NOT_INSTALLED);
+        }
+    };
+    match windows_requirement(build, edition, service, work_encoder(h)) {
+        None => Ok(()),
+        Some(Version) => Err("Work needs Windows 10 or 11."),
+        Some(Edition) => Err(super::startup::EDITION),
+        Some(Service) => Err(super::startup::NOT_INSTALLED),
+        Some(CheckingEncoder) => Err("Rubylight is still checking the video encoder."),
+        Some(Encoder) => Err(
+            "No supported hardware encoder passed the host probe. Check the GPU driver and encoder settings.",
+        ),
+    }
+}
+
 /// What is noted for this PC. `None`: it has no Windows to change.
-fn noted(h: &Shared) -> Option<Changes<ThisPc>> {
+fn noted(h: &Shared) -> io::Result<Option<Changes<ThisPc>>> {
     #[cfg(test)]
     if let Some(pretend) = h.work_setup.windows.get() {
-        return Some(Changes::new(pretend(), &h.directory));
+        return Ok(Some(Changes::new(pretend(), &h.directory)));
     }
     #[cfg(windows)]
-    let this_pc: Option<ThisPc> = Some(Box::new(workstation::changes::ThisPc::default()));
-    #[cfg(not(windows))]
-    let this_pc: Option<ThisPc> = None;
-    Some(Changes::new(this_pc?, &h.directory))
+    if butterpollo_win_io::process::is_system() {
+        let pc: ThisPc = Box::new(workstation::changes::ThisPc::open(&h.directory)?);
+        return Ok(Some(Changes::new(pc, &h.directory)));
+    }
+    #[cfg(not(any(windows, test)))]
+    let _ = h;
+    Ok(None)
 }
 
 /// The switches that Rubylight changed for Work, and puts back when it is turned off.
-pub fn changed_in_windows(h: &Shared) -> Vec<Switch> {
-    noted(h).map(|noted| noted.made()).unwrap_or_default()
+pub fn changed_in_windows(h: &Shared) -> io::Result<Vec<Switch>> {
+    match noted(h)? {
+        Some(noted) => noted.made(),
+        None => Ok(vec![]),
+    }
 }
 
-/// For the uninstaller, once the host has ended: Work won't run again, so its changes go back now.
-/// Names what is still to do, such as the clipboard of somebody who is not signed in.
+const FIREWALL_UNKNOWN: &str =
+    "Rubylight could not check the firewall. It put Remote Desktop back as it was.";
+
+/// For the uninstaller, once the host has ended. Never infer ownership of a session from a journal.
 #[cfg(windows)]
-pub fn put_back_for_good(directory: &Path) -> std::io::Result<Vec<Switch>> {
-    let this_pc = workstation::changes::ThisPc {
-        own_session: super::startup::noted(directory),
-    };
-    let noted = Changes::new(this_pc, directory);
-    noted.undo_once_off(true)?;
-    if let Err(error) = noted.put_back() {
-        tracing::warn!(%error, "not everything that Work changed in Windows could be put back");
+pub fn put_back_for_good(directory: &Path) -> io::Result<Option<&'static str>> {
+    if !workstation::supervisor::setup::policy_exists(directory).map_err(io::Error::other)? {
+        return Ok(None);
     }
-    Ok(noted.made())
+    let changes = Changes::new(workstation::changes::ThisPc::open(directory)?, directory);
+    changes.uninstall()?;
+    Ok(changes.firewall_unknown().then_some(FIREWALL_UNKNOWN))
+}
+
+pub const NOTE_ERROR: &str = "Rubylight can’t check what it changed in Windows. Check the settings folder and available disk space.";
+
+fn note_error(error: io::Error) -> &'static str {
+    tracing::warn!(%error, "cannot use the note of Windows changes for Work");
+    NOTE_ERROR
 }
 
 /// What a press of `repair` changes in Windows. `named` is what the page showed for it.
@@ -58,18 +155,29 @@ pub(super) fn of_repair(repair: Option<SetupRepairKind>, named: &[Switch]) -> Ve
 }
 
 pub(super) fn make(h: &Shared, switches: &[Switch]) -> std::result::Result<(), &'static str> {
-    let Some(noted) = noted(h) else {
+    if switches.is_empty() {
         return Ok(());
+    }
+    #[cfg(any(windows, test))]
+    check_windows(h)?;
+    let Some(noted) = noted(h).map_err(note_error)? else {
+        return Err("Work requires a verified Windows Pro, Education, or Enterprise edition.");
     };
     for &switch in switches {
         let changed = noted.make(&[switch]).map_err(|error| {
             tracing::warn!(%error, ?switch, "Windows could not be changed for Work");
+            if error.kind() == io::ErrorKind::InvalidData {
+                return NOTE_ERROR;
+            }
             match switch {
                 Switch::ChildSessions => "Windows could not enable child sessions. Check the installed service and Windows edition.",
                 Switch::RemoteDesktop => "Windows did not switch on Remote Desktop. Switch it on in the Windows settings under System, Remote Desktop.",
                 Switch::ClipboardHistory | Switch::ClipboardSync => "Open Windows Settings, System, Clipboard. Turn off history and sync for the signed-in account.",
             }
         })?;
+        if changed.contains(&Switch::RemoteDesktop) {
+            h.warnings.clear("work_firewall");
+        }
         // Windows passes a sign-in on only if it allowed this before.
         if changed.contains(&Switch::ChildSessions) {
             h.work_setup.sign_out.store(true, Ordering::Release);
@@ -84,22 +192,24 @@ pub(super) fn before_saving(
     existing: Option<&WorkstationProvisioning>,
     policy: &WorkstationProvisioning,
     saved: bool,
-) {
+) -> std::result::Result<(), &'static str> {
     let was_on = existing.is_some_and(|existing| existing.enabled);
     // A draft of a setup that was never on changes nothing here.
     if !was_on && !policy.enabled {
-        return;
+        return Ok(());
     }
-    let off = saved && !policy.enabled;
-    if let Some(Err(error)) = noted(h).map(|noted| noted.undo_once_off(off)) {
-        tracing::warn!(%error, "what Work changed in Windows could not be marked to go back");
+    if let Some(noted) = noted(h).map_err(note_error)? {
+        noted
+            .undo_once_off(saved && !policy.enabled)
+            .map_err(note_error)?;
     }
+    Ok(())
 }
 
 /// Once when the host starts, before its first check.
 pub(super) fn recover(h: &Shared) {
     let on = provisioning(h).map_or(true, |policy| policy.enabled);
-    if let Some(Err(error)) = noted(h).map(|noted| noted.recover(on)) {
+    if let Err(error) = noted(h).and_then(|note| note.map(|n| n.recover(on)).transpose()) {
         tracing::warn!(%error, "what Work changed in Windows could not be looked at yet");
     }
 }
@@ -136,14 +246,25 @@ pub(super) fn put_back(h: &Shared, check: u64) {
 
 /// Whether nothing is left to do.
 fn put_back_now(h: &Shared) -> bool {
-    let Some(noted) = noted(h) else {
-        return true;
+    let noted = match noted(h) {
+        Ok(Some(noted)) => noted,
+        Ok(None) => return true,
+        Err(error) => {
+            note_error(error);
+            return false;
+        }
     };
     let over = noted.put_back().unwrap_or_else(|error| {
         tracing::warn!(%error, "not everything that Work changed in Windows could be put back yet");
         false
     });
-    if !noted.made().contains(&Switch::ChildSessions) {
+    if noted.firewall_unknown() {
+        h.warnings.set("work_firewall", FIREWALL_UNKNOWN);
+    }
+    if noted
+        .made()
+        .is_ok_and(|made| !made.contains(&Switch::ChildSessions))
+    {
         h.work_setup.sign_out.store(false, Ordering::Release);
     }
     over
@@ -154,7 +275,7 @@ mod tests {
     use super::super::startup::{NoBrowser, configure, start};
     use super::*;
     use butterpollo_session::workstation::{setup, windows_changes::Stands};
-    use std::{io, net::Ipv4Addr, sync::LazyLock};
+    use std::{net::Ipv4Addr, sync::LazyLock};
 
     type Standing = Vec<(Switch, Option<u32>)>;
     /// One Windows for the one test that uses it: what stands there, by switch.
@@ -193,6 +314,88 @@ mod tests {
         fn in_use(&self, _: Switch) -> io::Result<bool> {
             Ok(false)
         }
+    }
+
+    #[test]
+    fn recovery_finishes_before_the_console_can_change_windows() {
+        use crate::state::test_support::Fixture;
+        thread_local! {
+            static STARTING: std::cell::RefCell<Option<Shared>> = const { std::cell::RefCell::new(None) };
+        }
+        let f = Fixture::load(std::fs::canonicalize(Fixture::profile()).unwrap());
+        STARTING.set(Some(f.host.clone()));
+        assert!(
+            f.host
+                .work_setup
+                .windows
+                .set(|| {
+                    if let Some(host) = STARTING.take() {
+                        let refusal = configure(&host, None, None, Some(u64::MAX)).unwrap_err();
+                        assert!(refusal.contains("still starting"), "{refusal}");
+                    }
+                    Box::new(Pretend)
+                })
+                .is_ok()
+        );
+        start(&f.host, Ipv4Addr::LOCALHOST.into(), Arc::new(NoBrowser));
+        assert!(STARTING.take().is_none());
+    }
+
+    #[test]
+    fn cannot_save_work_as_off_if_the_note_cannot_be_marked() {
+        use crate::state::test_support::Fixture;
+        use butterpollo_session::workstation::windows_changes::NOTE;
+        let f = Fixture::load(std::fs::canonicalize(Fixture::profile()).unwrap());
+        let host = &f.host;
+        assert!(host.work_setup.windows.set(|| Box::new(Pretend)).is_ok());
+        let mut policy = WorkstationProvisioning {
+            enabled: true,
+            ..Default::default()
+        };
+        setup::save_provisioning(&host.directory, &policy).unwrap();
+        start(host, Ipv4Addr::LOCALHOST.into(), Arc::new(NoBrowser));
+        let until = Instant::now() + Duration::from_secs(20);
+        while host.work_setup.busy.load(Ordering::Acquire) {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::fs::create_dir(host.directory.join(NOTE)).unwrap();
+        policy.enabled = false;
+        assert!(configure(host, Some(policy), None, None).is_err());
+        assert!(provisioning(host).unwrap().enabled);
+    }
+
+    #[test]
+    fn only_a_supported_installed_host_may_change_windows() {
+        use workstation::Edition::*;
+        let supported = |build, edition, service| {
+            windows_requirement(build, edition, service, Some("amf")).is_none()
+        };
+        let pro = Some(Pro);
+        assert!(supported(Some(10240), pro, true));
+        assert!(!supported(Some(9600), pro, true));
+        assert!(!supported(None, pro, true));
+        assert!(!supported(Some(26100), None, true));
+        assert!(!supported(Some(26100), Some(Home), true));
+        assert!(!supported(Some(26100), pro, false));
+    }
+
+    #[test]
+    fn a_missing_encoder_blocks_direct_repairs_but_never_undo() {
+        use crate::state::test_support::Fixture;
+        let f = Fixture::load(std::fs::canonicalize(Fixture::profile()).unwrap());
+        let h = &f.host;
+        assert!(h.work_setup.windows.set(|| Box::new(Pretend)).is_ok());
+        *h.probed_encoder.lock().unwrap() = "";
+        assert!(make(h, &[Switch::RemoteDesktop]).is_err());
+        assert!(changed_in_windows(h).unwrap().is_empty());
+        *h.probed_encoder.lock().unwrap() = "amf";
+        make(h, &[Switch::RemoteDesktop]).unwrap();
+        *h.probed_encoder.lock().unwrap() = "";
+        let note = noted(h).unwrap().unwrap();
+        note.undo_once_off(true).unwrap();
+        assert!(note.put_back().unwrap());
+        assert!(changed_in_windows(h).unwrap().is_empty());
     }
 
     /// From the first press over a restart to "Turn off Work", with the host's own functions.
@@ -239,13 +442,13 @@ mod tests {
         let host = &second.host;
         begin(host);
         assert_eq!(now(), for_work);
-        assert_eq!(changed_in_windows(host), all);
+        assert_eq!(changed_in_windows(host).unwrap(), all);
 
         policy.enabled = false;
         configure(host, Some(policy), None, None).unwrap();
         settled(host);
         assert_eq!(now(), before);
-        assert!(changed_in_windows(host).is_empty());
+        assert!(changed_in_windows(host).unwrap().is_empty());
     }
 
     #[test]

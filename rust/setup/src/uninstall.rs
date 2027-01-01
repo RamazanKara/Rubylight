@@ -141,12 +141,32 @@ fn put_windows_back(
     profile: &Path,
     run: impl FnOnce(&[&str]) -> Result<(i32, String)>,
 ) -> Option<String> {
-    if !profile.join(WINDOWS_CHANGES).is_file() {
-        return None;
-    }
-    let folder = profile.display().to_string();
-    let reason = match run(&["--put-windows-back", "--config-dir", &folder]) {
-        Ok((0, _)) => return None,
+    let restore = || -> Result<(i32, String)> {
+        let note = profile.join(WINDOWS_CHANGES);
+        // Inspect from the root down. Never probe through a junction, even for absence.
+        for folder in profile.ancestors().collect::<Vec<_>>().into_iter().rev() {
+            system::real_folder(folder)?;
+        }
+        let metadata = match std::fs::symlink_metadata(&note) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok((0, String::new()));
+            }
+            other => other?,
+        };
+        system::real_folder(&note)?;
+        anyhow::ensure!(metadata.is_file(), "invalid Windows settings note");
+        run(&[
+            "--put-windows-back",
+            "--config-dir",
+            &profile.display().to_string(),
+        ])
+    };
+    let reason = match restore() {
+        Ok((0, output)) => {
+            return output
+                .lines()
+                .find_map(|line| line.strip_prefix("NOTICE: ").map(str::to_owned));
+        }
         Ok((code, output)) => output
             .lines()
             .find_map(|line| Some(line.split_once("LEFT: ")?.1.trim().to_owned()))
@@ -205,6 +225,8 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
         None => crate::install::lock_down(&install),
     };
     notes.extend(put_windows_back(&profile(), |args| {
+        system::trusted_dir_only(&profile())?;
+        system::trusted_tree(&profile().join(WINDOWS_CHANGES), &[])?;
         own_folder()?;
         let host = install.join("butterpollo.exe").display().to_string();
         system::run_as_system(&install, &host, args, Duration::from_secs(60))

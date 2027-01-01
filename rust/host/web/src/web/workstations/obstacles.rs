@@ -20,7 +20,7 @@ use butterpollo_win_io::{
         work::{PcSound, VirtualSpeakers},
         workstation::PinRefusal,
     },
-    workstation::{Edition, supervisor::setup::ClipboardPreflight},
+    workstation::supervisor::setup::ClipboardPreflight,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -153,6 +153,12 @@ fn tell(label: &str) -> Action {
         open: None,
         changes: vec![],
     }
+}
+
+/// No Windows repair can help before the encoder is usable. Keep the explanation
+/// and the link to the encoder page.
+pub(super) fn without_windows_changes(list: &mut Vec<Obstacle>) {
+    list.retain(|one| one.action.changes.is_empty() && one.id != SOUND);
 }
 
 /// The repair that changes exactly `switches`: the press sends them back.
@@ -404,18 +410,18 @@ fn clipboard(detail: &str, changes: &[Switch]) -> Obstacle {
 /// but for the three that no button and no setting on this page gets past.
 #[cfg(any(windows, test))]
 pub(super) fn on_windows(d: &Discovery) -> Vec<Obstacle> {
-    if d.build.is_some_and(|build| build < 10240) {
-        return vec![Obstacle::person(
-            "windows_version",
-            "Work needs Windows 10 or 11.",
-            "Use Games on this PC.",
-        )];
-    }
-    if d.edition == Some(Edition::Home) {
-        return vec![edition()];
-    }
-    if d.service != Service::Runs {
-        return vec![service(d.service)];
+    use super::services::WindowsRequirement::*;
+    match d.missing() {
+        Some(Version) => {
+            return vec![Obstacle::person(
+                "windows_version",
+                "Work needs Windows 10 or 11.",
+                "Use Games on this PC.",
+            )];
+        }
+        Some(Edition) => return vec![edition()],
+        Some(Service) => return vec![service(d.service)],
+        _ => {}
     }
     let mut found = Vec::new();
     if d.console == Some(false) {
@@ -442,6 +448,12 @@ pub(super) fn on_windows(d: &Discovery) -> Vec<Obstacle> {
     }
     if d.replaced {
         found.push(replaced());
+    } else if d.listener_starting() {
+        found.push(Obstacle::person(
+            "remote_desktop_listener",
+            "Checking the Windows session…",
+            "Checking…",
+        ));
     } else if d.listener == Some(false) {
         found.push(remote_desktop(d.listener_step, d.remote_desktop));
     }
@@ -452,9 +464,7 @@ pub(super) fn on_windows(d: &Discovery) -> Vec<Obstacle> {
             NEW_SIGN_IN,
         ));
     }
-    if d.encoder
-        .is_some_and(|name| !matches!(name, "qsv" | "amf" | "nvenc"))
-    {
+    if d.missing() == Some(Encoder) {
         found.push(Obstacle::page(
             "encoder",
             "No graphics card on this PC can encode the picture of Work.",
@@ -497,7 +507,9 @@ fn remote_desktop(step: Option<RefusalStep>, seen: RemoteDesktop) -> Obstacle {
                 Some(true) => {
                     "Rubylight switches it on. The Windows firewall already lets other PCs connect to it, and Rubylight leaves that as it is."
                 }
-                None => "Rubylight switches it on and leaves the Windows firewall as it is.",
+                None => {
+                    "Rubylight switches it on and leaves the firewall as it is. We can’t tell whether other PCs can connect."
+                }
             },
             &[Switch::RemoteDesktop],
         ),

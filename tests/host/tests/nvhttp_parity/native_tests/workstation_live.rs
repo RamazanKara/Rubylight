@@ -806,35 +806,12 @@ async fn console_setup_has_a_stable_contract_before_and_after_registration() {
                 assert!(repair[field].is_boolean());
             }
         };
-        // Work is off and nothing is approved, so only what Windows itself has to change can be
-        // repaired from here. What passed or waits for a start never offers anything.
-        // Away from the console session, Windows may not say whether a child session is free.
-        let at_console = checks
-            .iter()
-            .any(|row| row["id"] == "console" && row["state"] == "pass");
+        // A test executable is a portable copy, even with a provider registered.
+        // Its setup page must offer no Windows repair or one-press changes.
+        assert!(status["repair"].is_null());
+        assert!(status["one_press"].is_null());
         for row in checks {
-            let id = row["id"].as_str().unwrap();
-            let offered = row.get("repair");
-            if let Some(repair) = offered {
-                complete(repair);
-                let kind = repair["id"].as_str().unwrap();
-                let unanswered =
-                    !at_console && kind == "verify_rdp_listener" && row["state"] == "unknown";
-                assert!(row["state"] == "blocked" || unanswered, "{row}");
-                assert!(
-                    matches!(
-                        (id, kind),
-                        ("provider", "enable_child_sessions" | "verify_rdp_listener")
-                            | ("clipboard", "disable_clipboard_sync")
-                    ),
-                    "{row}"
-                );
-            } else {
-                assert!(id != "clipboard" || row["state"] != "blocked", "{row}");
-            }
-        }
-        if !status["repair"].is_null() {
-            complete(&status["repair"]);
+            assert!(row.get("repair").is_none(), "{row}");
         }
         let post = |body| web(&s, "/api/workstations", Some(body), Some(&auth));
         for id in [

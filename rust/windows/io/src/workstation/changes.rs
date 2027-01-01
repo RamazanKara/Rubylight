@@ -2,10 +2,10 @@
 //! Only these four values are ever written. Policies, the firewall, Network Level Authentication and
 //! the port of Remote Desktop are read at most.
 
-use super::{ConnectionStatus, SessionProtocol, rdp};
+use super::{ConnectionStatus, SessionProtocol, rdp, supervisor::setup};
 use crate::user_folder::{ExpectedUser, UserContext, UserFolderError};
 use butterpollo_session::workstation::windows_changes::{Stands, Switch, Windows};
-use std::io;
+use std::{fs::File, io, path::Path};
 use windows::{
     Win32::{
         Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SERVICE_ALREADY_RUNNING, WIN32_ERROR},
@@ -20,10 +20,28 @@ use windows::{
 
 const CLIPBOARD: PCWSTR = w!(r"Software\Microsoft\Clipboard");
 
-/// This PC. `own_session`: Work's own session may still be closing, and is nobody else's.
-#[derive(Default)]
+/// Keep the profile and all its ancestors pinned until the last write or removal.
 pub struct ThisPc {
-    pub own_session: bool,
+    _profile: Vec<File>,
+}
+
+/// Only the installed host may offer or carry out a repair.
+pub fn installed() -> bool {
+    crate::process::is_system()
+        && std::env::current_exe()
+            .is_ok_and(|exe| exe.parent().is_some_and(crate::service::registered_in))
+}
+
+impl ThisPc {
+    pub fn open(directory: &Path) -> io::Result<Self> {
+        // Undo is independent of the current edition, encoder and service registration.
+        if !crate::process::is_system() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(Self {
+            _profile: setup::pin_private(directory, true).map_err(other)?,
+        })
+    }
 }
 
 fn done(result: WIN32_ERROR) -> io::Result<()> {
@@ -103,7 +121,12 @@ fn with_account<T>(
 ) -> io::Result<Option<T>> {
     let expected = ExpectedUser {
         session_id: None,
-        account_sid: account.map(str::to_owned),
+        account_sid: Some(
+            account
+                .filter(|id| !id.is_empty())
+                .ok_or(io::ErrorKind::InvalidInput)?
+                .to_owned(),
+        ),
     };
     let inside = || {
         let mut hive = HKEY::default();
@@ -135,6 +158,14 @@ fn start_service() -> windows::core::Result<()> {
 }
 
 impl Windows for ThisPc {
+    fn open_note(&self, path: &Path) -> io::Result<Option<File>> {
+        if !setup::policy_exists(path).map_err(other)? {
+            return Ok(None);
+        }
+        let mut pins = setup::pin_private(path, false).map_err(other)?;
+        Ok(Some(pins.pop().ok_or(io::ErrorKind::InvalidData)?))
+    }
+
     fn stands(&self, switch: Switch, account: Option<&str>) -> io::Result<Stands> {
         Ok(Stands::At(match switch {
             Switch::ChildSessions => {
@@ -163,6 +194,9 @@ impl Windows for ThisPc {
     }
 
     fn set(&self, switch: Switch, account: Option<&str>, value: Option<u32>) -> io::Result<()> {
+        if value.is_some_and(|v| v > 1) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
         match switch {
             Switch::ChildSessions => {
                 // SAFETY: takes one BOOL and touches no memory of ours.
@@ -213,6 +247,10 @@ impl Windows for ThisPc {
         Ok(())
     }
 
+    fn valid_account(&self, account: &str) -> bool {
+        super::identity::valid_user_sid(account)
+    }
+
     fn account(&self) -> io::Result<String> {
         UserContext::current()
             .map(|person| person.account().to_owned())
@@ -232,16 +270,47 @@ impl Windows for ThisPc {
             return Ok(false);
         }
         let now = super::inventory().map_err(other)?;
-        let over_it = now.sessions.iter().filter(|session| {
-            session.protocol == SessionProtocol::RemoteDesktop
-                && !matches!(
-                    session.connection_status,
-                    ConnectionStatus::Listen
-                        | ConnectionStatus::Reset
-                        | ConnectionStatus::Down
-                        | ConnectionStatus::Init
-                )
-        });
-        Ok(over_it.count() > usize::from(self.own_session))
+        Ok(sessions_in_use(&now.sessions))
+    }
+}
+
+// A recovery journal, even a readable one, cannot identify a live session as ours.
+fn sessions_in_use(sessions: &[super::SessionInfo]) -> bool {
+    sessions.iter().any(|session| {
+        matches!(
+            session.protocol,
+            SessionProtocol::RemoteDesktop | SessionProtocol::Unknown
+        ) && !matches!(
+            session.connection_status,
+            ConnectionStatus::Listen
+                | ConnectionStatus::Reset
+                | ConnectionStatus::Down
+                | ConnectionStatus::Init
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workstation::SessionInfo;
+
+    #[test]
+    fn remote_sessions_are_never_discounted_for_a_leftover_journal() {
+        for connection_status in [ConnectionStatus::Active, ConnectionStatus::Disconnected] {
+            for protocol in [SessionProtocol::RemoteDesktop, SessionProtocol::Unknown] {
+                let session = SessionInfo {
+                    session_id: 3,
+                    connection_status,
+                    connection_status_code: 0,
+                    protocol,
+                    protocol_type: None,
+                    is_console_session: false,
+                    belongs_to_console_account: Some(true),
+                };
+                assert!(sessions_in_use(&[session]));
+            }
+        }
+        assert!(!sessions_in_use(&[]));
     }
 }

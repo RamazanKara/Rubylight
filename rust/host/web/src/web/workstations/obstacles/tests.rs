@@ -2,6 +2,7 @@
 use super::super::tests::prepared;
 use super::*;
 use butterpollo_session::workstation::supervisor::RefusalReason;
+use butterpollo_win_io::workstation::Edition;
 
 fn on() -> WorkstationProvisioning {
     serde_json::from_value(json!({
@@ -143,7 +144,7 @@ fn remote_desktop_is_switched_on_with_the_firewall_named_and_never_against_a_pol
     for (reachable, says) in [
         (Some(false), "other PCs still can’t connect"),
         (Some(true), "already lets other PCs connect"),
-        (None, "leaves the Windows firewall as it is"),
+        (None, "can’t tell whether other PCs can connect"),
     ] {
         d.remote_desktop.reachable = reachable;
         let all = list(on_windows(&d), &work(&policy));

@@ -6,6 +6,8 @@
 //! rule somebody narrowed, to a port, an address or another network, was made
 //! on purpose and stays.
 
+mod desktop;
+
 use anyhow::{Result, anyhow, bail, ensure};
 use butterpollo_config::config::Ports;
 use std::path::Path;
@@ -126,7 +128,7 @@ enum Effect {
     LetsIn,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct RuleSummary<'a> {
     name: &'a str,
     direction: NET_FW_RULE_DIRECTION,
@@ -150,20 +152,6 @@ impl RuleSummary<'_> {
             && self
                 .local_ports
                 .is_none_or(|list| wildcard_field(list) || lists(list, port))
-    }
-
-    /// Whether it lets somebody in to Windows' Remote Desktop, from wherever. Its service runs in
-    /// svchost.exe, and a rule for all ports of a service or an app is for that one alone.
-    fn admits_remote_desktop(&self, profiles: i32) -> bool {
-        let named = self.local_ports.is_some_and(|list| !wildcard_field(list));
-        let app = self.app_name.unwrap_or_default().trim().to_lowercase();
-        self.direction == NET_FW_RULE_DIR_IN
-            && self.enabled
-            && self.action == NET_FW_ACTION_ALLOW
-            && self.profiles & profiles != 0
-            && self.covers((NET_FW_IP_PROTOCOL_TCP.0, 3389))
-            && (app.is_empty() && (named || !self.for_others)
-                || named && app.ends_with("\\svchost.exe"))
     }
 
     /// What this rule does to the program on the networks in `profiles`. None: nothing.
@@ -415,14 +403,15 @@ impl Policy {
             loop {
                 let mut item = [VARIANT::default()];
                 let mut fetched = 0;
-                if items.Next(&mut item, &mut fetched).is_err() || fetched == 0 {
+                let status = items.Next(&mut item, &mut fetched);
+                let rule = variant_rule(&item[0]);
+                VariantClear(&mut item[0])?;
+                status.ok()?;
+                if status == windows::Win32::Foundation::S_FALSE && fetched == 0 {
                     return Ok(());
                 }
-                let rule = variant_rule(&item[0]);
-                let _ = VariantClear(&mut item[0]);
-                if let Some(rule) = rule {
-                    visit(&rule)?;
-                }
+                ensure!(status == windows::Win32::Foundation::S_OK && fetched == 1);
+                visit(&rule.ok_or_else(|| anyhow!("unreadable firewall rule"))?)?;
             }
         }
     }
@@ -478,26 +467,6 @@ impl Policy {
             Ok(())
         })?;
         Ok(where_managed(tracker.finish(), self.managed()))
-    }
-
-    fn remote_desktop_reachable(&self) -> Result<bool> {
-        // SAFETY: COM is initialised for as long as `self` lives.
-        let active = unsafe { self.policy.CurrentProfileTypes()? };
-        let [enabled, blocking, block_all] = self.networks()?;
-        // Without a network, a rule for any of them counts.
-        let profiles = if active == 0 {
-            NET_FW_PROFILE2_ALL.0
-        } else if active & !enabled != 0 || enabled & !blocking != 0 {
-            return Ok(true);
-        } else {
-            enabled & !block_all
-        };
-        let mut admitted = false;
-        self.each_rule(|rule| {
-            admitted |= read(rule, |rule| rule.admits_remote_desktop(profiles)) == Some(true);
-            Ok(())
-        })?;
-        Ok(admitted)
     }
 
     /// Turns off the rules that shut out `program` and nothing else, and adds their names to `off`.
@@ -640,6 +609,20 @@ mod tests {
     }
 
     #[test]
+    fn remote_desktop_service_with_all_ports_cannot_prove_the_firewall_closed() {
+        for app_name in [None, Some(r"%SystemRoot%\system32\svchost.exe")] {
+            let service = RuleSummary {
+                protocol: TCP,
+                app_name,
+                local_ports: Some("*"),
+                for_others: true,
+                ..whole("Remote Desktop", NET_FW_ACTION_ALLOW)
+            };
+            assert!(service.admits_remote_desktop(PRIVATE, PRIVATE).is_err());
+        }
+    }
+
+    #[test]
     fn only_an_open_rule_for_its_port_or_for_everything_lets_others_in_to_remote_desktop() {
         // As Windows has it, off until somebody allows Remote Desktop from outside.
         let windows = RuleSummary {
@@ -658,6 +641,16 @@ mod tests {
             app_name: None,
             ..whole("All", NET_FW_ACTION_ALLOW)
         };
+        assert!(on.admits_remote_desktop(PUBLIC, PRIVATE).is_err());
+        assert!(on.admits_remote_desktop(PUBLIC, 0).is_err());
+        assert!(
+            RuleSummary {
+                for_others: true,
+                ..everything
+            }
+            .admits_remote_desktop(PRIVATE, PRIVATE)
+            .is_err()
+        );
         for (rule, admits) in [
             (windows, false),
             (on, true),
@@ -690,25 +683,11 @@ mod tests {
                 },
                 true,
             ),
-            (
-                RuleSummary {
-                    local_ports: Some("*"),
-                    ..on
-                },
-                false,
-            ),
             (everything, true),
-            (
-                RuleSummary {
-                    for_others: true,
-                    ..everything
-                },
-                false,
-            ),
             (whole("Another program", NET_FW_ACTION_ALLOW), false),
         ] {
             assert_eq!(
-                rule.admits_remote_desktop(PRIVATE),
+                rule.admits_remote_desktop(PRIVATE, PRIVATE).unwrap(),
                 admits,
                 "{} {:?}",
                 rule.name,

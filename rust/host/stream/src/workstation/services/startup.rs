@@ -14,8 +14,6 @@ use butterpollo_session::workstation::store_app::Refusal;
 use butterpollo_session::workstation::supervisor::{RefusalReason, RefusalStep, extras::Missing};
 use butterpollo_session::workstation::windows_changes::Switch;
 #[cfg(windows)]
-use butterpollo_win_io::workstation::Edition;
-#[cfg(windows)]
 use butterpollo_win_io::workstation::store_apps::{Found, installed_program};
 use butterpollo_win_io::workstation::supervisor::setup as native;
 use butterpollo_win_io::workstation::{
@@ -54,12 +52,14 @@ const PARENT: &str = "Sign in to a graphical desktop on this PC and check Work a
 const PARENT: &str = "Enable Windows child sessions before signing in. Close any existing child session and sign in at the PC.";
 #[cfg(any(windows, all(test, target_os = "linux")))]
 const LISTENER: &str = "Windows Remote Desktop must own the loopback RDP listener.";
-#[cfg(windows)]
-const EDITION: &str = "Work requires a verified Windows Pro, Education, or Enterprise edition.";
+#[cfg(any(windows, test))]
+pub(super) const EDITION: &str =
+    "Work requires a verified Windows Pro, Education, or Enterprise edition.";
 const NOT_THEIRS: &str =
     "Work doesn’t start by itself for this Windows account yet. Check again to use Work with it.";
-#[cfg(windows)]
-const NOT_INSTALLED: &str = "Start the installed host service in the signed-in console session.";
+#[cfg(any(windows, test))]
+pub(super) const NOT_INSTALLED: &str =
+    "Start the installed host service in the signed-in console session.";
 #[cfg(windows)]
 const REPLACED: &str = "Another program is configured to handle Remote Desktop. Work needs the built-in Windows service.";
 #[cfg(any(windows, all(test, target_os = "linux")))]
@@ -282,6 +282,8 @@ pub(crate) struct Setup {
     // Lives on Host even before first registration. No global peers or host ownership cycle.
     transport: OnceLock<(IpAddr, Arc<dyn BrowserPeers>)>,
     pub(super) busy: AtomicBool,
+    #[cfg(windows)]
+    listener_since: Mutex<Option<Instant>>,
     pub(super) sign_out: AtomicBool,
     revision: AtomicU64,
     /// Counts the checks, so that waiting for the end of an earlier one stops.
@@ -567,8 +569,15 @@ pub fn start(h: &Shared, bind: IpAddr, browser: Arc<dyn BrowserPeers>) {
     if cfg!(target_os = "macos") {
         return;
     }
-    if h.work_setup.transport.set((bind, browser)).is_ok() {
+    // The console is already listening. Publish the transport only after recovery has
+    // finished, even if a second caller tries to start the provider at the same time.
+    let mut first = false;
+    h.work_setup.transport.get_or_init(|| {
         changes::recover(h);
+        first = true;
+        (bind, browser)
+    });
+    if first {
         let _ = set_up(h, None, None, &[], None, false);
     }
 }
@@ -717,9 +726,9 @@ fn set_up(
                 runtime.retire(h).map_err(|_| BUSY)?;
             }
         }
-        changes::before_saving(h, existing.as_ref(), &policy, true);
+        changes::before_saving(h, existing.as_ref(), &policy, true)?;
         if setup::save_provisioning(&h.directory, &policy).is_err() {
-            changes::before_saving(h, existing.as_ref(), &policy, false);
+            changes::before_saving(h, existing.as_ref(), &policy, false)?;
             let message =
                 "Work settings could not be saved. Check profile permissions and available space.";
             if h.work_runtime.get().is_none() {
@@ -819,6 +828,10 @@ pub fn repair_sound(
     speakers: Option<&str>,
 ) -> std::result::Result<(), &'static str> {
     use butterpollo_win_io::audio_route::work;
+    if h.work_setup.transport.get().is_none() {
+        return Err("The installed host is still starting. Try again shortly.");
+    }
+    changes::check_windows(h)?;
     // No stream or game starts while Windows' devices change, and none that runs loses its sound.
     let guard = claim_setup(h, None)?;
     let gate = sound_is_free(h).ok_or(SOUND_IN_USE)?;
@@ -1286,15 +1299,11 @@ fn install(
         return Err(CONFIG.into());
     }
     #[cfg(windows)]
-    if !matches!(
-        workstation::windows_edition(),
-        Some(Edition::Pro | Edition::Education | Edition::Enterprise)
-    ) {
-        return Err(EDITION.into());
-    }
-    #[cfg(windows)]
-    if !butterpollo_win_io::process::is_system() {
-        return Err(NOT_INSTALLED.into());
+    {
+        // The host starts the codec probe before Work. Only the background startup
+        // check waits for it, never the console or the path that restores Windows.
+        h.wait_for_startup_codecs_blocking(RDP_PATIENCE);
+        changes::check_windows(h)?;
     }
     let desk = provider(
         Arc::downgrade(h),
@@ -1534,6 +1543,18 @@ fn install(
 /// again then, and Work stayed off until somebody pressed "Check again".
 #[cfg(windows)]
 const RDP_PATIENCE: Duration = Duration::from_secs(20);
+
+/// Only a transient refusal gets the same grace period as the real startup check.
+/// A successful check or a definite refusal ends it immediately.
+#[cfg(windows)]
+pub fn listener_starting(h: &Shared, transient: bool) -> bool {
+    let mut since = h.work_setup.listener_since.lock().unwrap();
+    if !transient {
+        *since = None;
+        return false;
+    }
+    since.get_or_insert_with(Instant::now).elapsed() < RDP_PATIENCE
+}
 
 /// Repeats `check` for as long as only something that is still starting is missing. Everything
 /// else is an answer at once.
@@ -1905,6 +1926,19 @@ mod tests {
             assert_eq!(sign_in_reason(&error, || None), says);
             assert_eq!(sign_in_reason(&error, || Some(true)), CREDENTIAL_GUARD);
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn listener_starting_has_one_deadline_until_a_definite_result() {
+        let f = crate::state::test_support::Fixture::new();
+        let host = &f.host;
+        assert!(listener_starting(host, true));
+        *host.work_setup.listener_since.lock().unwrap() = Some(Instant::now() - RDP_PATIENCE);
+        assert!(!listener_starting(host, true));
+        assert!(!listener_starting(host, true));
+        assert!(!listener_starting(host, false));
+        assert!(listener_starting(host, true));
     }
 
     #[test]

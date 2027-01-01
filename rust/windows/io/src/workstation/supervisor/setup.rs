@@ -57,6 +57,16 @@ pub fn policy_exists(path: &Path) -> Result<bool> {
 /// Keep the directory fixed until the caller finishes loading or saving.
 /// The file is checked separately: neither may be a link or another name.
 pub fn pin_policy(path: &Path, directory: bool) -> Result<Vec<File>> {
+    pin(path, directory, false)
+}
+
+/// The note instructs SYSTEM to change Windows. A profile still awaiting a permissions
+/// repair is fine for reading setup guidance, never for these instructions.
+pub fn pin_private(path: &Path, directory: bool) -> Result<Vec<File>> {
+    pin(path, directory, true)
+}
+
+fn pin(path: &Path, directory: bool, strict: bool) -> Result<Vec<File>> {
     // Use the host identity, never the interactive user's share token.
     let mut pins = if directory {
         super::share::pin_directories(path)?
@@ -66,9 +76,15 @@ pub fn pin_policy(path: &Path, directory: bool) -> Result<Vec<File>> {
                 .ok_or_else(|| anyhow::anyhow!("missing profile"))?,
         )?
     };
-    let file = OpenOptions::new()
-        .access_mode(READ_CONTROL.0 | FILE_READ_ATTRIBUTES.0)
-        .share_mode(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0)
+    let mut open = OpenOptions::new();
+    if strict && !directory {
+        // Read through this handle. No writer or replacement can race the check.
+        open.read(true).share_mode(FILE_SHARE_READ.0);
+    } else {
+        open.access_mode(READ_CONTROL.0 | FILE_READ_ATTRIBUTES.0)
+            .share_mode(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0);
+    }
+    let file = open
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0 | FILE_FLAG_OPEN_REPARSE_POINT.0)
         .open(path)?;
     let meta = file.metadata()?;
@@ -86,7 +102,9 @@ pub fn pin_policy(path: &Path, directory: bool) -> Result<Vec<File>> {
     }
     // Setup and its repair take the profile back. Until then that is no reason to keep Work closed
     // (#331).
-    if administrators_alone(&file).is_err() {
+    if strict {
+        administrators_alone(&file)?;
+    } else if administrators_alone(&file).is_err() {
         tracing::warn!(
             "{} may be changed by others than SYSTEM and Administrators",
             path.display()
@@ -253,6 +271,28 @@ pub fn clipboard_privacy_preflight() -> ClipboardPreflight {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn private_pins_refuse_writable_profiles_notes_and_other_names() -> Result<()> {
+        let scratch = tempfile::tempdir()?;
+        let root = scratch.path().canonicalize()?;
+        let note = root.join("note");
+        std::fs::write(&note, b"{}")?;
+        for path in [&root, &note] {
+            let status = std::process::Command::new("icacls.exe")
+                .arg(path)
+                .args(["/grant", "*S-1-1-0:(W)"])
+                .status()?;
+            ensure!(status.success());
+            let directory = path == &root;
+            pin_policy(path, directory)?;
+            assert!(pin_private(path, directory).is_err());
+        }
+        std::fs::hard_link(&note, root.join("other"))?;
+        assert!(pin_policy(&note, false).is_err());
+        assert!(pin_private(&note, false).is_err());
+        Ok(())
+    }
 
     #[test]
     fn clipboard_preflight_flags_enabled_history_or_roaming_unless_policy_disabled() {

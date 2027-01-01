@@ -375,7 +375,7 @@ pub fn run_as_system(
 /// Non-recursive trust check for an existing directory: must be a real
 /// directory (no reparse point), owned by SYSTEM/Administrators/TrustedInstaller,
 /// and writable by no other account.
-fn trusted_dir_only(folder: &Path) -> Result<()> {
+pub(crate) fn trusted_dir_only(folder: &Path) -> Result<()> {
     let metadata = std::fs::symlink_metadata(folder)?;
     security::real_folder(folder)?;
     ensure!(metadata.is_dir(), "{} is not a directory", folder.display());

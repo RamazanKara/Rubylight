@@ -6,15 +6,18 @@
 //! that somebody needs by now, is left alone.
 
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use std::{
-    io,
+    fs::File,
+    io::{self, Read},
     path::{Path, PathBuf},
 };
 
 /// The note's name in the host's folder. It stands there as long as something may be ours.
 pub const NOTE: &str = "work-windows-changes.json";
+const MAX_NOTE_BYTES: usize = 1024 * 1024;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Switch {
     /// Windows may open a second session beside the person's own.
@@ -30,6 +33,15 @@ impl Switch {
     pub fn wanted(self) -> u32 {
         u32::from(self == Self::ChildSessions)
     }
+    fn name(self) -> &'static str {
+        match self {
+            Self::ChildSessions => "child sessions",
+            Self::RemoteDesktop => "Remote Desktop",
+            Self::ClipboardHistory => "clipboard history",
+            Self::ClipboardSync => "clipboard sync",
+        }
+    }
+
     /// Each Windows account has its own.
     fn is_personal(self) -> bool {
         matches!(self, Self::ClipboardHistory | Self::ClipboardSync)
@@ -46,8 +58,20 @@ pub enum Stands {
 
 /// The switches of this PC. Every write is on the disk before it returns.
 pub trait Windows {
+    /// Production reads through a pinned, checked handle. Only a missing file is empty.
+    fn open_note(&self, path: &Path) -> io::Result<Option<File>> {
+        match File::open(path) {
+            Ok(file) => Ok(Some(file)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
     fn stands(&self, switch: Switch, account: Option<&str>) -> io::Result<Stands>;
     fn set(&self, switch: Switch, account: Option<&str>, value: Option<u32>) -> io::Result<()>;
+    /// Whether a note names a possible user of this PC.
+    fn valid_account(&self, account: &str) -> bool {
+        !account.trim().is_empty()
+    }
     /// The account of the person at the PC.
     fn account(&self) -> io::Result<String>;
     /// Whether the firewall lets other PCs reach Remote Desktop. `None`: nobody knows.
@@ -57,11 +81,17 @@ pub trait Windows {
 }
 
 impl<W: Windows + ?Sized> Windows for Box<W> {
+    fn open_note(&self, path: &Path) -> io::Result<Option<File>> {
+        (**self).open_note(path)
+    }
     fn stands(&self, switch: Switch, account: Option<&str>) -> io::Result<Stands> {
         (**self).stands(switch, account)
     }
     fn set(&self, switch: Switch, account: Option<&str>, value: Option<u32>) -> io::Result<()> {
         (**self).set(switch, account, value)
+    }
+    fn valid_account(&self, account: &str) -> bool {
+        (**self).valid_account(account)
     }
     fn account(&self) -> io::Result<String> {
         (**self).account()
@@ -77,6 +107,8 @@ impl<W: Windows + ?Sized> Windows for Box<W> {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Change {
     switch: Switch,
+    // A missing value is written as JSON null. An absent field is damage.
+    #[serde(deserialize_with = "Option::deserialize")]
     before: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     account: Option<String>,
@@ -85,18 +117,90 @@ struct Change {
     reachable: Option<bool>,
 }
 
+impl Change {
+    fn validate(&self, windows: &impl Windows) -> io::Result<()> {
+        let account_ok = match self.account.as_deref() {
+            Some(id) => self.switch.is_personal() && windows.valid_account(id),
+            None => !self.switch.is_personal(),
+        };
+        if !account_ok
+            || self
+                .before
+                .is_some_and(|v| v > 1 || v == self.switch.wanted())
+            || (self.switch == Switch::ChildSessions && self.before.is_none())
+            || (self.switch != Switch::RemoteDesktop && self.reachable.is_some())
+        {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(())
+    }
+}
+
+/// Keep a newer switch byte for byte. A malformed entry for a known switch must
+/// never be mistaken for a newer one.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged, try_from = "Box<RawValue>")]
+enum Entry {
+    Known(Change),
+    Newer(Box<RawValue>),
+}
+
+impl TryFrom<Box<RawValue>> for Entry {
+    type Error = io::Error;
+
+    fn try_from(raw: Box<RawValue>) -> io::Result<Self> {
+        #[derive(Deserialize)]
+        struct Name<'a> {
+            switch: &'a str,
+        }
+        let name = serde_json::from_str::<Name>(raw.get())?.switch;
+        if name.trim().is_empty() {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        if Switch::deserialize(
+            serde::de::value::StrDeserializer::<serde::de::value::Error>::new(name),
+        )
+        .is_err()
+        {
+            return Ok(Self::Newer(raw));
+        }
+        Ok(Self::Known(serde_json::from_str(raw.get())?))
+    }
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct Note {
     /// Work is being turned off. Only then does anything go back: what is noted may also have been
     /// changed for a setup that waits for a new sign-in.
     #[serde(default)]
     undo: bool,
-    changes: Vec<Change>,
+    changes: Vec<Entry>,
+}
+
+impl Note {
+    fn known(&self) -> impl Iterator<Item = &Change> {
+        self.changes.iter().filter_map(|entry| match entry {
+            Entry::Known(change) => Some(change),
+            Entry::Newer(_) => None,
+        })
+    }
+
+    fn has_newer(&self) -> bool {
+        self.changes.iter().any(|e| matches!(e, Entry::Newer(_)))
+    }
+
+    fn forget(&mut self, switch: Switch, account: Option<&str>) {
+        self.changes.retain(|entry| match entry {
+            Entry::Known(c) => c.switch != switch || c.account.as_deref() != account,
+            Entry::Newer(_) => true,
+        });
+    }
 }
 
 pub struct Changes<W> {
     windows: W,
     note: PathBuf,
+    firewall_unknown: std::cell::Cell<bool>,
 }
 
 impl<W: Windows> Changes<W> {
@@ -105,22 +209,30 @@ impl<W: Windows> Changes<W> {
         Self {
             windows,
             note: directory.join(NOTE),
+            firewall_unknown: std::cell::Cell::new(false),
         }
     }
 
-    fn read(&self) -> Note {
-        let bytes = match std::fs::read(&self.note) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Note::default(),
-            Err(error) => {
-                tracing::warn!(%error, "the note of what Work changed in Windows can't be read");
-                return Note::default();
-            }
+    fn read(&self) -> io::Result<Note> {
+        let Some(file) = self.windows.open_note(&self.note)? else {
+            return Ok(Note::default());
         };
-        serde_json::from_slice(&bytes).unwrap_or_else(|error| {
-            tracing::warn!(%error, "the note of what Work changed in Windows is damaged");
-            Note::default()
-        })
+        let mut bytes = Vec::new();
+        file.take(MAX_NOTE_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > MAX_NOTE_BYTES {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let note: Note = serde_json::from_slice(&bytes)
+            .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
+        let mut seen = std::collections::HashSet::new();
+        for change in note.known() {
+            change.validate(&self.windows)?;
+            if !seen.insert((change.switch, &change.account)) {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+        }
+        Ok(note)
     }
 
     fn write(&self, note: &Note) -> io::Result<()> {
@@ -131,23 +243,31 @@ impl<W: Windows> Changes<W> {
             };
         }
         let bytes = serde_json::to_vec(note)?;
+        if bytes.len() > MAX_NOTE_BYTES {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
         crate::state::atomic_write(&self.note, &bytes).map_err(io::Error::other)
     }
 
     /// The switches that are noted as changed for Work.
-    pub fn made(&self) -> Vec<Switch> {
+    pub fn made(&self) -> io::Result<Vec<Switch>> {
+        let note = self.read()?;
+        if note.has_newer() {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
         let mut made = Vec::new();
-        for change in self.read().changes {
+        for change in note.known() {
             if !made.contains(&change.switch) {
                 made.push(change.switch);
             }
         }
-        made
+        Ok(made)
     }
 
     /// Sets `switches` as Work needs them, after somebody said yes to exactly these. The answer
     /// leaves out what stood right already.
     pub fn make(&self, switches: &[Switch]) -> io::Result<Vec<Switch>> {
+        let mut note = self.read()?;
         let mut changed = Vec::new();
         for &switch in switches {
             let account = if switch.is_personal() {
@@ -161,22 +281,30 @@ impl<W: Windows> Changes<W> {
                 Stands::At(value) => value,
                 Stands::Away => return Err(io::Error::other("nobody is signed in at the PC")),
             };
-            let mut note = self.read();
+            let undo = note.undo;
             note.undo = false;
             // Somebody switched it back since an earlier yes, and that is how it stood before.
-            note.changes
-                .retain(|change| change.switch != switch || change.account != account);
-            note.changes.push(Change {
+            note.forget(switch, account.as_deref());
+            let change = Change {
                 switch,
                 before,
                 account: account.clone(),
                 reachable: (switch == Switch::RemoteDesktop)
                     .then(|| self.windows.reachable())
                     .flatten(),
-            });
+            };
+            change.validate(&self.windows)?;
+            note.changes.push(Entry::Known(change));
             self.write(&note)?;
-            self.windows.set(switch, account.as_deref(), wanted)?;
-            if self.windows.stands(switch, account.as_deref())? != Stands::At(wanted) {
+            let set = self.windows.set(switch, account.as_deref(), wanted);
+            let now = self.windows.stands(switch, account.as_deref());
+            if set.is_err() || !matches!(now, Ok(Stands::At(value)) if value == wanted) {
+                // A failed press must not claim a later change made by hand.
+                note.changes.pop();
+                note.undo = undo;
+                self.write(&note)?;
+                set?;
+                now?;
                 return Err(io::Error::other("the switch did not keep its value"));
             }
             tracing::info!(?switch, ?before, "changed in Windows for Work");
@@ -188,7 +316,7 @@ impl<W: Windows> Changes<W> {
     /// Before Work is saved as off, or with `false` if that failed. A host that ends in between
     /// finds it here, and [`recover`](Self::recover) knows what became of it.
     pub fn undo_once_off(&self, undo: bool) -> io::Result<()> {
-        let mut note = self.read();
+        let mut note = self.read()?;
         if note.changes.is_empty() || note.undo == undo {
             return Ok(());
         }
@@ -199,46 +327,92 @@ impl<W: Windows> Changes<W> {
     /// Once when the host starts. What does not stand as it was left is no longer ours, also if
     /// somebody sets it the same way later.
     pub fn recover(&self, work_is_on: bool) -> io::Result<()> {
-        let mut note = self.read();
+        let mut note = self.read()?;
         let (undo, count) = (note.undo, note.changes.len());
         note.undo &= !work_is_on;
-        note.changes.retain(|change| {
-            let stands = self
+        let mut failed = None;
+        note.changes.retain(|entry| {
+            let Entry::Known(change) = entry else {
+                return true;
+            };
+            match self
                 .windows
-                .stands(change.switch, change.account.as_deref());
-            !matches!(stands, Ok(Stands::At(value)) if value != Some(change.switch.wanted()))
+                .stands(change.switch, change.account.as_deref())
+            {
+                Ok(Stands::At(value)) => value == Some(change.switch.wanted()),
+                Ok(Stands::Away) => true,
+                Err(error) => {
+                    failed.get_or_insert(error);
+                    true
+                }
+            }
         });
-        if count == note.changes.len() && undo == note.undo {
-            return Ok(());
+        if count != note.changes.len() || undo != note.undo {
+            self.write(&note)?;
         }
-        self.write(&note)
+        failed.map_or(Ok(()), Err)
     }
 
     /// With Work off and its session gone: each change goes back once, if it is still as it was left
-    /// and nobody else needs it. Whether nothing is left to do: another account's own settings wait
-    /// until it is signed in, and what failed is tried again.
+    /// and nobody else needs it. Another account's settings wait until it is signed in.
     pub fn put_back(&self) -> io::Result<bool> {
-        let mut note = self.read();
+        let note = self.read()?;
         if !note.undo {
             return Ok(true);
         }
-        let mut failed = None;
-        for change in note.changes.clone() {
-            match self.put_one_back(&change) {
-                Ok(false) => continue,
-                Ok(true) => {}
-                Err(error) => {
-                    failed.get_or_insert(error);
+        self.restore(note, false)
+    }
+
+    /// Uninstall cannot wait for another start, even if the disk is full.
+    pub fn uninstall(&self) -> io::Result<()> {
+        let mut note = self.read()?;
+        note.undo = true;
+        self.restore(note, true).map(|_| ())
+    }
+
+    /// Only after actually putting Remote Desktop back. An uncertain firewall
+    /// does not turn a successful restore into a failure.
+    pub fn firewall_unknown(&self) -> bool {
+        self.firewall_unknown.get()
+    }
+
+    fn restore(&self, mut note: Note, uninstall: bool) -> io::Result<bool> {
+        let mut away = false;
+        self.firewall_unknown.set(false);
+        let mut failed = Vec::new();
+        if note.has_newer() {
+            failed.push("settings from a newer version");
+        }
+        for change in note.known().cloned().collect::<Vec<_>>() {
+            let result = match self.put_one_back(&change) {
+                Ok(false) => {
+                    away = true;
+                    if uninstall && !failed.contains(&change.switch.name()) {
+                        failed.push(change.switch.name());
+                    }
                     continue;
                 }
+                Ok(true) => {
+                    note.forget(change.switch, change.account.as_deref());
+                    self.write(&note)
+                }
+                Err(error) => Err(error),
+            };
+            if let Err(error) = result {
+                tracing::warn!(?change.switch, %error, "could not finish restoring a Windows setting");
+                if !failed.contains(&change.switch.name()) {
+                    failed.push(change.switch.name());
+                }
             }
-            note.changes.retain(|other| *other != change);
-            self.write(&note)?;
         }
-        match failed {
-            Some(error) => Err(error),
-            None => Ok(note.changes.is_empty()),
+        if !failed.is_empty() {
+            let mut reason = failed.join(", ");
+            if uninstall && away {
+                reason.push_str(". The clipboard settings belong to another Windows account. Ask that person to sign in first");
+            }
+            return Err(io::Error::other(reason));
         }
+        Ok(note.changes.is_empty())
     }
 
     /// Whether `change` is over, one way or the other.
@@ -259,9 +433,10 @@ impl<W: Windows> Changes<W> {
             Stands::At(_) => {}
         }
         // A firewall that was opened since then was opened for somebody.
-        let opened = switch == Switch::RemoteDesktop
-            && reachable != Some(true)
-            && self.windows.reachable() == Some(true);
+        let now = (switch == Switch::RemoteDesktop)
+            .then(|| self.windows.reachable())
+            .flatten();
+        let opened = reachable == Some(false) && now == Some(true);
         if opened || self.windows.in_use(switch)? {
             tracing::info!(
                 ?switch,
@@ -271,6 +446,9 @@ impl<W: Windows> Changes<W> {
             return Ok(true);
         }
         self.windows.set(switch, account, before)?;
+        if switch == Switch::RemoteDesktop && (reachable.is_none() || now.is_none()) {
+            self.firewall_unknown.set(true);
+        }
         tracing::info!(?switch, ?before, "put back in Windows, as Work is off");
         Ok(true)
     }
@@ -300,6 +478,8 @@ mod tests {
         /// Windows refuses to write this one, or the host ends right before it.
         stuck: Cell<Option<Switch>>,
         writes: Cell<u32>,
+        lose_note: Cell<bool>,
+        ignored: Cell<bool>,
     }
 
     impl Pc {
@@ -317,6 +497,8 @@ mod tests {
                 in_use: RefCell::default(),
                 stuck: Cell::new(None),
                 writes: Cell::new(0),
+                lose_note: Cell::new(false),
+                ignored: Cell::new(false),
             }
         }
         fn work(&self) -> Changes<&Self> {
@@ -361,6 +543,14 @@ mod tests {
             if self.stuck.get() == Some(switch) {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }
+            if self.ignored.get() {
+                return Ok(());
+            }
+            if self.lose_note.replace(false) {
+                let note = self.folder.path().join(NOTE);
+                std::fs::remove_file(&note)?;
+                std::fs::create_dir(note)?;
+            }
             self.writes.set(self.writes.get() + 1);
             self.put((switch, account.map(str::to_owned)), value);
             Ok(())
@@ -387,7 +577,7 @@ mod tests {
         let before = pc.all();
         pc.work().make(&ALL).unwrap();
         assert_eq!(pc.all(), FOR_WORK);
-        assert_eq!(pc.work().made(), ALL);
+        assert_eq!(pc.work().made().unwrap(), ALL);
         // Work stays on over a restart, an update and a new sign-in.
         pc.work().recover(true).unwrap();
         assert!(pc.work().put_back().unwrap());
@@ -408,7 +598,7 @@ mod tests {
         let pc = Pc::new();
         pc.work().make(&[RemoteDesktop]).unwrap();
         assert_eq!(pc.all(), [Some(0), Some(0), Some(1), None]);
-        assert_eq!(pc.work().made(), [RemoteDesktop]);
+        assert_eq!(pc.work().made().unwrap(), [RemoteDesktop]);
     }
 
     #[test]
@@ -418,7 +608,7 @@ mod tests {
         pc.put((ChildSessions, None), Some(1));
         let changed = pc.work().make(&ALL).unwrap();
         assert_eq!(changed, [ClipboardHistory, ClipboardSync]);
-        assert_eq!(pc.work().made(), changed);
+        assert_eq!(pc.work().made().unwrap(), changed);
         assert!(pc.turn_off().unwrap());
         assert_eq!(pc.all(), [Some(1), Some(0), Some(1), None]);
     }
@@ -430,7 +620,7 @@ mod tests {
         pc.put((ClipboardHistory, Some("ann".into())), Some(1));
         pc.put((RemoteDesktop, None), None);
         pc.work().recover(true).unwrap();
-        assert_eq!(pc.work().made(), [ChildSessions, ClipboardSync]);
+        assert_eq!(pc.work().made().unwrap(), [ChildSessions, ClipboardSync]);
         // Set the same way later, but by the person: not ours any more.
         pc.put((RemoteDesktop, None), Some(0));
         pc.put((ChildSessions, None), Some(0));
@@ -458,12 +648,20 @@ mod tests {
         assert_eq!(pc.at(RemoteDesktop), Some(0));
 
         // It was open all along, so that says nothing. Neither does a firewall that can't be read.
-        for (then, now) in [(Some(true), Some(true)), (Some(false), None), (None, None)] {
+        for (then, now) in [
+            (Some(true), Some(true)),
+            (Some(false), None),
+            (None, Some(true)),
+            (None, None),
+        ] {
             let pc = Pc::new();
             pc.reachable.set(then);
             pc.work().make(&[RemoteDesktop]).unwrap();
             pc.reachable.set(now);
-            assert!(pc.turn_off().unwrap());
+            let work = pc.work();
+            work.undo_once_off(true).unwrap();
+            assert!(work.put_back().unwrap());
+            assert_eq!(work.firewall_unknown(), then.is_none() || now.is_none());
             assert_eq!(pc.at(RemoteDesktop), Some(1), "{then:?} {now:?}");
         }
     }
@@ -486,7 +684,10 @@ mod tests {
             pc.work().make(&ALL).unwrap_err();
             pc.stuck.set(None);
             pc.work().recover(false).unwrap();
-            assert!(!pc.work().made().contains(&last), "it never changed");
+            assert!(
+                !pc.work().made().unwrap().contains(&last),
+                "it never changed"
+            );
             assert!(pc.turn_off().unwrap());
             assert_eq!(pc.all(), before, "{last:?}");
         }
@@ -532,7 +733,7 @@ mod tests {
         pc.work().make(&ALL).unwrap();
         pc.stuck.set(Some(ChildSessions));
         pc.turn_off().unwrap_err();
-        assert_eq!(pc.work().made(), [ChildSessions]);
+        assert_eq!(pc.work().made().unwrap(), [ChildSessions]);
         pc.stuck.set(None);
         assert!(pc.work().put_back().unwrap());
         assert_eq!(pc.all(), before);
@@ -555,11 +756,114 @@ mod tests {
     }
 
     #[test]
-    fn a_damaged_note_changes_nothing() {
+    fn damaged_or_unreadable_notes_are_never_empty_or_overwritten() {
         let pc = Pc::new();
-        std::fs::write(pc.folder.path().join(NOTE), "{").unwrap();
+        let path = pc.folder.path().join(NOTE);
+        std::fs::write(&path, "{").unwrap();
+        assert!(pc.turn_off().is_err());
+        assert!(pc.work().make(&ALL).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"{");
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(pc.work().recover(false).is_err());
+        assert!(pc.turn_off().is_err());
+        assert_eq!(pc.writes.get(), 0);
+    }
+
+    #[test]
+    fn no_part_of_an_invalid_note_can_change_windows() {
+        for entry in [
+            r#"{"switch":"remote_desktop","before":12}"#,
+            r#"{"switch":"remote_desktop","before":1,"account":"ann"}"#,
+            r#"{"switch":"clipboard_history","before":1}"#,
+            r#"{"switch":"clipboard_sync","account":"","before":1}"#,
+            r#"{"switch":"clipboard_sync","account":"ann"}"#,
+            r#"{"switch":"child_sessions","before":0}"#,
+        ] {
+            let pc = Pc::new();
+            pc.put((ChildSessions, None), Some(1));
+            let note = format!(
+                r#"{{"undo":true,"changes":[{{"switch":"child_sessions","before":0}},{entry}]}}"#
+            );
+            std::fs::write(pc.folder.path().join(NOTE), &note).unwrap();
+            assert!(pc.work().put_back().is_err(), "{entry}");
+            assert_eq!(pc.writes.get(), 0);
+        }
+    }
+
+    #[test]
+    fn a_failed_change_is_never_claimed_after_a_manual_repair() {
+        for ignored in [false, true] {
+            let pc = Pc::new();
+            pc.ignored.set(ignored);
+            pc.stuck.set((!ignored).then_some(RemoteDesktop));
+            pc.work().make(&[RemoteDesktop]).unwrap_err();
+            assert!(!pc.noted());
+            pc.ignored.set(false);
+            pc.stuck.set(None);
+            pc.put((RemoteDesktop, None), Some(0));
+            pc.work().recover(false).unwrap();
+            assert!(pc.turn_off().unwrap());
+            assert_eq!(pc.at(RemoteDesktop), Some(0));
+        }
+    }
+
+    #[test]
+    fn a_failed_press_preserves_the_rest_of_a_pending_restore() {
+        let pc = Pc::new();
+        pc.work().make(&[ChildSessions]).unwrap();
+        pc.work().undo_once_off(true).unwrap();
+        pc.stuck.set(Some(RemoteDesktop));
+        pc.work().make(&[RemoteDesktop]).unwrap_err();
         pc.put((RemoteDesktop, None), Some(0));
-        assert!(pc.turn_off().unwrap());
-        assert_eq!((pc.at(RemoteDesktop), pc.writes.get()), (Some(0), 0));
+        pc.stuck.set(None);
+        assert!(pc.work().put_back().unwrap());
+        assert_eq!(pc.at(ChildSessions), Some(0));
+        assert_eq!(pc.at(RemoteDesktop), Some(0));
+    }
+
+    #[test]
+    fn a_downgrade_keeps_new_switches_and_restores_the_ones_it_knows() {
+        let pc = Pc::new();
+        let path = pc.folder.path().join(NOTE);
+        let newer = serde_json::json!({"switch":"newer","extra":[3,4]});
+        let note = serde_json::json!({"changes":[newer, {"switch":"remote_desktop","before":1}]});
+        std::fs::write(&path, note.to_string()).unwrap();
+        pc.put((RemoteDesktop, None), Some(0));
+        pc.work().make(&[ChildSessions]).unwrap();
+        assert!(pc.turn_off().is_err());
+        assert_eq!(pc.at(RemoteDesktop), Some(1));
+        assert_eq!(pc.at(ChildSessions), Some(0));
+        let left: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(left["changes"], serde_json::json!([newer]));
+    }
+
+    #[test]
+    fn uninstall_reports_each_unfinished_switch_and_keeps_going() {
+        let pc = Pc::new();
+        pc.work().make(&ALL).unwrap();
+        pc.stuck.set(Some(ChildSessions));
+        *pc.person.borrow_mut() = None;
+        let error = pc.work().uninstall().unwrap_err().to_string();
+        assert!(error.contains("child sessions"));
+        assert!(error.contains("clipboard history") && error.contains("clipboard sync"));
+        assert!(error.contains("another Windows account") && error.contains("sign in"));
+        assert!(!error.contains("ann"));
+        assert_eq!(pc.at(RemoteDesktop), Some(1));
+        assert_eq!(
+            pc.work().made().unwrap(),
+            [ChildSessions, ClipboardHistory, ClipboardSync]
+        );
+    }
+
+    #[test]
+    fn a_note_write_error_does_not_stop_the_rest_of_the_restore() {
+        let pc = Pc::new();
+        let before = pc.all();
+        pc.work().make(&ALL).unwrap();
+        pc.lose_note.set(true);
+        assert!(pc.turn_off().is_err());
+        assert_eq!(pc.all(), before);
     }
 }

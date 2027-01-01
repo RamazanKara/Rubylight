@@ -58,29 +58,19 @@ pub fn restore_nucleus_exit_code(profile: &Path) -> i32 {
 /// What Work changed in Windows, put back for good as Rubylight goes.
 #[cfg(windows)]
 pub fn put_windows_back_exit_code(profile: &Path) -> i32 {
-    use butterpollo_session::workstation::windows_changes::Switch;
     log_to_stderr();
-    let left = match butterpollo_stream::workstation::services::put_back_for_good(profile) {
-        Ok(left) => left,
+    match butterpollo_stream::workstation::services::put_back_for_good(profile) {
+        Ok(notice) => {
+            if let Some(message) = notice {
+                println!("NOTICE: {message}");
+            }
+            0
+        }
         Err(error) => {
             println!("LEFT: {error}");
-            return 1;
+            1
         }
-    };
-    if left.is_empty() {
-        return 0;
     }
-    let names: Vec<_> = left
-        .into_iter()
-        .map(|switch| match switch {
-            Switch::ChildSessions => "child sessions",
-            Switch::RemoteDesktop => "Remote Desktop",
-            Switch::ClipboardHistory => "clipboard history",
-            Switch::ClipboardSync => "clipboard sync",
-        })
-        .collect();
-    println!("LEFT: {}", names.join(", "));
-    1
 }
 
 /// Whether the virtual display driver counts as there for the service's

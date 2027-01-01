@@ -10,12 +10,12 @@ mod files;
 pub use files::browser::{BrowserAccess, BrowserChannel};
 mod startup;
 use butterpollo_session::workstation::setup::WorkstationProvisioning;
-pub use changes::changed_in_windows;
 #[cfg(windows)]
 pub use changes::put_back_for_good;
+pub use changes::{
+    NOTE_ERROR, WindowsRequirement, changed_in_windows, windows_requirement, work_encoder,
+};
 pub(super) use startup::for_game;
-#[cfg(windows)]
-pub use startup::repair_sound;
 #[cfg(all(test, not(target_os = "macos")))]
 pub(crate) use startup::set_cleanup_pending_for_test;
 pub(super) use startup::settle_pause;
@@ -26,6 +26,8 @@ pub use startup::{
     without,
 };
 pub(crate) use startup::{Setup, cleanup_pending_at, still_closing};
+#[cfg(windows)]
+pub use startup::{listener_starting, repair_sound};
 #[cfg(any(test, feature = "test-support"))]
 pub use startup::{pretend_checked, pretend_refused, pretend_sign_out};
 

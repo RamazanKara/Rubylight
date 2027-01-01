@@ -79,6 +79,10 @@ fn applies(path: &Path, installed: &Path) -> bool {
 /// Creates `new`, the file that takes the place of `target` once it is written.
 pub(crate) fn create_for(new: &Path, target: &Path) -> std::io::Result<File> {
     if applies(target, &paths::data_root()) {
+        // SYSTEM takes instructions from this file. Never fall back to inherited access.
+        if target.file_name() == Some(OsStr::new(crate::workstation::windows_changes::NOTE)) {
+            return create_restricted(new);
+        }
         restricted_or_plain(new, create_restricted)
     } else {
         create_plain(new)

@@ -72,6 +72,13 @@ fn a_drawing_rate_that_a_crash_left_goes_and_somebody_elses_stays() {
     system::delete_key(root, &scratch);
 }
 #[test]
+fn put_back_warns_without_running_the_host_for_a_note_that_is_a_directory() {
+    let profile = tempfile::tempdir().unwrap();
+    std::fs::create_dir(profile.path().join(WINDOWS_CHANGES)).unwrap();
+    assert!(put_windows_back(profile.path(), |_| panic!("invalid note")).is_some());
+}
+
+#[test]
 fn what_work_changed_in_windows_goes_back_while_the_host_is_still_there() {
     use butterpollo_session::workstation::windows_changes::NOTE;
     assert_eq!(WINDOWS_CHANGES, NOTE);
@@ -89,6 +96,11 @@ fn what_work_changed_in_windows_goes_back_while_the_host_is_still_there() {
         })
     };
     assert_eq!(asked(Ok((0, String::new()))), None);
+    let warning = "Rubylight could not check the firewall. It put Remote Desktop back as it was.";
+    assert_eq!(
+        asked(Ok((0, format!("INFO …\r\nNOTICE: {warning}\r\n")))).as_deref(),
+        Some(warning)
+    );
     let note = asked(Ok((1, "INFO …\r\nLEFT: clipboard sync\r\n".into()))).unwrap();
     assert!(
         note.contains("could be put back: clipboard sync."),

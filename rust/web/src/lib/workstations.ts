@@ -15,6 +15,20 @@ export interface WorkstationRepairAction {
   requires_restart?: boolean;
   requires_sign_out?: boolean;
   automated?: boolean;
+  /** The speakers this repair switches to. The host refuses it for any others. */
+  speakers?: string;
+}
+
+/** One thing that keeps Work from opening (`blocks`), or that Work opens without. */
+export interface WorkstationObstacle {
+  id: string;
+  blocks: boolean;
+  detail: string;
+  action: {
+    label: string;
+    repair?: WorkstationRepairAction;
+    open?: 'setup' | 'encoder';
+  };
 }
 
 export interface WorkstationCheck {
@@ -417,6 +431,8 @@ export interface WorkstationStatus {
   displays?: WorkstationDisplay[];
   peripherals?: WorkstationPeripheral[];
   repair?: WorkstationRepairAction | null;
+  /** In the order to settle them. Hosts before 8.3.2 send none. */
+  obstacles?: WorkstationObstacle[];
 }
 
 export interface WorkstationActionReply {
@@ -1443,8 +1459,31 @@ function normalizeRepairAction(entry: unknown): WorkstationRepairAction | undefi
     requires_restart: entry.requires_restart === true,
     ...(entry.requires_sign_out === true ? { requires_sign_out: true } : {}),
     ...(typeof entry.automated === 'boolean' ? { automated: entry.automated } : {}),
+    ...(typeof entry.speakers === 'string' ? { speakers: entry.speakers } : {}),
   };
   return repair;
+}
+
+function normalizeObstacles(value: unknown): WorkstationObstacle[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.flatMap((entry): WorkstationObstacle[] => {
+    if (!isRecord(entry) || typeof entry.id !== 'string' || !isRecord(entry.action)) return [];
+    const detail = hostText(entry.detail);
+    const label = hostText(entry.action.label);
+    if (!detail || !label) return [];
+    const repair = normalizeRepairAction(entry.action.repair);
+    const open = entry.action.open;
+    return [{
+      id: entry.id,
+      blocks: entry.blocks === true,
+      detail,
+      action: {
+        label,
+        ...(repair ? { repair } : {}),
+        ...(open === 'setup' || open === 'encoder' ? { open } : {}),
+      },
+    }];
+  });
 }
 
 const utf8Encoder = new TextEncoder();
@@ -2870,6 +2909,7 @@ export function normalizeStatus(raw: unknown): WorkstationStatus {
   const displays = normalizeDisplays(data.displays);
   const peripherals = normalizePeripherals(data.peripherals);
   const repair = normalizeRepairAction(data.repair);
+  const obstacles = normalizeObstacles(data.obstacles);
   const isolatedGame = normalizeIsolatedGame(data.background_game);
   const backgroundStart = readBackgroundStart(data.background_start);
   return {
@@ -2906,6 +2946,7 @@ export function normalizeStatus(raw: unknown): WorkstationStatus {
     ...(displays !== undefined ? { displays } : {}),
     ...(peripherals !== undefined ? { peripherals } : {}),
     ...(repair !== undefined ? { repair } : {}),
+    ...(obstacles !== undefined ? { obstacles } : {}),
   };
 }
 
@@ -3028,7 +3069,12 @@ export function workstationsEndpoints(call: WorkstationsCall) {
           ? { expected_revision: expectedRevision }
           : {}),
       }),
-    runRepair: (repairId: string) => postAction({ action: 'repair', repair_id: repairId }),
+    runRepair: (repair: Pick<WorkstationRepairAction, 'id' | 'speakers'>) =>
+      postAction({
+        action: 'repair',
+        repair_id: repair.id,
+        ...(repair.speakers !== undefined ? { speakers: repair.speakers } : {}),
+      }),
     /** With `launch`, the host refuses with 409 when another game runs by now. */
     stopBackgroundGame: async (launch?: string): Promise<void> => {
       await post({ action: 'stop_background_game', launch: launch ?? '' });

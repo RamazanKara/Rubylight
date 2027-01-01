@@ -47,6 +47,25 @@ pub mod workstation {
         }
     }
 }
+pub mod work {
+    //! Work has no sound on macOS.
+    /// Whether the speakers Work plays into on Windows are there.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum VirtualSpeakers {
+        Ready,
+        Off,
+        Installable,
+        NoSteam,
+    }
+
+    /// The PC's sound as Setup shows it on Windows.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct PcSound {
+        pub streaming: bool,
+        pub speakers: Option<String>,
+        pub virtual_speakers: VirtualSpeakers,
+    }
+}
 pub mod notify {
     //! Wakes the route's upkeep when Core Audio reports another device.
     use anyhow::Result;

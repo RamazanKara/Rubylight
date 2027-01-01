@@ -20,6 +20,7 @@ use butterpollo_session::workstation::{
     supervisor::{
         AccountKey, Channel, Command, LaunchRequest, Launcher, MAX_APPLICATIONS, Provision,
         RefusalReason, RefusalStep, Reply, Request, SupervisedDesktop, VideoLauncher, WorkerStamp,
+        extras::Extras,
     },
 };
 use std::time::{Duration, Instant};
@@ -259,9 +260,8 @@ pub fn provisioned_desktop(
     Ok(SupervisedDesktop::new(
         Installed {
             apps,
+            extras: Extras::new(playback, microphone, link.without()),
             link,
-            playback,
-            microphone,
             needs_one,
         },
         matches!(sign_in, super::desktop::SignIn::LocalWindowsPrompt),
@@ -283,9 +283,8 @@ pub fn game_launcher(
     approved.program.held = Some(image);
     Ok(Installed {
         apps: vec![approved],
+        extras: Extras::new(true, false, link.without()),
         link,
-        playback: true,
-        microphone: false,
         needs_one: true,
     })
 }
@@ -293,8 +292,7 @@ pub fn game_launcher(
 struct Installed {
     apps: Vec<ApprovedApplication>,
     link: WorkerLink,
-    playback: bool,
-    microphone: bool,
+    extras: Extras,
     needs_one: bool,
 }
 
@@ -737,7 +735,12 @@ impl Launcher for Installed {
         let owner = private_stage(
             "owner_launch_err",
             started,
-            Helper::launch(target, self.link.clone(), self.playback, self.microphone),
+            Helper::launch(
+                target,
+                self.link.clone(),
+                self.extras.playback(),
+                self.extras.microphone(),
+            ),
         )?;
         let parent = owner.target.session();
         Ok((owner, parent))
@@ -760,7 +763,12 @@ impl Launcher for Installed {
         let worker = private_stage(
             "worker_launch_err",
             started,
-            Helper::launch(target, self.link.clone(), self.playback, self.microphone),
+            Helper::launch(
+                target,
+                self.link.clone(),
+                self.extras.playback(),
+                self.extras.microphone(),
+            ),
         )?;
         let stamp = worker.stamp();
         self.verify(owner, &worker, pair, stamp)?;
@@ -799,6 +807,11 @@ impl Launcher for Installed {
             return Err(ProviderError::Unavailable);
         }
         AccountKey::from_verified_pair(owner.target.account_sid(), worker.target.account_sid())
+    }
+
+    /// A game without its sound would only look like a game that works.
+    fn extras(&self) -> Option<&Extras> {
+        (!self.for_game()).then_some(&self.extras)
     }
 
     /// The worker opens the first one by itself, so apps that are open at the PC come last.

@@ -9,7 +9,7 @@ use butterpollo_media_policy::{
 use butterpollo_session::workstation::child::ChildDesktop;
 use butterpollo_session::workstation::setup::{self, SetupRepairKind, WorkstationProvisioning};
 use butterpollo_session::workstation::store_app::Refusal;
-use butterpollo_session::workstation::supervisor::{RefusalReason, RefusalStep};
+use butterpollo_session::workstation::supervisor::{RefusalReason, RefusalStep, extras::Missing};
 #[cfg(windows)]
 use butterpollo_win_io::workstation::Edition;
 #[cfg(windows)]
@@ -51,6 +51,10 @@ const PARENT: &str = "Sign in to a graphical desktop on this PC and check Work a
 const PARENT: &str = "Enable Windows child sessions before signing in. Close any existing child session and sign in at the PC.";
 #[cfg(any(windows, all(test, target_os = "linux")))]
 const LISTENER: &str = "Windows Remote Desktop must own the loopback RDP listener.";
+#[cfg(windows)]
+const EDITION: &str = "Work requires a verified Windows Pro, Education, or Enterprise edition.";
+#[cfg(windows)]
+const NOT_INSTALLED: &str = "Start the installed host service in the signed-in console session.";
 #[cfg(windows)]
 const REPLACED: &str = "Another program is configured to handle Remote Desktop. Work needs the built-in Windows service.";
 #[cfg(any(windows, all(test, target_os = "linux")))]
@@ -116,8 +120,6 @@ pub fn blocker(path: &Path) -> Option<StartupBlocker> {
     match reason {
         DISABLED | CHECKING | READY | APPS_READY => None,
         CONFIG | NOTHING_OPENS | PORT_OVERLAP | PORT_TAKEN => Some(Setup),
-        #[cfg(target_os = "linux")]
-        native::AUDIO_REQUIRED => Some(Audio),
         _ if [CLIPBOARD_HISTORY, CLIPBOARD_ROAMING, CLIPBOARD_PRIVACY].contains(&reason) => {
             Some(Clipboard)
         }
@@ -136,6 +138,41 @@ pub fn blocker(path: &Path) -> Option<StartupBlocker> {
         }
         _ => Some(Provider),
     }
+}
+
+/// The name that Setup's list of obstacles has for a `reason` of [`readiness`] or
+/// [`provisioning`]. `None`: nothing is in the way, or the check is not over.
+pub fn named(reason: &'static str) -> Option<&'static str> {
+    #[cfg(any(windows, all(test, target_os = "linux")))]
+    match reason {
+        RDP_LOGON => return Some("sign_in_again"),
+        CREDENTIAL_GUARD => return Some("credential_guard"),
+        RDP_SOCKET | LISTENER => return Some("remote_desktop_listener"),
+        _ => {}
+    }
+    Some(match reason {
+        DISABLED | CHECKING | READY | APPS_READY => return None,
+        #[cfg(windows)]
+        REPLACED => "remote_desktop_replaced",
+        #[cfg(windows)]
+        EDITION => "windows_edition",
+        #[cfg(windows)]
+        NOT_INSTALLED => "host_service",
+        PARENT => "second_session",
+        SIGN_OUT => "sign_in_again",
+        #[cfg(windows)]
+        OWNER_SIGN_IN => "sign_in_again",
+        CONFIG => "setup",
+        NOTHING_OPENS => "programs",
+        PORT_OVERLAP | PORT_TAKEN => "port",
+        ACL => "settings_folder",
+        GAME_LEFT => "game_left",
+        RECOVER => "cleanup",
+        _ if [CLIPBOARD_HISTORY, CLIPBOARD_ROAMING, CLIPBOARD_PRIVACY].contains(&reason) => {
+            "clipboard"
+        }
+        _ => "check",
+    })
 }
 
 /// `SEC_E_NO_CREDENTIALS`.
@@ -275,6 +312,25 @@ pub fn left_out(h: &Shared) -> Vec<LeftOut> {
         None => offered.checked.contains(&app.id).then(|| app.clone()),
     };
     offered.applications.iter().filter_map(missing).collect()
+}
+
+/// The shared folders that are not on this PC any more. Work opens without them.
+pub fn missing_folders(policy: &WorkstationProvisioning) -> Vec<String> {
+    let gone = |path: &Path| {
+        // Only a plain no counts: what this service may not see can still be there.
+        path.metadata()
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    };
+    let folders = policy.shared_folders.iter();
+    folders
+        .filter(|folder| gone(&folder.path))
+        .map(|folder| folder.name.clone())
+        .collect()
+}
+
+/// The extras that the last check or the newest session had to go without.
+pub fn without(h: &Shared) -> Missing {
+    h.work_setup.offered.lock().unwrap().newest.without().get()
 }
 
 fn note_left_out(
@@ -651,6 +707,43 @@ pub fn configure(
     Ok(())
 }
 
+/// Puts the PC's sound right for Work, after somebody pressed for it, and checks Work again.
+/// `speakers` is the device they said yes to.
+#[cfg(windows)]
+pub fn repair_sound(
+    h: &Shared,
+    kind: SetupRepairKind,
+    speakers: Option<&str>,
+) -> std::result::Result<(), &'static str> {
+    use butterpollo_win_io::audio_route::work;
+    if checking(&h.directory) {
+        return Err(CHECKING);
+    }
+    let (done, failed) = match (kind, speakers) {
+        (SetupRepairKind::RestorePcSpeakers, Some(name)) => (
+            work::restore_speakers(&h.directory, name),
+            "Windows did not switch to these speakers. Nothing else changed. Choose your speakers in the Windows sound settings, then check again.",
+        ),
+        (SetupRepairKind::AddVirtualSpeakers, _) => {
+            let config = h.config.read().map_err(|_| CONFIG)?.clone();
+            (
+                work::add_virtual_speakers(&config, &h.directory),
+                "Steam’s virtual speakers could not be added. Stream a game to a device once with Steam open, then check again.",
+            )
+        }
+        _ => return Err(CONFIG),
+    };
+    if let Err(error) = done {
+        tracing::warn!(error = %format!("{error:#}"), ?kind, "the PC's sound could not be put right for Work");
+        return Err(failed);
+    }
+    // An open session keeps what it has, and the next one looks at the sound anew.
+    match configure(h, None, None, None) {
+        Err(BUSY) => Ok(()),
+        checked => checked,
+    }
+}
+
 /// Why a check ended, and what is left to say once Windows confirms that its child session is
 /// gone. `None`: only that session was in the way, so the check is worth repeating.
 #[derive(Debug, PartialEq, Eq)]
@@ -690,7 +783,9 @@ const UP: u32 = 8;
 /// to check. So the check runs again for whoever signs in then: once, whatever it finds. Signing
 /// out ends this host, and the service starts another one, which does the same.
 fn check_for_whoever_signs_in(h: &Shared, mut guard: Checking, mut check: u64, pc: &Pc) {
-    let mut nobody = (pc.signed_in)().is_none();
+    // After an update Windows signs the person in by itself and locks the PC until they come. That
+    // is nobody yet: no session opens behind a lock.
+    let mut nobody = (pc.signed_in)().is_none_or(|person| person.locked);
     let mut by_itself = false;
     loop {
         let result = (pc.install)(by_itself);
@@ -794,6 +889,8 @@ fn in_turn<T>(
 
 fn begin(h: &Shared) -> u64 {
     h.work_setup.asked.store(false, Ordering::Release);
+    // What the last check went without says nothing about this one.
+    h.work_setup.offered.lock().unwrap().newest = WorkerLink::default();
     report(&h.directory, CHECKING);
     h.work_setup.checks.fetch_add(1, Ordering::AcqRel) + 1
 }
@@ -1066,13 +1163,11 @@ fn install(
         workstation::windows_edition(),
         Some(Edition::Pro | Edition::Education | Edition::Enterprise)
     ) {
-        return Err(
-            "Work requires a verified Windows Pro, Education, or Enterprise edition.".into(),
-        );
+        return Err(EDITION.into());
     }
     #[cfg(windows)]
     if !butterpollo_win_io::process::is_system() {
-        return Err("Start the installed host service in the signed-in console session.".into());
+        return Err(NOT_INSTALLED.into());
     }
     let desk = provider(
         Arc::downgrade(h),
@@ -1109,7 +1204,7 @@ fn install(
     let config = h.config.read().map_err(|_| CONFIG)?.clone();
     #[cfg(target_os = "linux")]
     let config = {
-        native::preflight(policy.playback || policy.microphone)?;
+        native::preflight()?;
         h.config.read().map_err(|_| CONFIG)?.clone()
     };
     let picture = policy.picture.unwrap_or_default();
@@ -1188,6 +1283,14 @@ fn install(
     #[cfg(windows)]
     {
         services.worker = services.worker.drawn(mode.fps);
+    }
+    // Without the sound server's programs there is nothing to try.
+    #[cfg(target_os = "linux")]
+    if !native::installed(true) {
+        services.worker.without().set(Missing {
+            playback: Some(RefusalReason::ChildAudio.into()),
+            microphone: Some(RefusalReason::ChildMicrophone.into()),
+        });
     }
     #[cfg(target_os = "linux")]
     if let Some(node) = card {
@@ -1274,7 +1377,7 @@ fn install(
     services.initial = images.first().map_or(0, ApprovedApplication::id);
     // The game's sound needs the same isolated output, just measured.
     if policy.background_games
-        && policy.playback
+        && services.playback_on()
         && let Some(games) = crate::workstation::games::windows::provide(h, &proof)
     {
         let _ = services.games.set(games);
@@ -2307,17 +2410,16 @@ mod tests {
         let host = &fixture.host;
         // Locking, unlocking or signing out later changes nothing about it.
         for then in [person(7), locked(7), NOBODY, person(8)] {
-            for first in [person(7), locked(7)] {
-                for word in [PIN, PARENT, MEASURE] {
-                    let script = [at_least(1, first), at_least(1, then)];
-                    let (looks, checks) = sit_down(host, script, &|_| Err(word.into()), &|_| ());
-                    assert_eq!((looks, checks), (1, vec![false]), "{word}");
-                }
+            for word in [PIN, PARENT, MEASURE] {
+                let script = [at_least(1, person(7)), at_least(1, then)];
+                let (looks, checks) = sit_down(host, script, &|_| Err(word.into()), &|_| ());
+                assert_eq!((looks, checks), (1, vec![false]), "{word}");
             }
         }
         // Nor when it passed, or Work is off and nobody is there.
         for (now, says) in [
             (person(7), Ok(())),
+            (locked(7), Ok(())),
             (NOBODY, Ok(())),
             (NOBODY, Err(DISABLED)),
         ] {
@@ -2325,6 +2427,96 @@ mod tests {
             let (looks, checks) = sit_down(host, [at_least(1, now)], &says, &|_| ());
             assert_eq!((looks, checks), (1, vec![false]));
         }
+    }
+
+    /// After an update Windows signs in by itself and locks. Work stayed off until somebody
+    /// pressed "Check again".
+    #[test]
+    fn a_pc_that_starts_locked_gets_its_check_once_it_is_unlocked() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let script = [at_least(40, locked(7)), at_least(1, person(7))];
+        let (looks, checks) = sit_down(&fixture.host, script, &needs_a_person, &|_| ());
+        assert_eq!(checks, [false, true]);
+        assert_eq!(looks, 40 + UP as usize + 1);
+    }
+
+    /// What stays after "sign out and in again": the setup that the person saved with the button,
+    /// whatever the check said then. The next host begins with it.
+    #[test]
+    fn work_that_was_turned_on_is_still_on_for_the_next_host() {
+        use crate::state::test_support::Fixture;
+        let folder = std::fs::canonicalize(Fixture::profile()).unwrap();
+        let on = WorkstationProvisioning {
+            enabled: true,
+            ..Default::default()
+        };
+        let asks = |host: &Shared| provisioning(host).is_ok_and(|policy| policy.enabled);
+        // Kept until the end, or the folder goes with it.
+        let before = Fixture::load(folder.clone());
+        setup::save_provisioning(&before.host.directory, &on).unwrap();
+        let sign_out = &before.host.work_setup.sign_out;
+        sign_out.store(true, Ordering::Release);
+        let after = Fixture::load(folder);
+        let host = &after.host;
+        assert!(
+            !host.work_setup.sign_out.load(Ordering::Acquire),
+            "the sign-out is behind this host"
+        );
+        let says = |by_itself| {
+            assert!(asks(host));
+            needs_a_person(by_itself)
+        };
+        let script = [at_least(3, NOBODY), at_least(1, person(7))];
+        let (_, checks) = sit_down(host, script, &says, &|_| ());
+        assert_eq!(checks, [false, true]);
+        assert!(!matches!(setup_state(host).0, "blocked" | "needs_sign_out"));
+    }
+
+    /// Setup's list of obstacles has a name for every refusal, and none where nothing is wrong.
+    #[test]
+    fn every_refusal_has_a_name_in_the_list_of_obstacles() {
+        for fine in [DISABLED, CHECKING, READY, APPS_READY] {
+            assert_eq!(named(fine), None);
+        }
+        for (reason, name) in [
+            (RDP_LOGON, "sign_in_again"),
+            (SIGN_OUT, "sign_in_again"),
+            (CREDENTIAL_GUARD, "credential_guard"),
+            (LISTENER, "remote_desktop_listener"),
+            (RDP_SOCKET, "remote_desktop_listener"),
+            (PARENT, "second_session"),
+            (CONFIG, "setup"),
+            (NOTHING_OPENS, "programs"),
+            (PORT_TAKEN, "port"),
+            (PORT_OVERLAP, "port"),
+            (ACL, "settings_folder"),
+            (GAME_LEFT, "game_left"),
+            (RECOVER, "cleanup"),
+            (CHILD_DESKTOP, "check"),
+            (MEASURE, "check"),
+        ] {
+            assert_eq!(named(reason), Some(name), "{reason}");
+        }
+    }
+
+    #[test]
+    fn a_shared_folder_that_is_gone_is_named_and_one_that_is_there_is_not() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let folder = |id, name: &str, path| setup::SharedFolderConfig {
+            id,
+            name: name.into(),
+            path,
+            read_only: false,
+        };
+        let here = fixture.host.directory.clone();
+        let policy = WorkstationProvisioning {
+            shared_folders: vec![
+                folder(1, "Plans", here.join("gone")),
+                folder(2, "Here", here),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(missing_folders(&policy), ["Plans"]);
     }
 
     #[test]

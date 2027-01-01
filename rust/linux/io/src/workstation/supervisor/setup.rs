@@ -93,12 +93,10 @@ pub const DESKTOP_REQUIRED: &str =
     "Work needs Bubblewrap, Xvfb, Openbox and D-Bus. Install the missing programs and check again.";
 pub const AUDIO_REQUIRED: &str = "Work audio needs PipeWire, pipewire-pulse and WirePlumber.";
 
-pub fn preflight(audio: bool) -> Result<(), &'static str> {
+/// Sound has programs of its own, and Work opens without them.
+pub fn preflight() -> Result<(), &'static str> {
     if !installed(false) {
         return Err(DESKTOP_REQUIRED);
-    }
-    if audio && !installed(true) {
-        return Err(AUDIO_REQUIRED);
     }
     signed_in()
 }

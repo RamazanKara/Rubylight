@@ -2,6 +2,7 @@
   import { linuxHost } from '../../lib/platform';
   import Button from '../Button.svelte';
   import StatusPill from '../StatusPill.svelte';
+  import ObstacleList from './ObstacleList.svelte';
   import WorkCheck from './WorkCheck.svelte';
   import {
     isOptionalWorkstationCheck,
@@ -13,6 +14,7 @@
     summarizeChecks,
     type WorkstationCapabilities,
     type WorkstationCheck,
+    type WorkstationObstacle,
     type WorkstationRepairAction,
     type WorkstationSetupState,
   } from '../../lib/workstations';
@@ -28,7 +30,9 @@
     repairing = false,
     disabled = false,
     listed = true,
+    obstacles,
     onrepair,
+    onsetup,
   }: {
     checks: WorkstationCheck[];
     capabilities?: WorkstationCapabilities;
@@ -41,8 +45,14 @@
     disabled?: boolean;
     /** List the checks here; the open setup lists them itself. */
     listed?: boolean;
+    /** Everything in the way at once. An earlier host sends none and has only its checks. */
+    obstacles?: WorkstationObstacle[];
     onrepair?: (action: WorkstationRepairAction) => void;
+    onsetup?: () => void;
   } = $props();
+
+  const signsOut = $derived(Boolean(obstacles?.some((one) => one.id === 'sign_in_again')));
+  const inTheWay = $derived(obstacles?.filter((one) => one.blocks).length ?? 0);
 
   // Keep the host's explanation intact. Platform and sign-in restrictions
   // come first, then a failed encoder with a direct route to its settings.
@@ -57,7 +67,7 @@
   const waits = (check: WorkstationCheck) =>
     check.state === 'pending' && setupState !== undefined && (setupState !== 'ready' || isOptionalCheck(check));
   const first = $derived(
-    stale
+    stale || obstacles
       ? undefined
       : blocked.find((check) => check.id === 'windows' || check.id === 'console') ??
           blocked.find((check) => check.id === 'encoder') ??
@@ -103,7 +113,7 @@
     if (setupState === 'needs_restart') return 'Restart Windows to finish setup';
     if (setupState === 'blocked') return 'Work setup needs attention';
     if (setupState === 'ready' || (!linuxHost && enabled)) {
-      if (!checks.length || first) return 'Review this PC’s checks';
+      if (!checks.length || first || inTheWay) return 'Review this PC’s checks';
       return 'Work is ready';
     }
     return 'Set up Work';
@@ -111,6 +121,13 @@
 
   const leadBody = $derived.by(() => {
     if (stale) return 'Check again to confirm this PC’s status and saved permissions.';
+    // The list says it in full.
+    if ((setupState === 'blocked' || setupState === 'needs_sign_out') && inTheWay) {
+      if (inTheWay === 1) return 'One thing is in the way.';
+      return signsOut
+        ? 'Go through this list from top to bottom. One new sign-in at the end is enough for all of it.'
+        : 'Go through this list from top to bottom.';
+    }
     if (setupMessage) return setupMessage;
     if (setupState === 'checking') {
       return 'Rubylight is verifying session, display, input, audio and clipboard isolation on this PC.';
@@ -166,7 +183,9 @@
     </div>
   {/if}
 
-  {#if repair && !stale && onrepair}
+  {#if obstacles?.length && !stale}
+    <ObstacleList {obstacles} {disabled} {repairing} {onrepair} {onsetup} />
+  {:else if repair && !stale && onrepair}
     {@const needs = repairNeeds(repair)}
     <div class="repair">
       <div>

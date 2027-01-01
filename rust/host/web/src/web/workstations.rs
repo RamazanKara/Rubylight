@@ -15,19 +15,27 @@ use butterpollo_session::workstation::setup::{
 use butterpollo_session::workstation::store_app::Refusal;
 #[cfg(windows)]
 use butterpollo_session::workstation::store_app::Unsupported;
+#[cfg(any(windows, test))]
+use butterpollo_session::workstation::supervisor::RefusalStep;
 use butterpollo_stream::workstation::services::{self, StartupBlocker};
 use butterpollo_stream::{state::Shared, workstation::runtime::Management};
 #[cfg(windows)]
 use butterpollo_win_io::workstation::store_apps::StoreApp;
 #[cfg(any(windows, test))]
 use butterpollo_win_io::{
-    audio_route::workstation::{PinRefusal, RouteChecks},
+    audio_route::{
+        work::PcSound,
+        workstation::{PinRefusal, RouteChecks},
+    },
     workstation::{self, controllers::Exposure, supervisor::setup::ClipboardPreflight},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// Everything below it needs a signed-in console too, never an API token.
+mod obstacles;
+use obstacles::Obstacle;
+
 pub(super) const PATH: &str = "/api/workstations";
 /// The apps from the Microsoft Store to choose from in Setup.
 pub(super) const STORE_APPS: &str = "/api/workstations/store-apps";
@@ -71,6 +79,7 @@ struct ProviderHints {
     children: Option<bool>,
     child_busy: Option<bool>,
     listener: Option<bool>,
+    obstacles: Vec<Obstacle>,
 }
 
 #[cfg(target_os = "macos")]
@@ -130,8 +139,20 @@ fn discover(h: &Shared) -> (ProviderHints, Vec<Check>) {
     } else {
         (Blocked, setup::AUDIO_REQUIRED)
     };
+    let found = obstacles::on_linux(
+        setup::installed(false)
+            .then_some(())
+            .ok_or(setup::DESKTOP_REQUIRED),
+        setup::signed_in(),
+        setup::installed(true)
+            .then_some(())
+            .ok_or(setup::AUDIO_REQUIRED),
+    );
     (
-        ProviderHints::default(),
+        ProviderHints {
+            obstacles: found,
+            ..Default::default()
+        },
         vec![
             Check::new("console", signed_in, "Local sign-in", login),
             Check::new("provider", provider, "Independent desktop", programs),
@@ -155,7 +176,7 @@ fn discover(h: &Shared) -> (ProviderHints, Vec<Check>) {
 }
 
 /// No WTS IDs, account names, COM error strings, GPU identifiers or endpoint
-/// names cross the console boundary. Never infer isolation from discovery.
+/// names cross the console boundary, but for the speakers a repair asks about. Never infer isolation from discovery.
 #[cfg(any(windows, test))]
 struct Discovery {
     build: Option<u32>,
@@ -166,7 +187,14 @@ struct Discovery {
     /// The open child session is the one the running check asked for.
     own_child: bool,
     listener: Option<bool>,
+    /// What about Remote Desktop is not as Work needs it.
+    listener_step: Option<RefusalStep>,
+    /// Another program handles Remote Desktop.
+    replaced: bool,
+    /// How somebody signed in or unlocked last, as far as Windows says.
+    sign_in: &'static str,
     routes: RouteChecks,
+    sound: PcSound,
     controllers: Exposure,
     encoder: Option<&'static str>,
     clipboard: ClipboardPreflight,
@@ -180,6 +208,7 @@ impl Discovery {
             children: self.children,
             child_busy: self.child_busy,
             listener: self.listener,
+            obstacles: obstacles::on_windows(self),
         }
     }
 
@@ -205,9 +234,37 @@ impl Discovery {
             .as_ref()
             .filter(|s| s.child_session_id_known)
             .map(|s| s.child_session_id.is_some());
-        // Avoid inspecting the listener at all when Windows cannot supply a child.
-        let listener = (children == Some(true)).then(|| workstation::rdp::check().is_ok());
-        let routes = RouteChecks::observe();
+        let at_the_pc = console == Some(true);
+        // None of these waits for another, and one of them takes as long as the rest together.
+        let (rdp, routes, sound, controllers, clipboard) = std::thread::scope(|looks| {
+            let rdp = looks.spawn(workstation::rdp::check);
+            let routes = looks.spawn(RouteChecks::observe);
+            let sound = looks.spawn(|| PcSound::observe(&h.directory));
+            let controllers = looks.spawn(move || {
+                if at_the_pc {
+                    controllers::observe()
+                } else {
+                    Exposure::Unknown
+                }
+            });
+            let clipboard = if at_the_pc {
+                workstation::supervisor::setup::clipboard_privacy_preflight()
+            } else {
+                ClipboardPreflight::Unknown
+            };
+            (
+                rdp.join().unwrap(),
+                routes.join().unwrap(),
+                sound.join().unwrap(),
+                controllers.join().unwrap(),
+                clipboard,
+            )
+        });
+        let listener_step = rdp.as_ref().err().and_then(|error| {
+            let fallback =
+                butterpollo_session::workstation::supervisor::RefusalReason::OwnerConsole;
+            workstation::refusal::classify(error, fallback).step
+        });
         // Take the last completed probe result. Opening the page must never
         // start an encoder, steal capacity from a game, or wait for a probe.
         let encoder = if h.probing_codecs.load(Ordering::Acquire) {
@@ -228,19 +285,15 @@ impl Discovery {
             children,
             child_busy,
             own_child,
-            listener,
+            listener: Some(rdp.is_ok()),
+            listener_step,
+            replaced: workstation::rdp::replacement_configured(),
+            sign_in: workstation::sign_in::last_used(),
             routes,
-            controllers: if console == Some(true) {
-                controllers::observe()
-            } else {
-                Exposure::Unknown
-            },
+            sound,
+            controllers,
             encoder,
-            clipboard: if console == Some(true) {
-                workstation::supervisor::setup::clipboard_privacy_preflight()
-            } else {
-                ClipboardPreflight::Unknown
-            },
+            clipboard,
         }
     }
 
@@ -470,6 +523,13 @@ enum SetupCommand {
     },
     Repair {
         repair_id: SetupRepairKind,
+        /// The speakers the person said yes to, as the repair named them.
+        #[cfg_attr(
+            not(windows),
+            allow(dead_code, reason = "only Windows has these repairs")
+        )]
+        #[serde(default)]
+        speakers: Option<String>,
     },
 }
 
@@ -655,7 +715,7 @@ fn repair(kind: SetupRepairKind, blocker: Option<StartupBlocker>) -> Value {
     json!({"id":kind,"label":action.title,"summary":summary,
         "requires_elevation":action.requires_elevation,"requires_restart":false,
         "requires_sign_out":kind==EnableChildSessions,
-        "automated":matches!(kind, RetryCleanup | EnableChildSessions | DisableClipboardSync | RevalidatePolicy)})
+        "automated":matches!(kind, RetryCleanup | EnableChildSessions | DisableClipboardSync | RestorePcSpeakers | AddVirtualSpeakers | RevalidatePolicy)})
 }
 
 /// Open Setup only when the last start refused the saved setup itself (an application
@@ -713,7 +773,8 @@ fn name_refusal(h: &Shared, checks: &mut [Check]) {
         Some(StartupBlocker::Provider | StartupBlocker::Setup) => {
             if let Some(provider) = checks.iter_mut().find(|c| c.id == "provider") {
                 provider.state = State::Blocked;
-                provider.detail = format!("{} {}", readiness_msg, provider.detail);
+                // Two sentences in one text are found in no language's list.
+                provider.detail = readiness_msg.to_owned();
             }
         }
         _ => {}
@@ -759,7 +820,7 @@ fn enrich(
     let next = answers
         .then(|| next_step(configured.as_ref().ok(), blocker))
         .flatten();
-    let unreadable = configured.is_err();
+    let unreadable = configured.as_ref().err().copied();
     let policy = configured.unwrap_or_default();
     let runtime = h.work_runtime.get();
     if runtime.is_some() && state == "unconfigured" {
@@ -801,6 +862,32 @@ fn enrich(
         .collect();
     value["setup_state"] = json!(state);
     value["setup_message"] = json!(message);
+    let refusal = if recovery {
+        Some("cleanup")
+    } else if isolation_lost {
+        Some("check")
+    } else {
+        unreadable
+            .or_else(|| Some(services::readiness(&h.directory)))
+            .and_then(services::named)
+    };
+    let without = services::without(h);
+    value["obstacles"] = json!(obstacles::list(
+        discovery.obstacles,
+        &obstacles::Work {
+            policy: &policy,
+            unreadable: unreadable.is_some(),
+            ready: state == "ready",
+            open,
+            refusal: refusal.map(|id| (id, message.clone())),
+            without,
+            programs: services::left_out(h)
+                .into_iter()
+                .map(|app| app.name)
+                .collect(),
+            folders: services::missing_folders(&policy),
+        },
+    ));
     if let Some(kind) = guidance {
         let action = repair(kind, blocker);
         value["setup_message"] = action["summary"].clone();
@@ -842,7 +929,7 @@ fn enrich(
                 Some("provider") => continue,
                 // Nobody knows whether Work uses sound at all. A refused start keeps its reason.
                 Some(id @ ("playback" | "audio"))
-                    if unreadable && (pending || id == "playback") =>
+                    if unreadable.is_some() && (pending || id == "playback") =>
                 {
                     row["state"] = json!("unknown");
                     row["detail"] = json!(
@@ -855,6 +942,17 @@ fn enrich(
                     row["detail"] = json!("Playback is off.");
                     continue;
                 }
+                // Work opened without it, whatever the PC looks like by now.
+                Some("playback") if state == "ready" && without.playback.is_some() => {
+                    row["state"] = json!("blocked");
+                    row["detail"] = json!(obstacles::NO_SOUND);
+                    continue;
+                }
+                Some("audio") if state == "ready" && without.microphone.is_some() => {
+                    row["state"] = json!("blocked");
+                    row["detail"] = json!(obstacles::NO_MICROPHONE);
+                    continue;
+                }
                 Some("playback") if state == "ready" => {
                     row["state"] = json!("pass");
                     row["detail"] = json!("Work verified its isolated playback route.");
@@ -863,7 +961,7 @@ fn enrich(
                 Some("audio")
                     if !discovery.windows
                         && !policy.microphone
-                        && !unreadable
+                        && unreadable.is_none()
                         && !matches!(
                             blocker,
                             Some(StartupBlocker::Audio | StartupBlocker::Microphone)
@@ -913,7 +1011,7 @@ fn enrich(
                 Some("encoder")
                     if row["state"] != json!("pass")
                         && next == Some(RevalidatePolicy)
-                        && !unreadable =>
+                        && unreadable.is_none() =>
                 {
                     RevalidatePolicy
                 }
@@ -1090,12 +1188,16 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
                     | DisableClipboardSync
                     | VerifyRdpListener
                     | ConfigureVirtualAudio
+                    | RestorePcSpeakers
+                    | AddVirtualSpeakers,
+                ..
             }
         ) {
             return refused(AccessError::Invalid);
         }
         if let SetupCommand::Repair {
             repair_id: kind @ (VerifyRdpListener | ConfigureVirtualAudio | ConfigureApplications),
+            ..
         } = &command
         {
             guidance = Some(*kind);
@@ -1108,8 +1210,14 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
             } => services::configure(&host, Some(provisioning), None, expected_revision),
             SetupCommand::Repair {
                 repair_id: VerifyRdpListener | ConfigureVirtualAudio | ConfigureApplications,
+                ..
             } => Ok(()),
-            SetupCommand::Repair { repair_id } => {
+            #[cfg(windows)]
+            SetupCommand::Repair {
+                repair_id: kind @ (RestorePcSpeakers | AddVirtualSpeakers),
+                speakers,
+            } => services::repair_sound(&host, kind, speakers.as_deref()),
+            SetupCommand::Repair { repair_id, .. } => {
                 services::configure(&host, None, Some(repair_id), None)
             }
         })
@@ -1265,6 +1373,15 @@ mod tests {
     use super::*;
     use butterpollo_session::workstation::setup;
 
+    /// Nothing streams, and Steam's speakers are there beside the PC's own.
+    fn quiet_pc() -> PcSound {
+        PcSound {
+            streaming: false,
+            speakers: Some("Desk speakers".into()),
+            virtual_speakers: butterpollo_win_io::audio_route::work::VirtualSpeakers::Ready,
+        }
+    }
+
     fn unavailable() -> Discovery {
         Discovery {
             build: None,
@@ -1274,9 +1391,13 @@ mod tests {
             child_busy: None,
             own_child: false,
             listener: None,
+            listener_step: None,
+            replaced: false,
+            sign_in: "password",
             routes: RouteChecks {
                 playback: Err(PinRefusal::Unknown),
             },
+            sound: quiet_pc(),
             controllers: Exposure::Unknown,
             encoder: None,
             clipboard: ClipboardPreflight::Unknown,
@@ -1502,7 +1623,11 @@ mod tests {
                 child_busy: Some(false),
                 own_child: false,
                 listener: Some(true),
+                listener_step: None,
+                replaced: false,
+                sign_in: "password",
                 routes: RouteChecks { playback: Ok(()) },
+                sound: quiet_pc(),
                 controllers: Exposure::NoneVisible,
                 encoder: Some(encoder),
                 clipboard: ClipboardPreflight::Clear,
@@ -1747,7 +1872,7 @@ mod tests {
     }
 
     /// A PC on which everything that can be read before a start is as Work needs it.
-    fn prepared() -> Discovery {
+    pub(super) fn prepared() -> Discovery {
         Discovery {
             build: Some(26100),
             edition: Some(workstation::Edition::Pro),
@@ -1756,7 +1881,11 @@ mod tests {
             child_busy: Some(false),
             own_child: false,
             listener: Some(true),
+            listener_step: None,
+            replaced: false,
+            sign_in: "password",
             routes: RouteChecks { playback: Ok(()) },
+            sound: quiet_pc(),
             controllers: Exposure::NoneVisible,
             encoder: Some("amf"),
             clipboard: ClipboardPreflight::Clear,

@@ -314,6 +314,28 @@ struct State {
     queue: RefCell<LaunchQueue<()>>,
     /// The launcher holds every start back.
     held: Cell<bool>,
+    /// What the session may go without, and what this PC says to each extra that is on.
+    extras: std::cell::OnceCell<extras::Extras>,
+    trouble: RefCell<Vec<Refusal>>,
+    /// Sound and microphone of every session that was asked for.
+    asked: RefCell<Vec<(bool, bool)>>,
+}
+impl State {
+    /// The first trouble this step meets with what the newest session asked for.
+    fn trouble_at(&self, step: &str) -> Option<Refusal> {
+        use RefusalReason::*;
+        let (playback, microphone) = self.asked.borrow().last().copied()?;
+        self.trouble.borrow().iter().copied().find(|why| {
+            let (on, at) = match why.reason {
+                OwnerPlayback => (playback, "open"),
+                OwnerMicrophone => (microphone, "open"),
+                ChildMicrophone => (microphone, "enter"),
+                ChildAudio => (playback || microphone, "enter"),
+                _ => (true, "enter"),
+            };
+            on && at == step
+        })
+    }
 }
 struct Programs;
 impl LaunchBackend<()> for Programs {
@@ -422,6 +444,9 @@ impl Channel for Handle {
                     .get()
                     .map_or(ProviderError::Unavailable, Refusal::into_error));
             }
+            if let Some(why) = state.trouble_at(step) {
+                return Err(why.into_error());
+            }
             if step == "open"
                 && let Some(error) = state.open_error.take()
             {
@@ -470,6 +495,10 @@ impl Launcher for Fake {
         Some(Box::new(Opening(self.0.clone())))
     }
     fn owner(&mut self) -> Result<(Handle, u32)> {
+        if let Some(extras) = self.0.extras.get() {
+            let on = (extras.playback(), extras.microphone());
+            self.0.asked.borrow_mut().push(on);
+        }
         self.0.event("owner")?;
         Ok((
             Handle(Role::Owner, Responder::new(Role::Owner), self.0.clone()),
@@ -519,6 +548,9 @@ impl Launcher for Fake {
         }
         self.0.event("duplicate")?;
         Ok(Some(fixture_provision(id)))
+    }
+    fn extras(&self) -> Option<&extras::Extras> {
+        self.0.extras.get()
     }
     fn left_out(&mut self, ids: &[u64]) {
         *self.0.left_out.borrow_mut() = ids.to_vec();
@@ -841,6 +873,121 @@ fn another_device_or_reason_ends_the_check_at_the_first_try() {
     assert!(d.connect(4).is_err());
     d.end(4).unwrap();
     assert!(!d.opens_once_more(&ChildAudio.into_error()));
+}
+
+fn with_extras(trouble: &[Refusal]) -> (SupervisedDesktop<Fake>, Rc<State>, extras::Without) {
+    let (d, s) = fixture();
+    let without = extras::Without::default();
+    let extras = extras::Extras::new(true, true, without.clone());
+    assert!(s.extras.set(extras).is_ok());
+    *s.trouble.borrow_mut() = trouble.to_vec();
+    (d, s, without)
+}
+
+/// RL#332: one setting of the PC's own speakers kept everything shut.
+#[test]
+fn a_session_opens_without_the_extras_this_pc_cant_keep_private() {
+    use RefusalReason::*;
+    let default = OwnerPlayback.at(RefusalStep::PlaybackDefault);
+    for (trouble, asked, missing) in [
+        (vec![], vec![(true, true)], (None, None)),
+        (
+            vec![default],
+            vec![(true, true), (false, true)],
+            (Some(default), None),
+        ),
+        (
+            vec![ChildMicrophone.into()],
+            vec![(true, true), (true, false)],
+            (None, Some(ChildMicrophone.into())),
+        ),
+        (
+            vec![default, OwnerMicrophone.into()],
+            vec![(true, true), (false, true), (false, false)],
+            (Some(default), Some(OwnerMicrophone.into())),
+        ),
+        // The sound device inside belongs to both, and the sound goes first.
+        (
+            vec![ChildAudio.into()],
+            vec![(true, true), (false, true), (false, false)],
+            (Some(ChildAudio.into()), Some(ChildAudio.into())),
+        ),
+    ] {
+        let (mut d, s, without) = with_extras(&trouble);
+        assert_eq!(d.connect(4), Ok(PAIR), "{trouble:?}");
+        assert_eq!(*s.asked.borrow(), asked);
+        let now = without.get();
+        assert_eq!((now.playback, now.microphone), missing);
+        // Each session before the one that stays was proven closed before the next one opened.
+        let events = s.events.borrow();
+        let order: Vec<_> = events
+            .iter()
+            .filter(|e| ["owner", "closed"].contains(e))
+            .collect();
+        assert_eq!(order.len(), asked.len() * 2 - 1);
+        assert!(order.chunks(2).all(|pair| *pair[0] == "owner"));
+    }
+}
+
+/// Somebody put the PC's speakers right between two sessions: nobody has to press anything.
+#[test]
+fn the_next_session_tries_the_speakers_of_the_pc_again_but_not_what_failed_inside() {
+    use RefusalReason::*;
+    let (mut d, s, without) = with_extras(&[OwnerPlayback.into(), ChildMicrophone.into()]);
+    d.connect(4).unwrap();
+    d.end(4).unwrap();
+    s.trouble.borrow_mut().clear();
+    s.asked.borrow_mut().clear();
+    s.generation.set(5);
+    d.connect(5).unwrap();
+    assert_eq!(*s.asked.borrow(), [(true, false)]);
+    assert_eq!(without.get().playback, None);
+    assert_eq!(without.get().microphone, Some(ChildMicrophone.into()));
+}
+
+/// Own session, mouse and keyboard stay hard checks, and so does a sound device that is still
+/// there although the session was asked for without any.
+#[test]
+fn nothing_but_an_extra_is_gone_without() {
+    use RefusalReason::*;
+    for why in [
+        OwnerConsole,
+        OwnerSignIn,
+        OwnerIdentity,
+        OwnerRedirection,
+        OwnerSecurityKey,
+        ChildDesktop,
+        ClipboardHistory,
+        ClipboardPrivacy,
+        WorkerCheck,
+    ] {
+        let (mut d, s, without) = with_extras(&[why.into()]);
+        assert_eq!(d.connect(4), Err(why.into_error()), "{why}");
+        assert_eq!(s.asked.borrow().len(), 1);
+        assert_eq!(without.get(), extras::Missing::default());
+        assert!(!d.opens_once_more(&why.into_error()));
+    }
+    let extras = extras::Extras::new(false, false, extras::Without::default());
+    for why in [OwnerPlayback, ChildAudio, OwnerMicrophone, ChildMicrophone] {
+        assert!(!extras.go_without(why.into()), "{why}");
+    }
+    // Nothing opens beside a session that Windows still shows.
+    let (mut d, s, _) = with_extras(&[ChildAudio.into()]);
+    s.open.set(true);
+    assert_eq!(d.connect(4), Err(ChildAudio.into_error()));
+    assert_eq!(opens(&s), 1);
+}
+
+#[test]
+fn speakers_that_only_stirred_get_one_more_try_with_sound() {
+    let stirred = speakers(RefusalStep::PlaybackLate);
+    let (mut d, s, without) = with_extras(&[stirred]);
+    d.connect(4).unwrap();
+    assert_eq!(
+        *s.asked.borrow(),
+        [(true, true), (true, true), (false, true)]
+    );
+    assert_eq!(without.get().playback, Some(stirred));
 }
 
 /// The check looks at an open session too. A session that is in use only ends.

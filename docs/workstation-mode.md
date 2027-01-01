@@ -30,7 +30,7 @@ Work starts off. To enable it, open the console on this PC at **https://localhos
 
 1. Open **Work** in the console navigation.
 2. Under **Setup**, select **Set up** (**Edit setup** once it is on). Four steps open:
-   1. **PC checks** shows what’s missing. Review the proposed change before applying a fix, then select **Check again**. Some checks run only when you turn on Work.
+   1. **PC checks** shows each check. What’s in the way stands above the setup, all of it at once and in the order to settle it: see [What’s in the way](#whats-in-the-way). Some checks run only when you turn on Work.
    2. Under **Approved applications**, add up to **32** local programs (`.exe`). Devices can launch or close only approved apps. End Work before updating them. **Choose a Microsoft Store app** also lists installed packages, with a reason beside any you can’t approve. See [Store apps](#store-apps) below.
    3. Optionally add up to **32** local **Shared folders** with read-only or read/write access. You can’t share a whole drive.
    4. Under **Picture and sound**, choose between **Approved applications** and **Full desktop**. **Isolated audio playback** needs verified virtual speakers that aren’t the PC’s default. **Isolated microphone** lets a device with **Microphone** permission use its microphone in Work. If you need a different TCP port, expand **Connection details**. The default is `55421`.
@@ -156,8 +156,18 @@ Yes. Work has a Windows session of its own, so an ordinary game stream of the PC
 **Do I need to edit a JSON file or restart the service to turn it on?**
 No. Select **Work → Set up** in the console and choose **Enable & verify Work**.
 
+<a id="whats-in-the-way"></a>
+**What’s in the way, and what does Work open without?**
+**Work** in the console lists everything in the way on this PC at once. Go through the list from top to bottom. What needs a new sign-in comes last, so one sign-out is enough for all of it. If you had turned Work on before, it checks by itself once you have signed in again, also after a restart.
+
+Below that stands what Work opens without:
+
+- **Sound.** If this PC can't keep Work's sound apart from its own, Work has none. When Windows plays through Steam's virtual speakers, **Use the PC's speakers again** names the speakers it switches to before it does. When the virtual speakers are missing or switched off and Steam is installed, **Add the virtual speakers** brings them back. Without Steam, Work has no sound.
+- **Microphone, shared folders and single programs.** One that is missing costs only itself.
+- **Games in the background** stay off while Work has no sound, or while a controller is connected to this PC.
+
 **Why do isolation checks fail?**
-Confirm you are on Windows Pro, Education, or Enterprise, running the installed Rubylight service (not portable), signed in locally with your password and with Windows child sessions enabled before sign-in, with no leftover child session, Windows Remote Desktop owning the loopback RDP listener, and both Windows clipboard history and roaming disabled. Use the repair buttons beside the checks in **Work** where offered, then **Check again**.
+Confirm you are on Windows Pro, Education, or Enterprise, running the installed Rubylight service (not portable), signed in locally with your password and with Windows child sessions enabled before sign-in, with no leftover child session, Windows Remote Desktop owning the loopback RDP listener, and both Windows clipboard history and roaming disabled. Use the buttons in the list in **Work** where offered.
 
 If the message says that Windows could not sign in to the child session, save your work, sign out of Windows and sign in again with your password, not with a PIN, face or fingerprint. If the sign-in screen offers no password, open **Windows Settings → Accounts → Sign-in options** and turn off **For improved security, only allow Windows Hello sign-in for Microsoft accounts on this device**, then sign out. The same message appears if child sessions were enabled after you signed in, and signing out and in again solves that too. Work requires a Windows account with a password.
 

@@ -585,6 +585,58 @@ test('Work shows the first applicable remedy once, ahead of the optional checks'
   assert.doesNotMatch(only, /Review Work access|<details/);
 });
 
+test('everything in the way of Work stands on the page at once, and what it opens without stands apart', async (t) => {
+  const press = (id, more) => ({ id, label: 'x', summary: 'y', automated: true, ...more });
+  const sent = [
+    { id: 'child_sessions_off', blocks: true, solver: 'rubylight', detail: 'No second session yet.',
+      action: { label: 'Allow a second session', repair: press('enable_child_sessions', { requires_sign_out: true }) } },
+    { id: 'encoder', blocks: true, solver: 'person', detail: 'No encoder.', action: { label: 'Open the encoder settings', open: 'encoder' } },
+    { id: 'sign_in_again', blocks: true, solver: 'person', detail: 'You used a PIN.', action: { label: 'Sign in with your password.' } },
+    { id: 'sound', blocks: false, solver: 'button', detail: 'No sound.',
+      action: { label: 'Use the PC’s speakers again', repair: press('restore_pc_speakers', { speakers: 'Desk speakers' }) } },
+    { id: 'folders', blocks: false, solver: 'person', detail: 'Plans is gone.', action: { label: 'Review the setup', open: 'setup' } },
+    { id: 'from_a_newer_host', blocks: true, detail: 'Something new.', action: { label: 'Do this.', open: 'elsewhere' } },
+    { id: 'broken' }, null,
+  ];
+  const access = { revision: 1, profile: 'balanced', devices: [] };
+  const { obstacles } = workstations.normalizeStatus({ access, obstacles: sent });
+  assert.deepEqual(obstacles.map((one) => one.id), ['child_sessions_off', 'encoder', 'sign_in_again', 'sound', 'folders', 'from_a_newer_host']);
+  assert.equal(obstacles[5].action.open, undefined);
+  assert.equal(workstations.normalizeStatus({ access }).obstacles, undefined, 'an earlier host sends no list');
+
+  const checks = [{ id: 'audio', state: 'blocked', title: 'Audio', detail: 'The check’s own words.' }];
+  const panel = (props) => render(ReadinessPanel, {
+    props: { checks, obstacles, setupState: 'blocked', setupMessage: 'The first reason.', onrepair() {}, onsetup() {}, ...props },
+  }).body;
+  const [lead] = panel().split('<details');
+  const places = ['In the way on this PC', 'No second session yet', 'No encoder', 'You used a PIN', 'Something new',
+    'Work opens without these', 'No sound', 'Plans is gone'].map((text) => lead.indexOf(text));
+  assert.ok(places.every((at, i) => at > (places[i - 1] ?? -1)), String(places));
+  assert.match(lead, /One new sign-in at the end is enough/);
+  assert.doesNotMatch(lead, /The first reason|The check’s own words/);
+  assert.match(lead, /setting=encoder/);
+  assert.equal(lead.match(/<button/g).length, 3, 'two repairs and the way into the setup');
+
+  // An extra alone never makes Work look broken.
+  const extras = panel({ obstacles: obstacles.filter((one) => !one.blocks), setupState: 'ready', enabled: true });
+  assert.match(extras, /Work is ready/);
+  assert.doesNotMatch(extras, /In the way on this PC/);
+  assert.doesNotMatch(panel({ stale: true }), /In the way on this PC|<button/);
+  assert.match(panel({ obstacles: undefined }), /The first reason/);
+
+  // A yes names the speakers, so the host gets that name back.
+  const fetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = fetch; setCsrfToken(''); });
+  setCsrfToken('csrf');
+  let body;
+  globalThis.fetch = async (url, init) => {
+    body = JSON.parse(init.body);
+    return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  await api.workstations.runRepair(obstacles[3].action.repair).catch(() => {}); // Only the question counts here.
+  assert.deepEqual(body, { action: 'repair', repair_id: 'restore_pc_speakers', speakers: 'Desk speakers' });
+});
+
 test('a passing inventory cannot enable Work and stale details cannot report readiness', () => {
   const checks = [{ id: 'encoder', state: 'pass', title: 'Hardware encoding', detail: 'Probe passed.' }];
   const panel = (props) => render(ReadinessPanel, { props: { checks, ...props } }).body;
@@ -1431,7 +1483,7 @@ test('workstations API saveSetup and runRepair match Wave 19A action contract an
   assert.equal(saved.status.checks[0].repair.requires_sign_out, true);
   assert.equal(saved.status.checks[0].repair.automated, true);
 
-  const repaired = await api.workstations.runRepair('enable_child_sessions');
+  const repaired = await api.workstations.runRepair({ id: 'enable_child_sessions' });
   assert.deepEqual(sent[1].body, { action: 'repair', repair_id: 'enable_child_sessions' });
   assert.equal(repaired.requires_sign_out, true);
   assert.match(repaired.message, /Sign out and back in/);
@@ -2662,6 +2714,9 @@ test('a blocked enabled setup can retry verification, and its repair is offered 
   );
   assert.match(blockedHtml, /Clipboard privacy/);
   assert.doesNotMatch(blockedHtml, /Turn off clipboard history and sync/);
+  // The list above names the clipboard too, and one button is enough.
+  const listed = [{ id: 'clipboard', blocks: true, detail: 'Windows keeps a history.', action: { label: 'Switch it off', repair } }];
+  assert.doesNotMatch(setup({ repair: null, obstacles: listed }), /Turn off clipboard history and sync/);
   // Without a top repair the check offers its own.
   assert.match(setup({ repair: null }), /<button[^>]*>(?:(?!<\/button>)[\s\S])*?Turn off clipboard history and sync/);
   // The page puts the readiness panel, with the same repair, right before the setup.
@@ -2669,7 +2724,7 @@ test('a blocked enabled setup can retry verification, and its repair is offered 
   const page = readFileSync(new URL('./src/pages/Workstations.svelte', import.meta.url), 'utf8');
   assert.match(
     page,
-    /<div class="mode">\s*<ReadinessPanel[\s\S]*?repair=\{status\.repair \?\? null\}[\s\S]*?onrepair=\{[^\n]*pendingRepair = action\)\}\s*\/>\s*<SetupPanel[\s\S]*?repair=\{status\.repair \?\? null\}/,
+    /<div class="mode">\s*<ReadinessPanel[\s\S]*?repair=\{status\.repair \?\? null\}[\s\S]*?onrepair=\{[\s\S]*?\/>\s*<SetupPanel[\s\S]*?repair=\{status\.repair \?\? null\}/,
   );
 
   // ReadinessPanel puts blocked Clipboard privacy at the top finding with Review repair.

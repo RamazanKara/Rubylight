@@ -386,6 +386,10 @@ pub enum SetupRepairKind {
     VerifyRdpListener,
     /// Configure the isolated virtual playback/microphone audio endpoint.
     ConfigureVirtualAudio,
+    /// Let Windows play through the PC's own speakers again instead of the virtual ones.
+    RestorePcSpeakers,
+    /// Switch Steam's virtual speakers on, or install the ones Steam has on this PC.
+    AddVirtualSpeakers,
     /// Disable Windows clipboard history or cloud sync for strict isolation.
     DisableClipboardSync,
     /// Approve an application, or change what a refused setup names.
@@ -450,6 +454,23 @@ impl SetupRepairAction {
                 title: "Configure isolated virtual audio".into(),
                 detail: "Use separate virtual speakers and a microphone to keep Work audio off the PC’s speakers.".into(),
                 requires_elevation: true,
+                requires_sign_out: false,
+                automated: true,
+            },
+            SetupRepairKind::RestorePcSpeakers => Self {
+                kind,
+                title: "Use the PC’s speakers again".into(),
+                // The page names the speakers.
+                detail: "Use the PC’s speakers again".into(),
+                requires_elevation: false,
+                requires_sign_out: false,
+                automated: true,
+            },
+            SetupRepairKind::AddVirtualSpeakers => Self {
+                kind,
+                title: "Add the virtual speakers".into(),
+                detail: "Rubylight adds the virtual speakers that come with Steam. Windows keeps playing through the speakers it uses now.".into(),
+                requires_elevation: false,
                 requires_sign_out: false,
                 automated: true,
             },

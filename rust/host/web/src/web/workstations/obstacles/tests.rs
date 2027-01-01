@@ -1,0 +1,361 @@
+//! What somebody sees in one look. Each story is a report of a real PC (RL#332, #335, #341, #425).
+use super::super::tests::prepared;
+use super::*;
+use butterpollo_session::workstation::supervisor::RefusalReason;
+
+fn on() -> WorkstationProvisioning {
+    serde_json::from_value(json!({
+        "enabled": true, "port": 55421, "playback": true, "microphone": true,
+        "applications": [{"id": 1, "name": "Editor", "path": "C:\\Tools\\Editor.exe"}],
+    }))
+    .unwrap()
+}
+
+fn work(policy: &WorkstationProvisioning) -> Work<'_> {
+    Work {
+        policy,
+        unreadable: false,
+        ready: false,
+        open: false,
+        refusal: None,
+        without: Missing::default(),
+        programs: vec![],
+        folders: vec![],
+    }
+}
+
+/// The ids in their order, with `!` at what blocks.
+fn ids(list: &[Obstacle]) -> Vec<String> {
+    let mark = |one: &Obstacle| format!("{}{}", if one.blocks { "!" } else { "" }, one.id);
+    list.iter().map(mark).collect()
+}
+
+fn steams_speakers_play(d: &mut Discovery) {
+    d.routes.playback = Err(PinRefusal::DefaultOutput);
+}
+
+#[test]
+fn a_pc_with_nothing_in_the_way_has_an_empty_list() {
+    let policy = on();
+    assert_eq!(list(on_windows(&prepared()), &work(&policy)), []);
+}
+
+/// Each of them used to cost a round of its own, and the sign-out one more.
+#[test]
+fn one_look_names_everything_and_one_sign_out_at_the_end_is_enough() {
+    let policy = on();
+    let mut d = prepared();
+    d.children = Some(false);
+    d.listener = Some(false);
+    d.listener_step = Some(RefusalStep::RemoteDesktopOff);
+    d.sign_in = "pin";
+    d.clipboard = ClipboardPreflight::BothEnabled;
+    d.encoder = Some("");
+    steams_speakers_play(&mut d);
+    let all = list(
+        on_windows(&d),
+        &Work {
+            folders: vec!["Plans".into()],
+            programs: vec!["Editor".into()],
+            ..work(&policy)
+        },
+    );
+    assert_eq!(
+        ids(&all),
+        [
+            "!child_sessions_off",
+            "!clipboard",
+            "!remote_desktop_off",
+            "!encoder",
+            "!sign_in_again",
+            "sound",
+            "programs",
+            "folders"
+        ]
+    );
+    for one in &all {
+        assert!(!one.detail.is_empty() && !one.action.label.is_empty());
+        let pressed = one.action.repair.is_some();
+        assert_eq!(pressed, one.solver != Solver::Person, "{}", one.id);
+    }
+}
+
+/// RL#332: Steam's speakers were the default, and Work did not open at all.
+#[test]
+fn speakers_of_steam_as_the_default_cost_only_the_sound_and_one_press_names_the_others() {
+    let policy = on();
+    let mut d = prepared();
+    steams_speakers_play(&mut d);
+    let without = Missing {
+        playback: Some(RefusalReason::OwnerPlayback.at(RefusalStep::PlaybackDefault)),
+        microphone: None,
+    };
+    let now = Work {
+        ready: true,
+        without,
+        ..work(&policy)
+    };
+    let all = list(on_windows(&d), &now);
+    assert_eq!(ids(&all), ["sound"]);
+    let sound = serde_json::to_value(&all[0]).unwrap();
+    assert_eq!(sound["solver"], "button");
+    let repair = &sound["action"]["repair"];
+    assert_eq!(repair["id"], "restore_pc_speakers");
+    assert_eq!(repair["speakers"], "Desk speakers");
+    assert!(
+        repair["summary"]
+            .as_str()
+            .unwrap()
+            .contains("through Desk speakers again")
+    );
+
+    // A stream has those speakers for a while, and nothing has to be repaired.
+    d.sound.streaming = true;
+    let all = list(on_windows(&d), &now);
+    assert_eq!(ids(&all), ["sound"]);
+    assert_eq!(all[0].action.repair, None);
+    d.sound.streaming = false;
+
+    // Without other speakers there is nothing to say yes to.
+    d.sound.speakers = None;
+    assert_eq!(list(on_windows(&d), &now)[0].solver, Solver::Person);
+}
+
+#[test]
+fn missing_speakers_are_added_with_a_press_only_where_steam_has_them() {
+    let policy = on();
+    let mut d = prepared();
+    d.routes.playback = Err(PinRefusal::RenderCandidate);
+    for (there, adds) in [
+        (VirtualSpeakers::Off, true),
+        (VirtualSpeakers::Installable, true),
+        (VirtualSpeakers::NoSteam, false),
+    ] {
+        d.sound.virtual_speakers = there;
+        let all = list(on_windows(&d), &work(&policy));
+        assert_eq!(ids(&all), ["sound"], "{there:?}");
+        let repair = all[0].action.repair.as_ref();
+        assert_eq!(
+            repair.map(|repair| repair["id"].clone()),
+            adds.then(|| json!("add_virtual_speakers")),
+            "{there:?}"
+        );
+    }
+}
+
+/// RL#425 was told that its sound card shares a device with Steam's, and it does not.
+#[test]
+fn sound_that_is_fine_or_just_changing_is_no_obstacle() {
+    let policy = on();
+    let mut d = prepared();
+    for playback in [
+        Ok(()),
+        Err(PinRefusal::Notification),
+        Err(PinRefusal::UnstableInventory),
+        Err(PinRefusal::Unknown),
+    ] {
+        d.routes.playback = playback;
+        assert_eq!(list(on_windows(&d), &work(&policy)), []);
+    }
+    // Nobody is told about a sound they did not ask for.
+    steams_speakers_play(&mut d);
+    let mut silent = on();
+    silent.playback = false;
+    assert_eq!(list(on_windows(&d), &work(&silent)), []);
+}
+
+/// RL#332: a PIN, and somebody who signed in with a password and only unlocked with the PIN.
+#[test]
+fn a_pin_is_named_before_the_first_try_and_never_once_work_has_opened() {
+    let policy = on();
+    let mut d = prepared();
+    for how in ["pin", "face", "fingerprint"] {
+        d.sign_in = how;
+        assert_eq!(
+            ids(&list(on_windows(&d), &work(&policy))),
+            ["!sign_in_again"]
+        );
+    }
+    let refused = |id| Work {
+        refusal: Some((id, "What the check said.".into())),
+        ..work(&policy)
+    };
+    // The refused sign-in and the PIN are one thing.
+    assert_eq!(
+        ids(&list(on_windows(&d), &refused("sign_in_again"))),
+        ["!sign_in_again"]
+    );
+    // This check got further than the sign-in.
+    assert_eq!(ids(&list(on_windows(&d), &refused("check"))), ["!check"]);
+    let ready = Work {
+        ready: true,
+        ..work(&policy)
+    };
+    assert_eq!(list(on_windows(&d), &ready), []);
+}
+
+/// RL#332 and #335: a program for several people at once had taken over Remote Desktop.
+#[test]
+fn another_program_behind_remote_desktop_is_named_once() {
+    let policy = on();
+    let mut d = prepared();
+    d.replaced = true;
+    d.listener = Some(false);
+    let refused = Work {
+        refusal: Some(("remote_desktop_replaced", "Another program.".into())),
+        ..work(&policy)
+    };
+    assert_eq!(
+        ids(&list(on_windows(&d), &refused)),
+        ["!remote_desktop_replaced"]
+    );
+    for (step, id) in [
+        (RefusalStep::RemoteDesktopOff, "!remote_desktop_off"),
+        (RefusalStep::RemoteDesktopPort, "!remote_desktop_port"),
+        (RefusalStep::RemoteDesktopNla, "!remote_desktop_nla"),
+        (RefusalStep::RemoteDesktopService, "!remote_desktop_service"),
+        (
+            RefusalStep::RemoteDesktopListener,
+            "!remote_desktop_listener",
+        ),
+    ] {
+        d.replaced = false;
+        d.listener_step = Some(step);
+        let late = Work {
+            refusal: Some(("remote_desktop_listener", "No answer.".into())),
+            ..work(&policy)
+        };
+        assert_eq!(ids(&list(on_windows(&d), &late)), [id]);
+    }
+}
+
+/// RL#341: one program from the Microsoft Store stopped all the others.
+#[test]
+fn a_broken_program_or_folder_costs_only_itself() {
+    let policy = on();
+    let ready = Work {
+        ready: true,
+        programs: vec!["Paint".into(), "Mail".into()],
+        folders: vec!["Plans".into()],
+        ..work(&policy)
+    };
+    let all = list(on_windows(&prepared()), &ready);
+    assert_eq!(ids(&all), ["programs", "folders"]);
+    assert_eq!(all[0].detail, "Work can’t open Paint, Mail.");
+    assert_eq!(all[0].action.open, Some("setup"));
+    // With none of them left there is nothing to open, and that is said once.
+    let refused = Work {
+        ready: false,
+        refusal: Some(("programs", "None opens.".into())),
+        ..ready
+    };
+    assert_eq!(
+        ids(&list(on_windows(&prepared()), &refused)),
+        ["!programs", "folders"]
+    );
+}
+
+/// RL#335: Work was ready, and only its games stayed closed.
+#[test]
+fn games_in_the_background_never_keep_work_closed() {
+    let mut policy = on();
+    let mut d = prepared();
+    d.controllers = Exposure::UnmappedXinput;
+    steams_speakers_play(&mut d);
+    assert_eq!(ids(&list(on_windows(&d), &work(&policy))), ["sound"]);
+    policy.background_games = true;
+    let mut seen = ids(&list(on_windows(&d), &work(&policy)));
+    seen.sort();
+    assert_eq!(seen, ["background_games", "controllers", "sound"]);
+}
+
+/// The PC can be fine again, and Work still goes without until somebody checks.
+#[test]
+fn an_extra_the_check_gave_up_stays_listed_with_a_new_check() {
+    let policy = on();
+    let now = Work {
+        ready: true,
+        without: Missing {
+            playback: Some(RefusalReason::ChildAudio.into()),
+            microphone: Some(RefusalReason::ChildMicrophone.into()),
+        },
+        ..work(&policy)
+    };
+    let all = list(on_windows(&prepared()), &now);
+    assert_eq!(ids(&all), ["sound", "microphone"]);
+    for one in all {
+        assert_eq!(one.action.repair.unwrap()["id"], "revalidate_policy");
+    }
+}
+
+/// While its desktop is open, Windows shows Work's own session, and nothing of it is in the way.
+#[test]
+fn an_open_desktop_blocks_nothing() {
+    let policy = on();
+    let mut d = prepared();
+    d.child_busy = Some(true);
+    d.clipboard = ClipboardPreflight::HistoryEnabled;
+    let ready = Work {
+        ready: true,
+        ..work(&policy)
+    };
+    let open = Work {
+        open: true,
+        ..work(&policy)
+    };
+    assert_eq!(list(on_windows(&d), &open), []);
+    // The next one would not open with the history on.
+    assert_eq!(ids(&list(on_windows(&d), &ready)), ["!clipboard"]);
+}
+
+/// What only the check knows, in its own words where the list has none.
+#[test]
+fn a_refusal_without_words_of_its_own_keeps_the_checks_sentence() {
+    let policy = on();
+    for id in [
+        "credential_guard",
+        "windows_edition",
+        "host_service",
+        "game_left",
+        "cleanup",
+        "port",
+        "setup",
+        "settings_folder",
+        "second_session",
+        "check",
+    ] {
+        let refused = Work {
+            refusal: Some((id, "What the check said.".into())),
+            ..work(&policy)
+        };
+        let all = list(on_windows(&prepared()), &refused);
+        assert_eq!(ids(&all), [format!("!{id}")]);
+        let own = !matches!(id, "second_session" | "check");
+        assert_eq!(all[0].detail != "What the check said.", own, "{id}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_linux_pc_without_its_sound_programs_still_opens_work() {
+    let policy = on();
+    let missing = "Work needs its programs.";
+    let all = list(
+        on_linux(Err(missing), Err("Sign in."), Err("No sound.")),
+        &Work {
+            refusal: Some(("check", missing.into())),
+            ..work(&policy)
+        },
+    );
+    assert_eq!(
+        ids(&all),
+        ["!desktop_programs", "!console_sign_in", "sound"]
+    );
+    assert_eq!(
+        ids(&list(
+            on_linux(Ok(()), Ok(()), Err("No sound.")),
+            &work(&policy)
+        )),
+        ["sound"]
+    );
+}

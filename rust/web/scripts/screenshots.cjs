@@ -34,8 +34,9 @@
 // SHOT_SETTLE=ms waits once more right before the shot (the stats capsule's second look).
 // SHOT_CLIPS sets the Clips page (SHOT_PAGES=/clips): full (saved clips, replay armed), empty, near-full (quota),
 // recording, off (Instant replay turned off) or pyrowave (a PyroWave stream cannot be clipped).
-// SHOT_WORK sets Workstations (SHOT_PAGES=/workstations): setup (guided setup, with a repair waiting), ready, or live
-// (a session with a controller, a viewer and measurements).
+// SHOT_WORK sets Workstations (SHOT_PAGES=/workstations): setup (guided setup, with a repair waiting), blocked (several
+// things in the way at once), extras (ready, without its sound and a folder), ready, or live (a session with a
+// controller, a viewer and measurements).
 // SHOT_DOCTOR=late (with SHOT_HOME=streaming) gives the live stage a Stream Doctor finding; SHOT_RELAY=on or off fills
 // the away wake relay panel (SHOT_PAGES=/settings/network).
 // SHOT_SET="PC name=Den;Stream audio=off" edits labelled controls first (text, a menu's words, on or off), before SHOT_CLICK.
@@ -350,10 +351,11 @@ if (replies['/api/config'].mcp_computer_use_enabled) {
   };
 }
 const work = process.env.SHOT_WORK || '';
-if (work && !['setup', 'ready', 'live'].includes(work)) throw new Error(`SHOT_WORK is setup, ready or live, not ${work}`);
+const workStates = ['setup', 'blocked', 'extras', 'ready', 'live'];
+if (work && !workStates.includes(work)) throw new Error(`SHOT_WORK is one of ${workStates.join(', ')}, not ${work}`);
 if (work) {
   const status = replies['/api/workstations'];
-  const done = work !== 'setup';
+  const done = work !== 'setup' && work !== 'blocked';
   const minutes = count => Date.now() - count * 60_000;
   Object.assign(status, {
     enabled: done,
@@ -390,6 +392,35 @@ if (work) {
       { at_ms: minutes(26), kind: 'viewer_joined', device: 'Pixel 9', path: 'wan' },
       { at_ms: minutes(90), kind: 'declined', device: 'Pixel 9', path: 'wan' },
     ];
+  }
+  if (work === 'blocked' || work === 'extras') {
+    // The host's own sentences (rust/host/web/src/web/workstations/obstacles.rs).
+    const press = (id, label, summary, more) => ({ label, repair: { id, label, summary, automated: true, ...more } });
+    const blocks = [
+      { id: 'child_sessions_off', detail: 'Windows doesn’t allow a second session beside yours yet.',
+        action: press('enable_child_sessions', 'Allow a second session', 'Enables native Windows child-session support.',
+          { requires_elevation: true, requires_sign_out: true }) },
+      { id: 'clipboard',
+        detail: 'Windows keeps a history of what you copy or sends it to your other devices, and what is copied in Work could go along.',
+        action: press('disable_clipboard_sync', 'Switch off clipboard history and sync',
+          'Turn off clipboard history and cloud sync for the signed-in Windows account.') },
+      { id: 'remote_desktop_off', detail: 'Remote Desktop is switched off in Windows, and Work runs on it.',
+        action: { label: 'Switch it on in the Windows settings under System, Remote Desktop.' } },
+      { id: 'sign_in_again',
+        detail: 'You last used a PIN, your face or a fingerprint at this PC, and Windows can pass only a password on to Work.',
+        action: { label: 'Save your work, sign out of Windows and sign in again with your password.' } },
+    ].map(one => ({ ...one, blocks: true }));
+    const extras = [
+      { id: 'sound', detail: 'Windows plays through the virtual speakers that Work needs, so Work has no sound.',
+        action: press('restore_pc_speakers', 'Use the PC’s speakers again',
+          'Windows plays through Speakers (Desk) again, and Work has the virtual speakers to itself.', { speakers: 'Speakers (Desk)' }) },
+      { id: 'folders', detail: 'These shared folders are not on this PC: Projects.', action: { label: 'Review the setup', open: 'setup' } },
+    ].map(one => ({ ...one, blocks: false }));
+    status.obstacles = work === 'extras' ? extras : [...blocks, ...extras];
+    if (work === 'blocked') {
+      Object.assign(status, { enabled: true, setup_state: 'blocked', setup_message: blocks[0].detail });
+      Object.assign(status.provisioning, { enabled: true, playback: true });
+    }
   }
   if (work === 'live') {
     status.session = {

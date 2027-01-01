@@ -228,7 +228,7 @@ mod tests {
     use butterpollo_session::workstation::{
         SessionIdentity,
         provider::ProviderSession,
-        supervisor::{Launcher, RefusalReason},
+        supervisor::{Launcher, RefusalReason, extras::Extras},
     };
     use std::fs;
 
@@ -302,8 +302,7 @@ mod tests {
         Installed {
             apps: apps.collect(),
             link,
-            playback: false,
-            microphone: false,
+            extras: Extras::new(false, false, Default::default()),
             needs_one,
         }
     }

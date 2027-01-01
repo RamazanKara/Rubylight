@@ -891,7 +891,7 @@
     }
     repairing = true;
     try {
-      const reply = await api.workstations.runRepair(action.id);
+      const reply = await api.workstations.runRepair(action);
       pendingRepair = null;
       await applyActionReply(reply);
       if (reply.requires_sign_out || reply.requires_restart) {
@@ -1112,7 +1112,13 @@
         {repairing}
         disabled={actionsLocked}
         listed={!setupOpen}
-        onrepair={(action) => (pendingRepair = action)}
+        obstacles={status.obstacles}
+        onrepair={(action) => {
+          pendingRepair = action;
+          // A new look changes nothing, so there is nothing to confirm.
+          if (action.id === 'revalidate_policy') void confirmRepair();
+        }}
+        onsetup={() => void openAndScrollToSetup()}
       />
       <SetupPanel
         saved={savedProvisioning}
@@ -1125,6 +1131,7 @@
         setupMessage={status.setup_message}
         leftOut={status.left_out}
         repair={status.repair ?? null}
+        obstacles={status.obstacles}
         activeSessionRunning={Boolean(activeSession)}
         endingSession={sessionBusyAction === 'end_session'}
         bind:open={setupOpen}

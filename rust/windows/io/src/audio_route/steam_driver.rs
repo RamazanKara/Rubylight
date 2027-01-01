@@ -39,7 +39,7 @@ const STEAM_SPEAKERS_DEVICE_NAME: &str = "SteamStreamingSpeakers";
 const MEDIA_ENUM_CAP: u32 = 256;
 
 /// The Steam Streaming Speakers INF Steam ships, if any.
-fn steam_inf() -> Option<PathBuf> {
+pub(super) fn steam_inf() -> Option<PathBuf> {
     let directory = std::env::var_os("CommonProgramFiles(x86)")?;
     let inf =
         PathBuf::from(directory).join("Steam/drivers/Windows10/x64/SteamStreamingSpeakers.inf");
@@ -228,7 +228,7 @@ pub(super) trait Defaults {
 }
 
 /// [`Defaults`] over Windows' audio policy.
-struct HostDefaults(Policy);
+pub(super) struct HostDefaults(pub(super) Policy);
 
 impl Defaults for HostDefaults {
     fn defaults(&self) -> Result<[Option<String>; 3]> {
@@ -560,18 +560,9 @@ pub fn warm_steam_speakers(config: &Config, directory: &Path) {
         tracing::warn!("Steam Streaming Speakers warm-up could not initialize COM");
         return;
     };
-    // Do not start beside a live route: the install moves machine-wide defaults.
-    let Ok(_setup) = PLAYBACK_SETUP.try_lock() else {
-        return;
-    };
-    let Ok(active) = ACTIVE.try_lock() else {
-        return;
-    };
-    if active.is_some() {
+    if !idle() {
         return;
     }
-    drop(active);
-    drop(_setup);
     let Ok(available) = endpoints() else {
         return;
     };
@@ -588,29 +579,82 @@ pub fn warm_steam_speakers(config: &Config, directory: &Path) {
         );
         return;
     }
-    let pending = pending(directory);
-    let before = {
-        // Read under the install lock, as a launch does: a finished install has put
-        // the defaults back before it clears its state.
-        let install = STEAM_INSTALL.lock().unwrap();
-        let all = all_endpoints();
-        let Ok(current) = defaults() else {
-            return;
-        };
-        snapshot_defaults(current, pending.as_ref(), &all, install.as_ref())
+    if let Err(error) = install_while_idle(config, directory, available) {
+        tracing::warn!(error = %format!("{error:#}"), "Steam Streaming Speakers warm-up failed");
+    }
+}
+
+/// Whether no route is live. An install or a switch in the sound settings moves machine-wide
+/// defaults, so neither starts beside one.
+fn idle() -> bool {
+    let Ok(_setup) = PLAYBACK_SETUP.try_lock() else {
+        return false;
     };
-    if let Err(error) = steam_speakers_with(
+    ACTIVE.try_lock().is_ok_and(|active| active.is_none())
+}
+
+/// What Windows plays through now, for putting it back.
+fn before(directory: &Path) -> Result<[Option<String>; 3]> {
+    let pending = pending(directory);
+    // Read under the install lock, as a launch does: a finished install has put
+    // the defaults back before it clears its state.
+    let install = STEAM_INSTALL.lock().unwrap();
+    let all = all_endpoints();
+    Ok(snapshot_defaults(
+        defaults()?,
+        pending.as_ref(),
+        &all,
+        install.as_ref(),
+    ))
+}
+
+fn install_while_idle(config: &Config, directory: &Path, available: Vec<Endpoint>) -> Result<()> {
+    steam_speakers_with(
         directory,
         steam_inf_id().as_ref(),
-        &before,
+        &before(directory)?,
         available,
         |available| install_steam(config, available),
         endpoints,
         STEAM_ENDPOINT_WAIT,
         restore_install_moved_when_idle,
-    ) {
-        tracing::warn!(error = %format!("{error:#}"), "Steam Streaming Speakers warm-up failed");
+    )
+    .map(drop)
+}
+
+/// Somebody pressed for it: switches the speakers on where Windows has them switched off, and
+/// installs them otherwise, also with the install at the host's start turned off or after one
+/// that brought nothing.
+pub(super) fn add_steam_speakers(config: &Config, directory: &Path) -> Result<()> {
+    if !idle() {
+        bail!("a stream has the PC's sound");
     }
+    let available = endpoints()?;
+    if available.iter().any(|endpoint| endpoint.virtual_sink) {
+        return Ok(());
+    }
+    let off = disabled_endpoints()?;
+    if let Some(speakers) = off.iter().find(|endpoint| endpoint.virtual_sink) {
+        let before = before(directory)?;
+        super::reenable_disabled_virtual_sink_with(
+            speakers,
+            || Ok(()),
+            |id, visible| Policy::new()?.set_visibility(id, visible),
+            endpoints,
+            STEAM_ENDPOINT_WAIT,
+        )
+        .map_err(|failed| failed.error)?;
+        if !restore_install_moved_when_idle(&before, &mut endpoints()?) {
+            bail!("the audio defaults could not be put back");
+        }
+        return Ok(());
+    }
+    clear_futile_install(directory);
+    let mut config = config.clone();
+    config
+        .values
+        .insert("install_steam_audio_drivers".into(), "enabled".into());
+    install_while_idle(&config, directory, available)
 }
 
 /// Whether `disabled` already holds a host virtual sink (e.g. Steam Streaming Speakers

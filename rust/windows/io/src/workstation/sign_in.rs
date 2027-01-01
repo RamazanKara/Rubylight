@@ -92,17 +92,23 @@ pub struct Facts {
     pub remote_guard_required: bool,
 }
 
+/// How somebody signed in or unlocked last. An unlock counts too, so somebody who signed in with
+/// a password can be at "pin" here.
+pub fn last_used() -> &'static str {
+    crate::steam::registry_string(
+        HKEY_LOCAL_MACHINE,
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\LogonUI",
+        "LastLoggedOnProvider",
+    )
+    .map_or("unknown", |provider| way(&provider))
+}
+
 /// Asked by the host, which may read every sign-in on this PC.
 pub fn facts() -> Facts {
     const NTLM: windows::core::PCWSTR = w!(r"SYSTEM\CurrentControlSet\Control\Lsa\MSV1_0");
     let number = |key, name| setting(key, name).unwrap_or(0);
     Facts {
-        last_used: crate::steam::registry_string(
-            HKEY_LOCAL_MACHINE,
-            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\LogonUI",
-            "LastLoggedOnProvider",
-        )
-        .map_or("unknown", |provider| way(&provider)),
+        last_used: last_used(),
         account: account().unwrap_or("unknown"),
         hello_only: number(
             w!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\PasswordLess\Device"),

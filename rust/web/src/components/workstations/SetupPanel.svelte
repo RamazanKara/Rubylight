@@ -54,6 +54,7 @@
     type WorkstationApprovedApp,
     type WorkstationCapabilities,
     type WorkstationCheck,
+    type WorkstationObstacle,
     type WorkstationProvisioning,
     type WorkstationRepairAction,
     type WorkstationSetupState,
@@ -72,6 +73,7 @@
     setupMessage,
     leftOut = {},
     repair = null,
+    obstacles,
     activeSessionRunning = false,
     endingSession = false,
     open = $bindable(true),
@@ -98,6 +100,8 @@
     setupMessage?: string;
     leftOut?: Record<number, StoreAppReason>;
     repair?: WorkstationRepairAction | null;
+    /** The list above this setup, whose buttons are not repeated here. */
+    obstacles?: WorkstationObstacle[];
     activeSessionRunning?: boolean;
     endingSession?: boolean;
     open?: boolean;
@@ -328,8 +332,15 @@
     return null;
   });
 
+  const offeredAbove = $derived(
+    new Set(obstacles?.length ? obstacles.map((one) => one.action.repair?.id) : [repair?.id]),
+  );
   /** A repair is offered: that is the next step, not the setup. */
-  const repairFirst = $derived(Boolean(repair) || checks.some((check) => check.state === 'blocked' && check.repair));
+  const repairFirst = $derived(
+    Boolean(repair) ||
+      Boolean(obstacles?.some((one) => one.blocks && one.action.repair)) ||
+      checks.some((check) => check.state === 'blocked' && check.repair),
+  );
   const checksDone = $derived(dueChecks > 0 && dueChecks === checkSummary.pass);
 
   const picture = $derived(workPicture(draft));
@@ -647,7 +658,7 @@
                     primary={check.state === 'blocked'}
                     disabled={locked}
                     {repairing}
-                    onrepair={repair && check.repair?.id === repair.id ? undefined : onrepair}
+                    onrepair={offeredAbove.has(check.repair?.id) ? undefined : onrepair}
                   />
                 </li>
               {/each}

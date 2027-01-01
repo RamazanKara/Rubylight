@@ -6,7 +6,17 @@ use std::{
     time::Duration,
 };
 use windows::{
-    Win32::{Foundation::ERROR_FILE_NOT_FOUND, Security::PSID},
+    Win32::{
+        Foundation::{ERROR_FILE_NOT_FOUND, HANDLE},
+        Security::PSID,
+        Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ACCESS_RIGHTS, FILE_ATTRIBUTE_DIRECTORY,
+            FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+            FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_MODE,
+            FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TYPE_DISK, GetFileInformationByHandle,
+            GetFileType, OPEN_EXISTING,
+        },
+    },
     core::{HSTRING, PCWSTR, PWSTR},
 };
 
@@ -681,32 +691,99 @@ pub fn restrict_except(folder: &Path, users_read: bool, opaque: &[PathBuf]) -> R
     }
     Ok(())
 }
+
+/// Hold a non-reparse entry open without sharing delete access. Read its
+/// identity from that handle so it can be compared after a second open.
+struct PinnedEntry {
+    handle: HANDLE,
+    info: BY_HANDLE_FILE_INFORMATION,
+}
+
+impl Drop for PinnedEntry {
+    fn drop(&mut self) {
+        // SAFETY: CreateFileW returned this handle and we own it exclusively.
+        let _ = unsafe { windows::Win32::Foundation::CloseHandle(self.handle) };
+    }
+}
+
+impl PinnedEntry {
+    fn open(path: &Path, access: FILE_ACCESS_RIGHTS, share: FILE_SHARE_MODE) -> Result<Self> {
+        // SAFETY: the name is live and terminated. The entry owns the handle
+        // before any further check can fail, and its info is writable.
+        let entry = unsafe {
+            let handle = CreateFileW(
+                &HSTRING::from(path.as_os_str()),
+                (access | FILE_READ_ATTRIBUTES).0,
+                share,
+                None,
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                None,
+            )?;
+            let mut entry = Self {
+                handle,
+                info: BY_HANDLE_FILE_INFORMATION::default(),
+            };
+            GetFileInformationByHandle(handle, &mut entry.info)?;
+            entry
+        };
+        if entry.info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
+            return Err(turned_into_link(path));
+        }
+        Ok(entry)
+    }
+
+    fn id(&self) -> (u32, u32, u32) {
+        (
+            self.info.dwVolumeSerialNumber,
+            self.info.nFileIndexHigh,
+            self.info.nFileIndexLow,
+        )
+    }
+}
+
+/// Keep both names fixed while checking the installation and starting its
+/// program, even when the parent of the installation is user-writable.
+pub(super) fn with_checked_program<T>(
+    program: &Path,
+    check: impl FnOnce(&Path) -> Result<()>,
+    start: impl FnOnce(&Path) -> Result<T>,
+) -> Result<T> {
+    let open = || PinnedEntry::open(program, FILE_READ_DATA, FILE_SHARE_READ);
+    let image = open()?;
+    // SAFETY: image owns this live handle through the call.
+    let kind = unsafe { GetFileType(image.handle) };
+    ensure!(
+        kind == FILE_TYPE_DISK && image.info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 == 0,
+        "expected a regular host executable"
+    );
+    let folder = program.parent().context("missing installation directory")?;
+    let _directory = PinnedEntry::open(
+        folder,
+        FILE_LIST_DIRECTORY,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+    )?;
+    check(program)?;
+    ensure!(
+        open()?.id() == image.id(),
+        "host executable changed during verification"
+    );
+    start(program)
+}
+
 /// Gives `folder` itself the owner and permissions [`restrict`] does. A folder or file found inside
 /// another folder, `within`, must still be there once it is open: only that one is known to be
 /// Rubylight's, and until now others may have been able to put a link on the way. Nor may a file
 /// have a second name, which could be anywhere.
 fn replace_permissions(folder: &Path, users_read: bool, within: Option<&Path>) -> Result<()> {
     use windows::Win32::{
-        Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree},
+        Foundation::{HLOCAL, LocalFree},
         Security::{Authorization::*, *},
-        Storage::FileSystem::{
-            BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ATTRIBUTE_REPARSE_POINT,
-            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
-            FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileInformationByHandle, OPEN_EXISTING,
-            READ_CONTROL, WRITE_DAC, WRITE_OWNER,
-        },
+        Storage::FileSystem::{READ_CONTROL, WRITE_DAC, WRITE_OWNER},
     };
-    struct OwnedWinHandle(HANDLE);
-    impl Drop for OwnedWinHandle {
-        fn drop(&mut self) {
-            // SAFETY: `self.0` came from `CreateFileW` and is closed once here.
-            let _ = unsafe { CloseHandle(self.0) };
-        }
-    }
     let _priv_guard = ScopedPrivileges::acquire();
     let sddl = restricted_sddl(users_read);
     let mut descriptor = PSECURITY_DESCRIPTOR::default();
-    let target = HSTRING::from(folder.as_os_str());
     // SAFETY: descriptor owns the SID and ACL until LocalFree after the last call.
     unsafe {
         ConvertStringSecurityDescriptorToSecurityDescriptorW(
@@ -723,42 +800,20 @@ fn replace_permissions(folder: &Path, users_read: bool, within: Option<&Path>) -
             GetSecurityDescriptorOwner(descriptor, &mut owner, &mut defaulted)?;
             GetSecurityDescriptorDacl(descriptor, &mut present, &mut dacl, &mut defaulted)?;
             let share = FILE_SHARE_READ | FILE_SHARE_WRITE;
-            let flags = FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT;
-            // Pin `folder` without `FILE_SHARE_DELETE` and with `FILE_FLAG_OPEN_REPARSE_POINT`
-            // so a non-admin owner cannot swap `folder` for a junction between inspection and
-            // owner/DACL updates.
-            let owner_handle = OwnedWinHandle(CreateFileW(
-                &target,
-                WRITE_OWNER.0 | FILE_READ_ATTRIBUTES.0,
-                share,
-                None,
-                OPEN_EXISTING,
-                flags,
-                None,
-            )?);
-            let mut owner_info = BY_HANDLE_FILE_INFORMATION::default();
-            GetFileInformationByHandle(owner_handle.0, &mut owner_info)?;
-            if owner_info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
-                return Err(turned_into_link(folder));
-            }
+            let owner_handle = PinnedEntry::open(folder, WRITE_OWNER, share)?;
             if let Some(within) = within {
                 ensure!(
-                    owner_info.nNumberOfLinks <= 1
-                        && place_of(owner_handle.0)?.starts_with(within.canonicalize()?),
+                    owner_handle.info.nNumberOfLinks <= 1
+                        && place_of(owner_handle.handle)?.starts_with(within.canonicalize()?),
                     "{} is not only in {}",
                     folder.display(),
                     within.display()
                 );
             }
-            let file_id = (
-                owner_info.dwVolumeSerialNumber,
-                owner_info.nFileIndexHigh,
-                owner_info.nFileIndexLow,
-            );
             // Take ownership first (using SeTakeOwnershipPrivilege) so Administrators
             // gain implicit WRITE_DAC even when stripped from the existing DACL.
             SetSecurityInfo(
-                owner_handle.0,
+                owner_handle.handle,
                 SE_FILE_OBJECT,
                 OWNER_SECURITY_INFORMATION,
                 Some(owner),
@@ -773,32 +828,14 @@ fn replace_permissions(folder: &Path, users_read: bool, within: Option<&Path>) -
             // a protected DACL so Windows can read the existing control bits/ACEs for
             // inheritance propagation; as the new owner, Administrators implicitly hold both
             // `READ_CONTROL` and `WRITE_DAC`.
-            let dacl_handle = OwnedWinHandle(CreateFileW(
-                &target,
-                WRITE_DAC.0 | READ_CONTROL.0 | FILE_READ_ATTRIBUTES.0,
-                share,
-                None,
-                OPEN_EXISTING,
-                flags,
-                None,
-            )?);
-            let mut dacl_info = BY_HANDLE_FILE_INFORMATION::default();
-            GetFileInformationByHandle(dacl_handle.0, &mut dacl_info)?;
-            if dacl_info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
-                return Err(turned_into_link(folder));
-            }
-            let dacl_id = (
-                dacl_info.dwVolumeSerialNumber,
-                dacl_info.nFileIndexHigh,
-                dacl_info.nFileIndexLow,
-            );
+            let dacl_handle = PinnedEntry::open(folder, WRITE_DAC | READ_CONTROL, share)?;
             ensure!(
-                dacl_id == file_id,
+                dacl_handle.id() == owner_handle.id(),
                 "{} changed while applying permissions",
                 folder.display()
             );
             SetSecurityInfo(
-                dacl_handle.0,
+                dacl_handle.handle,
                 SE_FILE_OBJECT,
                 DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
                 None,

@@ -377,17 +377,47 @@ fn uninstall_attempts_audio_once_before_removing_the_file_even_on_failure() -> R
     for fails in [false, true] {
         std::fs::write(&file, b"saved")?;
         let mut called = false;
-        let result = put_back_audio(dir.path(), |profile| {
-            assert_eq!(profile, dir.path());
-            assert_eq!(std::fs::read(&file)?, b"saved");
-            called = true;
-            anyhow::ensure!(!fails, "device unavailable");
-            Ok(())
-        });
+        let result = put_back_audio(
+            dir.path(),
+            |_, _| Ok(()),
+            |profile| {
+                assert_eq!(profile, dir.path());
+                assert_eq!(std::fs::read(&file)?, b"saved");
+                called = true;
+                anyhow::ensure!(!fails, "device unavailable");
+                Ok(())
+            },
+        );
         assert!(called);
         assert_eq!(result.is_err(), fails);
         assert!(!file.exists());
-        put_back_audio(dir.path(), |_| unreachable!())?;
+        put_back_audio(dir.path(), |_, _| unreachable!(), |_| unreachable!())?;
+    }
+    Ok(())
+}
+
+#[test]
+fn removal_leaves_the_speaker_journal_when_trust_fails_before_or_after_recovery() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("audio-recovery.json");
+    std::fs::write(&file, b"saved")?;
+    for initially_trusted in [false, true] {
+        let called = std::cell::Cell::new(false);
+        let result = put_back_audio(
+            dir.path(),
+            |folder, journal| {
+                assert_eq!((folder, journal), (dir.path(), file.as_path()));
+                anyhow::ensure!(initially_trusted && !called.get(), "untrusted profile");
+                Ok(())
+            },
+            |_| {
+                called.set(true);
+                Ok(())
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(called.get(), initially_trusted);
+        assert_eq!(std::fs::read(&file)?, b"saved");
     }
     Ok(())
 }
@@ -402,6 +432,7 @@ fn voice_chat_uninstall_restores_speakers_before_apps_even_if_recovery_fails() -
         let mut apps = false;
         let notes = restore_audio(
             dir.path(),
+            |_, _| Ok(()),
             |_| {
                 speakers.set(true);
                 anyhow::ensure!(!fails, "device unavailable");
@@ -441,6 +472,7 @@ fn uninstall_consumes_audio_journals_once_after_host_shutdown() -> Result<()> {
     std::fs::write(dir.path().join("audio-recovery.json"), b"saved")?;
     let notes = restore_audio(
         dir.path(),
+        |_, _| Ok(()),
         |_| anyhow::bail!("device unavailable"),
         |_| Ok(true),
     );

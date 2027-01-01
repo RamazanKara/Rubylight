@@ -70,25 +70,50 @@ pub fn run(program: &str, args: &[&str], timeout: Duration) -> Result<(i32, Stri
     finish(command, program, timeout)
 }
 
+/// No inherited user or application directories in the recovery task's PATH.
+fn recovery_command(host: &Path, install: &Path) -> Result<Command> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
+    let mut buffer = [0u16; 32768];
+    // SAFETY: the writable buffer lives through the call.
+    let len = unsafe { GetSystemWindowsDirectoryW(Some(&mut buffer)) } as usize;
+    ensure!(len > 0 && len < buffer.len(), "cannot locate Windows");
+    let windows = PathBuf::from(std::ffi::OsString::from_wide(&buffer[..len]));
+    let mut command = Command::new(host);
+    command
+        .current_dir(install)
+        .env(
+            "PATH",
+            std::env::join_paths([windows.join("System32"), windows])?,
+        )
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW);
+    Ok(command)
+}
+
 /// Run only this setup's matching host, in its trusted installation. Older
 /// releases do not implement the audio task. Never fix ACLs and then execute
 /// a file that someone else could have changed.
 pub fn run_audio_recovery(install: &Path, profile: &Path, kind: &str) -> Result<()> {
     let host = install.join("butterpollo.exe");
     ensure!(host.is_absolute(), "expected an absolute host path");
-    no_reparse_ancestors(&host)?;
-    trusted_tree(install, &[])?;
-    real_folder(&host)?;
-    require_matching_host(file_version(&host).as_deref())?;
-    let mut child = Command::new(host)
-        .current_dir(install)
-        .args(["--restore-audio-on-removal", kind, "--config-dir"])
-        .arg(profile)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()?;
+    let mut child = security::with_checked_program(
+        &host,
+        |host| {
+            no_reparse_ancestors(host)?;
+            trusted_tree(install, &[])?;
+            real_folder(host)?;
+            require_matching_host(file_version(host).as_deref())
+        },
+        |host| {
+            Ok(recovery_command(host, install)?
+                .args(["--restore-audio-on-removal", kind, "--config-dir"])
+                .arg(profile)
+                .spawn()?)
+        },
+    )?;
     let status =
         wait_for_exit(&mut child, Duration::from_secs(10))?.context("audio recovery timed out")?;
     ensure!(

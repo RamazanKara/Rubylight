@@ -213,11 +213,19 @@ fn put_windows_back(
 
 /// No watcher will remain after removal. Even a failed last attempt
 /// must not leave a stale choice for a future installation.
-fn put_back_audio(profile: &Path, restore: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+fn put_back_audio(
+    profile: &Path,
+    check: impl Fn(&Path, &Path) -> Result<()>,
+    restore: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
     let Some(file) = recovery_note(profile, "audio-recovery.json")? else {
         return Ok(());
     };
+    check(profile, &file)?;
     let result = restore(profile);
+    // Recovery can rewrite the journal. Only delete a still trusted file,
+    // even if the task failed or timed out.
+    check(profile, &file)?;
     std::fs::remove_file(file).context("removing the speaker recovery file")?;
     result
 }
@@ -226,11 +234,12 @@ fn put_back_audio(profile: &Path, restore: impl FnOnce(&Path) -> Result<()>) -> 
 // both journals and the audio drivers are still available.
 fn restore_audio(
     profile: &Path,
+    check_speakers: impl Fn(&Path, &Path) -> Result<()>,
     speakers: impl FnOnce(&Path) -> Result<()>,
     apps: impl FnOnce(&Path) -> Result<bool>,
 ) -> Vec<String> {
     let mut notes = Vec::new();
-    let speaker_result = put_back_audio(profile, speakers);
+    let speaker_result = put_back_audio(profile, check_speakers, speakers);
     let app_result = apps(profile);
     if let Some(error) = speaker_result
         .as_ref()
@@ -267,17 +276,17 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
     system::kill(&OWN_PROCESSES);
     // Only the installed host may load the audio backend. Run in setup's
     // session after shutdown and before removing any files or drivers.
+    let check_audio = |dir: &Path, file: &Path| {
+        system::trusted_dir_only(dir)?;
+        system::trusted_tree(file, &[])
+    };
     let mut notes = restore_audio(
         &profile(),
-        |dir| {
-            system::trusted_dir_only(dir)?;
-            system::trusted_tree(&dir.join("audio-recovery.json"), &[])?;
-            system::run_audio_recovery(&install, dir, "speakers")
-        },
+        check_audio,
+        |dir| system::run_audio_recovery(&install, dir, "speakers"),
         |dir| {
             if let Some(file) = recovery_note(dir, "audio-app-recovery.json")? {
-                system::trusted_dir_only(dir)?;
-                system::trusted_tree(&file, &[])?;
+                check_audio(dir, &file)?;
                 system::run_audio_recovery(&install, dir, "apps")?;
             }
             Ok(false)

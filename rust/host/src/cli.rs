@@ -188,6 +188,7 @@ pub fn run() -> Result<()> {
     let args = Args::parse();
     #[cfg(windows)]
     if let (Some(kind), Some(profile)) = (args.restore_audio_on_removal, &args.config_dir) {
+        butterpollo_win_io::service::restrict_recovery_dll_search()?;
         std::process::exit(kind.restore(profile));
     }
     #[cfg(windows)]

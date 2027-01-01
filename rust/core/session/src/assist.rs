@@ -259,6 +259,15 @@ impl Service {
         lock(&self.guard).enabled()
     }
 
+    pub fn disconnect(&self, connection: u64) {
+        lock(&self.guard).disconnect(connection);
+        self.close_stale(self.now());
+    }
+
+    pub fn in_use(&self) -> bool {
+        lock(&self.guard).in_use(self.now())
+    }
+
     /// Answers one call: a JSON object as text.
     pub fn call(&self, token: &AssistToken, call: AssistCall) -> Result<String, McpIpcError> {
         self.call_at(token, call, self.now())

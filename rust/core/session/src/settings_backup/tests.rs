@@ -528,6 +528,7 @@ fn settings_backup_a_staged_restore_applies_once_and_a_bad_one_is_set_aside() {
 #[test]
 fn settings_backup_restore_leaves_the_assistant_switches_off_and_says_so() {
     let switches = [
+        ("mcp_allow_requests", "true"),
         ("mcp_troubleshooting_enabled", "true"),
         ("mcp_computer_use_enabled", "true"),
         ("mcp_require_session_approval", "false"),

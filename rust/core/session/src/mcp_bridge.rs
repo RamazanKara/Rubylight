@@ -27,8 +27,14 @@ use rubylight_native_api::workstation_agent::WorkstationAgentAction;
 
 use crate::config_ext::ConfigExt;
 
-/// Current wall-clock time in milliseconds since the Unix epoch.
+/// Milliseconds anchored to Unix time at startup, advancing only with the monotonic clock.
 pub fn unix_time_ms() -> u64 {
+    static START: OnceLock<(Instant, u64)> = OnceLock::new();
+    let (at, base) = START.get_or_init(|| (Instant::now(), wall_time_ms()));
+    base.saturating_add(at.elapsed().as_millis() as u64)
+}
+
+fn wall_time_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis().min(u128::from(u64::MAX)) as u64)
@@ -97,6 +103,8 @@ pub struct ExecutionGuard {
     pub expected_spectator: Option<SpectatorLeaseExpectation>,
     pub expected_human_epoch: u64,
     human_epoch: Option<Arc<AtomicU64>>,
+    deadline: Option<Instant>,
+    pub desktop_generation: Option<u64>,
 }
 
 impl ExecutionGuard {
@@ -111,6 +119,8 @@ impl ExecutionGuard {
             expected_spectator,
             expected_human_epoch,
             human_epoch,
+            deadline: None,
+            desktop_generation: None,
         }
     }
 
@@ -121,6 +131,8 @@ impl ExecutionGuard {
             expected_spectator: None,
             expected_human_epoch: 0,
             human_epoch: None,
+            deadline: None,
+            desktop_generation: None,
         }
     }
 
@@ -137,7 +149,9 @@ impl ExecutionGuard {
     /// kill switch, disconnect, or control revocation advanced the preemption
     /// epoch since this operation was authorized.
     pub fn check_human_epoch(&self) -> Result<(), McpIpcError> {
-        if self.current_human_epoch() != self.expected_human_epoch {
+        if self.current_human_epoch() != self.expected_human_epoch
+            || self.deadline.is_some_and(|end| Instant::now() >= end)
+        {
             return Err(McpIpcError::new(
                 McpErrorCode::Preempted,
                 "agent action aborted because human input or control revocation preempted the session",
@@ -252,10 +266,23 @@ pub trait HostMcpBackend: Send + Sync {
             .map(|snap| snap.display_id)
     }
 
+    /// Opaque identity of the signed-in desktop. An unavailable target must fail closed.
+    fn desktop_generation(&self) -> Result<Option<u64>, McpIpcError> {
+        Ok(None)
+    }
+
     /// Verifies [`ExecutionGuard`] against the live human preemption epoch and
     /// atomic [`Self::spectator_snapshot`] before executing capture or input.
     fn verify_execution_guard(&self, guard: &ExecutionGuard) -> Result<(), McpIpcError> {
         guard.check_human_epoch()?;
+        if guard.desktop_generation.is_some()
+            && self.desktop_generation()? != guard.desktop_generation
+        {
+            return Err(McpIpcError::new(
+                McpErrorCode::Preempted,
+                "the approved desktop changed",
+            ));
+        }
         if let Some(exp) = guard.expected_spectator {
             match self.spectator_snapshot() {
                 Some(snap) => {
@@ -476,6 +503,9 @@ pub struct McpSessionStatus {
     pub config: AgentGuardConfig,
     pub recent_audit: Vec<AgentActionEntry>,
     pub pending_request_id: Option<String>,
+    pub control_reason: String,
+    pub remaining_seconds: u64,
+    pub signed_in: bool,
 }
 
 /// Typed failure for native and console agent-control mutations so HTTP layers
@@ -531,6 +561,8 @@ struct LeaseState {
     /// only while awaiting approval and cleared on every exit from
     /// `AwaitingApproval`.
     pending_request_id: Option<String>,
+    /// Set only by the owner at approval. Never reused by a new request.
+    desktop_generation: Option<u64>,
 }
 
 fn ensure_control_owner(
@@ -543,6 +575,7 @@ fn ensure_control_owner(
         AgentState::Active | AgentState::AwaitingApproval | AgentState::HumanPaused
     ) {
         leases.control = None;
+        leases.desktop_generation = None;
     }
     if guard_state != AgentState::AwaitingApproval {
         leases.pending_request_id = None;
@@ -663,6 +696,7 @@ impl HostMcpDispatcher {
     ) {
         if new_state == AgentState::AwaitingApproval {
             if prev_state != AgentState::AwaitingApproval || leases.pending_request_id.is_none() {
+                leases.desktop_generation = None;
                 let req_gen = self.next_request_gen.fetch_add(1, Ordering::Relaxed);
                 leases.pending_request_id =
                     Some(format!("req-{}-{req_gen}", self.request_id_prefix));
@@ -753,6 +787,10 @@ impl HostMcpDispatcher {
         self.lock_guard().hud_snapshot(now_ms)
     }
 
+    pub fn decisions_blocked(&self, now_ms: u64) -> bool {
+        self.lock_guard().decisions_blocked(now_ms)
+    }
+
     /// Records human input and immediately releases any preempted agent inputs.
     pub fn note_human_input(&self, now_ms: u64) -> Option<HeldRelease> {
         let held = {
@@ -795,6 +833,7 @@ impl HostMcpDispatcher {
                 return HeldRelease::default();
             }
             leases.control = None;
+            leases.desktop_generation = None;
             leases.spectator = None;
             leases.pending_request_id = None;
             if let Some(pending) = leases.pending_spectator.as_mut() {
@@ -836,6 +875,7 @@ impl HostMcpDispatcher {
             let mut guard = self.lock_guard();
             let mut leases = self.lock_leases();
             leases.control = None;
+            leases.desktop_generation = None;
             leases.spectator = None;
             leases.pending_request_id = None;
             if let Some(pending) = leases.pending_spectator.as_mut() {
@@ -891,6 +931,12 @@ impl HostMcpDispatcher {
                 format!("human takeover cooldown active ({rem} ms remaining)"),
             ));
         }
+        if expected_request_id.is_some() && guard.decisions_blocked(now_ms) {
+            return Err(McpIpcError::new(
+                McpErrorCode::Preempted,
+                "wait ten seconds after control ends",
+            ));
+        }
         if let Some(raw_expected) = expected_request_id {
             let expected = raw_expected.trim();
             if expected.is_empty() {
@@ -930,7 +976,7 @@ impl HostMcpDispatcher {
         expected_request_id: &str,
         now_ms: u64,
     ) -> Result<AgentState, AgentActionError> {
-        self.approve_local_inner(Some(expected_request_id), now_ms)
+        self.approve_local_inner(Some(expected_request_id), now_ms, false)
             .map_err(map_mcp_to_agent_action_error)
     }
 
@@ -961,6 +1007,7 @@ impl HostMcpDispatcher {
                         return Err(AgentActionError::Disabled);
                     }
                     leases.control = None;
+                    leases.desktop_generation = None;
                     leases.spectator = None;
                     leases.pending_request_id = None;
                     if let Some(pending) = leases.pending_spectator.as_mut() {
@@ -1007,6 +1054,7 @@ impl HostMcpDispatcher {
                         return Err(AgentActionError::Disabled);
                     }
                     leases.control = None;
+                    leases.desktop_generation = None;
                     leases.spectator = None;
                     leases.pending_request_id = None;
                     if let Some(pending) = leases.pending_spectator.as_mut() {
@@ -1047,13 +1095,24 @@ impl HostMcpDispatcher {
     /// control, failing closed (leaving the session unactivated) if acquisition
     /// or isolation verification fails.
     pub fn approve_local(&self, now_ms: u64) -> Result<AgentState, McpIpcError> {
-        self.approve_local_inner(None, now_ms)
+        self.approve_local_inner(None, now_ms, false)
+    }
+
+    /// A separate owner decision for this request only. Paired supervisors cannot change targets.
+    pub fn approve_signed_in_for_request(
+        &self,
+        id: &str,
+        now_ms: u64,
+    ) -> Result<AgentState, AgentActionError> {
+        self.approve_local_inner(Some(id), now_ms, true)
+            .map_err(map_mcp_to_agent_action_error)
     }
 
     fn approve_local_inner(
         &self,
         expected_request_id: Option<&str>,
         now_ms: u64,
+        signed_in: bool,
     ) -> Result<AgentState, McpIpcError> {
         let (prefer_spectator, existing_lease, control_owner) = {
             let mut guard = self.lock_guard();
@@ -1073,11 +1132,27 @@ impl HostMcpDispatcher {
 
         self.require_physical_input_monitor_healthy(now_ms)?;
 
-        if !prefer_spectator {
+        if !prefer_spectator || signed_in {
+            let generation = self.backend.desktop_generation()?;
+            if signed_in && generation.is_none() {
+                return Err(McpIpcError::new(
+                    McpErrorCode::Unsupported,
+                    "the desktop could not be verified",
+                ));
+            }
             let mut guard = self.lock_guard();
             let mut leases = self.lock_leases();
             let _ =
                 Self::check_approval_request_match(&guard, &leases, now_ms, expected_request_id)?;
+            if guard.state(now_ms) == AgentState::AwaitingApproval {
+                if leases.spectator_lease.is_some() || leases.pending_spectator.is_some() {
+                    return Err(McpIpcError::new(
+                        McpErrorCode::Busy,
+                        "a different display is already selected",
+                    ));
+                }
+                leases.desktop_generation = generation;
+            }
             let state = guard.approve_session(now_ms)?;
             leases.pending_request_id = None;
             return Ok(state);
@@ -1273,6 +1348,7 @@ impl HostMcpDispatcher {
             let mut guard = self.lock_guard();
             let mut leases = self.lock_leases();
             leases.control = None;
+            leases.desktop_generation = None;
             leases.spectator = None;
             leases.pending_request_id = None;
             if let Some(pending) = leases.pending_spectator.as_mut() {
@@ -1305,6 +1381,7 @@ impl HostMcpDispatcher {
             let mut leases = self.lock_leases();
             if disabled {
                 leases.control = None;
+                leases.desktop_generation = None;
                 leases.pending_request_id = None;
             }
             let detached = if should_release_spectator {
@@ -1336,9 +1413,39 @@ impl HostMcpDispatcher {
     /// Runs the stuck-key/button watchdog sweep and releases timed-out inputs,
     /// and expires any timed diagnostic faults whose `duration_ms` elapsed.
     pub fn sweep_watchdog(&self, now_ms: u64) -> HeldRelease {
-        let held = self.lock_guard().sweep_watchdog(now_ms);
+        let pinned = self.lock_leases().desktop_generation;
+        let changed =
+            pinned.is_some() && self.backend.desktop_generation().ok().flatten() != pinned;
+        let (held, detached) = {
+            let mut guard = self.lock_guard();
+            let lost = changed
+                && guard.state(now_ms) == AgentState::Active
+                && self.lock_leases().desktop_generation == pinned;
+            let epoch = guard.preempt_epoch();
+            let expired = guard.control_expired(now_ms);
+            let held = if lost || expired {
+                guard.revoke_session(now_ms)
+            } else {
+                guard.sweep_watchdog(now_ms)
+            };
+            let detached = if lost || expired || guard.preempt_epoch() != epoch {
+                let mut leases = self.lock_leases();
+                leases.control = None;
+                leases.desktop_generation = None;
+                leases.spectator = None;
+                leases.pending_request_id = None;
+                self.bump_human_epoch();
+                leases.spectator_lease.take()
+            } else {
+                None
+            };
+            (held, detached)
+        };
         if !held.is_empty() {
             self.backend.release_held(&held);
+        }
+        if let Some(lease) = detached {
+            self.release_tracked_spectator(lease);
         }
         let _ = self.backend.sweep_expired_faults(now_ms);
         held
@@ -1350,6 +1457,7 @@ impl HostMcpDispatcher {
             let mut guard = self.lock_guard();
             let mut leases = self.lock_leases();
             leases.control = None;
+            leases.desktop_generation = None;
             leases.spectator = None;
             leases.pending_request_id = None;
             if let Some(pending) = leases.pending_spectator.as_mut() {
@@ -1376,12 +1484,16 @@ impl HostMcpDispatcher {
     /// transition so backend teardown outside the lock can never tear down a subsequent
     /// client's freshly acquired spectator display.
     pub fn on_connection_disconnect(&self, conn_id: u64, now_ms: u64) -> HeldRelease {
+        if let Some(service) = self.backend.assist() {
+            service.disconnect(conn_id);
+        }
         let (held, detached_spectator) = {
             let mut guard = self.lock_guard();
             let mut leases = self.lock_leases();
             let owns_control = leases.control == Some(conn_id);
             if owns_control {
                 leases.control = None;
+                leases.desktop_generation = None;
                 leases.pending_request_id = None;
             }
             if let Some(pending) = leases.pending_spectator.as_mut()
@@ -1583,6 +1695,10 @@ impl HostMcpDispatcher {
             config,
             recent_audit,
             pending_request_id,
+            control_reason: guard.control_reason().to_owned(),
+            remaining_seconds: guard.remaining_ms(now_ms).div_ceil(1000),
+            signed_in: leases.desktop_generation.is_some()
+                && guard.state(now_ms) == AgentState::Active,
         }
     }
 
@@ -1597,7 +1713,16 @@ impl HostMcpDispatcher {
         active_lease: Option<TrackedSpectatorLease>,
         expected_human_epoch: u64,
     ) -> Result<ExecutionGuard, McpIpcError> {
-        let expected_spectator = if prefer_spectator {
+        let desktop_generation = self.lock_leases().desktop_generation;
+        if desktop_generation.is_some()
+            && (active_lease.is_some() || self.backend.desktop_generation()? != desktop_generation)
+        {
+            return Err(McpIpcError::new(
+                McpErrorCode::Preempted,
+                "the approved desktop changed",
+            ));
+        }
+        let expected_spectator = if prefer_spectator && desktop_generation.is_none() {
             let Some(lease) = active_lease else {
                 return Err(McpIpcError::new(
                     McpErrorCode::Internal,
@@ -1643,11 +1768,13 @@ impl HostMcpDispatcher {
             None
         };
 
-        let exec_guard = ExecutionGuard::new(
+        let mut exec_guard = ExecutionGuard::new(
             expected_spectator,
             expected_human_epoch,
             Some(Arc::clone(&self.human_epoch)),
         );
+        exec_guard.desktop_generation = desktop_generation;
+        exec_guard.deadline = self.lock_guard().control_deadline();
         exec_guard.check_human_epoch()?;
         Ok(exec_guard)
     }
@@ -1846,8 +1973,28 @@ impl HostMcpDispatcher {
                         "this bridge does not offer AI troubleshooting",
                     )
                 })?;
+                // Serialize only the short request transition with control. Reading
+                // measurements and proposing settings must never hold the input lock.
+                let _gate = if matches!(
+                    call,
+                    rubylight_native_api::mcp_ipc::AssistCall::Request { .. }
+                ) {
+                    let guard = self.lock_guard();
+                    if matches!(
+                        guard.state(now_ms),
+                        AgentState::Active | AgentState::AwaitingApproval
+                    ) {
+                        return Err(McpIpcError::new(
+                            McpErrorCode::Busy,
+                            "end screen control first",
+                        ));
+                    }
+                    Some(guard)
+                } else {
+                    None
+                };
                 Ok(McpResult::Assist {
-                    json: service.call(&token, call)?,
+                    json: service.call(&token.on_connection(conn_id), call)?,
                 })
             }
         }
@@ -1890,7 +2037,10 @@ impl HostMcpDispatcher {
                     }
                     let will_activate =
                         !guard.config().require_session_approval || cur_state == AgentState::Active;
-                    if will_activate && guard.config().prefer_spectator_virtual_display {
+                    if will_activate
+                        && guard.config().prefer_spectator_virtual_display
+                        && leases.desktop_generation.is_none()
+                    {
                         (true, Some(leases.spectator_lease.clone()))
                     } else {
                         (true, None)
@@ -1907,6 +2057,16 @@ impl HostMcpDispatcher {
                     let prev_state = guard.state(now_ms);
                     ensure_control_owner(&mut leases, prev_state, conn_id)?;
                     ensure_spectator_owner(&leases, conn_id)?;
+                    if self
+                        .backend
+                        .assist()
+                        .is_some_and(|service| service.in_use())
+                    {
+                        return Err(McpIpcError::new(
+                            McpErrorCode::Busy,
+                            "end troubleshooting first",
+                        ));
+                    }
                     let state = guard.request_control(now_ms, reason.as_deref())?;
                     self.sync_pending_request_id(&mut leases, prev_state, state);
                     if matches!(state, AgentState::Active | AgentState::AwaitingApproval)
@@ -2150,6 +2310,7 @@ impl HostMcpDispatcher {
                 ensure_control_owner(&mut leases, guard.state(now_ms), conn_id)?;
                 ensure_spectator_owner(&leases, conn_id)?;
                 leases.control = None;
+                leases.desktop_generation = None;
                 leases.spectator = None;
                 leases.pending_request_id = None;
                 if let Some(pending) = leases.pending_spectator.as_mut() {
@@ -2170,7 +2331,9 @@ impl HostMcpDispatcher {
                             "MCP computer use is disabled in host configuration",
                         ));
                     }
-                    if !guard.config().prefer_spectator_virtual_display {
+                    if !guard.config().prefer_spectator_virtual_display
+                        || leases.desktop_generation.is_some()
+                    {
                         return Err(McpIpcError::new(
                             McpErrorCode::Disabled,
                             "spectator virtual display is disabled (mcp_spectator_virtual_display = false)",
@@ -2519,7 +2682,7 @@ impl HostMcpDispatcher {
 
         // Encoding a large picture takes a while: what is ready only after the human ended
         // the session stays here.
-        exec_guard.check_human_epoch()?;
+        self.backend.verify_execution_guard(&exec_guard)?;
         Ok(McpResult::ScreenCapture(FrameCaptureResult {
             width,
             height,
@@ -4212,6 +4375,7 @@ mod tests {
     }
 
     struct FakeBackend {
+        desktop: AtomicU64,
         state: Mutex<FakeBackendState>,
         seq: AtomicU64,
     }
@@ -4219,6 +4383,7 @@ mod tests {
     impl FakeBackend {
         fn new() -> Arc<Self> {
             Arc::new(Self {
+                desktop: AtomicU64::new(0),
                 state: Mutex::new(FakeBackendState::default()),
                 seq: AtomicU64::new(1),
             })
@@ -4230,6 +4395,11 @@ mod tests {
     }
 
     impl HostMcpBackend for FakeBackend {
+        fn desktop_generation(&self) -> Result<Option<u64>, McpIpcError> {
+            let generation = self.desktop.load(Ordering::Acquire);
+            Ok((generation != 0).then_some(generation))
+        }
+
         fn session_status(&self) -> (bool, String, Option<String>, DisplayGeometry) {
             let isolated = self.state().session_geometry_isolated.unwrap_or(true);
             (
@@ -6690,7 +6860,7 @@ mod tests {
             .filter(|k| k.starts_with("mcp_"))
             .collect();
         assert!(
-            mcp_keys.len() >= 6,
+            mcp_keys == ["mcp_allow_requests"],
             "expected all canonical mcp_* settings in settings.toml, found {mcp_keys:?}"
         );
         for key in &mcp_keys {
@@ -6707,6 +6877,14 @@ mod tests {
 
         // Also reject non-canonical / uppercase / alias mcp_* keys.
         for alias in [
+            "mcp_troubleshooting_enabled",
+            "mcp_computer_use_enabled",
+            "mcp_require_session_approval",
+            "mcp_panic_hotkey",
+            "mcp_human_takeover_cooldown_ms",
+            "mcp_max_actions_per_sec",
+            "mcp_spectator_virtual_display",
+            "mcp_local_target",
             "mcp_enabled",
             "mcp_require_approval",
             "mcp_spectator_isolated",
@@ -7185,6 +7363,33 @@ mod tests {
             disp.active_spectator_display_id().as_deref(),
             Some(r"\\.\DISPLAY9")
         );
+    }
+
+    #[test]
+    fn signed_in_is_one_request_and_a_changed_target_ends_it_even_when_idle() {
+        let backend = FakeBackend::new();
+        let disp = HostMcpDispatcher::new(enabled_spectator_cfg(true, 10), backend.clone(), false);
+        assert!(
+            disp.handle_request_for_conn(Some(1), request_control_req(1, None), 10)
+                .ok
+        );
+        let id = disp.pending_request_id(11).unwrap();
+        assert!(disp.approve_signed_in_for_request(&id, 12).is_err());
+        backend.desktop.store(1, Ordering::Release);
+        assert!(disp.approve_signed_in_for_request("stale", 13).is_err());
+        disp.approve_signed_in_for_request(&id, 14).unwrap();
+        assert!(disp.effective_session_status(15).signed_in);
+        backend.desktop.store(2, Ordering::Release);
+        assert!(
+            !disp
+                .handle_request_for_conn(Some(1), raw_capture_req(2), 16)
+                .ok
+        );
+        disp.sweep_watchdog(17);
+        assert_eq!(disp.hud_snapshot(18).state, AgentState::Idle);
+        assert!(disp.decisions_blocked(19));
+        assert!(disp.config().prefer_spectator_virtual_display);
+        assert!(disp.approve_signed_in_for_request(&id, 20_000).is_err());
     }
 
     #[test]

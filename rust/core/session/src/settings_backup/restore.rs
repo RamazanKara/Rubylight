@@ -125,7 +125,7 @@ pub(super) fn summarize_parts(
         .and_then(|text| Config::parse(text).ok())
         .unwrap_or_default();
     let on = |config: &Config| {
-        ASSISTANT_KEYS[..2]
+        ASSISTANT_KEYS[..3]
             .iter()
             .any(|key| config.values.get(*key).is_some_and(|value| value == "true"))
     };
@@ -303,7 +303,8 @@ pub(super) fn summarize_parts(
 
 /// The switches for AI assistants, and the question before each control: a restore leaves them at
 /// their defaults, off and asking.
-const ASSISTANT_KEYS: [&str; 3] = [
+const ASSISTANT_KEYS: [&str; 4] = [
+    "mcp_allow_requests",
     "mcp_troubleshooting_enabled",
     "mcp_computer_use_enabled",
     "mcp_require_session_approval",
@@ -321,8 +322,11 @@ fn merged_config_from(mut config: Config, secrets: bool, current: &Config) -> Co
         };
     }
     // What an assistant may do is allowed at this PC, never by a file.
-    for key in ASSISTANT_KEYS {
-        config.values.remove(key);
+    config.values.retain(|key, _| !key.starts_with("mcp_"));
+    for (key, value) in &current.values {
+        if key.starts_with("mcp_local_") {
+            config.values.insert(key.clone(), value.clone());
+        }
     }
     if !secrets {
         // Strip every secret key in the archive first so a non-secret restore cannot inject

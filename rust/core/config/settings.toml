@@ -596,13 +596,7 @@ keys = [
   "remember_me_refresh_token_ttl_seconds",
   "min_log_level",
   "log_path",
-  "mcp_troubleshooting_enabled",
-  "mcp_computer_use_enabled",
-  "mcp_require_session_approval",
-  "mcp_panic_hotkey",
-  "mcp_human_takeover_cooldown_ms",
-  "mcp_max_actions_per_sec",
-  "mcp_spectator_virtual_display",
+  "mcp_allow_requests",
 ]
 
 
@@ -718,6 +712,13 @@ removed = [
 ]
 removed_prefixes = ["qsv_", "sw_"] # retired FFmpeg-only Quick Sync and software encoder knobs
 folded = [
+  "mcp_troubleshooting_enabled",
+  "mcp_computer_use_enabled",
+  "mcp_require_session_approval",
+  "mcp_panic_hotkey",
+  "mcp_human_takeover_cooldown_ms",
+  "mcp_max_actions_per_sec",
+  "mcp_spectator_virtual_display",
   "dd_hdr_request_override",
   "link_rate_adaptation",
   "congestion_control",
@@ -1475,7 +1476,8 @@ validate = { kind = "host" }
 control = { kind = "number", min = 60, max = 31622400, step = 1, unit = "s", presets = [{ value = 86400, label = "1 day" }, { value = 604800, label = "1 week" }, { value = 2592000, label = "30 days" }, { value = 7776000, label = "90 days" }, { value = 31622400, label = "366 days" }] }
 
 [[setting]]
-key = "mcp_troubleshooting_enabled"
+key = "mcp_allow_requests"
+search = ["ai agent", "claude", "mcp", "troubleshooting", "computer use", "codex"]
 part = "basics_core"
 type = "bool"
 default = false
@@ -1483,113 +1485,12 @@ override_allowed = false
 restart = false
 advanced = true
 category = "advanced"
-group = "AI troubleshooting"
-label = "Let an AI assistant find stream problems"
-description = "An assistant on this PC may ask to read stream measurements and suggest settings. You allow each request here for one hour and apply every change yourself."
-details = "Off by default. The assistant never sees the screen, types or clicks. PINs, tokens and the names and addresses Rubylight knows are left out of what it reads, and it usually sends the rest to its provider. No port is opened."
+group = "AI assistant"
+label = "Allow requests"
+description = "You decide each time an assistant asks to check a stream or use the PC."
+details = "Leave off unless you use an assistant. Each approval lasts up to one hour. Move the mouse or press a key to take over."
 control = { kind = "toggle" }
-validate = { kind = "bool", error = "mcp_troubleshooting_enabled must be true or false" }
-
-[[setting]]
-key = "mcp_computer_use_enabled"
-search = ["ai agent", "claude"]
-part = "basics_core"
-type = "bool"
-default = false
-override_allowed = false
-restart = false
-advanced = true
-category = "advanced"
-group = "MCP computer use"
-label = "Allow MCP Computer Use"
-description = "Let an AI assistant on this PC ask to see the screen and use the keyboard and mouse (MCP). Leave off unless you use one."
-details = "Disabled by default for safety. All control stays behind session approval, human takeover preemption, the panic hotkey, and action rate limits. Host-wide only."
-control = { kind = "toggle" }
-validate = { kind = "bool", error = "mcp_computer_use_enabled must be true or false" }
-
-[[setting]]
-key = "mcp_require_session_approval"
-part = "basics_core"
-type = "bool"
-default = true
-override_allowed = false
-restart = false
-advanced = true
-category = "advanced"
-group = "MCP computer use"
-label = "Require approval per MCP session"
-description = "Require explicit human approval before an MCP client can send input. Leave on unless running trusted unattended local automation."
-inactive_hint = "Enable Allow MCP Computer Use to use this setting."
-control = { kind = "toggle" }
-visible_when = { on = "mcp_computer_use_enabled", default = false }
-validate = { kind = "bool", error = "mcp_require_session_approval must be true or false" }
-
-[[setting]]
-key = "mcp_panic_hotkey"
-part = "basics_core"
-type = "string"
-default = "Ctrl+Alt+Esc"
-override_allowed = false
-restart = false
-advanced = true
-category = "advanced"
-group = "MCP computer use"
-label = "MCP panic takeover hotkey"
-description = "Global shortcut that immediately kills MCP control and releases all held keys and buttons. Leave blank to restore Ctrl+Alt+Esc."
-inactive_hint = "Enable Allow MCP Computer Use to use this setting."
-control = { kind = "text", placeholder = "Ctrl+Alt+Esc" }
-visible_when = { on = "mcp_computer_use_enabled", default = false }
-
-[[setting]]
-key = "mcp_human_takeover_cooldown_ms"
-part = "basics_core"
-type = "int"
-default = 5000
-override_allowed = false
-restart = false
-advanced = true
-category = "advanced"
-group = "MCP computer use"
-label = "MCP human takeover cooldown"
-description = "Milliseconds to pause MCP control after local mouse or keyboard input preempts it (500 to 60000 ms)."
-inactive_hint = "Enable Allow MCP Computer Use to use this setting."
-control = { kind = "number", min = 500, max = 60000, step = 500, unit = "ms" }
-visible_when = { on = "mcp_computer_use_enabled", default = false }
-validate = { kind = "int_range", min = 500, max = 60000, error = "mcp_human_takeover_cooldown_ms must be between 500 and 60000" }
-
-[[setting]]
-key = "mcp_max_actions_per_sec"
-part = "basics_core"
-type = "int"
-default = 10
-override_allowed = false
-restart = false
-advanced = true
-category = "advanced"
-group = "MCP computer use"
-label = "MCP max actions per second"
-description = "Maximum input actions per second an MCP client may execute (1 to 60). Lower values make agent actions easier to monitor and stop."
-inactive_hint = "Enable Allow MCP Computer Use to use this setting."
-control = { kind = "number", min = 1, max = 60, step = 1 }
-visible_when = { on = "mcp_computer_use_enabled", default = false }
-validate = { kind = "int_range", min = 1, max = 60, error = "mcp_max_actions_per_sec must be between 1 and 60" }
-
-[[setting]]
-key = "mcp_spectator_virtual_display"
-part = "basics_core"
-type = "bool"
-default = true
-override_allowed = false
-restart = false
-advanced = true
-category = "advanced"
-group = "MCP computer use"
-label = "Prefer isolated Spectator virtual display for MCP"
-description = "Prefer an isolated Spectator virtual display for MCP sessions so agents do not disturb your primary desktop monitor."
-inactive_hint = "Enable Allow MCP Computer Use to use this setting."
-control = { kind = "toggle" }
-visible_when = { on = "mcp_computer_use_enabled", default = false }
-validate = { kind = "bool", error = "mcp_spectator_virtual_display must be true or false" }
+validate = { kind = "bool", error = "mcp_allow_requests must be true or false" }
 
 [[setting]]
 key = "stream_audio"

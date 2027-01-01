@@ -168,8 +168,11 @@ pub fn sync_bridge(host: &Arc<Host>, start: &BridgeStart) -> Result<(), McpIpcEr
     config.enabled |= start.control;
     let wanted = start.force || start.control || start.dev || config.enabled || troubleshoot;
     #[cfg(target_os = "macos")]
-    if config.enabled {
-        return Err(unavailable("Host AI control"));
+    {
+        if start.control {
+            return Err(unavailable("Host AI control"));
+        }
+        config.enabled = false;
     }
     match active_bridge(host) {
         Some(bridge) => {
@@ -1277,6 +1280,11 @@ pub struct StreamMcpBackend {
     dev_faults: Mutex<DevFaultState>,
     physical_input_monitor: Arc<PhysicalInputMonitorTracker>,
     #[cfg(target_os = "linux")]
+    desktop: Mutex<Option<(butterpollo_win_io::input::agent::Target, u64)>>,
+    #[cfg(windows)]
+    desktop: Mutex<Option<((Option<String>, windows_capture::ResolvedMonitor), u64)>>,
+    panic_hotkey: HotkeyLivenessTracker,
+    #[cfg(target_os = "linux")]
     agent_input: Mutex<Option<butterpollo_win_io::input::agent::Input>>,
     assist: butterpollo_session::assist::Service,
     /// The PC's real mouse and keyboard don't count: somebody may use the PC a test runs on.
@@ -1304,6 +1312,9 @@ impl StreamMcpBackend {
             dev_fault_lifecycle: Mutex::new(()),
             dev_faults: Mutex::new(DevFaultState::default()),
             physical_input_monitor: Arc::new(PhysicalInputMonitorTracker::new()),
+            #[cfg(not(target_os = "macos"))]
+            desktop: Mutex::default(),
+            panic_hotkey: HotkeyLivenessTracker::new(),
             #[cfg(target_os = "linux")]
             agent_input: Mutex::default(),
         }
@@ -1404,6 +1415,14 @@ impl StreamMcpBackend {
         guard: &ExecutionGuard,
     ) -> Result<Option<SpectatorSnapshot>, McpIpcError> {
         guard.check_human_epoch()?;
+        if guard.desktop_generation.is_some()
+            && self.desktop_generation()? != guard.desktop_generation
+        {
+            return Err(McpIpcError::new(
+                McpErrorCode::Preempted,
+                "the approved desktop changed",
+            ));
+        }
         let snapshot = self.spectator_snapshot();
         if let Some(exp) = guard.expected_spectator {
             let Some(snap) = snapshot else {
@@ -1577,13 +1596,16 @@ impl StreamMcpBackend {
         }
         let session = self.active_session();
         let active_output = self.active_stream_output(session.as_deref());
-        let monitor = windows_capture::resolve_active_or_primary_monitor(active_output.as_deref())
-            .ok_or_else(|| {
-                McpIpcError::new(
-                    McpErrorCode::Internal,
-                    "no active Windows display available for MCP capture or input",
-                )
-            })?;
+        let monitor = match active_output.as_deref() {
+            Some(name) => windows_capture::resolve_monitor_by_id(name),
+            None => windows_capture::resolve_active_or_primary_monitor(None),
+        }
+        .ok_or_else(|| {
+            McpIpcError::new(
+                McpErrorCode::Internal,
+                "no active Windows display available for MCP capture or input",
+            )
+        })?;
         Ok((monitor, None))
     }
 
@@ -1932,8 +1954,45 @@ impl HostMcpBackend for StreamMcpBackend {
         })
     }
 
+    #[cfg(not(target_os = "macos"))]
+    fn desktop_generation(&self) -> Result<Option<u64>, McpIpcError> {
+        if !self.physical_input_monitor.enforced.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        #[cfg(target_os = "linux")]
+        let target = self.linux_target()?;
+        #[cfg(windows)]
+        let target = {
+            let session = self.active_session();
+            let output = self.active_stream_output(session.as_deref());
+            let monitor = match output.as_deref() {
+                Some(name) => windows_capture::resolve_monitor_by_id(name),
+                None => windows_capture::resolve_active_or_primary_monitor(None),
+            }
+            .filter(|m| m.hmonitor.is_some())
+            .ok_or_else(|| {
+                McpIpcError::new(
+                    McpErrorCode::Preempted,
+                    "the signed-in display could not be verified",
+                )
+            })?;
+            (output, monitor)
+        };
+        let mut current = self.desktop.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((old, generation)) = current.as_ref()
+            && old == &target
+        {
+            return Ok(Some(*generation));
+        }
+        let next = current.as_ref().map_or(1, |(_, n)| n.saturating_add(1));
+        *current = Some((target, next));
+        Ok(Some(next))
+    }
+
     fn physical_input_monitor_healthy(&self) -> bool {
         self.physical_input_monitor.is_healthy()
+            && (!self.physical_input_monitor.enforced.load(Ordering::Acquire)
+                || self.panic_hotkey.is_registered())
     }
 
     fn request_spectator_display(&self) -> Result<SpectatorDisplayLeaseInfo, McpIpcError> {
@@ -2936,7 +2995,6 @@ pub struct StreamMcpBridge {
     watchdog_stop: Arc<AtomicBool>,
     watchdog_thread: Mutex<Option<std::thread::JoinHandle<()>>>,
     server_running: AtomicBool,
-    panic_hotkey: HotkeyLivenessTracker,
     raw_input_watcher_active: Arc<AtomicBool>,
     #[cfg(not(target_os = "macos"))]
     hotkey_watcher: Mutex<HotkeyWatcherState>,
@@ -2967,7 +3025,6 @@ impl StreamMcpBridge {
             watchdog_stop: Arc::new(AtomicBool::new(false)),
             watchdog_thread: Mutex::new(None),
             server_running: AtomicBool::new(false),
-            panic_hotkey: HotkeyLivenessTracker::new(),
             raw_input_watcher_active: Arc::new(AtomicBool::new(false)),
             #[cfg(not(target_os = "macos"))]
             hotkey_watcher: Mutex::new(HotkeyWatcherState::default()),
@@ -2992,7 +3049,6 @@ impl StreamMcpBridge {
             watchdog_stop: Arc::new(AtomicBool::new(false)),
             watchdog_thread: Mutex::new(None),
             server_running: AtomicBool::new(false),
-            panic_hotkey: HotkeyLivenessTracker::new(),
             raw_input_watcher_active: Arc::new(AtomicBool::new(false)),
             #[cfg(not(target_os = "macos"))]
             hotkey_watcher: Mutex::new(HotkeyWatcherState::default()),
@@ -3017,6 +3073,7 @@ impl StreamMcpBridge {
         if allow_dev {
             logging::set_dev_log_ring_enabled(true);
         }
+        let config = config.supervised();
         let hotkey_enabled = config.enabled;
         let panic_hotkey = config.panic_hotkey.clone();
         let backend = Arc::new(StreamMcpBackend::new(Arc::clone(&host)));
@@ -3062,7 +3119,6 @@ impl StreamMcpBridge {
             watchdog_stop: Arc::clone(&watchdog_stop),
             watchdog_thread: Mutex::new(None),
             server_running: AtomicBool::new(true),
-            panic_hotkey: HotkeyLivenessTracker::new(),
             raw_input_watcher_active: Arc::new(AtomicBool::new(false)),
             #[cfg(not(target_os = "macos"))]
             hotkey_watcher: Mutex::new(HotkeyWatcherState::default()),
@@ -3255,7 +3311,7 @@ impl StreamMcpBridge {
 
     #[cfg(target_os = "macos")]
     fn sync_panic_hotkey_only(&self, _: bool, _: &str) {
-        self.panic_hotkey.clear();
+        self.backend.panic_hotkey.clear();
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -3272,7 +3328,7 @@ impl StreamMcpBridge {
             state.action.take();
             state.handle.take();
             state.registered_spec = None;
-            self.panic_hotkey.clear();
+            self.backend.panic_hotkey.clear();
             return;
         }
         let alive = state.handle.as_ref().is_some_and(|h| h.is_alive());
@@ -3285,13 +3341,13 @@ impl StreamMcpBridge {
         );
         if !plan.retry_hotkey {
             if let Some(ref handle) = state.handle {
-                self.panic_hotkey.attach(handle.alive.clone());
+                self.backend.panic_hotkey.attach(handle.alive.clone());
             }
             return;
         }
         state.handle.take();
         state.registered_spec = None;
-        self.panic_hotkey.clear();
+        self.backend.panic_hotkey.clear();
 
         if let Some(ref hotkey_spec) = desired_spec {
             use crate::privacy_curtain::shortcut::{Action, Registration};
@@ -3317,7 +3373,7 @@ impl StreamMcpBridge {
             // An unregistered panic key still gets the local curtain fallback.
             state.action = Some(stop);
             if let Some(handle) = handle {
-                self.panic_hotkey.attach(handle.alive.clone());
+                self.backend.panic_hotkey.attach(handle.alive.clone());
                 state.registered_spec = Some(hotkey_spec.clone());
                 state.handle = Some(handle);
             }
@@ -3327,7 +3383,7 @@ impl StreamMcpBridge {
     /// Returns whether the configured global panic shortcut (e.g. `Ctrl+Alt+Esc`)
     /// is currently registered with the OS and its worker thread is still alive.
     pub fn panic_hotkey_registered(&self) -> bool {
-        self.panic_hotkey.is_registered()
+        self.backend.panic_hotkey.is_registered()
     }
 
     /// Returns whether the physical mouse/keyboard preemption
@@ -3339,7 +3395,9 @@ impl StreamMcpBridge {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_panic_hotkey_registered_for_test(&self, registered: bool) {
-        self.panic_hotkey.set_registered_for_test(registered);
+        self.backend
+            .panic_hotkey
+            .set_registered_for_test(registered);
     }
 
     /// Returns the resolved IPC endpoint path (pipe or Unix socket).
@@ -3350,6 +3408,7 @@ impl StreamMcpBridge {
     /// Updates guardrail configuration live, releasing held inputs and spectator
     /// lease if disabled and re-syncing watchers independently when running.
     pub fn update_config(&self, config: AgentGuardConfig) -> HeldRelease {
+        let config = config.supervised();
         let enabled = config.enabled;
         let panic_hotkey = config.panic_hotkey.clone();
         if enabled {
@@ -3430,7 +3489,7 @@ impl StreamMcpBridge {
     pub fn shutdown(&self) {
         self.server_running.store(false, Ordering::Release);
         self.watchdog_stop.store(true, Ordering::Release);
-        self.panic_hotkey.clear();
+        self.backend.panic_hotkey.clear();
         self.raw_input_watcher_active
             .store(false, Ordering::Release);
         if let Some(join) = self
@@ -3514,7 +3573,7 @@ mod windows_capture {
     const HGDI_ERROR: *mut c_void = -1isize as *mut c_void;
     const MAX_CAPTURE_DIM: u32 = 16_384;
 
-    #[derive(Clone, Debug)]
+    #[derive(Clone, Debug, PartialEq, Eq)]
     pub(super) struct ResolvedMonitor {
         pub(super) rect: DesktopRect,
         pub(super) dpi_scale_pct: u32,
@@ -5475,7 +5534,7 @@ mod windows_hotkey {
                             tracing::warn!(
                                 hotkey = %spec_owned,
                                 %err,
-                                "failed to register global MCP panic hotkey; Pause and Take over UI controls remain active"
+                                "failed to register global MCP panic hotkey; control is blocked"
                             );
                             let _ = DestroyWindow(hwnd);
                             let _ = ready_tx.send(None);
@@ -6092,7 +6151,7 @@ mod tests {
                 .write()
                 .unwrap()
                 .values
-                .insert("mcp_troubleshooting_enabled".into(), on.to_string());
+                .insert("mcp_allow_requests".into(), on.to_string());
             sync_bridge(&f.host, &start).unwrap();
         };
         let open = || {
@@ -6186,6 +6245,18 @@ mod tests {
             },
         );
         assert_eq!(r1["ok"], serde_json::json!(true));
+        assert_eq!(
+            bridge.hud_snapshot(unix_time_ms()).state,
+            AgentState::AwaitingApproval
+        );
+        let id = bridge
+            .dispatcher()
+            .pending_request_id(unix_time_ms())
+            .unwrap();
+        bridge
+            .dispatcher()
+            .approve_local_for_request(&id, unix_time_ms())
+            .unwrap();
         assert_eq!(
             bridge.hud_snapshot(unix_time_ms()).state,
             AgentState::Active
@@ -6362,6 +6433,18 @@ mod tests {
         reader.read_line(&mut out).unwrap();
         let reply: serde_json::Value = serde_json::from_str(&out).unwrap();
         assert_eq!(reply["ok"], serde_json::json!(true));
+        assert_eq!(
+            bridge.hud_snapshot(unix_time_ms()).state,
+            AgentState::AwaitingApproval
+        );
+        let id = bridge
+            .dispatcher()
+            .pending_request_id(unix_time_ms())
+            .unwrap();
+        bridge
+            .dispatcher()
+            .approve_local_for_request(&id, unix_time_ms())
+            .unwrap();
         assert_eq!(
             bridge.hud_snapshot(unix_time_ms()).state,
             AgentState::Active
@@ -6968,6 +7051,13 @@ mod tests {
         assert_eq!(blocked.error.unwrap().code, McpErrorCode::Internal);
         assert_eq!(bridge.hud_snapshot(100).state, AgentState::Idle);
 
+        // The monitor alone cannot replace a registered stop shortcut.
+        bridge
+            .backend
+            .physical_input_monitor
+            .set_test_state(true, true);
+        assert!(!bridge.backend.physical_input_monitor_healthy());
+        bridge.backend.panic_hotkey.set_registered_for_test(true);
         // Monitor recovers -> RequestControl succeeds.
         bridge
             .backend

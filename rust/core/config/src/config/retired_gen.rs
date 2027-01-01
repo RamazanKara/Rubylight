@@ -140,6 +140,13 @@ pub const REMOVED_PREFIXES: &[&str] = &["qsv_", "sw_"];
 
 /// Settings folded into another setting.
 pub const FOLDED_KEYS: &[&str] = &[
+    "mcp_troubleshooting_enabled",
+    "mcp_computer_use_enabled",
+    "mcp_require_session_approval",
+    "mcp_panic_hotkey",
+    "mcp_human_takeover_cooldown_ms",
+    "mcp_max_actions_per_sec",
+    "mcp_spectator_virtual_display",
     "dd_hdr_request_override",
     "link_rate_adaptation",
     "congestion_control",

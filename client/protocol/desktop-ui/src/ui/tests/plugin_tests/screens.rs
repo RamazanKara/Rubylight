@@ -242,3 +242,30 @@ fn plugin_everything_else_stays_one_page() {
         assert!(f.ctx.read_response(line).is_none(), "{what}");
     }
 }
+
+/// The focus a page gives a controller to start from is not the finger's: Play keeps its word, whatever button has it.
+#[test]
+fn plugin_under_a_finger_only_play_has_its_word() {
+    let mut f = phone(PHONES[3]);
+    f.l.restore_key = Some("hero-options".into());
+    f.settle();
+    rest(&mut f);
+    assert_eq!(at(&f), "hero-options");
+    assert!(!says(&f, "Options"));
+    assert!(says(&f, "Play") || says(&f, "Resume"));
+}
+
+/// The row stands over the line to all games, and that over the destinations, on a phone of any size.
+#[test]
+fn plugin_the_line_to_all_games_has_its_room() {
+    for size in PHONES {
+        let f = phone(size);
+        let line = Id::unique(("home-screen", "All games"));
+        let line = f.ctx.read_response(line).expect("the line").rect;
+        assert!(line.height() >= 28.0, "{size:?}: {line:?}");
+    }
+}
+
+fn says(f: &Frames, word: &str) -> bool {
+    f.drawn.iter().any(|text| text == word)
+}

@@ -133,6 +133,8 @@ pub(super) const MOST: f32 = 20_000.0;
 /// A stage in the middle and a whole row under it need this height. In less the stage is a strip, this high.
 const STRIP_BELOW: f32 = 390.0;
 const STRIP: f32 = 68.0;
+/// How much lower the heading of a TV's Your games is than one that is a button.
+pub const PLAIN_HEAD: f32 = 14.0;
 /// The most covers in a row.
 const COLUMNS: u8 = 24;
 
@@ -245,8 +247,10 @@ pub fn cells(page: &Page, spacing: f32, room: &Room) -> Cells {
             10.0 + f32::from(lines.max(1 + u8::from(state))) * line(20.0)
         }
     };
-    // A shelf's heading stands closer to its covers than the one of a grid's or a list's section.
-    let head = 24.0
+    // A shelf's heading stands closer to its covers than the one of a grid's or a list's section. On a TV the one of Your games is
+    // no button, and needs no room for a focus ring.
+    let plain = room.tv && room.beside && page.rows.first() == Some(&Row::Yours);
+    let head = if plain { 24.0 - PLAIN_HEAD } else { 24.0 }
         + line(24.0)
         + if page.library == Library::Rows {
             0.0
@@ -271,7 +275,9 @@ pub fn cells(page: &Page, spacing: f32, room: &Room) -> Cells {
         let row = if page.library == Library::List {
             head + 3.0 * line(52.0)
         } else {
-            let cover = if page.library == Library::Grid {
+            // Your games are a shelf, also over a grid.
+            let shelf_first = room.beside && page.rows.first() == Some(&Row::Yours);
+            let cover = if page.library == Library::Grid && !shelf_first {
                 width
             } else {
                 shelf

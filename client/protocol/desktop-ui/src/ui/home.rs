@@ -621,13 +621,16 @@ impl Launcher {
             if items.is_empty() {
                 continue;
             }
+            // On a TV all games stand right under it, with a heading that opens them and has View.
+            let plain = self.tv && *kind == Row::Yours;
             let heading = Heading {
                 key,
                 name,
                 count: items.len(),
                 filter: console::LibraryFilter::All,
                 said: format!("{name}, {}", trf("All games, {}", &[&entries.len()])),
-                view: self.plugins.look.is_some() && !view_placed,
+                view: self.plugins.look.is_some() && !view_placed && !plain,
+                plain,
             };
             view_placed |= heading.view;
             self.shelf(ui, view, sources, heading, items, gap, first, commands);
@@ -839,6 +842,7 @@ impl Launcher {
             filter: row.filter.clone(),
             said,
             view: stands.view,
+            plain: false,
         };
         let stars = stands.stars;
         let mut gap = stands.gap;

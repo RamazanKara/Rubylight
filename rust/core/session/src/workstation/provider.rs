@@ -322,6 +322,10 @@ pub struct Coordinator<P: WorkstationProvider> {
     // Browser takeover uses the issuer's grant, never its right to control the shell.
     browser_owner: Option<super::AttachmentId>,
     desktop_press_refused: Option<super::AttachmentId>,
+    pub(super) video_limits: Option<(
+        super::AttachmentId,
+        rubylight_native_api::workstation::VideoLimits,
+    )>,
     controller: Option<(super::AttachmentId, std::sync::Weak<()>)>,
     // Bounded full-verification fence for the Work playback fast path. Every
     // mutation that can revoke, detach, stop media or lose isolation
@@ -504,6 +508,14 @@ impl<P: WorkstationProvider> Coordinator<P> {
                 .is_some_and(|ws| ws.validate_attachment(owner).is_ok())
     }
 
+    pub fn video_limits(
+        &self,
+        owner: &Attachment,
+    ) -> Option<rubylight_native_api::workstation::VideoLimits> {
+        let (id, limits) = self.video_limits?;
+        (owner.id == id && self.controller_key(owner).is_some()).then_some(limits)
+    }
+
     /// The window ends with the grant this controller came in with, and has its profile.
     fn follow_grant<S: WindowSource>(&self, publisher: &Attachment, feed: &mut Feed<S>) {
         if let Some((id, access)) = &self.start_access
@@ -540,6 +552,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
             start_access: None,
             browser_owner: None,
             desktop_press_refused: None,
+            video_limits: None,
             controller: None,
             playback_gate: butterpollo_media_policy::workstation::playback::PlaybackGate::new(
                 std::time::Instant::now(),
@@ -638,6 +651,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
         self.sync_phase_from_policy();
         if prior_target != Some(target) {
             self.desktop_press_refused = None;
+            self.video_limits = None;
         }
         // Cancel any in-progress viewer approval started under the previous presentation
         // only on an actual transition into Desktop (never on a Desktop -> Desktop no-op).

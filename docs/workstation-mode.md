@@ -50,6 +50,8 @@ An approved Store app shares its data with the copy at the PC. If that copy is o
 
 The **Work** page updates as devices and viewers come and go. It also shows **Work processes**, **Idle policy** and **Resource preference**. Choose **Balanced**, **Protect local gaming**, **Work priority** or **Custom** to decide how the PC shares resources.
 
+On Android, Nightjar remembers the quality mode, resource profile and custom limits separately for each paired PC. These choices stay on the device. Change the stream limits on the PC under **Work → Resource preference**. While streaming, Nightjar shows the profile and limits the PC reports separately from your saved choices. The measured rate can be lower.
+
 Every device starts with **no** Work access. This includes the first paired device and devices with **Everything** or **Host control**. Work uses your Windows account. Grant access only to trusted devices.
 
 Under **Device access**, select **Edit access** for the paired device.

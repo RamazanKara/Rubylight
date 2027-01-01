@@ -21,6 +21,7 @@ pub struct Receiver {
     arrivals: Arrivals,
     pub clock: ClockSync,
     pub(crate) last_us: u64,
+    pub(crate) picture_us: u64,
     path_end: u64,
     pub(crate) collision: bool,
 }
@@ -40,6 +41,7 @@ impl Receiver {
             arrivals: Arrivals::default(),
             clock: ClockSync::default(),
             last_us: 0,
+            picture_us: 0,
             path_end: 0,
         }
     }
@@ -63,7 +65,9 @@ impl Receiver {
         let opened = self.authenticated(packet)?;
         let (head, part) = Part::decode(opened.part, Side::Host)?;
         // Pictures can still arrive after the NAT lost the control port.
-        if !matches!(part, Part::Shard(..)) {
+        if matches!(part, Part::Shard(..)) {
+            self.picture_us = self.picture_us.max(now);
+        } else {
             self.last_us = self.last_us.max(now);
         }
         self.arrivals.packet(opened.sequence, now);

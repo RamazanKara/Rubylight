@@ -235,8 +235,10 @@ fn native_stream_picture_batches_stay_on_the_proven_port_until_confirmation() {
     );
     assert!(out.path(peer(&socket()), probe).is_err());
     batches(&pictures);
+    let (fresh, _) = keys(StreamRole::Host, peer(&control));
+    let out = Output::new(Socket::new(socket()).unwrap(), peer(&control), fresh);
     let replies = (0..100)
-        .filter(|_| out.path(peer(&pictures), confirm).is_ok())
+        .filter(|_| out.path(peer(&pictures), probe).is_ok())
         .count();
     assert!(replies > 0 && replies <= 32);
     assert_eq!(out.peer(), peer(&control));

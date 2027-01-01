@@ -108,10 +108,12 @@ impl Watch {
         endpoint: &Endpoint,
         connection: &Connection,
         sockets: &Sockets,
+        paused: watch::Receiver<bool>,
     ) -> Option<i32> {
         let remote = connection.remote_address();
         let mut poll = Instant::now();
         let mut since = now_us();
+        let mut parked = since;
         let mut retry = Instant::now();
         let mut tick = tokio::time::interval(Duration::from_millis(50));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -141,17 +143,24 @@ impl Watch {
                         .open(&mut d.bytes[..d.size], d.at);
                 }
             }
-            let last = {
+            let (last, picture) = {
                 let receive = sockets.receive.lock().unwrap();
                 if receive.collision {
                     connection.close(close::AGAIN);
                     return None;
                 }
-                receive.last_us.max(since)
+                (receive.last_us.max(since), receive.picture_us)
             };
             // Leave room for two round trips before the host releases
             // held input at one second without authenticated traffic.
-            let quiet = now.saturating_sub(last) >= 650_000;
+            // A NAT can forget just the picture port. Check once after
+            // an active picture feed stops, never during a deliberate pause.
+            if *paused.borrow() {
+                parked = now;
+            }
+            let picture_stalled =
+                picture > since.max(parked) && now.saturating_sub(picture) >= 900_000;
+            let quiet = now.saturating_sub(last) >= 650_000 || picture_stalled;
             if requested.is_none() && Instant::now() < retry {
                 continue;
             }

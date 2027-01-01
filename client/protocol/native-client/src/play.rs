@@ -620,6 +620,7 @@ async fn drive(
                     }
                 }
             };
+        let paused = pause.clone();
         let command = async {
             if *pause.borrow() {
                 pause.mark_changed();
@@ -659,7 +660,7 @@ async fn drive(
             result = desktop::serve(live), if open.sockets.inputs.is_some() => result.map_or_else(ended, |_| Some(error::GRACEFUL)),
             error = open.connection.closed() => Cause::connection(&error).termination(),
             result = listen => result.map_or_else(ended, Some),
-            result = live.roam.monitor(live, &open.endpoint, &open.connection, &open.sockets) => result,
+            result = live.roam.monitor(live, &open.endpoint, &open.connection, &open.sockets, paused) => result,
         };
         drop(files);
         open.sockets.stop();
@@ -710,10 +711,7 @@ async fn drive(
                 return Exit::Peer(error::GRACEFUL);
             }
             next = &mut reconnect => match next {
-                Ok(next) => {
-                    open=next;
-                    if *pause.borrow() { pause.mark_changed(); }
-                },
+                Ok(next) => open=next,
                 Err(failure) => return Exit::Peer(failure.termination()),
             },
         }

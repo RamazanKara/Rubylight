@@ -35,6 +35,11 @@ impl Line {
                 if path == usize::MAX {
                     continue;
                 }
+                let path = if path == 3 && mappings.contains_key(&(2, client)) {
+                    2
+                } else {
+                    path
+                };
                 let upstream = match mappings.entry((path, client)) {
                     std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
                     std::collections::hash_map::Entry::Vacant(e) => {
@@ -52,7 +57,14 @@ impl Line {
                         replies.spawn(async move {
                             let mut packet = vec![0; 65536];
                             while let Ok(n) = rx.recv(&mut packet).await {
-                                if path == current.load(Ordering::Acquire) {
+                                let next = current.load(Ordering::Acquire);
+                                // The last case loses only pictures. Sound
+                                // and QUIC on the previous port keep arriving.
+                                if path == next
+                                    || path == 2
+                                        && next == 3
+                                        && n != rubylight_native::wire::datagram::FIRST_DATAGRAM
+                                {
                                     let _ = tx.send_to(&packet[..n], client).await;
                                 }
                             }
@@ -74,13 +86,17 @@ async fn native_stream_roam_on_silent_address_and_port_change() {
     let run = start_on(&fixture, 1, Output::default(), |addr| line.listen(addr)).await;
     let play = &run.started.playback.play;
     let old = play.answer().attachment;
-    let media=run.host.service.pipeline.clone().unwrap();
-    let mut poll=media.recorded_input(&fixture.host);
-    let (driver,send)=run.keyboard();
-    for path in 1..=2 {
+    let media = run.host.service.pipeline.clone().unwrap();
+    let mut poll = media.recorded_input(&fixture.host);
+    let (driver, send) = run.keyboard();
+    for path in 1..=3 {
         send.send(true).unwrap();
         driver.waker().unpark();
-        until("down before NAT change",WAIT,||{poll(); run.edges().len() == 2*path-1}).await;
+        until("down before NAT change", WAIT, || {
+            poll();
+            run.edges().len() == 2 * path - 1
+        })
+        .await;
         let before = run.link.peer();
         line.generation.store(path, Ordering::Release);
         let video = run.out.video.load(Ordering::Relaxed);
@@ -97,11 +113,19 @@ async fn native_stream_roam_on_silent_address_and_port_change() {
         .await;
         send.send(false).unwrap();
         driver.waker().unpark();
-        until("release after NAT change",WAIT,||{poll(); run.edges().len()>=2*path}).await;
-        assert_eq!(run.edges(), [true,false].repeat(path));
+        until("release after NAT change", WAIT, || {
+            poll();
+            run.edges().len() >= 2 * path
+        })
+        .await;
+        assert_eq!(run.edges(), [true, false].repeat(path));
         assert_ne!(before, run.link.peer());
-        assert_eq!(path == 2, before.ip() == run.link.peer().ip());
-        run.gaps(if path == 1 { "silent" } else { "port-only" });
+        assert_eq!(path != 1, before.ip() == run.link.peer().ip());
+        run.gaps(match path {
+            1 => "silent",
+            2 => "port-only",
+            _ => "picture port",
+        });
         run.out.callbacks.lock().unwrap().iter_mut().for_each(|t| {
             t.drain(..t.len().saturating_sub(1));
         });
@@ -234,8 +258,22 @@ async fn native_stream_roam_after_outage() {
         let run = start_on(&fixture, 1, Output::default(), |addr| line.listen(addr)).await;
         let play = &run.started.playback.play;
         let old = play.answer().attachment;
+        let media = run.host.service.pipeline.clone().unwrap();
+        let mut poll = media.recorded_input(&fixture.host);
+        let (driver, send) = run.keyboard();
+        send.send(true).unwrap();
+        driver.waker().unpark();
+        until("down before cut", WAIT, || {
+            poll();
+            run.edges() == [true]
+        })
+        .await;
         line.generation.store(usize::MAX, Ordering::Release);
-        tokio::time::sleep(Duration::from_secs(seconds)).await;
+        let cut = Instant::now();
+        while cut.elapsed() < Duration::from_secs(seconds) {
+            poll();
+            tokio::time::sleep(Duration::from_millis(8)).await;
+        }
         let video = run.out.video.load(Ordering::Relaxed);
         let audio = run.out.audio.load(Ordering::Relaxed);
         line.generation.store(1, Ordering::Release);
@@ -243,6 +281,7 @@ async fn native_stream_roam_after_outage() {
             "same session after line returns",
             Duration::from_secs(8),
             || {
+                poll();
                 run.out.video.load(Ordering::Relaxed) > video + 10
                     && run.out.audio.load(Ordering::Relaxed) > audio + 10
             },
@@ -251,7 +290,18 @@ async fn native_stream_roam_after_outage() {
         let returned = play.answer().attachment;
         assert_eq!((old.run, old.session), (returned.run, returned.session));
         eprintln!("outage {seconds}s resumed={}", returned.id != old.id);
+        send.send(false).unwrap();
+        driver.waker().unpark();
+        let mark = Instant::now();
+        while mark.elapsed() < Duration::from_millis(250) {
+            poll();
+            tokio::time::sleep(Duration::from_millis(4)).await;
+        }
+        let edges = run.edges();
+        eprintln!("outage {seconds}s input={edges:?}");
+        assert_eq!(edges.last(), Some(&false));
         run.gaps("outage");
+        drop(driver);
         run.stop().await;
     }
 }
@@ -305,12 +355,12 @@ async fn native_stream_roam_with_upload() {
             let down = i % 2 == 0;
             send.send(down).unwrap();
             driver.waker().unpark();
-            let sent=Instant::now();
-            let mut applied=None;
-            while start.elapsed()<Duration::from_millis(500*(i+1)) {
+            let sent = Instant::now();
+            let mut applied = None;
+            while start.elapsed() < Duration::from_millis(500 * (i + 1)) {
                 poll();
-                if applied.is_none() && run.edges().len()>i as usize {
-                    applied=Some(sent.elapsed().as_millis());
+                if applied.is_none() && run.edges().len() > i as usize {
+                    applied = Some(sent.elapsed().as_millis());
                 }
                 tokio::time::sleep(Duration::from_millis(2)).await;
             }

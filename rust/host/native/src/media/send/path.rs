@@ -208,7 +208,10 @@ impl Output {
         .map_err(ended)?;
         ensure!(batch.destination() == proof.from);
         batch.seal(&mut bytes).map_err(ended)?;
-        self.socket.send(proof.from, &bytes, bytes.len())?;
+        // One reply cannot use segmentation. It cannot change the
+        // active route's fallback for picture batches either.
+        self.socket
+            .send(proof.from, &bytes, bytes.len(), &mut None)?;
         Ok(())
     }
 }

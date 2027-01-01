@@ -146,7 +146,7 @@
       {#if session.controller}
         <div class="who">
           <h3><bdi>{session.controller.name}</bdi></h3>
-          <p>{@render path('In control', session.controller.path)}{#if session.controller.connected_at_ms}{` · Attached ${formatActivityTime(session.controller.connected_at_ms).label}`}{/if}</p>
+          <p>{@render path('In control', session.controller.path)}{#if session.controller.away}{' · '}<span>Offline</span>{:else if session.controller.connected_at_ms}{` · Attached ${formatActivityTime(session.controller.connected_at_ms).label}`}{/if}</p>
           <p class="hint">Your apps stay open when this device leaves.</p>
         </div>
         <div class="acts">
@@ -164,7 +164,7 @@
       <li>
         <div class="who">
           <h3><bdi>{viewer.name}</bdi></h3>
-          <p>{@render path('Viewer', viewer.path)}{#if viewer.presentation_label || viewer.presentation}{` · ${presentationLabel(viewer.presentation ?? session.presentation, viewer.presentation_label)}`}{/if}</p>
+          <p>{@render path('Viewer', viewer.path)}{#if viewer.away}{' · '}<span>Offline</span>{/if}{#if viewer.presentation_label || viewer.presentation}{` · ${presentationLabel(viewer.presentation ?? session.presentation, viewer.presentation_label)}`}{/if}</p>
         </div>
         <div class="acts">
           <Button size="sm" disabled={locked} busy={busyAction === `remove_viewer:${viewer.id}`} onclick={() => void onremoveviewer(viewer)}>

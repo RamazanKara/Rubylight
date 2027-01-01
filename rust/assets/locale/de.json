@@ -1540,5 +1540,10 @@
     "source": "Von diesem PC anhand der Meldungen des Geräts gemessen. Nichts wurde irgendwohin gesendet.",
     "promise": "Die Änderung begrenzt die Bitrate für {device} ab dem nächsten Stream. Nach einigen weiteren Abenden prüft Rubylight, ob sie geholfen hat."
   },
-  "mcp_troubleshooting_enabled": "KI-Assistent darf Streamprobleme suchen"
+  "mcp_troubleshooting_enabled": "KI-Assistent darf Streamprobleme suchen",
+  "work_password": {
+    "title": "Windows braucht dein Passwort",
+    "text": "Rubylight öffnet auf diesem PC einen zweiten Desktop. Windows fragt in einem eigenen Fenster nach deinem Passwort.",
+    "button": "Passwort eingeben"
+  }
 }

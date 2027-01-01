@@ -1072,9 +1072,17 @@ async fn run_logged(
         )
         .await;
     }
-    if let Some(work) = h.work_runtime.get() {
-        work.interrupt();
-    }
+    let setup_desktop = h.work_runtime.get().and_then(|work| {
+        let pending = work.clone();
+        let done = step("Work setup desktop at shutdown", move || {
+            pending.end_unused_check();
+            pending.interrupt();
+        });
+        if done.is_none() {
+            work.interrupt();
+        }
+        done
+    });
     butterpollo_win_display::display_arrangement::close_wake_watch();
     let canceled = h.sessions.lock().unwrap().request_stop(None);
     drop(canceled);
@@ -1216,7 +1224,12 @@ async fn run_logged(
             tracing::warn!("the tray had not ended when the host's shutdown wait ran out");
         }
     }
-    // Last: only this step may be waiting for Windows alone.
+    // Give Windows the remaining shutdown budget to confirm both sign-outs.
+    if let Some(setup_desktop) = setup_desktop
+        && !finished(setup_desktop, left(SHUTDOWN_WAITS)).await
+    {
+        tracing::warn!("the Work setup desktop did not close within the shutdown wait");
+    }
     if let Some(games) = games
         && !finished(games, left(SHUTDOWN_WAITS)).await
     {

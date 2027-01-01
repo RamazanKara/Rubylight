@@ -12,6 +12,11 @@ Tell me what you found, the Rubylight version and system, how to reproduce it an
 
 You'll usually hear back within a week. The fix ships in a release, then the advisory is published, with credit if you want it.
 
+## Browser visits
+
+`/work/`, `/play/` and `/guest/` share one HTTPS address, so script running on any of those pages can use the same browser storage and ask the saved visit key to sign.
+If you click through a certificate warning, the page itself may have been replaced and the certificate fingerprint checked by its script cannot establish which PC you reached.
+
 ## Scope
 
 In scope: the Rubylight host on Windows, Linux and Mac, meaning pairing, the console, the HTTP, RTSP and stream endpoints, Internet Play, updates, the installers and packages, the service and the virtual display driver.

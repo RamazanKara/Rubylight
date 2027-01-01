@@ -18,6 +18,7 @@ before(async () => {
   ({ server, base } = await startViteServer(__dirname));
   browser = await chromium.launch({
     headless: true,
+    args: ['--disable-gpu'],
     ...(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {}),
   });
   await warmUp(browser, base, ['/workstations']);
@@ -66,7 +67,7 @@ function baseStatus(overrides = {}) {
           label: 'Enable child sessions',
           summary: 'Enables native Windows child-session support.',
           requires_elevation: true,
-          requires_sign_out: true,
+          requires_restart: true,
           automated: true,
         },
       },
@@ -183,16 +184,16 @@ test('Guided Workstation Setup walks through checks, repair confirmation, PathPi
       if (body.action === 'repair') {
         status.checks = status.checks.map((c) =>
           c.id === 'provider'
-            ? { id: 'provider', state: 'pass', title: 'Child sessions', detail: 'Enabled; sign out to activate.' }
+            ? { id: 'provider', state: 'pass', title: 'Child sessions', detail: 'Enabled; restart to activate.' }
             : c,
         );
-        status.setup_state = 'needs_sign_out';
-        status.setup_message = 'Sign out and back in to activate child sessions.';
+        status.setup_state = 'needs_restart';
+        status.setup_message = 'Restart to activate child sessions.';
         return {
           json: {
             status,
-            message: 'Enabled Windows child sessions. Sign out and back in to activate.',
-            requires_sign_out: true,
+            message: 'Enabled Windows child sessions. Restart to activate.',
+            requires_restart: true,
           },
         };
       }
@@ -221,15 +222,15 @@ test('Guided Workstation Setup walks through checks, repair confirmation, PathPi
   assert.equal(/This build can.t stream a separate Windows desktop/i.test(pageText), false);
   assert.equal(/workstation-windows\.json/i.test(pageText), false);
 
-  // Step 1: Inline repair opens confirmation dialog showing elevation & sign-out impact before applying.
+  // Step 1: Inline repair opens confirmation dialog showing elevation & restart impact before applying.
   const setupSection = main.locator('#workstation-setup');
   await setupSection.getByRole('button', { name: 'Enable child sessions' }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByText('Apply repair: Enable child sessions?').waitFor();
   await dialog.getByText('Administrator confirmation', { exact: true }).waitFor();
-  await dialog.getByText('Windows sign-out required', { exact: true }).waitFor();
+  await dialog.getByText('Windows restart required', { exact: true }).waitFor();
   await dialog.getByRole('button', { name: 'Apply repair' }).click();
-  await main.getByText('Enabled Windows child sessions. Sign out and back in to activate.').waitFor();
+  await main.getByText('Enabled Windows child sessions. Restart to activate.').waitFor();
   assert.deepEqual(requests[0], { action: 'repair', repair_id: 'enable_child_sessions' });
 
   // Step 2: Add application via PathPicker Browse + Import from Games & Apps + reorder.
@@ -764,4 +765,39 @@ test('F3-6: Workstations allows emergency takeover_agent while stale and refresh
   await main.getByRole('heading', { name: 'AI Agent Stopped' }).waitFor();
   assert.equal(refreshCount, 1, 'api.workstations.agentAction must refresh expired 401 session automatically');
   assert.equal(takeoverAttempts, 2, 'takeover_agent must retry once after 401 refresh');
+});
+
+test('paused browser visits stay visible and removable in the console', async (t) => {
+  const status = baseStatus({
+    enabled: true, setup_state: 'ready', checks: [],
+    session: {
+      generation: 3, phase: 'active', presentation: 'apps',
+      controller: { id: '32', name: 'Studio laptop', role: 'controller', path: 'lan', away: true },
+      viewers: [{ id: '38', name: 'Tablet', role: 'viewer', path: 'lan', away: true }],
+    },
+  });
+  const commands = [];
+  const page = await openFixture(t, {
+    page: { locale: 'en-US' },
+    api: (method, path, _url, req) => {
+      if (path !== '/api/workstations') return null;
+      if (method === 'POST') {
+        const body = req.postDataJSON();
+        commands.push(body);
+        if (body.op === 'remove_viewer') status.session.viewers = [];
+        if (body.op === 'disconnect_controller') status.session.controller = null;
+      }
+      return { json: status };
+    },
+  });
+  await page.goto(`${base}/workstations`);
+  const people = page.locator('.session-panel .people');
+  await people.getByText('Studio laptop').waitFor();
+  assert.equal(await people.getByText(/Offline/).count(), 2);
+  await people.getByRole('button', { name: 'Remove Tablet' }).click();
+  await people.getByRole('heading', { name: 'Tablet', exact: true }).waitFor({ state: 'hidden' });
+  assert.equal(commands.find(c => c.op === 'remove_viewer').visit_id, '38');
+  await people.getByRole('button', { name: 'Remove device' }).click();
+  await people.getByText('Studio laptop').waitFor({ state: 'hidden' });
+  assert.ok(commands.some(c => c.op === 'disconnect_controller'));
 });

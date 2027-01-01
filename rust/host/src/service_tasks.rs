@@ -8,6 +8,14 @@
 //!   1 a part failed.
 //! - `--virtual-display-installed`: 0 the driver is there or switched off,
 //!   1 it is missing (standard output says why), 121 the handshake timed out.
+//!
+//! The uninstaller also runs short tasks (rust/setup/src/uninstall.rs):
+//!
+//! - `--restore-audio-on-removal speakers|apps --config-dir PROFILE` runs in the
+//!   caller's session. Exit 0 means done, 1 means a manual check is needed.
+//!
+//! - `--put-windows-back --config-dir PROFILE`: 0 nothing is left to put back, 1 something is, and a
+//!   line `LEFT: ` on standard output names it.
 use std::path::Path;
 
 /// Log lines for the service: without a time (service.log adds its own) or
@@ -47,6 +55,51 @@ pub fn restore_nucleus_exit_code(profile: &Path) -> i32 {
         0
     } else {
         1
+    }
+}
+
+/// Keep the audio backend and its DLL imports in the installed host. Setup
+/// itself can run elevated from an untrusted download directory.
+#[cfg(windows)]
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub enum AudioRecovery {
+    Speakers,
+    Apps,
+}
+
+#[cfg(windows)]
+impl AudioRecovery {
+    pub fn restore(self, profile: &Path) -> i32 {
+        use butterpollo_win_io::{audio_app_route, audio_route};
+        let pending = match self {
+            Self::Speakers => audio_route::restore_for_uninstall(profile).map(|()| false),
+            Self::Apps => audio_app_route::restore_for_removal(profile),
+        };
+        match pending {
+            Ok(left) => i32::from(left),
+            Err(error) => {
+                eprintln!("Audio recovery failed: {error:#}");
+                1
+            }
+        }
+    }
+}
+
+/// What Work changed in Windows, put back for good as Rubylight goes.
+#[cfg(windows)]
+pub fn put_windows_back_exit_code(profile: &Path) -> i32 {
+    log_to_stderr();
+    match butterpollo_stream::workstation::services::put_back_for_good(profile) {
+        Ok(notice) => {
+            if let Some(message) = notice {
+                println!("NOTICE: {message}");
+            }
+            0
+        }
+        Err(error) => {
+            println!("LEFT: {error}");
+            1
+        }
     }
 }
 
@@ -115,6 +168,44 @@ mod tests {
         );
         // The restore needs the profile.
         assert!(parse(&["butterpollo", "--restore-nucleus-at-console"]).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn audio_removal_requires_a_profile_and_replays_only_the_requested_journal() {
+        let profile = std::env::temp_dir().join(format!("audio-recovery-{}", uuid::Uuid::new_v4()));
+        let folder = profile.to_str().unwrap();
+        let parse = |args: &[&str]| crate::cli::Args::try_parse_from(args);
+        let flag = "--restore-audio-on-removal";
+        assert!(parse(&["butterpollo", flag, "apps"]).is_err());
+        assert!(parse(&["butterpollo", flag, "unknown", "--config-dir", folder]).is_err());
+        for kind in ["speakers", "apps"] {
+            let args = parse(&["butterpollo", flag, kind, "--config-dir", folder]).unwrap();
+            let operation = args.restore_audio_on_removal.unwrap();
+            assert_eq!(
+                matches!(operation, super::AudioRecovery::Speakers),
+                kind == "speakers"
+            );
+            assert_eq!(operation.restore(&profile), 0);
+            assert!(!profile.exists());
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_uninstallers_task_parses_and_does_nothing_without_a_note() {
+        let uninstaller = include_str!("../../setup/src/uninstall.rs");
+        assert!(uninstaller.contains("\"--put-windows-back\""));
+        assert!(uninstaller.contains("\"LEFT: \""));
+        let args = |args: &[&str]| crate::cli::Args::try_parse_from(args);
+        assert!(args(&["butterpollo", "--put-windows-back"]).is_err());
+        let name = format!("butterpollo-put-back-{}", uuid::Uuid::new_v4());
+        let profile = std::env::temp_dir().join(name);
+        let folder = profile.to_str().unwrap();
+        let parsed = args(&["butterpollo", "--put-windows-back", "--config-dir", folder]).unwrap();
+        assert!(parsed.put_windows_back);
+        assert_eq!(super::put_windows_back_exit_code(&profile), 0);
+        assert!(!profile.exists());
     }
 
     #[cfg(windows)]

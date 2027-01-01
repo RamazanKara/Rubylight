@@ -204,6 +204,10 @@ export function percent(value: number | string): string {
   return ['de', 'es', 'fr'].includes(current) ? `${number}\u00a0%` : `${number}%`;
 }
 
+/** Names in one sentence, joined as the language does: "A, B, and C", „A, B und C“. */
+export const joinNames = (names: readonly string[]): string =>
+  new Intl.ListFormat(current, { style: 'long', type: 'conjunction' }).format(names);
+
 /** For dates and `Intl`: undefined is the browser's own, as before. */
 export const locale = (): string | undefined => dates;
 

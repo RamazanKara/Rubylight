@@ -20,6 +20,7 @@ before(async () => {
   ({ server, base } = await startViteServer(__dirname));
   browser = await chromium.launch({
     headless: true,
+    args: ['--disable-gpu'],
     ...(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {}),
   });
   await warmUp(browser, base, ['/work/']);
@@ -323,12 +324,23 @@ async function setupWorkMock(page, options = {}) {
         window.__workMock.deliverSignal = (msg) => {
           this.onmessage?.({ data: JSON.stringify({ version: 2, ...msg }) });
         };
-        setTimeout(() => this.onopen?.(), 5);
+        setTimeout(() => {
+          this.onopen?.();
+          this.onmessage?.({ data: JSON.stringify({ version: 2, type: 'work-challenge', nonce: 'b'.repeat(64), certificate: 'c'.repeat(64) }) });
+        }, 5);
       }
       send(raw) {
         const msg = JSON.parse(raw);
         window.__workMock.wsSent.push(msg);
         if (msg.type === 'work-authenticate') {
+          if (window.__workMock.drop === true) return this.close();
+          if (opts.ended) return this.close(4000, 'visit-ended');
+          if (window.__workMock.decline) {
+            window.__workMock.deliverSignal({ type: 'approval-declined',
+              code: window.__workMock.timeout ? 'approval-expired' : 'approval-declined',
+              retry_after_ms: window.__workMock.pause ?? 60_000 });
+            return this.close();
+          }
           this.gen = msg.generation;
           window.__workMock.currentGen = msg.generation;
           setTimeout(() => {
@@ -338,6 +350,7 @@ async function setupWorkMock(page, options = {}) {
                 type: 'work-authenticated',
                 generation: msg.generation,
                 visit: 42,
+                active_presentation_id: opts.currentPresentationId,
                 audience: opts.audience || [],
               }),
             });
@@ -407,9 +420,9 @@ async function setupWorkMock(page, options = {}) {
           }, 5);
         }
       }
-      close() {
+      close(code, reason = '') {
         this.readyState = 3;
-        this.onclose?.({ reason: '' });
+        this.onclose?.({ code, reason });
       }
     }
 
@@ -489,12 +502,13 @@ async function setupWorkMock(page, options = {}) {
     assert.equal(url.origin, base, 'must never contact external host');
     if (url.pathname === '/work/auth') {
       assert.equal(req.method(), 'POST');
+      assert.match(req.postDataJSON().public_key ?? '', /^04[0-9a-f]{128}$/);
       const generation = (options.generation || 7) + authCount;
       authCount += 1;
       return route.fulfill({
         status: 200,
         json: {
-          grant_token: `work-grant-live-${generation}`,
+          certificate: 'c'.repeat(64), grant_token: `work-grant-live-${generation}`,
           expires_at_ms: Date.now() + (options.expiresInMs || 600_000),
           host_name: 'Studio PC',
           generation,
@@ -711,7 +725,10 @@ test('B1: Real native Chromium WebRTC loopback binds BOTH <video>.srcObject and 
         this.protocol = this.protocols[0] || '';
         this.readyState = 1;
         this.hostPc = null;
-        setTimeout(() => this.onopen?.(), 5);
+        setTimeout(() => {
+          this.onopen?.();
+          this.onmessage?.({ data: JSON.stringify({ version: 2, type: 'work-challenge', nonce: 'b'.repeat(64), certificate: 'c'.repeat(64) }) });
+        }, 5);
       }
       send(raw) {
         const msg = JSON.parse(raw);
@@ -790,7 +807,7 @@ test('B1: Real native Chromium WebRTC loopback binds BOTH <video>.srcObject and 
       return route.fulfill({
         status: 200,
         json: {
-          grant_token: 'native-webrtc-grant',
+          certificate: 'c'.repeat(64), grant_token: 'native-webrtc-grant',
           expires_at_ms: Date.now() + 600_000,
           host_name: 'Native WebRTC Host',
           generation: 11,
@@ -1426,16 +1443,15 @@ test('a failed control send offers no clipboard retry on the lost channel', asyn
   await clip.waitFor({ state: 'detached' });
   await page.locator('.video-surface').click();
   assert.equal(await toolbar.getByText('Keyboard on the PC').count(), 0);
-  assert.equal(await page.getByText(/Leave and enter a new code/).isVisible(), true);
+  assert.equal(await page.getByText('Connection lost', { exact: true }).isVisible(), true);
   await toolbar.getByRole('button', { name: /Clipboard/ }).click();
   await alert.getByText('Reconnect to Work to use the clipboard again.').waitFor();
   assert.equal(await clip.getByRole('button', { name: /^(Get|Send|Choose)/, disabled: false }).count(), 0);
   assert.equal(await page.evaluate(() => window.__workMock.clipboardReads), 0);
   await page.evaluate(() => { delete window.__workMock.breakRead; });
-  await toolbar.getByRole('button', { name: 'Leave' }).click();
-  await page.getByRole('button', { name: 'Enter a code' }).click();
-  await page.getByLabel('Code', { exact: true }).fill(VALID_AUTH_CODE);
-  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await alert.getByRole('button', { name: 'Close clipboard' }).click();
+  await page.locator('.live-notice').getByRole('button', { name: 'Reconnect' }).click();
+  await page.waitForFunction(() => window.__workMock.wsSent.filter(m => m.type === 'work-authenticate').length === 2);
   await toolbar.getByText('Keyboard on the PC').waitFor();
   await toolbar.getByRole('button', { name: /Clipboard/ }).click();
   assert.equal(await clip.getByRole('button', { name: 'Get text' }).isEnabled(), true);
@@ -1745,9 +1761,9 @@ test('a Files timeout keeps reconnect visible over late notices and offers a sin
   await files.getByRole('button', { name: 'Close files' }).click();
   await page.clock.fastForward(16_000);
   const notice = page.locator('.live-notice');
-  await notice.getByText(/Leave and enter a new code/).waitFor();
+  await notice.getByText('Connection lost', { exact: true }).waitFor();
   await page.evaluate(() => window.__workMock.deliverControl({ type: 'work_error', message: 'Late folder refusal' }));
-  await notice.getByRole('button', { name: 'Leave' }).waitFor();
+  await notice.getByRole('button', { name: 'Reconnect' }).waitFor();
   assert.equal(await notice.getByRole('button').count(), 1);
   await open.click();
   await files.getByRole('alert').getByText('Reconnect to Work to use files again.').waitFor();
@@ -1856,4 +1872,267 @@ test('A notice leaves by itself and never says what the open panel shows', async
   await page.waitForTimeout(8600);
   await page.getByRole('alert').getByRole('button', { name: 'Dismiss' }).click();
   await notice.waitFor({ state: 'detached' });
+});
+
+async function visitPage(context, options = {}) {
+  const page = await context.newPage();
+  page.setDefaultTimeout(5000);
+  await setupWorkMock(page, options);
+  await page.goto(`${base}/work/`);
+  return page;
+}
+
+async function startVisit(page) {
+  await page.getByRole('heading', { name: 'Open Work' }).waitFor();
+  await page.getByLabel('Code', { exact: true }).fill(VALID_AUTH_CODE);
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await page.getByRole('toolbar', { name: 'Work controls' }).waitFor();
+}
+
+async function savedKey(page) {
+  return page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const open = indexedDB.open('rubylight.work');
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    try {
+      if (!db.objectStoreNames.contains('visits')) return null;
+      const records = await new Promise(resolve => {
+        const get = db.transaction('visits').objectStore('visits').getAll();
+        get.onsuccess = () => resolve(get.result);
+      });
+      if (!records.length) return null;
+      const [visit] = records;
+      const key = visit.privateKey;
+      let readable = true;
+      try { await crypto.subtle.exportKey('pkcs8', key); } catch { readable = false; }
+      return { readable, curve: key.algorithm.namedCurve, token: JSON.stringify(records).includes('work-grant-live') };
+    } finally { db.close(); }
+  });
+}
+
+test('browser return uses the original key on reload and reopening, and End erases it', async (t) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  t.after(() => context.close());
+  let exchanges = 0;
+  context.on('request', request => { if (new URL(request.url()).pathname === '/work/auth') exchanges++; });
+  const page = await visitPage(context);
+  await startVisit(page);
+  assert.deepEqual(await savedKey(page), { readable: false, curve: 'P-256', token: false });
+  await page.reload();
+  await page.getByRole('toolbar').waitFor();
+  await page.close();
+  const next = await visitPage(context);
+  const toolbar = next.getByRole('toolbar');
+  await toolbar.waitFor();
+  assert.equal(exchanges, 1);
+  assert.match(await next.evaluate(() => window.__workMock.wsSent[0].signature), /^[0-9a-f]{128}$/);
+  await toolbar.getByRole('button', { name: 'More' }).click();
+  await toolbar.getByRole('button', { name: 'End Work' }).click();
+  await next.getByRole('dialog').getByRole('button', { name: 'End Work' }).click();
+  await next.getByText('The private desktop ended').waitFor();
+  assert.equal(await savedKey(next), null);
+  await next.reload();
+  await next.getByRole('heading', { name: 'Open Work' }).waitFor();
+});
+
+test('browser return cannot cross a private context, cleared storage or a copied database alone', async (t) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  t.after(() => context.close());
+  const page = await visitPage(context);
+  await startVisit(page);
+  assert.ok(await savedKey(page));
+  const privateWindow = await browser.newContext({ locale: 'en-US' });
+  const privatePage = await visitPage(privateWindow);
+  await startVisit(privatePage);
+  assert.ok(await savedKey(privatePage));
+  await privateWindow.close();
+  const other = await browser.newContext({ locale: 'en-US' });
+  const fresh = await visitPage(other);
+  await fresh.getByRole('heading', { name: 'Open Work' }).waitFor();
+  assert.equal(await savedKey(fresh), null);
+  await other.close();
+  // Only the database remains, exactly what a copy to an empty origin would bring.
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  await page.getByRole('heading', { name: 'Open Work' }).waitFor();
+  assert.equal(await page.evaluate(() => window.__workMock.wsSent.length), 0);
+  await startVisit(page);
+  await page.evaluate(() => new Promise(resolve => {
+    indexedDB.deleteDatabase('rubylight.work').onsuccess = resolve;
+  }));
+  await page.reload();
+  await page.getByRole('heading', { name: 'Open Work' }).waitFor();
+  assert.equal(await page.evaluate(() => window.__workMock.wsSent.length), 0);
+});
+
+test('browser return expires even when the network is down', async (t) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  t.after(() => context.close());
+  const page = await visitPage(context, { expiresInMs: 2000 });
+  await startVisit(page);
+  assert.ok(await savedKey(page));
+  await page.evaluate(() => { window.__workMock.drop = true; window.__workMock.ws.close(); });
+  await page.getByRole('heading', { name: 'Your time is up' }).waitFor();
+  assert.equal(await savedKey(page), null);
+});
+
+test('browser return lets the newer tab win and stops after increasing retry delays', async (t) => {
+  const context = await browser.newContext({ locale: 'en-US', viewport: { width: 1280, height: 800 } });
+  t.after(() => context.close());
+  const first = await visitPage(context);
+  const errors = [];
+  first.on('pageerror', err => errors.push(err.message));
+  await startVisit(first);
+  const next = await visitPage(context);
+  next.on('pageerror', err => errors.push(err.message));
+  await next.getByRole('toolbar').waitFor();
+  await first.getByText('Another tab took over the stream.').waitFor();
+  await next.clock.install();
+  await next.evaluate(() => { window.__workMock.drop = true; window.__workMock.ws.close(); });
+  await next.getByText('Reconnecting…', { exact: true }).waitFor();
+  const count = () => next.evaluate(() => window.__workMock.wsSent.filter(m => m.type === 'work-authenticate').length);
+  let attempts = 1;
+  for (const delay of [500, 1500, 3500, 8000, 16000, 32000, 64000]) {
+    assert.equal(await count(), attempts);
+    await next.clock.fastForward(delay);
+    await next.clock.runFor(50);
+    attempts++;
+    await next.waitForFunction(n => window.__workMock.wsSent.filter(m => m.type === 'work-authenticate').length === n, attempts);
+  }
+  await next.getByRole('button', { name: 'Reconnect', exact: true }).waitFor();
+  await next.clock.fastForward(120000);
+  assert.equal(await count(), attempts);
+  assert.equal(await first.evaluate(() => window.__workMock.wsSent.filter(m => m.type === 'work-authenticate').length), 1);
+  await next.evaluate(() => { window.__workMock.drop = false; });
+  await next.getByRole('button', { name: 'Reconnect', exact: true }).click();
+  await next.getByRole('toolbar').waitFor();
+  await first.getByRole('button', { name: 'Reconnect', exact: true }).click();
+  await first.getByRole('toolbar').waitFor();
+  await next.getByText('Another tab took over the stream.').waitFor();
+  await next.clock.fastForward(120_000);
+  assert.equal(await count(), attempts + 1);
+  assert.equal(await first.evaluate(() => window.__workMock.wsSent.filter(m => m.type === 'work-authenticate').length), 2);
+  assert.deepEqual(errors, []);
+});
+
+test('browser return uses the current presentation, recovers online and stops on a No', async (t) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  t.after(() => context.close());
+  const page = await visitPage(context, { currentPresentationId: 'desktop' });
+  await startVisit(page);
+  await page.clock.install();
+  const count = () => page.evaluate(() => window.__workMock.wsSent.filter(m => m.type === 'work-authenticate').length);
+  for (const delay of [5000, 60_000]) {
+    await context.setOffline(true);
+    await page.getByText('Reconnecting…', { exact: true }).waitFor();
+    await page.clock.fastForward(delay);
+    await page.evaluate(decline => { window.__workMock.decline = decline; }, delay > 30_000);
+    await context.setOffline(false);
+    if (delay === 5000) {
+      await page.getByRole('toolbar').waitFor();
+      assert.equal(await page.evaluate(() => window.__workMock.wsSent.filter(m => m.type === 'work-attach').at(-1).presentation_id), 'desktop');
+    }
+  }
+  await page.getByRole('button', { name: 'Reconnect', exact: true }).waitFor();
+  const retry = page.getByRole('button', { name: 'Reconnect', exact: true });
+  await page.getByText('Someone at the PC said no.').waitFor();
+  assert.ok(await retry.isDisabled());
+  const stopped = await count();
+  await page.clock.fastForward(59_000);
+  assert.ok(await retry.isDisabled());
+  await page.clock.fastForward(1500);
+  assert.ok(await retry.isEnabled());
+  assert.equal(await count(), stopped);
+  assert.ok(await savedKey(page));
+  await page.evaluate(() => { window.__workMock.decline = false; });
+  await page.getByRole('button', { name: 'Reconnect', exact: true }).click();
+  await page.getByRole('toolbar').waitFor();
+  assert.equal(await count(), stopped + 1);
+});
+
+test('browser return forgets a visit revoked while the page was closed', async (t) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  t.after(() => context.close());
+  const page = await visitPage(context);
+  await startVisit(page);
+  await page.close();
+  const next = await visitPage(context, { ended: true });
+  await next.getByRole('heading', { name: 'Access was removed' }).waitFor();
+  assert.equal(await savedKey(next), null);
+  assert.equal(await next.evaluate(() => localStorage.getItem('rubylight.work.visit')), null);
+  await next.reload();
+  await next.getByRole('heading', { name: 'Open Work' }).waitFor();
+});
+
+test('browser return distinguishes timeout and disables Reconnect only for the remaining pause', async (t) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  t.after(() => context.close());
+  const page = await visitPage(context);
+  await startVisit(page);
+  await page.clock.install();
+  await page.evaluate(() => {
+    Object.assign(window.__workMock, { timeout: true, decline: true, pause: 7000 });
+    window.__workMock.ws.close();
+  });
+  await page.clock.fastForward(500);
+  await page.getByText('Nobody answered', { exact: true }).waitFor();
+  const retry = page.getByRole('button', { name: 'Reconnect', exact: true });
+  assert.ok(await retry.isDisabled());
+  await page.clock.fastForward(6000);
+  assert.ok(await retry.isDisabled());
+  await page.clock.fastForward(1500);
+  assert.ok(await retry.isEnabled());
+  assert.equal(await page.evaluate(() => window.__workMock.wsSent.filter(m => m.type === 'work-authenticate').length), 2);
+});
+
+test('browser return obeys a host replacement even without a storage event', async (t) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  t.after(() => context.close());
+  const page = await visitPage(context);
+  await startVisit(page);
+  await page.clock.install();
+  await page.evaluate(() => window.__workMock.ws.close(4000, 'work-replaced'));
+  await page.getByText('Another tab took over the stream.').waitFor();
+  await page.clock.fastForward(120000);
+  assert.equal(await page.evaluate(() => window.__workMock.wsSent.filter(m => m.type === 'work-authenticate').length), 1);
+  await page.getByRole('button', { name: 'Reconnect', exact: true }).click();
+  await page.getByRole('toolbar').waitFor();
+});
+
+test('browser return erases an orphaned key and metadata on the next open', async (t) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  t.after(() => context.close());
+  const page = await visitPage(context);
+  await startVisit(page);
+  assert.ok(await savedKey(page));
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  await page.getByRole('heading', { name: 'Open Work' }).waitFor();
+  assert.equal(await savedKey(page), null);
+});
+
+test('browser return waits for deletion before showing the end of the visit', async (t) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  t.after(() => context.close());
+  const page = await visitPage(context);
+  await startVisit(page);
+  await page.evaluate(() => {
+    const remove = IDBObjectStore.prototype.delete;
+    IDBObjectStore.prototype.delete = function (id) {
+      const request = remove.call(this, id);
+      window.deleting = true;
+      const hold = () => { if (!window.finishDelete) this.count().onsuccess = hold; };
+      hold();
+      return request;
+    };
+    window.__workMock.ws.close(4000, 'visit-ended');
+  });
+  await page.waitForFunction(() => window.deleting);
+  const ended = page.getByRole('heading', { name: 'Access was removed' });
+  assert.equal(await ended.isVisible(), false);
+  await page.evaluate(() => { window.finishDelete = true; });
+  await ended.waitFor();
+  assert.equal(await savedKey(page), null);
 });

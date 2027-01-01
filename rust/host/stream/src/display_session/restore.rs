@@ -163,7 +163,12 @@ impl Prepared {
 
     pub(super) fn feed(&mut self, active: bool) -> Result<()> {
         #[cfg(target_os = "macos")]
-        self.give_back_other_displays(active);
+        {
+            self.give_back_other_displays(active);
+            if let Some(lease) = &self._arrangement {
+                self.mode_report.set_kept_on(lease.kept_on());
+            }
+        }
         self.follow_drops();
         if !active {
             self.display.as_mut().map_or(Ok(()), Guard::keep_alive)?;

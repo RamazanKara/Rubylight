@@ -3,11 +3,13 @@
 // Strictly isolated from the admin console, /play/ and /guest/:
 // * Authorizes only via POST /work/auth with `credentials: 'omit'` (never reads or sends
 //   admin-console cookies, CSRF tokens, or /guest invite hashes).
-// * Holds an expiring grant token in memory only and refuses stale or expired grants.
+// * Requires a visit key and an unexpired grant, including on every reconnect.
 // * Signals over `/work/signal` using the dedicated `rubylight.work.v1` subprotocol.
 // * Exposes clipboard, file transfer, playback and microphone controls only when BOTH
 //   browser-supported AND explicitly host-granted (and never for view-only sessions).
 
+import { browserKey } from './browser-key';
+import { signVisit } from './work-visit';
 import { hostWords, sourceText } from '../i18n';
 import { neutral } from '../neutral';
 import { Held, INPUT_LABEL, INPUT_OPTIONS, MoveQueue, type InputMessage } from './input';
@@ -208,6 +210,8 @@ export interface WorkTerminalCommandResult {
 
 export interface WorkAuthGrant {
   grantToken: string;
+  privateKey?: CryptoKey;
+  certificate?: string;
   expiresAtMs: number;
   hostName: string;
   generation: number;
@@ -1276,6 +1280,7 @@ export async function authorizeWorkSession(
     throw new SignallingError(validation.deviceNameError, deviceName ? 'invalid-name' : 'missing-name');
   }
 
+  const key = await browserKey(crypto.subtle, 'ECDSA');
   let response: Response;
   try {
     response = await fetcher(endpoint, {
@@ -1290,6 +1295,7 @@ export async function authorizeWorkSession(
         code,
         device_name: deviceName,
         requested_role: request.requestedRole,
+        public_key: key.publicKeyHex,
       }),
     });
   } catch (error) {
@@ -1320,7 +1326,11 @@ export async function authorizeWorkSession(
     throw new SignallingError(neutral(rawMsg), codeStr);
   }
 
-  return normalizeWorkAuthGrant(parsed);
+  const grant = normalizeWorkAuthGrant(parsed);
+  if (typeof parsed?.certificate !== 'string' || !/^[0-9a-f]{64}$/.test(parsed.certificate)) {
+    throw new SignallingError('', 'invalid-grant');
+  }
+  return { ...grant, privateKey: key.privateKey, certificate: parsed.certificate };
 }
 
 /** Map a workstation refusal or ending code to actionable recovery copy. */
@@ -1596,6 +1606,12 @@ const TERMINAL_SIGNAL_TYPES = new Set([
   'workstation-blocked',
 ]);
 
+export class WorkApprovalPause extends SignallingError {
+  constructor(code: string, readonly remainingMs: number) {
+    super(describeWorkEnding(code).message, code);
+  }
+}
+
 function terminalSignalError(message: Message): SignallingError {
   const code =
     typeof message.code === 'string' && message.code
@@ -1603,6 +1619,9 @@ function terminalSignalError(message: Message): SignallingError {
       : message.type === 'workstation-blocked'
         ? 'isolation-lost'
         : message.type;
+  if (message.type === 'approval-declined' && typeof message.retry_after_ms === 'number') {
+    return new WorkApprovalPause(code, Math.min(60_000, Math.max(0, message.retry_after_ms)));
+  }
   const reason = typeof message.message === 'string' && message.message.trim() ? message.message : undefined;
   return new SignallingError(reason ? neutral(reason.trim()) : describeWorkEnding(code).message, code);
 }
@@ -2088,16 +2107,19 @@ export class WorkStream implements SurfaceInputStream {
           // Terminal command caller is awaiting ack/close and will report honest status.
           return;
         }
-        const reason = sig.closeReason || undefined;
+        if (stream.pendingTermination) return;
+        const code = sig.closeReason === 'visit-ended' ? 'revoked'
+          : sig.closeReason === 'work-replaced' ? 'work-replaced' : 'connection-lost';
+        const reason = code === 'connection-lost' ? sig.closeReason || undefined : undefined;
         if (stream.connecting) {
           stream.pendingTermination = new SignallingError(
-            describeWorkEnding('connection-lost', reason).message,
-            'connection-lost',
+            describeWorkEnding(code, reason).message,
+            code,
           );
           return;
         }
         stream.teardown();
-        callbacks.onEnded?.(describeWorkEnding('connection-lost', reason));
+        callbacks.onEnded?.(describeWorkEnding(code, reason));
       };
 
       sig.on((message) => stream.handleMessage(message));
@@ -2108,16 +2130,20 @@ export class WorkStream implements SurfaceInputStream {
         throw new SignallingError(describeWorkEnding(code).message, code);
       }
 
+      const challenge = await raceAbort(sig.expect('work-challenge', Math.min(8000, authTimeoutMs)));
+      const signature = await raceAbort(signVisit(stream.grant, challenge));
+      if (stream.closed || signal?.aborted) throw abortSignalError(signal?.reason);
       const authReply = await raceAbort(
         sig.request(
           'work-authenticate',
           {
+            signature,
             grant_token: stream.grant.grantToken,
             generation: stream.grant.generation,
             role: stream.grant.role,
           },
           ['work-authenticated', 'offer', 'revoked', 'approval-declined', 'workstation-ended', 'workstation-blocked'],
-          authTimeoutMs,
+          Math.min(stream.grant.expiresAtMs - nowFn(), Math.max(authTimeoutMs, 30_000)),
           (m) => !('generation' in m) || stream.matchesActiveGeneration(m.generation),
         ),
       );
@@ -2129,6 +2155,12 @@ export class WorkStream implements SurfaceInputStream {
       }
       if (authReply.type === 'offer' && 'generation' in authReply && !stream.matchesActiveGeneration(authReply.generation)) {
         throw new SignallingError('Work generation mismatch.', 'stale-generation');
+      }
+      if (typeof authReply.active_presentation_id === 'string') {
+        const patch: Partial<WorkAuthGrant> = { activePresentationId: authReply.active_presentation_id };
+        if (authReply.path === 'lan' || authReply.path === 'wan') patch.path = authReply.path;
+        stream.grant = { ...stream.grant, ...patch };
+        callbacks.onGrantUpdated?.(patch);
       }
       if (Array.isArray(authReply.audience)) {
         const audience = normalizeAudience(authReply.audience, stream.grant.presentations);

@@ -222,11 +222,11 @@ static enum drm_connector_status connector_detect(struct drm_connector *connecto
 
 	spin_lock_irqsave(&slot->lock, flags);
 	if (!slot->display) {
-		slot->stale = false;
+		WRITE_ONCE(slot->stale, false);
 	} else if (slot->hide) {
 		/* The compositor still has the last monitor. Now it has seen it go. */
 		slot->hide = false;
-		slot->stale = false;
+		WRITE_ONCE(slot->stale, false);
 		mod_delayed_work(system_highpri_wq, &slot->replug, 0);
 	} else {
 		status = connector_status_connected;
@@ -539,7 +539,12 @@ static int cursor_atomic_check(struct drm_plane *plane, struct drm_atomic_commit
 		return -EINVAL;
 
 	display = rvd_slot_display(plane_to_slot(plane));
-	wanted = !display || rvd_display_has(display, RVD_DISPLAY_CURSOR) ||
+	/*
+	 * Older hosts enable cursor delivery only after the first frame.
+	 * Mutter can set the plane in the very commit that produces it.
+	 * Keep the image for RVD_IOC_CURSOR unless explicitly disabled.
+	 */
+	wanted = !display || !READ_ONCE(display->cursor_disabled) ||
 		 !plane_changes(state, plane, crtc_state);
 	rvd_display_put(display);
 	if (!wanted) {
@@ -670,6 +675,28 @@ static int lut_size(const struct drm_property_blob *lut)
 	return lut ? drm_color_lut_size(lut) : 0;
 }
 
+/* Mutter can reset gamma with an explicit identity ramp instead of NULL. */
+static bool linear_lut(const struct drm_property_blob *blob)
+{
+	const struct drm_color_lut *lut;
+	u32 n;
+
+	if (!blob)
+		return true;
+	n = lut_size(blob);
+	if (n < 2)
+		return false;
+	lut = blob->data;
+	for (u32 i = 0; i < n; i++) {
+		u32 v = i * U16_MAX;
+
+		if (lut[i].green != lut[i].red || lut[i].blue != lut[i].red ||
+		    (lut[i].red != v / (n - 1) && lut[i].red != DIV_ROUND_CLOSEST(v, n - 1)))
+			return false;
+	}
+	return true;
+}
+
 static int crtc_atomic_check(struct drm_crtc *crtc, struct drm_atomic_commit *state)
 {
 	struct drm_crtc_state *new = drm_atomic_get_new_crtc_state(state, crtc);
@@ -685,16 +712,17 @@ static int crtc_atomic_check(struct drm_crtc *crtc, struct drm_atomic_commit *st
 	}
 	if (new->enable && new->color_mgmt_changed &&
 	    (new->degamma_lut || new->ctm || new->gamma_lut)) {
-		display = rvd_slot_display(crtc_to_slot(crtc));
-		color = !display || rvd_display_has(display, RVD_DISPLAY_COLOR);
-		rvd_display_put(display);
-		if (!color) {
-			drm_dbg_kms(crtc->dev, "display without RVD_DISPLAY_COLOR\n");
-			return -EINVAL;
-		}
 		if (lut_size(new->degamma_lut) > COLOR_LUT_SIZE ||
 		    lut_size(new->gamma_lut) > COLOR_LUT_SIZE)
 			return -EINVAL;
+		display = rvd_slot_display(crtc_to_slot(crtc));
+		color = !display || rvd_display_has(display, RVD_DISPLAY_COLOR);
+		rvd_display_put(display);
+		if (!color && (new->ctm || !linear_lut(new->degamma_lut) ||
+			       !linear_lut(new->gamma_lut))) {
+			drm_dbg_kms(crtc->dev, "display without RVD_DISPLAY_COLOR\n");
+			return -EINVAL;
+		}
 	}
 	return new->active ? drm_atomic_helper_check_crtc_primary_plane(new) : 0;
 }
@@ -1024,6 +1052,7 @@ static bool handover_output(struct rvd_slot *slot, struct drm_atomic_commit *sta
 	struct rvd_hdr_metadata hdr;
 	struct rvd_display *display;
 	struct rvd_frame *old_frame = NULL;
+	struct rvd_image *old_image = NULL;
 	unsigned long flags;
 
 	if (conn)
@@ -1034,7 +1063,7 @@ static bool handover_output(struct rvd_slot *slot, struct drm_atomic_commit *sta
 	if (display)
 		display->stats.commits++;
 	if (modeset) {
-		scan->active = new->active;
+		WRITE_ONCE(scan->active, new->active);
 		scan->mode_width = new->active ? new->mode.hdisplay : 0;
 		scan->mode_height = new->active ? new->mode.vdisplay : 0;
 		scan->refresh_num = own->refresh_num;
@@ -1047,6 +1076,15 @@ static bool handover_output(struct rvd_slot *slot, struct drm_atomic_commit *sta
 		if (!new->active) {
 			old_frame = scan->frame;
 			scan->frame = NULL;
+			/* Disabling the CRTC skips handover_cursor(). A later
+			 * modeset without a cursor must not inherit this image.
+			 */
+			if (!new->enable && scan->image) {
+				old_image = scan->image;
+				scan->image = NULL;
+				scan->cursor_visible = false;
+				scan->cursor_serial++;
+			}
 			/* The last owner's picture is off the screen. */
 			if (slot->display)
 				slot->display->blocked = false;
@@ -1084,6 +1122,7 @@ static bool handover_output(struct rvd_slot *slot, struct drm_atomic_commit *sta
 	for (int i = 0; i < ARRAY_SIZE(drop); i++)
 		drm_property_blob_put(drop[i]);
 	rvd_frame_put(old_frame);
+	rvd_image_put(old_image);
 	return changed;
 }
 
@@ -1455,7 +1494,7 @@ void rvd_kms_forget(struct rvd_device *rvd)
 		unsigned long flags;
 
 		spin_lock_irqsave(&slot->lock, flags);
-		slot->stale = false;
+		WRITE_ONCE(slot->stale, false);
 		slot->hide = false;
 		slot->probed = false;
 		spin_unlock_irqrestore(&slot->lock, flags);

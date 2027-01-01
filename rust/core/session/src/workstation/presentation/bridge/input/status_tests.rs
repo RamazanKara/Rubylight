@@ -82,12 +82,13 @@ fn opened(actions: impl IntoIterator<Item = Action>) -> (Worker, Script, Box<dyn
         sequence: INITIAL_SEQUENCE,
         pending: None,
         captured: None,
+        windows_updates: None,
         last_picture: Some(IMAGE),
         input_checked: false,
         next: super::super::NextPicture::None,
         released: Arc::default(),
     })));
-    let endpoint = open(&worker)
+    let endpoint = open(&worker, false)
         .unwrap()
         .expect("scripted worker opens an input endpoint");
     (worker, script, endpoint)

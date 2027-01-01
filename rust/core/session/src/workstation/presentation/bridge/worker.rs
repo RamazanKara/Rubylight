@@ -245,6 +245,7 @@ where
             .take()
             .ok_or(ProviderError::Unavailable)?
             .close(stream)?;
+        self.source.input_closed();
         self.closed = Some(stream);
         Ok(())
     }
@@ -365,9 +366,13 @@ where
                     None,
                 )
             }
-            Request::OpenInput { image } => {
+            Request::OpenInput {
+                image,
+                whole_desktop,
+            } => {
                 require(self.last_picture == Some(image) && self.input.is_none())?;
-                self.input = super::input::Route::open(self.sequence, &mut self.source)?;
+                self.input =
+                    super::input::Route::open(self.sequence, &mut self.source, whole_desktop)?;
                 (
                     Reply::InputOpened {
                         stream: self.sequence,
@@ -468,6 +473,7 @@ where
                             (
                                 Reply::Captured {
                                     age_ns: age.as_nanos() as u64,
+                                    windows_updates: self.source.windows_updates(),
                                 },
                                 None,
                             )
@@ -691,7 +697,10 @@ mod tests {
             active.last_picture = Some(3);
             active.workspace_displays().unwrap();
             if fault == "no keyboard" {
-                let open = Request::OpenInput { image: 3 };
+                let open = Request::OpenInput {
+                    image: 3,
+                    whole_desktop: false,
+                };
                 active.port.request = Some(encode(key, 5, open).unwrap());
                 assert!(worker.pump().unwrap());
                 // The host's log gets the reason why there is none.
@@ -706,7 +715,7 @@ mod tests {
                 ));
                 continue;
             }
-            active.input = super::super::input::Route::open(4, &mut active.source).unwrap();
+            active.input = super::super::input::Route::open(4, &mut active.source, false).unwrap();
             active.port.request = Some(
                 encode(
                     key,

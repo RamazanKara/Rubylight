@@ -100,13 +100,17 @@ Restart, choose "Enroll MOK" in the blue screen and enter the password. A key ma
 
 ## Update
 
+For a blank virtual display on GNOME Wayland, install driver 1.0.1 or later and restart.
+If you set `MUTTER_DEBUG_DISABLE_HW_CURSORS` and `MUTTER_DEBUG_FORCE_KMS_MODE` to work
+around this problem, remove those settings before restarting.
+
 Installing the new version, with `apt install`, `pacman -U` or `makepkg -si`, builds it for all
 kernels. The running module stays until a restart, or until `modprobe -r rubylight_vdisplay && modprobe
 rubylight_vdisplay` when no compositor has the device open.
 
 The module is built again when a kernel is updated. If a build fails, the update goes on, and that
 kernel starts without virtual displays and with everything else. The log is
-`/var/lib/dkms/rubylight-vdisplay/1.0.0/build/make.log`.
+`/var/lib/dkms/rubylight-vdisplay/1.0.1/build/make.log` for driver 1.0.1.
 
 If the build log names the running kernel and reports a compiler error, opening
 the console also shows the kernel and log path. Check `uname -r` and install the

@@ -1537,5 +1537,10 @@
     "source": "Zmierzone przez ten komputer na podstawie zgłoszeń urządzenia. Nic nigdzie nie wysłano.",
     "promise": "Zmiana ogranicza szybkość transmisji dla {device} od następnego strumienia. Po kilku kolejnych wieczorach Rubylight sprawdzi, czy pomogła."
   },
-  "mcp_troubleshooting_enabled": "Pozwól asystentowi AI szukać problemów ze strumieniem"
+  "mcp_troubleshooting_enabled": "Pozwól asystentowi AI szukać problemów ze strumieniem",
+  "work_password": {
+    "title": "Windows potrzebuje Twojego hasła",
+    "text": "Rubylight otwiera drugi pulpit na tym komputerze. Windows pyta o hasło we własnym oknie.",
+    "button": "Wpisz hasło"
+  }
 }

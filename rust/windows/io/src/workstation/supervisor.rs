@@ -4,7 +4,9 @@
 //! that host can mint a launch target. Helpers receive neither a user token
 //! nor a caller-supplied path, account, session or command on the command line.
 
-use super::{ConnectionStatus, Inventory, identity, inventory, logon_snapshot};
+use super::{
+    ConnectionStatus, Inventory, approval::PasswordPrompt, identity, inventory, logon_snapshot,
+};
 use crate::{
     ipc::{Pipe, WorkstationMedia},
     process,
@@ -18,8 +20,9 @@ use butterpollo_session::workstation::{
     presentation::bridge::Port,
     provider::ProviderError,
     supervisor::{
-        AccountKey, Channel, Command, LaunchRequest, Launcher, MAX_APPLICATIONS, Provision,
-        RefusalReason, RefusalStep, Reply, Request, SupervisedDesktop, VideoLauncher, WorkerStamp,
+        AccountKey, Asking, Channel, Command, LaunchRequest, Launcher, MAX_APPLICATIONS, Progress,
+        Provision, Refusal, RefusalReason, RefusalStep, Reply, Request, SupervisedDesktop,
+        VideoLauncher, WorkerStamp, extras::Extras,
     },
 };
 use std::time::{Duration, Instant};
@@ -255,13 +258,11 @@ pub fn provisioned_desktop(
                 .iter()
                 .all(|b| a.id != b.id && !a.program.same_file(&b.program)))
     );
-    ensure!((!playback && !microphone) || matches!(sign_in, super::desktop::SignIn::Automatic));
     Ok(SupervisedDesktop::new(
         Installed {
             apps,
+            extras: Extras::new(playback, microphone, link.without()),
             link,
-            playback,
-            microphone,
             needs_one,
         },
         matches!(sign_in, super::desktop::SignIn::LocalWindowsPrompt),
@@ -283,9 +284,8 @@ pub fn game_launcher(
     approved.program.held = Some(image);
     Ok(Installed {
         apps: vec![approved],
+        extras: Extras::new(true, false, link.without()),
         link,
-        playback: true,
-        microphone: false,
         needs_one: true,
     })
 }
@@ -293,8 +293,7 @@ pub fn game_launcher(
 struct Installed {
     apps: Vec<ApprovedApplication>,
     link: WorkerLink,
-    playback: bool,
-    microphone: bool,
+    extras: Extras,
     needs_one: bool,
 }
 
@@ -507,15 +506,58 @@ impl Helper {
             Command::End {} => Duration::from_secs(55),
             _ => Duration::from_secs(10),
         };
+        let asks = matches!(command, Command::Open { prompt: true, .. });
+        let closed = || {
+            anyhow::anyhow!("local sign-in unavailable")
+                .context(RefusalReason::OwnerSignIn.at(RefusalStep::PasswordClosed))
+        };
+        let password = if asks {
+            ensure!(
+                !self.target.is_worker(),
+                "the owner alone can ask for sign-in"
+            );
+            let owner = &self.process;
+            Some(
+                PasswordPrompt::try_open(move || {
+                    // Only this owner job, never the worker with the user's apps.
+                    // Windows' modal credential dialog can ignore the helper's timers.
+                    if owner.stop().is_err()
+                        && let Err(error) = owner.stop_alone()
+                    {
+                        tracing::error!(%error, "waiting for the sign-in helper to close");
+                        let _ = owner.wait(Duration::MAX);
+                    }
+                })
+                .ok_or_else(closed)?,
+            )
+        } else {
+            None
+        };
         let start = Awake::now();
+        let mut deadline = start + if asks { QUESTION_LIMIT } else { timeout };
+        let mut signing_in = false;
+        let mut next_lock_check = start;
         let generation = request.generation();
         self.pipe.send(&request)?;
-        while start.elapsed() < timeout {
+        // Read a queued dismissal before deciding whether a visible question expired.
+        loop {
+            // Even while a dialog is being moved, this host loop checks
+            // cancellation between nonblocking pipe reads (at most POLL apart).
+            if password.as_ref().is_some_and(PasswordPrompt::cancelled) {
+                return Err(closed());
+            }
             // The very last response can be buffered after a clean exit.
             if let Some(bytes) = self.pipe.receive_bytes()? {
-                let reply: Reply = serde_json::from_slice(&bytes).inspect_err(|_| {
-                    self.last_words = serde_json::from_slice(&bytes).ok();
-                })?;
+                // The control can say a last word about its window after the answer.
+                if let Ok(Progress { asking }) = serde_json::from_slice(&bytes) {
+                    if asks {
+                        signing_in = asking == Asking::SigningIn;
+                        deadline = prompt_deadline(start, Awake::now(), asking);
+                        self.link.ask(Some(asking));
+                    }
+                    continue;
+                }
+                let reply = read_reply(&bytes, &mut self.last_words, password)?;
                 if reply.is_refused() {
                     self.display = None;
                     self.microphone = None;
@@ -540,10 +582,47 @@ impl Helper {
                 }
                 return Ok(reply);
             }
-            wait_for_pipe(Duration::from_micros(500));
+            let now = Awake::now();
+            if asks && !signing_in && now >= next_lock_check {
+                next_lock_check = now + Duration::from_millis(200);
+                if process::session_locked().unwrap_or(true) {
+                    return Err(anyhow::anyhow!("the PC is locked")
+                        .context(RefusalReason::OwnerSignIn.at(RefusalStep::PasswordLocked)));
+                }
+            }
+            if now >= deadline {
+                break;
+            }
+            wait_for_pipe(if asks {
+                POLL
+            } else {
+                Duration::from_micros(500)
+            });
+        }
+        if asks && !signing_in {
+            return Err(anyhow::anyhow!("nobody typed the password in time")
+                .context(RefusalReason::OwnerSignIn.at(RefusalStep::PasswordLate)));
         }
         anyhow::bail!("workstation helper response timed out")
     }
+}
+
+fn read_reply(
+    bytes: &[u8],
+    last_words: &mut Option<LastWords>,
+    password: Option<PasswordPrompt<impl FnOnce()>>,
+) -> Result<Reply> {
+    let reply: Reply = serde_json::from_slice(bytes).inspect_err(|_| {
+        *last_words = serde_json::from_slice(bytes).ok();
+    })?;
+    // The control can time out or lose the foreground with Windows' own
+    // dialog still open. Keep the guard armed until the owner has exited.
+    if !reply.is_refused()
+        && let Some(password) = password
+    {
+        password.answered();
+    }
+    Ok(reply)
 }
 
 // Never propagate Windows identity details, pipe identifiers or arbitrary
@@ -566,11 +645,26 @@ fn private_stage<T>(stage: &'static str, started: Instant, result: Result<T>) ->
     })
 }
 
-/// How long the host waits for an opened desktop. The helper gives up before that, see
-/// [`super::desktop::SignIn::open_limit`], so that the reason still arrives.
+/// How long the host waits for an opened desktop. Without a question the helper gives up before
+/// that, see [`super::desktop::SignIn::open_limit`], so that the reason still arrives. With one
+/// it is the other way round: only the host can close Windows' window.
 fn open_answer_limit(prompt: bool) -> Duration {
-    Duration::from_secs(if prompt { 140 } else { 45 })
+    Duration::from_secs(if prompt { 360 } else { 100 })
 }
+
+/// Once Windows has dismissed its dialog, leave the helper time to finish
+/// identifying the child and to roll it back, even at the last possible click.
+fn prompt_deadline(start: Awake, heard: Awake, asking: Asking) -> Awake {
+    if asking == Asking::SigningIn {
+        heard + super::desktop::SignIn::Automatic.open_limit() + Duration::from_secs(5)
+    } else {
+        (start + open_answer_limit(true)).min(heard + QUESTION_LIMIT)
+    }
+}
+
+/// How long each window may stay without an answer. Ours closes itself a moment before.
+const QUESTION_LIMIT: Duration =
+    super::desktop::PROMPT_CONNECT_TIMEOUT.saturating_add(Duration::from_secs(5));
 
 fn command_stage(command: &Command) -> &'static str {
     match command {
@@ -595,9 +689,13 @@ impl Drop for Helper {
 }
 impl Channel for Helper {
     fn exchange(&mut self, request: Request) -> ProviderResult<Reply> {
-        let stage = command_stage(&request.command());
-        let started = Instant::now();
-        let reply = self.request(request).map_err(|error| {
+        let command = request.command();
+        let stage = command_stage(&command);
+        // Keep time spent answering Windows out of diagnostics.
+        let started = (!matches!(command, Command::Open { prompt: true, .. })).then(Instant::now);
+        let reply = self.request(request);
+        self.link.ask(None);
+        let reply = reply.map_err(|error| {
             // Only numbers. The text can hold paths or identities. A helper
             // that crashed breaks its pipe a moment before it exits.
             let last = self.last_words();
@@ -606,11 +704,12 @@ impl Channel for Helper {
                 helper_step = last.map(|last| tracing::field::debug(last.step)),
                 helper_status = last.and_then(|last| last.status),
                 status = super::refusal::status(&error),
-                elapsed_ms = started.elapsed().as_millis() as u64,
+                elapsed_ms = started.map(|start| start.elapsed().as_millis() as u64),
                 exit_code = self.process.wait(Duration::from_millis(20)).ok(),
                 "Workstation helper gave no answer"
             );
-            ProviderError::Unavailable
+            (error.downcast_ref::<Refusal>())
+                .map_or(ProviderError::Unavailable, |refusal| refusal.into_error())
         })?;
         if reply.is_refused() {
             let mut refusal = reply.refusal();
@@ -639,7 +738,7 @@ impl Channel for Helper {
                 status = refusal.and_then(|r| r.status),
                 extended_reason,
                 credentials_status = credentials_status.map(|status| format!("{status:#010x}")),
-                elapsed_ms = started.elapsed().as_millis() as u64,
+                elapsed_ms = started.map(|start| start.elapsed().as_millis() as u64),
                 "Workstation helper refused command"
             );
         }
@@ -737,7 +836,12 @@ impl Launcher for Installed {
         let owner = private_stage(
             "owner_launch_err",
             started,
-            Helper::launch(target, self.link.clone(), self.playback, self.microphone),
+            Helper::launch(
+                target,
+                self.link.clone(),
+                self.extras.playback(),
+                self.extras.microphone(),
+            ),
         )?;
         let parent = owner.target.session();
         Ok((owner, parent))
@@ -760,7 +864,12 @@ impl Launcher for Installed {
         let worker = private_stage(
             "worker_launch_err",
             started,
-            Helper::launch(target, self.link.clone(), self.playback, self.microphone),
+            Helper::launch(
+                target,
+                self.link.clone(),
+                self.extras.playback(),
+                self.extras.microphone(),
+            ),
         )?;
         let stamp = worker.stamp();
         self.verify(owner, &worker, pair, stamp)?;
@@ -799,6 +908,11 @@ impl Launcher for Installed {
             return Err(ProviderError::Unavailable);
         }
         AccountKey::from_verified_pair(owner.target.account_sid(), worker.target.account_sid())
+    }
+
+    /// A game without its sound would only look like a game that works.
+    fn extras(&self) -> Option<&Extras> {
+        (!self.for_game()).then_some(&self.extras)
     }
 
     /// The worker opens the first one by itself, so apps that are open at the PC come last.
@@ -899,16 +1013,101 @@ mod tests {
     use super::*;
     use crate::workstation::{SessionInfo, SessionProtocol, desktop::SignIn};
 
+    fn refused_password(step: RefusalStep) {
+        use crate::workstation::approval::{showing, try_console_input};
+        let reason = RefusalReason::OwnerSignIn.at(step);
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "generation": 1, "sequence": 1,
+            "status": {"status": "refused", "reason": reason}
+        }))
+        .unwrap();
+        // Windows can still own the foreground after the RDP control
+        // has given up. Simulate waiting for the owner helper to exit.
+        let mut open = true;
+        let password = PasswordPrompt::try_open(|| {
+            assert!(showing());
+            assert!(try_console_input().is_none());
+            open = false;
+        })
+        .unwrap();
+        let reply = read_reply(&bytes, &mut None, Some(password)).unwrap();
+        assert_eq!(reply.refusal(), Some(reason));
+        assert!(!open, "released input with the password window still open");
+        assert!(!showing());
+        assert!(try_console_input().is_some());
+    }
+
+    #[test]
+    fn password_connect_timeout_waits_for_the_owner_to_exit() {
+        refused_password(RefusalStep::ConnectTimeout);
+    }
+
+    #[test]
+    fn password_front_lost_waits_for_the_owner_to_exit() {
+        refused_password(RefusalStep::PasswordFront);
+    }
+
+    #[test]
+    fn only_a_successful_password_reply_keeps_the_owner_running() {
+        let reply = br#"{"generation":1,"sequence":1,"status":{"status":"connected","child":2}}"#;
+        for (bytes, accepted, status) in [
+            (reply.as_slice(), true, None),
+            (b"{".as_slice(), false, None),
+            (
+                br#"{"step":"control","status":5}"#.as_slice(),
+                false,
+                Some(5),
+            ),
+        ] {
+            let mut closed = false;
+            let password = PasswordPrompt::try_open(|| closed = true).unwrap();
+            let mut last = None;
+            let result = read_reply(bytes, &mut last, Some(password));
+            assert_eq!(result.is_ok(), accepted);
+            assert_eq!(closed, !accepted);
+            assert_eq!(last.and_then(|why| why.status), status);
+        }
+    }
+
     #[test]
     fn a_desktop_that_opens_too_slowly_says_so_before_the_host_stops_listening() {
-        for (prompt, sign_in) in [
-            (false, SignIn::Automatic),
-            (true, SignIn::LocalWindowsPrompt),
-        ] {
-            // Time for the answer itself on a busy PC.
-            let answered = sign_in.open_limit() + Duration::from_secs(3);
-            assert!(answered <= open_answer_limit(prompt), "prompt {prompt}");
-        }
+        // Time for the answer itself on a busy PC.
+        let answered = SignIn::Automatic.open_limit() + Duration::from_secs(3);
+        assert!(answered <= open_answer_limit(false));
+    }
+
+    /// Windows reports the control as connected first and signs the person in after that.
+    #[test]
+    fn a_slow_sign_in_does_not_cost_the_typed_password() {
+        let spare = SignIn::Automatic.open_limit() - SignIn::Automatic.timeout();
+        assert!(spare > Duration::from_secs(40), "a busy PC took 36 seconds");
+        // Both windows answered at the last moment, and then a PC this slow.
+        let asked = 2 * QUESTION_LIMIT + SignIn::Automatic.open_limit();
+        assert!(asked <= open_answer_limit(true));
+    }
+
+    #[test]
+    fn signing_in_at_the_question_deadline_keeps_its_own_time() {
+        let start = Awake::now();
+        let latest = start + open_answer_limit(true);
+        assert!(
+            prompt_deadline(start, latest, Asking::SigningIn)
+                > latest + SignIn::Automatic.open_limit()
+        );
+        assert_eq!(prompt_deadline(start, latest, Asking::Again), latest);
+        assert_eq!(
+            prompt_deadline(start, start, Asking::Windows),
+            start + QUESTION_LIMIT
+        );
+    }
+
+    /// The control does not hear its own timer while Windows' window is open.
+    #[test]
+    fn the_host_ends_a_question_that_nobody_answers_before_the_helper_forgets_it() {
+        let asked = SignIn::LocalWindowsPrompt;
+        assert!(QUESTION_LIMIT > asked.timeout());
+        assert!(QUESTION_LIMIT < open_answer_limit(true));
+        assert!(open_answer_limit(true) < asked.open_limit());
     }
 
     #[test]

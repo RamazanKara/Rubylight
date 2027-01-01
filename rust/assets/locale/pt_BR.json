@@ -1537,5 +1537,10 @@
     "source": "Medido por este PC com base no que o dispositivo informou. Nada foi enviado.",
     "promise": "A alteração limita a taxa de bits de {device} a partir da próxima transmissão. Após mais algumas noites, o Rubylight verifica se ajudou."
   },
-  "mcp_troubleshooting_enabled": "Permitir que um assistente de IA encontre problemas de transmissão"
+  "mcp_troubleshooting_enabled": "Permitir que um assistente de IA encontre problemas de transmissão",
+  "work_password": {
+    "title": "O Windows precisa da sua senha",
+    "text": "O Rubylight está abrindo uma segunda área de trabalho neste PC. O Windows pede sua senha em uma janela própria.",
+    "button": "Digitar a senha"
+  }
 }

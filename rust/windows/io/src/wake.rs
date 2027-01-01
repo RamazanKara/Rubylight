@@ -627,6 +627,9 @@ fn send_wake(reason: &str, launch: bool) -> Result<()> {
         },
     };
     let send = |inputs: &[INPUT]| -> Result<()> {
+        let Some(_turn) = crate::workstation::approval::try_console_input() else {
+            anyhow::bail!("local approval is open");
+        };
         // SAFETY: the initialized slice lives through SendInput.
         let sent = unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) };
         anyhow::ensure!(

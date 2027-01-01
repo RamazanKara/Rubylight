@@ -985,6 +985,21 @@ def _cargo_dependencies(manifest):
             yield from table.get(kind, {}).items()
 
 
+def setup_dependencies(root):
+    """Elevated setup must not inherit the host's static Windows DLL imports."""
+    rel = 'rust/setup/Cargo.toml'
+    manifest = root / rel
+    if not manifest.is_file():
+        return
+    text = manifest.read_text(encoding='utf-8')
+    for name, spec in _cargo_dependencies(tomllib.loads(text)):
+        spec = spec if isinstance(spec, dict) else {}
+        by_path = 'path' in spec and (manifest.parent / spec['path']).resolve() == (root / 'rust/windows/io').resolve()
+        if by_path or 'butterpollo-win-io' in (name, spec.get('package')):
+            line = next((n for n, row in enumerate(text.splitlines(), 1) if name in row), 1)
+            yield (rel, line, 'setup-dependency', 'Keep butterpollo-win-io and its DLL imports in the installed host.')
+
+
 def find_moonlight_crate_uses(root, sources):
     """Violations of the rule that nothing shared depends on Moonlight's front end."""
     violations = []
@@ -1137,6 +1152,7 @@ def check_repo(root):
     sources = discover_files(root)
     violations = find_moonlight_crate_uses(root, sources)
     violations += nightjar_protocol_dependencies(root)
+    violations += setup_dependencies(root)
     for rel in sources:
         text = (root / rel).read_text(encoding='utf-8', errors='replace')
 

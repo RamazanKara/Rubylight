@@ -541,7 +541,7 @@ pub(super) fn collect_into<C: AudioCapture>(
                     skipped_ms = skipped.as_secs_f64() * 1000.,
                     delivered = delivered.is_some(),
                     lost,
-                    "audio sender read late or Windows skipped audio"
+                    "audio sender read late or the capture device skipped audio"
                 );
             }
         }

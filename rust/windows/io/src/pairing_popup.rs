@@ -584,6 +584,7 @@ fn run_popup_window(
     timeout: Duration,
     on_done: Box<dyn FnOnce(PopupOutcome) + Send>,
 ) {
+    let _popup = crate::workstation::approval::popup_turn();
     // Check before creating any Win32 resources in case `dismiss()` or a newer `show()` already ran.
     if !ACTIVE
         .lock()

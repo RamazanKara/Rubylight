@@ -20,7 +20,6 @@ mod source;
 mod window;
 mod x11;
 
-use crate::cursor;
 use anyhow::{Context, Result, bail};
 use butterpollo_config::config::Config;
 use butterpollo_media_policy::{WarningSink, capture_policy::event_driven_wait_interval};
@@ -141,19 +140,19 @@ pub enum Capture {
     /// Holds nothing: the place of a lost capture while a new one is made.
     Closed,
 }
-/// The pointer a lost capture last saw, for the capture replacing it.
-pub struct Pointer(cursor::Cursor);
+/// Restore the requested mode. The driver supplies the current shape on reopen.
+pub struct Pointer(bool);
 
 impl Capture {
     pub fn pointer(&self) -> Option<Pointer> {
         match self {
-            Self::Driver(session) => session.pointer().map(Pointer),
+            Self::Driver(session) => Some(Pointer(session.hardware_cursor())),
             _ => None,
         }
     }
     pub fn resume_pointer(&mut self, pointer: Pointer) -> Result<()> {
         if let Self::Driver(session) = self {
-            session.resume_pointer(pointer.0);
+            session.set_hardware_cursor(pointer.0);
         }
         Ok(())
     }

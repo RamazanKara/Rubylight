@@ -402,7 +402,12 @@ impl WindowOffers {
                     .video
                     .as_ref()
                     .context("desktop video not configured")?;
-                let target = CapturePin::monitor(app, w)?;
+                let target = CapturePin::monitor(
+                    app,
+                    w,
+                    #[cfg(windows)]
+                    self.programs.clone(),
+                )?;
                 ensure!(allowed());
                 let n = self.local.sized(n, target.size());
                 self.encoded(c, |c| {

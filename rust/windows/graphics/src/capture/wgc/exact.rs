@@ -316,6 +316,7 @@ impl<'a> ExactWindow<'a> {
         capture.follow_resize = false;
         ensure!(capture.closed_token.is_some(), LOST);
         check_session(&capture.session, false)?;
+        capture.work_updates = Some(Arc::default());
         let mut feed = Self {
             capture: Some(capture),
             verify: Box::new(verify),
@@ -363,6 +364,19 @@ impl<'a> ExactWindow<'a> {
             self.capture = None;
         }
         result.context(LOST)
+    }
+
+    /// Callback count, not the number of compositor refreshes. The pool may
+    /// already hold a newer picture when Work asks for one.
+    pub fn windows_updates(&self) -> Option<u64> {
+        let capture = self.capture.as_ref()?;
+        capture.notifications.as_ref()?;
+        Some(
+            capture
+                .work_updates
+                .as_ref()?
+                .load(std::sync::atomic::Ordering::Relaxed),
+        )
     }
 
     /// Whether Windows delivered a picture since the last look, without looking. None if this

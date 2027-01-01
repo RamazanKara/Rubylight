@@ -137,6 +137,14 @@ pub struct Args {
     pub restore_nucleus_at_console: bool,
     #[arg(long, hide = true)]
     pub virtual_display_installed: bool,
+    /// The uninstaller's task: put back what Work changed in Windows (service_tasks.rs).
+    #[cfg(windows)]
+    #[arg(long, hide = true, requires = "config_dir")]
+    pub put_windows_back: bool,
+    /// Replay one recovery journal without starting the streaming host.
+    #[cfg(windows)]
+    #[arg(long, hide = true, requires = "config_dir", value_enum)]
+    pub restore_audio_on_removal: Option<service_tasks::AudioRecovery>,
     /// Directory for host-side timing records (overrides `BUTTERPOLLO_TIMING_RECORD`
     /// when started through an elevation wrapper that drops caller env vars).
     #[arg(long, hide = true)]
@@ -178,6 +186,11 @@ pub fn run() -> Result<()> {
         return result;
     }
     let args = Args::parse();
+    #[cfg(windows)]
+    if let (Some(kind), Some(profile)) = (args.restore_audio_on_removal, &args.config_dir) {
+        butterpollo_win_io::service::restrict_recovery_dll_search()?;
+        std::process::exit(kind.restore(profile));
+    }
     #[cfg(windows)]
     if args.tray_menu {
         std::process::exit(butterpollo_win_io::tray::run_menu()? as i32);
@@ -240,6 +253,10 @@ pub fn run() -> Result<()> {
     }
     if let (true, Some(profile)) = (args.restore_nucleus_at_console, &args.config_dir) {
         std::process::exit(service_tasks::restore_nucleus_exit_code(profile));
+    }
+    #[cfg(windows)]
+    if let (true, Some(profile)) = (args.put_windows_back, &args.config_dir) {
+        std::process::exit(service_tasks::put_windows_back_exit_code(profile));
     }
     if args.virtual_display_installed {
         std::process::exit(service_tasks::virtual_display_installed_exit_code());

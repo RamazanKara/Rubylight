@@ -1,6 +1,7 @@
 //! Real guest signalling and ICE/DTLS/SRTP media on loopback. The capture
 //! source emits a marker that can only be checked after depacketization.
 use super::*;
+use butterpollo_stream::workstation::runtime::{BrowserCommand, BrowserLink};
 use butterpollo_webrtc::{
     sdp::{VideoCodec, testing},
     test_support::Ws,
@@ -17,6 +18,7 @@ struct Browser {
     server: tokio::task::JoinHandle<()>,
     socket: Ws,
     generation: u64,
+    link: BrowserLink,
     udp: UdpSocket,
     client: Rtc,
     control: Option<ChannelId>,
@@ -42,7 +44,7 @@ impl Browser {
         assert_eq!(issued.status, StatusCode::OK);
         let exchange = web(
             s, "/work/auth",
-            Some(json!({"code":issued.json()["issued"]["token"], "device_name":"Video peer", "requested_role":role})),
+            Some(json!({"code":issued.json()["issued"]["token"], "device_name":"Video peer", "requested_role":role, "public_key":browser_key()})),
             None,
         ).await;
         assert_eq!(exchange.status, StatusCode::OK);
@@ -58,15 +60,18 @@ impl Browser {
             "Origin: https://localhost\r\nSec-WebSocket-Protocol: rubylight.work.v1\r\n",
         )
         .await;
-        socket
-            .send(
-                json!({"version":2, "type":"work-authenticate", "grant_token":grant["grant_token"],
+        sign_in_browser(
+            &mut socket,
+            json!({"version":2, "type":"work-authenticate", "grant_token":grant["grant_token"],
             "generation":grant["generation"],"role":role}),
-            )
-            .await;
-        let generation = socket.expect("work-authenticated").await["generation"]
-            .as_u64()
-            .unwrap();
+        )
+        .await;
+        let auth = socket.expect("work-authenticated").await;
+        let generation = auth["generation"].as_u64().unwrap();
+        let link = BrowserLink {
+            visit: auth["visit"].as_u64().unwrap(),
+            connection: auth["connection"].as_u64().unwrap(),
+        };
         socket.send(json!({"version":2, "type":"work-attach","generation":generation,"presentation_id":"apps"})).await;
         let offer = loop {
             let msg = socket.next().await.expect("Work media offer");
@@ -90,6 +95,7 @@ impl Browser {
             server,
             socket,
             generation,
+            link,
             udp,
             client,
             control: None,
@@ -253,6 +259,21 @@ async fn approved_browser_controller_receives_srtp_on_its_fresh_holder_and_relea
     assert!(browser.frame_after(first).await > first);
     assert_eq!(source.opened(), 1);
     assert_eq!(services.admitted.lock().unwrap().len(), 2);
+    // The test socket doesn't automatically answer Ping. A media connection alone
+    // must not mark the controller online until the first matching reply.
+    assert_eq!(
+        status_json(&s, &s.connection).await["controller"]["away"],
+        true
+    );
+    s.host()
+        .work_runtime
+        .get()
+        .unwrap()
+        .browser(s.host(), BrowserCommand::Heartbeat(browser.link))
+        .unwrap();
+    let controller = &status_json(&s, &s.connection).await["controller"];
+    assert_eq!(controller["device"], "Video peer");
+    assert!(controller.get("away").is_none());
     let old = post_json(
         &s,
         &s.connection,

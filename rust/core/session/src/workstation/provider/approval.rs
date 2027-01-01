@@ -7,12 +7,14 @@ use super::{
     WorkstationProvider,
 };
 use std::{
+    collections::BTreeMap,
+    sync::Mutex,
     sync::{
         Arc, Weak,
         atomic::{AtomicU8, Ordering},
     },
     task::Poll,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 mod text;
@@ -82,13 +84,100 @@ pub(super) fn matches(issued: Option<&Issued>, answer: Option<&LocalApproval>) -
 pub struct ApprovalRequest {
     question: String,
     body: String,
+    persistent: bool,
+    device: Option<String>,
     ticket: Weak<Answer>,
     reservation: Weak<()>,
+}
+
+#[test]
+fn desktop_permission_requires_a_live_local_choice_and_safe_label() {
+    use std::sync::atomic::AtomicBool;
+    let id = "1234abcd".repeat(8);
+    let never = |_| panic!("a stream or an unsafe label cannot prompt");
+    assert!(!confirm_desktop("Tablet", &id, false, || false, never));
+    assert!(!confirm_desktop("Bad\nName", &id, false, || true, never));
+    let ask =
+        |show: fn(ApprovalRequest) -> bool| confirm_desktop("Tablet", &id, false, || true, show);
+    assert!(!ask(|_| false));
+    assert!(ask(|prompt| {
+        assert!(prompt.persistent());
+        assert!(prompt.body().contains("Tablet"));
+        assert!(prompt.body().contains("any program"));
+        prompt.allow_once();
+        true
+    }));
+    let idle = Arc::new(AtomicBool::new(true));
+    let watch = idle.clone();
+    let approve = |prompt: ApprovalRequest| {
+        prompt.allow_once();
+        idle.store(false, Ordering::Release);
+        true
+    };
+    let available = move || watch.load(Ordering::Acquire);
+    assert!(!confirm_desktop("Tablet", &id, false, available, approve));
+}
+
+#[test]
+fn desktop_permission_decline_cools_only_the_same_device_for_a_minute() {
+    let now = Instant::now();
+    let id = "feed0123".repeat(8);
+    let deny = |request: ApprovalRequest| {
+        request.decline();
+        true
+    };
+    assert!(!confirm_desktop("Tablet", &id, false, || true, deny));
+    let never = |_| panic!("asked twice");
+    assert!(!confirm_desktop("Renamed", &id, false, || true, never));
+    assert!(cooling_down(&id, now + Duration::from_secs(59)));
+    assert!(!recently_declined(&format!("feed0123{}", "a".repeat(56))));
+    assert!(!cooling_down(&id, Instant::now() + Duration::from_secs(60)));
 }
 
 /// A distinct, single-use physical-console decision. It cannot satisfy a
 /// paired-device admission or be converted to a coordinator approval.
 pub fn confirm_browser(
+    available: impl Fn() -> bool + Send + Sync + 'static,
+    show: impl FnOnce(ApprovalRequest) -> bool,
+) -> bool {
+    confirm("Allow this browser to control Work once?",
+        "A browser with the current Work invitation is asking to take control of your private applications. Allow only if you just requested this.".into(),
+        None, available, show)
+}
+
+/// A browser with the console open cannot approve a persistent device permission.
+pub fn confirm_desktop(
+    name: &str,
+    id: &str,
+    duplicate: bool,
+    available: impl Fn() -> bool + Send + Sync + 'static,
+    show: impl FnOnce(ApprovalRequest) -> bool,
+) -> bool {
+    if !text::safe_label(name) || id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return false;
+    }
+    let label = if duplicate {
+        let warning = "Another device has the same name. Check the ID.";
+        format!("{name}\n{warning}")
+    } else {
+        name.to_owned()
+    };
+    confirm(
+        "Save control of the whole second desktop?",
+        format!(
+            "Paired device · ID {short}\n{label}\n\nIt can start any program under your Windows account. This lasts until you remove it in Second desktop. Save only if you requested it.",
+            short = &id[..8]
+        ),
+        Some(id),
+        available,
+        show,
+    )
+}
+
+fn confirm(
+    question: &str,
+    body: String,
+    device: Option<&str>,
     available: impl Fn() -> bool + Send + Sync + 'static,
     show: impl FnOnce(ApprovalRequest) -> bool,
 ) -> bool {
@@ -98,12 +187,15 @@ pub fn confirm_browser(
         until: Instant::now() + std::time::Duration::from_secs(20),
         available: Box::new(available),
     });
-    let request=ApprovalRequest{
-        question:"Allow this browser to control Work once?".into(),
-        body:"A browser with the current Work invitation is asking to take control of your private applications. Allow only if you just requested this.".into(),
-        ticket:Arc::downgrade(&ticket),reservation:Arc::downgrade(&open),
+    let request = ApprovalRequest {
+        question: question.into(),
+        body,
+        persistent: device.is_some(),
+        device: device.map(str::to_owned),
+        ticket: Arc::downgrade(&ticket),
+        reservation: Arc::downgrade(&open),
     };
-    if !ticket.current() || !show(request) {
+    if !ticket.current() || request.cooling_down() || !show(request) {
         return false;
     }
     while ticket.current() && ticket.state.load(Ordering::Acquire) == WAITING {
@@ -112,7 +204,45 @@ pub fn confirm_browser(
     ticket.current() && ticket.state.load(Ordering::Acquire) == ALLOWED
 }
 
+// Shared by persistent permission changes and paired admission. Keep the
+// complete pairing identity, never the short ID or an editable device name.
+static DECLINED: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
+
+fn cooling_down(id: &str, now: Instant) -> bool {
+    DECLINED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(id)
+        .is_some_and(|until| *until > now)
+}
+
+pub fn recently_declined(id: &str) -> bool {
+    cooling_down(id, Instant::now())
+}
+
 impl ApprovalRequest {
+    pub fn cooling_down(&self) -> bool {
+        self.device.as_deref().is_some_and(recently_declined)
+    }
+
+    /// Only an explicit local No, Escape or close counts, not cancellation
+    /// by the caller or an unavailable console.
+    pub fn decline(&self) {
+        if let Some(id) = &self.device {
+            let now = Instant::now();
+            let mut denied = DECLINED.lock().unwrap_or_else(|e| e.into_inner());
+            denied.retain(|_, until| *until > now);
+            denied.insert(id.clone(), now + Duration::from_secs(60));
+        }
+        if let Some(ticket) = self.ticket.upgrade() {
+            ticket.state.store(DENIED, Ordering::Release);
+        }
+    }
+
+    pub fn persistent(&self) -> bool {
+        self.persistent
+    }
+
     pub fn question(&self) -> &str {
         &self.question
     }
@@ -274,6 +404,8 @@ impl<P: WorkstationProvider> Coordinator<P> {
         let request = ApprovalRequest {
             question,
             body,
+            persistent: false,
+            device: Some(access.device_key().to_owned()),
             ticket: issued.ticket.clone(),
             reservation: Arc::downgrade(&issued.open),
         };

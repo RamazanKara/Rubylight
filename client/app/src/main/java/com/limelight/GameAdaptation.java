@@ -104,8 +104,7 @@ final class GameAdaptation {
             }
             game.decoderRenderer.setStreamBitrateKbps(game.currentBitrate == 0 ? game.prefConfig.bitrate : game.currentBitrate);
             game.streamConnection.tellSlowerGames();
-            long timing = game.timingReport == null ? 0 : NightjarSessionJni.timingGeneration();
-            game.decoderRenderer.setTimingGeneration(timing);
+            long timing = game.timingReport == null ? 0 : NightjarSessionJni.activeTimingGeneration;
             if (game.timingReport != null) game.timingReport.tick();
             if (game.foreground && !game.hostActionInProgress) {
                 // A hanging decoder holds the locks this sample reads for seconds: never on the main thread.

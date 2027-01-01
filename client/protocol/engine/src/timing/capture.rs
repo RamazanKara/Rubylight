@@ -33,12 +33,17 @@ pub struct Sample {
 pub struct Tap {
     active: AtomicU64,
     reset: AtomicU64,
+    on_change: OnceLock<Arc<dyn Fn(u64) + Send + Sync>>,
     exchanges: OnceLock<ConcurrentQueue<(u64, ClockSyncReply, u64)>>,
     lost: AtomicU32,
     pictures: OnceLock<ConcurrentQueue<(u64, Sample)>>,
     seconds: OnceLock<ConcurrentQueue<(u64, Second)>>,
 }
 impl Tap {
+    /// Registers a callback fired off media threads whenever the armed generation changes.
+    pub fn set_on_change(&self, cb: Arc<dyn Fn(u64) + Send + Sync>) {
+        let _ = self.on_change.set(cb);
+    }
     pub(super) fn arm(&self, id: u64) {
         let q = self.pictures.get_or_init(|| ConcurrentQueue::bounded(2048));
         let s = self.seconds.get_or_init(|| ConcurrentQueue::bounded(8));
@@ -48,9 +53,16 @@ impl Tap {
         while s.pop().is_ok() {}
         self.lost.store(0, Relaxed);
         self.active.store(id, Release);
+        if let Some(cb) = self.on_change.get() {
+            cb(id);
+        }
     }
     pub(super) fn disarm(&self, id: u64) {
-        let _ = self.active.compare_exchange(id, 0, AcqRel, Acquire);
+        if self.active.compare_exchange(id, 0, AcqRel, Acquire).is_ok()
+            && let Some(cb) = self.on_change.get()
+        {
+            cb(0);
+        }
     }
     #[cfg(test)]
     pub(super) fn allocated(&self) -> bool {

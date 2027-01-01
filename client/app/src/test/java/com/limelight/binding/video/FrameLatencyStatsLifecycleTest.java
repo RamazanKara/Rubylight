@@ -19,6 +19,16 @@ import static org.junit.Assert.*;
  */
 public class FrameLatencyStatsLifecycleTest {
     @Test
+    public void timingGenerationFollowsRustArmImmediatelyWithoutOneSecondPoll() {
+        com.limelight.nvstream.jni.NightjarSessionJni.onTimingGeneration(0);
+        assertEquals(0L, FrameLatencyStats.activeTimingGeneration());
+        com.limelight.nvstream.jni.NightjarSessionJni.onTimingGeneration(77L);
+        assertEquals(77L, FrameLatencyStats.activeTimingGeneration());
+        com.limelight.nvstream.jni.NightjarSessionJni.onTimingGeneration(0L);
+        assertEquals(0L, FrameLatencyStats.activeTimingGeneration());
+    }
+
+    @Test
     public void supportedThousandFpsStreamKeepsFramesUntilTheCallbackTimeout() {
         FrameLatencyStats stats = new FrameLatencyStats(true);
         for (int i = 1; i <= 8000; i++) {

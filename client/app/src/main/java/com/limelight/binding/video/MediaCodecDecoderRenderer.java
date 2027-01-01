@@ -549,7 +549,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     public HdrPolicy.Metadata getHdrMetadataState() { return HdrPolicy.metadata(currentHdrMetadata); }
     public HdrDisplayDiagnostics.StaticMetadataState getHdrStaticMetadataState() { return hdrStaticMetadataState.get(); }
     public void setTimingGeneration(long token) {
-        frameLatencyStats.timingGeneration = token;
+        com.limelight.nvstream.jni.NightjarSessionJni.onTimingGeneration(token);
     }
 
     public void sampleHdrDisplay(Display display, android.view.Window window) { hdrDisplayDiagnostics.sample(display, window); }

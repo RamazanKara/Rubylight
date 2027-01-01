@@ -90,6 +90,7 @@ public final class TimingReport {
         this(activity, ControlCenterCards.television(activity), true);
         new Thread(() -> {
             if (closed) return;
+            NightjarSessionJni.onTimingGeneration(NightjarSessionJni.timingGeneration());
             if (client == null) {
                 NightjarSessionJni.timingReport("local", null);
                 return;

@@ -6,6 +6,11 @@
 package com.limelight.nvstream.jni;
 
 public final class NightjarSessionJni {
+    /** Active timing report generation, pushed by Rust on arm/disarm so the very next frame records. */
+    public static volatile long activeTimingGeneration;
+    public static void onTimingGeneration(long token) {
+        activeTimingGeneration = token;
+    }
     /** Local report snapshot or command. Network work stays on the session worker. */
     public static native long timingGeneration();
     public static native void timingFrame(long token, int wire, long receiveNs, long enqueueNs,

@@ -713,6 +713,18 @@ fn timing_report_interrupted_upload_retries_three_times_then_saves_device_only()
 }
 
 #[test]
+fn timing_report_tap_notifies_generation_immediately_on_arm_and_disarm() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let copy = seen.clone();
+    let tap = Tap::default();
+    tap.set_on_change(Arc::new(move |token| copy.lock().unwrap().push(token)));
+    tap.arm(77);
+    assert_eq!(*seen.lock().unwrap(), vec![77]);
+    tap.disarm(77);
+    assert_eq!(*seen.lock().unwrap(), vec![77, 0]);
+}
+
+#[test]
 fn timing_report_pre_start_frame_stays_in_first_segment() {
     let base = 10_000_000;
     let mut paired = Window::new(base);

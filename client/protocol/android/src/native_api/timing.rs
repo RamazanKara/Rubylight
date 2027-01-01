@@ -17,10 +17,11 @@ pub(super) fn connect(client: &HostClient) -> String {
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarSessionJni_timingReport(
     mut env: JNIEnv,
-    _: JClass,
+    class: JClass,
     command: JString,
     cache: JString,
 ) -> jstring {
+    bind_generation_callback(&mut env, &class);
     let reply = (|| {
         let report = engine::with_session(None, |s| Some(s.timing(tap())))?;
         let command = string(&mut env, &command)?;
@@ -66,8 +67,30 @@ use std::sync::{Arc, OnceLock};
 // One foreground Android decoder. No session mutex, JNI object construction,
 // string conversion or lookup in the decoder and presentation callbacks.
 static TAP: OnceLock<Arc<Tap>> = OnceLock::new();
+static CALLBACK: OnceLock<(jni::JavaVM, jni::objects::GlobalRef)> = OnceLock::new();
 fn tap() -> &'static Arc<Tap> {
     TAP.get_or_init(Default::default)
+}
+fn bind_generation_callback(env: &mut JNIEnv, class: &JClass) {
+    if CALLBACK.get().is_some() {
+        return;
+    }
+    if let (Ok(vm), Ok(global)) = (env.get_java_vm(), env.new_global_ref(class))
+        && CALLBACK.set((vm, global)).is_ok()
+    {
+        tap().set_on_change(Arc::new(|token| {
+            if let Some((vm, cls)) = CALLBACK.get()
+                && let Ok(mut env) = vm.attach_current_thread()
+            {
+                let _ = env.call_static_method(
+                    <&JClass>::from(cls.as_obj()),
+                    "onTimingGeneration",
+                    "(J)V",
+                    &[jni::objects::JValue::Long(token as jlong)],
+                );
+            }
+        }));
+    }
 }
 pub(crate) fn exchange(client: u64, host_in: u64, host_out: u64, recv: u64) {
     if let Some(tap) = TAP.get()
@@ -84,10 +107,11 @@ pub(crate) fn exchange(client: u64, host_in: u64, host_out: u64, recv: u64) {
 }
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarSessionJni_timingGeneration(
-    _: JNIEnv,
-    _: JClass,
+    mut env: JNIEnv,
+    class: JClass,
 ) -> jlong {
-    TAP.get().map_or(0, |t| t.generation() as jlong)
+    bind_generation_callback(&mut env, &class);
+    tap().generation() as jlong
 }
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarSessionJni_timingFrame(

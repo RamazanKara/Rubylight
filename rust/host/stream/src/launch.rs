@@ -101,7 +101,7 @@ pub trait DeviceProtocol {
         launch: &Launch,
         control: Option<Control>,
         ticket: Self::Ticket,
-    ) -> Self::Started;
+    ) -> Result<Self::Started>;
     fn log_parameters(&self, _launch: &Launch, _resume: bool, _mode: &str) {}
     fn reply(&self, outcome: DeviceOutcome<Self::Started>) -> Self::Reply;
 }
@@ -488,7 +488,9 @@ pub fn start_stream<P: DeviceProtocol>(
             let lost = h.device_guests.place_lost(id, &launch.client);
             return Err(LaunchRefusal::Guest(lost).into());
         }
-        let response = protocol.started(&h, &launch, control, ticket);
+        // Continue here rolls back under this turn. Without it a newer
+        // launch could already own the claim and the prepared GPU devices.
+        let response = protocol.started(&h, &launch, control, ticket)?;
         if !resume
             && control.is_none()
             && !joins_running

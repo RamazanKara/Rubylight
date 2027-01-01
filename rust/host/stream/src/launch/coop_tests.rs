@@ -247,7 +247,9 @@ impl DeviceProtocol for AnyDevice {
     fn prepare(&self, _: &Shared, _: &Launch) -> Result<()> {
         Ok(())
     }
-    fn started(&self, _: &Shared, _: &Launch, _: Option<Control>, (): ()) {}
+    fn started(&self, _: &Shared, _: &Launch, _: Option<Control>, (): ()) -> Result<()> {
+        Ok(())
+    }
     fn reply(&self, outcome: DeviceOutcome<()>) -> WebRtcLaunchError {
         match outcome {
             DeviceOutcome::Stream {

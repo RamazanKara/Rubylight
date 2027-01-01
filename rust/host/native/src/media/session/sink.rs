@@ -139,6 +139,11 @@ impl Sink for Active {
                 .is_some_and(|active| std::ptr::eq(active.as_ref(), self))
         {
             link.output.end_stream();
+            if self.session.get().is_none() {
+                // Refused at the last PLAY gate. No track ever started.
+                *link.active.lock().unwrap() = None;
+                return;
+            }
             for track in state
                 .answer
                 .tracks

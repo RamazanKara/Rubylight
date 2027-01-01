@@ -639,3 +639,60 @@ async fn native_stream_listener_shutdown_stops_even_a_parked_session() {
     .await;
     drain.await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_stream_failed_start_gives_back_the_claim_without_ending_unstarted_tracks() {
+    let f = Fixture::new();
+    let client = f.client(u32::MAX);
+    f.host
+        .set_reconnect_fixture(Arc::new(reconnect_harness::Fixture {
+            ffmpeg_directory_unknown: AtomicBool::new(true),
+            ..Default::default()
+        }));
+    let (app, listener) = desktop(&f);
+    f.host.current_app.lock().unwrap().as_mut().unwrap().owner = "previous".into();
+    let mut peer = Peer::new(&f, listener.endpoint.local_addr().unwrap()).await;
+    f.host.continue_here(&client).unwrap();
+    assert!(f.host.claimed_by(&client.uuid));
+    let refused = peer.call(method::LAUNCH, 1, launch(app.id())).await;
+    assert_ne!(refused.status, 200);
+    assert!(!f.host.claim_live());
+    assert_eq!(
+        f.host.current_app.lock().unwrap().as_ref().unwrap().owner,
+        "previous"
+    );
+    assert!(f.host.sessions.lock().unwrap().idle());
+
+    // A refusal even later, between registration and session creation.
+    let service = &listener.service;
+    let hub = service.hub.as_ref().unwrap();
+    let link = hub
+        .routes
+        .lock()
+        .unwrap()
+        .peers
+        .values()
+        .find_map(|p| p.upgrade())
+        .unwrap();
+    let answer = Answer {
+        plan: launch(app.id()).plan,
+        ..Default::default()
+    };
+    let (active, _) = service
+        .sessions
+        .begin(service, [1; 32], &link, answer, 256)
+        .unwrap();
+    let media = service.pipeline.as_ref().unwrap();
+    media.register_native("refused", active);
+    media.remove_native("refused", true);
+    let mut bytes = vec![];
+    assert!(
+        tokio::time::timeout(
+            Duration::from_millis(100),
+            peer.urgent.read_record(&mut bytes)
+        )
+        .await
+        .is_err()
+    );
+    listener.shutdown().await;
+}

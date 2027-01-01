@@ -9,7 +9,8 @@ use butterpollo_session::{
 use butterpollo_stream::stream::reconnect_harness::{Harness, until};
 use nightjar_core::http::{
     Availability, EntryKind, Feature, FileError, FolderAccess, HostClient, PowerError, Reason,
-    Refusal, TransferCancel, transfers::Problem,
+    Refusal, TransferCancel,
+    transfers::{Problem, State, Transfers},
 };
 use rubylight_native_api::feature;
 use std::{
@@ -230,6 +231,65 @@ async fn nightjar_transfers_files_and_reads_each_refusal() -> Result<()> {
         (403, "forbidden")
     );
     assert!(!folder.0.join("later.txt").exists() && !folder.0.join("big.bin").exists());
+    Ok(())
+}
+
+/// Several files at once, as one drop onto a stream brings them: Nightjar's list sends one after
+/// the other, so the host refuses none as busy, and each arrives whole under a name of its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nightjar_sends_several_files_in_turn() -> Result<()> {
+    let folder = Folder::new()?;
+    let h = Harness::configured_with(
+        10_000,
+        1,
+        &folder.setting(),
+        Some(butterpollo_web::native_api::router()),
+    )
+    .await?;
+    let client = device(&h, u32::MAX, &[])?;
+    let big: Vec<u8> = (0..700_001u32)
+        .map(|i| (i.wrapping_mul(31) >> 3) as u8)
+        .collect();
+    // Two folders may each hold a file of the same name.
+    let sent = [
+        ("a.bin", &big[..]),
+        ("empty.txt", b""),
+        ("a.bin", b"another"),
+    ];
+    let mut list = Transfers::new();
+    let ids: Vec<u64> = sent
+        .iter()
+        .map(|(name, bytes)| list.queue_upload(name, bytes.len() as u64))
+        .collect();
+    loop {
+        let started = list.start_next();
+        let [start] = started.as_slice() else {
+            assert!(started.is_empty(), "one at a time: {started:?}");
+            break;
+        };
+        let (_, bytes) = sent[ids.iter().position(|id| *id == start.id).unwrap()];
+        let answer = client.upload_file(
+            &start.name,
+            &mut &bytes[..],
+            start.size,
+            &mut |_, _| {},
+            &start.cancel,
+        );
+        list.finish_upload(start.id, answer);
+    }
+    for (id, (name, bytes)) in ids.iter().zip([
+        ("a.bin", sent[0].1),
+        ("empty.txt", b""),
+        ("a (1).bin", b"another"),
+    ]) {
+        let state = &list.get(*id).expect("listed").state;
+        assert!(
+            matches!(state, State::Done { name: kept, .. } if kept == name),
+            "{state:?}"
+        );
+        assert_eq!(std::fs::read(folder.0.join(name))?, bytes);
+    }
+    assert_eq!(names(&folder.0)?, ["a (1).bin", "a.bin", "empty.txt"]);
     Ok(())
 }
 

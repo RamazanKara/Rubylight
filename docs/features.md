@@ -164,7 +164,7 @@ Each of these needs its permission on the device. The clipboard comes with **Eve
 
 - **Clipboard.** Text copied on either side is sent to the other as you copy it, and images can be copied in both directions. In Nightjar, turn on **Clipboard sync**, which is off by default ([Configuration](configuration.md#clipboard-files-and-usb)).
 - **Shared folders.** Folders you share with a device can be browsed and downloaded from, and with a write grant uploaded to ([Configuration](configuration.md#shared-folders)).
-- **File transfer** (off by default). Devices send files to the PC and fetch them back, into the signed-in user's `Downloads\Rubylight` or a folder you choose, paced while a stream runs ([Configuration](configuration.md#file-transfer)).
+- **File transfer** (off by default). Devices send files to the PC and fetch them back, into the signed-in user's `Downloads\Rubylight` or a folder you choose, paced while a stream runs ([Configuration](configuration.md#file-transfer)). In Nightjar on Windows, Linux and Mac, drop files onto the stream's window to send them ([Files](../client/docs/sharing.md#files)).
 - **USB devices.** A wheel, a joystick or a drive plugged into the client works on the PC during a stream. Press **Set up** once, in the console or in Nightjar; the traffic stays inside the stream's TLS connection ([USB devices](usb-forwarding.md)).
 
 ## Browsers and TVs

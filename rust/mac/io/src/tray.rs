@@ -2,6 +2,10 @@
 use anyhow::{Result, ensure};
 pub use butterpollo_session::tray::{Action, status};
 use butterpollo_session::tray::{Icon, QuitGame};
+use objc2_core_graphics::{
+    CGDirectDisplayID, CGDisplayChangeSummaryFlags, CGDisplayRegisterReconfigurationCallback,
+    CGError,
+};
 use serde_json::{Value, json};
 pub use status::WorkStatus;
 use std::{
@@ -11,7 +15,11 @@ use std::{
         unix::net::UnixStream,
     },
     path::PathBuf,
-    sync::{Mutex, mpsc},
+    sync::{
+        Mutex, Once,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
     time::Instant,
 };
 pub const PAGE_ENTER_PIN: &str = "/devices?pair=pin";
@@ -19,6 +27,36 @@ pub const PAGE_PAIR_QR: &str = "/devices?pair=qr";
 pub const PAGE_BACKUP: &str = "/troubleshoot#backup";
 pub const PAGE_HOME: &str = "/";
 pub const PAGE_UPDATES: &str = "/settings/pc#updates";
+
+static DISPLAY_CHANGES: AtomicU64 = AtomicU64::new(0);
+
+extern "C-unwind" fn display_reconfigured(
+    _: CGDirectDisplayID,
+    flags: CGDisplayChangeSummaryFlags,
+    _: *mut std::ffi::c_void,
+) {
+    // CoreGraphics calls back before and after the change. Only publish the final layout.
+    if !flags.contains(CGDisplayChangeSummaryFlags::BeginConfigurationFlag) {
+        DISPLAY_CHANGES.fetch_add(1, Ordering::Release);
+    }
+}
+
+pub fn display_changes() -> u64 {
+    static REGISTER: Once = Once::new();
+    REGISTER.call_once(|| {
+        // SAFETY: the callback and its counter live for the process. It never uses the context.
+        let result = unsafe {
+            CGDisplayRegisterReconfigurationCallback(
+                Some(display_reconfigured),
+                std::ptr::null_mut(),
+            )
+        };
+        if result != CGError::Success {
+            tracing::warn!(?result, "Could not register for display changes");
+        }
+    });
+    DISPLAY_CHANGES.load(Ordering::Acquire)
+}
 
 static MENU: Mutex<Option<mpsc::Sender<Value>>> = Mutex::new(None);
 pub fn bundled() -> bool {
@@ -221,6 +259,26 @@ fn console_url(port: u16, page: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn display_changes_count_completed_reconfigurations_only() {
+        let before = DISPLAY_CHANGES.load(Ordering::Acquire);
+        display_reconfigured(
+            1,
+            CGDisplayChangeSummaryFlags::BeginConfigurationFlag,
+            std::ptr::null_mut(),
+        );
+        assert_eq!(DISPLAY_CHANGES.load(Ordering::Acquire), before);
+        display_reconfigured(
+            1,
+            CGDisplayChangeSummaryFlags::SetModeFlag,
+            std::ptr::null_mut(),
+        );
+        assert_eq!(
+            DISPLAY_CHANGES.load(Ordering::Acquire),
+            before.wrapping_add(1)
+        );
+    }
+
     #[test]
     fn launcher_opens_the_configured_local_console() {
         assert_eq!(

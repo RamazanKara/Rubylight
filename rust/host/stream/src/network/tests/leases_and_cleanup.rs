@@ -491,7 +491,10 @@ fn native_play_lease_requires_bound_matching_port_and_protects_other_hosts() {
         (legacy_default.clone(), guest_default.clone())
     );
     // Mismatched port is never forwarded.
-    assert_eq!(mappings(&config, default_ports, Some(12345)), legacy_default);
+    assert_eq!(
+        mappings(&config, default_ports, Some(12345)),
+        legacy_default
+    );
 
     // Bound matching Play UDP 47984 appends UDP 47984; browser guest leases stay untouched.
     let bound_default = vec![

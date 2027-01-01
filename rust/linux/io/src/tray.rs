@@ -30,6 +30,15 @@ pub use shared::{set_live_bitrate, show_app, show_problem, show_update, show_wor
 pub use status::WorkStatus;
 use status::{Item, Status};
 
+/// An unavailable compositor must differ from a connected desktop with no outputs.
+fn display_revision(generation: Option<u64>) -> u64 {
+    generation.map_or(0, |value| value.wrapping_add(1))
+}
+
+pub fn display_changes() -> u64 {
+    display_revision(rubylight_linux_desktop::output_generation())
+}
+
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 const ITEM_PATH: &str = "/StatusNotifierItem";
 const MENU_PATH: &str = "/MenuBar";
@@ -567,6 +576,12 @@ pub fn open_web_page(port: u16, page: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn display_changes_distinguish_an_empty_desktop_from_a_disconnected_one() {
+        assert_ne!(display_revision(None), display_revision(Some(0)));
+        assert_ne!(display_revision(Some(0)), display_revision(Some(1)));
+    }
 
     #[test]
     fn menu_ids_name_the_lines_shown() {

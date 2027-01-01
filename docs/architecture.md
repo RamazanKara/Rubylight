@@ -86,7 +86,8 @@ HEVC keyframes carry static mastering data. An encoder must return a picture bef
 host publishes its profile. AV1 needs a complete sequence header in the bitstream.
 
 The bounded rate controller processes one picture at a time. High pixel rates, low
-bitrates above 60 Hz and advanced HEVC profiles use two pictures in flight. The host asks
+bitrates above 60 Hz and advanced HEVC profiles use two pictures in flight. HEVC at 4K and up
+to 60 fps uses the bounded one in the media engine's faster mode, if macOS has it. The host asks
 VideoToolbox for a one-second HEVC rate limit after a pause. A driver may still
 overshoot when motion resumes. Recovery requests a keyframe. The browser throughput
 estimate uses short 1440p encodes while idle and caches the result by chip and macOS build.

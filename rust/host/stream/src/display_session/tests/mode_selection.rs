@@ -613,28 +613,6 @@ fn reconnect_preserves_retained_fractional_limiter_rate_and_detects_framegen_mis
     drop(preparation);
 }
 
-/// What the notice about a game's slow display mode compares with: the rate Windows showed when
-/// the host set it, of the stream's own virtual display only.
-#[test]
-fn a_stream_knows_the_refresh_the_host_gave_its_own_virtual_display() {
-    use super::super::test_support::{retained_on, stream_on_monitor};
-    let f = crate::state::test_support::Fixture::new();
-    let config = f.host.config.read().unwrap().clone();
-    let given = |display: &Ready, hz: u32| {
-        display.note_hdr_switch(None, false, Ok((2560, 1440, hz * 1000, false)));
-        display.given_refresh()
-    };
-    let own = retained_on(&f.host, &config, "own", false);
-    assert_eq!(own.given_refresh(), None, "nobody could read it yet");
-    // Asked for 120 Hz, Windows kept it at 60.
-    assert_eq!(given(&own, 60), Some(Rate(60_000)));
-    assert_eq!(given(&own, 120), Some(Rate(120_000)));
-    let joined = retained_on(&f.host, &config, "another's", true);
-    assert_eq!(given(&joined, 60), None);
-    let monitor = stream_on_monitor(&f.host, &config, "monitor", false);
-    assert_eq!(given(&monitor.display, 60), None);
-}
-
 #[cfg(target_os = "linux")]
 #[test]
 fn preparation_waits_for_a_named_physical_connector_with_default_settings() {

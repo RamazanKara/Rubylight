@@ -1,7 +1,7 @@
 //! Session display mode reporting and user-facing display warnings.
 use super::{AppliedMode, RequestedMode};
 use anyhow::Result;
-use butterpollo_media_policy::{display_swap_chain::Decision, framegen::Rate};
+use butterpollo_media_policy::display_swap_chain::Decision;
 use butterpollo_session::session::Warnings;
 use std::sync::{Arc, Mutex};
 
@@ -283,16 +283,6 @@ impl ModeReport {
         state.last = Some(actual.map_err(|error| format!("{error:#}")));
         state.report();
     }
-    /// The refresh Windows showed when the host last set the display's mode.
-    pub(super) fn given_refresh(&self) -> Option<Rate> {
-        let state = self.0.lock().unwrap();
-        state
-            .last
-            .as_ref()?
-            .as_ref()
-            .ok()
-            .map(|actual| Rate(actual.2))
-    }
     pub(super) fn attach(&self, warnings: Arc<Warnings>) {
         let mut state = self.0.lock().unwrap();
         state.warnings = warnings;
@@ -336,6 +326,7 @@ impl ModeReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use butterpollo_media_policy::framegen::Rate;
 
     #[test]
     fn hdr_recovery_clears_fallback_latch_and_warning_without_restamping_stale_sdr() {

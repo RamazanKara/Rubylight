@@ -207,6 +207,7 @@
     gap: var(--space-2);
   }
   .agent-actions-details {
+    container-type: inline-size;
     border-top: 1px solid var(--agent-active-rim);
     padding-top: var(--space-2);
   }
@@ -244,5 +245,25 @@
   }
   .agent-action-outcome {
     font-weight: var(--weight-medium);
+  }
+  /* The name and the outcome on one line, when and what below: beside them, the words would get one letter per line. */
+  @container (max-width: 560px) {
+    .agent-action-row {
+      grid-template: 'tool tool outcome' 'time summary summary' / auto minmax(0, 1fr) auto;
+      gap: 0 var(--space-2);
+    }
+    .agent-action-tool {
+      grid-area: tool;
+      overflow-wrap: anywhere;
+    }
+    .agent-action-outcome {
+      grid-area: outcome;
+    }
+    .agent-action-time {
+      grid-area: time;
+    }
+    .agent-action-summary {
+      grid-area: summary;
+    }
   }
 </style>

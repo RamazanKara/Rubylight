@@ -5522,7 +5522,6 @@
 "The stream was stopped.": "串流已停止。",
 "The stream's display {value} disappeared and did not return within {value2} s; showing the primary display until it returns. A game or Windows changed the display layout; reconnect if the picture does not return.": "串流的顯示器 {value} 已消失，且未在 {value2} 秒內恢復；在此期間會顯示主要顯示器。遊戲或 Windows 變更了顯示器配置；如果畫面沒有恢復，請重新連線。",
 "The stream's encoder thread waited on the graphics driver for seconds. This is how an encoder hang starts.": "串流的編碼器執行緒等待顯示卡驅動程式達數秒之久。編碼器停止回應就是這樣開始的。",
-"The streamed display runs at only {hz} Hz, as a game in fullscreen can set it, so the picture can stutter every few seconds: choose borderless instead of fullscreen in the game, or Windows Graphics Capture under Capture method in this app's settings.": "正在串流的顯示器僅以 {hz} Hz 執行（全螢幕遊戲可能會這樣設定），因此畫面可能每隔幾秒卡頓一次：請在遊戲中選擇無邊框模式而非全螢幕，或在此應用程式設定的「擷取方式」中選擇 Windows Graphics Capture。",
 "The supervised child session is running.": "受監控的子工作階段正在執行。",
 "The system’s Gamescope": "系統的 Gamescope",
 "The test event failed": "測試事件失敗",

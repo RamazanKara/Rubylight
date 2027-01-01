@@ -31,6 +31,7 @@ class RemoteCheck(unittest.TestCase):
                                '-Tasks', 'rl-test-no-such-task-*'],
                               capture_output=True, text=True, timeout=60)
 
+    @unittest.skipUnless(os.name == 'nt', 'the script asks Windows for its scheduled tasks')
     def test_a_busy_machine_is_refused_before_any_task_exists(self):
         with tempfile.TemporaryDirectory() as directory:
             locks = pathlib.Path(directory)

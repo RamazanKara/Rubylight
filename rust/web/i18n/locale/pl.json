@@ -5522,7 +5522,6 @@
 "The stream was stopped.": "Strumień został zatrzymany.",
 "The stream's display {value} disappeared and did not return within {value2} s; showing the primary display until it returns. A game or Windows changed the display layout; reconnect if the picture does not return.": "Ekran strumienia {value} zniknął i nie wrócił w ciągu {value2} s; do jego powrotu widać ekran główny. Gra lub Windows zmieniły układ ekranów; połącz się ponownie, jeśli obraz nie wróci.",
 "The stream's encoder thread waited on the graphics driver for seconds. This is how an encoder hang starts.": "Wątek kodera strumienia czekał na sterownik grafiki kilka sekund. Tak zaczyna się zawieszenie kodera.",
-"The streamed display runs at only {hz} Hz, as a game in fullscreen can set it, so the picture can stutter every few seconds: choose borderless instead of fullscreen in the game, or Windows Graphics Capture under Capture method in this app's settings.": "Strumieniowany ekran działa tylko z częstotliwością {hz} Hz, jaką może ustawić gra na pełnym ekranie, więc obraz może co kilka sekund się przycinać: wybierz w grze tryb bez ramek zamiast pełnego ekranu albo Windows Graphics Capture w opcji „Metoda przechwytywania” w ustawieniach tej aplikacji.",
 "The supervised child session is running.": "Nadzorowana sesja podrzędna działa.",
 "The system’s Gamescope": "Gamescope z systemu",
 "The test event failed": "Zdarzenie testowe nie powiodło się",

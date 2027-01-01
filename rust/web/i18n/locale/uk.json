@@ -5522,7 +5522,6 @@
 "The stream was stopped.": "Трансляцію зупинено.",
 "The stream's display {value} disappeared and did not return within {value2} s; showing the primary display until it returns. A game or Windows changed the display layout; reconnect if the picture does not return.": "Дисплей трансляції {value} зник і не повернувся за {value2} с; поки що показується основний дисплей. Гра або Windows змінили розташування дисплеїв; підключіться знову, якщо зображення не повернеться.",
 "The stream's encoder thread waited on the graphics driver for seconds. This is how an encoder hang starts.": "Потік кодувальника кілька секунд чекав на драйвер відеокарти. Так починається зависання кодувальника.",
-"The streamed display runs at only {hz} Hz, as a game in fullscreen can set it, so the picture can stutter every few seconds: choose borderless instead of fullscreen in the game, or Windows Graphics Capture under Capture method in this app's settings.": "Екран, що транслюється, працює лише на {hz} Гц — таку частоту може задати гра в повноекранному режимі, — тому зображення може смикатися кожні кілька секунд: виберіть у грі режим без рамки замість повноекранного або Windows Graphics Capture у пункті «Спосіб захоплення» в налаштуваннях цієї програми.",
 "The supervised child session is running.": "Контрольований дочірній сеанс працює.",
 "The system’s Gamescope": "Системний Gamescope",
 "The test event failed": "Пробна подія не вдалася",

@@ -12,6 +12,7 @@ Apple silicon Mac running macOS 13 Ventura or later. Sign in to your Mac before 
 | A virtual display in your device's own size and refresh rate, sharp at 200% if you like, with optional black screens on the Mac | Hiding a physical screen that is itself being streamed |
 | System or game sound in stereo, with optional speaker mute | Surround and client microphone |
 | Keyboard, mouse and scrolling, also on the lock screen | Pen and touch as such: they move the mouse |
+| Your device's keyboard opens when a text field on the Mac gets the focus | |
 | Controllers, with [one more app](#controllers) | Forwarding USB devices, controller speakers |
 | Steam, Epic, GOG, Heroic and local games in the library | Work |
 | Browser play, clips, instant replay and manual pause and play | Browser surround sound |
@@ -55,6 +56,9 @@ Only devices you pair can receive a stream. Choose **Review permissions** in the
   sound. You can set up the host and pair without it, but you need it to stream.
 - **Accessibility** lets paired devices use your keyboard and mouse, including opening apps
   and changing files. Choose **Watch only** to keep picture and sound without granting control.
+  With it Rubylight also sees which text field has the focus, so your device can open its keyboard.
+  If you turn on sending the text around the cursor, Rubylight never reads it in password fields,
+  in terminals, while a program uses secure keyboard entry, or while the Mac is locked.
   If both keyboard and mouse are off, Rubylight skips this step.
 
 The buttons open **System Settings → Privacy & Security**. Turn on Rubylight in the relevant list.

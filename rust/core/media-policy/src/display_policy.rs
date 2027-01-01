@@ -259,54 +259,6 @@ fn report_mode_with(
     }
 }
 
-/// Notices a virtual display that a game in exclusive fullscreen holds at the stream's own rate
-/// or below. Windows gives the display driver one picture per refresh, so game and display then
-/// drift against each other and dozens of pictures get lost at every crossing (#460).
-#[derive(Debug, Default)]
-pub struct HeldDisplay {
-    readings: u8,
-    shown: bool,
-}
-
-impl HeldDisplay {
-    /// Two in a row: a game that starts or ends changes the mode for a moment.
-    const READINGS: u8 = 2;
-
-    /// One look, every five seconds. `pushed`: the pictures come from the display driver.
-    /// `given`: the refresh the host gave the display itself, if it is the stream's own. Without
-    /// one, or where that was the stream's rate already, no game can be blamed for it.
-    pub fn look(
-        &mut self,
-        warnings: &(impl crate::WarningSink + ?Sized),
-        pushed: bool,
-        given: Option<u32>,
-        shown: Option<u32>,
-        stream_rate: u32,
-    ) {
-        // Below 1.1 refreshes per picture a crossing lasts for seconds.
-        let slow = |rate: u32| u64::from(rate) * 10 < u64::from(stream_rate) * 11;
-        let held = match (given, shown) {
-            (Some(given), Some(shown)) if pushed => (!slow(given) && slow(shown)).then_some(shown),
-            // The display could not be read: neither better nor worse.
-            (Some(_), None) if pushed => return,
-            _ => None,
-        };
-        let Some(shown) = held else {
-            self.readings = 0;
-            if std::mem::take(&mut self.shown) {
-                warnings.clear("display_held");
-            }
-            return;
-        };
-        self.readings = self.readings.saturating_add(1);
-        if self.readings >= Self::READINGS && !self.shown {
-            self.shown = true;
-            let hz = shown.saturating_add(500) / 1000;
-            warnings.set("display_held", &format!("The streamed display runs at only {hz} Hz, as a game in fullscreen can set it, so the picture can stutter every few seconds: choose borderless instead of fullscreen in the game, or Windows Graphics Capture under Capture method in this app's settings."));
-        }
-    }
-}
-
 /// Preserve libdisplaydevice's UUIDv5 identity, including its UTF-16 byte order
 /// and removal of the unstable parent portion of Windows' instance ID.
 pub fn legacy_device_id(path: &str, instance: Option<&str>, edid: &[u8]) -> String {

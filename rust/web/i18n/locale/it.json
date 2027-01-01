@@ -5522,7 +5522,6 @@
 "The stream was stopped.": "Lo stream è stato interrotto.",
 "The stream's display {value} disappeared and did not return within {value2} s; showing the primary display until it returns. A game or Windows changed the display layout; reconnect if the picture does not return.": "Lo schermo {value} dello stream è scomparso e non è tornato entro {value2} s; nel frattempo vedi lo schermo principale. Un gioco o Windows ha cambiato la disposizione degli schermi; riconnettiti se l’immagine non torna.",
 "The stream's encoder thread waited on the graphics driver for seconds. This is how an encoder hang starts.": "Il thread dell’encoder dello stream ha aspettato per secondi il driver grafico. È così che inizia un blocco dell’encoder.",
-"The streamed display runs at only {hz} Hz, as a game in fullscreen can set it, so the picture can stutter every few seconds: choose borderless instead of fullscreen in the game, or Windows Graphics Capture under Capture method in this app's settings.": "Lo schermo trasmesso funziona a soli {hz} Hz, come può impostarlo un gioco a schermo intero, quindi l’immagine può andare a scatti ogni pochi secondi: nel gioco scegli la modalità senza bordi invece dello schermo intero, oppure Windows Graphics Capture in «Metodo di acquisizione» nelle impostazioni di questa app.",
 "The supervised child session is running.": "La sessione secondaria controllata è in esecuzione.",
 "The system’s Gamescope": "Il Gamescope di sistema",
 "The test event failed": "Evento di prova non riuscito",

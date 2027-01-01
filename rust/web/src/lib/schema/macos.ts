@@ -21,7 +21,7 @@ const offered = new Set([
   'lan_encryption_mode', 'wan_encryption_mode', 'ping_timeout',
   'virtual_display_mode', 'dd_virtual_display_scale', 'privacy_curtain_mode', 'privacy_curtain_required', 'output_name', 'hevc_mode', 'av1_mode', 'max_bitrate', 'bitrate_adaptation', 'fec_percentage',
   'stream_audio', 'audio_capture_mode', 'play_audio_on_pc', 'audio_night_mode',
-  'keyboard', 'mouse', 'high_resolution_scrolling',
+  'keyboard', 'keyboard_follows_focus', 'text_input_surrounding_text', 'mouse', 'high_resolution_scrolling',
   'controller', 'forward_rumble', 'back_button_timeout', 'guide_button_chord',
   'clipboard_image', 'clipboard_image_max_mb',
   'file_transfer', 'file_transfer_dir', 'file_transfer_max_mb', 'shared_folders',

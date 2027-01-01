@@ -2,11 +2,20 @@
 # Build dependencies in a disposable distribution container.
 set -euo pipefail
 . /etc/os-release
+# A mirror that is away for a moment must not fail the build.
+again() {
+    for pause in 10 30 60; do
+        "$@" && return
+        echo "trying again in $pause seconds: ${*:1:4}" >&2
+        sleep "$pause"
+    done
+    "$@"
+}
 case $ID in
     ubuntu|debian)
         export DEBIAN_FRONTEND=noninteractive
-        apt-get -o Acquire::Retries=3 update
-        apt-get install -y --no-install-recommends build-essential patchelf ca-certificates git curl \
+        again apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update
+        again apt-get install -y --no-install-recommends build-essential patchelf ca-certificates git curl \
             meson ninja-build pkg-config cmake glslang-tools libvulkan-dev wayland-protocols \
             libwayland-dev libwayland-bin libpipewire-0.3-dev libei-dev libeis-dev libinput-dev \
             libdecor-0-dev libdrm-dev libxkbcommon-dev libpixman-1-dev libseat-dev libudev-dev \
@@ -17,7 +26,7 @@ case $ID in
             libsdl2-dev libavif-dev python3-mako python3-jinja2 zstd
         ;;
     arch)
-        pacman -Syu --noconfirm --needed base-devel patchelf git curl meson ninja cmake glslang \
+        again pacman -Syu --noconfirm --needed base-devel patchelf git curl meson ninja cmake glslang \
             vulkan-headers vulkan-icd-loader wayland wayland-protocols pipewire libei libinput \
             libdecor libdrm libxkbcommon pixman seatd systemd libcap luajit hwdata libx11 \
             libxcomposite libxdamage libxcursor libxxf86vm libxtst libxres libxmu libxi \
@@ -36,9 +45,12 @@ case $ID in
             'pkgconfig(xcb-xfixes)' 'pkgconfig(libffi)' 'pkgconfig(expat)' 'pkgconfig(libxml-2.0)'
             'pkgconfig(sdl2)' 'pkgconfig(libavif)')
         if [[ $ID == fedora ]]; then
-            dnf -y install "${deps[@]}" glslang vulkan-headers python3-mako python3-jinja2
+            again dnf -y install "${deps[@]}" glslang vulkan-headers python3-mako python3-jinja2
         else
-            zypper --non-interactive --gpg-auto-import-keys install --no-recommends \
+            # Nothing comes from these two, and zypper fails when one of them is away.
+            zypper --non-interactive modifyrepo --disable repo-non-oss repo-openh264
+            again zypper --non-interactive --gpg-auto-import-keys refresh
+            again zypper --non-interactive install --no-recommends \
                 "${deps[@]/ninja-build/ninja}" glslang-devel vulkan-headers curl python3-Mako python3-Jinja2
         fi
         ;;

@@ -21,6 +21,7 @@ pub fn offered(h: &Shared, config: &Config) -> Offered {
             stream_dvr: true,
             guests_changed: true,
             quick_suspend: quick_suspend(config),
+            text_input: text_input(h, config),
             ..Offered::default()
         };
     }
@@ -73,7 +74,6 @@ fn what_a_mac_has(offered: Offered) -> Offered {
         surround_714: false,
         party_audio: false,
         party_audio_stream: false,
-        text_input: false,
         keyboard_layout: false,
         pen_barrel_roll: false,
         cursor_shape: false,
@@ -709,6 +709,20 @@ mod tests {
             assert!(features.contains(&feature::STREAM_DVR));
             assert_eq!(features.contains(&feature::QUICK_SUSPEND), enabled);
             assert_eq!(features.contains(&feature::PAUSE_AND_PLAY), enabled);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_mac_offers_its_text_fields_while_the_keyboard_and_the_setting_are_on() {
+        let f = crate::state::test_support::Fixture::new();
+        for (config, offers) in [
+            ("", true),
+            ("keyboard_follows_focus = disabled\n", false),
+            ("keyboard = disabled\n", false),
+        ] {
+            let config = Config::parse(config).unwrap();
+            assert_eq!(offered(&f.host, &config).text_input, offers);
         }
     }
 

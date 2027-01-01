@@ -378,7 +378,60 @@ fn low_latency_control_is_kept_to_what_it_can_carry() {
     assert_eq!(control(1920, 1080, 120), Control::Streaming);
     assert_eq!(control(2560, 1440, 60), Control::Bounded);
     assert_eq!(control(2560, 1440, 120), Control::Streaming);
-    assert_eq!(control(3840, 2160, 60), Control::Streaming);
+    assert_eq!(control(3840, 2160, 60), Control::Bounded);
+    assert_eq!(control(3840, 2160, 120), Control::Streaming);
+}
+
+/// What low-latency control was not measured with stays as it was: 4K in H.264 and AV1, 10 bits
+/// and 4:4:4.
+#[test]
+fn only_plain_hevc_gets_low_latency_control_at_4k() {
+    let plan = |codec, sdr_10bit, yuv444, hdr| {
+        let config = Negotiated {
+            sdr_10bit,
+            yuv444,
+            hdr,
+            ..stream(codec, 3840, 2160)
+        };
+        Plan::new(&config, &Config::default()).unwrap()
+    };
+    assert!(plan(1, false, false, false).throughput());
+    for (codec, ten_bit, yuv444, hdr) in [
+        (0, false, false, false),
+        (2, false, false, false),
+        (1, true, false, false),
+        (1, false, true, false),
+        (1, true, false, true),
+    ] {
+        let plan = plan(codec, ten_bit, yuv444, hdr);
+        assert_eq!(plan.control, Control::Streaming);
+        assert!(!plan.throughput());
+    }
+}
+
+/// Low-latency control took over 16 ms for a 4K picture where macOS refused the faster mode.
+#[test]
+fn without_the_faster_mode_4k_keeps_the_ordinary_control() {
+    let plan = |width, height| Plan::new(&stream(1, width, height), &Config::default()).unwrap();
+    let refused = |plan: &Plan| {
+        anyhow::ensure!(!plan.throughput(), "no such setting");
+        Ok(plan.control)
+    };
+    let (used, opened) = session_for(plan(3840, 2160), refused).unwrap();
+    assert_eq!(
+        (used.control, opened),
+        (Control::Streaming, Control::Streaming)
+    );
+    let (used, opened) = session_for(plan(2560, 1440), refused).unwrap();
+    assert_eq!((used.control, opened), (Control::Bounded, Control::Bounded));
+    // Any other failure stays one, and is not tried a second time.
+    let tries = std::cell::Cell::new(0);
+    let fails = |_: &Plan| -> Result<()> {
+        tries.set(tries.get() + 1);
+        anyhow::bail!("no encoder")
+    };
+    assert!(session_for(plan(2560, 1440), fails).is_err());
+    assert_eq!(tries.get(), 1);
 }
 
 #[test]

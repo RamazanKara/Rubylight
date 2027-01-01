@@ -1179,14 +1179,6 @@ impl Ready {
         self.live_retime_gen.load(Ordering::Acquire)
     }
 
-    /// The refresh the host last gave this stream's own virtual display, as Windows showed it
-    /// right after: also the one it kept where Windows refused another. A monitor's, or that of
-    /// a display the stream joined, is not its own. Waits for no display (#460).
-    pub fn given_refresh(&self) -> Option<Rate> {
-        let own = self.virtual_mode && !self.joined;
-        own.then(|| self.mode_report.given_refresh()).flatten()
-    }
-
     /// Retime this stream's exclusively owned virtual display in place during a
     /// live FPS change, going through the virtual display lease so missing
     /// driver modes are offered, `VirtualDisplay` mode state stays synchronized,

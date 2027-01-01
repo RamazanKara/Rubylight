@@ -5522,7 +5522,6 @@
 "The stream was stopped.": "Yayın durduruldu.",
 "The stream's display {value} disappeared and did not return within {value2} s; showing the primary display until it returns. A game or Windows changed the display layout; reconnect if the picture does not return.": "Yayının {value} ekranı kayboldu ve {value2} sn içinde geri gelmedi; gelene kadar birincil ekran gösteriliyor. Bir oyun veya Windows ekran düzenini değiştirdi; görüntü gelmezse yeniden bağlanın.",
 "The stream's encoder thread waited on the graphics driver for seconds. This is how an encoder hang starts.": "Yayının kodlayıcı iş parçacığı grafik sürücüsünü saniyelerce bekledi. Kodlayıcı takılmaları böyle başlar.",
-"The streamed display runs at only {hz} Hz, as a game in fullscreen can set it, so the picture can stutter every few seconds: choose borderless instead of fullscreen in the game, or Windows Graphics Capture under Capture method in this app's settings.": "Yayınlanan ekran yalnızca {hz} Hz’de çalışıyor (tam ekran bir oyun bunu ayarlayabilir), bu yüzden görüntü birkaç saniyede bir takılabilir: oyunda tam ekran yerine kenarlıksız modu veya bu uygulamanın ayarlarındaki “Yakalama yöntemi” altında Windows Graphics Capture’ı seçin.",
 "The supervised child session is running.": "Gözetilen alt oturum çalışıyor.",
 "The system’s Gamescope": "Sistemdeki Gamescope",
 "The test event failed": "Test olayı başarısız",

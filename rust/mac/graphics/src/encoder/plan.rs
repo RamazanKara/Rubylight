@@ -45,6 +45,10 @@ pub(super) enum Control {
 /// at a time: about 500 million pixels a second. Beyond this many it has too little time in
 /// reserve for slower chips and busy moments. H.264 at 4K120 got no picture out of it at all.
 const BOUNDED_PIXELS_PER_SECOND: u64 = 300_000_000;
+/// The same for HEVC up to 60 fps, where [`Plan::throughput`] makes it faster: 9 to 10 ms for
+/// 3840x2160 on an M5. There the ordinary control went from 9 to 20 ms and more within a minute of
+/// short movements, rests and a film.
+const FAST_BOUNDED_PIXELS_PER_SECOND: u64 = 500_000_000;
 
 /// Low-latency control leaves the media engine fast from this size on.
 const STAYS_FAST: u32 = 1920 * 1080;
@@ -158,7 +162,12 @@ impl Plan {
             control: if codec != Codec::Av1
                 && !stream.ten_bit()
                 && !stream.yuv444
-                && pixels <= BOUNDED_PIXELS_PER_SECOND
+                && pixels
+                    <= if codec == Codec::Hevc && rate_millihz <= 60_000 {
+                        FAST_BOUNDED_PIXELS_PER_SECOND
+                    } else {
+                        BOUNDED_PIXELS_PER_SECOND
+                    }
                 && !(rate_millihz > 60_000
                     && (stream.bitrate_kbps < 20_000 || pixels >= 240_000_000))
             {
@@ -171,6 +180,13 @@ impl Plan {
 
     pub fn fps(&self) -> f64 {
         f64::from(self.rate_millihz) / 1000.
+    }
+
+    /// Whether low-latency control needs the media engine's faster mode to keep up.
+    pub fn throughput(&self) -> bool {
+        self.control == Control::Bounded
+            && u64::from(self.width) * u64::from(self.height) * u64::from(self.rate_millihz) / 1000
+                > BOUNDED_PIXELS_PER_SECOND
     }
 
     /// The rate to expect so that macOS does not slow the media engine down three seconds into the

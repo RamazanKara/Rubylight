@@ -5522,7 +5522,6 @@
 "The stream was stopped.": "스트림이 중지되었습니다.",
 "The stream's display {value} disappeared and did not return within {value2} s; showing the primary display until it returns. A game or Windows changed the display layout; reconnect if the picture does not return.": "스트림의 디스플레이 {value}이(가) 사라졌고 {value2}초 안에 돌아오지 않았습니다. 돌아올 때까지 주 디스플레이를 표시합니다. 게임이나 Windows가 디스플레이 배치를 바꾸었습니다. 화면이 돌아오지 않으면 다시 연결하세요.",
 "The stream's encoder thread waited on the graphics driver for seconds. This is how an encoder hang starts.": "스트림의 인코더 스레드가 그래픽 드라이버를 몇 초 동안 기다렸습니다. 인코더 멈춤은 이렇게 시작됩니다.",
-"The streamed display runs at only {hz} Hz, as a game in fullscreen can set it, so the picture can stutter every few seconds: choose borderless instead of fullscreen in the game, or Windows Graphics Capture under Capture method in this app's settings.": "스트리밍 중인 디스플레이가 {hz}Hz로만 동작하고 있어(전체 화면 게임이 이렇게 설정할 수 있음) 몇 초마다 화면이 끊길 수 있습니다. 게임에서 전체 화면 대신 테두리 없는 모드를 선택하거나, 이 앱 설정의 ‘캡처 방식’에서 Windows Graphics Capture를 선택하세요.",
 "The supervised child session is running.": "관리되는 하위 세션이 실행 중입니다.",
 "The system’s Gamescope": "시스템의 Gamescope",
 "The test event failed": "테스트 이벤트에 실패했습니다",

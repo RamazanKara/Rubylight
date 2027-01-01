@@ -5522,7 +5522,6 @@
 "The stream was stopped.": "Stream đã bị dừng.",
 "The stream's display {value} disappeared and did not return within {value2} s; showing the primary display until it returns. A game or Windows changed the display layout; reconnect if the picture does not return.": "Màn hình {value} của stream đã biến mất và không trở lại trong {value2} giây; trong lúc chờ, stream hiện màn hình chính. Một trò chơi hoặc Windows đã đổi cách sắp xếp màn hình; hãy kết nối lại nếu hình không trở lại.",
 "The stream's encoder thread waited on the graphics driver for seconds. This is how an encoder hang starts.": "Luồng mã hóa của stream phải chờ trình điều khiển đồ họa nhiều giây. Bộ mã hóa thường bắt đầu treo như vậy.",
-"The streamed display runs at only {hz} Hz, as a game in fullscreen can set it, so the picture can stutter every few seconds: choose borderless instead of fullscreen in the game, or Windows Graphics Capture under Capture method in this app's settings.": "Màn hình đang được stream chỉ chạy ở {hz} Hz, mức mà một trò chơi toàn màn hình có thể tự đặt, nên hình có thể bị giật sau mỗi vài giây: hãy chọn chế độ không viền thay cho toàn màn hình trong trò chơi, hoặc chọn Windows Graphics Capture ở mục “Cách thu hình” trong cài đặt của ứng dụng này.",
 "The supervised child session is running.": "Phiên con được giám sát đang chạy.",
 "The system’s Gamescope": "Gamescope của hệ thống",
 "The test event failed": "Sự kiện thử thất bại",

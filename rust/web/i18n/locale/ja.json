@@ -5522,7 +5522,6 @@
 "The stream was stopped.": "ストリームは停止されました。",
 "The stream's display {value} disappeared and did not return within {value2} s; showing the primary display until it returns. A game or Windows changed the display layout; reconnect if the picture does not return.": "ストリームのディスプレイ {value} がなくなり、{value2} 秒以内に戻りませんでした。戻るまでメインディスプレイを表示します。ゲームまたは Windows がディスプレイの配置を変えました。映像が戻らない場合は接続し直してください。",
 "The stream's encoder thread waited on the graphics driver for seconds. This is how an encoder hang starts.": "ストリームのエンコーダースレッドが、グラフィックスドライバーを数秒間待ちました。エンコーダーが応答しなくなる前兆です。",
-"The streamed display runs at only {hz} Hz, as a game in fullscreen can set it, so the picture can stutter every few seconds: choose borderless instead of fullscreen in the game, or Windows Graphics Capture under Capture method in this app's settings.": "ストリーム中のディスプレイが {hz} Hz でしか動作していません（全画面のゲームがこの値に設定することがあります）。そのため数秒ごとに映像がカクつくことがあります。ゲームで全画面ではなくボーダーレスを選ぶか、このアプリの設定の「キャプチャ方式」で Windows Graphics Capture を選んでください。",
 "The supervised child session is running.": "監視対象の子セッションが動作しています。",
 "The system’s Gamescope": "システムの Gamescope",
 "The test event failed": "テストイベントに失敗しました",

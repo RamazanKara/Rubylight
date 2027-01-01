@@ -3,12 +3,13 @@
 //! desktop changes for about half a minute and is then restored.
 //!
 //! 1. A virtual display that Windows leaves off is switched on by the host,
-//!    and the other displays keep their modes and positions.
+//!    and the other displays keep their modes and positions. The report names
+//!    each step that changed them.
 //! 2. Two more virtual displays stand in for TVs in duplicate mode, as in
 //!    issue #4, and a stream's virtual display still comes up.
 //! 3. A saved layout with that clone group is restored after the group was
 //!    broken up.
-use super::topology::{Recall, activate_target};
+use super::topology::{Recall, activate_target, exactly_or_adjusted};
 use super::*;
 use serde_json::{Value, json};
 
@@ -51,7 +52,8 @@ fn cloned(a: &str, b: &str) -> Result<bool> {
         .any(|group| group.iter().any(|id| id == a) && group.iter().any(|id| id == b)))
 }
 
-/// What Windows does when a layout it saved leaves the display off.
+/// What Windows does when a layout it saved leaves the display off. Asked for
+/// exactly: allowed to change modes, Windows slowed a 120 Hz monitor to 60 Hz here.
 fn switch_off(target: &Monitor) -> Result<()> {
     let active = Topology::query()?;
     let on: Vec<_> = active
@@ -63,17 +65,54 @@ fn switch_off(target: &Monitor) -> Result<()> {
     let (on, modes) = super::hotplug::referenced_modes(&on, &active.modes)?;
     // SAFETY: `referenced_modes` keeps only the modes referenced by `on` and remaps indices,
     // remaining valid throughout the synchronous SetDisplayConfig call.
-    check(unsafe {
-        SetDisplayConfig(
-            Some(&on),
-            Some(&modes),
-            SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES,
-        )
-    })
+    check(exactly_or_adjusted(&mut |flags| unsafe {
+        SetDisplayConfig(Some(&on), Some(&modes), flags)
+    }))
+}
+
+/// The other displays before the test display came and after each step.
+struct Steps {
+    before: Vec<Timing>,
+    created: Vec<Timing>,
+    switched_off: Vec<Timing>,
+    switched_on: Vec<Timing>,
+}
+
+impl Steps {
+    /// Judged is the host's own step, from the moment a stream starts it: with the
+    /// display off. A monitor the test itself slowed before that could hide a fault.
+    fn check(&self, on: bool, kept_timings: Option<bool>) -> Value {
+        let modes = |timings: &[Timing]| -> Vec<_> {
+            timings
+                .iter()
+                .map(|t| (t.0.clone(), t.1, t.2, t.3))
+                .collect()
+        };
+        let unchanged = self.switched_on == self.switched_off;
+        let fair = modes(&self.switched_off) == modes(&self.created);
+        let changed_by: Vec<_> = [
+            ("create", &self.before, &self.created),
+            ("switch_off", &self.created, &self.switched_off),
+            ("switch_on", &self.switched_off, &self.switched_on),
+        ]
+        .into_iter()
+        .filter(|(_, before, after)| before != after)
+        .map(|(step, before, after)| json!({"step": step, "before": before, "after": after}))
+        .collect();
+        json!({
+            "passed": on && unchanged && fair,
+            "switched_on": on,
+            "kept_timings": kept_timings,
+            "other_displays_unchanged": unchanged,
+            "switch_off_kept_modes": fair,
+            "changed_by": changed_by,
+        })
+    }
 }
 
 /// The check and the test display's device, which disappears asynchronously.
 fn switch_on() -> Result<(Value, String)> {
+    let before = timings(|_| false)?;
     let display = VirtualDisplay::create("butterpollo-self-test-a", 1280, 720, 60)?;
     let target = display
         .resolved_target
@@ -83,26 +122,22 @@ fn switch_on() -> Result<(Value, String)> {
     // while it is off on some systems.
     let routes = display.routes()?;
     let ours = |m: &Monitor| routes.contains(&(m.adapter, m.target));
-    let before = timings(ours)?;
+    let created = timings(ours)?;
     switch_off(&target)?;
     anyhow::ensure!(
         !monitors()?.iter().any(ours),
         "the virtual display stayed on after switching it off"
     );
+    let switched_off = timings(ours)?;
     let kept_timings = activate_target(&routes, Recall::Keep)?;
     let on = monitors()?.iter().any(ours);
-    let after = timings(ours)?;
-    let unchanged = after == before;
-    let mut check = json!({
-        "passed": on && unchanged,
-        "switched_on": on,
-        "kept_timings": kept_timings,
-        "other_displays_unchanged": unchanged,
-    });
-    if !unchanged {
-        check["timings"] = json!({"before": before, "after": after});
-    }
-    Ok((check, target.device_id))
+    let steps = Steps {
+        before,
+        created,
+        switched_off,
+        switched_on: timings(ours)?,
+    };
+    Ok((steps.check(on, kept_timings), target.device_id))
 }
 
 /// Displays standing in for TVs; they stay, with their heartbeats, until this is dropped.
@@ -284,4 +319,70 @@ pub fn run(report: &std::path::Path) -> Result<bool> {
     });
     std::fs::write(report, serde_json::to_vec_pretty(&document)?)?;
     Ok(passed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn beside(hz: u32, x: i32) -> Vec<Timing> {
+        vec![
+            ("main".into(), 2560, 1440, 240, 0, 0),
+            ("second".into(), 1920, 1080, hz, x, 0),
+        ]
+    }
+
+    #[test]
+    fn the_report_names_the_step_that_changed_another_monitor() {
+        let run = |[before, created, switched_off, switched_on]: [Vec<Timing>; 4]| {
+            let steps = Steps {
+                before,
+                created,
+                switched_off,
+                switched_on,
+            };
+            let check = steps.check(true, Some(true));
+            let by = check["changed_by"].as_array().unwrap();
+            let by: Vec<_> = by.iter().map(|c| c["step"].as_str().unwrap()).collect();
+            let unchanged = check["other_displays_unchanged"] == true;
+            (check["passed"] == true, unchanged, by.join(" "))
+        };
+        let (fast, slow) = (|| beside(120, 2560), || beside(60, 2560));
+        let moved = || beside(120, 3840);
+        let result = |passed, unchanged, by: &str| (passed, unchanged, by.to_owned());
+        assert_eq!(
+            run([fast(), fast(), fast(), fast()]),
+            result(true, true, "")
+        );
+        // The host's step: a player's monitor would change with a stream.
+        for changed in [slow(), moved()] {
+            assert_eq!(
+                run([fast(), fast(), fast(), changed]),
+                result(false, false, "switch_on")
+            );
+        }
+        // The test slowed it: nothing the host did, and nothing proven either.
+        assert_eq!(
+            run([fast(), fast(), slow(), slow()]),
+            result(false, true, "switch_off")
+        );
+        // Windows makes room for the display as it comes and takes it back as it goes.
+        assert_eq!(
+            run([fast(), moved(), fast(), fast()]),
+            result(true, true, "create switch_off")
+        );
+    }
+
+    #[test]
+    #[ignore = "creates a virtual display and switches it off and on"]
+    fn native_switching_the_display_on_changes_no_other_monitor() -> Result<()> {
+        let original = Snapshot::capture()?;
+        let check = switch_on();
+        std::thread::sleep(Duration::from_secs(2));
+        original.restore()?;
+        let (check, _) = check?;
+        println!("{check:#}");
+        assert_eq!(check["passed"], true);
+        Ok(())
+    }
 }

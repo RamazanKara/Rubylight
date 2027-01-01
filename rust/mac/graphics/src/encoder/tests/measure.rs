@@ -256,3 +256,220 @@ fn measure_motion() {
         }
     }
 }
+
+/// A page of covers that moves by a row, rests, and moves on, as when choosing a film.
+#[test]
+#[ignore = "a measurement"]
+fn measure_scrolling() {
+    let _alone = alone();
+    for (width, height, fps) in [(3840, 2160, 60), (2560, 1440, 60), (1920, 1080, 60)] {
+        scrolling(width, height, fps);
+    }
+}
+
+fn scrolling(width: u32, height: u32, fps: u32) {
+    let hash = |a: i64, b: i64, c: i64| {
+        let mut h = (a.wrapping_mul(0x9E37_79B1)
+            ^ b.wrapping_mul(0x85EB_CA77)
+            ^ c.wrapping_mul(0xC2B2_AE3D)) as u64;
+        h = (h ^ (h >> 15)).wrapping_mul(0x2545_F491_4F6C_DD1D);
+        ((h >> 40) & 255) as f32
+    };
+    let noise = |x: f32, y: f32, c: i64| {
+        let (i, j) = (x.floor(), y.floor());
+        let (u, v) = (x - i, y - j);
+        let (i, j) = (i as i64, j as i64);
+        let top = hash(i, j, c) * (1. - u) + hash(i + 1, j, c) * u;
+        let low = hash(i, j + 1, c) * (1. - u) + hash(i + 1, j + 1, c) * u;
+        top * (1. - v) + low * v
+    };
+    let page = |offset: u32| {
+        pictures::image(width, height, |x, y| {
+            let (x, y) = (x * 3840 / width, y * 2160 / height + offset);
+            let (column, row) = (x / 1208, y / 814);
+            let (cx, cy) = (x % 1208, y % 814);
+            if cx < 1140 && cy < 642 {
+                let card = i64::from(column + row * 3);
+                let (fx, fy) = (cx as f32, cy as f32);
+                let v = noise(fx / 160., fy / 160., card) * 0.5
+                    + noise(fx / 31., fy / 31., card + 50) * 0.3
+                    + noise(fx / 5., fy / 5., card + 90) * 0.2;
+                [
+                    v as u8,
+                    (v * 0.8) as u8 + (card * 13 % 50) as u8,
+                    (255. - v) as u8,
+                ]
+            } else if cx < 900 && cy > 670 && cy < 730 && (x / 9 + cy / 11).is_multiple_of(3) {
+                [220; 3]
+            } else {
+                [15; 3]
+            }
+        })
+    };
+    let plan = Plan::new(&stream(1, width, height), &Config::default()).unwrap();
+    let mut converter = convert::Converter::new(plan).unwrap();
+    let mut images = Vec::new();
+    for step in 0..4u32 {
+        for turn in 1..=15u32 {
+            let left = 1. - turn as f32 / 15.;
+            let part = 1. - left * left;
+            let now = Instant::now();
+            let buffer = converter
+                .upload(&pictures::upload(&page(step * 814 + (part * 814.) as u32)))
+                .unwrap();
+            images.push(GpuImage::from_pixel_buffer(Device::none(), buffer, now, now).unwrap());
+        }
+    }
+    let config = Negotiated {
+        fps,
+        bitrate_kbps: 30_988,
+        ..stream(1, width, height)
+    };
+    let mut encoder = Encoder::new_gpu(&config, &images[0]).unwrap();
+    // Twice what 93 Mbps carry in the time of a picture, less the repairs, as the host works out.
+    encoder.set_frame_cap(290_000, 0);
+    let mut out = Vec::new();
+    let mut late = 0;
+    let mut wire = 0f64;
+    let mut waits = Vec::new();
+    let began = Instant::now();
+    let mut due = began;
+    let mut show = |encoder: &mut Encoder, image: &GpuImage, wait: f64| {
+        let start = due;
+        while Instant::now() < start {
+            std::thread::sleep(Duration::from_micros(300));
+        }
+        due += Duration::from_secs_f64(wait);
+        // The host passes over a picture while the last one is still being sent.
+        let now = began.elapsed().as_secs_f64();
+        if encoder.backlog() > 0 || wire - now > 1. / 60. {
+            late += 1;
+        } else {
+            encoder.encode_gpu(image, false, 0).unwrap();
+        }
+        while Instant::now() < due {
+            for made in encoder.poll().unwrap() {
+                let now = began.elapsed().as_secs_f64();
+                wire = wire.max(now) + made.bytes.len() as f64 * 1.29 * 8. / 92_964_000.;
+                waits.push((wire - now) * 1e3 + made.latency.unwrap().as_secs_f64() * 1e3);
+                out.push((
+                    made.bytes.len() / 1024,
+                    made.latency.unwrap().as_secs_f64() * 1e3,
+                    made.idr,
+                ));
+            }
+            std::thread::sleep(Duration::from_micros(300));
+        }
+    };
+    for _ in 0..4 {
+        for step in 0..4 {
+            for turn in 0..15 {
+                show(&mut encoder, &images[step * 15 + turn], 1. / 60.);
+            }
+            for _ in 0..3 {
+                show(&mut encoder, &images[step * 15 + 14], 0.4);
+            }
+        }
+    }
+    let mut sizes: Vec<_> = out.iter().map(|o| o.0).collect();
+    sizes.sort_unstable();
+    waits.sort_by(f64::total_cmp);
+    let at = |part: f64| ((sizes.len() - 1) as f64 * part) as usize;
+    println!(
+        "{height}p {:?}: {} out, {late} passed over of 240 moving, KB median {} p90 {} max {}, over 200 KB {}, encode+send ms median {:.0} p95 {:.0} max {:.0}, remade {}",
+        encoder.plan.control,
+        out.len(),
+        sizes[at(0.5)],
+        sizes[at(0.9)],
+        sizes[at(1.)],
+        sizes.iter().filter(|&&s| s > 200).count(),
+        waits[at(0.5)],
+        waits[at(0.95)],
+        waits[at(1.)],
+        encoder.reencoded_cuts()
+    );
+}
+
+/// How clear the picture is after all of it changed at once: a window of small text behind another,
+/// and a cut between two moving scenes. In dB against what went in, by pictures since the change.
+#[test]
+#[ignore = "a measurement"]
+fn measure_clarity() {
+    let _alone = alone();
+    let text = |width: u32, height: u32, page: u32| {
+        pictures::image(width, height, |x, y| {
+            let (column, row) = (x / 12, y / 24);
+            let (dot, line) = (x % 12 / 2, y % 24 / 2);
+            let glyph = (column * 31 + row * 977 + page * 7919).wrapping_mul(2_654_435_761) >> 27;
+            let mixed = (glyph * 64 + line * 8 + dot).wrapping_mul(1_274_126_177)
+                ^ glyph.wrapping_mul(83_492_791);
+            let ink = dot < 5 && (2..9).contains(&line) && glyph > 4 && (mixed >> 13) & 1 == 1;
+            if ink { [30, 30, 30] } else { [250, 250, 250] }
+        })
+    };
+    for (width, height) in [(3840u32, 2160u32), (2560, 1440), (1920, 1080)] {
+        for scene in ["text", "video"] {
+            let sources: Vec<_> = if scene == "text" {
+                (0..2).map(|page| text(width, height, page)).collect()
+            } else {
+                (0..12)
+                    .map(|turn| pictures::busy(width, height, turn % 6, turn / 6))
+                    .collect()
+            };
+            let images: Vec<_> = sources.iter().map(pictures::upload).collect();
+            let half = sources.len() / 2;
+            let pick = |turn: usize| (turn / 60 % 2) * half + turn % half;
+            let shown: Vec<_> = (0..240).map(|turn| images[pick(turn)].clone()).collect();
+            let config = Negotiated {
+                fps: 60,
+                bitrate_kbps: 30_988,
+                ..stream(1, width, height)
+            };
+            let mut encoder = Encoder::new_gpu(&config, &shown[0]).unwrap();
+            encoder.set_frame_cap(290_000, 0);
+            let out = super::size::paced(&mut encoder, &shown, 60, 240, |_| false);
+            assert_eq!(out.len(), 240);
+            let mut decoder = decode::Decoder::default();
+            let mut told = [(0., 0); 6];
+            for (turn, made) in out.iter().enumerate() {
+                let picture = decoder.decode(1, false, &made.bytes);
+                let since = turn % 60;
+                let Some(at) = [0, 1, 3, 10, 30, 59]
+                    .iter()
+                    .position(|&point| point == since)
+                    .filter(|_| turn >= 60)
+                else {
+                    continue;
+                };
+                let wrong: f64 = sources[pick(turn)]
+                    .bytes
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(&picture.luma)
+                    .step_by(7)
+                    .map(|(from, &to)| {
+                        (16. + 0.1826 * f64::from(from[2])
+                            + 0.6142 * f64::from(from[1])
+                            + 0.0620 * f64::from(from[0])
+                            - f64::from(to))
+                        .powi(2)
+                    })
+                    .sum();
+                let count = f64::from(width * height) / 7.;
+                told[at].0 += 10. * (255. * 255. / (wrong / count)).log10() / 3.;
+                told[at].1 = told[at].1.max(made.bytes.len() / 1024);
+            }
+            let text: Vec<_> = [0, 1, 3, 10, 30, 59]
+                .iter()
+                .zip(told)
+                .map(|(at, (db, kb))| format!("+{at}: {db:.1} dB {kb} KB"))
+                .collect();
+            println!(
+                "{height}p {scene}: {} | remade {}",
+                text.join(", "),
+                encoder.reencoded_cuts()
+            );
+        }
+    }
+}

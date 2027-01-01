@@ -500,12 +500,16 @@ async fn console_co_op_starts_no_stream_and_the_first_permitted_entry_launch_pla
     assert!(pending_of(&h, 0).is_none());
     let first = launch_app(&h, 1, id).await?;
     assert!(first.contains("status_code=\"200\""), "{first}");
+    let launch = pending_of(&h, 1).unwrap();
     assert_eq!(
-        pending_of(&h, 1).unwrap().nucleus,
+        launch.nucleus,
         Some(butterpollo_session::session::Seat { session, slot: 0 })
     );
     assert_eq!(h.h.nucleus.sessions()[0].held, [true, false]);
     assert_eq!(pc.started.lock().unwrap().len(), 1);
+    let canceled = h.h.sessions.lock().unwrap().pending.remove(&launch.id);
+    drop((canceled, launch));
+    assert_eq!(h.h.nucleus.sessions()[0].held, [false, false]);
     h.finish().await
 }
 

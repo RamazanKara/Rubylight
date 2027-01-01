@@ -26,6 +26,8 @@ use std::{
 
 #[derive(Default)]
 pub struct Fixture {
+    /// Optional common epoch for measuring encoded-to-callback delay over loopback.
+    pub delivery_clock: Option<Instant>,
     pub displays: Arc<AtomicUsize>,
     pub audios: Arc<AtomicUsize>,
     pub inputs: Arc<AtomicUsize>,
@@ -369,6 +371,13 @@ impl Fixture {
         self.stream_encoded(h, s, layout, audio, sender, true)
     }
 
+    fn stamp(&self, packet: &mut Vec<u8>) {
+        if let Some(clock) = self.delivery_clock {
+            // ASCII never inserts a start code into an Annex B slice.
+            packet.extend_from_slice(format!("{:016x}", clock.elapsed().as_micros()).as_bytes());
+        }
+    }
+
     fn stream_encoded(
         &self,
         h: &Shared,
@@ -388,7 +397,8 @@ impl Fixture {
             while !h.stop.load(Ordering::Acquire) && !s.stopping() {
                 require_hdr_source(s, || self.display_in_hdr(), true)?;
                 // Two 5 ms packets per tick; the payload names the layout the encoder would use.
-                let payload = audio_payload(&layout);
+                let mut payload = audio_payload(&layout);
+                self.stamp(&mut payload);
                 for _ in 0..if sound { 2 } else { 0 } {
                     AudioSink::send(&mut audio, &payload, Instant::now(), position)?;
                     position += 240;
@@ -401,7 +411,8 @@ impl Fixture {
                 }
                 let idr = s.idr.swap(false, Ordering::AcqRel) || first;
                 first = false;
-                let frame = access_unit(codec, idr);
+                let mut frame = access_unit(codec, idr);
+                self.stamp(&mut frame);
                 let started = Instant::now();
                 frames.push(butterpollo_win_graphics::encoder::Encoded {
                     framing: None,

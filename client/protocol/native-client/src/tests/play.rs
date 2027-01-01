@@ -1,4 +1,5 @@
 //! Exercise the real two-socket path, request and urgent stream. All sockets are loopback.
+mod stop;
 use super::*;
 use crate::play::{Failure, Play};
 use nightjar_engine::session::error::NativeFailure;

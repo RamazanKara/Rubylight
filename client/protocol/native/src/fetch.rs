@@ -123,7 +123,7 @@ impl Offers {
 }
 pub async fn get(connection: &Connection, key: Fetch, size: Option<u64>) -> Option<Vec<u8>> {
     let max = fetch::limit(key.kind)?;
-    if size.is_some_and(|s| s > max as u64) {
+    if size.is_some_and(|s| s == 0 || s > max as u64) {
         return None;
     }
     let request = Request {

@@ -9,8 +9,9 @@ pub(crate) use kept::{After, Kept, idle_time, learn};
 pub(crate) use tls::{io_tls_error, tls_config, tls_config_observe_server_cert, tls_error};
 use transfer::{CONTINUE_WAIT, ContinueBy, continue_elapsed};
 #[cfg(test)]
-use transfer::{PROGRESS_BYTES, Throttle, is_continue_elapsed, send_upload};
-pub(crate) use transfer::{Upload, download, download_checked, download_optional, upload};
+use transfer::{PROGRESS_BYTES, is_continue_elapsed, send_upload};
+pub use transfer::{Throttle, Upload};
+pub(crate) use transfer::{download, download_checked, download_optional, upload};
 
 use super::Error;
 use super::wire::{Reader, read_response_with_headers};
@@ -304,6 +305,7 @@ pub struct Cancel {
     cancelled: AtomicBool,
     next: AtomicU64,
     sockets: Mutex<Vec<(u64, Arc<Abort>)>>,
+    waiting: Option<Arc<Mutex<Option<std::time::Instant>>>>,
 }
 
 /// Thread-safe handle for cancelling a [`crate::http::Client`]'s pending or future requests.
@@ -330,6 +332,19 @@ impl HostClientCanceller {
 }
 
 impl Cancel {
+    pub(super) fn for_transfer(stop: &super::TransferCancel) -> Self {
+        Self {
+            waiting: Some(stop.wait_state()),
+            ..Default::default()
+        }
+    }
+
+    pub fn waiting(&self, since: Option<std::time::Instant>) {
+        if let Some(waiting) = &self.waiting {
+            *waiting.lock().unwrap() = since;
+        }
+    }
+
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
         let sockets: Vec<_> = self.sockets.lock().unwrap().drain(..).collect();
@@ -1663,8 +1678,8 @@ impl Write for DeadlineSocket {
 pub use super::upgrade::Upgraded;
 pub(crate) use super::upgrade::upgrade;
 
-#[cfg(test)]
-mod tests;
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub mod fixtures;
+#[cfg(test)]
+mod tests;

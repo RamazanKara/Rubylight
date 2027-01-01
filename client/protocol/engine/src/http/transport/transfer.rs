@@ -10,7 +10,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::time::Duration;
 
 /// A body streamed from a reader: exactly `length` bytes, announced as the Content-Length.
-pub(crate) struct Upload<'a> {
+pub struct Upload<'a> {
     pub reader: &'a mut dyn Read,
     pub length: u64,
     pub content_type: &'static str,
@@ -26,7 +26,7 @@ pub(super) const PROGRESS_BYTES: u64 = 256 * 1024;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Spaces the progress calls, so a fast link does not call into the app for every chunk.
-pub(super) struct Throttle {
+pub struct Throttle {
     total: u64,
     reported: u64,
     pub(super) at: std::time::Instant,
@@ -34,7 +34,7 @@ pub(super) struct Throttle {
 
 impl Throttle {
     /// Reports 0 of `total`.
-    pub(super) fn start(progress: &mut Progress<'_>, total: u64) -> Self {
+    pub fn start(progress: &mut Progress<'_>, total: u64) -> Self {
         progress(0, total);
         Self {
             total,
@@ -49,7 +49,7 @@ impl Throttle {
         }
     }
 
-    pub(super) fn due(&mut self, done: u64, now: std::time::Instant) -> bool {
+    pub fn due(&mut self, done: u64, now: std::time::Instant) -> bool {
         let due = done > self.reported
             && (done == self.total
                 || (done - self.reported >= PROGRESS_BYTES

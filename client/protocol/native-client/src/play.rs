@@ -332,8 +332,7 @@ impl Play {
                     .await;
                     match started {
                         Ok((open, live)) => {
-                            let _ = ready.send(Ok(live.clone()));
-                            let reason = drive(dial, open, &live, pause, requests).await;
+                            let reason = drive(dial, open, &live, pause, requests, ready).await;
                             live.current().sockets.stop();
                             let _ = live.termination.set(reason);
                         }
@@ -398,11 +397,23 @@ type Plans = tokio::sync::mpsc::Receiver<Change>;
 async fn drive(
     dial: Dial,
     mut open: Open,
-    live: &Live,
+    live: &Arc<Live>,
     mut pause: watch::Receiver<bool>,
     mut plans: Plans,
+    ready: mpsc::SyncSender<Result<Arc<Live>, Failure>>,
 ) -> i32 {
+    let mut ready = Some(ready);
     loop {
+        let files = super::file::register(
+            dial.peer.clone(),
+            true,
+            &open.endpoint,
+            &open.connection,
+            open.hello.run,
+        );
+        if let Some(ready) = ready.take() {
+            let _ = ready.send(Ok(live.clone()));
+        }
         let Ok((mut reader, mut writer)) = open.urgent.split_urgent() else {
             return error::HOST_FAILED;
         };
@@ -500,6 +511,7 @@ async fn drive(
             error = open.connection.closed() => closed(error),
             result = listen => result.map_or_else(|_| open.connection.close_reason().and_then(closed), Some),
         };
+        drop(files);
         open.sockets.stop();
         let old = live.current();
         let attachment = old.answer.attachment;

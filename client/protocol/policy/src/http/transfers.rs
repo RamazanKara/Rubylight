@@ -212,6 +212,11 @@ impl Transfer {
         }
     }
 
+    /// A stalled copy keeps its position and stays cancellable.
+    pub fn waiting_since(&self) -> Option<std::time::Instant> {
+        self.cancel.waiting_since()
+    }
+
     /// Asked to stop, and not stopped yet.
     pub fn is_cancelling(&self) -> bool {
         self.cancelling && !self.state.is_finished()

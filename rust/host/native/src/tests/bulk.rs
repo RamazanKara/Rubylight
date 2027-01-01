@@ -114,3 +114,5 @@ async fn bulk_stream_cap_per_device_cancellation_and_revoke() {
         .unwrap();
     assert!(holding[0].response().await.is_err());
 }
+
+mod copy;

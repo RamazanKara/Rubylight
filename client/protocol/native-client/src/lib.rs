@@ -1,6 +1,7 @@
 //! One paired PC page per app. Its worker owns the socket, including during the handshake.
 //! Repeated UI frames do not restart a failed or expired connection. Returning to the page does.
 
+mod file;
 pub mod media;
 pub mod play;
 mod push;
@@ -209,6 +210,7 @@ async fn run(target: Arc<Peer>, device: Identity, mut closed: oneshot::Receiver<
             target.clone(),
             revisions.clone(),
         ));
+        let _files = file::register(target.clone(), false, &endpoint, &connection, run);
         link.ready(Arc::new(Live {
             push,
             connection: connection.clone(),
@@ -307,11 +309,10 @@ async fn connect(
             "[::]:0"
         })?
     };
-    let endpoint = endpoint(socket, None, Arc::new(()))?;
+    let mut endpoint = endpoint(socket, None, Arc::new(()))?;
     let chacha = rubylight_wire::aead_media::current_target_prefers_chacha20();
-    let pending = endpoint
-        .connect_with(config, addr, &name)
-        .map_err(io::Error::other)?;
+    endpoint.set_default_client_config(config);
+    let pending = endpoint.connect(addr, &name).map_err(io::Error::other)?;
     let connection = Connection::new(pending.await?)?;
     let (urgent, reply) = greet(
         &connection,

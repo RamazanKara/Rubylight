@@ -43,7 +43,7 @@ pub(crate) fn read_final_head<R: Read + ?Sized>(reader: &mut Reader<'_, R>) -> R
 /// A response's status line and header fields.
 pub(crate) struct Head {
     pub(crate) status: u16,
-    reason: String,
+    pub(super) reason: String,
     pub(crate) headers: Vec<(String, String)>,
 }
 

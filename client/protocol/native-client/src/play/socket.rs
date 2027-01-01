@@ -156,13 +156,12 @@ pub(super) async fn open(
         ring,
         send: order.clone(),
     };
-    let endpoint = endpoint(socket.try_clone()?, None, Arc::new(hook))?;
+    let mut endpoint = endpoint(socket.try_clone()?, None, Arc::new(hook))?;
     let name = transport::tls_server_name(&peer.host, addr)
         .to_str()
         .into_owned();
-    let pending = endpoint
-        .connect_with(config, addr, &name)
-        .map_err(io::Error::other)?;
+    endpoint.set_default_client_config(config);
+    let pending = endpoint.connect(addr, &name).map_err(io::Error::other)?;
     let connection = Connection::new(pending.await?)?;
     let (urgent, hello) = greet(&connection, offer).await?;
     let suite = MediaSuite::from_cipher_mask_bit(hello.cipher).ok_or(io::ErrorKind::InvalidData)?;

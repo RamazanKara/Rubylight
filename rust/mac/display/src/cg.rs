@@ -12,7 +12,7 @@ use std::{
 };
 
 mod current;
-pub(crate) use current::current_mode;
+pub(crate) use current::{current_mode, hdr_enabled};
 
 pub type CGDirectDisplayID = u32;
 type CGError = i32;

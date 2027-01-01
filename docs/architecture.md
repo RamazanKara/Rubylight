@@ -58,7 +58,9 @@ without it streams the Mac's own screen. One thread owns them all. macOS removes
 screen output is awake. The owner holds a sleep assertion for at most ten seconds while
 waiting to start removal and reacquires it on wake. It waits up to 1.5 seconds after release
 for the display to disappear. From 3840 pixels in
-width a virtual display is at double density, because macOS halves it otherwise. macOS can bring a
+width a virtual display is at double density, because macOS halves it otherwise. It has HDR when its
+own stream asks for it: a transfer function of 1 (PQ) in its mode, checked with the window server
+afterwards. macOS can bring a
 display it remembers back at an earlier size. A helper process (`--pick-display-mode`) then picks
 the wanted one, for the reason below.
 

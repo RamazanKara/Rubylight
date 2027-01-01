@@ -36,8 +36,8 @@ pub use topology::{
 pub use virtual_display::{
     RenderAdapter, RenderResolver, VirtualDisplay, VirtualOptions, configured_render_adapter_with,
     ensure_virtual_display_available, joinable_mode, pick_display_mode, shutdown_virtual_displays,
-    virtual_display_available, virtual_display_installed, virtual_display_only_refresh,
-    virtual_display_os, virtual_display_status, windows_build,
+    virtual_display_available, virtual_display_hdr, virtual_display_installed,
+    virtual_display_only_refresh, virtual_display_os, virtual_display_status, windows_build,
 };
 
 pub(crate) use virtual_display::{

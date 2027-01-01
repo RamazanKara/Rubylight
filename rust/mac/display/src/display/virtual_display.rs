@@ -32,6 +32,10 @@ pub fn windows_build() -> Option<u32> {
 pub fn virtual_display_os() -> bool {
     platform::available()
 }
+/// Whether a virtual display can have HDR on this Mac.
+pub fn virtual_display_hdr() -> bool {
+    platform::offers_hdr()
+}
 pub fn virtual_display_only_refresh() -> Option<u32> {
     None
 }
@@ -75,6 +79,13 @@ pub(super) fn set_dense(id: &str, dense: bool) -> Result<()> {
         .find(|&key| device_id(key) == id)
         .context("the virtual display is gone")?;
     call(&owner()?, move |owner| owner.set_dense(key, dense))
+}
+
+/// Whether the display is one of this host's that has HDR.
+pub(super) fn has_hdr(id: u32) -> bool {
+    lock(&LIVE)
+        .values()
+        .any(|view| view.id == id && view.look.hdr)
 }
 
 pub(crate) fn owned_device_id(id: u32, serial: u32) -> Option<String> {
@@ -311,13 +322,14 @@ impl VirtualDisplay {
         millihertz: u32,
         options: VirtualOptions,
     ) -> Result<Self> {
-        Self::acquire(stable_id, (width, height, millihertz), options)
+        Self::acquire(stable_id, (width, height, millihertz), false, options)
             .map(|(display, _, _)| display)
     }
 
     pub(super) fn acquire(
         stable_id: &str,
         mode: Timing,
+        hdr: bool,
         options: VirtualOptions,
     ) -> Result<(Self, View, bool)> {
         anyhow::ensure!(virtual_display_available(), UNAVAILABLE);
@@ -327,7 +339,7 @@ impl VirtualDisplay {
         // Construct the public lease only if acquire succeeded. If the caller timed out, the
         // unsent lease is dropped here and its release is queued back to the owner.
         call(&tx, move |owner| {
-            let (view, attached) = owner.acquire(key, mode, &options)?;
+            let (view, attached) = owner.acquire(key, mode, hdr, &options)?;
             let lease = Arc::new(Lease {
                 tx: release_tx,
                 key,
@@ -626,10 +638,22 @@ fn live_virtual_display_common_modes() -> Result<()> {
         (5120, 2880, 60_000),
         (7680, 4320, 60_000),
     ] {
-        let shown = VirtualDisplay::create_rate("rubylight-live-common-modes", width, height, mhz);
-        println!("{width}x{height}@{mhz}: {:?}", shown.as_ref().map(|d| d.id));
-        failed += usize::from(shown.is_err());
-        drop(shown);
+        for hdr in [false, virtual_display_hdr()] {
+            let started = Instant::now();
+            let shown = VirtualDisplay::acquire(
+                "rubylight-live-common-modes",
+                (width, height, mhz),
+                hdr,
+                VirtualOptions::default(),
+            );
+            let got = shown.as_ref().map(|(_, view, _)| (view.id, view.look.hdr));
+            println!(
+                "{width}x{height}@{mhz}, HDR {hdr}: {got:?} in {:?}",
+                started.elapsed()
+            );
+            failed += usize::from(got.map_or(true, |(_, has)| has != hdr));
+            drop(shown);
+        }
     }
     let removed = shutdown_virtual_displays();
     drop(awake);

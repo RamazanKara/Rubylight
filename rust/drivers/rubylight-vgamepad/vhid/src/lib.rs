@@ -391,7 +391,9 @@ fn tick_loop() {
 
         // Complete at most one pended READ_REPORT on the 4 ms hardware cadence.
         let queue = MANUAL_QUEUE.load(Ordering::Acquire);
-        if !queue.is_null() && let Some(next) = serve_due(now_us, next_due_us, REPORT_PERIOD_US) {
+        if !queue.is_null()
+            && let Some(next) = serve_due(now_us, next_due_us, REPORT_PERIOD_US)
+        {
             // SAFETY: `MANUAL_QUEUE` stays live until `stop_ticker` joins us before teardown.
             if let Some(req) = unsafe { wdf::retrieve_next_request(queue) } {
                 let mut report = *INPUT_REPORT
@@ -495,7 +497,9 @@ unsafe extern "C" fn evt_io_device_control(
                 Err(st) => request.complete(st),
             }
         }
-        IOCTL_HID_WRITE_REPORT | IOCTL_UMDF_HID_SET_OUTPUT_REPORT => on_output_report(request, kind),
+        IOCTL_HID_WRITE_REPORT | IOCTL_UMDF_HID_SET_OUTPUT_REPORT => {
+            on_output_report(request, kind)
+        }
         IOCTL_UMDF_HID_SET_FEATURE => on_set_feature(request, kind),
         IOCTL_UMDF_HID_GET_FEATURE => on_get_feature(request, kind),
         _ => request.complete(STATUS_NOT_IMPLEMENTED),
@@ -508,9 +512,12 @@ fn on_get_string(request: Request, kind: PadKind) {
         return;
     };
     let mut ascii = [0u8; 64];
-    let Some(len) =
-        resolve_hid_string(kind, PAD_INDEX.load(Ordering::Acquire), string_id, &mut ascii)
-    else {
+    let Some(len) = resolve_hid_string(
+        kind,
+        PAD_INDEX.load(Ordering::Acquire),
+        string_id,
+        &mut ascii,
+    ) else {
         request.complete(STATUS_INVALID_PARAMETER);
         return;
     };

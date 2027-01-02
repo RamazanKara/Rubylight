@@ -512,9 +512,10 @@ impl Gamepads {
     /// arrival to preserve Xbox fallback when `usbip-win2` is unavailable (#221).
     pub fn motion_capabilities(&self, id: u16, arrival_capabilities: u16) -> u16 {
         if self.decks.contains_key(&id)
-            || self.vhid_pads.get(&id).is_some_and(|p| {
-                p.kind() == rubylight_vgamepad_proto::vhid_pad::PadKind::SteamDeck
-            })
+            || self
+                .vhid_pads
+                .get(&id)
+                .is_some_and(|p| p.kind() == rubylight_vgamepad_proto::vhid_pad::PadKind::SteamDeck)
         {
             arrival_capabilities | 0x30
         } else {
@@ -527,9 +528,10 @@ impl Gamepads {
     pub fn motion_rate_hz(&self, id: u16) -> u16 {
         if self.profiles.get(&id).copied() == Some(VHF_STEAM_CONTROLLER)
             || self.decks.contains_key(&id)
-            || self.vhid_pads.get(&id).is_some_and(|p| {
-                p.kind() == rubylight_vgamepad_proto::vhid_pad::PadKind::SteamDeck
-            })
+            || self
+                .vhid_pads
+                .get(&id)
+                .is_some_and(|p| p.kind() == rubylight_vgamepad_proto::vhid_pad::PadKind::SteamDeck)
         {
             VHF_STEAM_MOTION_RATE_HZ
         } else {

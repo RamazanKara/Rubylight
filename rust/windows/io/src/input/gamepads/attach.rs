@@ -676,9 +676,10 @@ impl Gamepads {
             return Ok(false);
         }
         if self.decks.contains_key(&id)
-            || self.vhid_pads.get(&id).is_some_and(|p| {
-                p.kind() == rubylight_vgamepad_proto::vhid_pad::PadKind::SteamDeck
-            })
+            || self
+                .vhid_pads
+                .get(&id)
+                .is_some_and(|p| p.kind() == rubylight_vgamepad_proto::vhid_pad::PadKind::SteamDeck)
         {
             return Ok(true);
         }

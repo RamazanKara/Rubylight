@@ -358,7 +358,11 @@ impl ChannelClient {
     /// adopted. Once adopted, returns immediately (one-shot invariant) and bumps heartbeat.
     pub fn pump(&self) {
         if let Some(view) = self.data.get() {
-            view.store_u32(offsets::SHM_DRIVER_PROTO, VHID_PROTO_VERSION, Ordering::Relaxed);
+            view.store_u32(
+                offsets::SHM_DRIVER_PROTO,
+                VHID_PROTO_VERSION,
+                Ordering::Relaxed,
+            );
             view.store_u32(offsets::SHM_DRIVER_REV, VHID_DRIVER_REV, Ordering::Relaxed);
             let hb = view
                 .load_u32(offsets::SHM_DRIVER_HEARTBEAT, Ordering::Relaxed)
@@ -498,7 +502,11 @@ impl ChannelClient {
         view.write_bytes(off + 4, &padded);
         view.store_u32(off, len as u32, Ordering::Relaxed);
         fence(Ordering::Release);
-        view.store_u32(offsets::SHM_RING_HEAD, head.wrapping_add(1), Ordering::Release);
+        view.store_u32(
+            offsets::SHM_RING_HEAD,
+            head.wrapping_add(1),
+            Ordering::Release,
+        );
         true
     }
 }

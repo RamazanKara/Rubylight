@@ -1476,7 +1476,11 @@ impl PadShmBuffer {
         self.bytes[offsets::SHM_INPUT..offsets::SHM_INPUT + 64]
             .copy_from_slice(kind.neutral_report());
         self.bytes[offsets::SHM_DEVICE_TYPE] = kind.devtype();
-        write_u32_le(&mut self.bytes, offsets::SHM_PAD_INDEX, u32::from(pad_index));
+        write_u32_le(
+            &mut self.bytes,
+            offsets::SHM_PAD_INDEX,
+            u32::from(pad_index),
+        );
         write_u32_le(&mut self.bytes, offsets::SHM_OUT_RING_LEN, OUT_RING_LEN);
         write_u32_le(&mut self.bytes, offsets::SHM_MAGIC, PAD_MAGIC);
     }
@@ -1523,7 +1527,11 @@ impl PadShmBuffer {
 
     /// Driver-side health stamp (`driver_proto`, `driver_rev`, `driver_heartbeat`).
     pub fn stamp_driver_alive(&mut self) {
-        write_u32_le(&mut self.bytes, offsets::SHM_DRIVER_PROTO, VHID_PROTO_VERSION);
+        write_u32_le(
+            &mut self.bytes,
+            offsets::SHM_DRIVER_PROTO,
+            VHID_PROTO_VERSION,
+        );
         write_u32_le(&mut self.bytes, offsets::SHM_DRIVER_REV, VHID_DRIVER_REV);
         let hb = read_u32_le(&self.bytes, offsets::SHM_DRIVER_HEARTBEAT).wrapping_add(1);
         write_u32_le(&mut self.bytes, offsets::SHM_DRIVER_HEARTBEAT, hb);
@@ -1549,7 +1557,12 @@ fn write_u32_le(buf: &mut [u8], off: usize, val: u32) {
 }
 
 /// Resolve a `GET_STRING` string ID into its static/formatted ASCII string (returns length).
-pub fn resolve_hid_string(kind: PadKind, index: u8, string_id: u16, out: &mut [u8; 64]) -> Option<usize> {
+pub fn resolve_hid_string(
+    kind: PadKind,
+    index: u8,
+    string_id: u16,
+    out: &mut [u8; 64],
+) -> Option<usize> {
     match string_id {
         0 | HID_STRING_ID_IMANUFACTURER => {
             let b = kind.manufacturer().as_bytes();

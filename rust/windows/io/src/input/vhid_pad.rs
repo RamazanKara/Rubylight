@@ -233,8 +233,7 @@ impl DualSenseEncoder {
                     }
                 }
                 self.input[8] = b8;
-                let mut b9 =
-                    (u8::from(left_trigger > 0) * 4) | (u8::from(right_trigger > 0) * 8);
+                let mut b9 = (u8::from(left_trigger > 0) * 4) | (u8::from(right_trigger > 0) * 8);
                 for (mask, bit) in [
                     (0x0100u32, 0x01u8),
                     (0x0200, 0x02),
@@ -482,9 +481,9 @@ mod win_transport {
                     HidD_GetPreparsedData, HidD_SetFeature, HidP_GetCaps, PHIDP_PREPARSED_DATA,
                 },
                 Properties::{
+                    DEVPKEY_Device_LocationInfo, DEVPKEY_Device_NoConnectSound,
                     DEVPROP_STORE_SYSTEM, DEVPROP_TRUE, DEVPROP_TYPE_BOOLEAN, DEVPROP_TYPE_STRING,
-                    DEVPROPCOMPKEY, DEVPROPERTY, DEVPKEY_Device_LocationInfo,
-                    DEVPKEY_Device_NoConnectSound,
+                    DEVPROPCOMPKEY, DEVPROPERTY,
                 },
             },
             Foundation::{
@@ -1245,7 +1244,9 @@ mod win_transport {
                 Err(e) => ProofAttempt::MissedAfterArm(anyhow!("{e}")),
             };
         }
-        ProofAttempt::MissedAfterArm(anyhow!("Steam Deck GET_FEATURE channel proof did not match"))
+        ProofAttempt::MissedAfterArm(anyhow!(
+            "Steam Deck GET_FEATURE channel proof did not match"
+        ))
     }
 
     fn feature_report_len(h: HANDLE) -> Option<usize> {
@@ -1377,7 +1378,11 @@ mod win_transport {
         let mut devinst = 0u32;
         // SAFETY: `wide` is NUL-terminated.
         let cr = unsafe {
-            CM_Locate_DevNodeW(&mut devinst, PCWSTR(wide.as_ptr()), CM_LOCATE_DEVNODE_NORMAL)
+            CM_Locate_DevNodeW(
+                &mut devinst,
+                PCWSTR(wide.as_ptr()),
+                CM_LOCATE_DEVNODE_NORMAL,
+            )
         };
         if cr != CR_SUCCESS {
             bail!("CM_Locate_DevNodeW({instance_id}) failed ({})", cr.0);
@@ -1635,9 +1640,8 @@ pub(crate) mod fake {
                     mbox.evaluate(&boot),
                     MailboxVerdict::InspectHandle { .. }
                 ));
-                let verdict = mbox.verify_and_adopt(1, SectionSecurity::LocalSystemOnly, || {
-                    Some(shm.header())
-                });
+                let verdict = mbox
+                    .verify_and_adopt(1, SectionSecurity::LocalSystemOnly, || Some(shm.header()));
                 assert_eq!(verdict, AdoptResult::Adopted);
                 assert!(verdict.should_close_handle());
                 shm.stamp_driver_alive();

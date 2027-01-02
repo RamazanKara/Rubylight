@@ -6,14 +6,14 @@
 use core::mem::size_of;
 
 use rubylight_vgamepad_proto::guid_fields;
-use rubylight_vgamepad_proto::vhid_pad::{
-    MAX_REPORT_LEN, MAX_SET_FEATURE_LEN, clamp_feature_len, clamp_report_len,
-};
 pub use rubylight_vgamepad_proto::vhid_pad::{
     IOCTL_HID_GET_DEVICE_ATTRIBUTES, IOCTL_HID_GET_DEVICE_DESCRIPTOR,
     IOCTL_HID_GET_REPORT_DESCRIPTOR, IOCTL_HID_GET_STRING, IOCTL_HID_READ_REPORT,
     IOCTL_HID_WRITE_REPORT, IOCTL_UMDF_HID_GET_FEATURE, IOCTL_UMDF_HID_GET_INPUT_REPORT,
     IOCTL_UMDF_HID_SET_FEATURE, IOCTL_UMDF_HID_SET_OUTPUT_REPORT,
+};
+use rubylight_vgamepad_proto::vhid_pad::{
+    MAX_REPORT_LEN, MAX_SET_FEATURE_LEN, clamp_feature_len, clamp_report_len,
 };
 use wdk_sys::{
     DEVPROPKEY, DEVPROPTYPE, GUID, NTSTATUS, ULONG, WDF_DEVICE_PROPERTY_DATA,
@@ -207,8 +207,9 @@ impl Request {
 pub unsafe fn retrieve_next_request(queue: WDFQUEUE) -> Option<Request> {
     let mut raw: WDFREQUEST = core::ptr::null_mut();
     // SAFETY: `queue` is live per caller contract.
-    let st =
-        unsafe { call_unsafe_wdf_function_binding!(WdfIoQueueRetrieveNextRequest, queue, &mut raw) };
+    let st = unsafe {
+        call_unsafe_wdf_function_binding!(WdfIoQueueRetrieveNextRequest, queue, &mut raw)
+    };
     if nt_success(st) && !raw.is_null() {
         // SAFETY: `raw` was just popped from `queue` and is owned by the caller.
         Some(unsafe { Request::new(raw, 0) })

@@ -40,7 +40,10 @@ fn pad_kinds_and_hwids_match_three_v1_identities() {
         assert!(!rdesc.is_empty());
         assert_eq!(*rdesc.last().unwrap(), 0xC0);
         let hdesc = kind.hid_descriptor();
-        assert_eq!(u16::from_le_bytes([hdesc[7], hdesc[8]]) as usize, rdesc.len());
+        assert_eq!(
+            u16::from_le_bytes([hdesc[7], hdesc[8]]) as usize,
+            rdesc.len()
+        );
         assert!(report_valid_for_kind(kind, kind.neutral_report()));
         if kind.is_dualsense_family() {
             assert!(
@@ -62,7 +65,10 @@ fn serials_and_container_ids_are_distinct_across_kinds_and_slots() {
             let mut buf = [0u8; 16];
             let n = format_pad_serial(kind, idx, &mut buf);
             let s = core::str::from_utf8(&buf[..n]).unwrap();
-            assert!(!s.starts_with("PF"), "Steam rejects PF-prefixed Deck serials");
+            assert!(
+                !s.starts_with("PF"),
+                "Steam rejects PF-prefixed Deck serials"
+            );
             assert!(!seen_serials.iter().any(|x| x == s), "duplicate serial {s}");
             seen_serials.push(String::from(s));
 
@@ -144,7 +150,10 @@ fn mailbox_enforces_local_system_security_one_shot_and_close_policy() {
         })
     });
     assert_eq!(res, AdoptResult::RejectedSecurity);
-    assert!(!res.should_close_handle(), "must NEVER close rejected handles");
+    assert!(
+        !res.should_close_handle(),
+        "must NEVER close rejected handles"
+    );
     assert!(!mapped_called, "must NEVER map an untrusted section");
     assert!(!state.is_adopted());
 
@@ -210,7 +219,14 @@ fn challenge_proof_binds_caller_handles_zero_fallback_and_ignores_game_features(
     // 1. DualSense / DualSense Edge with distinct non-zero WDFFILEOBJECT handles.
     for kind in [PadKind::DualSense, PadKind::DualSenseEdge] {
         assert_eq!(
-            state.on_get_feature(HOST_FILE, false, kind, HID_FEATURE_REPORT_CHANNEL_PROOF, 2, 777),
+            state.on_get_feature(
+                HOST_FILE,
+                false,
+                kind,
+                HID_FEATURE_REPORT_CHANNEL_PROOF,
+                2,
+                777
+            ),
             GetFeatureAction::AccessDenied
         );
         let mut bad_set = [0u8; 64];
@@ -235,15 +251,28 @@ fn challenge_proof_binds_caller_handles_zero_fallback_and_ignores_game_features(
         );
         // Another caller's GET_FEATURE(0x84) between SET and GET is refused WITHOUT spoiling host!
         assert_eq!(
-            state.on_get_feature(OTHER_FILE, false, kind, HID_FEATURE_REPORT_CHANNEL_PROOF, 2, 777),
+            state.on_get_feature(
+                OTHER_FILE,
+                false,
+                kind,
+                HID_FEATURE_REPORT_CHANNEL_PROOF,
+                2,
+                777
+            ),
             GetFeatureAction::AccessDenied
         );
         assert_eq!(
             state.on_set_feature(OTHER_FILE, false, Some(challenge), kind, &bad_set),
             SetFeatureAction::DeniedProof
         );
-        match state.on_get_feature(HOST_FILE, false, kind, HID_FEATURE_REPORT_CHANNEL_PROOF, 2, 777)
-        {
+        match state.on_get_feature(
+            HOST_FILE,
+            false,
+            kind,
+            HID_FEATURE_REPORT_CHANNEL_PROOF,
+            2,
+            777,
+        ) {
             GetFeatureAction::Reply { len: 64, reply } => {
                 let proof = ChannelProof::from_ps_feature_report(&reply).unwrap();
                 assert_eq!(proof.check(2), Ok(777));
@@ -252,7 +281,14 @@ fn challenge_proof_binds_caller_handles_zero_fallback_and_ignores_game_features(
         }
         // One-shot for bound handle.
         assert_eq!(
-            state.on_get_feature(HOST_FILE, false, kind, HID_FEATURE_REPORT_CHANNEL_PROOF, 2, 777),
+            state.on_get_feature(
+                HOST_FILE,
+                false,
+                kind,
+                HID_FEATURE_REPORT_CHANNEL_PROOF,
+                2,
+                777
+            ),
             GetFeatureAction::AccessDenied
         );
 
@@ -265,7 +301,12 @@ fn challenge_proof_binds_caller_handles_zero_fallback_and_ignores_game_features(
         for _ in 0..2 {
             match state.on_get_feature(0, false, kind, HID_FEATURE_REPORT_CHANNEL_PROOF, 2, 777) {
                 GetFeatureAction::Reply { len: 64, reply } => {
-                    assert_eq!(ChannelProof::from_ps_feature_report(&reply).unwrap().check(2), Ok(777));
+                    assert_eq!(
+                        ChannelProof::from_ps_feature_report(&reply)
+                            .unwrap()
+                            .check(2),
+                        Ok(777)
+                    );
                 }
                 other => panic!("spinner DoS broke 0x84 fallback: {other:?}"),
             }
@@ -276,8 +317,16 @@ fn challenge_proof_binds_caller_handles_zero_fallback_and_ignores_game_features(
         match state.on_get_feature(0, true, kind, HID_FEATURE_REPORT_CHANNEL_PROOF, 2, 777) {
             GetFeatureAction::Reply { len: 64, reply } => {
                 assert_eq!(reply[0], HID_FEATURE_REPORT_CHANNEL_PROOF);
-                assert!(reply[1..].iter().all(|&b| b == 0), "post-adoption 0x84 must be zeroed");
-                assert!(ChannelProof::from_ps_feature_report(&reply).unwrap().check(2).is_err());
+                assert!(
+                    reply[1..].iter().all(|&b| b == 0),
+                    "post-adoption 0x84 must be zeroed"
+                );
+                assert!(
+                    ChannelProof::from_ps_feature_report(&reply)
+                        .unwrap()
+                        .check(2)
+                        .is_err()
+                );
             }
             other => panic!("unexpected post-adoption 0x84 action: {other:?}"),
         }
@@ -293,7 +342,13 @@ fn challenge_proof_binds_caller_handles_zero_fallback_and_ignores_game_features(
     deck_proof[1..3].copy_from_slice(&DECK_PROOF_CMD);
     deck_proof[3..19].copy_from_slice(&challenge);
     assert_eq!(
-        state.on_set_feature(HOST_FILE, false, Some(challenge), PadKind::SteamDeck, &deck_proof),
+        state.on_set_feature(
+            HOST_FILE,
+            false,
+            Some(challenge),
+            PadKind::SteamDeck,
+            &deck_proof
+        ),
         SetFeatureAction::ArmedProof { written: 65 }
     );
 
@@ -303,10 +358,19 @@ fn challenge_proof_binds_caller_handles_zero_fallback_and_ignores_game_features(
     attr_cmd[1] = 0x83;
     attr_cmd[64] = 0x5A;
     assert_eq!(
-        state.on_set_feature(OTHER_FILE, false, Some(challenge), PadKind::SteamDeck, &attr_cmd),
+        state.on_set_feature(
+            OTHER_FILE,
+            false,
+            Some(challenge),
+            PadKind::SteamDeck,
+            &attr_cmd
+        ),
         SetFeatureAction::Ack { written: 65 }
     );
-    assert_eq!(state.last_steam_set[63], 0x5A, "64th payload byte preserved");
+    assert_eq!(
+        state.last_steam_set[63], 0x5A,
+        "64th payload byte preserved"
+    );
     match state.on_get_feature(OTHER_FILE, false, PadKind::SteamDeck, 0, 5, 888) {
         GetFeatureAction::Reply { len: 64, reply } => {
             assert_eq!(reply[0], 0x83, "Steam gets its normal 0x83 reply");
@@ -325,8 +389,18 @@ fn challenge_proof_binds_caller_handles_zero_fallback_and_ignores_game_features(
 
     let rumble_cmd = [0x00, 0xEB, 0x07, 0x00, 0x00, 0x00, 0x11, 0x22, 0x33, 0x44];
     assert!(matches!(
-        state.on_set_feature(OTHER_FILE, false, Some(challenge), PadKind::SteamDeck, &rumble_cmd),
-        SetFeatureAction::ForwardToHost { written: 10, len: 64, .. }
+        state.on_set_feature(
+            OTHER_FILE,
+            false,
+            Some(challenge),
+            PadKind::SteamDeck,
+            &rumble_cmd
+        ),
+        SetFeatureAction::ForwardToHost {
+            written: 10,
+            len: 64,
+            ..
+        }
     ));
 
     // Host GET_FEATURE on HOST_FILE still receives intact ChannelProof!
@@ -344,7 +418,13 @@ fn challenge_proof_binds_caller_handles_zero_fallback_and_ignores_game_features(
         other => panic!("unexpected follow-up reply: {other:?}"),
     }
     assert_eq!(
-        state.on_set_feature(HOST_FILE, true, Some(challenge), PadKind::SteamDeck, &deck_proof),
+        state.on_set_feature(
+            HOST_FILE,
+            true,
+            Some(challenge),
+            PadKind::SteamDeck,
+            &deck_proof
+        ),
         SetFeatureAction::DeniedProof
     );
 }
@@ -413,7 +493,10 @@ fn pad_shm_seqlock_and_56_slot_ring_wrap_and_overflow() {
     shm.stamp_host(PadKind::DualSenseEdge, 2);
     assert_eq!(shm.header().magic, PAD_MAGIC);
     assert_eq!(shm.header().pad_index, 2);
-    assert_eq!(read_u32_le(&shm.bytes, offsets::SHM_OUT_RING_LEN), OUT_RING_LEN);
+    assert_eq!(
+        read_u32_le(&shm.bytes, offsets::SHM_OUT_RING_LEN),
+        OUT_RING_LEN
+    );
 
     let mut report = *PadKind::DualSenseEdge.neutral_report();
     report[10] = EDGE_BTN_BACK_RIGHT | EDGE_BTN_FN_LEFT;
@@ -590,8 +673,8 @@ fn clock_stamping_and_deck_feature_replies() {
 /// - Ephemeral `rl_*` HWIDs only — ZERO `root\` devnode IDs.
 #[test]
 fn vhid_inf_satisfies_security_and_declarative_invariants() {
-    let inf_path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../rubylight-vgamepad/vhid/rubylight_vhid.inx");
+    let inf_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../rubylight-vgamepad/vhid/rubylight_vhid.inx");
     let inf = std::fs::read_to_string(&inf_path)
         .unwrap_or_else(|e| panic!("failed reading {}: {e}", inf_path.display()));
     let lower = inf.to_ascii_lowercase();
@@ -700,10 +783,10 @@ fn fuzz_vhid_protocol_and_state_machines() {
         let report_id = (next_u64() & 0xFF) as u8;
         let get_act = features.on_get_feature(file_key, is_adopted, kind, report_id, 0, 1234);
         if let GetFeatureAction::Reply { reply, .. } = get_act {
-            let ps_valid = ChannelProof::from_ps_feature_report(&reply)
-                .and_then(|p| p.check(0).ok());
-            let deck_valid = ChannelProof::from_deck_feature_reply(&reply)
-                .and_then(|p| p.check(0).ok());
+            let ps_valid =
+                ChannelProof::from_ps_feature_report(&reply).and_then(|p| p.check(0).ok());
+            let deck_valid =
+                ChannelProof::from_deck_feature_reply(&reply).and_then(|p| p.check(0).ok());
             assert!(
                 ps_valid.is_none() && deck_valid.is_none(),
                 "unauthenticated caller must NEVER observe a valid ChannelProof (iter={iter})"
@@ -755,7 +838,10 @@ fn fuzz_vhid_protocol_and_state_machines() {
         };
         let was_adopted = mailbox.is_adopted();
         if let MailboxVerdict::InspectHandle { seq, .. } = mailbox.evaluate(&boot) {
-            assert!(!was_adopted, "evaluate must return AlreadyAdopted once adopted");
+            assert!(
+                !was_adopted,
+                "evaluate must return AlreadyAdopted once adopted"
+            );
             let sec = match next_u64() % 3 {
                 0 => SectionSecurity::LocalSystemOnly,
                 1 => SectionSecurity::Untrusted,
@@ -764,11 +850,7 @@ fn fuzz_vhid_protocol_and_state_machines() {
             let res = mailbox.verify_and_adopt(seq, sec, || {
                 assert_eq!(sec, SectionSecurity::LocalSystemOnly);
                 Some(SectionHeader {
-                    magic: if (next_u64() & 1) == 0 {
-                        PAD_MAGIC
-                    } else {
-                        0
-                    },
+                    magic: if (next_u64() & 1) == 0 { PAD_MAGIC } else { 0 },
                     pad_index: (next_u64() % 2) as u32,
                     mapped_len: PAD_SHM_SIZE,
                 })

@@ -1312,8 +1312,8 @@ fn vhid_fake_driver_handles_dualsense_edge_and_steam_deck_when_opted_in() {
     use butterpollo_session::gamepad_thread::Pads;
     use rubylight_protocol::controller_identity::ControllerIdentity;
     use rubylight_vgamepad_proto::vhid_pad::{
-        EDGE_BTN_BACK_RIGHT, EDGE_BTN_FN_LEFT, GetFeatureAction,
-        HID_FEATURE_REPORT_CHANNEL_PROOF, PadKind,
+        EDGE_BTN_BACK_RIGHT, EDGE_BTN_FN_LEFT, GetFeatureAction, HID_FEATURE_REPORT_CHANNEL_PROOF,
+        PadKind,
     };
 
     let fake = vhid_pad::fake::FakeVhidDriver::new();
@@ -1342,7 +1342,10 @@ fn vhid_fake_driver_handles_dualsense_edge_and_steam_deck_when_opted_in() {
     wait_for_vhid_attach(&mut pads, 0);
     assert!(pads.plugged());
     assert_eq!(pads.vhid_pads[&0].kind(), PadKind::DualSenseEdge);
-    assert!(pads.active.is_empty(), "temporary VHF pad must be retired on swap");
+    assert!(
+        pads.active.is_empty(),
+        "temporary VHF pad must be retired on swap"
+    );
 
     // Send buttons + Edge R4 (0x01_0000) and L5 (0x08_0000) paddles + triggers.
     pads.apply(&Event::Controller {
@@ -1363,7 +1366,11 @@ fn vhid_fake_driver_handles_dualsense_edge_and_steam_deck_when_opted_in() {
     assert_eq!(report[5], 120);
     assert_eq!(report[6], 240);
     assert_ne!(report[8] & 0x20, 0, "Cross/A set");
-    assert_ne!(report[10] & EDGE_BTN_BACK_RIGHT, 0, "Edge R4 paddle preserved");
+    assert_ne!(
+        report[10] & EDGE_BTN_BACK_RIGHT,
+        0,
+        "Edge R4 paddle preserved"
+    );
     assert_ne!(report[10] & EDGE_BTN_FN_LEFT, 0, "Edge L5 Fn preserved");
 
     // Post-adoption feature 0x84 proof writes are denied and reads return zeroed ds5_profile stub (never RLCP).
@@ -1392,9 +1399,18 @@ fn vhid_fake_driver_handles_dualsense_edge_and_steam_deck_when_opted_in() {
     out[45..48].copy_from_slice(&[0x11, 0x22, 0x33]);
     ds_ctrl.inject_game_output(&out);
     let fb = pads.feedback();
-    assert!(fb.iter().any(|(id, k, d)| *id == 0 && *k == 0x010b && d == &[0, 0x55, 0, 0xAA]));
-    assert!(fb.iter().any(|(id, k, d)| *id == 0 && *k == 0x5502 && d == &[0x11, 0x22, 0x33]));
-    assert!(fb.iter().any(|(id, k, d)| *id == 0 && *k == 0x5503 && d[0] == 4 && d[2] == 0x02));
+    assert!(
+        fb.iter()
+            .any(|(id, k, d)| *id == 0 && *k == 0x010b && d == &[0, 0x55, 0, 0xAA])
+    );
+    assert!(
+        fb.iter()
+            .any(|(id, k, d)| *id == 0 && *k == 0x5502 && d == &[0x11, 0x22, 0x33])
+    );
+    assert!(
+        fb.iter()
+            .any(|(id, k, d)| *id == 0 && *k == 0x5503 && d[0] == 4 && d[2] == 0x02)
+    );
 
     // 2. Steam Deck (28DE:1205) attaches asynchronously through rubylight_vhid when opted in.
     pads.apply(&Event::ControllerIdentity(ControllerIdentity {
@@ -1421,12 +1437,18 @@ fn vhid_fake_driver_handles_dualsense_edge_and_steam_deck_when_opted_in() {
     deck_rumble[1..10].copy_from_slice(&[0xEB, 0x07, 0x00, 0x00, 0x00, 0x34, 0x12, 0x78, 0x56]);
     deck_ctrl.inject_set_feature(&deck_rumble);
     let fb = pads.feedback();
-    assert!(fb.iter().any(|(id, k, d)| *id == 1 && *k == 0x010b && d == &[0x34, 0x12, 0x78, 0x56]));
+    assert!(
+        fb.iter()
+            .any(|(id, k, d)| *id == 1 && *k == 0x010b && d == &[0x34, 0x12, 0x78, 0x56])
+    );
 
     // 3. Surprise removal / WUDFHost exit cleans up vhid_pads, sends stop-rumble, and falls back.
     ds_ctrl.simulate_surprise_removal();
     let stop = pads.feedback();
-    assert!(stop.iter().any(|(id, k, d)| *id == 0 && *k == 4 && d == &[0; 8]));
+    assert!(
+        stop.iter()
+            .any(|(id, k, d)| *id == 0 && *k == 4 && d == &[0; 8])
+    );
     assert!(!pads.vhid_pads.contains_key(&0));
     pads.apply(&Event::Controller {
         id: 0,
@@ -1437,7 +1459,10 @@ fn vhid_fake_driver_handles_dualsense_edge_and_steam_deck_when_opted_in() {
         sticks: [0; 4],
     })
     .unwrap();
-    assert!(pads.active.contains_key(&0), "fell back cleanly to VHF after surprise removal");
+    assert!(
+        pads.active.contains_key(&0),
+        "fell back cleanly to VHF after surprise removal"
+    );
     pads.active.clear();
     pads.wait_detach(None);
 }
@@ -1451,7 +1476,10 @@ fn vhid_never_silently_switches_existing_vhf_or_usbip_players() {
     let fake_vhf = vhid_pad::fake::FakeVhidDriver::new();
     let mut pads_vhf = scripted_pads();
     pads_vhf.profile = 0;
-    assert!(!pads_vhf.policy.native_hid_pads, "default must not opt in silently");
+    assert!(
+        !pads_vhf.policy.native_hid_pads,
+        "default must not opt in silently"
+    );
     pads_vhf.available |= 1 << (butterpollo_input_policy::input_policy::VHF_DUALSENSE - 1);
     pads_vhf.steam_running = || true;
     pads_vhf.vhid_opener = Some(fake_vhf.opener());
@@ -1470,7 +1498,10 @@ fn vhid_never_silently_switches_existing_vhf_or_usbip_players() {
         pads_vhf.vhid_pads.is_empty() && fake_vhf.opened().is_empty(),
         "DualSense must stay on VHF unless native_hid_pads is chosen"
     );
-    assert!(pads_vhf.active.contains_key(&0), "VHF DualSense plugged as before");
+    assert!(
+        pads_vhf.active.contains_key(&0),
+        "VHF DualSense plugged as before"
+    );
     pads_vhf.active.clear();
 
     // 2. Existing usbip-win2 host stays on usbip-win2 even if native_hid_pads is opted in.

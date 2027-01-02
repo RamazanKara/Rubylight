@@ -296,8 +296,14 @@ fn controller_path_shows_active_way_without_silent_switch() {
     assert_eq!(controller_path("auto", false, true, true), "rubylight_vhid");
     assert_eq!(controller_path("auto", false, false, false), "vhf");
     // Explicit choices always show what the player selected.
-    assert_eq!(controller_path("usbip_ds5", false, true, true), "usbip-win2");
-    assert_eq!(controller_path("usbip_switch2", false, true, true), "usbip-win2");
+    assert_eq!(
+        controller_path("usbip_ds5", false, true, true),
+        "usbip-win2"
+    );
+    assert_eq!(
+        controller_path("usbip_switch2", false, true, true),
+        "usbip-win2"
+    );
     assert_eq!(controller_path("vhf_ds5", false, true, true), "vhf");
     assert_eq!(controller_path("vigem_x360", true, true, true), "vigem");
     assert_eq!(controller_path("xinput_x360", true, true, true), "xinput");

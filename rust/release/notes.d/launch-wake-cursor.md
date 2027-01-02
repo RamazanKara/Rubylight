@@ -1,2 +1,2 @@
 # Windows
-- **The Windows arrow no longer appears over a game started from a device that only uses a controller.** On a PC without a mouse, the display wake at launch sent a small mouse move that made Windows show its cursor. It now tries an unassigned key first and uses the mouse move only if a later wake attempt is needed.
+- **The Windows arrow no longer stays over the game when you play with a controller only.** On a PC without a mouse, waking the screens at the start of a stream moved the mouse a little, and Windows showed its arrow from then on. Rubylight now wakes them with a key that does nothing, and moves the mouse only if the screens stay dark (#599).

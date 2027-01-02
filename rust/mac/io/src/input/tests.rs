@@ -525,9 +525,18 @@ fn relative_mouse_clamps_to_streamed_display_and_preserves_raw_deltas() {
     injector.apply(&Event::Relative { x: 5, y: 0 }).unwrap();
     set_test_clock(burst + Duration::from_millis(1));
     injector.apply(&Event::Relative { x: 6, y: 0 }).unwrap();
+    // WindowServer catches up to the first posted position (505, 500) while we
+    // already posted (511, 500): must NOT snap back to 505 and drop the +6 move!
+    sink.set_cursor((505.0, 500.0));
+    set_test_clock(burst + Duration::from_millis(2));
+    injector.apply(&Event::Relative { x: 7, y: 0 }).unwrap();
+    // External warp to an unrelated coordinate (960, 540) is adopted immediately.
+    sink.set_cursor((960.0, 540.0));
+    set_test_clock(burst + Duration::from_millis(3));
+    injector.apply(&Event::Relative { x: 4, y: 0 }).unwrap();
     let events = sink.take_events();
-    assert_eq!(events.len(), 2);
-    match (&events[0], &events[1]) {
+    assert_eq!(events.len(), 4);
+    match (&events[0], &events[1], &events[2], &events[3]) {
         (
             PostedEvent::MouseMove {
                 position: p0,
@@ -539,9 +548,62 @@ fn relative_mouse_clamps_to_streamed_display_and_preserves_raw_deltas() {
                 delta: d1,
                 ..
             },
+            PostedEvent::MouseMove {
+                position: p2,
+                delta: d2,
+                ..
+            },
+            PostedEvent::MouseMove {
+                position: p3,
+                delta: d3,
+                ..
+            },
         ) => {
             assert_eq!((*p0, *d0), ((505.0, 500.0), (5, 0)));
             assert_eq!((*p1, *d1), ((511.0, 500.0), (6, 0)));
+            assert_eq!((*p2, *d2), ((518.0, 500.0), (7, 0)));
+            assert_eq!((*p3, *d3), ((964.0, 540.0), (4, 0)));
+        }
+        other => panic!("unexpected events: {other:?}"),
+    }
+
+    // Absolute-then-relative (e.g. FirstPointer::bring centering the pointer)
+    // must not snap back to the pre-move display while WindowServer catches up.
+    let sink_abs = MockSink::new((-500.0, 300.0));
+    sink_abs.set_pinned(true);
+    let mut injector_abs = make_injector(
+        "display-1",
+        "",
+        sink_abs.clone(),
+        dual_displays,
+        Duration::from_millis(500),
+    );
+    let t_abs = burst + Duration::from_millis(200);
+    set_test_clock(t_abs);
+    let abs_errors = injector_abs.apply_all(&[
+        Event::Absolute {
+            x: 1,
+            y: 1,
+            width: 2,
+            height: 2,
+        },
+        Event::Relative { x: 10, y: 0 },
+    ]);
+    assert!(abs_errors.is_empty(), "{abs_errors:?}");
+    set_test_clock(t_abs + Duration::from_millis(2));
+    injector_abs
+        .apply(&Event::Relative { x: 10, y: 0 })
+        .unwrap();
+    let abs_events = sink_abs.take_events();
+    assert_eq!(abs_events.len(), 3);
+    match (&abs_events[0], &abs_events[1], &abs_events[2]) {
+        (
+            PostedEvent::MouseMove { position: p0, .. },
+            PostedEvent::MouseMove { position: p1, .. },
+            PostedEvent::MouseMove { position: p2, .. },
+        ) => {
+            assert_eq!(*p1, (p0.0 + 10.0, p0.1));
+            assert_eq!(*p2, (p0.0 + 20.0, p0.1));
         }
         other => panic!("unexpected events: {other:?}"),
     }

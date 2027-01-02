@@ -450,7 +450,7 @@ impl<R, L, D: Driver> State<R, L, D> {
     }
     /// The desktop worker may use the controller thread's Guide override.
     /// Its owner alone activates, parks and changes the feedback waker.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     pub fn share_for_guide(&mut self, pads: std::sync::Weak<GamepadThread<D>>) {
         if let Some(extra) = self.gamepads.take() {
             extra.set_guide_override(false);

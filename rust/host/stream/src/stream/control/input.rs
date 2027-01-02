@@ -175,13 +175,13 @@ pub(super) fn handle_input_packet(
                     | input::Input::Pen { .. }
             ) && let Some(window) = p.pointer_gaps.note(Instant::now())
             {
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "macos"))]
                 let (queue, injected) = p
                     .injector
                     .as_ref()
                     .map(Injector::take_desktop_peaks)
                     .unwrap_or_default();
-                #[cfg(not(windows))]
+                #[cfg(not(any(windows, target_os = "macos")))]
                 let (queue, injected) = (Duration::ZERO, Duration::ZERO);
                 tracing::info!(
                     client = %s.launch.client.name,
@@ -297,7 +297,7 @@ pub(super) fn ensure_input_ready(
         } else {
             &output
         };
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         let injector = {
             let session = Arc::downgrade(s);
             Injector::new_control(
@@ -312,7 +312,7 @@ pub(super) fn ensure_input_ready(
                 },
             )
         };
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         let injector = Injector::new_options_reported(
             target,
             config::gamepad_setting(&c),
@@ -488,7 +488,7 @@ pub(super) fn apply_input(
             .unwrap()
             .bring(&mut p.inputs, || i.pointer_elsewhere());
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     if let Some(i) = &mut p.injector {
         i.begin_input_pass(received);
     }
@@ -496,12 +496,12 @@ pub(super) fn apply_input(
     let batch =
         crate::couch_menu::apply_batch(&mut p.couch, p.injector.as_mut(), &mut p.inputs, injecting);
     let injected = Instant::now();
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     let queued = p
         .injector
         .as_ref()
         .is_some_and(Injector::queued_desktop_input);
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     let queued = false;
     if !queued {
         p.inject_max = p.inject_max.max(injected - injecting);
@@ -595,9 +595,9 @@ pub(super) fn apply_guest_release(p: &mut ControlPeer, kind: crate::multiclient:
             p.inputs
                 .retain(|event| !is_keyboard_mouse(required_permission(event)));
             if let Some(i) = &mut p.injector {
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "macos"))]
                 i.release_for_handoff(false);
-                #[cfg(not(windows))]
+                #[cfg(not(any(windows, target_os = "macos")))]
                 i.release_mouse();
             }
         }
@@ -607,9 +607,9 @@ pub(super) fn apply_guest_release(p: &mut ControlPeer, kind: crate::multiclient:
                 !is_keyboard_mouse(required) && required != KEYBOARD_PERMISSION
             });
             if let Some(i) = &mut p.injector {
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "macos"))]
                 i.release_for_handoff(true);
-                #[cfg(not(windows))]
+                #[cfg(not(any(windows, target_os = "macos")))]
                 i.release_keyboard_mouse();
             }
             p.monitor_switch.reset();

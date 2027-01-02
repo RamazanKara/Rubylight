@@ -1,9 +1,14 @@
 //! Whether this login has the Mac's screen, and whether it is locked, from the window server's
 //! session record. Reading it asks the user for no permission.
 use anyhow::{Context, Result};
+use dispatch2::{DispatchQueue, DispatchQueueAttr, DispatchRetained};
 use std::{
     ffi::{CStr, c_void},
-    sync::{Mutex, mpsc},
+    sync::{
+        Mutex, OnceLock, PoisonError,
+        atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 
@@ -75,30 +80,111 @@ pub(super) fn locked() -> Result<bool> {
         .locked)
 }
 
-/// The stream's workers ask on every turn, so an answer serves for a moment.
-fn recent(refresh: bool) -> Option<Login> {
-    const FRESH: Duration = Duration::from_millis(500);
-    static LAST: Mutex<Option<(Instant, Option<Login>)>> = Mutex::new(None);
-    let mut last = LAST
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if !refresh
-        && let Some((at, login)) = *last
-        && at.elapsed() < FRESH
-    {
-        return login;
+/// Cached console-ownership state read lock-free on the hot input path.
+const CONSOLE_UNKNOWN: u8 = 0;
+const CONSOLE_NONE: u8 = 1;
+const CONSOLE_HERE: u8 = 2;
+const CONSOLE_AWAY: u8 = 3;
+
+const FRESH: Duration = Duration::from_millis(500);
+
+struct ConsoleCache {
+    state: AtomicU8,
+    watches: AtomicUsize,
+    refreshing: AtomicBool,
+    refreshed_at: Mutex<Option<Instant>>,
+}
+
+impl ConsoleCache {
+    const fn new() -> Self {
+        Self {
+            state: AtomicU8::new(CONSOLE_UNKNOWN),
+            watches: AtomicUsize::new(0),
+            refreshing: AtomicBool::new(false),
+            refreshed_at: Mutex::new(None),
+        }
     }
+
+    fn encode(login: Option<Login>) -> u8 {
+        match login {
+            None => CONSOLE_NONE,
+            Some(Login {
+                on_console: true, ..
+            }) => CONSOLE_HERE,
+            Some(Login {
+                on_console: false, ..
+            }) => CONSOLE_AWAY,
+        }
+    }
+
+    fn store(&self, login: Option<Login>) -> u8 {
+        let encoded = Self::encode(login);
+        self.state.store(encoded, Ordering::Release);
+        *self
+            .refreshed_at
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+        encoded
+    }
+
+    /// Reads the cached console state without ever blocking on WindowServer once
+    /// initialized. When `SeatWatch` is running it keeps the cache fresh via
+    /// `SCDynamicStore` notifications (or its own 500 ms poll); without a watch,
+    /// stale reads kick off a single asynchronous refresh on a background queue.
+    fn read(
+        &'static self,
+        fetch: fn() -> Option<Login>,
+        schedule: impl FnOnce(Box<dyn FnOnce() + Send>),
+    ) -> u8 {
+        let current = self.state.load(Ordering::Acquire);
+        if current == CONSOLE_UNKNOWN {
+            return self.store(fetch());
+        }
+        if self.watches.load(Ordering::Acquire) > 0 {
+            return current;
+        }
+        let stale = self
+            .refreshed_at
+            .try_lock()
+            .map(|at| at.is_none_or(|t| t.elapsed() >= FRESH))
+            .unwrap_or(false);
+        if stale && !self.refreshing.swap(true, Ordering::AcqRel) {
+            schedule(Box::new(move || {
+                self.store(fetch());
+                self.refreshing.store(false, Ordering::Release);
+            }));
+        }
+        current
+    }
+}
+
+static CONSOLE_CACHE: ConsoleCache = ConsoleCache::new();
+
+fn refresh_queue() -> &'static DispatchRetained<DispatchQueue> {
+    static QUEUE: OnceLock<DispatchRetained<DispatchQueue>> = OnceLock::new();
+    QUEUE
+        .get_or_init(|| DispatchQueue::new("org.rubylight.seat.refresh", DispatchQueueAttr::SERIAL))
+}
+
+/// Refreshes the cached console state directly (called by `SeatWatch` on its own thread).
+fn refresh_cache() -> Option<Login> {
     let now = login();
-    *last = Some((Instant::now(), now));
+    CONSOLE_CACHE.store(now);
     now
+}
+
+fn cached_console() -> u8 {
+    CONSOLE_CACHE.read(login, |task| {
+        refresh_queue().exec_async(task);
+    })
 }
 
 /// Another user was switched to. A host without a graphical login has none to lose.
 pub fn console_moved_on() -> bool {
-    recent(false).is_some_and(|login| !login.on_console)
+    cached_console() == CONSOLE_AWAY
 }
 pub fn is_console_session_for_virtual_hid_quiet() -> bool {
-    recent(false).is_some_and(|login| login.on_console)
+    cached_console() == CONSOLE_HERE
 }
 
 enum Event {
@@ -113,9 +199,17 @@ impl SeatWatch {
     pub fn start(on_leave: impl Fn() + Send + 'static) -> Result<Self> {
         let (sender, events) = mpsc::channel();
         let subscribe = sender.clone();
+        CONSOLE_CACHE.watches.fetch_add(1, Ordering::AcqRel);
         let thread = std::thread::Builder::new()
             .name("login-seat".into())
             .spawn(move || {
+                struct WatchGuard;
+                impl Drop for WatchGuard {
+                    fn drop(&mut self) {
+                        CONSOLE_CACHE.watches.fetch_sub(1, Ordering::AcqRel);
+                    }
+                }
+                let _guard = WatchGuard;
                 let subscription = notifications::subscribe(subscribe);
                 if subscription.is_none() {
                     tracing::warn!(
@@ -126,9 +220,12 @@ impl SeatWatch {
                     &events,
                     subscription.is_some(),
                     Duration::from_millis(500),
-                    || recent(true),
+                    refresh_cache,
                     on_leave,
                 );
+            })
+            .inspect_err(|_| {
+                CONSOLE_CACHE.watches.fetch_sub(1, Ordering::AcqRel);
             })?;
         Ok(Self(sender, Some(thread)))
     }
@@ -330,5 +427,50 @@ mod tests {
     #[test]
     fn a_missing_session_record_is_none_and_releases_nothing() {
         assert!(Owned::new(std::ptr::null()).is_none());
+    }
+
+    #[test]
+    fn stale_console_read_refreshes_asynchronously_without_blocking_caller() {
+        static TEST_CACHE: ConsoleCache = ConsoleCache::new();
+        static SLOW_FETCH_ENTERED: AtomicBool = AtomicBool::new(false);
+        fn slow_moved_on() -> Option<Login> {
+            SLOW_FETCH_ENTERED.store(true, Ordering::Release);
+            std::thread::sleep(Duration::from_millis(60));
+            Some(Login {
+                on_console: false,
+                locked: false,
+            })
+        }
+
+        TEST_CACHE.store(Some(Login {
+            on_console: true,
+            locked: false,
+        }));
+        // Backdate the cached sample past `FRESH` so the next read triggers refresh.
+        *TEST_CACHE.refreshed_at.lock().unwrap() =
+            Some(Instant::now() - FRESH - Duration::from_millis(10));
+
+        let (tx, rx) = mpsc::channel();
+        let started = Instant::now();
+        let value = TEST_CACHE.read(slow_moved_on, move |task| {
+            let handle = std::thread::spawn(task);
+            let _ = tx.send(handle);
+        });
+        assert_eq!(value, CONSOLE_HERE);
+        assert!(
+            started.elapsed() < Duration::from_millis(20),
+            "console_moved_on must not wait for a slow WindowServer refresh: {:?}",
+            started.elapsed()
+        );
+
+        let handle = rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        handle.join().unwrap();
+        assert!(SLOW_FETCH_ENTERED.load(Ordering::Acquire));
+        assert_eq!(
+            TEST_CACHE.read(slow_moved_on, |_| panic!(
+                "fresh cache must not re-schedule"
+            )),
+            CONSOLE_AWAY
+        );
     }
 }

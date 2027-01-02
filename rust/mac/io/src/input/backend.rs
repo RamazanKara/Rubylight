@@ -7,10 +7,14 @@ use super::{
 use anyhow::{Context, Result};
 use butterpollo_session::input_dispatch::{Key, Record, Rect};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     sync::{Mutex, PoisonError},
     time::{Duration, Instant},
 };
+
+/// Maximum number of recently posted pointer coordinates retained so asynchronous
+/// WindowServer catch-up never snaps the tracked cursor backwards.
+const POSTED_TRAIL_LIMIT: usize = 32;
 
 /// Maximum pointer movement in points between successive clicks to count as a multi-click.
 const DOUBLE_CLICK_SLOP: f64 = 5.0;
@@ -45,8 +49,13 @@ struct BackendState {
     screen: Option<Rect>,
     /// Tracked pointer position in CoreGraphics points.
     cursor: Option<(f64, f64)>,
-    /// Live cursor position last read from the OS before posting a move.
-    prev_live_cursor: Option<(f64, f64)>,
+    /// Recent pointer positions we posted (and the initial live cursor before them),
+    /// oldest first, so WindowServer catching up to an earlier posted move never
+    /// overwrites `cursor` backwards and drops in-flight relative deltas.
+    posted_trail: VecDeque<(f64, f64)>,
+    /// True after an absolute move that skipped reading the pre-move OS cursor until
+    /// WindowServer catches up to `posted_trail` or `CURSOR_LAG_WINDOW` elapses.
+    awaiting_absolute_sync: bool,
     /// When the last move was posted, to avoid losing deltas at 1000 Hz while WindowServer catches up.
     last_move_at: Option<Instant>,
     modifiers: ModifierState,
@@ -92,7 +101,8 @@ impl Backend {
                 display: None,
                 screen: None,
                 cursor: None,
-                prev_live_cursor: None,
+                posted_trail: VecDeque::with_capacity(POSTED_TRAIL_LIMIT),
+                awaiting_absolute_sync: false,
                 last_move_at: None,
                 modifiers: ModifierState::with_caps_lock(caps_lock),
                 held_keys: BTreeSet::new(),
@@ -142,12 +152,7 @@ impl Backend {
     /// Delivers `inputs` in order, returning how many succeeded and the first error if any failed.
     pub(crate) fn inject(&self, inputs: &[Record]) -> (usize, Result<()>) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if inputs.iter().any(|r| {
-            matches!(
-                r,
-                Record::Relative { .. } | Record::Button { .. } | Record::Absolute { .. }
-            )
-        }) {
+        if needs_cursor_sync(inputs) {
             state.sync_cursor_before_batch();
         }
         for (index, &record) in inputs.iter().enumerate() {
@@ -159,20 +164,60 @@ impl Backend {
     }
 }
 
+/// Only relative moves and mouse clicks before any absolute move need to check
+/// the live OS cursor position; an absolute move sets the position itself.
+fn needs_cursor_sync(inputs: &[Record]) -> bool {
+    for record in inputs {
+        match record {
+            Record::Absolute { .. } => return false,
+            Record::Relative { .. } | Record::Button { .. } => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
 impl BackendState {
+    fn remember_posted(&mut self, pos: (f64, f64)) {
+        if self
+            .posted_trail
+            .back()
+            .is_some_and(|&last| (last.0 - pos.0).abs() <= 0.5 && (last.1 - pos.1).abs() <= 0.5)
+        {
+            return;
+        }
+        if self.posted_trail.len() == POSTED_TRAIL_LIMIT {
+            self.posted_trail.pop_front();
+        }
+        self.posted_trail.push_back(pos);
+    }
+
     fn sync_cursor_before_batch(&mut self) {
         let Some(live) = self.sink.cursor_location() else {
             return;
         };
         let now = (self.now)();
-        let recent_lag = self.prev_live_cursor == Some(live)
-            && self
-                .last_move_at
-                .is_some_and(|at| now.saturating_duration_since(at) < CURSOR_LAG_WINDOW);
-        if !recent_lag {
-            self.cursor = Some(live);
-            self.prev_live_cursor = Some(live);
+        let recent = self
+            .last_move_at
+            .is_some_and(|at| now.saturating_duration_since(at) < CURSOR_LAG_WINDOW);
+        if recent && self.cursor.is_some() {
+            if let Some(pos) = self
+                .posted_trail
+                .iter()
+                .position(|&p| (p.0 - live.0).abs() <= 0.5 && (p.1 - live.1).abs() <= 0.5)
+            {
+                self.awaiting_absolute_sync = false;
+                self.posted_trail.drain(..pos);
+                return;
+            }
+            if self.awaiting_absolute_sync {
+                return;
+            }
         }
+        self.awaiting_absolute_sync = false;
+        self.cursor = Some(live);
+        self.posted_trail.clear();
+        self.posted_trail.push_back(live);
     }
 
     fn current_cursor(&mut self) -> (f64, f64) {
@@ -181,7 +226,8 @@ impl BackendState {
         }
         if let Some(live) = self.sink.cursor_location() {
             self.cursor = Some(live);
-            self.prev_live_cursor = Some(live);
+            self.posted_trail.clear();
+            self.posted_trail.push_back(live);
             return live;
         }
         if let Some(display) = self.display {
@@ -260,7 +306,12 @@ impl BackendState {
         let span_y = f64::from((screen.bottom - screen.top - 1).max(0));
         let gx = f64::from(screen.left) + (f64::from(x.clamp(0, 65535)) / 65535.0) * span_x;
         let gy = f64::from(screen.top) + (f64::from(y.clamp(0, 65535)) / 65535.0) * span_y;
-        self.move_to((gx.round(), gy.round()), (0, 0))
+        let had_trail = !self.posted_trail.is_empty();
+        self.move_to((gx.round(), gy.round()), (0, 0))?;
+        if !had_trail {
+            self.awaiting_absolute_sync = true;
+        }
+        Ok(())
     }
 
     fn move_to(&mut self, position: (f64, f64), delta: (i32, i32)) -> Result<()> {
@@ -277,6 +328,7 @@ impl BackendState {
         self.sink.post(&event)?;
         self.cursor = Some(next);
         self.last_move_at = Some((self.now)());
+        self.remember_posted(next);
         Ok(())
     }
 

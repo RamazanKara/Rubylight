@@ -1,3 +1,24 @@
+2027-01-02 — RamazanKara's Rubylight (formerly Butterpollo,
+https://github.com/RamazanKara/Rubylight) adapted `getAvailableApis` feature
+detection in client/tizen/app/tizen-tv-quirks.js and EMSS/socket error mappings
+in client/tizen/app/{tizen-emss-host.js,tizen-wasm-runtime.js} from Samsung
+Electronics' Tizen TV WebAssembly Emscripten library (`library_tizen_tv_wasm.js`,
+`library_tizen_emss.js`, `library_tizen_sockfs.js`; Copyright 2020 Samsung
+Electronics, dual-licensed MIT / University of Illinois NCSA Open Source
+License), and uses `rusty-opus` 1.2.4 (BSD-3-Clause, pure-Rust Opus decoder) in
+client/tizen/wasm/src/audio_pipeline.rs. Standalone under client/tizen and never
+linked into iOS, iPadOS or tvOS builds.
+
+2027-01-01 — RamazanKara's Rubylight (formerly Butterpollo,
+https://github.com/RamazanKara/Rubylight) ported Samsung Tizen EMSS codec
+profile/level selection, audio track parameters and packet timing into
+client/tizen/wasm/src/emss.rs, and zero-timestamp phantom gamepad slot
+filtering into client/tizen/app/tizen-input.js, from Moonlight Tizen v2.0.0 /
+v1.20.0 (https://github.com/brightcraft/moonlight-tizen, wasm/wasmplayer.cpp,
+wasm/main.cpp and wasm/gamepad.cpp PR #192, GPL-3.0, Moonlight Tizen and
+Moonlight ChromeOS contributors). This crate is standalone under
+client/tizen/wasm and is never linked into iOS, iPadOS or tvOS builds.
+
 Material Design product sounds by Google, CC BY 4.0
 https://creativecommons.org/licenses/by/4.0/
 https://m2.material.io/design/sound/sound-resources.html

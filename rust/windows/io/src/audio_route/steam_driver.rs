@@ -15,6 +15,7 @@ use butterpollo_session::workstation::supervisor::{
     SOUND_SETTLE_MAX, SOUND_SETTLE_POLL, SOUND_STILL, SoundSettle, wait_until_sound_still,
 };
 use std::{
+    io::Read,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -24,15 +25,28 @@ use std::{
 };
 use windows::{
     Win32::{
-        Devices::DeviceAndDriverInstallation::{
-            DICD_GENERATE_ID, DIF_REGISTERDEVICE, DIF_REMOVE, DIIRFLAG_FORCE_INF, DiInstallDriverW,
-            GUID_DEVCLASS_MEDIA, HDEVINFO, SP_DEVINFO_DATA, SPDRP_HARDWAREID,
-            SetupDiCallClassInstaller, SetupDiCreateDeviceInfoList, SetupDiCreateDeviceInfoW,
-            SetupDiDestroyDeviceInfoList, SetupDiSetDeviceRegistryPropertyW,
+        Devices::{
+            DeviceAndDriverInstallation::{
+                CM_Get_DevNode_PropertyW, CR_SUCCESS, DICD_GENERATE_ID, DIF_REGISTERDEVICE,
+                DIF_REMOVE, DIIRFLAG_FORCE_INF, DiInstallDriverW, GUID_DEVCLASS_MEDIA, HDEVINFO,
+                SP_DEVINFO_DATA, SPDRP_HARDWAREID, SetupDiCallClassInstaller,
+                SetupDiCreateDeviceInfoList, SetupDiCreateDeviceInfoW,
+                SetupDiDestroyDeviceInfoList, SetupDiGetDeviceInstanceIdW,
+                SetupDiSetDeviceRegistryPropertyW,
+            },
+            Properties::{
+                DEVPKEY_Device_FirstInstallDate, DEVPKEY_Device_InstallDate, DEVPROP_TYPE_FILETIME,
+                DEVPROPTYPE,
+            },
         },
-        Media::Audio::{eCapture, eRender},
+        Foundation::{DEVPROPKEY, S_OK},
+        Media::Audio::{
+            AudioSessionStateActive, IAudioSessionControl2, IAudioSessionManager2, eCapture,
+            eRender,
+        },
+        System::Com::CLSCTX_ALL,
     },
-    core::PCWSTR,
+    core::{Interface, PCWSTR},
 };
 
 /// How long a Steam Streaming Speakers endpoint may take to appear after its driver is installed.
@@ -43,6 +57,14 @@ const STEAM_SPEAKERS_HARDWARE_ID: &str = r"ROOT\SteamStreamingSpeakers";
 const STEAM_SPEAKERS_DEVICE_NAME: &str = "SteamStreamingSpeakers";
 /// Cap on present MEDIA devnodes enumerated while checking for an existing Steam speakers node.
 const MEDIA_ENUM_CAP: u32 = 256;
+/// Record file beside `audio-recovery.json` noting a `ROOT\SteamStreamingSpeakers`
+/// devnode Rubylight itself created (checked and removed on uninstall only).
+pub const CREATED_SPEAKERS_FILE: &str = "steam-speakers-created.json";
+/// Grace window after Rubylight's own `DiInstallDriverW` before a newer
+/// `DEVPKEY_Device_InstallDate` counts as a later reinstall by Steam or the user.
+pub(super) const INSTALL_DATE_GRACE_TICKS: u64 = 60 * 10_000_000;
+/// Cap on bytes read from the tail of Steam's streaming logs.
+const STEAM_LOG_TAIL_BYTES: usize = 256 * 1024;
 
 /// The Steam Streaming Speakers INF Steam ships, if any.
 pub(super) fn steam_inf() -> Option<PathBuf> {
@@ -265,7 +287,7 @@ pub(super) fn steam_speakers_without_active(
         steam_inf_id().as_ref(),
         |pending| before_install(pending, pre_display),
         available,
-        |available| install_steam(config, available),
+        |available| install_steam(directory, config, available),
         endpoints,
         STEAM_ENDPOINT_WAIT,
         || restore_install(directory, replay_install),
@@ -756,10 +778,265 @@ fn ensure_steam_speakers_devnode() -> Result<Option<CreatedDevnode>> {
     }
 }
 
+/// Record of the `ROOT\SteamStreamingSpeakers` devnode Rubylight itself created.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(super) struct CreatedSteamSpeakers {
+    pub(super) instance_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) first_install_filetime: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) install_filetime: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) created_unix_secs: Option<u64>,
+}
+
+fn read_devnode_filetime(devinst: u32, key: &DEVPROPKEY) -> Option<u64> {
+    let (mut ticks, mut kind, mut len) = (0u64, DEVPROPTYPE::default(), size_of::<u64>() as u32);
+    // SAFETY: `ticks` holds 8 writable bytes for a FILETIME; size and type are checked.
+    let ok = unsafe {
+        CM_Get_DevNode_PropertyW(
+            devinst,
+            key,
+            &mut kind,
+            Some((&raw mut ticks).cast()),
+            &mut len,
+            0,
+        )
+    } == CR_SUCCESS;
+    (ok && kind == DEVPROP_TYPE_FILETIME && len as usize == size_of::<u64>()).then_some(ticks)
+}
+
+fn read_devnode(set: HDEVINFO, device: &SP_DEVINFO_DATA) -> Option<CreatedSteamSpeakers> {
+    let (mut buf, mut req) = ([0u16; 512], 0u32);
+    // SAFETY: `set` and `device` are live; `buf` holds 512 writable UTF-16 code units.
+    unsafe { SetupDiGetDeviceInstanceIdW(set, device, Some(&mut buf), Some(&mut req)) }.ok()?;
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    let instance_id = String::from_utf16_lossy(&buf[..len]);
+    (!instance_id.trim().is_empty()).then(|| CreatedSteamSpeakers {
+        instance_id,
+        first_install_filetime: read_devnode_filetime(
+            device.DevInst,
+            &DEVPKEY_Device_FirstInstallDate,
+        ),
+        install_filetime: read_devnode_filetime(device.DevInst, &DEVPKEY_Device_InstallDate),
+        created_unix_secs: None,
+    })
+}
+
+/// Returns why uninstall must keep `recorded`, or `None` when it is safe to remove.
+/// Keeps the device whenever identity, reinstall status, or usage is uncertain.
+pub(super) fn keep_steam_speakers_reason(
+    recorded: &CreatedSteamSpeakers,
+    current: Option<&CreatedSteamSpeakers>,
+    in_use_or_unknown: bool,
+    steam_used_in_logs: bool,
+    other_host_installed: bool,
+) -> Option<&'static str> {
+    let Some(cur) = current.filter(|c| c.instance_id.eq_ignore_ascii_case(&recorded.instance_id))
+    else {
+        return Some("device instance not found");
+    };
+    let (Some(first), Some(now_first)) =
+        (recorded.first_install_filetime, cur.first_install_filetime)
+    else {
+        return Some("first install date unavailable");
+    };
+    if now_first != first {
+        Some("device was recreated")
+    } else if let Some(inst) = recorded.install_filetime
+        && !cur
+            .install_filetime
+            .is_some_and(|t| t <= inst.saturating_add(INSTALL_DATE_GRACE_TICKS))
+    {
+        Some("driver was reinstalled")
+    } else if other_host_installed {
+        Some("another streaming host is installed")
+    } else if in_use_or_unknown {
+        Some("device is default, active, or could not be checked")
+    } else if steam_used_in_logs {
+        Some("Steam Remote Play used it")
+    } else {
+        None
+    }
+}
+
+pub(super) fn steam_used_speakers_in_logs(roots: &[PathBuf], created_secs: Option<u64>) -> bool {
+    use std::io::{Seek, SeekFrom};
+    for root in roots {
+        for name in ["streaming_log.txt", "streaming_log.previous.txt"] {
+            let Ok(mut file) = std::fs::File::open(root.join("logs").join(name)) else {
+                continue;
+            };
+            let Ok(meta) = file.metadata() else { continue };
+            let older = created_secs.is_some_and(|c| {
+                meta.modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+                    .is_some_and(|d| d.as_secs() < c)
+            });
+            let mut bytes = Vec::new();
+            let start = meta.len().saturating_sub(STEAM_LOG_TAIL_BYTES as u64);
+            if !older
+                && file.seek(SeekFrom::Start(start)).is_ok()
+                && file
+                    .take(STEAM_LOG_TAIL_BYTES as u64)
+                    .read_to_end(&mut bytes)
+                    .is_ok()
+            {
+                let text = String::from_utf8_lossy(&bytes).to_ascii_lowercase();
+                if text.contains("steam streaming speakers") || text.contains("starting stream") {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Returns `true` if Steam Streaming Speakers is still a Windows default output,
+/// has an active/non-system audio session, or any Core Audio query fails.
+fn steam_speakers_in_use_or_unknown() -> bool {
+    let Ok(_com) = crate::os_helpers::ComGuard::new() else {
+        return true;
+    };
+    let Ok(available) = endpoints() else {
+        return true;
+    };
+    let steam_ids: Vec<&str> = available
+        .iter()
+        .filter(|ep| {
+            ep.virtual_sink
+                && (ep.adapter.eq_ignore_ascii_case("Steam Streaming Speakers")
+                    || ep
+                        .name
+                        .to_ascii_lowercase()
+                        .contains("steam streaming speakers"))
+        })
+        .map(|ep| ep.id.as_str())
+        .collect();
+    if steam_ids.is_empty() {
+        return false;
+    }
+    let Ok(roles) = defaults() else { return true };
+    roles
+        .iter()
+        .flatten()
+        .any(|id| steam_ids.iter().any(|s| id.eq_ignore_ascii_case(s)))
+        || steam_ids
+            .iter()
+            .any(|id| endpoint_has_active_session(id).unwrap_or(true))
+}
+
+fn endpoint_has_active_session(id: &str) -> Result<bool> {
+    let device = super::policy::endpoint(id)?;
+    // SAFETY: COM is initialized by caller; every COM interface is released before return.
+    unsafe {
+        let manager: IAudioSessionManager2 = device.Activate(CLSCTX_ALL, None)?;
+        let sessions = manager.GetSessionEnumerator()?;
+        for index in 0..sessions.GetCount()? {
+            let session: IAudioSessionControl2 = sessions.GetSession(index)?.cast()?;
+            if session.IsSystemSoundsSession() != S_OK
+                || session.GetState()? == AudioSessionStateActive
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn other_streaming_host_installed() -> bool {
+    use butterpollo_session::host_service;
+    use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
+    ["SunshineService", "ApolloService"].into_iter().any(|svc| {
+        crate::steam::registry_string(
+            HKEY_LOCAL_MACHINE,
+            &host_service::service_key(svc),
+            host_service::IMAGE_PATH,
+        )
+        .is_some_and(|image| !host_service::our_service(&host_service::image_program(&image)))
+    })
+}
+
+pub(super) fn read_created_steam_speakers(
+    directory: &Path,
+) -> Result<Option<CreatedSteamSpeakers>> {
+    let file = match std::fs::File::open(directory.join(CREATED_SPEAKERS_FILE)) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let mut bytes = Vec::new();
+    file.take(4097).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= 4096, "created speakers record is too large");
+    let record: CreatedSteamSpeakers = serde_json::from_slice(&bytes)?;
+    ensure!(
+        !record.instance_id.trim().is_empty(),
+        "empty device instance id"
+    );
+    Ok(Some(record))
+}
+
+/// Removes the `ROOT\SteamStreamingSpeakers` devnode recorded in
+/// `steam-speakers-created.json` during uninstall, unless Steam, the user, or
+/// another streaming host reinstalled or uses it, or status is uncertain.
+/// Never touches Valve's files or INF.
+pub fn remove_created_steam_speakers(directory: &Path) -> Result<()> {
+    let Some(recorded) = read_created_steam_speakers(directory)? else {
+        return Ok(());
+    };
+    let (set, candidates, _) = butterpollo_win_pnp::enumerate_present_candidates(
+        butterpollo_win_pnp::EnumScope::ClassGuid(GUID_DEVCLASS_MEDIA),
+        MEDIA_ENUM_CAP,
+        STEAM_SPEAKERS_HARDWARE_ID,
+    )?;
+    let matched = candidates.into_iter().find_map(|device| {
+        let id = read_devnode(set.raw(), &device)?;
+        id.instance_id
+            .eq_ignore_ascii_case(&recorded.instance_id)
+            .then_some((device, id))
+    });
+    if let Some(reason) = keep_steam_speakers_reason(
+        &recorded,
+        matched.as_ref().map(|(_, id)| id),
+        steam_speakers_in_use_or_unknown(),
+        steam_used_speakers_in_logs(&crate::steam::roots(), recorded.created_unix_secs),
+        other_streaming_host_installed(),
+    ) {
+        tracing::info!(reason, instance_id = %recorded.instance_id, "keeping Steam Streaming Speakers devnode on uninstall");
+        return Ok(());
+    }
+    let (device, _) = matched.expect("matched devnode verified above");
+    // SAFETY: `set` is a live `DeviceSet` and `device` is an enumerated member of it.
+    unsafe { SetupDiCallClassInstaller(DIF_REMOVE, set.raw(), Some(&device))? };
+    tracing::info!(instance_id = %recorded.instance_id, "removed Steam Streaming Speakers devnode created by Rubylight");
+    Ok(())
+}
+
+/// Commits a newly created devnode and writes `steam-speakers-created.json`
+/// only when Rubylight created the node and `FirstInstallDate` was readable.
+pub(super) fn finalize_created_devnode(
+    directory: &Path,
+    record: Option<CreatedSteamSpeakers>,
+    commit: impl FnOnce(),
+) {
+    commit();
+    let Some(record) = record else { return };
+    if record.first_install_filetime.is_none() {
+        tracing::warn!(instance_id = %record.instance_id, "could not read FirstInstallDate; uninstall will keep Steam Streaming Speakers");
+        return;
+    }
+    if let Err(error) =
+        butterpollo_session::state::write_json(&directory.join(CREATED_SPEAKERS_FILE), &record)
+    {
+        tracing::warn!(%error, "could not record created Steam Streaming Speakers devnode for uninstall");
+    }
+}
+
 /// Install Steam Streaming Speakers when Steam provides them and none exist.
 /// Best effort: streaming continues on another endpoint if this fails.
-fn install_steam(config: &Config, endpoints: &[Endpoint]) -> bool {
-    match try_install_steam(config, endpoints) {
+fn install_steam(directory: &Path, config: &Config, endpoints: &[Endpoint]) -> bool {
+    match try_install_steam(directory, config, endpoints) {
         Ok(installed) => installed,
         Err(error) => {
             tracing::warn!(error = %format!("{error:#}"), "Steam Streaming Speakers could not be installed");
@@ -768,7 +1045,7 @@ fn install_steam(config: &Config, endpoints: &[Endpoint]) -> bool {
     }
 }
 
-fn try_install_steam(config: &Config, endpoints: &[Endpoint]) -> Result<bool> {
+fn try_install_steam(directory: &Path, config: &Config, endpoints: &[Endpoint]) -> Result<bool> {
     if endpoints.iter().any(|endpoint| endpoint.virtual_sink)
         || !config.boolean("install_steam_audio_drivers", true)
     {
@@ -796,7 +1073,14 @@ fn try_install_steam(config: &Config, endpoints: &[Endpoint]) -> Result<bool> {
         DiInstallDriverW(None, PCWSTR(file.as_ptr()), DIIRFLAG_FORCE_INF, None)?;
     }
     if let Some(node) = created {
-        node.commit();
+        let record = read_devnode(node.set, &node.device).map(|mut dev| {
+            dev.created_unix_secs = SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .ok()
+                .map(|d| d.as_secs());
+            dev
+        });
+        finalize_created_devnode(directory, record, || node.commit());
     }
     Ok(true)
 }

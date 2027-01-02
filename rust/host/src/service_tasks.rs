@@ -11,8 +11,8 @@
 //!
 //! The uninstaller also runs short tasks (rust/setup/src/uninstall.rs):
 //!
-//! - `--restore-audio-on-removal speakers|apps --config-dir PROFILE` runs in the
-//!   caller's session. Exit 0 means done, 1 means a manual check is needed.
+//! - `--restore-audio-on-removal speakers|apps|steam-speakers --config-dir PROFILE`
+//!   runs in the caller's session. Exit 0 means done, 1 means a manual check is needed.
 //!
 //! - `--put-windows-back --config-dir PROFILE`: 0 nothing is left to put back, 1 something is, and a
 //!   line `LEFT: ` on standard output names it.
@@ -65,6 +65,7 @@ pub fn restore_nucleus_exit_code(profile: &Path) -> i32 {
 pub enum AudioRecovery {
     Speakers,
     Apps,
+    SteamSpeakers,
 }
 
 #[cfg(windows)]
@@ -74,6 +75,9 @@ impl AudioRecovery {
         let pending = match self {
             Self::Speakers => audio_route::restore_for_uninstall(profile).map(|()| false),
             Self::Apps => audio_app_route::restore_for_removal(profile),
+            Self::SteamSpeakers => {
+                audio_route::remove_created_steam_speakers(profile).map(|()| false)
+            }
         };
         match pending {
             Ok(left) => i32::from(left),
@@ -179,12 +183,16 @@ mod tests {
         let flag = "--restore-audio-on-removal";
         assert!(parse(&["butterpollo", flag, "apps"]).is_err());
         assert!(parse(&["butterpollo", flag, "unknown", "--config-dir", folder]).is_err());
-        for kind in ["speakers", "apps"] {
+        for kind in ["speakers", "apps", "steam-speakers"] {
             let args = parse(&["butterpollo", flag, kind, "--config-dir", folder]).unwrap();
             let operation = args.restore_audio_on_removal.unwrap();
             assert_eq!(
                 matches!(operation, super::AudioRecovery::Speakers),
                 kind == "speakers"
+            );
+            assert_eq!(
+                matches!(operation, super::AudioRecovery::SteamSpeakers),
+                kind == "steam-speakers"
             );
             assert_eq!(operation.restore(&profile), 0);
             assert!(!profile.exists());

@@ -211,14 +211,19 @@ fn put_windows_back(
     ))
 }
 
+/// File beside `audio-recovery.json` recording a `ROOT\SteamStreamingSpeakers`
+/// devnode created by Rubylight (`audio_route::steam_driver::CREATED_SPEAKERS_FILE`).
+const CREATED_STEAM_SPEAKERS: &str = "steam-speakers-created.json";
+
 /// No watcher will remain after removal. Even a failed last attempt
 /// must not leave a stale choice for a future installation.
-fn put_back_audio(
+fn consume_audio_note(
     profile: &Path,
+    name: &str,
     check: impl Fn(&Path, &Path) -> Result<()>,
     restore: impl FnOnce(&Path) -> Result<()>,
 ) -> Result<()> {
-    let Some(file) = recovery_note(profile, "audio-recovery.json")? else {
+    let Some(file) = recovery_note(profile, name)? else {
         return Ok(());
     };
     check(profile, &file)?;
@@ -226,29 +231,48 @@ fn put_back_audio(
     // Recovery can rewrite the journal. Only delete a still trusted file,
     // even if the task failed or timed out.
     check(profile, &file)?;
-    std::fs::remove_file(file).context("removing the speaker recovery file")?;
+    std::fs::remove_file(file).with_context(|| format!("removing {name}"))?;
     result
 }
 
-// Restore Windows defaults before returning an app to Default, while
-// both journals and the audio drivers are still available.
+#[cfg(test)]
+fn put_back_audio(
+    profile: &Path,
+    check: impl Fn(&Path, &Path) -> Result<()>,
+    restore: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
+    consume_audio_note(profile, "audio-recovery.json", check, restore)
+}
+
+// Restore Windows defaults before returning an app to Default, then remove
+// any Steam Streaming Speakers devnode Rubylight created, while the host
+// binary and recovery notes are still available.
 fn restore_audio(
     profile: &Path,
     check_speakers: impl Fn(&Path, &Path) -> Result<()>,
     speakers: impl FnOnce(&Path) -> Result<()>,
     apps: impl FnOnce(&Path) -> Result<bool>,
+    steam_speakers: impl FnOnce(&Path) -> Result<()>,
 ) -> Vec<String> {
     let mut notes = Vec::new();
-    let speaker_result = put_back_audio(profile, check_speakers, speakers);
+    let speaker_result =
+        consume_audio_note(profile, "audio-recovery.json", &check_speakers, speakers);
     let app_result = apps(profile);
+    let device_result = consume_audio_note(
+        profile,
+        CREATED_STEAM_SPEAKERS,
+        &check_speakers,
+        steam_speakers,
+    );
     if let Some(error) = speaker_result
         .as_ref()
         .err()
         .or_else(|| app_result.as_ref().err())
+        .or_else(|| device_result.as_ref().err())
     {
         line(format!("warning: audio recovery during removal: {error:#}"));
     }
-    if speaker_result.is_err() {
+    if speaker_result.is_err() || device_result.is_err() {
         notes.push("Rubylight could not finish restoring sound. Check your output in Windows Sound settings.".into());
     }
     notes.extend(audio_reset_note(|| app_result));
@@ -291,6 +315,7 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
             }
             Ok(false)
         },
+        |dir| system::run_audio_recovery(&install, dir, "steam-speakers"),
     );
     if delete {
         system::delete_service(service)?;

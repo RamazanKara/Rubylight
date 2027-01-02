@@ -11,6 +11,8 @@ on:
     # The TV app, the crates it is made of and what packs it.
     paths:
       - 'client/protocol/webos/**'
+      - 'client/design/tokens.json'
+      - 'client/site/assets/nightjar.svg'
       - 'client/plugins/**'
       - 'client/app/src/main/res/font/plugin_*'
       - 'client/app/src/main/assets/PluginFonts-OFL.txt'

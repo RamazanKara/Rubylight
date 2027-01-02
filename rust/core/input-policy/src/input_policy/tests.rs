@@ -1168,3 +1168,13 @@ fn dualsense_rumble_defaults_on_and_can_be_disabled_independently() {
     let policy = Policy::resolve(&config).unwrap();
     assert!(!policy.dualsense_rumble && policy.forward_rumble);
 }
+
+#[test]
+fn native_hid_pads_stays_off_for_players_while_kill_switch_is_false() {
+    const { assert!(!NATIVE_HID_PADS_ENABLED) };
+    let config = Config::parse("native_hid_pads = true\n").unwrap();
+    assert!(
+        !Policy::resolve(&config).unwrap().native_hid_pads,
+        "rubylight_vhid must remain off for players while NATIVE_HID_PADS_ENABLED is false"
+    );
+}

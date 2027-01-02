@@ -10,7 +10,9 @@
 
 use super::*;
 use crate::config::FramePacing;
-use nightjar_policy::choices::{BackButton, BitrateMode, LowerBitrate, Roaming, SystemKeys};
+use nightjar_policy::choices::{
+    BackButton, BitrateMode, LowerBitrate, Roaming, SoundDestination, SystemKeys,
+};
 use nightjar_policy::controllers::Controllers;
 use nightjar_policy::open_play::StartScreen;
 use nightjar_policy::presets::{self, Preset, TvPreset};
@@ -21,6 +23,7 @@ use nightjar_policy::stream_menu::{Hotkey, NO_TILE};
 mod essentials;
 mod shortcut_pages;
 pub(super) mod shortcut_panel;
+pub use choices::{sound_destination_name, sound_destination_segments};
 use essentials::QUICK_SETTINGS;
 pub(super) use preset_cards::own_key;
 pub(super) use shortcut_pages::{RowAct, more_button};
@@ -140,6 +143,7 @@ pub(super) const SECTION_KEYS: [&[&[&str]]; SECTION_COUNT] = [
         &["external_display"],
         &["screen_timeout_minutes"],
         &["vrr", "vrr_tear_free"],
+        &["mac_vrr_awake_core"],
         &["frame_pacing"],
         &["vsync"],
         &["fractional_vsync"],
@@ -221,6 +225,7 @@ pub(super) const SECTION_KEYS: [&[&[&str]]; SECTION_COUNT] = [
         &["pc_keyboard_function_keys"],
         &["pc_keyboard_number_row"],
         &["pc_keyboard_navigation_keys"],
+        &["macos_command_key"],
         &["swap_macos_modifiers"],
         &["shift_wheel_vertical"],
         &["raw_mouse"],
@@ -228,9 +233,10 @@ pub(super) const SECTION_KEYS: [&[&[&str]]; SECTION_COUNT] = [
     &[
         &["audio"],
         &["spatial_sound"],
-        &["play_audio_on_host"],
+        &["play_audio_on_host", "mute_audio"],
         &["microphone"],
         &["mic_input_device"],
+        &["mic_input_channel"],
         &["mic_allow_bluetooth"],
         &["mic_echo_cancel"],
         &["mic_noise_suppression"],
@@ -241,7 +247,6 @@ pub(super) const SECTION_KEYS: [&[&[&str]]; SECTION_COUNT] = [
         &["audio_haptics_target"],
         &["audio_haptics_intensity"],
         &["audio_output_device"],
-        &["mute_audio"],
         &["mute_on_focus_loss"],
         &["audio_passthrough"],
         &["sound_buffer"],
@@ -391,6 +396,10 @@ mod profile_values;
 mod profiles;
 mod row;
 mod rows;
+#[cfg(test)]
+pub(in crate::ui) use controls_sections::{draw_mac_rows_preview, mic_input_channel_label};
+#[cfg(test)]
+pub(in crate::ui) use video_sections::{draw_mac_vrr_rows_preview, mac_vrr_needs_own_space};
 mod scope;
 mod tv;
 mod video_sections;

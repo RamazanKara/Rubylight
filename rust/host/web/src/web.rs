@@ -523,7 +523,13 @@ pub(crate) async fn api(
     if path == "/api/nvidia-component" || path.starts_with("/api/nvidia-component/") {
         return nvidia_component::handle(&h, &method, path).await;
     }
-    if path == "/api/gamepad-driver" || path == "/api/gamepad-driver/repair" {
+    if matches!(
+        path,
+        "/api/gamepad-driver"
+            | "/api/gamepad-driver/repair"
+            | "/api/display-driver"
+            | "/api/display-driver/repair"
+    ) {
         return gamepad_driver::handle(&h, &method, path).await;
     }
     #[cfg(windows)]
@@ -689,7 +695,9 @@ pub(crate) async fn api(
             | ("POST", "/api/updates/install")
             | ("POST", "/api/updates/install_now")
             | ("POST", "/api/updates/cancel")
-            | ("POST", "/api/updates/check") => maintenance::handle(&h, method.as_str(), path)?,
+            | ("POST", "/api/updates/check") => {
+                maintenance::handle(&h, method.as_str(), path, &data)?
+            }
             ("GET", "/api/health/crashdump")
             | ("POST", "/api/health/crashdump/dismiss")
             | ("GET", "/api/logs/export_crash/manifest") => {
@@ -794,6 +802,15 @@ pub(crate) async fn api(
             ("GET" | "POST", "/api/session/suspend") | ("POST", "/api/session/resume") => {
                 session::quick_suspend(&h, method.as_str(), path)
             }
+            ("GET" | "POST", "/api/session/switch-user") => session::switch_user(
+                &h,
+                method.as_str(),
+                butterpollo_stream::network::browser_on_this_pc(
+                    connection.peer,
+                    connection.local,
+                    &headers,
+                ),
+            ),
             ("GET", "/api/display-devices") | ("GET", "/api/framegen/edid-refresh") => {
                 displays::handle(&h, method.as_str(), &uri, &data)?
             }
@@ -810,7 +827,7 @@ pub(crate) async fn api(
             | ("POST", "/api/webhooks/delete")
             | ("POST", "/api/webhooks/test") => webhooks::handle(&h, method.as_str(), path, &data)?,
             ("POST", "/api/restart") | ("POST", "/api/quit") => {
-                maintenance::handle(&h, method.as_str(), path)?
+                maintenance::handle(&h, method.as_str(), path, &data)?
             }
             ("DELETE", p) if p.starts_with("/api/apps/") => {
                 apps::handle(&h, method.as_str(), path, &data)?

@@ -1454,6 +1454,44 @@ fn hdr_calibrations_store_round_trips_per_display() {
 }
 
 #[test]
+fn mic_input_channel_defaults_to_automatic_and_overrides() {
+    assert_eq!(Settings::default().mic_input_channel, 0);
+    let old: Settings = serde_json::from_str(r#"{"fps": 60}"#).unwrap();
+    assert_eq!(old.mic_input_channel, 0, "an older file uses automatic");
+    let ch2: Settings = serde_json::from_str(r#"{"mic_input_channel": 2}"#).unwrap();
+    assert_eq!(ch2.mic_input_channel, 2);
+    let saved = serde_json::to_value(&ch2).unwrap();
+    assert_eq!(saved["mic_input_channel"], serde_json::json!(2));
+    let mut ov = Overrides::default();
+    ov.capture(&ch2, &["mic_input_channel"]);
+    assert_eq!(ov.apply(&Settings::default()).mic_input_channel, 2);
+}
+
+#[test]
+fn macos_command_key_defaults_and_overrides() {
+    assert_eq!(
+        Settings::default().macos_command_key,
+        MacCommandKey::Default
+    );
+    let old: Settings = serde_json::from_str(r#"{"fps": 60}"#).unwrap();
+    assert_eq!(
+        old.macos_command_key,
+        MacCommandKey::Default,
+        "an older file keeps Command as today"
+    );
+    let ctrl: Settings = serde_json::from_str(r#"{"macos_command_key": "Ctrl"}"#).unwrap();
+    assert_eq!(ctrl.macos_command_key, MacCommandKey::Ctrl);
+    let saved = serde_json::to_value(&ctrl).unwrap();
+    assert_eq!(saved["macos_command_key"], serde_json::json!("Ctrl"));
+    let mut ov = Overrides::default();
+    ov.capture(&ctrl, &["macos_command_key"]);
+    assert_eq!(
+        ov.apply(&Settings::default()).macos_command_key,
+        MacCommandKey::Ctrl
+    );
+}
+
+#[test]
 fn swap_macos_modifiers_defaults_off_and_overrides() {
     assert!(!Settings::default().swap_macos_modifiers);
     let old: Settings = serde_json::from_str(r#"{"fps": 60}"#).unwrap();
@@ -1465,6 +1503,18 @@ fn swap_macos_modifiers_defaults_off_and_overrides() {
     let mut ov = Overrides::default();
     ov.capture(&on, &["swap_macos_modifiers"]);
     assert!(ov.apply(&Settings::default()).swap_macos_modifiers);
+}
+
+#[test]
+fn mac_vrr_awake_core_defaults_off_and_round_trips() {
+    assert!(!Settings::default().mac_vrr_awake_core);
+    let old: Settings = serde_json::from_str(r#"{"fps": 60}"#).unwrap();
+    assert!(!old.mac_vrr_awake_core, "an older file gets it off");
+    let on: Settings = serde_json::from_str(r#"{"mac_vrr_awake_core": true}"#).unwrap();
+    assert!(on.mac_vrr_awake_core);
+    let saved = serde_json::to_value(&on).unwrap();
+    assert_eq!(saved["mac_vrr_awake_core"], serde_json::json!(true));
+    assert!(!crate::config::DESKTOP_OVERRIDE_KEYS.contains(&"mac_vrr_awake_core"));
 }
 
 #[test]
@@ -1526,7 +1576,24 @@ fn android_and_desktop_defaults_match_except_the_documented_divergences() {
         default: Option<String>,
         link: Option<String>,
     }
-    let catalog = include_str!("../../../../policy/settings.toml");
+    let policy_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../policy");
+    let mut catalog = std::fs::read_to_string(policy_dir.join("settings.toml"))
+        .expect("read policy settings.toml");
+    let split_dir = policy_dir.join("settings.d");
+    if split_dir.is_dir() {
+        let mut parts: Vec<_> = std::fs::read_dir(&split_dir)
+            .expect("read policy settings.d")
+            .map(|e| e.expect("dir entry").path())
+            .filter(|p| p.extension().is_some_and(|e| e == "toml"))
+            .collect();
+        parts.sort();
+        for part in parts {
+            catalog.push('\n');
+            catalog.push_str(
+                &std::fs::read_to_string(&part).expect("read policy settings.d fragment"),
+            );
+        }
+    }
     let (mut android, mut desktop) = (
         std::collections::BTreeMap::new(),
         std::collections::BTreeMap::new(),
@@ -1674,7 +1741,10 @@ fn the_native_decoders_switch_becomes_a_choice_and_says_once_that_the_default_ch
     for (saved, expected) in [
         (r#"{"native_decoders":true}"#, (On, false)),
         (r#"{"native_decoders":false}"#, (Off, false)),
-        (r#"{"native_decoders":false,"native_decoding":"On"}"#, (On, false)),
+        (
+            r#"{"native_decoders":false,"native_decoding":"On"}"#,
+            (On, false),
+        ),
         (r#"{"fps":90}"#, (Automatic, default_note)),
         (
             r#"{"native_decoders":true,"native_decoding":"Off"}"#,

@@ -1028,7 +1028,7 @@ def build_review_packet(
             "severity": "medium",
             "detail": "Release workflow, signing script, or Android build.gradle changed; verify signing invariants.",
         })
-    if any(f.endswith("settings.toml") for f in all_files):
+    if any(f.endswith("settings.toml") or "/settings.d/" in f for f in all_files):
         risk_flags.append({
             "code": "settings_schema_changed",
             "severity": "medium",
@@ -1110,7 +1110,8 @@ def build_review_packet(
 def static_gate_specs() -> list[tuple[str, list[str]]]:
     py = sys.executable
     return [
-        ("i18n", [py, "tools/i18n.py", "check"]),
+        ("i18n", [py, "tools/i18n.py", "check", "--cut"]),
+        ("unfolded_fragments", [py, "tools/generated_docs.py", "fold-fragments", "--check"]),
         ("arch_check", [py, "tools/arch_check.py"]),
         ("code_map", [py, "tools/code_map.py", "check"]),
         ("generated_docs", [py, "tools/generated_docs.py", "--check"]),

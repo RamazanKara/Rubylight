@@ -10,7 +10,9 @@ client/protocol/native-api/tests/fixtures/** text eol=lf
 rust/release/fixtures/timing/** text eol=lf
 # Host and Nightjar settings catalogs, locales, and skills are LF-checked on Windows runners.
 rust/core/config/settings.toml text eol=lf
+rust/core/config/settings.d/*.toml text eol=lf
 client/protocol/policy/settings.toml text eol=lf
+client/protocol/policy/settings.d/*.toml text eol=lf
 rust/assets/locale/*.json text eol=lf
 client/app/src/main/res/values*/*.xml text eol=lf
 .agents/skills/**/*.md text eol=lf
@@ -35,21 +37,20 @@ rust/core/media-policy/src/audio_dsp/*.bin binary
 # two branches that append entries both keep theirs (union). An entry both
 # change then appears twice, which strings/tests.rs every_table_is_clean rejects.
 client/protocol/desktop-config/src/strings/*.jsonl text eol=lf merge=union
+# Key-level merge driver (`python3 tools/i18n.py install-merge-driver`) for console
+# JSON maps and translated Android XMLs so legacy branches fold cleanly without conflicts.
+rust/web/i18n/locale/*.json text eol=lf merge=rubylight-i18n
+client/app/src/main/res/values-*/*.xml text eol=lf merge=rubylight-i18n
 # Generated docs and host settings catalog: `python tools/generated_docs.py install`
 # registers the driver, which takes one side's generated output on a conflict inside
 # it; regenerate it afterwards with `python tools/generated_docs.py`.
 client/docs/settings.md text eol=lf merge=rubylight-generated
 client/docs/devices.md text eol=lf merge=rubylight-generated
-client/protocol/policy/src/*_gen.rs text eol=lf merge=rubylight-generated
-client/protocol/desktop-config/src/config/*_gen.rs text eol=lf merge=rubylight-generated
 client/app/src/main/java/com/limelight/preferences/*Gen.java text eol=lf merge=rubylight-generated
 docs/settings.md text eol=lf merge=rubylight-generated
-rust/core/config/src/config/*_gen.rs text eol=lf merge=rubylight-generated
 rust/web/src/lib/schema/*.gen.ts text eol=lf merge=rubylight-generated
 client/app/src/main/res/drawable/ic_home_nightjar.xml text eol=lf merge=rubylight-generated
 client/app/src/main/res/values/design_tokens.xml text eol=lf merge=rubylight-generated
-client/protocol/desktop-ui/src/ui/design_tokens.rs text eol=lf merge=rubylight-generated
-client/protocol/desktop-ui/src/ui/design_tokens/looks.rs text eol=lf merge=rubylight-generated
 # Interface sounds stay byte for byte as designed.
 client/design/sounds/*.wav binary
 
@@ -57,3 +58,11 @@ client/design/sounds/*.wav binary
 **/tests/gamestream/**/*.txt text eol=lf
 # The native protocol's vectors, likewise.
 client/protocol/core/tests/native/** text eol=lf
+
+# Hand-kept lists and docs: `python tools/generated_docs.py install` registers
+# rubylight-list so independent table rows and credit entries merge without conflicts.
+NOTICE text eol=lf merge=rubylight-list
+rust/THIRD_PARTY.md text eol=lf merge=rubylight-list
+docs/code-map.md text eol=lf merge=rubylight-list
+client/docs/code-map.md text eol=lf merge=rubylight-list
+docs/configuration.md text eol=lf merge=rubylight-list

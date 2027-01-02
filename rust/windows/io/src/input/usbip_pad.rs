@@ -50,7 +50,7 @@ static USBIP_AVAIL_CACHE: std::sync::Mutex<Option<(std::time::Instant, bool)>> =
     std::sync::Mutex::new(None);
 
 /// Cached check for [`usbip_exe`] so periodic capability polls don't re-walk registry/disk.
-pub(super) fn usbip_available_cached() -> bool {
+pub fn usbip_available_cached() -> bool {
     const TTL: Duration = Duration::from_secs(10);
     let mut cache = USBIP_AVAIL_CACHE.lock().unwrap();
     if let Some((at, present)) = *cache

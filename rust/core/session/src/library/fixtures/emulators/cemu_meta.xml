@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu type="complex" access="777">
+  <longname_en type="string" length="512">Sky Island Adventure</longname_en>
+  <shortname_en type="string" length="256">Sky Island</shortname_en>
+  <title_id type="hexBinary" length="8">0005000010123400</title_id>
+</menu>

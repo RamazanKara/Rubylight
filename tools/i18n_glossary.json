@@ -233,88 +233,10 @@
     "PIN"
   ],
   "host_legacy_missing": {
-    "note": "Frozen pre-Wave-5.2 host JSON fallback keys so `tools/i18n.py check` strictly blocks any new missing host translation or regression while passing on the existing tree. Use `--strict-host` to report legacy debt.",
-    "common": [
-      "apps.framegen.kind_hint",
-      "config.adapter_name_default",
-      "config.adapter_name_desc_windows",
-      "config.adapter_name_not_detected",
-      "config.adapter_pnp_id",
-      "config.adapter_pnp_id_desc",
-      "config.amd_quality_group",
-      "config.app_prefer_10bit_sdr_desc",
-      "config.app_prefer_10bit_sdr_inherit",
-      "config.audio_sink_capture_only",
-      "config.audio_sink_capture_only_desc",
-      "config.auto_capture_sink",
-      "config.capture_desc",
-      "config.dd_virtual_display_scale",
-      "config.dd_virtual_display_scale_desc",
-      "config.enable_discovery",
-      "config.enable_input_only_mode",
-      "config.enable_pairing",
-      "config.fallback_mode",
-      "config.forward_rumble",
-      "config.frame_limiter_fps_limit_desc",
-      "config.gamepad_vhf_ds4",
-      "config.gamepad_vhf_ds5",
-      "config.gamepad_vhf_steam",
-      "config.gamepad_vhf_switch",
-      "config.gamepad_vhf_xbox",
-      "config.gamepad_vhf_xbox_one",
-      "config.hide_tray_controls",
-      "config.keep_sink_default",
-      "config.limit_framerate",
-      "config.packet_pacing",
-      "config.packetsize",
-      "config.remote_monitor_confirm_app_replacement",
-      "config.remote_monitor_confirm_app_replacement_desc",
-      "config.remote_monitor_mute_audio",
-      "config.remote_monitor_mute_audio_desc",
-      "config.remote_monitor_terminate_on_first_request",
-      "config.remote_monitor_terminate_on_first_request_desc",
-      "config.webrtc_media_port",
-      "config.webrtc_media_port_desc",
-      "config.webrtc_port",
-      "config.webrtc_port_desc",
-      "config.webrtc_server",
-      "config.webrtc_server_desc",
-      "rtss.frame_limiter_fps_limit_desc",
-      "rtss.sync_limiter_front_use"
-    ],
-    "non_de_extra": [
-      "config.stream_preset",
-      "config.stream_preset_lowest_latency",
-      "config.stream_preset_reference"
-    ],
-    "overrides": {
-      "en_GB": {
-        "extra_missing": [
-          "pin.enable_legacy_ordering",
-          "pin.enable_legacy_ordering_desc"
-        ],
-        "present_from_common": [
-          "config.adapter_name_default",
-          "config.adapter_name_desc_windows",
-          "config.adapter_name_not_detected"
-        ]
-      },
-      "en_US": {
-        "extra_missing": [
-          "pin.enable_legacy_ordering",
-          "pin.enable_legacy_ordering_desc"
-        ],
-        "present_from_common": [
-          "config.adapter_name_default",
-          "config.adapter_name_desc_windows",
-          "config.adapter_name_not_detected",
-          "config.app_prefer_10bit_sdr_desc",
-          "config.app_prefer_10bit_sdr_inherit",
-          "config.audio_sink_capture_only",
-          "config.audio_sink_capture_only_desc"
-        ]
-      }
-    }
+    "note": "No legacy missing host keys remain after trimming unused legacy web-UI strings from rust/assets/locale/*.json.",
+    "common": [],
+    "non_de_extra": [],
+    "overrides": {}
   },
   "entries": {
     "AMD Fluid Motion Frames": {

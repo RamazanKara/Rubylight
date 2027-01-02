@@ -146,6 +146,11 @@ pub fn audio_recording_devices() -> Vec<String> {
         microphone::recording_device_names,
     )
 }
+
+/// Input channels reported for `device_name` (empty = OS default input) on macOS.
+pub fn audio_recording_channels(device_name: &str) -> Vec<mic_channels::InputChannel> {
+    microphone::recording_device_channels(device_name)
+}
 #[cfg(windows)]
 mod amf_scaler;
 #[cfg(windows)]
@@ -169,6 +174,7 @@ mod even_refresh;
 #[cfg(any(target_os = "linux", test))]
 mod glass_turn;
 pub mod lfc;
+pub mod mic_channels;
 pub mod phase;
 mod picture_diagnostics;
 #[cfg(any(windows, target_os = "linux", test))]
@@ -270,8 +276,8 @@ use nightjar_core::http::{ClientIdentity, ServerInfo};
 use nightjar_core::input::packets::{modifier, mouse_button};
 use nightjar_core::sdp::*;
 use nightjar_core::session::{
-    self, Interrupt, Location, NetworkChange, NetworkHint, RoamingConfig, Session,
-    SessionConfig, Stage,
+    self, Interrupt, Location, NetworkChange, NetworkHint, RoamingConfig, Session, SessionConfig,
+    Stage,
 };
 use nightjar_policy::health::TrialOffer;
 use nightjar_policy::overlay::{HardwareAnswer, HardwarePoll};
@@ -426,6 +432,9 @@ pub struct Streaming {
     /// Whether a Mac's display follows a Real VRR stream (`present_to_follow`).
     #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
     follows: macos_metal_present::Follows,
+    /// Keeps a core from dozing between the pictures of a Real VRR stream.
+    #[cfg(target_os = "macos")]
+    awake: macos_metal_present::Awake,
     /// `NSProcessInfo` latency-critical activity token inhibiting App Nap and timer coalescing
     /// while streaming (nightjar#274).
     #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
@@ -771,6 +780,9 @@ pub struct Streaming {
     pub close_session_page_requested: bool,
     /// Quit game was confirmed on a PC without the native API: leaving quits the game too.
     pub quit_on_leave: bool,
+    /// Leaving from outside the app (such as the iOS Live Activity) cannot ask before quitting
+    /// the game, so it leaves the stream and keeps the game running even if quit-on-leave is on.
+    pub keep_game_on_leave: bool,
     /// The shortcut sheet over the stream controls, and how it was opened.
     pub shortcut_sheet: Option<Sheet>,
     keys_down: HashSet<u16>,
@@ -1189,7 +1201,8 @@ impl Streaming {
                 .spawn(move || {
                     for (action, stop) in rx {
                         let client = lock(&shared.host_client).clone();
-                        let done = clipboard_sync::run_async_action(client.as_deref(), action, &stop);
+                        let done =
+                            clipboard_sync::run_async_action(client.as_deref(), action, &stop);
                         shared.notify(Notice::ClipboardSyncAsync(done));
                     }
                 })

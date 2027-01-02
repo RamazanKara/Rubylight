@@ -283,13 +283,7 @@ fn main() {
             payload.extract(folder)?;
             Ok(payload::verify(folder)?.len())
         })();
-        std::process::exit(match result {
-            Ok(_) => 0,
-            Err(error) => {
-                ui::message_box(TITLE, &format!("{error:#}"));
-                1
-            }
-        });
+        std::process::exit(finish_extract(args.quiet, result));
     }
     // The setup log lives in %TEMP%: open it before anything can refuse,
     // so even a refusal before elevation is logged and can name the log.
@@ -933,6 +927,39 @@ fn refused(args: &Arguments, heading: &str, error: &anyhow::Error) -> i32 {
     failed(args.quiet, heading, error);
     exit::code(error)
 }
+
+fn finish_extract(quiet: bool, result: anyhow::Result<usize>) -> i32 {
+    finish_extract_with(
+        quiet,
+        result,
+        |text| {
+            log::line(format!("error: {text}"));
+            let _ = writeln!(std::io::stderr(), "{text}");
+        },
+        |text| ui::message_box(TITLE, text),
+    )
+}
+
+fn finish_extract_with(
+    quiet: bool,
+    result: anyhow::Result<usize>,
+    mut report_quiet: impl FnMut(&str),
+    mut show_dialog: impl FnMut(&str),
+) -> i32 {
+    match result {
+        Ok(_) => 0,
+        Err(error) => {
+            let text = format!("{error:#}");
+            if quiet {
+                report_quiet(&text);
+            } else {
+                show_dialog(&text);
+            }
+            1
+        }
+    }
+}
+
 fn failed(quiet: bool, heading: &str, error: &anyhow::Error) -> i32 {
     log::line(format!("error: {error:#}"));
     if quiet {
@@ -1387,5 +1414,55 @@ mod tests {
                 expected
             );
         }
+    }
+    #[test]
+    fn quiet_extract_errors_report_without_opening_a_message_box() {
+        let parsed = parse(&["--extract", "out", "--quiet"]).unwrap();
+        assert!(parsed.quiet);
+        assert_eq!(parsed.extract.as_deref(), Some(Path::new("out")));
+
+        let mut quiet_out = Vec::new();
+        let mut dialogs = Vec::new();
+        assert_eq!(
+            finish_extract_with(
+                true,
+                Err(anyhow::anyhow!("corrupt package")),
+                |text| quiet_out.push(text.to_owned()),
+                |text| dialogs.push(text.to_owned()),
+            ),
+            1
+        );
+        assert_eq!(quiet_out, ["corrupt package"]);
+        assert!(dialogs.is_empty());
+
+        assert_eq!(
+            finish_extract_with(
+                false,
+                Err(anyhow::anyhow!("corrupt package")),
+                |text| quiet_out.push(text.to_owned()),
+                |text| dialogs.push(text.to_owned()),
+            ),
+            1
+        );
+        assert_eq!(dialogs, ["corrupt package"]);
+        assert_eq!(
+            finish_extract_with(
+                true,
+                Ok(42),
+                |_| panic!("no error"),
+                |_| panic!("no dialog"),
+            ),
+            0
+        );
+
+        // Pin main(): `--extract` dispatches through `finish_extract(args.quiet, result)`.
+        let main = include_str!("main.rs");
+        let branch = main
+            .split("if let Some(folder) = &args.extract {")
+            .nth(1)
+            .and_then(|rest| rest.split("log::open();").next())
+            .unwrap();
+        assert!(branch.contains("finish_extract(args.quiet, result)"));
+        assert!(!branch.contains("ui::message_box("));
     }
 }

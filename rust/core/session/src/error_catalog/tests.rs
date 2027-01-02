@@ -97,8 +97,18 @@ fn the_causes_a_player_meets_have_a_title_and_client_bugs_none() {
         ErrorCode::InsufficientStorage,
         ErrorCode::TemporarilyUnavailable,
         ErrorCode::Internal,
+        ErrorCode::HostControlRequired,
+        ErrorCode::PermissionRequired,
+        ErrorCode::FileTransferDisabled,
+        ErrorCode::UsbDisabled,
+        ErrorCode::FoldersDisabled,
+        ErrorCode::WrongPin,
     ] {
-        assert!(for_code(code).is_some(), "{code:?}");
+        let explanation = for_code(code).unwrap_or_else(|| panic!("{code:?}"));
+        assert!(
+            explanation.next_step.is_some(),
+            "{code:?} should tell the player what to do next"
+        );
     }
     for code in [
         ErrorCode::NotFound,

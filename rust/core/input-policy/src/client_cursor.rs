@@ -16,6 +16,10 @@
 //! alone goes unreliable; any other change, and the first state of a session, goes unreliable
 //! and reliable with the same seq.
 //!
+//! A host that cannot supply the pointer apart from the picture may offer positions alone
+//! ([`ClientCursor::on_position_request`]): the pointer stays in the video, no shape goes out, and
+//! the control loop notes the system's own cursor ([`ClientCursor::note_position`]).
+//!
 //! An unchanged state goes again, unreliable, when the PC holds its cursor against the client's
 //! mouse ([`ClientCursor::note_mouse_input`]): after the client's input, a frame shows the
 //! visible cursor where none of the client's latest absolute positions put it, or the input was
@@ -40,6 +44,10 @@ pub use rubylight_protocol::cursor_shape::{
 
 /// Changes closer than this are coalesced: at most about 60 messages a second.
 pub const INTERVAL: Duration = Duration::from_millis(16);
+
+/// Positions alone: how long after the pointer came to rest its position goes again. Positions are
+/// unreliable, and with the pointer in the video nobody would see that the last one was lost.
+const POSITION_REPEATS: [Duration; 2] = [Duration::from_millis(50), Duration::from_millis(250)];
 
 /// How many of the client's latest absolute positions count as where its own input put the
 /// cursor. The reference host kept 8 against Windows' cursor; 16 also covers a frame captured
@@ -172,6 +180,9 @@ pub struct ClientCursor {
     /// The session asked for cursor state, read without the lock: the control loop then
     /// reads Windows' cursor and takes a state every pass.
     state_session: AtomicBool,
+    /// The session gets positions alone, read without the lock: the control loop then reads the
+    /// system's cursor every pass. Never together with `active`.
+    position_session: AtomicBool,
     /// Whether a pointer change waits to be sent, read without the lock: the
     /// control loop takes the lock only when this says so. Set under the lock
     /// by `note`, and cleared under it by `take` once the change is sent, so a
@@ -212,6 +223,8 @@ struct Session {
     max_edge: u16,
     /// Client opted into host cursor position sync (0x5542) via v2 request.
     want_position: bool,
+    /// Positions alone: the pointer stays in the video and no shape is sent.
+    position_only: bool,
     /// The pointer as last noted (None: hidden), once one was.
     noted: Option<Option<Noted>>,
     /// Something was noted since the last message.
@@ -230,6 +243,9 @@ struct Session {
     last_pos: Option<(bool, u16, u16)>,
     /// Whether `last_pos` has not been emitted yet.
     pos_dirty: bool,
+    /// Positions alone: when the pointer came to `last_pos`, and how many of
+    /// [`POSITION_REPEATS`] went since.
+    pos_rest: Option<(Instant, usize)>,
     /// With `want_position`: the client asked for [`CursorState`] in place of positions.
     want_state: bool,
     /// The newest frame's pointer, once a frame was noted (state sessions).
@@ -318,6 +334,7 @@ impl Session {
             owner,
             max_edge: request.max_edge,
             want_position: request.want_position,
+            position_only: false,
             noted: None,
             dirty: false,
             sent_at: None,
@@ -327,6 +344,7 @@ impl Session {
             scale_pending: false,
             last_pos: None,
             pos_dirty: false,
+            pos_rest: None,
             want_state: request.want_position && request.want_state,
             frame: None,
             os: None,
@@ -366,6 +384,27 @@ impl ClientCursor {
     pub fn on_request(&self, payload: &[u8], offered: bool, owner: usize) -> Option<bool> {
         let request =
             CursorShapeRequest::decode(payload).filter(|request| offered || !request.enabled)?;
+        self.start(request, owner, false)
+    }
+
+    /// [`Self::on_request`] on a stream that offers positions alone. A request that asks for no
+    /// position is invalid there, and one for the cursor's state gets positions.
+    pub fn on_position_request(&self, payload: &[u8], owner: usize) -> Option<bool> {
+        let request = CursorShapeRequest::decode(payload)
+            .filter(|request| request.want_position || !request.enabled)?;
+        let request = CursorShapeRequest {
+            want_state: false,
+            ..request
+        };
+        self.start(request, owner, true)
+    }
+
+    fn start(
+        &self,
+        request: CursorShapeRequest,
+        owner: usize,
+        position_only: bool,
+    ) -> Option<bool> {
         if !request.enabled {
             self.end(owner);
             return Some(false);
@@ -373,7 +412,10 @@ impl ClientCursor {
         let mut state = self.state.lock().unwrap();
         let id = state.next_session_id.wrapping_add(1);
         state.next_session_id = id;
-        state.session = Some(Session::new(id, owner, &request));
+        state.session = Some(Session {
+            position_only,
+            ..Session::new(id, owner, &request)
+        });
         self.pos_dirty.store(false, Ordering::Release);
         self.publish_toggle(state.session.as_ref());
         Some(true)
@@ -382,7 +424,11 @@ impl ClientCursor {
     /// Called under the session lock. A video pass that acquires this
     /// generation must see the new mode before acknowledging the toggle.
     fn publish_toggle(&self, session: Option<&Session>) {
-        self.active.store(session.is_some(), Ordering::Release);
+        let position_only = session.is_some_and(|s| s.position_only);
+        self.active
+            .store(session.is_some() && !position_only, Ordering::Release);
+        self.position_session
+            .store(position_only, Ordering::Release);
         self.state_session
             .store(session.is_some_and(|s| s.want_state), Ordering::Release);
         self.toggle_gen.fetch_add(1, Ordering::Release);
@@ -429,6 +475,48 @@ impl ClientCursor {
     /// ([`Self::note_os`]) and takes a state ([`Self::take_state`]) every pass.
     pub fn state_session(&self) -> bool {
         self.state_session.load(Ordering::Acquire)
+    }
+
+    /// Whether the session gets positions alone: the control loop then notes the system's cursor
+    /// ([`Self::note_position`]) every pass.
+    pub fn position_session(&self) -> bool {
+        self.position_session.load(Ordering::Acquire)
+    }
+
+    /// The system's cursor as the control loop read it for control peer `owner`'s session of
+    /// positions alone. One off the streamed display is not visible and keeps its last position.
+    /// One that rests is due again after each of [`POSITION_REPEATS`].
+    ///
+    /// [`OsCursor::showing`] does not count: macOS can go on calling a pointer hidden that it draws
+    /// and moves, as after typing. Wherever it is, a click lands there.
+    pub fn note_position(&self, owner: usize, os: OsCursor, now: Instant) {
+        let mut state = self.state.lock().unwrap();
+        let Some(session) = state
+            .session
+            .as_mut()
+            .filter(|s| s.owner == owner && s.position_only)
+        else {
+            return;
+        };
+        let (x, y) = os
+            .position
+            .or(session.last_pos.map(|(_, x, y)| (x, y)))
+            .unwrap_or_default();
+        let next = (os.position.is_some(), x, y);
+        if session.last_pos != Some(next) {
+            session.last_pos = Some(next);
+            session.pos_rest = Some((now, 0));
+        } else if let Some((since, repeats)) = &mut session.pos_rest
+            && POSITION_REPEATS
+                .get(*repeats)
+                .is_some_and(|after| now.saturating_duration_since(*since) >= *after)
+        {
+            *repeats += 1;
+        } else {
+            return;
+        }
+        session.pos_dirty = true;
+        self.pos_dirty.store(true, Ordering::Release);
     }
 
     /// The stream's pointer for the picture it encodes on `output` (None: hidden). True when

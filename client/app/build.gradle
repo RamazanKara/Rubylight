@@ -670,7 +670,13 @@ android {
     }
 
     lint {
-        enable 'MissingTranslation'
+        if (System.getenv('RUBYLIGHT_I18N_CUT') == '1' || project.findProperty('rubylightI18nCut') == 'true') {
+            enable 'MissingTranslation'
+            // Fatal, not error: lintVitalRelease only stops a release build for fatal findings.
+            fatal 'MissingTranslation'
+        } else {
+            disable 'MissingTranslation'
+        }
         lintConfig file('lint.xml')
     }
 
@@ -1339,7 +1345,9 @@ def rustcVersionProvider = providers.provider { CargoAndroidBuild.resolveRustcVe
 def androidRustSources = fileTree(protocolRoot) {
     include 'Cargo.toml', 'Cargo.lock', '.cargo/config.toml', '*/Cargo.toml', 'vendor/rusty_enet/Cargo.toml'
     include 'android/**/*.rs', 'client/**/*.rs', 'core/**/*.rs', 'engine/**/*.rs', 'gamestream/**/*.rs',
-            'native/**/*.rs', 'native-api/**/*.rs', 'native-client/**/*.rs', 'policy/**/*.rs', 'traverse/**/*.rs', 'wire/**/*.rs', 'vendor/rusty_enet/**/*.rs',
+            'native/**/*.rs', 'native-api/**/*.rs', 'native-client/**/*.rs',
+            'policy/**/*.rs', 'policy/settings.toml', 'policy/settings.d/*.toml',
+            'traverse/**/*.rs', 'wire/**/*.rs', 'vendor/rusty_enet/**/*.rs',
             'vendor/rusty_enet/**/*.c', 'vendor/rusty_enet/**/*.h'
     exclude '**/target/**'
 }

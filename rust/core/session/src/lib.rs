@@ -23,12 +23,14 @@ pub mod couch_menu_model;
 pub mod device_overrides;
 pub mod direct_input;
 pub mod error_catalog;
+pub mod events;
 pub mod file_transfer;
 #[cfg(test)]
 mod fuzz;
 pub mod game_files;
 pub mod game_settings;
 pub mod gamepad_thread;
+pub mod hooks;
 pub mod host_service;
 pub mod hub_sync;
 pub mod input_dispatch;

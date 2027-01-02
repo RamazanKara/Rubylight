@@ -1,0 +1,34 @@
+# Managed seat unit: isolated pasta netns, ProtectProc=invisible, DevicePolicy=closed (literal
+# /dev/dri/renderD<N> and /dev/nvidia* emitted at seat start so card* stays closed; NO char-drm,
+# NO char-hidraw so host /dev/hidraw* is blocked in cgroup BPF without udevadm trigger; NO globs;
+# DAC-isolated char-input), System D-Bus hidden, and crash seat-reap.
+[Unit]
+Description=Rubylight multi-seat %i
+After=local-fs.target
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=%i
+ProtectProc=invisible
+PrivateTmp=yes
+PrivateIPC=yes
+TemporaryFileSystem=/dev/shm:mode=1777,size=512M
+ProtectHome=tmpfs
+TemporaryFileSystem=/run/media:mode=0755
+InaccessiblePaths=-/run/dbus/system_bus_socket
+DevicePolicy=closed
+DeviceAllow=/dev/null rw
+DeviceAllow=/dev/zero rw
+DeviceAllow=/dev/full rw
+DeviceAllow=/dev/random r
+DeviceAllow=/dev/urandom r
+DeviceAllow=char-input rw
+RuntimeDirectory=rubylight-seat-%i
+RuntimeDirectoryMode=0700
+Environment=XDG_SESSION_TYPE=wayland
+ExecStart=/usr/libexec/rubylight/seat-session
+ExecStopPost=-+/usr/libexec/rubylight/rubylight-seats seat-reap --user %i
+Restart=no
+TimeoutStopSec=20

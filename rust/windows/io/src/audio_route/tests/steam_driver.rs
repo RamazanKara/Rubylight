@@ -1352,3 +1352,238 @@ fn install_settling_waits_for_install_until_flushes_when_due_and_ignores_unrelat
     *STEAM_INSTALL.lock().unwrap() = None;
     assert!(!steam_install_running(dir.path()));
 }
+
+#[test]
+fn created_steam_speakers_record_skips_preexisting_or_unreadable_and_keeps_when_used_or_uncertain()
+{
+    let dir = tempfile::tempdir().unwrap();
+    let sample = CreatedSteamSpeakers {
+        instance_id: r"ROOT\STEAMSTREAMINGSPEAKERS\0000".into(),
+        first_install_filetime: Some(1_000_000_000),
+        install_filetime: Some(1_000_000_000),
+        created_unix_secs: Some(1_700_000_000),
+    };
+
+    // Pre-existing device (identity = None) or missing FirstInstallDate is never recorded.
+    let mut committed = 0;
+    finalize_created_devnode(dir.path(), None, || committed += 1);
+    finalize_created_devnode(
+        dir.path(),
+        Some(CreatedSteamSpeakers {
+            first_install_filetime: None,
+            ..sample.clone()
+        }),
+        || committed += 1,
+    );
+    assert_eq!(committed, 2);
+    assert_eq!(read_created_steam_speakers(dir.path()).unwrap(), None);
+
+    // Created device with readable FirstInstallDate is recorded beside audio-recovery.json.
+    finalize_created_devnode(dir.path(), Some(sample.clone()), || committed += 1);
+    assert_eq!(committed, 3);
+    assert!(dir.path().join(CREATED_SPEAKERS_FILE).is_file());
+    assert_eq!(
+        read_created_steam_speakers(dir.path()).unwrap().as_ref(),
+        Some(&sample)
+    );
+
+    // Unchanged and unused -> safe to remove (returns None).
+    let unchanged = CreatedSteamSpeakers {
+        instance_id: r"root\steamstreamingspeakers\0000".into(),
+        first_install_filetime: Some(1_000_000_000),
+        install_filetime: Some(1_000_000_000 + INSTALL_DATE_GRACE_TICKS),
+        created_unix_secs: None,
+    };
+    assert_eq!(
+        keep_steam_speakers_reason(&sample, Some(&unchanged), false, false, false),
+        None
+    );
+
+    // Missing / different instance ID, missing FirstInstallDate (recorded or current),
+    // recreated, reinstalled, in-use/unknown, Steam log usage, or another host -> keep!
+    for (recorded, current, in_use, steam_log, other_host) in [
+        (sample.clone(), None, false, false, false),
+        (
+            sample.clone(),
+            Some(CreatedSteamSpeakers {
+                instance_id: r"ROOT\STEAMSTREAMINGSPEAKERS\0001".into(),
+                ..unchanged.clone()
+            }),
+            false,
+            false,
+            false,
+        ),
+        (
+            CreatedSteamSpeakers {
+                first_install_filetime: None,
+                ..sample.clone()
+            },
+            Some(unchanged.clone()),
+            false,
+            false,
+            false,
+        ),
+        (
+            sample.clone(),
+            Some(CreatedSteamSpeakers {
+                first_install_filetime: None,
+                ..unchanged.clone()
+            }),
+            false,
+            false,
+            false,
+        ),
+        (
+            sample.clone(),
+            Some(CreatedSteamSpeakers {
+                first_install_filetime: Some(2_000_000_000),
+                ..unchanged.clone()
+            }),
+            false,
+            false,
+            false,
+        ),
+        (
+            sample.clone(),
+            Some(CreatedSteamSpeakers {
+                install_filetime: Some(1_000_000_000 + INSTALL_DATE_GRACE_TICKS + 1),
+                ..unchanged.clone()
+            }),
+            false,
+            false,
+            false,
+        ),
+        (sample.clone(), Some(unchanged.clone()), true, false, false),
+        (sample.clone(), Some(unchanged.clone()), false, true, false),
+        (sample.clone(), Some(unchanged.clone()), false, false, true),
+    ] {
+        assert!(
+            keep_steam_speakers_reason(&recorded, current.as_ref(), in_use, steam_log, other_host)
+                .is_some(),
+            "expected keep for in_use={in_use} steam_log={steam_log} other_host={other_host}"
+        );
+    }
+
+    // Steam streaming_log.txt detection: ignores absent/unrelated/older logs, catches Remote Play.
+    let steam_root = tempfile::tempdir().unwrap();
+    let logs = steam_root.path().join("logs");
+    std::fs::create_dir(&logs).unwrap();
+    let roots = [steam_root.path().to_path_buf()];
+    assert!(!steam_used_speakers_in_logs(&roots, Some(0)));
+    std::fs::write(logs.join("streaming_log.txt"), "Initializing streaming\n").unwrap();
+    assert!(!steam_used_speakers_in_logs(&roots, Some(0)));
+    std::fs::write(
+        logs.join("streaming_log.txt"),
+        "Starting stream\nUsing audio device: Speakers (Steam Streaming Speakers)\n",
+    )
+    .unwrap();
+    assert!(steam_used_speakers_in_logs(&roots, Some(0)));
+    assert!(!steam_used_speakers_in_logs(&roots, Some(u64::MAX)));
+}
+
+#[test]
+fn prepare_workstation_speakers_primes_only_virtual_sink_before_quiet_and_tolerates_failure() {
+    use butterpollo_session::workstation::supervisor::SoundSettle;
+    use std::cell::{Cell, RefCell};
+
+    let mk = |id: &str, name: &str, virtual_sink: bool| Endpoint {
+        id: id.into(),
+        name: name.into(),
+        description: "Speakers".into(),
+        adapter: if virtual_sink {
+            "Steam Streaming Speakers"
+        } else {
+            "High Definition Audio Device"
+        }
+        .into(),
+        default: !virtual_sink,
+        virtual_sink,
+    };
+    let physical = mk("hda-1", "Speakers (High Definition Audio Device)", false);
+    let headset = mk("usb-1", "Headset Earphone", false);
+    let virtual_speakers = mk("steam-1", "Speakers (Steam Streaming Speakers)", true);
+
+    // 1. Own devices are never selected for priming; only our virtual sink is.
+    assert_eq!(
+        virtual_sink_to_prime(&[physical.clone(), headset.clone()]),
+        None
+    );
+    assert_eq!(
+        virtual_sink_to_prime(&[physical.clone(), virtual_speakers.clone(), headset.clone()]),
+        Some("steam-1")
+    );
+
+    // 2. Order (install -> prime virtual sink once -> quiet -> password/check) and
+    //    counter-proof: first activation of a freshly-installed endpoint emits lazy
+    //    property writes (e.g. OEMFormat / cached mix format). Priming drains that
+    //    first-open stir BEFORE the quiet wait so the subsequent check sees 0 stirs.
+    let order = RefCell::new(Vec::<&'static str>::new());
+    let primed_once = Cell::new(false);
+    let open_emits_first_open_stir = |id: &str| -> bool {
+        assert_eq!(id, "steam-1", "must never open the player's own device");
+        !primed_once.replace(true)
+    };
+    let installed = RefCell::new(vec![physical.clone()]);
+    let outcome = prepare_workstation_speakers_with(
+        || true,
+        || {
+            order.borrow_mut().push("install");
+            installed.borrow_mut().push(virtual_speakers.clone());
+            Ok(())
+        },
+        || virtual_sink_to_prime(&installed.borrow()).map(str::to_owned),
+        |id| {
+            order.borrow_mut().push("prime");
+            assert!(
+                open_emits_first_open_stir(id),
+                "priming must be the very first open so lazy property writes happen before settle"
+            );
+            Ok(())
+        },
+        || {
+            order.borrow_mut().push("quiet");
+            SoundSettle::Still
+        },
+    );
+    order.borrow_mut().push("password_and_check");
+    assert_eq!(outcome, SoundSettle::Still);
+    assert_eq!(
+        *order.borrow(),
+        vec!["install", "prime", "quiet", "password_and_check"]
+    );
+    assert!(
+        !open_emits_first_open_stir("steam-1"),
+        "after priming, the check's open must not trigger first-open property churn"
+    );
+
+    // 3. When no virtual sink exists, priming is skipped and the player's own
+    //    device is untouched.
+    let mut primed = false;
+    let outcome = prepare_workstation_speakers_with(
+        || true,
+        || Ok(()),
+        || virtual_sink_to_prime(&[physical.clone(), headset.clone()]).map(str::to_owned),
+        |_| {
+            primed = true;
+            Ok(())
+        },
+        || SoundSettle::Still,
+    );
+    assert!(!primed);
+    assert_eq!(outcome, SoundSettle::Still);
+
+    // 4. A priming failure is logged and non-fatal: settle still runs as today.
+    let mut waited = false;
+    let outcome = prepare_workstation_speakers_with(
+        || true,
+        || Ok(()),
+        || Some("steam-1".into()),
+        |_| Err(anyhow::anyhow!("device busy")),
+        || {
+            waited = true;
+            SoundSettle::Still
+        },
+    );
+    assert!(waited);
+    assert_eq!(outcome, SoundSettle::Still);
+}

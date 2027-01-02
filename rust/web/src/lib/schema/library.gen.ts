@@ -2,7 +2,7 @@
 import { type Setting } from '../settings-types';
 import { folders, on, playnite, playniteRecent, playniteSync, recent, steam } from './rules.gen';
 
-export const LAUNCHER_GROUPS: Record<string, string> = { steam: 'Steam options', epic: 'Epic Games options', battlenet: 'Battle.net options', microsoft: 'Microsoft Store and Xbox options', ea: 'EA app options', ubisoft: 'Ubisoft Connect options', gog: 'GOG options', local: 'Game folders', rom: 'ROM folders', playnite: 'Playnite' };
+export const LAUNCHER_GROUPS: Record<string, string> = { steam: 'Steam options', epic: 'Epic Games options', battlenet: 'Battle.net options', microsoft: 'Microsoft Store and Xbox options', ea: 'EA app options', ubisoft: 'Ubisoft Connect options', gog: 'GOG options', local: 'Game folders', rom: 'ROM folders', emulator: 'ROM folders', playnite: 'Playnite' };
 
 export const settings: Setting[] = [
   {
@@ -493,6 +493,16 @@ export const settings: Setting[] = [
     group: 'ROM folders',
     control: { kind: 'rom-profiles' },
     default: '[]',
+  },
+  {
+    key: 'library_emulators_and_itch_enabled',
+    label: 'Emulators and itch.io',
+    description: 'Scan installed emulators, RetroArch playlists, ES-DE gamelists and itch.io games read-only. Off by default on Windows so background scans do not wake sleeping drives.',
+    details: 'Uses existing local covers and never downloads files. On Linux this is on until turned off.',
+    category: 'library',
+    group: 'ROM folders',
+    control: { kind: 'toggle' },
+    default: false,
   },
   {
     key: 'steamgriddb_api_key',

@@ -224,6 +224,30 @@ impl Process {
             NOTHING,
         )
     }
+    /// Start a contained hook process with stdin piped and stdout/stderr discarded.
+    pub fn spawn_hook(
+        program: &Path,
+        args: &[OsString],
+        directory: Option<&Path>,
+        extras: &BTreeMap<String, String>,
+    ) -> Result<PipedChild> {
+        Target::User { elevated: false }.allowed()?;
+        let (input, stdin) = pipe()?;
+        let process = Self::start(
+            program,
+            args,
+            directory,
+            extras,
+            Lifetime::Owned,
+            [Stream::Pipe(input), Stream::Null, Stream::Null],
+        )?;
+        Ok(PipedChild {
+            process,
+            stdin: Some(File::from(stdin)),
+            stdout: None,
+            stderr: None,
+        })
+    }
     /// Start `program` with its standard input, output and error on pipes.
     pub fn spawn_piped(program: &Path, args: &[OsString], target: Target) -> Result<PipedChild> {
         target.allowed()?;

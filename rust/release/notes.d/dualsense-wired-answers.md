@@ -1,0 +1,1 @@
+- **DualSense feel in more games.** The virtual DualSense now answers like one on a USB cable, so games that check for that before they play their fine vibration can find it. If a game still stays silent, the support file says which vibration the game chose.

@@ -280,6 +280,26 @@ pub fn start_stream<P: DeviceProtocol>(
         // queued launch is (`Sessions::supersede`), rather than waited for.
         if plain {
             h.stop_launch(|device| device == client.uuid);
+            if !resume && guest.is_none() && control.is_none() {
+                let target_id = launch_target(&h, request.app_uuid.as_ref(), requested);
+                let target_name = h
+                    .apps
+                    .read()
+                    .unwrap()
+                    .iter()
+                    .find(|a| a.id() == target_id)
+                    .map(|a| a.name.clone())
+                    .unwrap_or_default();
+                if !h.hooks.wait_before_launch(
+                    &h.warnings,
+                    &client.uuid,
+                    &client.name,
+                    target_id,
+                    &target_name,
+                ) {
+                    return failed(anyhow::anyhow!(crate::process::LAUNCH_STOPPED));
+                }
+            }
         }
         let transition = h.launch_transition.lock().unwrap();
         let joins_now = resume
@@ -1411,6 +1431,27 @@ pub fn launch_webrtc(
 ) -> std::result::Result<Launch, WebRtcLaunchError> {
     let timing = TimedLaunch::since(Instant::now());
     h.stop_launch(|device| device == request.client.uuid);
+    if !request.guest_room && request.continue_from.is_none() {
+        let target_name = h
+            .apps
+            .read()
+            .unwrap()
+            .iter()
+            .find(|a| a.id() == request.app_id)
+            .map(|a| a.name.clone())
+            .unwrap_or_default();
+        if !h.hooks.wait_before_launch(
+            &h.warnings,
+            &request.client.uuid,
+            &request.client.name,
+            request.app_id,
+            &target_name,
+        ) {
+            return Err(WebRtcLaunchError::Failed(
+                crate::process::LAUNCH_STOPPED.into(),
+            ));
+        }
+    }
     let transition = h.launch_transition.lock().unwrap();
     // See [`start_stream`]: an orphaned game is the running app a launch joins.
     crate::game_settings::adopt(h);
@@ -1422,6 +1463,9 @@ pub fn launch_webrtc(
     let attempt = crate::continue_here::Attempt::new(h, &request.client.uuid, true);
     let outcome = (|| -> Result<Launch> {
         check_streaming_session(h, "launch_request")?;
+        // Browser/WebRTC streams (including guest rooms) must respect an active intentional
+        // user switch reserving the Windows sign-in screen for the requesting device.
+        crate::session_return::allow_device(h, &request.client.uuid)?;
         h.request_codec_probe();
         if crate::updater::installing(h) {
             return Err(LaunchRefusal::Unavailable(

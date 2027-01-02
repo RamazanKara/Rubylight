@@ -195,6 +195,18 @@ const LINES: &[(&str, &str)] = &[
         "virtual_gamepad_driver",
         "2026-11-20T10:00:02.000000Z  WARN butterpollo_win_io::input::gamepad_backend::recovery: Rubylight virtual gamepad driver recovery did not complete error=Windows deferred virtual gamepad driver recovery until restart",
     ),
+    (
+        "internet_play_dht",
+        "2026-12-30T13:02:44.000000Z  WARN butterpollo_stream::internet_play: no DHT node stored the PC's record: UDP to the internet may be blocked",
+    ),
+    (
+        "linux_gamescope_missing",
+        "2026-12-30T14:00:00.000000Z ERROR butterpollo_stream::launch: session launch failed error=Install Gamescope to start this game",
+    ),
+    (
+        "xbox_driver_missing",
+        "2026-12-30T14:05:00.000000Z  WARN butterpollo_session::session::warnings: The virtual controller type is an Xbox One or Xbox Series controller, but this Windows has no driver for them, so games can't see it. Windows Server comes without that driver. code=\"gamepad_xbox_unseen\"",
+    ),
 ];
 
 #[test]

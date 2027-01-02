@@ -219,6 +219,10 @@ pub(in crate::ui) fn value_text_for(
             s.roaming_metered,
         )))
         .to_owned(),
+        "play_audio_on_host" | "mute_audio" => tr(sound_destination_name(
+            SoundDestination::from_saved(s.play_audio_on_host, s.mute_audio),
+        ))
+        .to_owned(),
         "prefer_yuv444" => sharp_color_name(sharp_color(s)).to_owned(),
         "vrr" | "vrr_tear_free" => vrr_choice_name(vrr_choice(s)).to_owned(),
         "align_video_top" => video_position_name(s.align_video_top).to_owned(),
@@ -302,6 +306,8 @@ pub(in crate::ui) fn value_text_for(
         "mic_gain" => format!("{}%", s.mic_gain),
         "mic_input_device" if s.mic_input_device.is_empty() => tr("System default").to_owned(),
         "mic_input_device" => s.mic_input_device.clone(),
+        "mic_input_channel" if s.mic_input_channel == 0 => tr("Automatic").to_owned(),
+        "mic_input_channel" => trf("Input {}", &[&s.mic_input_channel]),
         "overlay" | "overlay_mode" if s.overlay => {
             tr(super::tv::overlay_mode(tv, s.overlay_mode).label()).to_owned()
         }
@@ -388,6 +394,7 @@ pub(in crate::ui) fn value_text_for(
         "audio_haptics_intensity" => format!("{}%", s.audio_haptics_intensity),
         "ui_sounds" => if s.ui_sounds { tr("On") } else { tr("Off") }.to_owned(),
         "work_shortcut_mode" => tr(s.work_shortcut_mode.label()).to_owned(),
+        "macos_command_key" => tr(s.macos_command_key.label()).to_owned(),
         // The rest are switches.
         _ => match s.bool_field(key) {
             Some(true) => tr("On").to_owned(),
@@ -605,7 +612,6 @@ pub(in crate::ui) const ANDROID_KEYS: &[(&str, &str)] = &[
     ("mic_noise_suppression", "checkbox_mic_noise_suppression"),
     ("mic_auto_gain", "checkbox_mic_auto_gain"),
     ("mic_gain", "seekbar_mic_gain"),
-    ("mute_audio", "checkbox_mute_audio"),
     ("mute_on_focus_loss", "checkbox_mute_on_focus_loss"),
     ("audio_passthrough", "list_audio_passthrough_format"),
     // Streaming
@@ -665,13 +671,15 @@ pub(in crate::ui) const ANDROID_KEYS: &[(&str, &str)] = &[
 ];
 
 /// Main rows Android has no match for: the desktop's window (and the Mac's Restart now under it
-/// after a change to or from Own Space), the graphics card and renderer beside Android's own
-/// Advanced main rows, and the two of Nightjar Root, which is there for them.
-pub(in crate::ui) const DESKTOP_MAIN: [&str; 8] = [
+/// after a change to or from Own Space), the Mac's variable-refresh awake-core switch, the
+/// graphics card and renderer beside Android's own Advanced main rows, and the two of Nightjar
+/// Root, which is there for them.
+pub(in crate::ui) const DESKTOP_MAIN: [&str; 9] = [
     "mcp_allow_requests",
     "siri_remote_use",
     "window_mode",
     "restart_nightjar",
+    "mac_vrr_awake_core",
     "graphics_card",
     "renderer",
     "webos_root_tune",

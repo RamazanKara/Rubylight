@@ -48,6 +48,16 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: rust/web/package-lock.json
+      - name: Check translations and folded fragments before cutting beta
+        run: |
+          (cd rust/web && npm ci --no-audit --no-fund)
+          python3 tools/i18n.py check --cut
+          python3 tools/generated_docs.py fold-fragments --check
       - name: Remove the betas a full release replaced
         run: python3 rust/release/beta.py prune $([ "$REHEARSE" != true ] || echo --dry-run)
       - id: plan

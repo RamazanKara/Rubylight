@@ -223,6 +223,9 @@ pub trait Instance: Send + Sync {
     fn screens(&self) -> ScreensNow;
     /// Wake them as an ordinary stream does, without moving the pointer.
     fn wake_screens(&self);
+    fn wake_screens_attempt(&self, _attempt: usize) {
+        self.wake_screens();
+    }
     /// A device's input, for its slot's pad.
     fn input(&self, device: &str, event: Input) -> Result<(), Dropped>;
     /// Feedback for each slot's player since the last call.

@@ -77,13 +77,55 @@ pub(crate) fn display_of_with_info(
     }
 }
 
-/// The screen a stream starts at: the window's own, and on an iPhone Duo always its inner one. With
-/// a monitor connected to an iPhone or iPad that the start may use, that monitor.
-pub(crate) fn stream_display_of(window: *mut SDL_Window) -> Display {
+/// The screen a stream starts at: the window's own oriented the way the stream will stand on
+/// iPhone and full-screen iPad, and on an iPhone Duo always its inner one. With a monitor
+/// connected to an iPhone or iPad that the start may use, that monitor.
+pub(crate) fn stream_display_of(
+    window: *mut SDL_Window,
+    orientation: nightjar_policy::touch_modes::StreamOrientation,
+) -> Display {
     if let Some(scene) = ios_bridge::monitor::for_next_stream(ios_bridge::uikit_window(window)) {
         return stream::display_of_monitor(&scene.monitor());
     }
-    duo_inner(display_of(window))
+    device_stream_display_of(window, orientation)
+}
+
+/// The device's own stream display (ignoring any connected monitor), oriented the way the stream
+/// will stand on iPhone and full-screen iPad, and on an iPhone Duo always its inner screen.
+pub(crate) fn device_stream_display_of(
+    window: *mut SDL_Window,
+    orientation: nightjar_policy::touch_modes::StreamOrientation,
+) -> Display {
+    #[cfg(any(target_os = "ios", target_os = "tvos"))]
+    let ios_info = ios_bridge::display_info(ios_bridge::uikit_window(window));
+    #[cfg(not(any(target_os = "ios", target_os = "tvos")))]
+    let ios_info = None;
+    let display = display_of_with_info(window, ios_info);
+    #[cfg(target_os = "tvos")]
+    let display = sdl::tv_display(display);
+    let display = duo_inner(display);
+    #[cfg(target_os = "ios")]
+    let display = if ios_bridge::known_foldable() {
+        display
+    } else if let Some(info) = ios_info {
+        let (width, height) = nightjar_policy::panel_follow::oriented_stream_size(
+            (display.width, display.height),
+            orientation,
+            info.is_pad,
+            info.fills_screen,
+            false,
+        );
+        Display {
+            width,
+            height,
+            ..display
+        }
+    } else {
+        display
+    };
+    #[cfg(not(target_os = "ios"))]
+    let _ = orientation;
+    display
 }
 
 /// The pixels of iPhone Duo's inner screen, lying down, as iOS gives them (`nativeBounds`).
@@ -547,7 +589,8 @@ pub(crate) fn log_display(window: *mut SDL_Window, display: Display) {
     // Own Space's Native stops below a MacBook's notch (`space_notch_rows`).
     let notch = match panel_pixels(id)
         .filter(|&(w, h)| space_notch_rows(window, id, w, h) > 0)
-        .map(|(_, h)| h.saturating_sub(display.height)) {
+        .map(|(_, h)| h.saturating_sub(display.height))
+    {
         Some(rows) if rows > 0 => format!(", {rows} rows beside the notch left out for Own Space"),
         _ => String::new(),
     };
@@ -808,6 +851,19 @@ pub(crate) fn register_hooks() {
         offers_714: stream::offers_714,
         audio_playback_devices: stream::audio_playback_devices,
         audio_recording_devices: stream::audio_recording_devices,
+        audio_recording_channels: |device| {
+            stream::audio_recording_channels(device)
+                .into_iter()
+                .map(
+                    |ch| nightjar_desktop_ui::platform_hooks::AudioInputChannel {
+                        index: ch.index,
+                        name: ch.name,
+                        label: ch.label,
+                        loopback: ch.is_loopback,
+                    },
+                )
+                .collect()
+        },
         self_update_checks: || self_update::current().checks(),
         installed_by: || self_update::installed_by().map(|package| (package.name, package.command)),
         kms_active: kms::active,
@@ -978,7 +1034,9 @@ pub(crate) fn saved_amd_low_latency_decode() -> config::AmdLowLatencyDecode {
 }
 
 #[cfg(any(target_os = "linux", test))]
-pub(crate) fn saved_amd_low_latency_decode_in(dir: &std::path::Path) -> config::AmdLowLatencyDecode {
+pub(crate) fn saved_amd_low_latency_decode_in(
+    dir: &std::path::Path,
+) -> config::AmdLowLatencyDecode {
     #[derive(serde::Deserialize)]
     struct SavedAmdDecode {
         #[serde(default)]
@@ -1425,7 +1483,11 @@ pub(crate) fn open_window_and_renderer(
 pub(crate) fn prime_gui_touch(gui: &mut Gui) {
     // A launcher on a touch screen scrolls by dragging from the first finger: egui offers that
     // once it has seen a touch, so one is announced before the window shows (gui::prime_touch).
-    gui.prime_touch(has_touch_screen());
+    // Under Gamescope (SteamOS Game Mode), default TouchClickMode::Left turns touches into
+    // ordinary mouse events without exposing a direct SDL touch device (nightjar#553).
+    let gamescope = handheld::gamescope();
+    gui.prime_touch(has_touch_screen() || gamescope);
+    gui.set_gamescope_touch_mouse(gamescope);
 }
 
 /// Whether a touch screen is here.

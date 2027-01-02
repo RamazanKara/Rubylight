@@ -2363,10 +2363,24 @@ class LinuxTier0(unittest.TestCase):
             self.assertEqual(lanes['host-decky'].kind, 'web')
             self.assertEqual(dev.NPM_CHECKS['host-decky'], ('rust/decky', 'npm test'))
 
-        # Token sources trigger generated-docs.
-        tok, _ = checks('client/design/tokens.json', platform='linux')
-        self.assertIn('generated-docs', tok)
-        self.assertIn('client/protocol/desktop-ui/src/ui/design_tokens.rs', tok['generated-docs'].items)
+        # Token and brand SVG sources trigger generated-docs and nightjar-desktop-ui.
+        for path in ('client/design/tokens.json', 'client/site/assets/nightjar.svg'):
+            tok, _ = checks(path, platform='linux')
+            self.assertIn('generated-docs', tok, path)
+            self.assertIn('client/app/src/main/res/values/design_tokens.xml', tok['generated-docs'].items)
+            self.assertIn('client-protocol', tok, path)
+            self.assertIn('nightjar-desktop-ui', tok['client-protocol'].items)
+
+        # Nightjar settings catalog changes test both nightjar-policy and nightjar-desktop-config,
+        # even in --local mode.
+        pol_local, _ = dev.plan(['client/protocol/policy/settings.toml'], ROOT, local=True, platform='linux')
+        pol_map = {c.name: c for c in pol_local}
+        self.assertIn('nightjar-policy', pol_map['client-protocol'].items)
+        self.assertIn('nightjar-desktop-config', pol_map['client-protocol'].items)
+
+        # Editing a split test submodule under ci_tests/ narrows tools-py to test_ci.py.
+        ci_sub, _ = dev.plan(['tools/ci_tests/mirror.py'], ROOT, local=True, platform='linux')
+        self.assertEqual({c.name: c.items for c in ci_sub}['tools-py'], ['test_ci.py'])
 
     def test_client_scripts_python_uses_jsonschema_venv_when_system_lacks_it(self):
         with tempfile.TemporaryDirectory() as td:

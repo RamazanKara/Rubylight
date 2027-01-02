@@ -34,6 +34,7 @@ HOST_TEXTS_PREFIXES = (
 )
 GENERATED_DOC_MARKERS = (
     'settings.toml',
+    'settings.d/',
     'tokens.json',
     'nightjar.svg',
     'gen_design_tokens.py',
@@ -50,6 +51,11 @@ USER_FACING_PREFIXES = (
     'rust/release/notes.d/',
     'client/notes.d/',
 )
+RELEASE_NOTES_FRAGMENTS = {
+    'rust/RELEASE_NOTES.md': 'rust/release/notes.d/<topic>.md',
+    'client/RELEASE_NOTES.md': 'client/notes.d/<topic>.md',
+}
+RELEASE_CUT_SUBJECT_RE = re.compile(r'^(?:release|beta)\(|fold.*release notes', re.IGNORECASE)
 TEST_PATH_RE = re.compile(r'(^|/)tests?(/|\.)|_tests?\.|\.(?:test|spec)\.|Test\.(java|kt)$|(^|/)test_\w+\.py$')
 EXPERIMENTAL_RE = re.compile(r'\bexperimental\b', re.IGNORECASE)
 COMMENT_LINE_RE = re.compile(r'^\s*(?://|#|/\*|\*|<!--)')
@@ -230,6 +236,18 @@ def scan_diff_faults(root, changed, additions):
         if EXPERIMENTAL_RE.search(text):
             faults.append(('no-experimental', f'{rel}:{line_no}: forbidden "experimental" wording'))
             break
+
+    head_subject = _git(root, 'log', '-1', '--format=%s')
+    is_release_cut = head_subject.returncode == 0 and bool(
+        RELEASE_CUT_SUBJECT_RE.search(head_subject.stdout.strip())
+    )
+    if not is_release_cut:
+        for rel in changed:
+            if rel in RELEASE_NOTES_FRAGMENTS:
+                faults.append((
+                    'release-notes',
+                    f'{rel}: add a fragment in {RELEASE_NOTES_FRAGMENTS[rel]} instead of editing {rel} on a branch',
+                ))
 
     return faults
 

@@ -271,6 +271,10 @@ pub fn screens_off() -> bool {
 pub fn screens_went_off() -> u64 {
     0
 }
+/// Windows varies its later attempts; here every attempt is the same.
+pub fn wake_console_attempt(reason: &str, _attempt: usize) -> Result<()> {
+    wake_console(reason)
+}
 /// The idle time says nothing here: a Mac's screen may be off right after its last input.
 pub fn wake_console_if_idle(reason: &str) -> bool {
     if !awake::state().asleep {

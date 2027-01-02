@@ -255,6 +255,7 @@ settings_fields!(
     plain mic_echo_cancel,
     plain mic_gain,
     plain mic_input_device,
+    plain mic_input_channel,
     plain network_grace_ms,
     plain usb_auto,
     plain usb_ignored,
@@ -301,6 +302,7 @@ settings_fields!(
     plain mobile_bitrate_kbps,
     plain hdr_white_nits,
     plain work_shortcut_mode,
+    plain macos_command_key,
     ;
     bool hdr,
     bool hdr_screen_switch,
@@ -316,6 +318,7 @@ settings_fields!(
     bool align_video_top,
     bool vrr,
     bool vrr_tear_free,
+    bool mac_vrr_awake_core,
     bool vsync,
     bool fractional_vsync,
     bool phase_lock,

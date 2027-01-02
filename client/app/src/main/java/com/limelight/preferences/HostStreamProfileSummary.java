@@ -265,10 +265,11 @@ final class HostStreamProfileSummary {
         fragment.findPreference("reset").setSummary(nothing ?
                 activity.getString(pc ? R.string.host_profile_status_global : R.string.layers_status_empty) :
                 activity.getString(pc ? R.string.host_profile_status_custom : R.string.layers_status_custom));
-        fragment.setting("mute_audio").setValue(Field.MUTE_AUDIO, onOff(activity, config.muteAudio),
-                activity.getString(R.string.summary_checkbox_mute_audio));
-        fragment.setting("host_audio").setValue(Field.PLAY_HOST_AUDIO, onOff(activity, config.playHostAudio),
-                activity.getString(R.string.hint_host_audio));
+        int destination = SwitchPairChoice.soundDestination(config.playHostAudio, config.muteAudio);
+        Field audioField = soundDestinationField(activity);
+        fragment.setting("sound_destination").setValue(audioField,
+                SwitchPairChoice.soundDestinationLabel(activity, destination),
+                activity.getString(R.string.summary_sound_destination));
         fragment.setting("emulated_controller").setValue(Field.EMULATED_CONTROLLER,
                 emulatedControllerText(activity, config.emulatedController), activity.getString(R.string.summary_list_emulated_controller));
         HostStreamRow automaticUsb = fragment.setting("usb_auto_forwarding");
@@ -352,6 +353,15 @@ final class HostStreamProfileSummary {
     static String inheritMain(HostStreamSettings activity, String value) {
         return activity.getString(R.string.settings_joined,
                 activity.getString(R.string.settings_using_main), value);
+    }
+
+    static Field soundDestinationField(HostStreamSettings activity) {
+        HostStreamProfile own = activity.overrides;
+        if (own.playHostAudio != null) return Field.PLAY_HOST_AUDIO;
+        if (own.muteAudio != null) return Field.MUTE_AUDIO;
+        return activity.below.source(Field.MUTE_AUDIO).ordinal()
+                > activity.below.source(Field.PLAY_HOST_AUDIO).ordinal()
+                ? Field.MUTE_AUDIO : Field.PLAY_HOST_AUDIO;
     }
 
     static HostStreamProfile.Field switchField(String key) {

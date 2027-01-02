@@ -8,10 +8,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
-mod catalog_gen;
+mod catalog_gen {
+    include!(concat!(env!("OUT_DIR"), "/catalog_gen.rs"));
+}
 mod display_layouts;
 mod display_sizes;
-mod retired_gen;
+mod retired_gen {
+    include!(concat!(env!("OUT_DIR"), "/retired_gen.rs"));
+}
 mod save;
 mod settings30;
 mod swap_chain;

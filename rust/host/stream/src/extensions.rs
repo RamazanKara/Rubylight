@@ -23,6 +23,8 @@ pub fn offered(h: &Shared, config: &Config) -> Offered {
             guests_changed: true,
             quick_suspend: quick_suspend(config),
             text_input: text_input(h, config),
+            // `rlDisplayScale` is read on every virtual display launch here too.
+            display_scale: true,
             ..Offered::default()
         };
     }
@@ -84,6 +86,8 @@ fn what_a_mac_has(offered: Offered) -> Offered {
         nvidia_enhancements: 0,
         hdr_calibration: false,
         gamepad_override: false,
+        launch_curtain: false,
+        launch_curtain_stream: false,
         ..offered
     }
 }
@@ -134,6 +138,7 @@ fn only_the_games_own(offered: Offered) -> Offered {
         keyboard_layout: false,
         pen_barrel_roll: false,
         cursor_shape: false,
+        cursor_position: false,
         frame_warp: false,
         motion_cover_stream: false,
         transport_feedback: false,
@@ -242,7 +247,8 @@ fn clipboard_sync(config: &Config, launch: &Launch) -> bool {
 /// `launch_curtain` is on, on the stream of the device that starts the game (a guest's or a
 /// co-op player's joins a game already up, and a background stream shows no PC screen).
 pub fn launch_curtain_stream(config: &Config, launch: &Launch) -> bool {
-    config.launch_curtain()
+    !cfg!(target_os = "macos")
+        && config.launch_curtain()
         && launch.options.extensions.launch_curtain
         && launch.role == butterpollo_session::session::Role::Stream
         && launch.guest().is_none()
@@ -265,6 +271,7 @@ fn offer(h: &Shared, config: &Config, dolby: u8) -> Offered {
         keyboard_layout: keyboard_layout(h, config),
         pen_barrel_roll: pen_barrel_roll(config),
         cursor_shape: cursor_shape(h, config, None),
+        cursor_position: cursor_position(config),
         pipeline_rates: pipeline_rates(h, config),
         // `rlDisplayScale` is read on every virtual display launch.
         display_scale: true,
@@ -435,6 +442,13 @@ fn pen_barrel_roll(config: &Config) -> bool {
 /// driver advertises `CAP_HARDWARE_CURSOR`.
 pub fn cursor_shape_for_launch(h: &Shared, config: &Config, launch: &Launch) -> bool {
     cursor_shape(h, config, Some(launch))
+}
+
+/// Input (F): where the pointer is (0x5542), for a stream that keeps it in the video: on macOS,
+/// where the capture cannot supply it apart from the desktop. Like the click it is for, it needs
+/// the mouse.
+pub fn cursor_position(config: &Config) -> bool {
+    cfg!(target_os = "macos") && config.boolean("mouse", true)
 }
 
 /// How far one wheel notch scrolls here, in points: known on macOS, where the host posts the
@@ -767,6 +781,11 @@ mod tests {
             assert!(!lines.contains(attribute), "{lines}");
         }
         assert!(stream.clipboard_sync && stream.hires_pcm.is_some());
+        assert!(!listed.launch_curtain && !stream.launch_curtain && !stream.launch_curtain_stream);
+        // Where the pointer is, but not its shape: it stays in the video.
+        let ids = stream.control_ids();
+        assert!(ids.contains(&0x5542) && !ids.contains(&0x5540), "{ids:x?}");
+        assert!(!cursor_position(&Config::parse("mouse = false\n").unwrap()));
         // Refused with its reason before the encoder starts.
         let mut wanted = butterpollo_media_policy::rtsp::Negotiated {
             codec: 1,

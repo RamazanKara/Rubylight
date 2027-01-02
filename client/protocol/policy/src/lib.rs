@@ -84,7 +84,9 @@ pub mod safe_area;
 pub mod sc26_hid;
 pub mod screen_change;
 pub mod screen_rest;
-pub mod settings_catalog_gen;
+pub mod settings_catalog_gen {
+    include!(concat!(env!("OUT_DIR"), "/settings_catalog_gen.rs"));
+}
 pub mod settings_search;
 pub mod shortcut_panel;
 pub mod shortcuts;

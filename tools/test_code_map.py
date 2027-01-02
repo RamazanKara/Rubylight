@@ -346,7 +346,11 @@ class Repository(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             self.assertEqual(code_map.main(['index', 'tools', '--dirs']), 0)
         self.assertIn('tools', out.getvalue())
-        for bad in (['index'], ['with'], ['find', 'the']):
+        gen = io.StringIO()
+        with contextlib.redirect_stdout(gen):
+            self.assertEqual(code_map.main(['generate', 'tools/code_map.py']), 0)
+        self.assertIn('| `tools/code_map.py` |', gen.getvalue())
+        for bad in (['index'], ['generate'], ['with'], ['find', 'the']):
             with self.subTest(bad=bad), self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                 code_map.main(bad)
 

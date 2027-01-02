@@ -134,6 +134,11 @@ impl DarkScreens {
         due.then_some(Screens::Wake)
     }
 
+    /// How many wake attempts have been requested in the current dark-screen cycle.
+    pub fn wakes_sent(&self) -> usize {
+        self.sent
+    }
+
     /// Whether the screens stayed off although they were woken, and the pictures away.
     pub fn stay_off(&self, now: Instant) -> bool {
         self.asked

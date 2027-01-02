@@ -304,6 +304,23 @@ fn launch_in(
             running.exit_timeout = exit_timeout;
             running.opens_desktop = opens_desktop(app);
             if runs_commands(h, app) {
+                match butterpollo_win_io::process::own_session_owner() {
+                    Owner::Account(sid) => {
+                        running.deferred_sid = Some(sid);
+                    }
+                    Owner::Unknown => {
+                        if let Some(sid) = h.session_return.remembered_account() {
+                            running.deferred_sid = Some(sid);
+                        } else if cfg!(all(windows, not(test)))
+                            && butterpollo_win_io::process::is_system()
+                        {
+                            return Err(error.context(
+                                "cannot defer launch while the signed-in Windows user is unknown",
+                            ));
+                        }
+                    }
+                    Owner::Nobody | Owner::Windows => {}
+                }
                 tracing::info!(app = %app.name, %error, "no signed-in user; the application starts after sign-in");
                 running.deferred = Some((app.clone(), args.clone()));
             }

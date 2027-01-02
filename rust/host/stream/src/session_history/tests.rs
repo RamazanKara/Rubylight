@@ -229,6 +229,7 @@ fn three_reasons_survive_a_restart_in_order() {
         app: None,
         since_unix_ms: now - 5_000,
         last_seen_unix_ms: now - 1_000,
+        windows_sid: None,
     });
     f.host.session_history.flush();
     let reasons: Vec<_> = History::load(&f.host.directory)
@@ -257,6 +258,7 @@ fn a_crashed_stream_becomes_an_interrupted_entry_that_ends_at_its_last_heartbeat
         }),
         since_unix_ms: now - 120_000,
         last_seen_unix_ms: now - 60_000,
+        windows_sid: None,
     };
     f.host.record_interrupted_session(&journal);
     let entries = f.host.session_history.entries();
@@ -299,6 +301,7 @@ fn a_journal_without_a_heartbeat_has_no_duration_rather_than_the_host_downtime()
         app: None,
         since_unix_ms: now - 8 * 60 * 60 * 1000,
         last_seen_unix_ms: 0,
+        windows_sid: None,
     });
     let entry = &f.host.session_history.entries()[0];
     assert_eq!(

@@ -14,6 +14,7 @@ const ALL_ON: Offered = Offered {
     keyboard_layout: true,
     pen_barrel_roll: true,
     cursor_shape: true,
+    cursor_position: false,
     pipeline_rates: true,
     display_scale: true,
     scroll_points: 30,
@@ -286,6 +287,16 @@ fn partial_offers_keep_their_order_and_add_opus() {
     assert_eq!(
         offered.describe_lines(),
         "a=x-rl-audio.codecs:3\r\na=x-rl-control:0x5539,0x5540,0x5542\r\n"
+    );
+    // Positions alone: nothing in serverinfo, which would promise shapes.
+    let position = Offered {
+        cursor_position: true,
+        ..Offered::NONE
+    };
+    assert_eq!(position.describe_lines(), "a=x-rl-control:0x5542\r\n");
+    assert_eq!(
+        position.serverinfo_fields(),
+        Offered::NONE.serverinfo_fields()
     );
     let hdr = Offered {
         hdr_formats: hdr::HLG | 0x20,

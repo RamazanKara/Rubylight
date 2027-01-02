@@ -267,8 +267,12 @@ impl Instance for OnPcInstance {
         }
     }
     fn wake_screens(&self) {
-        if let Err(error) = butterpollo_win_io::wake::wake_console("co-op stream") {
-            tracing::warn!(error = %format!("{error:#}"), "could not wake the PC's screens for the co-op stream");
+        self.wake_screens_attempt(0);
+    }
+    fn wake_screens_attempt(&self, attempt: usize) {
+        if let Err(error) = butterpollo_win_io::wake::wake_console_attempt("co-op stream", attempt)
+        {
+            tracing::warn!(error = %format!("{error:#}"), attempt, "could not wake the PC's screens for the co-op stream");
         }
     }
     fn input(&self, device: &str, event: Input) -> Result<(), Dropped> {

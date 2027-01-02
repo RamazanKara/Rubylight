@@ -52,7 +52,11 @@ test('each launcher’s switch saves the setting its options group shows', () =>
     assert.ok(setting, `${launcher}: ${key} is a setting`);
     assert.equal(setting.control.kind, 'toggle', key);
     assert.equal(setting.group, LAUNCHER_GROUPS[launcher], key);
-    assert.equal(setting.default, true, key);
+    if (launcher === 'emulator') {
+      assert.equal(setting.default, false, key);
+    } else {
+      assert.equal(setting.default, true, key);
+    }
   }
   assert.equal(sources.LAUNCHER_KEYS.steam, 'steam_enabled');
   assert.equal(byKey.get('steam_enabled').label, 'Steam library');

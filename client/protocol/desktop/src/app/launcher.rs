@@ -46,8 +46,8 @@ pub(crate) use page::PageBinding;
 pub(crate) use helpers::{
     FolderPick, StickNav, TriggerNav, animations_seen, controllers_focused,
     effective_launcher_window_mode, launcher_focus_after_stream, launcher_gamepad_input_allowed,
-    picture_seen, pointer_input, sc26_stream_local_routing_allowed, ui_gamepad_navigation_allowed,
-    track_visibility, window_shown,
+    picture_seen, pointer_input, sc26_stream_local_routing_allowed, track_visibility,
+    ui_gamepad_navigation_allowed, window_shown,
 };
 use helpers::{
     decodes_on_device, launcher_button, synth_sc26_mouse_button, synth_sc26_mouse_motion,
@@ -391,7 +391,8 @@ impl App {
         if !want && !ios_bridge::monitor::window().is_null() {
             ios_bridge::monitor::hide();
             // Settings shows the device's own size again.
-            self.launcher.display = stream_display_of(self.window);
+            self.launcher.display =
+                stream_display_of(self.window, self.launcher.settings.stream_orientation);
         }
     }
 
@@ -1009,7 +1010,7 @@ impl App {
             }
         }
         if another_display(kind) {
-            let display = stream_display_of(self.window);
+            let display = stream_display_of(self.window, self.launcher.settings.stream_orientation);
             self.launcher.display = display;
             self.gui.set_refresh(display.refresh_hz);
             // SAFETY: live window on the main thread.
@@ -1022,7 +1023,8 @@ impl App {
         }
         #[cfg(target_os = "macos")]
         if !another_display(kind) && startup::mac_display_reconfigured(kind) {
-            self.launcher.display = stream_display_of(self.window);
+            self.launcher.display =
+                stream_display_of(self.window, self.launcher.settings.stream_orientation);
             crate::startup::refresh_mac_vrr_support(self.window, &mut self.launcher);
         }
         // The TV's own mode comes back after a start that found it switched (`sdl::tv_mode`).
@@ -1031,7 +1033,8 @@ impl App {
             kind,
             SDL_EVENT_WINDOW_RESIZED | SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED
         ) {
-            self.launcher.display = stream_display_of(self.window);
+            self.launcher.display =
+                stream_display_of(self.window, self.launcher.settings.stream_orientation);
         }
         // A phone that folds (iPhone Duo) changes screens as a resize of its window: the size
         // Settings shows follows it. An iPad's does too: it may have been read before the window was
@@ -1043,7 +1046,8 @@ impl App {
             SDL_EVENT_WINDOW_RESIZED | SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED
         ) && (startup::ios_phone_panel(self.window).is_some() || unsafe { SDL_IsTablet() })
         {
-            self.launcher.display = stream_display_of(self.window);
+            self.launcher.display =
+                stream_display_of(self.window, self.launcher.settings.stream_orientation);
         }
         #[cfg(windows)]
         if kind == SDL_EVENT_WINDOW_HDR_STATE_CHANGED {
@@ -1956,14 +1960,41 @@ impl App {
                     ask,
                     name,
                     confirmed,
+                    both,
                     result,
-                } => self.launcher.sleep_answered(
-                    id,
-                    ask,
-                    &name,
-                    confirmed,
-                    result.map(|s| s.into_ui(&mut self.pending_power_handed, ask)),
-                ),
+                } => {
+                    let local_offer = both.then(|| self.launcher.local_sleep_offer()).flatten();
+                    let local_step = hosts::sleep_both_local_step(
+                        confirmed && both,
+                        &result,
+                        local_offer,
+                        self.power_request.is_some(),
+                        |offer| self.request_local_power(offer),
+                    );
+                    let ui_result = result.map(|s| s.into_ui(&mut self.pending_power_handed, ask));
+                    match local_step {
+                        Some(step) => {
+                            self.launcher.sleep_both_answered(
+                                id,
+                                ask,
+                                &name,
+                                ui_result,
+                                matches!(step, Ok(true)),
+                            );
+                            if let Err(why) = step {
+                                self.launcher.notify(
+                                    tr(nightjar_desktop_config::power_types::PowerAction::Sleep
+                                        .failed()),
+                                    why,
+                                );
+                            }
+                        }
+                        None => {
+                            self.launcher
+                                .sleep_answered(id, ask, &name, confirmed, ui_result);
+                        }
+                    }
+                }
                 HostEvent::PcPower {
                     id,
                     ask,
@@ -2122,8 +2153,9 @@ impl App {
                 self.gui.ctx.request_repaint();
             }
         }
+        let orientation = self.launcher.settings.stream_orientation;
         if drain_work_intents(&mut self.work, &mut self.launcher, &mut self.hosts, || {
-            stream_display_of(self.window)
+            stream_display_of(self.window, orientation)
         }) {
             self.window_changed = true;
             self.gui.ctx.request_repaint();

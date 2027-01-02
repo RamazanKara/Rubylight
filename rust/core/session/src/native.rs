@@ -355,6 +355,14 @@ impl Scan {
             let game_id = format!("{}:{}", game.source.key(), game.id);
             (game.source, game.name.clone(), game_id)
         }))
+        .playing(games.iter().filter_map(|game| {
+            let last_played = game.last_played.filter(|&ts| ts > 0)?;
+            Some((format!("{}:{}", game.source.key(), game.id), last_played))
+        }))
+        .played_for(games.iter().filter_map(|game| {
+            let minutes = game.playtime_minutes.filter(|&m| m > 0)?;
+            Some((format!("{}:{}", game.source.key(), game.id), minutes))
+        }))
     }
     pub fn contains(&self, game_id: &str) -> bool {
         self.installed

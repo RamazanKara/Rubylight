@@ -22,7 +22,7 @@ use windows::{
 // Audio driver INFs call this endpoint volume property PKEY_VolumeAPO_DefaultVol.
 // It has no constant in the SDK bindings. Match the exact pair, never the
 // entire property set. A callback alone cannot establish a live level change.
-const VOLUME_APO_DEFAULT: PROPERTYKEY = PROPERTYKEY {
+pub(in crate::audio_route) const VOLUME_APO_DEFAULT: PROPERTYKEY = PROPERTYKEY {
     fmtid: GUID::from_u128(0x9855c4cd_df8c_449c_a181_8191b68bd06c),
     pid: 0,
 };
@@ -442,8 +442,17 @@ mod tests {
                 CONTAINER,
                 ADAPTER,
                 PKEY_AudioEngine_DeviceFormat,
+                PKEY_AudioEngine_OEMFormat,
                 PKEY_AudioEndpoint_GUID,
                 PROPERTYKEY::default(),
+                PROPERTYKEY {
+                    fmtid: GUID::from_u128(0x3d6e1656_2e50_4c4c_8d85_d0acae3c6c68),
+                    pid: 2,
+                },
+                PROPERTYKEY {
+                    fmtid: GUID::from_u128(0x3d6e1656_2e50_4c4c_8d85_d0acae3c6c68),
+                    pid: 3,
+                },
                 PROPERTYKEY {
                     pid: 1,
                     ..VOLUME_APO_DEFAULT

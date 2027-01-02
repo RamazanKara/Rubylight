@@ -283,6 +283,51 @@ fn a_process_list_read_for_a_replaced_app_is_not_applied_to_its_successor() {
 }
 
 #[test]
+fn run_deferred_launch_refuses_and_stops_when_windows_user_changed_before_launch() {
+    use butterpollo_session::session::session_return::Owner;
+    const ANN: &str = "S-1-5-21-1001";
+    const BOB: &str = "S-1-5-21-1002";
+
+    for (expected, observed, current) in [
+        (None, ANN, Owner::Account(BOB.into())),
+        (Some(ANN), ANN, Owner::Account(BOB.into())),
+        (Some(ANN), ANN, Owner::Nobody),
+        (None, ANN, Owner::Windows),
+    ] {
+        let fixture = Fixture::new();
+        let app: butterpollo_session::state::App = serde_json::from_value(
+            serde_json::json!({"name": "DeferredGame", "cmd": "notepad.exe"}),
+        )
+        .unwrap();
+        let running =
+            crate::process::RunningApp::with_environment(&app, Default::default()).unwrap();
+        let generation = running.generation.clone();
+        *fixture.host.current_app.lock().unwrap() = Some(running);
+        let phone = fixture.client(u32::MAX);
+        let stream = fixture.session(phone.clone(), Role::Stream);
+
+        run_deferred_launch(
+            &fixture.host,
+            &app,
+            &Default::default(),
+            &generation,
+            phone.uuid.clone(),
+            expected,
+            observed,
+            || current.clone(),
+        );
+        assert!(
+            fixture.host.current_app.lock().unwrap().is_none(),
+            "placeholder must be stopped on mismatch ({expected:?}, {current:?})"
+        );
+        assert!(
+            stream.stopping(),
+            "stream must stop when Windows user changed before deferred launch"
+        );
+    }
+}
+
+#[test]
 fn close_on_disconnect_waits_for_the_device_continuing_the_game() {
     let fixture = Fixture::new();
     fixture

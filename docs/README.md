@@ -162,6 +162,7 @@ Controllers, haptics, keyboard, mouse, touch and the microphone. Start with the 
 | [Hardware metrics](hardware-metrics.md) | CPU and GPU readings for client overlays. |
 | [Remote connection route](network-path.md) | The endpoint that tells a client whether its Tailscale route is direct or relayed. |
 | [Webhooks](webhooks.md) | Signed event notifications to your own services. |
+| [Command hooks](hooks.md) | Local programs run on host events and before a game starts, without administrator rights or a shell. |
 | [Timing record](timing-record.md) | The per-frame CSV record of capture, encode, send and client times. |
 | WebRTC, microphone and Frame Warp protocols | [WebRTC for client authors](webrtc.md#for-client-authors) · [Microphone for client developers](microphone.md#for-client-developers) · [Frame Warp wire formats](frame-warp.md#wire-formats) |
 

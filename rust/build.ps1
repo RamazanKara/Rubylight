@@ -292,7 +292,8 @@ try {
     & cargo $toolchain fmt --manifest-path $serviceManifest -- --check
     Assert-NativeExit 'Service formatting'
     $vgamepadManifest = Join-Path $repo 'rust\drivers\rubylight-vgamepad\Cargo.toml'
-    & cargo $toolchain fmt --manifest-path $vgamepadManifest -- --check
+    # Two drivers, each by name: --all would also check the vendored WDK crates.
+    & cargo $toolchain fmt --manifest-path $vgamepadManifest -p rubylight-vgamepad -p rubylight-vhid -- --check
     Assert-NativeExit 'Virtual gamepad driver formatting'
     if ($runTests) {
         & (Join-Path $repo 'rust\drivers\usbip\test_usbip.ps1')

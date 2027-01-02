@@ -1,0 +1,701 @@
+# Game library & launcher sync host settings (`part = "library"`).
+# Part of the host settings catalog loaded alongside ../settings.toml.
+
+[[setting]]
+key = "terminate_on_pause"
+search = ["quit stream", "game keeps running", "close game"]
+part = "library"
+type = "bool"
+default = false
+category = "library"
+group = "App behavior"
+label = "Quit game when everyone leaves"
+description = "Closes the running game when the last device disconnects (unsaved progress may be lost). Keep off to resume later."
+details = "Each game can have its own setting. Takes effect on the next app launch."
+control = { kind = "toggle" }
+caution_when = { when = { on = "terminate_on_pause", default = false }, message = "Unsaved game progress may be lost when the last device disconnects." }
+
+[[setting]]
+key = "terminate_on_pause_delay_minutes"
+search = ["idle close", "close after disconnect", "quit after disconnect"]
+part = "library"
+type = "int"
+default = 0
+advanced = true
+category = "library"
+group = "App behavior"
+label = "Delay before quitting the game"
+description = "Minutes Quit game when everyone leaves waits after the last device disconnects, and a returning device cancels it. Set to 0 to close at once."
+details = "Range 0 to 1440 minutes. Takes effect on the next app launch. Applies to games that have Quit game when everyone leaves on, globally or per game."
+control = { kind = "number", min = 0, max = 1440, step = 1, unit = "min" }
+rust_accessor = { kind = "clamped_int", method = "terminate_on_pause_delay_minutes", ret = "u64", min = 0, max = 1440, doc = "Minutes an app that closes on pause waits for a device to return (clamped to 0..=1440, 0 by default)." }
+validate = { kind = "int_range", min = 0, max = 1440, error = "terminate_on_pause_delay_minutes must be between 0 and 1440" }
+
+[[setting]]
+key = "exit_timeout"
+part = "library"
+type = "int"
+default = 10
+advanced = true
+category = "library"
+group = "App behavior"
+label = "App shutdown timeout"
+description = "Seconds an app gets to exit cleanly when you quit it before Rubylight forces it closed. Set to 0 to force-close immediately."
+details = "Range 0 to 300 seconds. Takes effect on the next app launch. Applies to manual quits for apps without a custom shutdown timeout; see Game exit grace delay for games exiting on their own."
+control = { kind = "number", min = 0, max = 300, step = 1, unit = "s" }
+caution_when = { when = { str_trim_eq = "exit_timeout", default = "", value = "0" }, message = "Apps will be force-closed immediately without time to save or shut down." }
+validate = { kind = "int_range", min = 0, max = 300, error = "exit_timeout must be between 0 and 300" }
+
+[[setting]]
+key = "game_exit_grace_secs"
+part = "library"
+type = "int"
+default = 5
+advanced = true
+category = "library"
+group = "App behavior"
+label = "Game exit grace delay"
+description = "Seconds to wait after a tracked game exits on its own before ending the stream. Set to 0 to end immediately."
+details = "Range 0 to 60 seconds. Takes effect on the next app launch. Keeps the stream open if a launcher hands off to a game or a game restarts itself; raise it if streams end while a game restarts."
+control = { kind = "number", min = 0, max = 60, step = 1, unit = "s" }
+rust_accessor = { kind = "clamped_int", method = "game_exit_grace_secs", ret = "u64", min = 0, max = 60, doc = "Seconds to wait after a tracked game exits on its own before ending the stream (clamped to 0..=60, 5 by default)." }
+validate = { kind = "int_range", min = 0, max = 60, error = "game_exit_grace_secs must be between 0 and 60" }
+
+[[setting]]
+key = "quick_suspend"
+search = ["pause game", "pause and play", "quick suspend", "freeze game", "quick resume"]
+part = "library"
+type = "enum"
+default = "off"
+category = "library"
+group = "App behavior"
+label = "Pause games"
+description = "Allow devices to pause a running game's process and resume it later, even from another device. Disabled automatically when anti-cheat is detected."
+details = "Pauses only the game's own processes via the stream menu or web console and resumes on reconnect or session end. Leave off for online multiplayer games."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "off", label = "Off" }, { value = "manual", label = "Allow from devices" }] }
+rust_accessor = { kind = "enum_ci", method = "quick_suspend", ret = "QuickSuspendMode", variants = [["off", "QuickSuspendMode::Off"], ["manual", "QuickSuspendMode::Manual"]], doc = "Quick Suspend: `off` (default) or `manual`, a device pauses the running game until it is resumed." }
+
+[[setting]]
+key = "launch_curtain"
+search = ["hide desktop", "splash", "loading screen"]
+part = "library"
+type = "bool"
+default = false
+category = "library"
+group = "App behavior"
+label = "Launch curtain"
+description = "Show the game's cover art on Nightjar while launching instead of the desktop and splash screens, and bring the game window to front."
+details = "Monitors windows for up to 45 seconds to focus the game over launchers. Sign-in prompts, updates, and UAC prompts are shown with a button to view the desktop."
+control = { kind = "toggle" }
+rust_accessor = { kind = "bool", method = "launch_curtain", doc = "Whether a device may ask for a launch curtain (`launch_curtain`, off by default)." }
+
+[[setting]]
+key = "gamescope"
+part = "library"
+type = "bool"
+default = false
+override_allowed = true
+category = "library"
+group = "App behavior"
+label = "Run games in a private Gamescope display"
+description = "Leave the desktop free while you play at the streaming device’s resolution. Requires Gamescope, PipeWire and libei, and a launcher that can run in the private display."
+control = { kind = "toggle" }
+rust_accessor = { kind = "bool", method = "gamescope", doc = "Run games in a private Gamescope display on Linux (`gamescope`, off by default)." }
+validate = { kind = "bool", error = "gamescope must be true or false" }
+
+[[setting]]
+key = "gamescope_provider"
+search = ["system gamescope", "distribution package"]
+part = "library"
+type = "enum"
+default = "auto"
+category = "library"
+group = "App behavior"
+label = "Gamescope to use"
+description = "Automatic uses Rubylight’s own Gamescope when it is installed, for HDR and even frame timing. Choose the system’s if a game has trouble with it."
+details = "A change counts from the next game start. If Rubylight’s own Gamescope can’t start, the system’s takes over. The system’s shows no mouse pointer in the stream."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "system", label = "The system’s Gamescope" }] }
+
+[[setting]]
+key = "gamescope_close_steam"
+part = "library"
+type = "bool"
+default = false
+category = "library"
+group = "App behavior"
+label = "Close idle Steam before a Gamescope game"
+description = "Ask Steam to exit so the private display can start it. Leave off to keep Steam open on the desktop."
+control = { kind = "toggle" }
+rust_accessor = { kind = "bool", method = "gamescope_close_steam", doc = "Close idle Steam before a Gamescope game on Linux (`gamescope_close_steam`, off by default)." }
+validate = { kind = "bool", error = "gamescope_close_steam must be true or false" }
+
+[[setting]]
+key = "gamescope_steam_profile"
+part = "library"
+type = "string"
+default = ""
+override_allowed = true
+category = "library"
+group = "App behavior"
+label = "Steam profile for Gamescope"
+description = "Give private Steam games their own sign-in and downloads, separate from the desktop. Enter a profile name to use native Steam with Bubblewrap, or leave blank for the desktop account. Controllers can affect both games."
+control = { kind = "text" }
+
+[[setting]]
+key = "steam_big_picture"
+search = ["gamepad ui", "steamos", "couch mode"]
+part = "library"
+type = "bool"
+default = false
+override_allowed = true
+category = "library"
+group = "App behavior"
+label = "Open Steam Big Picture for Steam games"
+description = "Enter Steam Big Picture before launching Steam library games and exit it cleanly when the game closes. Leave off for desktop Steam."
+details = "Applies only to Steam-mediated library games. Disconnecting and resuming keeps Big Picture open, and exiting skips closing if Steam is no longer running so Steam is never started back up."
+control = { kind = "toggle" }
+rust_accessor = { kind = "bool", method = "steam_big_picture", doc = "Whether Steam-mediated library games automatically open and close Steam Big Picture (`steam_big_picture`, off by default)." }
+validate = { kind = "bool", error = "steam_big_picture must be true or false" }
+
+[[setting]]
+key = "steam_account"
+part = "library"
+type = "string"
+default = ""
+override_allowed = true
+category = "library"
+group = "App behavior"
+label = "Steam account"
+description = "Steam restarts with this account before a Steam game starts, which can take a minute. Usually set for one device under Devices, or for one game."
+details = "Only accounts signed in on this PC with Remember me on. This includes the account Steam is in now, or it could not come back. Rubylight never sees a password. While Steam runs a game, downloads or is used at the PC, it keeps its account: the game starts as usual and the device is told why. A device that joins or takes over a running game plays on with that game's account and saves. Games that Playnite starts, a game's own .exe and the desktop use whichever account Steam is in at that moment."
+control = { kind = "steam-account" }
+
+[[setting]]
+key = "steam_account_return"
+part = "library"
+type = "bool"
+default = true
+category = "library"
+group = "App behavior"
+label = "Bring back the earlier Steam account"
+description = "Two minutes after the last stream, Steam restarts with the account it had before a device changed it."
+details = "Off keeps the device's account until a Steam game without an account of its own needs the earlier one. With this on, it waits while Steam runs a game, downloads or is used at the PC. If someone changes the account meanwhile, theirs stays. Before you uninstall Rubylight, check which account Steam is in."
+control = { kind = "toggle" }
+rust_accessor = { kind = "bool", method = "steam_account_return", doc = "Whether the Steam account from before a device's own comes back after the stream (`steam_account_return`, on by default)." }
+validate = { kind = "bool", error = "steam_account_return must be true or false" }
+
+[[setting]]
+key = "steam_enabled"
+part = "library"
+type = "bool"
+default = true
+tier = "games-page"
+category = "library"
+group = "Steam options"
+label = "Steam library"
+description = "Sync installed Steam games and cover art into your library, and end the stream when the game exits."
+control = { kind = "toggle" }
+
+[[setting]]
+key = "library_auto_sync"
+part = "library"
+type = "bool"
+default = true
+category = "library"
+group = "Library sync"
+label = "Auto-sync libraries"
+description = "Automatically check enabled game launchers and folders for new or removed games. When off, update manually with Sync now."
+details = "Steam checks every 30 seconds. When Playnite auto-sync is active with its plugin, Playnite handles syncing to avoid duplicates."
+control = { kind = "toggle" }
+
+[[setting]]
+key = "library_autosync_remove_uninstalled"
+part = "library"
+type = "bool"
+default = true
+category = "library"
+group = "Library sync"
+label = "Remove uninstalled games"
+description = "Automatically remove synced entries when a game is uninstalled. Games you added or edited yourself are never removed."
+details = "In recent-games mode, entries that drop out of the recent list are always removed."
+control = { kind = "toggle" }
+
+[[setting]]
+key = "library_sync_all_installed"
+part = "library"
+type = "bool"
+default = true
+category = "library"
+group = "Library sync"
+label = "Sync all installed games"
+description = "Import every installed game from supported launchers. Turn off to sync only your most recently played games."
+details = "Applies to Steam, Battle.net, and Playnite. Games that fall out of the synced list are removed automatically."
+control = { kind = "toggle" }
+
+[[setting]]
+key = "library_recent_games"
+part = "library"
+type = "int"
+default = 10
+category = "library"
+group = "Library sync"
+label = "Recent games limit"
+description = "Maximum number of recently played games to import when Sync all installed games is off (0 disables)."
+inactive_hint = "Turn off Sync all installed games to use this setting."
+control = { kind = "number", min = 0, max = 200, step = 1 }
+visible_when = { ref = "recent" }
+validate = { kind = "int_range", min = 0, max = 200, error = "library_recent_games must be between 0 and 200" }
+
+[[setting]]
+key = "library_recent_max_age_days"
+part = "library"
+type = "int"
+default = 30
+category = "library"
+group = "Library sync"
+label = "Recent games max age"
+description = "Only import games played within this many days. Set to 0 to include all games regardless of last played date."
+inactive_hint = "Turn off Sync all installed games to use this setting."
+validate = { kind = "int_range", min = 0, max = 3650, error = "library_recent_max_age_days must be between 0 and 3650" }
+control = { kind = "number", min = 0, max = 3650, step = 1, unit = "days" }
+visible_when = { ref = "recent" }
+
+[[setting]]
+key = "steam_include_tools"
+part = "library"
+type = "bool"
+default = false
+tier = "games-page"
+advanced = true
+category = "library"
+group = "Steam options"
+label = "Include Steam tools & DLC"
+description = "Also import Steam tools, runtimes, and redistributables alongside games."
+inactive_hint = "Enable Steam library to use this setting."
+control = { kind = "toggle" }
+visible_when = { ref = "steam" }
+
+[[setting]]
+key = "steam_include_shortcuts"
+part = "library"
+type = "bool"
+default = false
+tier = "games-page"
+advanced = true
+category = "library"
+group = "Steam options"
+label = "Include non-Steam shortcuts"
+description = "Also import non-Steam games and shortcuts added to Steam."
+inactive_hint = "Enable Steam library to use this setting."
+control = { kind = "toggle" }
+visible_when = { ref = "steam" }
+
+[[setting]]
+key = "steam_exclude_games"
+part = "library"
+type = "json"
+default = []
+tier = "games-page"
+category = "library"
+group = "Steam options"
+label = "Excluded games"
+description = "JSON list of Steam app IDs or game names to exclude from sync, e.g. [\"570\", {\"name\": \"Dota 2\"}]."
+details = "You can also exclude games without editing JSON by deleting them on the Games page."
+inactive_hint = "Enable Steam library to use this setting."
+control = { kind = "json" }
+visible_when = { ref = "steam" }
+
+[[setting]]
+key = "library_epic_enabled"
+part = "library"
+type = "bool"
+default = true
+tier = "games-page"
+category = "library"
+group = "Epic Games options"
+label = "Epic Games library"
+description = "Sync installed Epic Games titles and cover art into your library, and end the stream when the game exits."
+control = { kind = "toggle" }
+
+[[setting]]
+key = "epic_exclude_games"
+part = "library"
+type = "json"
+default = []
+tier = "games-page"
+category = "library"
+group = "Epic Games options"
+label = "Excluded games"
+description = "JSON list of Epic Games names or IDs to exclude from sync, e.g. [{\"name\": \"Fortnite\"}]."
+details = "You can also exclude games without editing JSON by deleting them on the Games page."
+inactive_hint = "Enable Epic Games library to use this setting."
+control = { kind = "json" }
+visible_when = { on = "library_epic_enabled", default = true }
+
+[[setting]]
+key = "library_battlenet_enabled"
+part = "library"
+type = "bool"
+default = true
+tier = "games-page"
+category = "library"
+group = "Battle.net options"
+label = "Battle.net library"
+description = "Sync installed Battle.net games into your library and end the stream when the game exits."
+control = { kind = "toggle" }
+
+[[setting]]
+key = "battlenet_exclude_games"
+part = "library"
+type = "json"
+default = []
+tier = "games-page"
+category = "library"
+group = "Battle.net options"
+label = "Excluded games"
+description = "JSON list of Battle.net game names or IDs to exclude from sync, e.g. [{\"name\": \"Overwatch 2\"}]."
+details = "You can also exclude games without editing JSON by deleting them on the Games page."
+inactive_hint = "Enable Battle.net library to use this setting."
+control = { kind = "json" }
+visible_when = { on = "library_battlenet_enabled", default = true }
+
+[[setting]]
+key = "library_microsoft_enabled"
+part = "library"
+type = "bool"
+default = true
+tier = "games-page"
+category = "library"
+group = "Microsoft Store and Xbox options"
+label = "Microsoft Store and Xbox library"
+description = "Sync installed Xbox app and Microsoft Store games into your library and end the stream when the game exits."
+control = { kind = "toggle" }
+
+[[setting]]
+key = "microsoft_exclude_games"
+part = "library"
+type = "json"
+default = []
+tier = "games-page"
+category = "library"
+group = "Microsoft Store and Xbox options"
+label = "Excluded games"
+description = "JSON list of Microsoft Store or Xbox game names or IDs to exclude from sync, e.g. [{\"name\": \"Halo Infinite\"}]."
+details = "You can also exclude games without editing JSON by deleting them on the Games page."
+inactive_hint = "Enable Microsoft Store and Xbox library to use this setting."
+control = { kind = "json" }
+visible_when = { on = "library_microsoft_enabled", default = true }
+
+[[setting]]
+key = "library_ea_enabled"
+part = "library"
+type = "bool"
+default = true
+tier = "games-page"
+category = "library"
+group = "EA app options"
+label = "EA app library"
+description = "Sync installed EA app games into your library and end the stream when the game exits."
+control = { kind = "toggle" }
+
+[[setting]]
+key = "ea_exclude_games"
+part = "library"
+type = "json"
+default = []
+tier = "games-page"
+category = "library"
+group = "EA app options"
+label = "Excluded games"
+description = "JSON list of EA app game names or IDs to exclude from sync, e.g. [{\"name\": \"Apex Legends\"}]."
+details = "You can also exclude games without editing JSON by deleting them on the Games page."
+inactive_hint = "Enable EA app library to use this setting."
+control = { kind = "json" }
+visible_when = { on = "library_ea_enabled", default = true }
+
+[[setting]]
+key = "library_ubisoft_enabled"
+part = "library"
+type = "bool"
+default = true
+tier = "games-page"
+category = "library"
+group = "Ubisoft Connect options"
+label = "Ubisoft Connect library"
+description = "Sync installed Ubisoft Connect games into your library and end the stream when the game exits."
+control = { kind = "toggle" }
+
+[[setting]]
+key = "ubisoft_exclude_games"
+part = "library"
+type = "json"
+default = []
+tier = "games-page"
+category = "library"
+group = "Ubisoft Connect options"
+label = "Excluded games"
+description = "JSON list of Ubisoft Connect game names or IDs to exclude from sync, e.g. [{\"name\": \"Assassin's Creed Mirage\"}]."
+details = "You can also exclude games without editing JSON by deleting them on the Games page."
+inactive_hint = "Enable Ubisoft Connect library to use this setting."
+control = { kind = "json" }
+visible_when = { on = "library_ubisoft_enabled", default = true }
+
+[[setting]]
+key = "library_gog_enabled"
+part = "library"
+type = "bool"
+default = true
+tier = "games-page"
+category = "library"
+group = "GOG options"
+label = "GOG library"
+description = "Sync installed GOG Galaxy and standalone GOG games into your library and end the stream when the game exits."
+control = { kind = "toggle" }
+
+[[setting]]
+key = "gog_exclude_games"
+part = "library"
+type = "json"
+default = []
+tier = "games-page"
+category = "library"
+group = "GOG options"
+label = "Excluded games"
+description = "JSON list of GOG game names or IDs to exclude from sync, e.g. [{\"name\": \"Cyberpunk 2077\"}]."
+details = "You can also exclude games without editing JSON by deleting them on the Games page."
+inactive_hint = "Enable GOG library to use this setting."
+control = { kind = "json" }
+visible_when = { on = "library_gog_enabled", default = true }
+
+[[setting]]
+key = "playnite_enabled"
+part = "library"
+type = "bool"
+default = true
+category = "library"
+group = "Playnite"
+label = "Playnite integration"
+description = "Sync and launch games through Playnite using the Rubylight Playnite plugin. Turning off stops Playnite-linked games from launching."
+details = "Install the plugin from Games › Install plugin. Automatically ends the stream when Playnite reports the game has closed."
+control = { kind = "toggle" }
+
+[[setting]]
+key = "playnite_sync_categories"
+part = "library"
+type = "json"
+default = []
+category = "library"
+group = "Playnite"
+label = "Included categories"
+description = "Additional Playnite categories to sync as a JSON list, e.g. [\"Couch\", \"Racing\"]."
+inactive_hint = "Enable Playnite integration and Auto-sync libraries, and turn off Sync all installed games."
+control = { kind = "json" }
+visible_when = { ref = "playniteRecent" }
+
+[[setting]]
+key = "playnite_sync_plugins"
+part = "library"
+type = "json"
+default = []
+advanced = true
+category = "library"
+group = "Playnite"
+label = "Included library plugins"
+description = "Additional Playnite library plugin IDs to sync as a JSON list."
+inactive_hint = "Enable Playnite integration and Auto-sync libraries, and turn off Sync all installed games."
+control = { kind = "json" }
+visible_when = { ref = "playniteRecent" }
+
+[[setting]]
+key = "playnite_exclude_games"
+part = "library"
+type = "json"
+default = []
+category = "library"
+group = "Playnite"
+label = "Excluded games"
+description = "JSON list of Playnite game IDs to exclude from sync. Deleting a game on the Games page also excludes it."
+inactive_hint = "Enable Playnite integration and Auto-sync libraries to use this setting."
+control = { kind = "json" }
+visible_when = { ref = "playniteSync" }
+
+[[setting]]
+key = "playnite_exclude_categories"
+part = "library"
+type = "json"
+default = []
+advanced = true
+category = "library"
+group = "Playnite"
+label = "Excluded categories"
+description = "JSON list of Playnite category names to exclude from sync."
+inactive_hint = "Enable Playnite integration and Auto-sync libraries to use this setting."
+control = { kind = "json" }
+visible_when = { ref = "playniteSync" }
+
+[[setting]]
+key = "playnite_exclude_plugins"
+part = "library"
+type = "json"
+default = []
+advanced = true
+category = "library"
+group = "Playnite"
+label = "Excluded library plugins"
+description = "JSON list of Playnite library plugin IDs to exclude from sync."
+inactive_hint = "Enable Playnite integration and Auto-sync libraries to use this setting."
+control = { kind = "json" }
+visible_when = { ref = "playniteSync" }
+
+[[setting]]
+key = "playnite_autosync_delete_after_days"
+part = "library"
+type = "int"
+default = 14
+category = "library"
+group = "Playnite"
+label = "Remove unplayed after (days)"
+description = "Automatically remove synced Playnite apps that are not played within this many days. Set to 0 to keep indefinitely."
+inactive_hint = "Enable Playnite integration and Auto-sync libraries to use this setting."
+validate = { kind = "int_range", min = 0, max = 3650, error = "playnite_autosync_delete_after_days must be between 0 and 3650" }
+control = { kind = "number", min = 0, max = 3650, step = 1, unit = "days" }
+visible_when = { ref = "playniteSync" }
+
+[[setting]]
+key = "playnite_autosync_require_replacement"
+part = "library"
+type = "bool"
+default = true
+advanced = true
+category = "library"
+group = "Playnite"
+label = "Replace older recent games"
+description = "Keep the recent-games list at a fixed size by removing older synced games when new ones are added."
+inactive_hint = "Enable Playnite integration and Auto-sync libraries, and turn off Sync all installed games."
+control = { kind = "toggle" }
+visible_when = { ref = "playniteRecent" }
+
+[[setting]]
+key = "playnite_fullscreen_entry_enabled"
+part = "library"
+type = "string"
+default = "auto"
+search = ["playnite", "big picture", "fullscreen"]
+category = "library"
+group = "Playnite"
+label = "Playnite Fullscreen app"
+description = "Automatic adds Playnite Fullscreen when Rubylight finds Playnite. You can play without a plugin."
+inactive_hint = "Enable Playnite integration."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "true", label = "On" }, { value = "false", label = "Off" }] }
+aliases = { match = "case", spellings = { 1 = "true", yes = "true", on = "true", enable = "true", enabled = "true", 0 = "false", no = "false", off = "false", disable = "false", disabled = "false" } }
+visible_when = { ref = "playnite" }
+
+[[setting]]
+key = "library_local_folders"
+search = ["add games", "custom games", "portable games"]
+part = "library"
+type = "list"
+default = []
+category = "library"
+group = "Game folders"
+label = "Game folders"
+description = "Folders containing one game per subfolder (such as D:\\Games) for games not managed by a launcher."
+details = "Automatically skips installers, uninstallers, crash reporters, and updaters, and scans up to two folder levels deep."
+control = { kind = "list", placeholder = "D:\\Games" }
+
+[[setting]]
+key = "library_local_exclude"
+part = "library"
+type = "list"
+default = []
+category = "library"
+group = "Game folders"
+label = "Excluded folders"
+description = "Subfolders inside your Game folders to skip during scanning, by name or full path."
+inactive_hint = "Add at least one Game folder to use this setting."
+control = { kind = "list", placeholder = "Tools" }
+visible_when = { ref = "folders" }
+
+[[setting]]
+key = "library_rom_profiles"
+search = ["emulator games", "retroarch", "roms"]
+part = "library"
+type = "list"
+default = "[]"
+category = "library"
+group = "ROM folders"
+label = "ROM folder profiles"
+description = "Emulator profiles that scan folders for matching ROM files and add them to your library. Playnite sync remains separate."
+details = "Each profile sets an emulator executable, arguments containing {rom}, a ROM folder, file extensions, and optional subfolder scanning. Common ROM tags are stripped for titles and SteamGridDB covers."
+control = { kind = "rom-profiles" }
+doc_default = "none"
+
+[[setting]]
+key = "library_emulators_and_itch_enabled"
+search = ["emulators", "itch", "retroarch", "emulationstation", "dolphin"]
+part = "library"
+type = "bool"
+default = false
+category = "library"
+group = "ROM folders"
+label = "Emulators and itch.io"
+description = "Scan installed emulators, RetroArch playlists, ES-DE gamelists and itch.io games read-only. Off by default on Windows so background scans do not wake sleeping drives."
+details = "Uses existing local covers and never downloads files. On Linux this is on until turned off."
+control = { kind = "toggle" }
+
+[[setting]]
+key = "steamgriddb_api_key"
+search = ["game covers", "artwork", "missing pictures"]
+part = "library"
+type = "string"
+default = ""
+category = "library"
+group = "Covers"
+label = "SteamGridDB API key"
+description = "Automatically fetch cover art from SteamGridDB for apps without covers. Sends app names or Steam IDs to SteamGridDB."
+details = "Paste your API key from SteamGridDB preferences. Never replaces custom or launcher covers. Stored administrator-only and excluded from plain backups."
+control = { kind = "text", placeholder = "Not set", mono = true }
+doc_default = "none"
+
+[[setting]]
+key = "lossless_scaling_path"
+part = "library"
+type = "string"
+default = ""
+category = "library"
+group = "Lossless Scaling"
+label = "Lossless Scaling path"
+description = "Path to LosslessScaling.exe or its install folder. Leave empty to auto-detect in Steam and standard locations."
+control = { kind = "text", placeholder = "Found automatically", mono = true, browse = "executable" }
+
+[[setting]]
+key = "guest_join"
+search = ["split screen", "multiplayer", "second player", "local coop"]
+part = "library"
+type = "enum"
+default = "off"
+category = "library"
+group = "Play together"
+label = "When another device joins the running game"
+description = "Ask the player lets you approve each guest during the game. Off lets paired devices join as usual."
+details = "The player has 45 seconds to answer on their device or in this console, then the guest is refused. Guests share video and audio with their own controller and permissions."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "off", label = "Off (join normally)" }, { value = "ask", label = "Ask the player" }, { value = "allow", label = "Let in without asking" }] }
+caution_when = { when = { str_trim_eq = "guest_join", default = "", value = "allow" }, message = "Other paired devices can join your active game as guests without asking." }
+doc_summary = "Controls whether another paired device joining an active game becomes a guest (`off`, `ask`, or `allow`)."
+
+[[setting]]
+key = "guest_permission"
+part = "library"
+type = "enum"
+default = "controller"
+category = "library"
+group = "Play together"
+label = "Default guest permissions"
+description = "Default input access for guests unless changed per guest. Controller is safest for co-op; full input allows operating Windows."
+details = "View only shares video and audio. Controller adds a separate player gamepad. Full input also allows keyboard, mouse, clipboard, USB, and microphone."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "view", label = "View only" }, { value = "controller", label = "Controller only" }, { value = "controller-keyboard-mouse", label = "Controller, keyboard, and mouse" }] }

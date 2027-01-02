@@ -111,6 +111,8 @@ pub fn status(h: &Shared) -> Value {
     state["next_check_at"] = json!(next_check(h));
     // Due, but held back by a stream; the console says "After the stream".
     state["deferred"] = json!(streaming(h) && next_check(h).is_some_and(|at| now() >= at));
+    // Whether anything is playing or running right now, for choosing the console's update buttons.
+    state["busy"] = json!(busy(h));
     // A device's Install now held back by another device's stream.
     state["waiting_for"] = json!(held_for_others(h).map(|busy| busy.message()));
     state["last_install"] = last_install(&h.directory);
@@ -264,6 +266,19 @@ pub fn busy(h: &Shared) -> bool {
     crate::power_action::busy_excluding_install(h).is_some()
 }
 
+/// Queue the latest release right away only while nothing is playing or running on this PC.
+/// Shares `launch_transition` with stream launches so the idle "Update now" button never cuts off
+/// a game that just started — even if a player starts streaming while the installer downloads.
+pub fn queue_if_idle(h: &Shared) -> Result<bool> {
+    let _transition = h.launch_transition.lock().unwrap();
+    if busy(h) {
+        bail!(
+            "Someone started playing on this PC. Choose Update when nobody plays, or Update now and end the game."
+        );
+    }
+    queue_with(h, false, true, None, true)
+}
+
 /// Queue the latest release. `immediately` is the user's "Install now": it does not
 /// wait for the host to be idle and ends a running stream, which the client
 /// can start again once Rubylight is back. Automatic updates always wait.
@@ -272,6 +287,16 @@ pub fn busy(h: &Shared) -> bool {
 /// ([`held_for_others`]). Whether this queued the update or made it install
 /// now; false when it already did.
 pub fn queue(h: &Shared, automatic: bool, immediately: bool, by: Option<&str>) -> Result<bool> {
+    queue_with(h, automatic, immediately, by, false)
+}
+
+fn queue_with(
+    h: &Shared,
+    automatic: bool,
+    immediately: bool,
+    by: Option<&str>,
+    if_idle: bool,
+) -> Result<bool> {
     if !platform::supported(h) {
         bail!(platform::UNSUPPORTED);
     }
@@ -283,7 +308,7 @@ pub fn queue(h: &Shared, automatic: bool, immediately: bool, by: Option<&str>) -
         state["phase"].as_str(),
         Some("waiting" | "downloading" | "ready" | "installing")
     ) {
-        return Ok(immediately && install_now_again(&mut state, by));
+        return Ok(immediately && install_now_again(&mut state, by, if_idle));
     }
     if state["check_failed"] == true {
         bail!("Check for updates successfully before installing");
@@ -321,6 +346,7 @@ pub fn queue(h: &Shared, automatic: bool, immediately: bool, by: Option<&str>) -
     let now = immediately && !automatic;
     state["now"] = json!(now);
     state["now_by"] = json!(by.filter(|_| now));
+    state["if_idle"] = json!(now && if_idle);
     state["idle_since"] = json!(0);
     state["error"] = Value::Null;
     drop(state);
@@ -331,17 +357,23 @@ pub fn queue(h: &Shared, automatic: bool, immediately: bool, by: Option<&str>) -
 
 /// "Install now" on an update already queued: whether it changed anything.
 /// The console's own (`by` None) ends any stream and stays so; a device's
-/// ends only its own.
-fn install_now_again(state: &mut Value, by: Option<&str>) -> bool {
+/// ends only its own. An idle-guarded `if_idle` update can be upgraded to
+/// unconditional "Update now and end the game" (`!if_idle`).
+fn install_now_again(state: &mut Value, by: Option<&str>, if_idle: bool) -> bool {
     if state["phase"] == "installing" {
         return false;
     }
     let already = state["now"] == true;
-    if already && (state["now_by"].is_null() || state["now_by"].as_str() == by) {
+    let already_unconditional = state["if_idle"] != true;
+    if already
+        && (state["now_by"].is_null() || state["now_by"].as_str() == by)
+        && (already_unconditional || if_idle)
+    {
         return false;
     }
     state["now"] = json!(true);
     state["now_by"] = json!(by);
+    state["if_idle"] = json!(if_idle);
     state["automatic"] = json!(false);
     true
 }
@@ -375,6 +407,7 @@ pub fn cancel(h: &Shared) -> Result<()> {
     state["phase"] = json!("idle");
     state["now"] = json!(false);
     state["now_by"] = Value::Null;
+    state["if_idle"] = json!(false);
     // A generation token prevents a cancelled download from publishing its result.
     state["download_id"] = Value::Null;
     state["queued_version"] = Value::Null;
@@ -388,6 +421,7 @@ pub fn cancel(h: &Shared) -> Result<()> {
 /// The settings no longer want the update under way.
 fn give_up(state: &mut Value) {
     state["phase"] = json!("idle");
+    state["if_idle"] = json!(false);
     state["download_id"] = Value::Null;
     // A half-finished download is not resumed: its folder goes at the next
     // tidy, which skips a download it believes is still running.
@@ -494,6 +528,14 @@ fn poll_with(h: &Shared, hashed: Option<Hashed>, hash: &dyn Fn(&std::path::Path)
         );
         return;
     }
+    if install_now && state["if_idle"] == true && is_busy {
+        // Somebody started playing after idle "Update now" was clicked: never cut off their
+        // stream; fall back to waiting for idle until they finish or explicitly confirm.
+        state["now"] = json!(false);
+        state["if_idle"] = json!(false);
+        state["idle_since"] = json!(0);
+        return;
+    }
     if !install_now {
         if is_busy {
             state["idle_since"] = json!(0);
@@ -588,10 +630,11 @@ fn poll_with(h: &Shared, hashed: Option<Hashed>, hash: &dyn Fn(&std::path::Path)
             }
             (None, None) => None,
         };
-        // Serialize and re-check right before spawning setup so an automatic update
-        // or device-initiated Install now can never interrupt a racing Work start,
-        // startup measurement, detached session, or pending cleanup.
-        let respect_work = !install_now || !state["now_by"].is_null();
+        // Serialize and re-check right before spawning setup so an automatic update,
+        // idle "Update now" (`if_idle`), or device-initiated Install now can never interrupt
+        // a racing Work start, startup measurement, detached session, or pending cleanup.
+        let if_idle = state["if_idle"] == true;
+        let respect_work = !install_now || if_idle || !state["now_by"].is_null();
         let work_runtime = respect_work.then(|| h.work_runtime.get()).flatten();
         let _work_admission = if let Some(runtime) = &work_runtime {
             let Ok(guard) = runtime.admission.try_lock() else {
@@ -627,7 +670,7 @@ fn poll_with(h: &Shared, hashed: Option<Hashed>, hash: &dyn Fn(&std::path::Path)
             let candidate = installer(release.as_ref().context("release missing")?)?;
             let (size, digest) = hashed.context("installer missing")??;
             verify(size, &digest, &candidate)?;
-            platform::start(h, &path, &candidate.version, install_now)
+            platform::start(h, &path, &candidate.version, install_now && !if_idle)
         })();
         match result {
             Ok(()) => state["phase"] = json!("installing"),

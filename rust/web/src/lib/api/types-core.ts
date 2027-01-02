@@ -120,12 +120,20 @@ export interface Gpu {
   luid: [number, number];
   pnp_id: string | null;
 }
-/** `GET /api/gamepad-driver`: the virtual gamepad driver, and how its last setup from the console went. */
+/** `GET /api/gamepad-driver`: the virtual gamepad driver, active controller path, and how its last setup from the console went. */
 export interface GamepadDriverStatus {
   repairing: boolean;
   works: boolean;
   /** Null until somebody asked, and after the host restarted. */
   last: { at: number; restart: boolean; error: string | null } | null;
+  /** Whether `usbip-win2` is present on the host. */
+  usbip_available?: boolean;
+  /** Whether the user-mode HID driver (`rubylight_vhid`) is registered on the host. */
+  native_hid_driver?: boolean;
+  /** Whether the player opted into `rubylight_vhid` (`native_hid_pads = true`). */
+  native_hid_pads?: boolean;
+  /** Active controller transport path (`usbip-win2`, `rubylight_vhid`, `vhf`, `vigem`, `xinput`, `linux`, `macos`). */
+  controller_path?: string;
 }
 /** `GET /api/nvidia-component`: the NVIDIA components RTX HDR and RTX Video enhancement need. */
 export interface NvidiaComponent {
@@ -443,7 +451,7 @@ export interface PendingPairing {
   webrtc?: boolean;
 }
 
-export type LibrarySource = 'steam' | 'epic' | 'battlenet' | 'ea' | 'ubisoft' | 'gog' | 'microsoft' | 'local' | 'rom';
+export type LibrarySource = 'steam' | 'epic' | 'battlenet' | 'ea' | 'ubisoft' | 'gog' | 'microsoft' | 'local' | 'rom' | 'emulator';
 export interface DiscoveredGame {
   source: LibrarySource;
   id: string;

@@ -21,11 +21,14 @@ mod gamepad_signal;
 mod gamepads;
 mod mouse_removal;
 mod reconnect;
+mod seat_pads;
 mod touch_pen;
 mod typing;
 mod uinput;
 mod usbip_pad;
 mod vgamepad;
+#[path = "../../../windows/io/src/input/vhid_pad.rs"]
+mod vhid_pad;
 mod wayland;
 
 pub use butterpollo_session::gamepad_thread::PadReport;
@@ -37,7 +40,9 @@ pub use display_rect::{CursorAt, OsCursorReading, RectHooks, set_cursor_source, 
 use display_rect::{Lookup, WindowLookup};
 pub use gamepads::GamepadThread;
 pub use gamepads::Gamepads;
+pub use seat_pads::enable_seat_contract;
 pub use usbip_pad::{UsbipDriver, invalidate_usbip_cache};
+pub use vhid_pad::driver_present as vhid_driver_present;
 
 pub(crate) use device::{hid_evdev, nudge};
 
@@ -60,13 +65,23 @@ pub fn check_controller(pad: &str) -> Result<()> {
     };
     let profile = gamepad_profile(pad);
     match profile {
-        USBIP_DUALSENSE | USBIP_SWITCH2 => anyhow::ensure!(
-            UsbipDriver::find().is_some(),
-            "USB controllers need access to the Linux USB/IP virtual host controller"
-        ),
+        USBIP_DUALSENSE | USBIP_SWITCH2 => {
+            anyhow::ensure!(
+                !seat_pads::enabled(),
+                "USB controllers are not available inside a managed seat; choose Auto or Xbox"
+            );
+            anyhow::ensure!(
+                UsbipDriver::find().is_some(),
+                "USB controllers need access to the Linux USB/IP virtual host controller"
+            );
+        }
         0 | VHF_AUTO => anyhow::ensure!(
             vgamepad::available(),
-            "controllers need access to /dev/uinput or /dev/uhid in an active local session"
+            if seat_pads::enabled() {
+                "controllers need the seat controller service (/run/rubylight/pads.sock) to be running"
+            } else {
+                "controllers need access to /dev/uinput or /dev/uhid in an active local session"
+            }
         ),
         _ => vgamepad::check_profile(profile)?,
     }
@@ -76,7 +91,7 @@ pub fn check_controller(pad: &str) -> Result<()> {
 /// Whether touch, pen and touchpad gestures arrive as such. In Game Mode they act as a mouse:
 /// Gamescope ignores pens, and turns every touch screen the way the built-in one is mounted.
 fn pointing() -> bool {
-    !gamescope::reserved() && !game_mode::active() && uinput::available()
+    !seat_pads::enabled() && !gamescope::reserved() && !game_mode::active() && uinput::available()
 }
 
 pub fn capabilities(config: &butterpollo_config::config::Config) -> u32 {
@@ -117,7 +132,7 @@ fn capabilities_with(
 /// native touch surface to the login desktop as a substitute.
 pub fn pointing_fallback() -> &'static str {
     if gamescope::reserved() {
-        "Headless gamescope accepts mouse input. Use the client's mouse mode for touch, pen and touchpad gestures."
+        "Headless gamescope accepts mouse input; touch, pen and touchpad gestures arrive as mouse input."
     } else {
         "Touch, pen and touchpad gestures use mouse mode. For native input, load the uinput module and give the host user access to /dev/uinput, then reconnect."
     }

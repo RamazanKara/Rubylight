@@ -113,7 +113,7 @@ mod tests {
 
     /// The setting's name in the console, which the warning sends people to.
     fn label() -> String {
-        let settings = include_str!("../../config/settings.toml");
+        let settings = include_str!("../../config/settings.d/04-video-encoders.toml");
         let at = settings.find(&format!("key = \"{SETTING}\"\n")).unwrap();
         let line = settings[at..]
             .lines()

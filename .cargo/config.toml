@@ -1,5 +1,6 @@
 [target.x86_64-pc-windows-gnu]
 linker = "gcc"
+rustflags = ["-Clink-arg=-fuse-ld=lld"]
 
 # RustCrypto's AES and GHASH use the ARMv8 crypto instructions only with these two flags, and still
 # check the CPU at run time. Same as client/protocol/.cargo/config.toml: the host's tests build

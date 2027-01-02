@@ -12,8 +12,8 @@ export type Fix =
   | { kind: 'settings'; label: string; values: Record<string, string | boolean>; done: string }
   /** Uses again what a warning says is left out since the graphics driver crashed. */
   | { kind: 'retry'; label: string; code: string }
-  /** Has setup set the virtual gamepad driver up again. */
-  | { kind: 'driver'; label: string }
+  /** Has setup set a virtual driver (gamepad or display) up again. */
+  | { kind: 'driver'; driver?: 'gamepad' | 'display'; label: string }
   /** Lets this host through Windows Firewall again. */
   | { kind: 'firewall'; label: string };
 
@@ -270,7 +270,7 @@ interface HostWarning {
 const NOTES = new Set([
   'host_crashed', 'encoder_crash_focus', 'encoder_crash_codec', 'settings_retired', 'nvidia_limiter_retired',
   'display_layout_learned', 'codec_support', 'pyrowave_check', 'automatic_gpu', 'games_uncapped', 'network_cover',
-  'firewall_part', 'gamescope_older',
+  'firewall_part', 'gamescope_older', 'hook_timed_out',
 ]);
 
 const WARNING_TITLES: Record<string, string> = {
@@ -292,6 +292,7 @@ const WARNING_TITLES: Record<string, string> = {
   webrtc_server: 'Browser streaming can’t start',
   update_failed: 'The automatic update failed',
   gamescope_older: 'Rubylight Gamescope is an older version',
+  hook_timed_out: 'A program before the game took too long',
   display_driver_not_updated: 'The virtual display driver is not set up for this version',
   gamepad_driver_not_updated: 'The virtual gamepad driver is not set up for this version',
   windows_restart: 'Restart Windows to finish setup',
@@ -313,8 +314,15 @@ const WARNING_TITLES: Record<string, string> = {
 const WARNING_LINKS: Record<string, { href: string; settings: string }> = {
   host_crashed: { href: '/troubleshoot#crashes', settings: 'Crash reports' },
   webrtc_server: { href: '/settings/network?setting=webrtc_port', settings: 'WebRTC signaling port' },
+  guest_port: { href: '/settings/network?setting=webrtc_port', settings: 'WebRTC signaling port' },
   native_port: { href: '/settings/network?setting=port', settings: 'Base port' },
   automatic_gpu: { href: '/settings/picture?setting=adapter_name', settings: 'Graphics card' },
+  dsu_server_port: { href: '/settings/sound?setting=dsu_server_port', settings: 'Motion server port' },
+  steamgriddb_key_refused: { href: '/settings/games?setting=steamgriddb_api_key', settings: 'SteamGridDB API key' },
+  update_failed: { href: '/settings/pc#updates', settings: 'Updates' },
+  gamescope_older: { href: '/settings/pc#updates', settings: 'Updates' },
+  settings_restore: { href: '/troubleshoot#backup', settings: 'Settings backup' },
+  work_encoder: { href: '/workstations', settings: 'Second desktop' },
 };
 
 /** No device gets through to this PC, so pairing one can wait. */
@@ -365,7 +373,15 @@ function warned(metadata: Metadata, dismissed: string[] = []): Check[] {
       ...(warning.code.startsWith('encoder_crash_')
         ? { fix: { kind: 'retry', label: 'Try again', code: warning.code } satisfies Fix }
         : { warning: warning.code }),
-      ...(warning.code === 'gamepad_driver_broken' ? { fix: { kind: 'driver', label: 'Set up again' } satisfies Fix } : {}),
+      ...(warning.code === 'gamepad_driver_broken'
+        ? { fix: { kind: 'driver', label: 'Set up again' } satisfies Fix }
+        : {}),
+      ...(warning.code === 'gamepad_driver_not_updated'
+        ? { fix: { kind: 'driver', label: 'Repair' } satisfies Fix }
+        : {}),
+      ...(warning.code === 'display_driver_not_updated'
+        ? { fix: { kind: 'driver', driver: 'display', label: 'Repair' } satisfies Fix }
+        : {}),
       ...(warning.code === 'gamepad_xbox_unseen'
         ? { fix: setting('Use Xbox 360 (works without focus)', { gamepad: 'xinput_x360' }, 'Controllers play as Xbox 360 (works without focus).') }
         : {}),

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { after, before, test } from 'node:test';
 import { createTestServer } from './test-server.mjs';
 
@@ -35,7 +35,9 @@ const layers = ({ pair, app, device, host = {} } = {}) => [
 ];
 
 test('every row is a setting the catalog lets a layer override, and the #140 keys are all there', () => {
-  const catalog = read('../core/config/settings.toml');
+  const splitDir = new URL('../core/config/settings.d/', import.meta.url);
+  const parts = readdirSync(splitDir).filter(f => f.endsWith('.toml')).sort();
+  const catalog = [read('../core/config/settings.toml'), ...parts.map(f => read(`../core/config/settings.d/${f}`))].join('\n');
   assert.ok(allowed.length > 90);
   for (const key of lib.CASCADE_KEYS) {
     assert.ok(allowed.includes(key), `${key} is override_allowed`);

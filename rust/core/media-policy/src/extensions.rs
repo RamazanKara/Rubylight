@@ -94,6 +94,10 @@ pub struct Offered {
     pub pen_barrel_roll: bool,
     /// `CursorShapeVersion` and cursor shape requests (0x5540).
     pub cursor_shape: bool,
+    /// Cursor positions (0x5542) without the shapes: the cursor stays in the video. Said in the
+    /// stream's DESCRIBE alone, as `CursorShapeVersion` promises shapes. `cursor_shape` has
+    /// positions of its own.
+    pub cursor_position: bool,
     /// `PipelineRatesVersion` and pipeline rate requests (0x553D).
     pub pipeline_rates: bool,
     /// `DisplayScaleVersion` and the `rlDisplayScale` launch option.
@@ -217,6 +221,7 @@ impl Offered {
         keyboard_layout: false,
         pen_barrel_roll: false,
         cursor_shape: false,
+        cursor_position: false,
         pipeline_rates: false,
         display_scale: false,
         scroll_points: 0,
@@ -547,7 +552,7 @@ impl Offered {
                 cursor_shape::CURSOR_SHAPE_REQUEST_MESSAGE_TYPE,
             ),
             (
-                self.cursor_shape,
+                self.cursor_shape || self.cursor_position,
                 cursor_shape::CURSOR_POSITION_MESSAGE_TYPE,
             ),
             (self.frame_warp, frame_warp::FRAME_WARP_REQUEST_MESSAGE_TYPE),

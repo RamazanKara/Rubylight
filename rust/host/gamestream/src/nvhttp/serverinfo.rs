@@ -700,6 +700,20 @@ pub(crate) mod tests {
         }
     }
 
+    /// Without it Nightjar leaves "PC display scaling" out of this Mac's settings and sends no
+    /// `rlDisplayScale`, which the Mac's virtual display reads.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_mac_says_that_it_reads_a_devices_display_scale() {
+        let f = butterpollo_stream::state::test_support::Fixture::new();
+        let plain = f.client(u32::MAX);
+        let field = butterpollo_media_policy::display_policy::DISPLAY_SCALE_SERVERINFO_FIELD;
+        for client in [None, Some(&plain)] {
+            let body = serverinfo_xml(&f.host, client).await;
+            assert!(body.contains(&format!("<{field}>1</{field}>")), "{body}");
+        }
+    }
+
     #[cfg(any(windows, target_os = "linux"))]
     #[tokio::test]
     async fn serverinfo_always_advertises_audio_passthrough_codecs() {

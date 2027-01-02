@@ -272,51 +272,8 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
     })
 }
 
-/// The settings the host reads only when it starts, by their current names.
-/// Every other setting is read where it is used, so a save reaches the next
-/// stream, request or check. The console marks the same settings "Applies
-/// after a restart" (`SettingsSchema.test.mjs` compares the two lists). A
-/// setting also read at startup for part of what it does stays here.
-const RESTART_KEYS: &[&str] = &[
-    // The listeners: their ports and the address they bind to.
-    "native_connection",
-    "port",
-    "address_family",
-    "bind_address",
-    // Local network discovery advertises the name it started with.
-    "enable_discovery",
-    "sunshine_name",
-    // Port mapping maps the ports chosen when it started.
-    "upnp",
-    "origin_web_ui_allowed",
-    "internet_play",
-    "internet_play_stun_servers",
-    "webrtc_server",
-    "webrtc_port",
-    "webrtc_media_port",
-    "enable_dsu_server",
-    "dsu_server_port",
-    "dsu_server_lan",
-    "system_tray",
-    "hide_tray_controls",
-    "log_path",
-    // The startup probe alone decides which codecs clients are offered, on the
-    // GPU these choose; the driver settings panel follows that GPU too.
-    "hevc_mode",
-    "av1_mode",
-    "encoder",
-    "adapter_name",
-    "adapter_pnp_id",
-    "output_name",
-    // NVIDIA reads the host profile when the GPU device opens.
-    "nvenc_latency_over_power",
-    // The profile's files, opened once.
-    "file_state",
-    "credentials_file",
-    "file_apps",
-    "cert",
-    "pkey",
-];
+/// The settings the host reads only when it starts, generated from `settings.toml`.
+use butterpollo_config::config::RESTART_KEYS;
 
 /// Whether a save of `keys` takes a restart to apply in full, for the
 /// console's "Some changes apply after the host restarts".

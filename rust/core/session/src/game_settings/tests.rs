@@ -1106,6 +1106,144 @@ fn manual_release_restores_pc_registry_original_even_when_reading_device_key_fai
     assert!(store.journal().unwrap().swaps.is_empty());
 }
 
+#[test]
+fn recovery_and_conflicts_respect_windows_user_sid() {
+    const USER_A: &str = "S-1-5-21-1001";
+    const USER_B: &str = "S-1-5-21-1002";
+
+    let s = Scratch::new();
+    let reg = FakeRegistry::default();
+    let (written, shared_file) = s.file("shared.ini", "user-a-original");
+    let reg_key = r"HKCU\Software\Studio\PerUserGame".to_owned();
+    reg.set(&reg_key, reg_dword("Quality", 3));
+    let store = reg.attach(s.store());
+
+    // User A begins a swap touching a shared file and an HKCU registry key, then crashes.
+    let id_a = uuid::Uuid::new_v4().to_string();
+    store
+        .begin_with_registry_for(
+            &id_a,
+            "app",
+            "PerUserGame",
+            "tv",
+            "TV",
+            &[(written.clone(), shared_file.clone())],
+            std::slice::from_ref(&reg_key),
+            Some(USER_A),
+            &|| NONE.clone(),
+        )
+        .unwrap();
+    std::fs::write(&shared_file, "user-a-device").unwrap();
+    reg.set(&reg_key, reg_dword("Quality", 1));
+
+    // User B signs in: User B's HKCU has its own value and MUST NOT be overwritten by User A's recovery.
+    reg.set(&reg_key, reg_dword("Quality", 9));
+    let recovered_b = store.recover_for(Some(USER_B), &|| NONE.clone()).unwrap();
+    assert!(
+        recovered_b.is_empty(),
+        "User B must never recover User A's swap"
+    );
+    assert_eq!(reg.get(&reg_key), reg_dword("Quality", 9));
+    assert_eq!(text(&shared_file), "user-a-device");
+    assert_eq!(store.journal().unwrap().swaps.len(), 1);
+
+    // Nobody signed in (None) also leaves SID-tagged swaps untouched.
+    assert!(
+        store
+            .recover_for(None, &|| NONE.clone())
+            .unwrap()
+            .is_empty()
+    );
+
+    // User B starting a game that touches the SAME shared file refuses rather than running
+    // finish_in on User A's swap under User B's token.
+    let id_b_file = uuid::Uuid::new_v4().to_string();
+    let err = store
+        .begin_with_registry_for(
+            &id_b_file,
+            "app",
+            "PerUserGame",
+            "deck",
+            "Deck",
+            &[(written, shared_file.clone())],
+            &[],
+            Some(USER_B),
+            &|| NONE.clone(),
+        )
+        .unwrap_err();
+    assert!(
+        format!("{err:#}").contains("another Windows user"),
+        "{err:#}"
+    );
+    assert_eq!(text(&shared_file), "user-a-device");
+
+    // User B starting a game that only touches HKCU with a DIFFERENT device does NOT collide
+    // with User A's HKCU swap, whereas the SAME (app, device) MUST be refused so saved device
+    // copies and backups do not collide.
+    let id_b_same_device = uuid::Uuid::new_v4().to_string();
+    let same_dev_err = store
+        .begin_with_registry_for(
+            &id_b_same_device,
+            "app",
+            "PerUserGame",
+            "tv",
+            "TV",
+            &[],
+            std::slice::from_ref(&reg_key),
+            Some(USER_B),
+            &|| NONE.clone(),
+        )
+        .unwrap_err();
+    assert!(
+        format!("{same_dev_err:#}").contains("another Windows user"),
+        "{same_dev_err:#}"
+    );
+    assert_eq!(reg.get(&reg_key), reg_dword("Quality", 9));
+
+    let id_b_reg = uuid::Uuid::new_v4().to_string();
+    store
+        .begin_with_registry_for(
+            &id_b_reg,
+            "app",
+            "PerUserGame",
+            "deck",
+            "Deck",
+            &[],
+            std::slice::from_ref(&reg_key),
+            Some(USER_B),
+            &|| NONE.clone(),
+        )
+        .unwrap();
+    store.finish(&id_b_reg).unwrap();
+    assert_eq!(reg.get(&reg_key), reg_dword("Quality", 9));
+
+    // User B cannot force-release User A's swap or see User A's app/device in clear_device_for.
+    let rel_err = store.release_for(&id_a, Some(USER_B)).unwrap_err();
+    assert!(
+        format!("{rel_err:#}").contains("another Windows user"),
+        "{rel_err:#}"
+    );
+    assert_eq!(reg.get(&reg_key), reg_dword("Quality", 9));
+    let clear_err = store
+        .clear_device_for("app", "tv", Some(USER_B), &|| NONE.clone())
+        .unwrap_err();
+    let clear_msg = format!("{clear_err:#}");
+    assert!(clear_msg.contains("another Windows user"), "{clear_msg}");
+    assert!(
+        !clear_msg.contains("PerUserGame") && !clear_msg.contains("TV"),
+        "clear_device_for leaked User A's app/device: {clear_msg}"
+    );
+
+    // When User A signs back in, User A's swap recovers cleanly.
+    reg.set(&reg_key, reg_dword("Quality", 1));
+    let recovered_a = store.recover_for(Some(USER_A), &|| NONE.clone()).unwrap();
+    assert_eq!(recovered_a.len(), 1);
+    assert!(recovered_a[0].1.is_ok());
+    assert_eq!(text(&shared_file), "user-a-original");
+    assert_eq!(reg.get(&reg_key), reg_dword("Quality", 3));
+    assert!(store.journal().unwrap().swaps.is_empty());
+}
+
 mod write_game_tests {
     use super::super::*;
 

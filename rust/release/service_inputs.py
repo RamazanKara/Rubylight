@@ -30,6 +30,7 @@ INPUTS = (SERVICE, 'rust/core/src/update_recovery.rs', 'rust/core/src/update_fil
 # service's build may meet: settings build.ps1 overrides, and those of another
 # processor than the x86_64 it builds for.
 OVERRIDDEN_CONFIG = {('target', 'x86_64-pc-windows-gnu', 'linker'),
+                     ('target', 'x86_64-pc-windows-gnu', 'rustflags'),
                      *(('target', 'cfg(target_arch = "aarch64")', flags) for flags in ('rustflags', 'rustdocflags'))}
 
 

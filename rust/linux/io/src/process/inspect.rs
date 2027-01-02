@@ -267,6 +267,11 @@ pub fn find_program(name: &str) -> Option<PathBuf> {
 /// 100 ns between 1601 and 1970, the epoch the host's process times count from.
 const EPOCH: u64 = 116_444_736_000_000_000;
 
+/// Converts a process start time (100 ns since 1601) to Unix seconds.
+pub(crate) fn started_unix_secs(started: u64) -> Option<i64> {
+    i64::try_from(started.checked_sub(EPOCH)? / 10_000_000).ok()
+}
+
 fn clock(id: libc::clockid_t) -> u64 {
     let mut time = libc::timespec {
         tv_sec: 0,

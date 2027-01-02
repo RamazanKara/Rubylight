@@ -1,0 +1,39 @@
+# rubylight-vhid: UMDF 2 mshidumdf virtual HID minidriver for Rubylight.
+#
+# Presents native DualSense (054C:0CE6), DualSense Edge (054C:0DF2), and Steam Deck (28DE:1205)
+# HID identities on ephemeral SwDeviceCreate devnodes without a kernel driver.
+[package]
+name = "rubylight-vhid"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[package.metadata.wdk.driver-model]
+driver-type = "UMDF"
+umdf-version-major = 2
+target-umdf-version-minor = 15
+
+[lib]
+crate-type = ["cdylib"]
+
+[build-dependencies]
+wdk-build.workspace = true
+
+[dependencies]
+wdk-sys = { workspace = true, features = ["hid"] }
+rubylight-vgamepad-proto.workspace = true
+
+[dependencies.windows]
+version = "0.58.0"
+features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_Memory",
+    "Win32_System_Threading",
+]
+
+[lints]
+workspace = true

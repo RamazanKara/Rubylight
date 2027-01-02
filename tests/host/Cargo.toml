@@ -44,7 +44,7 @@ url = "2.5"
 socket2 = { version = "0.6", features = ["all"] }
 rusty_enet = "0.4"
 xmltree = "=0.10.3"
-zip = { version = "4.6", default-features = false, features = ["deflate"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 str0m = { version = "=0.24.1", default-features = false, features = ["rust-crypto"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading"] }

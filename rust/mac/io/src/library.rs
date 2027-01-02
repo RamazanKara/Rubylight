@@ -704,7 +704,11 @@ pub fn discover(settings: &library::Settings) -> Discovery {
                 true
             }
             // These launchers are Windows programs, or keep no records here that are read yet.
-            Source::Battlenet | Source::Ea | Source::Ubisoft | Source::Microsoft => false,
+            Source::Battlenet
+            | Source::Ea
+            | Source::Ubisoft
+            | Source::Microsoft
+            | Source::Emulator => false,
         }
     })
 }

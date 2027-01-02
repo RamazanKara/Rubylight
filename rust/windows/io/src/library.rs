@@ -10,6 +10,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod emulators;
+mod itch;
 mod launchers;
 pub(crate) mod registry;
 pub(crate) mod store;
@@ -320,10 +322,17 @@ pub fn discover(settings: &library::Settings) -> Discovery {
             Source::Gog => launchers::scan_gog(&installs, &program_folders, games, errors),
             Source::Local => {
                 local(settings, games, errors);
+                if settings.emulators_and_itch {
+                    itch::discover(games, errors);
+                }
                 true
             }
             Source::Rom => {
                 roms(settings, games, errors);
+                true
+            }
+            Source::Emulator => {
+                emulators::discover(games, errors);
                 true
             }
             Source::Microsoft => {

@@ -685,6 +685,11 @@ export const api = {
     /** Setup sets the driver up again; `status` says how it went. */
     repair: () => post<Ok>('/api/gamepad-driver/repair', {}),
   },
+  displayDriver: {
+    status: () => get<GamepadDriverStatus>('/api/display-driver'),
+    /** Setup sets the virtual display driver up again; `status` says how it went. */
+    repair: () => post<Ok>('/api/display-driver/repair', {}),
+  },
   /** Turns off the Windows Firewall rules that shut this host out, which it names, and puts setup's back. */
   allowThroughFirewall: () => post<Ok & { turned_off: string[] }>('/api/firewall/allow', {}),
   nvidiaComponent: {
@@ -743,7 +748,8 @@ export const api = {
     state: () => get<UpdatesState>('/api/updates'),
     check: () => post<Ok>('/api/updates/check'),
     install: () => post<Ok>('/api/updates/install'),
-    installNow: () => post<Ok>('/api/updates/install_now'),
+    installNow: (options?: { ifIdle?: boolean }) =>
+      post<Ok>('/api/updates/install_now', options?.ifIdle ? { if_idle: true } : {}),
     cancel: () => post<Ok>('/api/updates/cancel'),
   },
   power: {

@@ -410,6 +410,16 @@ impl Host {
         // then ends at that beat, not at the next start.
         control.machine.heartbeat(now);
         let result = f(&mut control.machine, &facts, now);
+        if control.machine.state() == State::Idle {
+            control.machine.set_windows_sid(None);
+        } else if control.machine.windows_sid().is_none() {
+            let sid = current_windows_sid().or_else(|| {
+                locked(&self.current_app)
+                    .as_ref()
+                    .and_then(|app| app.deferred_expected_sid())
+            });
+            control.machine.set_windows_sid(sid);
+        }
         control.persist();
         // Whatever moved the machine (End session, Close game, the grace period running out,
         // /cancel, a reset), a device that is gone from the session gets its Radeon settings
@@ -895,6 +905,7 @@ impl Host {
     /// A launch that takes the lock later is stopped as it starts (`launch_started`).
     pub fn stop_launch_for_shutdown(&self) {
         self.stop_isolated_start(&|_| true);
+        self.hooks.cancel_holds_for(&|_| true);
         if let Some(cancel) = self.launch_cancellation()
             && let Err(error) = cancel.cancel()
         {
@@ -921,6 +932,7 @@ impl Host {
         }
         let started = std::time::Instant::now();
         // Scoped requests dispatch their isolated launch directly by UUID.
+        self.hooks.cancel_holds_for(&device_may);
         let game = target.is_none() && self.stop_isolated_start(&device_may);
         let mut stopped = false;
         loop {
@@ -1059,31 +1071,109 @@ impl Host {
     /// The machine starts idle, so nothing else has to be undone; the journal
     /// is deleted and reported. Safe to repeat.
     pub fn recover_session(&self) -> Option<Journal> {
+        self.recover_session_for(current_windows_sid().as_deref())
+    }
+
+    /// Like [`Self::recover_session`], scoped to `current_sid`. A journal written by another
+    /// Windows user is stashed out of `session.json` (so `ApolloService`'s heartbeat watchdog
+    /// never kills the new user's idle host, and the new user never sees the previous user's
+    /// interrupted game) and recovered when that user returns.
+    pub(crate) fn recover_session_for(&self, current_sid: Option<&str>) -> Option<Journal> {
         let mut control = locked(&self.session);
-        let bytes = match std::fs::read(&control.journal) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        let mut stashed_for_later = false;
+        let recovered = match std::fs::read(&control.journal) {
+            Ok(bytes) => {
+                let parsed = Journal::parse(&bytes);
+                if let Some(journal) = &parsed
+                    && !journal.belongs_to(current_sid)
+                    && let Some(owner_sid) = journal.windows_sid.as_deref()
+                    && let Some(stash) = stashed_journal_path(&control.journal, owner_sid)
+                {
+                    match apply(&stash, Some(journal)) {
+                        Ok(()) => stashed_for_later = true,
+                        Err(error) => {
+                            tracing::warn!(%error, "another Windows user's session journal could not be stashed");
+                        }
+                    }
+                }
+                if let Err(error) = std::fs::remove_file(&control.journal) {
+                    // The writer deletes it with its next update, retrying until it works.
+                    tracing::warn!(%error, "the session journal could not be deleted; it will be tried again");
+                    control.sent = None;
+                }
+                match parsed {
+                    Some(journal) if journal.belongs_to(current_sid) => Some(journal),
+                    Some(_) => None,
+                    None => {
+                        tracing::warn!("a damaged session journal was deleted");
+                        None
+                    }
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(error) => {
                 tracing::warn!(%error, "the session journal could not be read");
-                return None;
+                None
             }
         };
-        if let Err(error) = std::fs::remove_file(&control.journal) {
-            // The writer deletes it with its next update, retrying until it works.
-            tracing::warn!(%error, "the session journal could not be deleted; it will be tried again");
-            control.sent = None;
+        if let Some(sid) = current_sid {
+            self.pending_session_recovery
+                .store(false, std::sync::atomic::Ordering::Release);
+            // If `session.json` already yielded a fresh interrupted journal for `sid`, remove any
+            // older stashed file for `sid` so it cannot fire a stale warning on a later restart.
+            if recovered.is_some()
+                && let Some(stash) = stashed_journal_path(&control.journal, sid)
+            {
+                let _ = std::fs::remove_file(&stash);
+            }
+        } else if stashed_for_later || has_stashed_journals(&control.journal) {
+            self.pending_session_recovery
+                .store(true, std::sync::atomic::Ordering::Release);
         }
-        let Some(journal) = Journal::parse(&bytes) else {
-            tracing::warn!("a damaged session journal was deleted");
-            return None;
+        let journal = recovered.or_else(|| {
+            let sid = current_sid?;
+            let stash = stashed_journal_path(&control.journal, sid)?;
+            let bytes = std::fs::read(&stash).ok()?;
+            let _ = std::fs::remove_file(&stash);
+            Journal::parse(&bytes).filter(|journal| journal.belongs_to(current_sid))
+        })?;
+        self.report_interrupted_journal(&journal);
+        Some(journal)
+    }
+
+    /// Recovers only the stashed interrupted-session journal (`session-interrupted-<sid>.json`)
+    /// for `sid` after a Winlogon startup once a Windows account signs in. Never reads or
+    /// removes the live `session.json` (which may belong to the stream through which the user
+    /// just signed in), and clears `pending_session_recovery` only when no stashed journals
+    /// remain on disk.
+    pub(crate) fn recover_stashed_session_for(&self, sid: &str) -> Option<Journal> {
+        let control = locked(&self.session);
+        let stash = stashed_journal_path(&control.journal, sid)?;
+        let journal = match std::fs::read(&stash) {
+            Ok(bytes) => {
+                let _ = std::fs::remove_file(&stash);
+                Journal::parse(&bytes).filter(|journal| journal.belongs_to(Some(sid)))
+            }
+            Err(_) => None,
         };
+        if !has_stashed_journals(&control.journal) {
+            self.pending_session_recovery
+                .store(false, std::sync::atomic::Ordering::Release);
+        }
+        drop(control);
+        let journal = journal?;
+        self.report_interrupted_journal(&journal);
+        Some(journal)
+    }
+
+    fn report_interrupted_journal(&self, journal: &Journal) {
         let game = journal
             .app
             .as_ref()
             .map_or_else(String::new, |app| format!(" of {}", app.title));
         // The Sessions page shows the stream the crash cut short; it has no
         // statistics, only what the journal kept.
-        self.record_interrupted_session(&journal);
+        self.record_interrupted_session(journal);
         self.warnings.event(
             "session_interrupted",
             format!(
@@ -1092,7 +1182,6 @@ impl Host {
             ),
             Duration::from_secs(3600),
         );
-        Some(journal)
     }
     /// A clean shutdown: no session survives, and no journal.
     pub fn session_shutdown(&self) {
@@ -1111,6 +1200,49 @@ impl Host {
             queue.flush(Duration::from_secs(5));
         }
     }
+}
+
+pub(crate) fn current_windows_sid() -> Option<String> {
+    #[cfg(windows)]
+    {
+        if butterpollo_win_io::process::is_system() {
+            match butterpollo_win_io::process::own_session_owner() {
+                butterpollo_session::session::session_return::Owner::Account(sid) => Some(sid),
+                _ => None,
+            }
+        } else {
+            butterpollo_win_io::process::user_sid()
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+fn has_stashed_journals(journal: &Path) -> bool {
+    let Some(dir) = journal.parent() else {
+        return false;
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        name.starts_with("session-interrupted-") && name.ends_with(".json")
+    })
+}
+
+fn stashed_journal_path(journal: &Path, sid: &str) -> Option<PathBuf> {
+    let clean: String = sid
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .collect();
+    if clean.is_empty() {
+        return None;
+    }
+    Some(journal.with_file_name(format!("session-interrupted-{clean}.json")))
 }
 
 fn enter_stopping(machine: &mut Machine, facts: &Facts, caller: Option<&str>, now: u64) -> bool {

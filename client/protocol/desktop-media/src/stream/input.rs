@@ -39,6 +39,62 @@ pub(crate) fn swap_macos_modifier_key(
     (swapped_scancode, SDL_Keymod(mods))
 }
 
+/// Whether Linux/Windows streams fall back to the shared touch engine in Direct mouse mode
+/// when the connected PC does not advertise native multi-touch (`facts.touch == false`).
+pub(super) fn desktop_touch_fallback(host_touch: bool) -> bool {
+    cfg!(any(target_os = "linux", target_os = "windows")) && !host_touch
+}
+
+/// Whether SDL's synthetic touch-mouse events (`SDL_TOUCH_MOUSEID`) must be suppressed so they
+/// do not double-fire or jump alongside native touch or the shared touch engine.
+pub(super) fn suppress_touch_mouse(host_touch: bool) -> bool {
+    host_touch
+        || cfg!(any(
+            target_os = "ios",
+            target_os = "linux",
+            target_os = "windows"
+        ))
+}
+
+/// Whether SDL's synthetic pen-mouse events (`SDL_PEN_MOUSEID`) must be suppressed.
+/// On Linux/Windows when the PC lacks native pen/touch, pens keep using `SDL_PEN_MOUSEID`.
+pub(super) fn suppress_pen_mouse(host_touch: bool) -> bool {
+    host_touch || cfg!(target_os = "ios")
+}
+
+/// Whether `which` is an SDL synthetic mouse ID that should be suppressed under the current
+/// touch/pen suppression flags.
+pub(super) fn suppressed_synthetic_mouse(
+    which: SDL_MouseID,
+    suppress_touch: bool,
+    suppress_pen: bool,
+) -> bool {
+    (suppress_touch && which == SDL_TOUCH_MOUSEID) || (suppress_pen && which == SDL_PEN_MOUSEID)
+}
+
+/// Window size in display-independent logical points (adjusting for HiDPI display scale != 100%)
+/// so tap-slop and two-finger scroll thresholds feel consistent across display scales.
+unsafe fn desktop_logical_window_size(window: *mut SDL_Window) -> (f32, f32) {
+    let mut win_size = (0, 0);
+    // SAFETY: caller passes a live `SDL_Window` on the main thread.
+    let (display_scale, density_raw) = unsafe {
+        SDL_GetWindowSize(window, &mut win_size.0, &mut win_size.1);
+        (
+            SDL_GetWindowDisplayScale(window),
+            SDL_GetWindowPixelDensity(window),
+        )
+    };
+    let (win_w, win_h) = (win_size.0.max(1) as f32, win_size.1.max(1) as f32);
+    let density = if density_raw > 0.0 { density_raw } else { 1.0 };
+    let ppp = if display_scale > 0.0 {
+        display_scale
+    } else {
+        density
+    };
+    let pt_scale = density / ppp;
+    ((win_w * pt_scale).max(1.0), (win_h * pt_scale).max(1.0))
+}
+
 /// Whether SDL made this finger of a device with a path of its own: a pen the PC takes as a
 /// pen, and on iPhone and iPad the mouse. Sent too, one stroke reaches the PC twice.
 pub(super) fn synthetic_finger(touch: SDL_TouchID, native_pen: bool) -> bool {
@@ -96,6 +152,29 @@ pub(crate) fn right_alt_to_meta(
     (key, mods)
 }
 
+/// Maps macOS Command (`LGUI`/`RGUI`) scancodes and held modifier bits to Control
+/// (`LCTRL`/`RCTRL`) so Command+C/V/Z act like Ctrl+C/V/Z on the PC. Physical Control stays
+/// Control and Option stays Option.
+pub(crate) fn command_as_ctrl_key(
+    scancode: SDL_Scancode,
+    held: SDL_Keymod,
+) -> (SDL_Scancode, SDL_Keymod) {
+    let mapped_scancode = match scancode {
+        SDL_SCANCODE_LGUI => SDL_SCANCODE_LCTRL,
+        SDL_SCANCODE_RGUI => SDL_SCANCODE_RCTRL,
+        other => other,
+    };
+    let mask = SDL_KMOD_LGUI.0 | SDL_KMOD_RGUI.0;
+    let mut mods = held.0 & !mask;
+    if held.0 & SDL_KMOD_LGUI.0 != 0 {
+        mods |= SDL_KMOD_LCTRL.0;
+    }
+    if held.0 & SDL_KMOD_RGUI.0 != 0 {
+        mods |= SDL_KMOD_RCTRL.0;
+    }
+    (mapped_scancode, SDL_Keymod(mods))
+}
+
 /// What a key sends to the PC, or None for a key without a Windows code.
 pub(super) fn key_input(
     scancode: SDL_Scancode,
@@ -103,8 +182,11 @@ pub(super) fn key_input(
     system_keys: bool,
     right_alt_as_meta: bool,
     swap_macos_modifiers: bool,
+    command_as_ctrl: bool,
 ) -> Option<KeyInput> {
-    let (scancode, held) = if swap_macos_modifiers {
+    let (scancode, held) = if command_as_ctrl {
+        command_as_ctrl_key(scancode, held)
+    } else if swap_macos_modifiers {
         swap_macos_modifier_key(scancode, held)
     } else {
         (scancode, held)
@@ -115,7 +197,7 @@ pub(super) fn key_input(
     } else {
         SDL_Keymod(held.0 & !SDL_KMOD_GUI.0)
     };
-    let (mapped, held) = if right_alt_as_meta && !swap_macos_modifiers {
+    let (mapped, held) = if right_alt_as_meta && !(swap_macos_modifiers && !command_as_ctrl) {
         right_alt_to_meta(scancode, held)
     } else {
         (scancode, held)
@@ -287,6 +369,12 @@ pub(super) fn panel_direct_rules(
 }
 
 impl Streaming {
+    /// Whether macOS Command keys act as Control in this stream.
+    pub(super) fn command_as_ctrl(&self) -> bool {
+        cfg!(target_os = "macos")
+            && self.settings.macos_command_key == crate::config::MacCommandKey::Ctrl
+    }
+
     /// Whether Apple Command↔Alt and Option↔Win modifier swapping is active for this stream.
     pub(super) fn swap_macos_modifiers(&self) -> bool {
         cfg!(any(
@@ -315,6 +403,7 @@ impl Streaming {
                 system_keys: self.system_keys(),
                 right_alt_as_meta: self.settings.right_alt_as_meta,
                 swap_macos_modifiers: self.swap_macos_modifiers(),
+                command_as_ctrl: self.command_as_ctrl(),
             }),
             clicks: if !ours || self.agent_banner_pointer_active {
                 None
@@ -615,10 +704,7 @@ impl Streaming {
                 SDL_EVENT_MOUSE_MOTION => {
                     let m = event.motion;
                     self.direct_motion.track_unfiltered_motion(m);
-                    if (self.facts.touch || cfg!(target_os = "ios"))
-                        && self.fingers_go_out()
-                        && matches!(m.which, SDL_TOUCH_MOUSEID | SDL_PEN_MOUSEID)
-                    {
+                    if self.fingers_go_out() && self.suppresses_synthetic_mouse(m.which) {
                         return;
                     }
                     if !self.captured && !crate::handheld::gamescope() && !SDL_CursorVisible() {
@@ -701,10 +787,7 @@ impl Streaming {
                         }
                         return;
                     }
-                    if (self.facts.touch || cfg!(target_os = "ios"))
-                        && self.fingers_go_out()
-                        && matches!(b.which, SDL_TOUCH_MOUSEID | SDL_PEN_MOUSEID)
-                    {
+                    if self.fingers_go_out() && self.suppresses_synthetic_mouse(b.which) {
                         return;
                     }
                     if !self.captured {
@@ -1350,6 +1433,71 @@ impl Streaming {
         self.send_absolute_position(self.pointer_map(window, renderer).reference(x, y));
     }
 
+    fn suppresses_synthetic_mouse(&self, which: SDL_MouseID) -> bool {
+        suppressed_synthetic_mouse(
+            which,
+            suppress_touch_mouse(self.facts.touch),
+            suppress_pen_mouse(self.facts.touch),
+        )
+    }
+
+    /// Sends actions produced by the shared touch engine on desktop Direct-mouse fallback and
+    /// informs automatic mouse mode / stick pointer of any sent absolute positions.
+    fn apply_desktop_touch_actions(
+        &mut self,
+        actions: &[nightjar_policy::touch_modes::TouchAction],
+    ) {
+        use nightjar_policy::touch_modes::TouchAction;
+        if actions.is_empty() {
+            return;
+        }
+        let ref_size = (
+            self.facts.width.clamp(1, i32::from(i16::MAX)) as i16,
+            self.facts.height.clamp(1, i32::from(i16::MAX)) as i16,
+        );
+        let has_abs = actions
+            .iter()
+            .any(|a| matches!(a, TouchAction::AbsoluteMouse { .. }));
+        if has_abs {
+            self.note_filter_positions();
+        }
+        let mobile = &mut self.mobile;
+        self.session
+            .input(|q| mobile.apply_touch_actions(actions, ref_size, q));
+        for &action in actions {
+            if let TouchAction::AbsoluteMouse { nx, ny } = action {
+                let sent =
+                    super::mobile_runtime::MobileRuntime::absolute_mouse_ref(nx, ny, ref_size);
+                let (x_norm, y_norm) = mouse_mode::sent_norm(sent);
+                self.direct_motion.stick_goes_on_from((x_norm, y_norm));
+                if let Some(auto) = self.mouse_auto.as_mut() {
+                    auto.policy.note_sent(x_norm, y_norm);
+                }
+            }
+        }
+    }
+
+    /// Advances pending tap releases (two-finger right-click) and flicked two-finger scroll
+    /// momentum for the Linux/Windows Direct-mouse touch fallback.
+    pub(super) fn tick_desktop_touch(&mut self, window: *mut SDL_Window) {
+        let now_ms = self.started.elapsed().as_millis() as u64;
+        // SAFETY: `window` is the live stream window on the main thread.
+        let logical = unsafe { desktop_logical_window_size(window) };
+        let vp = self.mobile.video_viewport(None, logical);
+        let scroll_run_on = self.scroll_run_on();
+        self.mobile
+            .heed_other_input(self.direct_motion.human_press_epoch(), self.focused);
+        let mut actions = std::mem::take(&mut self.mobile.touch_actions_scratch);
+        actions.clear();
+        self.mobile
+            .tick_desktop_direct(now_ms, &self.settings, scroll_run_on, vp, &mut actions);
+        if self.focused && self.fingers_go_out() && !self.audio_only() && !self.curtain_down() {
+            self.apply_desktop_touch_actions(&actions);
+        }
+        actions.clear();
+        self.mobile.touch_actions_scratch = actions;
+    }
+
     /// [`fingers_go_out`] for this device and now.
     fn fingers_go_out(&self) -> bool {
         let own_touch = cfg!(any(target_os = "ios", target_os = "tvos"));
@@ -1536,7 +1684,46 @@ impl Streaming {
             } else {
                 event
             };
-            if !goes_out || !self.facts.touch {
+            if !goes_out {
+                return;
+            }
+            if !self.facts.touch {
+                if desktop_touch_fallback(self.facts.touch)
+                    && !self.curtain_down()
+                    && f.touchID != SDL_PEN_TOUCHID
+                    && f.touchID != SDL_MOUSE_TOUCHID
+                {
+                    if kind == SDL_EVENT_FINGER_DOWN {
+                        self.direct_motion.note_human_input();
+                    }
+                    let logical = desktop_logical_window_size(window);
+                    if self.mobile.last_video_rect.is_none() && !renderer.is_null() {
+                        let mut area = (0, 0);
+                        SDL_GetCurrentRenderOutputSize(renderer, &mut area.0, &mut area.1);
+                        let rect = viewport(
+                            self.picture_size(area),
+                            area,
+                            self.settings.video_scaling,
+                            self.settings.align_video_top,
+                        );
+                        fallback = Some((rect, area));
+                    }
+                    let vp = self.mobile.video_viewport(fallback, logical);
+                    let scroll_run_on = self.scroll_run_on();
+                    let mut actions = std::mem::take(&mut self.mobile.touch_actions_scratch);
+                    actions.clear();
+                    self.mobile.handle_desktop_direct_finger(
+                        event,
+                        now_ms,
+                        &self.settings,
+                        scroll_run_on,
+                        vp,
+                        &mut actions,
+                    );
+                    self.apply_desktop_touch_actions(&actions);
+                    actions.clear();
+                    self.mobile.touch_actions_scratch = actions;
+                }
                 return;
             }
             if kind == SDL_EVENT_FINGER_DOWN {
@@ -1626,7 +1813,9 @@ impl Streaming {
         // while input is captured. A paired keyboard still sends Pause and arrows to the PC.
         if remote_key(cfg!(target_os = "tvos"), k.which) {
             let typing = text_field::is_tv_typing(k.raw, self.text_field.active());
-            if !typing && (self.remote_pointer_press(k, window) || self.remote_press(k)) {
+            if !typing
+                && (self.remote_pointer_press(k, window) || self.remote_press(k, window, pads))
+            {
                 return;
             }
             if k.down && !k.repeat && k.scancode == SDL_SCANCODE_PAUSE {
@@ -1661,6 +1850,7 @@ impl Streaming {
             return;
         }
         let swap_macos = self.swap_macos_modifiers();
+        let command_as_ctrl = self.command_as_ctrl();
         if k.repeat {
             // The PC repeats a held key itself; SDL's repeated text is that key's too.
             let held = key_input(
@@ -1669,6 +1859,7 @@ impl Streaming {
                 self.system_keys(),
                 self.settings.right_alt_as_meta,
                 swap_macos,
+                command_as_ctrl,
             )
             .is_some_and(|key| self.keys_down.contains(&key.code));
             if k.down && held {
@@ -1689,6 +1880,7 @@ impl Streaming {
                 self.system_keys(),
                 self.settings.right_alt_as_meta,
                 swap_macos,
+                command_as_ctrl,
             ) && reconcile_sent_press(
                 &mut self.keys_down,
                 code,
@@ -1886,6 +2078,7 @@ impl Streaming {
             self.system_keys(),
             self.settings.right_alt_as_meta,
             swap_macos,
+            command_as_ctrl,
         )
         else {
             return;
@@ -1964,7 +2157,7 @@ impl Streaming {
 
     fn send_out(&mut self, out: text_field::Out) {
         match out {
-            text_field::Out::Key(key) => {
+            text_field::Out::Key(key) | text_field::Out::Cursor(key) => {
                 self.send_keys_now(&[(key, true, 0, 0), (key, false, 0, 0)]);
             }
             text_field::Out::Keys(events) => self.send_keys_now(&events),
@@ -2201,16 +2394,138 @@ mod mic_only_tests {
 
     #[test]
     fn keypad_enter_is_a_key_of_its_own() {
-        let key = |scancode| key_input(scancode, SDL_KMOD_NONE, false, false, false).unwrap();
+        let key =
+            |scancode| key_input(scancode, SDL_KMOD_NONE, false, false, false, false).unwrap();
         assert_eq!(key(SDL_SCANCODE_RETURN).code, 0x0D);
         assert_eq!(key(SDL_SCANCODE_KP_ENTER).code, KEYPAD_ENTER);
+    }
+
+    #[test]
+    fn key_input_with_command_as_ctrl_maps_both_command_keys_to_ctrl() {
+        for system_keys in [false, true] {
+            // Left and right Command send VK_LCONTROL / VK_RCONTROL with CTRL modifier.
+            assert_eq!(
+                key_input(
+                    SDL_SCANCODE_LGUI,
+                    SDL_KMOD_LGUI,
+                    system_keys,
+                    false,
+                    false,
+                    true
+                ),
+                Some(KeyInput {
+                    code: 0xA2,
+                    modifiers: modifier::CTRL,
+                    flags: 0,
+                })
+            );
+            assert_eq!(
+                key_input(
+                    SDL_SCANCODE_RGUI,
+                    SDL_KMOD_RGUI,
+                    system_keys,
+                    false,
+                    false,
+                    true
+                ),
+                Some(KeyInput {
+                    code: 0xA3,
+                    modifiers: modifier::CTRL,
+                    flags: 0,
+                })
+            );
+            // Copy, paste, undo and redo chords work with either side's Command key.
+            for (scan, code) in [
+                (SDL_SCANCODE_C, 0x43),
+                (SDL_SCANCODE_V, 0x56),
+                (SDL_SCANCODE_Z, 0x5A),
+            ] {
+                for held in [SDL_KMOD_LGUI, SDL_KMOD_RGUI] {
+                    assert_eq!(
+                        key_input(scan, held, system_keys, false, false, true),
+                        Some(KeyInput {
+                            code,
+                            modifiers: modifier::CTRL,
+                            flags: 0,
+                        })
+                    );
+                }
+            }
+            assert_eq!(
+                key_input(
+                    SDL_SCANCODE_Z,
+                    SDL_KMOD_LGUI | SDL_KMOD_LSHIFT,
+                    system_keys,
+                    false,
+                    false,
+                    true,
+                ),
+                Some(KeyInput {
+                    code: 0x5A,
+                    modifiers: modifier::CTRL | modifier::SHIFT,
+                    flags: 0,
+                })
+            );
+            // Physical Ctrl still sends Ctrl; Option stays Alt (not Win).
+            assert_eq!(
+                key_input(
+                    SDL_SCANCODE_C,
+                    SDL_KMOD_LCTRL,
+                    system_keys,
+                    false,
+                    false,
+                    true
+                ),
+                Some(KeyInput {
+                    code: 0x43,
+                    modifiers: modifier::CTRL,
+                    flags: 0,
+                })
+            );
+            assert_eq!(
+                key_input(
+                    SDL_SCANCODE_LALT,
+                    SDL_KMOD_LALT,
+                    system_keys,
+                    false,
+                    false,
+                    true
+                ),
+                Some(KeyInput {
+                    code: 0xA4,
+                    modifiers: modifier::ALT,
+                    flags: 0,
+                })
+            );
+            // Command as Ctrl wins over swap_macos_modifiers.
+            assert_eq!(
+                key_input(
+                    SDL_SCANCODE_LGUI,
+                    SDL_KMOD_LGUI,
+                    system_keys,
+                    false,
+                    true,
+                    true
+                ),
+                Some(KeyInput {
+                    code: 0xA2,
+                    modifiers: modifier::CTRL,
+                    flags: 0,
+                })
+            );
+            // Outside capture or focus, presses are blocked, while a held mapped Ctrl releases.
+            assert!(!key_goes_out(false, true, true, false));
+            assert!(!key_goes_out(true, false, true, false));
+            assert!(key_goes_out(false, true, false, true));
+            assert!(key_goes_out(true, false, false, true));
+        }
     }
 
     #[test]
     fn key_input_with_swap_macos_modifiers_maps_command_to_alt_and_option_to_win() {
         // With system_keys = true: Command -> VK_LMENU/VK_RMENU (ALT), Option -> VK_LWIN/VK_RWIN (META).
         assert_eq!(
-            key_input(SDL_SCANCODE_LGUI, SDL_KMOD_LGUI, true, false, true),
+            key_input(SDL_SCANCODE_LGUI, SDL_KMOD_LGUI, true, false, true, false),
             Some(KeyInput {
                 code: 0xA4,
                 modifiers: modifier::ALT,
@@ -2218,7 +2533,7 @@ mod mic_only_tests {
             })
         );
         assert_eq!(
-            key_input(SDL_SCANCODE_RGUI, SDL_KMOD_RGUI, true, false, true),
+            key_input(SDL_SCANCODE_RGUI, SDL_KMOD_RGUI, true, false, true, false),
             Some(KeyInput {
                 code: 0xA5,
                 modifiers: modifier::ALT,
@@ -2226,7 +2541,7 @@ mod mic_only_tests {
             })
         );
         assert_eq!(
-            key_input(SDL_SCANCODE_LALT, SDL_KMOD_LALT, true, false, true),
+            key_input(SDL_SCANCODE_LALT, SDL_KMOD_LALT, true, false, true, false),
             Some(KeyInput {
                 code: 0x5B,
                 modifiers: modifier::META,
@@ -2234,7 +2549,7 @@ mod mic_only_tests {
             })
         );
         assert_eq!(
-            key_input(SDL_SCANCODE_RALT, SDL_KMOD_RALT, true, false, true),
+            key_input(SDL_SCANCODE_RALT, SDL_KMOD_RALT, true, false, true, false),
             Some(KeyInput {
                 code: 0x5C,
                 modifiers: modifier::META,
@@ -2243,7 +2558,7 @@ mod mic_only_tests {
         );
         // Chords: Command+Tab -> Alt+Tab; Option+D -> Win+D.
         assert_eq!(
-            key_input(SDL_SCANCODE_TAB, SDL_KMOD_LGUI, true, false, true),
+            key_input(SDL_SCANCODE_TAB, SDL_KMOD_LGUI, true, false, true, false),
             Some(KeyInput {
                 code: 0x09,
                 modifiers: modifier::ALT,
@@ -2251,7 +2566,7 @@ mod mic_only_tests {
             })
         );
         assert_eq!(
-            key_input(SDL_SCANCODE_D, SDL_KMOD_LALT, true, false, true),
+            key_input(SDL_SCANCODE_D, SDL_KMOD_LALT, true, false, true, false),
             Some(KeyInput {
                 code: 0x44,
                 modifiers: modifier::META,
@@ -2262,7 +2577,7 @@ mod mic_only_tests {
         // With system_keys = false: Command STILL sends VK_LMENU/VK_RMENU (ALT), while Option
         // drops symmetrically on both down and up (zero stuck keys) and carries no META bit.
         assert_eq!(
-            key_input(SDL_SCANCODE_LGUI, SDL_KMOD_LGUI, false, false, true),
+            key_input(SDL_SCANCODE_LGUI, SDL_KMOD_LGUI, false, false, true, false),
             Some(KeyInput {
                 code: 0xA4,
                 modifiers: modifier::ALT,
@@ -2270,7 +2585,7 @@ mod mic_only_tests {
             })
         );
         assert_eq!(
-            key_input(SDL_SCANCODE_RGUI, SDL_KMOD_RGUI, false, false, true),
+            key_input(SDL_SCANCODE_RGUI, SDL_KMOD_RGUI, false, false, true, false),
             Some(KeyInput {
                 code: 0xA5,
                 modifiers: modifier::ALT,
@@ -2278,23 +2593,23 @@ mod mic_only_tests {
             })
         );
         assert_eq!(
-            key_input(SDL_SCANCODE_LALT, SDL_KMOD_LALT, false, false, true),
+            key_input(SDL_SCANCODE_LALT, SDL_KMOD_LALT, false, false, true, false),
             None
         );
         assert_eq!(
-            key_input(SDL_SCANCODE_LALT, SDL_KMOD_NONE, false, false, true),
+            key_input(SDL_SCANCODE_LALT, SDL_KMOD_NONE, false, false, true, false),
             None
         );
         assert_eq!(
-            key_input(SDL_SCANCODE_RALT, SDL_KMOD_RALT, false, false, true),
+            key_input(SDL_SCANCODE_RALT, SDL_KMOD_RALT, false, false, true, false),
             None
         );
         assert_eq!(
-            key_input(SDL_SCANCODE_RALT, SDL_KMOD_NONE, false, false, true),
+            key_input(SDL_SCANCODE_RALT, SDL_KMOD_NONE, false, false, true, false),
             None
         );
         assert_eq!(
-            key_input(SDL_SCANCODE_D, SDL_KMOD_LALT, false, false, true),
+            key_input(SDL_SCANCODE_D, SDL_KMOD_LALT, false, false, true, false),
             Some(KeyInput {
                 code: 0x44,
                 modifiers: 0,
@@ -2308,7 +2623,14 @@ mod mic_only_tests {
         // Physical Right Command (RGUI -> RALT) must stay VK_RMENU (ALT) even when right_alt_as_meta=true.
         for system_keys in [false, true] {
             assert_eq!(
-                key_input(SDL_SCANCODE_RGUI, SDL_KMOD_RGUI, system_keys, true, true),
+                key_input(
+                    SDL_SCANCODE_RGUI,
+                    SDL_KMOD_RGUI,
+                    system_keys,
+                    true,
+                    true,
+                    false
+                ),
                 Some(KeyInput {
                     code: 0xA5,
                     modifiers: modifier::ALT,
@@ -2317,7 +2639,14 @@ mod mic_only_tests {
                 "system_keys={system_keys}: Right Command must not be turned back into Win"
             );
             assert_eq!(
-                key_input(SDL_SCANCODE_A, SDL_KMOD_RGUI, system_keys, true, true),
+                key_input(
+                    SDL_SCANCODE_A,
+                    SDL_KMOD_RGUI,
+                    system_keys,
+                    true,
+                    true,
+                    false
+                ),
                 Some(KeyInput {
                     code: 0x41,
                     modifiers: modifier::ALT,
@@ -2328,11 +2657,11 @@ mod mic_only_tests {
         }
         // Physical Right Option (RALT -> RGUI) obeys system_keys cleanly rather than bypassing it via right_alt_as_meta.
         assert_eq!(
-            key_input(SDL_SCANCODE_RALT, SDL_KMOD_RALT, false, true, true),
+            key_input(SDL_SCANCODE_RALT, SDL_KMOD_RALT, false, true, true, false),
             None
         );
         assert_eq!(
-            key_input(SDL_SCANCODE_RALT, SDL_KMOD_RALT, true, true, true),
+            key_input(SDL_SCANCODE_RALT, SDL_KMOD_RALT, true, true, true, false),
             Some(KeyInput {
                 code: 0x5C,
                 modifiers: modifier::META,
@@ -2341,7 +2670,7 @@ mod mic_only_tests {
         );
         // With swap_macos_modifiers=false, right_alt_as_meta still works as before.
         assert_eq!(
-            key_input(SDL_SCANCODE_RALT, SDL_KMOD_RALT, false, true, false),
+            key_input(SDL_SCANCODE_RALT, SDL_KMOD_RALT, false, true, false, false),
             Some(KeyInput {
                 code: 0x5C,
                 modifiers: modifier::META,
@@ -2404,5 +2733,289 @@ mod mic_only_tests {
             output_unused(&since, unused, now);
             assert_eq!(since.load(Ordering::Relaxed), kept);
         }
+    }
+
+    #[test]
+    fn desktop_direct_touch_fallback_tap_drag_scroll_and_right_click_in_both_mouse_modes() {
+        use nightjar_core::control::HostCapabilities;
+        use nightjar_core::input::packets::magic::{
+            MOUSE_BUTTON_DOWN, MOUSE_BUTTON_UP, MOUSE_MOVE_ABS, MOUSE_MOVE_REL, SCROLL,
+        };
+        use nightjar_policy::touch_modes::FingerTapAction;
+
+        let finger = |kind: SDL_EventType, id: u64, x: f32, y: f32, at_ms: u64| -> SDL_Event {
+            SDL_Event {
+                tfinger: SDL_TouchFingerEvent {
+                    r#type: kind,
+                    timestamp: at_ms * 1_000_000,
+                    touchID: SDL_TouchID(1),
+                    fingerID: SDL_FingerID(id),
+                    x,
+                    y,
+                    pressure: 0.5,
+                    ..Default::default()
+                },
+            }
+        };
+
+        let magic = |data: &[u8]| u32::from_le_bytes(data[4..8].try_into().unwrap());
+        let abs_xy = |data: &[u8]| {
+            (
+                i16::from_be_bytes(data[8..10].try_into().unwrap()),
+                i16::from_be_bytes(data[10..12].try_into().unwrap()),
+                i16::from_be_bytes(data[14..16].try_into().unwrap()),
+                i16::from_be_bytes(data[16..18].try_into().unwrap()),
+            )
+        };
+        let drain = |q: &mut nightjar_core::input::InputQueue| -> Vec<Vec<u8>> {
+            let mut out = Vec::new();
+            q.drain(std::time::Instant::now(), false, &mut out);
+            out.into_iter().map(|p| p.data.to_vec()).collect()
+        };
+
+        // 16:9 stream (1920x1080) letterboxed in a 16:10 Steam Deck display at 100% and 150% scale.
+        for (absolute, area, logical) in [
+            (false, (1280, 800), (1280.0, 800.0)),
+            (true, (1280, 800), (1280.0, 800.0)),
+            (false, (1920, 1200), (1280.0, 800.0)),
+        ] {
+            let mut mobile = super::super::mobile_runtime::MobileRuntime::new();
+            let rect =
+                present::viewport((1920, 1080), area, crate::config::VideoScaling::Fit, false);
+            mobile.keep_video_rect((1920, 1080), rect, area);
+            let vp = mobile.video_viewport(None, logical);
+            let settings = crate::config::Settings::default();
+            let scroll_run_on =
+                absolute.then_some(nightjar_policy::touch_modes::WINDOWS_POINTS_PER_NOTCH);
+            let mut q = nightjar_core::input::InputQueue::new(&HostCapabilities {
+                feature_flags: 0, // PC takes NO native touch (`facts.touch == false`).
+                ..Default::default()
+            });
+            let _ = drain(&mut q);
+
+            // Synthetic SDL_TOUCH_MOUSEID must be suppressed, while SDL_PEN_MOUSEID and real mouse stay active.
+            assert!(
+                suppressed_synthetic_mouse(
+                    SDL_TOUCH_MOUSEID,
+                    suppress_touch_mouse(false),
+                    suppress_pen_mouse(false),
+                ) == cfg!(any(
+                    target_os = "ios",
+                    target_os = "linux",
+                    target_os = "windows"
+                ))
+            );
+            assert_eq!(
+                suppressed_synthetic_mouse(
+                    SDL_PEN_MOUSEID,
+                    suppress_touch_mouse(false),
+                    suppress_pen_mouse(false),
+                ),
+                cfg!(target_os = "ios")
+            );
+            assert!(!suppressed_synthetic_mouse(
+                SDL_MouseID(7),
+                suppress_touch_mouse(false),
+                suppress_pen_mouse(false),
+            ));
+
+            // 1. Tap at video center (0.5, 0.5) -> MOUSE_MOVE_ABS at center + LEFT down/up.
+            let mut actions = Vec::new();
+            mobile.handle_desktop_direct_finger(
+                &finger(SDL_EVENT_FINGER_DOWN, 1, 0.5, 0.5, 100),
+                100,
+                &settings,
+                scroll_run_on,
+                vp,
+                &mut actions,
+            );
+            mobile.apply_touch_actions(&actions, (1920, 1080), &mut q);
+            actions.clear();
+            mobile.handle_desktop_direct_finger(
+                &finger(SDL_EVENT_FINGER_UP, 1, 0.5, 0.5, 150),
+                150,
+                &settings,
+                scroll_run_on,
+                vp,
+                &mut actions,
+            );
+            mobile.apply_touch_actions(&actions, (1920, 1080), &mut q);
+            let tap_pkts = drain(&mut q);
+            let tap_kinds: Vec<u32> = tap_pkts.iter().map(|p| magic(p)).collect();
+            assert_eq!(
+                tap_kinds,
+                [MOUSE_MOVE_ABS, MOUSE_BUTTON_DOWN, MOUSE_BUTTON_UP],
+                "absolute={absolute}, area={area:?}: tap emits absolute pos + single left click"
+            );
+            assert_eq!(abs_xy(&tap_pkts[0]), (960, 540, 1919, 1079));
+            assert_eq!(tap_pkts[1][8], mouse_button::LEFT);
+            assert_eq!(tap_pkts[2][8], mouse_button::LEFT);
+
+            // 2. Tap at top edge of letterboxed 16:9 picture (y = 0.05 in 16:10 -> video y = 0).
+            actions.clear();
+            mobile.handle_desktop_direct_finger(
+                &finger(SDL_EVENT_FINGER_DOWN, 2, 0.25, 0.05, 300),
+                300,
+                &settings,
+                scroll_run_on,
+                vp,
+                &mut actions,
+            );
+            mobile.apply_touch_actions(&actions, (1920, 1080), &mut q);
+            actions.clear();
+            mobile.handle_desktop_direct_finger(
+                &finger(SDL_EVENT_FINGER_UP, 2, 0.25, 0.05, 340),
+                340,
+                &settings,
+                scroll_run_on,
+                vp,
+                &mut actions,
+            );
+            mobile.apply_touch_actions(&actions, (1920, 1080), &mut q);
+            let top_pkts = drain(&mut q);
+            assert_eq!(abs_xy(&top_pkts[0]), (480, 0, 1919, 1079));
+
+            // 3. Drag: down -> move -> up emits absolute positions while holding LEFT.
+            actions.clear();
+            for (ev, ts) in [
+                (finger(SDL_EVENT_FINGER_DOWN, 3, 0.25, 0.5, 500), 500),
+                (finger(SDL_EVENT_FINGER_MOTION, 3, 0.75, 0.5, 520), 520),
+                (finger(SDL_EVENT_FINGER_UP, 3, 0.75, 0.5, 560), 560),
+            ] {
+                mobile.handle_desktop_direct_finger(
+                    &ev,
+                    ts,
+                    &settings,
+                    scroll_run_on,
+                    vp,
+                    &mut actions,
+                );
+                mobile.apply_touch_actions(&actions, (1920, 1080), &mut q);
+                actions.clear();
+            }
+            let drag_pkts = drain(&mut q);
+            let drag_kinds: Vec<u32> = drag_pkts.iter().map(|p| magic(p)).collect();
+            assert_eq!(
+                drag_kinds,
+                [
+                    MOUSE_MOVE_ABS,
+                    MOUSE_BUTTON_DOWN,
+                    MOUSE_MOVE_ABS,
+                    MOUSE_BUTTON_UP
+                ]
+            );
+            assert_eq!(abs_xy(&drag_pkts[0]), (480, 540, 1919, 1079));
+            assert_eq!(abs_xy(&drag_pkts[2]), (1439, 540, 1919, 1079));
+
+            // 4. Two-finger scroll: cancels held left click and sends MOUSE_HIRES_SCROLL.
+            for (ev, ts) in [
+                (finger(SDL_EVENT_FINGER_DOWN, 4, 0.4, 0.6, 700), 700),
+                (finger(SDL_EVENT_FINGER_DOWN, 5, 0.6, 0.6, 705), 705),
+                (finger(SDL_EVENT_FINGER_MOTION, 4, 0.4, 0.4, 720), 720),
+                (finger(SDL_EVENT_FINGER_MOTION, 5, 0.6, 0.4, 725), 725),
+                (finger(SDL_EVENT_FINGER_UP, 4, 0.4, 0.4, 760), 760),
+                (finger(SDL_EVENT_FINGER_UP, 5, 0.6, 0.4, 765), 765),
+            ] {
+                mobile.handle_desktop_direct_finger(
+                    &ev,
+                    ts,
+                    &settings,
+                    scroll_run_on,
+                    vp,
+                    &mut actions,
+                );
+                mobile.apply_touch_actions(&actions, (1920, 1080), &mut q);
+                actions.clear();
+            }
+            let scroll_pkts = drain(&mut q);
+            assert!(
+                scroll_pkts.iter().any(|p| magic(p) == SCROLL),
+                "two-finger drag must emit high-res scroll packets"
+            );
+            // Settle any residual two-finger scroll momentum before the next gesture.
+            mobile.touch_sm.stop_scroll();
+
+            // 5. Two-finger quick tap -> right-click down, released by tick_desktop_direct.
+            for (ev, ts) in [
+                (finger(SDL_EVENT_FINGER_DOWN, 6, 0.4, 0.5, 1000), 1000),
+                (finger(SDL_EVENT_FINGER_DOWN, 7, 0.6, 0.5, 1005), 1005),
+                (finger(SDL_EVENT_FINGER_UP, 6, 0.4, 0.5, 1060), 1060),
+                (finger(SDL_EVENT_FINGER_UP, 7, 0.6, 0.5, 1065), 1065),
+            ] {
+                mobile.handle_desktop_direct_finger(
+                    &ev,
+                    ts,
+                    &settings,
+                    scroll_run_on,
+                    vp,
+                    &mut actions,
+                );
+                mobile.apply_touch_actions(&actions, (1920, 1080), &mut q);
+                actions.clear();
+            }
+            let down_pkts = drain(&mut q);
+            assert!(
+                down_pkts
+                    .iter()
+                    .any(|p| magic(p) == MOUSE_BUTTON_DOWN && p[8] == mouse_button::RIGHT),
+                "two-finger tap presses right mouse button"
+            );
+            mobile.tick_desktop_direct(1120, &settings, scroll_run_on, vp, &mut actions);
+            mobile.apply_touch_actions(&actions, (1920, 1080), &mut q);
+            actions.clear();
+            let up_pkts = drain(&mut q);
+            assert_eq!(up_pkts.len(), 1);
+            assert_eq!(magic(&up_pkts[0]), MOUSE_BUTTON_UP);
+            assert_eq!(up_pkts[0][8], mouse_button::RIGHT);
+
+            // 6. Three-finger tap does NOT double-fire inside desktop_direct_touch_config
+            //    (handled exclusively by `follow_taps`).
+            let cfg = super::super::mobile_runtime::MobileRuntime::desktop_direct_touch_config(
+                &settings,
+                scroll_run_on,
+            );
+            assert_eq!(cfg.three_finger_tap, FingerTapAction::None);
+            assert_eq!(cfg.four_finger_tap, FingerTapAction::None);
+
+            // 7. Mixed use: real mouse relative motion immediately after finger lift works cleanly.
+            let _ = q.send_mouse_move(12, -6);
+            let mouse_pkts = drain(&mut q);
+            assert_eq!(mouse_pkts.len(), 1);
+            assert_eq!(magic(&mouse_pkts[0]), MOUSE_MOVE_REL);
+        }
+
+        // 8. Co-op / uncaptured (`goes_out == false`) gates out host input on desktop.
+        assert!(!fingers_go_out(false, false, true));
+        assert!(!fingers_go_out(false, false, false));
+
+        // 9. When `facts.touch == true`, desktop fallback is OFF and native touch sends
+        //    byte-identical touch packets (no mouse packets).
+        assert!(!desktop_touch_fallback(true));
+        let mut touch_a = super::super::touch::Touch::default();
+        let mut touch_b = super::super::touch::Touch::default();
+        let caps = HostCapabilities {
+            feature_flags: 1,
+            ..Default::default()
+        };
+        let mut q_a = nightjar_core::input::InputQueue::new(&caps);
+        let mut q_b = nightjar_core::input::InputQueue::new(&caps);
+        let _ = drain(&mut q_a);
+        let _ = drain(&mut q_b);
+        let rect = present::letterbox((1920, 1080), (1280, 800));
+        let events = [
+            finger(SDL_EVENT_FINGER_DOWN, 1, 0.5, 0.5, 100),
+            finger(SDL_EVENT_FINGER_MOTION, 1, 0.6, 0.5, 120),
+            finger(SDL_EVENT_FINGER_UP, 1, 0.6, 0.5, 160),
+        ];
+        for ev in &events {
+            let (followed, _) = touch_a.follow_taps(
+                ev,
+                (1280.0, 800.0),
+                super::super::finger_taps::actions(&crate::config::Settings::default()),
+            );
+            touch_a.handle(&followed, rect, (1280, 800), 1.0, &mut q_a);
+            touch_b.handle(ev, rect, (1280, 800), 1.0, &mut q_b);
+        }
+        assert_eq!(drain(&mut q_a), drain(&mut q_b));
     }
 }

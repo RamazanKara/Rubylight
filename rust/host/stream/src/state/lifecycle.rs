@@ -180,6 +180,24 @@ impl Host {
         self.stop_app_expected(why, ExpectedApp::Any);
     }
 
+    /// Host-shutdown app handling called by `server.rs`. On a normal shutdown this ends co-op
+    /// and stops the running app; on an intentional Windows user switch (`user_switch`) it
+    /// detaches the running app so the user's game, unsaved work, and journaled `game_settings`
+    /// swap stay alive in their disconnected Windows session without running undo commands.
+    pub fn stop_app_for_shutdown(&self, deadline: Instant) {
+        if self.user_switch.is_switching() {
+            if let Some(mut app) = self.current_app.lock().unwrap().take() {
+                app.detach_for_user_switch();
+                drop(app);
+            }
+            self.notes.end_launch();
+            self.curtain.end_app();
+            return;
+        }
+        self.nucleus.end_all();
+        self.stop_app(AppStop::Shutdown { deadline });
+    }
+
     /// [`stop_app`] that only ends the app still identified by `expected`:
     /// checked before anything is torn down, and rechecked where the app is
     /// taken, after the settle and party-audio teardown that precede it.
@@ -919,6 +937,7 @@ impl Host {
             }
         });
         let webhooks = crate::webhooks::Webhooks::new(crate::webhooks::Policy::DEFAULT)?;
+        let hooks = Arc::new(crate::hooks::Hooks::new(directory.clone()));
         let host = Arc::new_cyclic(|weak| Self {
             #[cfg(any(test, feature = "test-support"))]
             reconnect_fixture: std::sync::OnceLock::new(),
@@ -1058,6 +1077,8 @@ impl Host {
             rehearsal_note: Default::default(),
             encoder_starts,
             session_return,
+            user_switch: crate::user_switch::UserSwitch::default(),
+            pending_session_recovery: std::sync::atomic::AtomicBool::new(false),
             codec_missing: Mutex::new(Vec::new()),
             cards: Default::default(),
             radeon: crate::radeon_session::Radeon::default(),
@@ -1067,6 +1088,7 @@ impl Host {
             moves: crate::continue_here::Moves::default(),
             wake: Default::default(),
             webhooks,
+            hooks,
             nucleus: crate::nucleus::Registry::on_pc(),
             nvidia_component: Default::default(),
             #[cfg(windows)]

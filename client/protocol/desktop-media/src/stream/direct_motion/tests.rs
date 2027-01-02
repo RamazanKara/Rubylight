@@ -106,6 +106,94 @@ fn touch_and_pen_stay_on_the_main_loop_with_touch_on() {
     }
 }
 
+/// On Linux/Windows when the host lacks native touch (`facts.touch == false`), the shared touch
+/// engine handles direct fingers so `SDL_TOUCH_MOUSEID` must be suppressed in BOTH relative and
+/// absolute mouse modes while `SDL_PEN_MOUSEID` and real mice/trackpads still pass through.
+#[test]
+fn desktop_touch_fallback_suppresses_touch_mouse_but_keeps_pen_and_real_mouse() {
+    use nightjar_core::input::packets::magic::{MOUSE_BUTTON_DOWN, MOUSE_MOVE_ABS, MOUSE_MOVE_REL};
+
+    let map = PointerMap {
+        rect: (0.0, 40.0, 1280.0, 720.0),
+        flipped: false,
+        density: 1.0,
+        window: (1280.0, 800.0),
+        picture: (1920, 1080),
+    };
+
+    for absolute in [false, true] {
+        let mut shared = test_shared(!absolute);
+        shared.touch = true;
+        shared.pen_touch = false;
+        lock(&shared.frozen).rules = Some(Rules {
+            clicks: Some(ClickRules {
+                nav_buttons: true,
+                shift_wheel_vertical: false,
+                scroll_speed: 100,
+                pointer: absolute.then_some(map),
+            }),
+            ..PRESENTING
+        });
+
+        let mut touch_m = motion_event(SDL_TOUCH_MOUSEID, 640.0, 400.0, 120.0, -80.0);
+        let mut touch_b = remote_test_button(SDL_TOUCH_MOUSEID, true);
+        let mut pen_m = motion_event(SDL_PEN_MOUSEID, 640.0, 400.0, 10.0, 5.0);
+        let mut pen_b = remote_test_button(SDL_PEN_MOUSEID, true);
+        let mut real_m = motion_event(SDL_MouseID(7), 650.0, 410.0, 8.0, -4.0);
+        let mut real_b = remote_test_button(SDL_MouseID(7), true);
+
+        // SAFETY: each event matches its SDL type tag.
+        unsafe {
+            assert!(
+                route_for_platform(&shared, &mut touch_m, Instant::now, false),
+                "absolute={absolute}: SDL_TOUCH_MOUSEID motion stays off the direct wire"
+            );
+            assert!(!sent(&touch_m));
+            assert!(route_for_platform(
+                &shared,
+                &mut touch_b,
+                Instant::now,
+                false
+            ));
+            assert!(!sent(&touch_b));
+            // Clear the ORDERED mark from the queued touch button before testing pen & real mouse.
+            shared.dispatched(&touch_b);
+            shared.unsent_motion.store(false, Ordering::Release);
+
+            let pen_queued = route_for_platform(&shared, &mut pen_m, Instant::now, false);
+            assert_eq!(pen_queued, absolute);
+            assert!(route_for_platform(&shared, &mut pen_b, Instant::now, false));
+            assert!(sent(&pen_b));
+
+            let real_queued = route_for_platform(&shared, &mut real_m, Instant::now, false);
+            assert_eq!(real_queued, absolute);
+            assert!(route_for_platform(
+                &shared,
+                &mut real_b,
+                Instant::now,
+                false
+            ));
+            assert!(sent(&real_b));
+        }
+
+        let expected_move = if absolute {
+            MOUSE_MOVE_ABS
+        } else {
+            MOUSE_MOVE_REL
+        };
+        assert_eq!(
+            remote_packet_kinds(&shared),
+            [
+                expected_move,
+                MOUSE_BUTTON_DOWN,
+                expected_move,
+                MOUSE_BUTTON_DOWN,
+            ],
+            "absolute={absolute}: only pen and real mouse reach the host, never SDL_TOUCH_MOUSEID"
+        );
+    }
+}
+
 fn event(kind: SDL_EventType) -> SDL_Event {
     // SAFETY: SDL_Event is plain data; all zero is a valid value.
     let mut event: SDL_Event = unsafe { std::mem::zeroed() };
@@ -179,6 +267,7 @@ const KEYS: KeyRules = KeyRules {
     system_keys: false,
     right_alt_as_meta: false,
     swap_macos_modifiers: false,
+    command_as_ctrl: false,
 };
 const PRESENTING: Rules = Rules {
     keys: Some(KEYS),
@@ -208,7 +297,7 @@ fn keys_clicks_and_controllers_leave_from_the_filter_only_during_the_present() {
     .expect("A while presenting");
     assert_eq!(
         Some(a),
-        key_input(SDL_SCANCODE_A, SDL_KMOD_NONE, false, false, false),
+        key_input(SDL_SCANCODE_A, SDL_KMOD_NONE, false, false, false, false),
         "mapped as the main loop maps it"
     );
     assert!(direct_click(Some(PRESENTING), (0, 0), true, false, false).is_some());
@@ -323,6 +412,7 @@ fn shortcuts_and_keys_without_a_code_stay_on_the_main_loop() {
             system_keys: true,
             right_alt_as_meta: false,
             swap_macos_modifiers: false,
+            command_as_ctrl: false,
         }),
         ..PRESENTING
     };
@@ -331,7 +421,10 @@ fn shortcuts_and_keys_without_a_code_stay_on_the_main_loop() {
         SDL_SCANCODE_VOLUMEDOWN,
         SDL_SCANCODE_VOLUMEUP,
     ] {
-        assert_eq!(key_input(volume, SDL_KMOD_NONE, true, false, false), None);
+        assert_eq!(
+            key_input(volume, SDL_KMOD_NONE, true, false, false, false),
+            None
+        );
         assert_eq!(
             direct_key(Some(with_system_keys), (0, 0), volume, SDL_KMOD_NONE, true),
             None
@@ -983,7 +1076,7 @@ fn right_alt_chords_match_on_both_edges_during_present_and_in_the_loop() {
             SDL_SCANCODE_TAB,
             SDL_SCANCODE_SPACE,
         ] {
-            let main = key_input(scan, SDL_KMOD_RALT, system_keys, true, false).unwrap();
+            let main = key_input(scan, SDL_KMOD_RALT, system_keys, true, false, false).unwrap();
             assert_eq!(main.modifiers, modifier::META);
             for down in [true, false] {
                 assert_eq!(
@@ -994,12 +1087,53 @@ fn right_alt_chords_match_on_both_edges_during_present_and_in_the_loop() {
         }
         let mixed = SDL_KMOD_RALT | SDL_KMOD_LALT | SDL_KMOD_LCTRL;
         assert_eq!(
-            key_input(SDL_SCANCODE_C, mixed, system_keys, true, false)
+            key_input(SDL_SCANCODE_C, mixed, system_keys, true, false, false)
                 .unwrap()
                 .modifiers,
             modifier::META | modifier::CTRL | modifier::ALT
         );
     }
+}
+
+#[test]
+fn direct_key_maps_macos_command_to_ctrl_while_keeping_raw_stream_hotkeys() {
+    use nightjar_core::input::packets::modifier;
+    let cmd_ctrl = Rules {
+        keys: Some(KeyRules {
+            system_keys: false,
+            right_alt_as_meta: false,
+            swap_macos_modifiers: false,
+            command_as_ctrl: true,
+        }),
+        ..PRESENTING
+    };
+    assert_eq!(
+        direct_key(Some(cmd_ctrl), (0, 0), SDL_SCANCODE_C, SDL_KMOD_LGUI, true),
+        Some(KeyInput {
+            code: 0x43,
+            modifiers: modifier::CTRL,
+            flags: 0,
+        })
+    );
+    assert_eq!(
+        direct_key(
+            Some(cmd_ctrl),
+            (0, 0),
+            SDL_SCANCODE_RGUI,
+            SDL_KMOD_RGUI,
+            false
+        ),
+        Some(KeyInput {
+            code: 0xA3,
+            modifiers: modifier::CTRL,
+            flags: 0,
+        })
+    );
+    let raw_chord = SDL_Keymod(SDL_KMOD_LCTRL.0 | SDL_KMOD_LALT.0 | SDL_KMOD_LSHIFT.0);
+    assert_eq!(
+        direct_key(Some(cmd_ctrl), (0, 0), SDL_SCANCODE_TAB, raw_chord, true),
+        None
+    );
 }
 
 #[test]
@@ -1010,6 +1144,7 @@ fn direct_key_swaps_macos_modifiers_while_keeping_raw_stream_hotkeys() {
             system_keys: true,
             right_alt_as_meta: true,
             swap_macos_modifiers: true,
+            command_as_ctrl: false,
         }),
         ..PRESENTING
     };
@@ -1073,6 +1208,7 @@ fn direct_key_swaps_macos_modifiers_while_keeping_raw_stream_hotkeys() {
             system_keys: false,
             right_alt_as_meta: false,
             swap_macos_modifiers: true,
+            command_as_ctrl: false,
         }),
         ..PRESENTING
     };
@@ -1517,6 +1653,7 @@ fn an_alt_release_waits_for_the_main_loop_while_system_keys_stay_here() {
                 system_keys,
                 right_alt_as_meta: false,
                 swap_macos_modifiers: false,
+                command_as_ctrl: false,
             }),
             ..PRESENTING
         })
@@ -1544,6 +1681,7 @@ fn keys_wait_behind_an_alt_release_left_to_the_main_loop() {
             system_keys: false,
             right_alt_as_meta: false,
             swap_macos_modifiers: false,
+            command_as_ctrl: false,
         }),
         ..PRESENTING
     });
@@ -1632,7 +1770,7 @@ fn keys_clicks_and_the_pointer_leave_during_the_last_wait_before_a_picture() {
     });
     shared.dispatched(&pad);
     let main_loop = TestInput::new();
-    let code = key_input(SDL_SCANCODE_A, none, false, false, false).expect("A has a code");
+    let code = key_input(SDL_SCANCODE_A, none, false, false, false, false).expect("A has a code");
     main_loop.with_input(|q| {
         let _ = q.send_keyboard(0x8000 | code.code, true, code.modifiers, code.flags);
         let _ = q.send_mouse_position(100, 50, 1920, 1080);
@@ -1808,6 +1946,7 @@ fn remote_test_rules(shared: &Shared<TestInput>, pointer: Option<PointerMap>) {
             system_keys: true,
             right_alt_as_meta: false,
             swap_macos_modifiers: false,
+            command_as_ctrl: false,
         }),
         ..Default::default()
     });

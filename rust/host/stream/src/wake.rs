@@ -145,6 +145,24 @@ impl PowerSystem for Windows {
     }
 }
 
+/// Seconds since the signed-in user's last local input at the PC, queried as the signed-in
+/// user when running as SYSTEM (never `GetLastInputInfo` as SYSTEM). Returns `None` if no
+/// user is signed in or the query fails (callers treat `None` as fail-closed / in use).
+#[cfg(not(any(test, feature = "test-support")))]
+pub(crate) fn user_idle_seconds() -> Option<u32> {
+    use butterpollo_win_io::process;
+    if !process::is_system() {
+        return butterpollo_win_io::wake::idle_seconds().ok();
+    }
+    if !process::user_signed_in() {
+        return None;
+    }
+    match idle_helper().ok().map(helper_input) {
+        Some(Input::Idle(duration)) => u32::try_from(duration.as_secs()).ok(),
+        _ => None,
+    }
+}
+
 /// `butterpollo.exe --idle-seconds` in the signed-in user's session, where
 /// `GetLastInputInfo` sees their input; its exit code.
 fn idle_helper() -> Result<u32> {

@@ -443,10 +443,38 @@ fn add_pc_reads_addresses_and_pairing_links() {
         Ok(Entry::Address("192.168.1.20".into(), Some(48123)))
     );
     assert_eq!(parse_entry("[::1]"), Ok(Entry::Address("::1".into(), None)));
+    assert_eq!(
+        parse_entry("https://192.168.1.20:47990"),
+        Ok(Entry::Address("192.168.1.20".into(), None))
+    );
+    assert_eq!(
+        parse_entry("homepc:47990/"),
+        Ok(Entry::Address("homepc".into(), None))
+    );
+    assert_eq!(
+        parse_entry("https://[fe80::1]:47990/devices"),
+        Ok(Entry::Address("fe80::1".into(), None))
+    );
+    assert_eq!(
+        parse_entry("homepc:47989"),
+        Ok(Entry::Address("homepc".into(), Some(47989)))
+    );
+    assert_eq!(
+        parse_entry("http://192.168.1.20:47989/"),
+        Ok(Entry::Address("192.168.1.20".into(), None))
+    );
+    for bad_host in [
+        "not a host",
+        "https://user@192.168.1.20:47990",
+        "ftp://192.168.1.20",
+        "ssh://homepc",
+        "https://192.168.1.20:99999",
+    ] {
+        assert_eq!(parse_entry(bad_host), Err(ADDRESS_INVALID), "{bad_host}");
+    }
     for bad_port in ["pc:port", "pc:0", "[::1]:65536"] {
         assert_eq!(parse_entry(bad_port), Err(PORT_INVALID));
     }
-    assert_eq!(parse_entry("not a host"), Err(ADDRESS_INVALID));
     let invitation = PairingUri {
         host: "192.168.6.2".into(),
         port: 48123,
@@ -514,6 +542,7 @@ fn sleep_spends_the_offered_token_and_the_answer_reaches_the_ui() {
             ask: 1,
             name: "PC".into(),
             confirmed: true,
+            both: false,
             result: Ok(SleepStep::Accepted),
         })
         .unwrap();
@@ -523,10 +552,96 @@ fn sleep_spends_the_offered_token_and_the_answer_reaches_the_ui() {
         events[..],
         [Event::Sleep {
             confirmed: true,
+            both: false,
             result: Ok(SleepStep::Accepted),
             ..
         }]
     ));
+}
+
+#[test]
+fn sleep_both_calls_remote_first_and_local_only_after_acceptance() {
+    use nightjar_core::http::{Error, Refusal};
+    struct TracingPowerHost {
+        trace: std::cell::RefCell<Vec<&'static str>>,
+        reply: fn() -> Result<PowerReply, PowerError>,
+    }
+    impl PowerHost for TracingPowerHost {
+        fn power_capabilities(&self) -> Result<PowerReply, PowerError> {
+            self.trace.borrow_mut().push("remote_caps");
+            Ok(power_reply(200, "", [true, true, true], Some(TOKEN_A)))
+        }
+        fn sleep(&self, token: &str) -> Result<PowerReply, PowerError> {
+            assert_eq!(token, TOKEN_A);
+            self.trace.borrow_mut().push("remote_sleep");
+            (self.reply)()
+        }
+    }
+    let run = |reply: fn() -> Result<PowerReply, PowerError>, local_offer: Option<()>, busy: bool| {
+        let remote = TracingPowerHost {
+            trace: std::cell::RefCell::new(Vec::new()),
+            reply,
+        };
+        let (token, at) = sleep_token(&remote).expect("token");
+        let remote_result = sleep_confirmed(&remote, token, at);
+        let local_step =
+            sleep_both_local_step(true, &remote_result, local_offer, busy, |()| {
+                remote.trace.borrow_mut().push("local_sleep");
+            });
+        (remote.trace.into_inner(), remote_result, local_step)
+    };
+
+    // Accepted: remote called once first, then local called once.
+    let (trace, remote_res, local_step) = run(accepted, Some(()), false);
+    assert_eq!(trace, ["remote_caps", "remote_sleep", "local_sleep"]);
+    assert!(matches!(remote_res, Ok(SleepStep::Accepted)));
+    assert_eq!(local_step, Some(Ok(true)));
+
+    // Denied/refused: local is never called.
+    let refused = || {
+        Err(PowerError::Refused {
+            refusal: Refusal::Conflict,
+            reply: power_reply(409, "Busy", [true, true, false], None),
+        })
+    };
+    let (trace, remote_res, local_step) = run(refused, Some(()), false);
+    assert_eq!(trace, ["remote_caps", "remote_sleep"]);
+    assert_eq!(remote_res.err().as_deref(), Some("Busy"));
+    assert_eq!(local_step, None);
+
+    // Timed out / IO error: local is never called.
+    let timed_out = || {
+        Err(PowerError::Host(Error::Io(
+            std::io::ErrorKind::TimedOut.into(),
+        )))
+    };
+    let (trace, remote_res, local_step) = run(timed_out, Some(()), false);
+    assert_eq!(trace, ["remote_caps", "remote_sleep"]);
+    assert!(remote_res.is_err());
+    assert_eq!(local_step, None);
+
+    // Remote accepted but this computer has no sleep offer: local is never called.
+    let (trace, remote_res, local_step) = run(accepted, None, false);
+    assert_eq!(trace, ["remote_caps", "remote_sleep"]);
+    assert!(matches!(remote_res, Ok(SleepStep::Accepted)));
+    assert!(matches!(local_step, Some(Err(_))));
+
+    // Remote accepted while another local power request is already active: no second call.
+    let (trace, _, local_step) = run(accepted, Some(()), true);
+    assert_eq!(trace, ["remote_caps", "remote_sleep"]);
+    assert_eq!(local_step, Some(Ok(false)));
+
+    // Unconfirmed offer step never triggers local sleep.
+    let mut local_called = false;
+    let step = sleep_both_local_step(
+        false,
+        &Ok(SleepStep::Accepted),
+        Some(()),
+        false,
+        |()| local_called = true,
+    );
+    assert_eq!(step, None);
+    assert!(!local_called);
 }
 
 #[test]

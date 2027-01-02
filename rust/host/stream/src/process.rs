@@ -168,6 +168,9 @@ pub struct RunningApp {
     settings_watch: std::time::Instant,
     /// An app launched before anyone signed in, started once a user does.
     pub deferred: Option<(App, HashMap<String, String>)>,
+    /// The Windows user SID that a deferred launch is bound to, when known: it never runs
+    /// under another Windows user's token.
+    pub deferred_sid: Option<String>,
     deferred_check: std::time::Instant,
     /// The device that came back to it by itself after a Windows session switch, and for whom: it
     /// starts for nobody else ([`crate::session_return`]).
@@ -233,6 +236,9 @@ pub struct RunningApp {
     launcher_only: bool,
     /// The launched game's window first seen, and the brings-back since (issue #131).
     focus: Option<Focus>,
+    /// Detached for an intentional Windows user switch: `Drop`/`stop` leaves the running game,
+    /// its undo commands, and its journaled `game_settings` swap untouched.
+    detached_for_switch: bool,
 }
 /// The processes of this host's user session, among which a running app's
 /// game processes are found: a launcher may run the same program for several
@@ -241,6 +247,12 @@ pub struct RunningApp {
 /// console and launch requests wait on.
 pub use butterpollo_win_io::process::session_processes;
 impl RunningApp {
+    /// Attach a swapped game-settings handle in tests.
+    #[cfg(test)]
+    pub(crate) fn set_settings_swap(&mut self, swap: crate::game_settings::Swap) {
+        self.settings_swap = Some(swap);
+    }
+
     /// Take the place of the placeholder a launch before sign-in left, as the same
     /// session: its generation, and the display the game's stream is on.
     pub fn take_place_of(&mut self, placeholder: &mut RunningApp, owner: String) {
@@ -502,6 +514,7 @@ impl RunningApp {
             connected: false,
             state_events: None,
             deferred: None,
+            deferred_sid: None,
             deferred_check: std::time::Instant::now(),
             returned: None,
             steam: None,
@@ -529,6 +542,7 @@ impl RunningApp {
             game_seen: false,
             launcher_only: only_opens_launchers(app),
             focus: None,
+            detached_for_switch: false,
             exit_timeout: exit_timeout(app, &butterpollo_config::config::Config::default()),
             settings_swap: None,
             settings_watch: std::time::Instant::now(),
@@ -773,9 +787,20 @@ impl RunningApp {
                 .get("launcher-source")
                 .and_then(serde_json::Value::as_str);
             let direct = folder.is_none()
-                && [Source::Local.key(), Source::Rom.key()].contains(&source.unwrap_or_default())
+                && [
+                    Source::Local.key(),
+                    Source::Rom.key(),
+                    Source::Emulator.key(),
+                ]
+                .contains(&source.unwrap_or_default())
                 && matches!(&imported, Some(Launch::Program { program, .. }) if focus::watches_program(program));
-            if direct || (folder.is_some() && source == Some(Source::Rom.key())) {
+            if direct
+                || (folder.is_some()
+                    && matches!(
+                        source,
+                        Some(s) if s == Source::Rom.key() || s == Source::Emulator.key()
+                    ))
+            {
                 Some("")
             } else {
                 folder

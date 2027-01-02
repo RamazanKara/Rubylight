@@ -1,0 +1,762 @@
+# Basics & core host settings (`part = "basics_core"`).
+# Part of the host settings catalog loaded alongside ../settings.toml.
+
+[[setting]]
+key = "sunshine_name"
+search = ["host name", "computer name", "rename pc"]
+part = "basics_core"
+type = "string"
+default = ""
+default_text = "Windows computer name"
+restart = true
+category = "general"
+group = "Name and language"
+label = "PC name"
+description = "Name your devices see. Leave empty to use the Windows computer name."
+control = { kind = "text", placeholder = "This PC's name" }
+
+[[setting]]
+key = "locale"
+part = "basics_core"
+type = "enum"
+default = "en"
+category = "general"
+group = "Name and language"
+label = "Couch menu language"
+description = "Language of the Couch menu you open during a stream."
+validate = { kind = "select" }
+control = { kind = "select", options_ref = "locales" }
+aliases = { match = "dash" }
+
+[[setting]]
+key = "enable_pairing"
+search = ["network access", "add device", "new phone"]
+part = "basics_core"
+type = "bool"
+default = true
+category = "network"
+group = "Pairing"
+label = "Allow pairing"
+description = "Allow new devices to pair with this PC. Already paired devices continue working when turned off."
+control = { kind = "toggle" }
+
+[[setting]]
+key = "pairing_pin_popup"
+part = "basics_core"
+type = "bool"
+default = false
+category = "network"
+group = "Pairing"
+label = "Full-screen pairing PIN prompt"
+description = "Show a full-screen PIN prompt on this PC when a local network device asks to pair, navigable by keyboard, touch, or gamepad."
+details = "Supports keyboard arrows and digits, touch or mouse taps, and XInput gamepads. Never opens for internet pairing requests or during active streams."
+inactive_hint = "Enable Allow pairing to use this setting."
+control = { kind = "toggle" }
+visible_when = { on = "enable_pairing", default = true }
+
+[[setting]]
+key = "system_tray"
+search = ["taskbar icon", "notification area"]
+part = "basics_core"
+type = "bool"
+default = true
+restart = true
+category = "general"
+group = "Tray"
+label = "System tray icon"
+description = "Show a Rubylight icon in the Windows system tray with a quick link to this console."
+control = { kind = "toggle" }
+
+[[setting]]
+key = "hide_tray_controls"
+part = "basics_core"
+type = "bool"
+default = false
+restart = true
+category = "general"
+group = "Tray"
+label = "Hide tray stop controls"
+description = "Hide Disconnect, Restart, and Quit from the tray menu so local users cannot stop Rubylight from the tray."
+inactive_hint = "Enable System tray icon to use this setting."
+control = { kind = "toggle" }
+visible_when = { on = "system_tray", default = true }
+
+[[setting]]
+key = "updates"
+search = ["new version", "upgrade"]
+part = "basics_core"
+type = "enum"
+default = "tell_me"
+category = "general"
+group = "Updates"
+label = "Automatic updates"
+description = "Notify checks for new releases and alerts you. Install automatically downloads and installs verified updates while idle."
+details = "Off disables automatic checks; Check now still works anytime. Automatic installation requires the Windows service and runs after one minute with no active streams or launched apps."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "off", label = "Off" }, { value = "tell_me", label = "Notify only" }, { value = "install", label = "Install automatically" }] }
+rust_accessor = { kind = "enum_ci", method = "updates", ret = "UpdatesMode", variants = [["off", "UpdatesMode::Off"], ["tell_me", "UpdatesMode::TellMe"], ["install", "UpdatesMode::Install"]], doc = "Updates: `off`, `tell_me` (default) or `install`." }
+
+[[setting]]
+key = "update_check_interval"
+part = "basics_core"
+type = "int"
+default = 86400
+category = "general"
+group = "Updates"
+label = "Update check frequency"
+description = "How often to check for new releases, or check once daily at a fixed time."
+details = "Daily mode uses this PC's local clock and runs on the next wake or idle window if missed. Custom intervals are in seconds (minimum 3600)."
+inactive_hint = "Set Automatic updates to Notify only or Install automatically to use this setting."
+validate = { kind = "host" }
+control = { kind = "number", min = 3600, step = 1, unit = "s", presets = [{ value = 3600, label = "Hourly" }, { value = 21600, label = "Every 6 hours" }, { value = 86400, label = "Daily" }, { value = 604800, label = "Weekly" }], daily = { key = "update_check_time", label = "Daily at a set time" } }
+visible_when = { text_neq = "updates", default = "tell_me", value = "off" }
+doc_summary = "How often to check for new releases, or check daily at a set time."
+
+[[setting]]
+key = "update_check_time"
+part = "basics_core"
+type = "string"
+default = ""
+category = "general"
+group = "Updates"
+label = "Daily check time"
+description = "Local time (24-hour clock) for the daily update check when Update check frequency is set to daily."
+part_of = "update_check_interval"
+control = { kind = "text", time = true }
+
+[[setting]]
+key = "notify_pre_releases"
+part = "basics_core"
+type = "bool"
+default = false
+category = "general"
+group = "Updates"
+label = "Beta releases"
+description = "Offers beta releases too, for experienced players. New features and fixes arrive early, with a rough edge now and then."
+control = { kind = "toggle" }
+
+[[setting]]
+key = "stream_tips"
+part = "basics_core"
+type = "bool"
+default = true
+category = "general"
+group = "Stream tips"
+label = "Stream tips"
+description = "When a device keeps losing frames, Home lowers its bitrate on Auto and offers Undo. With a fixed bitrate, you choose whether to apply the tip."
+details = "Measurements stay on this PC. Turning tips off clears their history. Nightjar manages its own tips. A lower bitrate can reduce stutter and soften fine detail."
+control = { kind = "toggle" }
+rust_accessor = { kind = "bool", method = "stream_tips", doc = "Stream tips on the console's start page (`stream_tips`, on unless turned off)." }
+
+[[setting]]
+key = "sleep_after_idle_minutes"
+search = ["power saving", "standby", "turn off pc"]
+part = "basics_core"
+type = "int"
+default = 0
+category = "general"
+group = "Sleep and wake"
+label = "Sleep after idle"
+description = "Put this PC to sleep when nobody has used it for this long. Set up waking it from a device first, or you cannot reach it while it sleeps."
+details = "Custom values range from 5 to 1440 minutes (0 disables). Active streams, web console use, local input, updates, and apps that block sleep reset the timer."
+control = { kind = "number", min = 0, max = 1440, step = 1, unit = "min", presets = [{ value = 0, label = "Never" }, { value = 15, label = "After 15 minutes" }, { value = 30, label = "After 30 minutes" }, { value = 60, label = "After 1 hour" }, { value = 120, label = "After 2 hours" }, { value = 240, label = "After 4 hours" }] }
+doc_summary = "Minutes of inactivity before putting this PC to sleep (0 disables)."
+validate = { kind = "zero_or_range", min = 5, max = 1440, error = "sleep_after_idle_minutes must be 0 (off) or between 5 and 1440" }
+
+[[setting]]
+key = "sleep_while_suspended"
+part = "basics_core"
+type = "bool"
+default = false
+category = "general"
+group = "Sleep and wake"
+label = "Allow sleep while paused"
+description = "Allow idle sleep even while a stream is suspended or a launched app is still running."
+inactive_hint = "Set a time for Sleep after idle to use this setting."
+control = { kind = "toggle" }
+visible_when = { gt = "sleep_after_idle_minutes", default = 0, value = 0 }
+validate = { kind = "bool", error = "sleep_while_suspended must be true or false" }
+
+[[setting]]
+key = "lock_on_last_disconnect"
+search = ["password", "lock screen", "log out"]
+part = "basics_core"
+type = "bool"
+default = false
+category = "general"
+group = "Privacy"
+label = "Lock PC after streaming"
+description = "Lock Windows 10 seconds after the last device disconnects so the PC is not left unlocked."
+details = "Does not lock during active streams, quick reconnects within 10 seconds, or Continue here transfers. You can unlock Windows from the next stream or locally."
+control = { kind = "toggle" }
+
+[[setting]]
+key = "privacy_curtain_mode"
+search = ["black screen on pc", "hide screen", "spying"]
+part = "basics_core"
+type = "enum"
+default = "off"
+override_allowed = true
+category = "general"
+group = "Privacy"
+label = "Physical monitor privacy curtain"
+description = "Cover physical monitors with a black screen or poster while streaming. Overview shows the available shortcut."
+details = "Uses Windows capture exclusion (WDA_EXCLUDEFROMCAPTURE) so Windows Graphics Capture still captures the real desktop and game while people near the PC see only the curtain. Lifts automatically when the stream ends or Rubylight stops."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "off", label = "Off" }, { value = "blank", label = "Black screen" }, { value = "poster", label = "Privacy poster" }] }
+rust_accessor = { kind = "enum_ci", method = "privacy_curtain_mode", ret = "PrivacyCurtainMode", variants = [["off", "PrivacyCurtainMode::Off"], ["blank", "PrivacyCurtainMode::Blank"], ["poster", "PrivacyCurtainMode::Poster"]], doc = "Physical monitor privacy curtain mode: `off` (default), `blank`, or `poster`." }
+
+[[setting]]
+key = "privacy_curtain_required"
+part = "basics_core"
+type = "bool"
+default = false
+override_allowed = true
+category = "general"
+group = "Privacy"
+label = "Require full monitor coverage"
+description = "Start only when the curtain covers every physical monitor. End the stream if coverage is lost for three seconds, including when someone dismisses the curtain at the PC."
+control = { kind = "toggle" }
+rust_accessor = { kind = "bool", method = "privacy_curtain_required", doc = "Require coverage before launch and stop after three seconds of lost coverage." }
+
+[[setting]]
+key = "privacy_curtain_image"
+part = "basics_core"
+type = "string"
+default = ""
+override_allowed = true
+category = "general"
+group = "Privacy"
+label = "Privacy poster image"
+description = "Local PNG, JPEG, or BMP image shown on physical monitors in Privacy poster mode. Falls back to a built-in dark poster if empty or unreadable."
+details = "Must point to a local file on this PC (network shares are rejected for security). Leave empty to show Rubylight's built-in dark privacy screen."
+inactive_hint = "Set Physical monitor privacy curtain to Privacy poster to use this setting."
+control = { kind = "text", placeholder = "C:\\Users\\You\\Pictures\\privacy-poster.png", mono = true, browse = "file" }
+visible_when = { text_eq = "privacy_curtain_mode", default = "off", value = "poster" }
+
+[[setting]]
+key = "min_log_level"
+search = ["debug logs", "bug report"]
+part = "basics_core"
+type = "enum"
+default = "info"
+category = "advanced"
+group = "Logging"
+label = "Log level"
+description = "Detail level written to the Rubylight log. Applies immediately; use Debug when reporting issues."
+details = "Information logs encoder config, display setup, and 5-second timing summaries. Debug adds GPU scheduling, discovery, and probe details; Verbose logs everything."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "verbose", label = "Verbose" }, { value = "debug", label = "Debug" }, { value = "info", label = "Information" }, { value = "warning", label = "Warning" }, { value = "error", label = "Error" }, { value = "none", label = "Off" }] }
+aliases = { match = "case", spellings = { 0 = "verbose", 1 = "debug", 2 = "info", 3 = "warning", 4 = "error", 5 = "error", 6 = "none", trace = "verbose", warn = "warning", fatal = "error", off = "none" } }
+
+[[setting]]
+key = "hardware_metrics"
+search = ["gpu temperature", "cpu usage", "fps counter", "stats"]
+part = "basics_core"
+type = "bool"
+default = true
+category = "general"
+group = "Hardware metrics"
+label = "Hardware metrics"
+description = "Allow streaming clients to display this PC's CPU and GPU load, temperatures, and power in their overlay."
+details = "Sensors are only polled while a client with an active video stream requests metrics. Unsupported sensors are omitted."
+control = { kind = "toggle" }
+rust_accessor = { kind = "bool", method = "hardware_metrics", doc = "Whether paired clients may read hardware metrics during a stream (`hardware_metrics`, on unless turned off)." }
+
+[[setting]]
+key = "hardware_metrics_interval"
+part = "basics_core"
+type = "int"
+default = 1000
+category = "general"
+group = "Hardware metrics"
+label = "Metrics update interval"
+description = "Minimum time between hardware sensor updates sent to clients."
+details = "Custom values range from 500 to 10000 milliseconds (default 1000 ms)."
+inactive_hint = "Enable Hardware metrics to use this setting."
+control = { kind = "number", min = 500, max = 10000, step = 1, unit = "ms", presets = [{ value = 500, label = "Twice a second" }, { value = 1000, label = "Every second" }, { value = 2000, label = "Every 2 seconds" }, { value = 5000, label = "Every 5 seconds" }] }
+visible_when = { on = "hardware_metrics", default = true }
+doc_summary = "Minimum interval between hardware metric updates, from 500 to 10000 ms."
+rust_accessor = { kind = "clamped_int", method = "hardware_metrics_interval", ret = "u64", min = 500, max = 10000, doc = "Shortest interval between hardware metrics readings in ms (clamped to 500..=10000)." }
+validate = { kind = "int_range", min = 500, max = 10000, error = "hardware metrics interval must be between 500 and 10000 milliseconds" }
+
+[[setting]]
+key = "hardware_metrics_selection"
+part = "basics_core"
+type = "list"
+default = []
+category = "general"
+group = "Hardware metrics"
+label = "Metrics filter"
+description = "Limit which hardware sensors are sent. Leave empty to send all supported metrics."
+details = "Accepted identifiers: cpu_usage_percent, gpu_usage_percent, gpu_encoder_percent, gpu_clock_mhz, gpu_memory_clock_mhz, gpu_temperature_c, gpu_hotspot_temperature_c, gpu_memory_temperature_c, gpu_voltage_mv, gpu_fan_rpm, gpu_fan_percent, gpu_power_w, gpu_board_power_w, gpu_vram_used_mb, gpu_vram_usage_percent."
+inactive_hint = "Enable Hardware metrics to use this setting."
+control = { kind = "list", placeholder = "cpu_usage_percent" }
+visible_when = { on = "hardware_metrics", default = true }
+validate = { kind = "hardware_metrics_list" }
+
+[[setting]]
+key = "log_path"
+part = "basics_core"
+type = "string"
+default = ""
+default_text = "The standard log file"
+restart = true
+category = "advanced"
+group = "Logging"
+label = "Log file path"
+description = "File path for the Rubylight log. Relative paths are stored inside the configuration folder."
+control = { kind = "text", placeholder = "Standard log file", mono = true }
+doc_default = "`logs/butterpollo.log`"
+
+[[setting]]
+key = "usb_forwarding"
+search = ["steering wheel", "racing wheel", "flight stick", "usb passthrough"]
+part = "basics_core"
+type = "bool"
+default = false
+category = "input"
+group = "USB devices"
+label = "USB devices"
+description = "Your devices can use a wheel, stick or drive plugged into them on this PC while they stream. Set it up once under Devices."
+details = "Your own paired devices with Keyboard and Mouse may use it; guests and browsers only when you allow it on their page. A device goes back when the stream ends or when you turn this off."
+control = { kind = "toggle" }
+rust_accessor = { kind = "bool", method = "usb_forwarding", doc = "USB devices from paired devices that may use them (`Client::allows_usb`). Off until Set up was pressed once." }
+
+[[setting]]
+key = "usb_max_devices"
+part = "basics_core"
+type = "int"
+default = 8
+category = "input"
+group = "USB devices"
+label = "Max USB devices"
+description = "Maximum number of forwarded USB devices connected to this PC at the same time."
+inactive_hint = "Turn USB devices on to use this setting."
+control = { kind = "number", min = 1, max = 16, step = 1 }
+visible_when = { on = "usb_forwarding", default = false }
+rust_accessor = { kind = "ranged_int", method = "usb_max_devices", ret = "u8", min = 1, max = 16, doc = "How many forwarded USB devices the host takes at once (`usb_max_devices`, 1 to 16, 8 by default)." }
+validate = { kind = "int_range", min = 1, max = 16, error = "usb_max_devices must be between 1 and 16" }
+
+[[setting]]
+key = "usb_network_adapters"
+part = "basics_core"
+type = "bool"
+default = false
+category = "input"
+group = "USB devices"
+label = "Allow USB network adapters"
+description = "A network adapter from another device can redirect this PC's whole internet traffic. Leave it off unless you need one here."
+inactive_hint = "Turn USB devices on to use this setting."
+control = { kind = "toggle" }
+visible_when = { on = "usb_forwarding", default = false }
+rust_accessor = { kind = "bool", method = "usb_network_adapters", doc = "Whether a client's USB network adapter may be attached (`usb_network_adapters`, off by default)." }
+
+[[setting]]
+key = "native_connection"
+part = "basics_core"
+type = "bool"
+default = false
+pending = true
+restart = true
+category = "network"
+group = "Ports and addresses"
+label = "Nightjar's own connection"
+description = "Let Nightjar receive changes while the PC page is open. Leave this off if your network blocks the additional UDP port."
+control = { kind = "toggle" }
+rust_accessor = { kind = "bool", method = "native_connection", doc = "Whether to start Nightjar's own listener once the host supports it." }
+doc_section = "### Network"
+doc_hidden = true
+
+[[setting]]
+key = "port"
+search = ["port conflict", "firewall", "47989"]
+part = "basics_core"
+type = "int"
+default = 47989
+restart = true
+category = "network"
+group = "Ports and addresses"
+label = "Base port"
+description = "Starting network port used by Moonlight and Rubylight services. Change only if another program conflicts; moves this console's port too."
+details = "Uses base-5 and base for Moonlight HTTPS and HTTP, base+1 for this web console, base+2 for browser guests, base+9, +10 and +11 for video, control and audio, base+13 for the microphone, and base+21 to set up streams."
+control = { kind = "number", min = 1029, max = 65514, step = 1 }
+validate = { kind = "int_range", min = 1029, max = 65514, error = "port must be between 1029 and 65514" }
+
+[[setting]]
+key = "address_family"
+part = "basics_core"
+type = "enum"
+default = "ipv4"
+restart = true
+category = "network"
+group = "Ports and addresses"
+label = "IP protocol"
+description = "Choose IPv4 only, IPv6 only, or IPv4 and IPv6. Ignored when a specific Listen address is set."
+details = "With IPv4 only, Play over the internet will not advertise this PC's IPv6 address."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "ipv4", label = "IPv4 only" }, { value = "both", label = "IPv4 and IPv6" }, { value = "ipv6", label = "IPv6 only" }] }
+
+[[setting]]
+key = "bind_address"
+part = "basics_core"
+type = "string"
+default = ""
+restart = true
+category = "network"
+group = "Ports and addresses"
+label = "Listen address"
+description = "Restrict connections and discovery to one local IP address on this PC. Leave empty to listen on all network interfaces."
+details = "Enter a numeric IP address, not a hostname. If the address is not ready at boot, Rubylight waits and retries until it appears."
+control = { kind = "text", placeholder = "All addresses", mono = true }
+
+[[setting]]
+key = "enable_discovery"
+search = ["pc not found", "not showing up", "bonjour"]
+part = "basics_core"
+type = "bool"
+default = true
+restart = true
+category = "network"
+group = "Discovery and internet"
+label = "Local network discovery"
+description = "Broadcast this PC on your local network (mDNS) so clients find it automatically. When off, add this PC by IP address."
+control = { kind = "toggle" }
+
+[[setting]]
+key = "upnp"
+search = ["port forwarding", "router", "open ports"]
+part = "basics_core"
+type = "bool"
+default = false
+restart = true
+category = "network"
+group = "Discovery and internet"
+label = "Automatic port forwarding"
+description = "Opens streaming ports to the internet automatically via your router (UPnP, PCP, or NAT-PMP). Enable only for remote play."
+details = "Requires UPnP, PCP, or NAT-PMP enabled on your router. Port forwards renew while Rubylight runs and clear on exit. If Console access is set to Any network, the console port is forwarded too."
+control = { kind = "toggle" }
+caution_when = { when = { on = "upnp", default = false }, message = "Streaming ports are exposed to the internet while Rubylight runs." }
+doc_summary = "Forward streaming ports automatically through UPnP, PCP, or NAT-PMP for remote play. [Play over the internet](configuration.md#play-over-the-internet)"
+
+[[setting]]
+key = "internet_play"
+search = ["away from home", "remote access", "vpn", "outside network", "port forwarding"]
+part = "basics_core"
+type = "bool"
+default = false
+restart = true
+category = "network"
+group = "Discovery and internet"
+label = "Play over the internet"
+description = "Let paired Nightjar devices connect from outside your home network without manual port forwarding. Rubylight uses public servers to find the way to this PC."
+details = "After the restart, open Nightjar once at home on each device; it learns the way there. Only paired Nightjar devices can decrypt the published connection info after pairing on your home network. Connection order: LAN, IPv6, router port map, then direct hole punch. Symmetric NAT on both sides still requires port forwarding. The STUN and DHT servers it contacts are listed under Privacy in Rubylight's documentation."
+control = { kind = "toggle" }
+doc_summary = "Let paired Nightjar devices connect over the internet without port forwarding using STUN and a public DHT. Requires a restart. [Play over the internet](configuration.md#play-over-the-internet)"
+
+[[setting]]
+key = "internet_play_stun_servers"
+part = "basics_core"
+type = "string"
+default = ""
+default_text = "Moonlight's and Cloudflare's STUN servers"
+restart = true
+category = "network"
+group = "Discovery and internet"
+label = "STUN servers"
+description = "Comma-separated STUN servers (host:port) used to detect this PC's public IP address. Leave empty for the built-in defaults."
+details = "Defaults to stun.moonlight-stream.org:3478 and stun.cloudflare.com:3478."
+control = { kind = "text", placeholder = "stun.moonlight-stream.org:3478, stun.cloudflare.com:3478", mono = true }
+doc_summary = "Comma-separated STUN servers (host:port) for public IP detection. Empty uses built-in defaults. Requires a restart."
+
+[[setting]]
+key = "away_wake_relay"
+search = ["wake up pc", "wake on lan", "turn on pc", "magic packet"]
+part = "basics_core"
+type = "bool"
+default = false
+category = "network"
+group = "Discovery and internet"
+label = "Remote wake relay"
+description = "Allow an always-on Nightjar device on your home network to wake this PC remotely without port forwarding."
+details = "Uses a paired Nightjar device on your LAN with Host control permission to send Wake-on-LAN after verifying signed requests (rate-limited to once per 10 seconds). Unpaired devices lose access within 5 minutes."
+inactive_hint = "Enable Play over the internet to use this setting."
+control = { kind = "toggle" }
+visible_when = { on = "internet_play", default = false }
+rust_accessor = { kind = "bool", method = "away_wake_relay", doc = "Away wake relay (`away_wake_relay`): an always-on paired device on this PC's network wakes it for a device that is away." }
+doc_summary = "Allow an always-on paired Nightjar device on your LAN to wake this PC over the internet. Requires Play over the internet. [Away wake relay](configuration.md#away-wake-relay)"
+
+[[setting]]
+key = "webrtc_server"
+search = ["browser", "smart tv", "samsung tv", "no app"]
+part = "basics_core"
+type = "bool"
+default = false
+restart = true
+category = "network"
+group = "WebRTC"
+label = "WebRTC server"
+description = "Allow local TVs and browsers using the Moonlight WebRTC protocol to connect. Off by default because setup traffic is unencrypted."
+details = "Accepts local network connections only. Connection setup uses unencrypted ws:// on the LAN; pairing still requires approval on the Devices page."
+control = { kind = "toggle" }
+rust_accessor = { kind = "bool", method = "webrtc_server", doc = "The WebRTC server for TV and browser clients (off by default)." }
+
+[[setting]]
+key = "webrtc_port"
+part = "basics_core"
+type = "int"
+default = 8000
+restart = true
+category = "network"
+group = "WebRTC"
+label = "WebRTC signaling port"
+description = "TCP port used by WebRTC clients for connection setup. Discovery always uses UDP 8000."
+details = "If the port is already in use, the WebRTC server does not start and the console logs a warning."
+inactive_hint = "Enable WebRTC server to use this setting."
+control = { kind = "number", min = 1024, max = 65535, step = 1 }
+visible_when = { on = "webrtc_server", default = false }
+rust_accessor = { kind = "ranged_int", method = "webrtc_port", ret = "u16", min = 1024, max = 65535, doc = "The WebRTC signalling port (TCP; discovery always listens on UDP 8000)." }
+validate = { kind = "int_range", min = 1024, max = 65535, error = "webrtc_port must be between 1024 and 65535" }
+
+[[setting]]
+key = "webrtc_media_port"
+part = "basics_core"
+type = "int"
+default = 8001
+restart = true
+category = "network"
+group = "WebRTC"
+label = "WebRTC media port"
+description = "UDP port for WebRTC video, audio, and input. Change only if another program uses it."
+details = "Browser guest streams use the next four consecutive UDP ports."
+inactive_hint = "Enable WebRTC server to use this setting."
+control = { kind = "number", min = 1024, max = 65535, step = 1 }
+visible_when = { on = "webrtc_server", default = false }
+rust_accessor = { kind = "ranged_int", method = "webrtc_media_port", ret = "u16", min = 1024, max = 65535, doc = "The WebRTC media port (UDP)." }
+validate = { kind = "int_range", min = 1024, max = 65535, error = "webrtc_media_port must be between 1024 and 65535" }
+
+[[setting]]
+key = "file_transfer"
+search = ["send files", "copy files", "upload"]
+part = "basics_core"
+type = "bool"
+default = false
+category = "network"
+group = "File transfer"
+label = "File transfer"
+description = "Allow paired devices to upload and download files on this PC. Requires per-device upload or download permission."
+details = "Runs as the signed-in Windows user. Uploads write to a temporary .part file and rename only after completion."
+control = { kind = "toggle" }
+rust_accessor = { kind = "bool", method = "file_transfer", doc = "File transfer from paired devices (off by default)." }
+
+[[setting]]
+key = "file_transfer_dir"
+part = "basics_core"
+type = "string"
+default = ""
+category = "network"
+group = "File transfer"
+label = "File transfer folder"
+description = "Folder used for uploads and downloads. Leave empty to use Downloads\\Rubylight."
+inactive_hint = "Enable File transfer to use this setting."
+control = { kind = "text", placeholder = "Downloads\\Rubylight", mono = true, browse = "directory" }
+visible_when = { on = "file_transfer", default = false }
+rust_accessor = { kind = "opt_path", method = "file_transfer_dir", doc = "The folder transfers use; `None` (empty) is the signed-in user's `Downloads\\Rubylight`." }
+
+[[setting]]
+key = "file_transfer_max_mb"
+part = "basics_core"
+type = "int"
+default = 4096
+category = "network"
+group = "File transfer"
+label = "Max file size"
+description = "Maximum allowed size for uploaded files. Larger uploads are rejected before transfer starts."
+inactive_hint = "Enable File transfer to use this setting."
+control = { kind = "number", min = 1, step = 1, unit = "MiB" }
+visible_when = { on = "file_transfer", default = false }
+rust_accessor = { kind = "mib_bytes", method = "file_transfer_max_bytes", min = 1, max_expr = "i64::MAX / (1024 * 1024)", doc = "The largest upload in bytes (`file_transfer_max_mb`, MiB, 4096 by default)." }
+validate = { kind = "int_range", min = 1, max = 8796093022207, error = "file_transfer_max_mb must be 1 or more" }
+
+[[setting]]
+key = "file_transfer_stream_mbps"
+part = "basics_core"
+type = "int"
+default = 50
+category = "network"
+group = "File transfer"
+label = "Transfer speed limit while streaming"
+description = "Caps combined upload and download speed during active streams so file transfers do not cause stutter. Set to 0 for unlimited speed."
+inactive_hint = "Enable File transfer to use this setting."
+control = { kind = "number", min = 0, step = 1, unit = "Mbit/s" }
+visible_when = { on = "file_transfer", default = false }
+validate = { kind = "int_range", min = 0, max = 9223372036854775807, error = "file_transfer_stream_mbps must be 0 or more" }
+
+[[setting]]
+key = "shared_folders"
+search = ["network drive", "nas", "browse files"]
+part = "basics_core"
+type = "list"
+default = "[]"
+category = "network"
+group = "Shared folders"
+label = "Shared folders"
+description = "PC folders that paired devices can browse and access. Grant access per device on the Devices page."
+details = "Access is restricted to inside each shared folder under the signed-in Windows user and follows the file transfer size and speed limits."
+control = { kind = "folders" }
+doc_default = "none"
+
+[[setting]]
+key = "clipboard_image"
+search = ["copy paste", "screenshot", "shared clipboard", "ctrl v"]
+part = "basics_core"
+type = "bool"
+default = true
+category = "network"
+group = "Clipboard"
+label = "Clipboard images"
+description = "Allow devices with clipboard permission to copy and paste images in addition to text."
+details = "Images are transferred as PNG and placed on the Windows clipboard as both bitmap and PNG."
+control = { kind = "toggle" }
+rust_accessor = { kind = "bool", method = "clipboard_image", doc = "Images on the shared clipboard, besides text (on by default)." }
+
+[[setting]]
+key = "clipboard_image_max_mb"
+part = "basics_core"
+type = "int"
+default = 16
+category = "network"
+group = "Clipboard"
+label = "Max clipboard image size"
+description = "Maximum PNG size allowed for clipboard image sync in either direction."
+inactive_hint = "Enable Clipboard images to use this setting."
+control = { kind = "number", min = 1, max = 64, step = 1, unit = "MiB" }
+visible_when = { on = "clipboard_image", default = true }
+rust_accessor = { kind = "mib_bytes", method = "clipboard_image_max_bytes", min = 1, max = 64, doc = "The largest clipboard image in bytes (`clipboard_image_max_mb`, MiB, 1 to 64, 16 by default)." }
+validate = { kind = "int_range", min = 1, max = 64, error = "clipboard_image_max_mb must be between 1 and 64" }
+
+[[setting]]
+key = "lan_encryption_mode"
+part = "basics_core"
+type = "enum"
+default = 0
+category = "network"
+group = "Streams"
+label = "Local network encryption"
+description = "Encrypts stream traffic on your local network (including a system Tailscale VPN). Off avoids extra CPU work on slower clients; Required blocks unencrypted clients."
+details = "Required rejects clients that cannot encrypt video and audio. Off disables stream encryption on local connections."
+validate = { kind = "int_range", min = 0, max = 2, error = "lan_encryption_mode must be between 0 and 2" }
+control = { kind = "select", options_ref = "encryption" }
+
+[[setting]]
+key = "wan_encryption_mode"
+part = "basics_core"
+type = "enum"
+default = 1
+category = "network"
+group = "Streams"
+label = "Internet encryption"
+description = "Encrypts streams outside your local network. Off sends unencrypted video over the internet; Required blocks clients without encryption."
+details = "When optional, unencrypted clients can connect with a console warning. Play over the internet counts as external; Tailscale counts as local."
+validate = { kind = "int_range", min = 0, max = 2, error = "wan_encryption_mode must be between 0 and 2" }
+control = { kind = "select", options_ref = "encryption" }
+caution_when = { when = { text_eq = "wan_encryption_mode", default = "1", value = "0" }, message = "Stream video is sent over the internet without encryption." }
+
+[[setting]]
+key = "ping_timeout"
+search = ["wifi drops", "connection lost", "disconnects"]
+part = "basics_core"
+type = "int"
+default = 10000
+category = "network"
+group = "Streams"
+label = "Disconnect timeout"
+description = "How long to wait without a response from a client before ending its stream. Longer waits survive brief drops but hold sessions open longer."
+details = "Custom values range from 1000 to 300000 milliseconds."
+validate = { kind = "host" }
+control = { kind = "number", min = 1000, max = 300000, step = 1, unit = "ms", presets = [{ value = 5000, label = "5 seconds" }, { value = 10000, label = "10 seconds" }, { value = 30000, label = "30 seconds" }, { value = 60000, label = "1 minute" }, { value = 300000, label = "5 minutes" }] }
+
+[[setting]]
+key = "dscp_tagging"
+search = ["qos", "router priority", "lag spikes"]
+part = "basics_core"
+type = "bool"
+default = true
+category = "network"
+group = "Streams"
+label = "Prioritize stream traffic (DSCP)"
+description = "Marks local stream packets so supported routers and Wi-Fi prioritize video and audio. Turn off if your router stutters or drops marked packets."
+details = "Applies to local connections only via Windows qWAVE (DSCP 40 for video, DSCP 56 for audio) when requested by the client. Takes effect on the next stream."
+control = { kind = "toggle" }
+
+[[setting]]
+key = "origin_web_ui_allowed"
+search = ["password", "remote access", "open console from phone"]
+part = "basics_core"
+type = "enum"
+default = "lan"
+restart = true
+category = "advanced"
+group = "Console"
+label = "Web console access"
+description = "Controls which networks can open this console and its API. Local network is recommended; Any network exposes the console to the internet."
+details = "Local network includes private LAN addresses and Tailscale (100.64.0.0/10). With Any network and Automatic port forwarding enabled, the console port is forwarded too."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "pc", label = "This PC only" }, { value = "lan", label = "Local network" }, { value = "wan", label = "Any network" }] }
+caution_when = { when = { text_eq = "origin_web_ui_allowed", default = "lan", value = "wan" }, message = "The web console and API are reachable from the internet." }
+
+[[setting]]
+key = "csrf_allowed_origins"
+part = "basics_core"
+type = "list"
+default = []
+category = "advanced"
+group = "Console"
+label = "Trusted web origins"
+description = "Extra web origins allowed to modify settings when accessing this console through a reverse proxy."
+details = "List full scheme and host origins, such as https://stream.example.com."
+control = { kind = "list", placeholder = "https://stream.example.com" }
+
+[[setting]]
+key = "session_token_ttl_seconds"
+part = "basics_core"
+type = "int"
+default = 7200
+category = "advanced"
+group = "Console"
+label = "Sign-in token lifetime"
+description = "How long a console sign-in token lasts before automatic browser renewal."
+details = "Custom values range from 60 to 604800 seconds. Without Keep me signed in, sessions expire after this value or 24 hours, whichever is longer."
+validate = { kind = "host" }
+control = { kind = "number", min = 60, max = 604800, step = 1, unit = "s", presets = [{ value = 3600, label = "1 hour" }, { value = 7200, label = "2 hours" }, { value = 28800, label = "8 hours" }, { value = 86400, label = "1 day" }, { value = 604800, label = "1 week" }] }
+
+[[setting]]
+key = "remember_me_refresh_token_ttl_seconds"
+search = ["password", "stay logged in", "login"]
+part = "basics_core"
+type = "int"
+default = 604800
+category = "advanced"
+group = "Console"
+label = "Remembered sign-in duration"
+description = "How long Keep me signed in stays active in a browser (up to 366 days). Lower on shared PCs."
+details = "Custom values range from 60 to 31622400 seconds."
+validate = { kind = "host" }
+control = { kind = "number", min = 60, max = 31622400, step = 1, unit = "s", presets = [{ value = 86400, label = "1 day" }, { value = 604800, label = "1 week" }, { value = 2592000, label = "30 days" }, { value = 7776000, label = "90 days" }, { value = 31622400, label = "366 days" }] }
+
+[[setting]]
+key = "mcp_allow_requests"
+search = ["ai agent", "claude", "mcp", "troubleshooting", "computer use", "codex"]
+part = "basics_core"
+type = "bool"
+default = false
+override_allowed = false
+restart = false
+advanced = true
+category = "assistant"
+group = "AI assistant"
+label = "Allow requests"
+description = "You decide each time an assistant asks to check a stream or use the PC."
+details = "Leave off unless you use an assistant. Each approval lasts up to one hour. Move the mouse or press a key to take over."
+control = { kind = "toggle" }
+validate = { kind = "bool", error = "mcp_allow_requests must be true or false" }

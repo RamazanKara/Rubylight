@@ -1401,7 +1401,7 @@ fn controller(ticket: &AttachmentTicket) -> (WindowController, FrameStamp) {
 }
 
 fn config(client: &HostClient, ticket: &AttachmentTicket) -> WorkTlsConfig {
-    WorkTlsConfig::new(
+    let mut config = WorkTlsConfig::new(
         "127.0.0.1",
         ticket.work_port,
         client.server_certificate_der().unwrap(),
@@ -1409,7 +1409,11 @@ fn config(client: &HostClient, ticket: &AttachmentTicket) -> WorkTlsConfig {
         &ticket.attachment_token,
         ticket.generation,
         Role::Control,
-    )
+    );
+    // The apps poll and never wait for an answer. These tests wait, and an upload
+    // is flushed to the disk before the host confirms it.
+    config.record_timeout = work_connection::MAX_RECORD_TIME;
+    config
 }
 
 struct Connection {

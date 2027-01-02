@@ -761,6 +761,7 @@ impl Host {
         load: impl FnOnce(&str, &std::path::Path) -> Vec<Webhook>,
     ) {
         debug_assert!(webhook::EVENTS.contains(&event), "{event}");
+        self.hooks.emit(event, data.clone());
         let snapshot_seq = self.webhooks.forget_seq();
         let (raw, name) = {
             let config = self.config.read().unwrap();

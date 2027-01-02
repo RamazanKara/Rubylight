@@ -1,0 +1,454 @@
+# Video stream & pacing host settings (`part = "video_stream"`).
+# Part of the host settings catalog loaded alongside ../settings.toml.
+
+[[setting]]
+key = "stream_preset"
+search = ["video encoder quality", "blurry", "blocky picture", "input lag", "latency"]
+part = "video_stream"
+type = "enum"
+default = "balanced"
+override_allowed = true
+tier = "home"
+category = "video"
+group = "Preset"
+label = "Stream preset"
+description = "Balance delay and picture quality. Your custom settings take priority."
+details = "Balanced is Rubylight's defaults. Lowest latency holds every frame, recovery keyframes included, to one frame's bitrate share, turns off NVENC two-pass and spatial AQ, splits NVENC frames across engines, and keeps one frame in flight. Reference quality removes the recovery-keyframe size limit on AMD and loosens NVENC's VBV to five frames. Work keeps quality presets at defaults and disables the automatic gaming pace-based frame cap for steady desktop text and UI pacing. Each game or device can have its own setting."
+validate = { kind = "host" }
+control = { kind = "select", options_ref = "stream_presets" }
+aliases = { match = "dash" }
+
+[[setting]]
+key = "capture"
+search = ["black picture", "wgc", "desktop duplication"]
+part = "video_stream"
+type = "enum"
+default = "auto"
+override_allowed = true
+category = "encoders"
+group = "Capture"
+label = "Capture method"
+description = "How Rubylight captures frames from Windows. Automatic picks the fastest method for each display."
+details = "Automatic uses Direct driver push on Rubylight virtual displays, Windows Graphics Capture on physical displays, and falls back to Desktop Duplication if WGC stalls on exclusive fullscreen. AMD Direct Capture reads directly from Radeon drivers on connected displays. No method captures driver frame-generation frames."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "idd-push", label = "Direct driver push" }, { value = "ddx", label = "Desktop Duplication" }, { value = "wgc", label = "Windows Graphics Capture" }, { value = "amd", label = "AMD Direct Capture" }] }
+aliases = { match = "case", spellings = { dxgi = "ddx", dda = "ddx" } }
+doc_summary = "Automatic uses direct driver push on virtual displays and WGC on physical monitors (falling back to Desktop Duplication on stalled exclusive fullscreen). AMD Direct Capture (`amd`) reads Radeon output directly."
+
+[[setting]]
+key = "capture_window"
+part = "video_stream"
+type = "enum"
+default = "display"
+override_allowed = true
+category = "encoders"
+group = "Capture"
+label = "Capture target"
+description = "Stream the entire display or only the launched app's window."
+details = "Each game or device can have its own setting. Window mode uses Windows Graphics Capture, preserves aspect ratio, and keeps input on the window. If set to show the display in the background, switching away shows the desktop after ~1 second and returns immediately when refocused."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "display", label = "Entire display" }, { value = "window", label = "App window only" }, { value = "window_focus", label = "App window (display when unfocused)" }] }
+aliases = { match = "case", spellings = { 1 = "window", app = "window", true = "window", on = "window", yes = "window", enabled = "window", focus = "window_focus", 0 = "display", false = "display", off = "display", no = "display", disabled = "display" } }
+doc_summary = "Stream the whole display, only the launched app's window, or the window while focused and the display in the background (`window_focus`). See [The app's window in place of a display](configuration.md#the-apps-window-in-place-of-a-display)."
+
+[[setting]]
+key = "capture_window_closed"
+part = "video_stream"
+type = "enum"
+default = "display"
+override_allowed = true
+category = "encoders"
+group = "Capture"
+label = "When app window closes"
+description = "Choose whether to show the desktop or end the stream if the captured window closes for more than 5 seconds."
+inactive_hint = "Set Capture target to one of the App window choices to use this setting."
+details = "The stream always ends when the app's process exits. If the window reopens, capture resumes automatically."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "display", label = "Show display" }, { value = "end", label = "End stream" }] }
+aliases = { match = "case", spellings = { stop = "end", quit = "end" } }
+visible_when = { ref = "streamsWindow" }
+doc_summary = "Action when a captured app window closes for more than 5 seconds. The stream always ends when the process exits."
+
+[[setting]]
+key = "capture_window_frame"
+part = "video_stream"
+type = "enum"
+default = "full"
+override_allowed = true
+category = "encoders"
+group = "Capture"
+label = "Window capture area"
+description = "Capture the full window or crop out the title bar and borders. Games that draw custom title bars keep them."
+inactive_hint = "Set Capture target to one of the App window choices to use this setting."
+details = "Use Full window unless you play in windowed mode and want only the game area."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "full", label = "Full window" }, { value = "client", label = "Content only (no borders)" }] }
+aliases = { match = "case", spellings = { content = "client", cropped = "client" } }
+visible_when = { ref = "streamsWindow" }
+doc_summary = "Capture the full window including borders, or only the inner client content."
+
+[[setting]]
+key = "capture_window_exe"
+part = "video_stream"
+type = "string"
+default = ""
+override_allowed = true
+advanced = true
+category = "encoders"
+group = "Capture"
+label = "Target executable"
+description = "Restrict window capture to a specific executable name (such as game.exe). Leave empty to match any window launched by the app."
+inactive_hint = "Set Capture target to one of the App window choices to use this setting."
+control = { kind = "text", placeholder = "game.exe", mono = true }
+visible_when = { ref = "streamsWindow" }
+
+[[setting]]
+key = "capture_window_title"
+part = "video_stream"
+type = "string"
+default = ""
+override_allowed = true
+advanced = true
+category = "encoders"
+group = "Capture"
+label = "Window title filter"
+description = "Restrict window capture to windows whose title contains this text (case-insensitive). Leave empty to match any title."
+inactive_hint = "Set Capture target to one of the App window choices to use this setting."
+control = { kind = "text" }
+visible_when = { ref = "streamsWindow" }
+
+[[setting]]
+key = "hevc_mode"
+search = ["h265", "codec"]
+part = "video_stream"
+type = "enum"
+default = 0
+override_allowed = true
+restart = true
+category = "encoders"
+group = "Codecs"
+label = "HEVC (H.265) codec"
+description = "Allow clients to stream with HEVC (H.265) and HDR over HEVC when your GPU supports them."
+details = "Profiles that fail the startup GPU probe are never advertised. Off disables HEVC completely. Turning it off for one device or game applies from its next stream, without a restart."
+control = { kind = "select", options = [{ value = "0", label = "Enabled" }, { value = "1", label = "Off" }] }
+aliases = { spellings = { "2" = "0", "3" = "0" } }
+validate = { kind = "int_range", min = 0, max = 3, error = "hevc_mode must be between 0 and 3" }
+
+[[setting]]
+key = "av1_mode"
+search = ["codec"]
+part = "video_stream"
+type = "enum"
+default = 0
+override_allowed = true
+restart = true
+category = "encoders"
+group = "Codecs"
+label = "AV1 codec"
+description = "Allow clients to stream with AV1 and HDR over AV1 when your GPU supports them."
+details = "Profiles that fail the startup GPU probe are never advertised. Off disables AV1 completely. Turning it off for one device or game applies from its next stream, without a restart."
+control = { kind = "select", options = [{ value = "0", label = "Enabled" }, { value = "1", label = "Off" }] }
+aliases = { spellings = { "2" = "0", "3" = "0" } }
+validate = { kind = "int_range", min = 0, max = 3, error = "av1_mode must be between 0 and 3" }
+
+[[setting]]
+key = "rtx_video"
+search = ["sharpen image", "upscaling", "super resolution"]
+part = "video_stream"
+type = "bool"
+default = false
+override_allowed = true
+category = "video"
+group = "RTX Video enhancement"
+label = "RTX Video enhancement"
+description = "Sharpens and cleans up the stream picture with NVIDIA RTX Video before encoding. Adds delay to every picture, more at higher resolutions, and loads the graphics card."
+details = "Supports SDR and 16-bit HDR captures (not 10-bit capture) at native stream resolution. RTX HDR takes priority when both are active on an SDR game."
+inactive_hint = "Requires NVIDIA components (Settings › Picture › Integrations) and a supported NVIDIA GPU driver."
+control = { kind = "toggle" }
+visible_when = { ref = "rtxVideo" }
+host_gated = "nvidia"
+host_reason = "rtx_video"
+doc_summary = "Sharpen and enhance stream video before encoding using NVIDIA RTX Video. Adds delay to every picture, more at higher resolutions."
+
+[[setting]]
+key = "rtx_video_intensity"
+part = "video_stream"
+type = "int"
+default = 100
+override_allowed = true
+category = "video"
+group = "RTX Video enhancement"
+label = "Enhancement strength"
+description = "NVIDIA RTX Video quality tier. Higher levels clean up compression and sharpen more at higher GPU load; Off leaves pictures unchanged."
+details = "NVIDIA RTX Video supports four discrete quality tiers (Levels 1 to 4). Earlier saved 0-100 values map directly to their tier (1-25, 26-50, 51-75, 76-100)."
+inactive_hint = "Turn on RTX Video."
+validate = { kind = "int_range", min = 0, max = 100, error = "rtx_video_intensity must be between 0 and 100" }
+control = { kind = "select", options = [{ value = "0", label = "Off" }, { value = "25", label = "Level 1 (Low)" }, { value = "50", label = "Level 2 (Medium)" }, { value = "75", label = "Level 3 (High)" }, { value = "100", label = "Level 4 (Ultra)" }] }
+visible_when = { all = [{ ref = "rtxVideo" }, { on = "rtx_video", default = false }] }
+caution_when = { ref = "rtxVideoZeroIntensityCaution" }
+host_gated = "nvidia"
+host_reason = "rtx_video"
+
+[[setting]]
+key = "rtx_video_scale"
+part = "video_stream"
+type = "int"
+default = 100
+override_allowed = true
+category = "video"
+group = "RTX Video enhancement"
+label = "Processing scale"
+description = "Percentage of stream resolution processed by RTX Video (50 to 100%). Lower values reduce the delay and GPU load while preserving native sharpness."
+details = "Values below 100% run the model on a downsampled proxy and apply only the enhancement residual back onto the native SDR or FP16 HDR picture. Snaps to 5% steps."
+inactive_hint = "Choose an enhancement strength above Off."
+validate = { kind = "int_range", min = 50, max = 100, error = "rtx_video_scale must be between 50 and 100" }
+control = { kind = "number", min = 50, max = 100, step = 5, unit = "%" }
+visible_when = { all = [{ ref = "rtxVideo" }, { on = "rtx_video", default = false }, { gt = "rtx_video_intensity", default = 100, value = 0 }] }
+host_gated = "nvidia"
+host_reason = "rtx_video"
+
+[[setting]]
+key = "prefer_sdr_10bit"
+search = ["banding", "gradient", "stripes in the sky", "10 bit"]
+part = "video_stream"
+type = "bool"
+default = false
+category = "hdr"
+group = "HDR"
+label = "Prefer 10-bit SDR over HDR"
+description = "When a client requests HDR, send 10-bit SDR instead for smoother gradients without enabling HDR mode."
+details = "Ignored while RTX HDR is active. Each game or device can have its own setting."
+control = { kind = "toggle" }
+
+[[setting]]
+key = "hdr_dynamic_metadata"
+part = "video_stream"
+type = "bool"
+default = true
+override_allowed = true
+category = "hdr"
+group = "HDR"
+label = "HDR dynamic metadata"
+description = "Embed per-scene HDR10+ brightness metadata so compatible HDR displays tone-map more accurately. Turn off if brightness flickers."
+details = "Unsupported displays ignore it. Sent in HEVC and AV1 streams; HEVC streams also carry HDR Vivid (CUVA 005.1) metadata. Moonlight drops them from HEVC before the decoder; Nightjar keeps them. Packed 4:4:4 streams carry HDR10+ for devices that ask for it."
+control = { kind = "toggle" }
+rust_accessor = { kind = "bool", method = "hdr_dynamic_metadata", doc = "HDR10+ and HDR Vivid dynamic metadata in HDR streams (`hdr_dynamic_metadata`, on by default)." }
+
+[[setting]]
+key = "hdr_sdr_tone_map"
+search = ["washed out colors", "too bright", "grey picture"]
+part = "video_stream"
+type = "bool"
+default = false
+override_allowed = true
+category = "hdr"
+group = "HDR"
+label = "HDR-to-SDR tone mapping"
+description = "Preserve bright HDR highlights when streaming an HDR desktop to an SDR device. Makes whites slightly dimmer and adds minor GPU load."
+details = "Applies ITU-R BT.2446-1 Method B based on the display peak brightness (400-2000 nits, default 1000). Affects SDR streams of HDR desktops only. Takes effect on the next stream."
+control = { kind = "toggle" }
+rust_accessor = { kind = "bool", method = "hdr_sdr_tone_map", doc = "BT.2446 Method B for SDR streams of an HDR desktop (`hdr_sdr_tone_map`, off by default)." }
+
+[[setting]]
+key = "hdr_picture"
+part = "video_stream"
+type = "enum"
+default = "windows"
+override_allowed = true
+category = "hdr"
+group = "HDR"
+label = "HDR picture"
+description = "Read as HDR10 fixes washed-out colors in older games that turn HDR on through the graphics card instead of Windows. Wrong for every other game, so set it for that game only."
+details = "For games on a real HDR display with Windows HDR on, such as Elden Ring, Sekiro, Armored Core VI, the Resident Evil 2 and 3 remakes and Atomfall. Changes only the game's own fullscreen picture, not the desktop or a launcher. Set it once HDR is on in the game: with HDR off there, the picture is far too bright."
+control = { kind = "select", options = [{ value = "windows", label = "As Windows reports it" }, { value = "hdr10", label = "Read as HDR10" }] }
+caution_when = { when = { read_eq = "hdr_picture", default = "windows", value = "hdr10" }, message = "Games that use Windows HDR look far too bright with this. Set it for one game in the library instead." }
+doc_summary = "How to read a game's HDR picture: `windows` (as Windows reports it) or `hdr10` (as HDR10, for games that turn HDR on through the graphics card)."
+validate = { kind = "select" }
+
+[[setting]]
+key = "frame_pacing"
+search = ["vsync", "stutter", "judder", "input lag", "latency"]
+part = "video_stream"
+type = "enum"
+default = "arrival"
+category = "video"
+group = "Frame pacing"
+label = "Frame pacing"
+description = "On arrival encodes each frame immediately for lowest latency. Fixed grid encodes on a fixed timer, which adds delay."
+details = "On arrival still caps encoding to the stream's frame rate. Ignored during Variable Refresh Rate (VRR) streams. Reconnect to apply."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "arrival", label = "On arrival (lowest latency)" }, { value = "grid", label = "Fixed grid" }] }
+aliases = { match = "case", spellings = { fixed = "grid" } }
+caution_when = { when = { read_eq = "frame_pacing", default = "arrival", value = "grid" }, message = "Adds latency because frames wait for the next timer slot." }
+
+[[setting]]
+key = "phase_lock"
+part = "video_stream"
+type = "bool"
+default = true
+override_allowed = true
+category = "video"
+group = "Frame pacing"
+label = "Display phase lock"
+description = "Sync host capture timing to the client's display refresh so frames arrive right before scanout. Turn off if a client's refresh is unstable."
+details = "Uses client phase-lock reports when stream frame rate evenly divides the client refresh rate. Ignored for VRR streams and unsupported clients."
+control = { kind = "toggle" }
+rust_accessor = { kind = "bool", method = "phase_lock", doc = "Whether phase lock (0x5530) aligns captures to the client's display refresh (`phase_lock`, on by default)." }
+validate = { kind = "bool", error = "phase_lock must be true or false" }
+
+[[setting]]
+key = "minimum_fps_target"
+part = "video_stream"
+type = "int"
+default = ""
+default_text = "Automatic"
+override_allowed = true
+category = "video"
+group = "Frame pacing"
+label = "Constant frame rate"
+search = ["constant fps", "lock fps", "steady", "static screen"]
+description = "Constant repeats pictures at the stream’s frame rate, even in slower games. It uses more bandwidth and power."
+details = "Automatic slows to 2 fps on a still screen. With VRR it starts at up to 48 fps and Desktop stays there. Custom sets the rate for still pictures only."
+validate = { kind = "host" }
+control = { kind = "number", min = 0, max = 1000, step = 0.1, unit = "fps", presets = [{ value = -1, label = "Constant" }] }
+doc_default = "Automatic"
+
+[[setting]]
+key = "max_bitrate"
+search = ["blocky picture", "bandwidth", "mbps", "data usage"]
+part = "video_stream"
+type = "int"
+default = 0
+default_text = "No limit"
+override_allowed = true
+category = "video"
+group = "Bitrate and network"
+label = "Maximum bitrate"
+description = "Set a limit in Mbps or use 0 to let each device choose."
+control = { kind = "number", min = 0, step = 0.001, unit = "Mbps" }
+validate = { kind = "int_range", min = 0, max = 9223372036854775807, error = "max_bitrate must be 0 or more" }
+
+[[setting]]
+key = "fec_percentage"
+search = ["packet loss", "glitches", "artifacts", "lost packets"]
+part = "video_stream"
+type = "int"
+default = 20
+default_text = "Automatic"
+override_allowed = true
+category = "video"
+group = "Bitrate and network"
+label = "Error correction (FEC)"
+description = "Extra recovery data sent to repair lost network packets. Higher values handle packet loss better but reduce video quality at the same bitrate."
+details = "Percentage of each frame's video packets sent as recovery data instead of picture. While nothing is chosen here, a device on the same wired network starts at 10%, and pictures that repair a loss keep 20%. Applies to every codec, PyroWave included. The host-wide limit is 80%: above it the encoder's share of the bitrate would leave too little picture, so saves above 80% are refused. Clients like Nightjar can request up to 50% for one stream."
+control = { kind = "number", min = 0, max = 80, step = 1, unit = "%" }
+validate = { kind = "int_range", min = 0, max = 80, error = "fec_percentage must be between 0 and 80" }
+
+[[setting]]
+key = "packet_pacing"
+search = ["lag spikes", "bufferbloat", "stutter"]
+part = "video_stream"
+type = "string"
+default = "auto"
+override_allowed = true
+advanced = true
+category = "video"
+group = "Bitrate and network"
+label = "Packet pacing"
+description = "Controls how evenly video packets are spaced on the network. Set a fixed Mbps limit only for networks that drop traffic bursts."
+details = "Automatic enables adaptive pacing on Wi-Fi/cellular clients (H.264/HEVC/AV1) and route pacing on wired links. Always uses adaptive pacing for all streams including PyroWave. Slower on Wi-Fi only sends at up to three times the bitrate over Wi-Fi and at full speed over a cable. Off sends every picture as fast as the network ports carry it, over Wi-Fi too, which can lose pictures on a weak connection. A numeric value in Mbps sets a fixed pacing cap. Reconnect to apply."
+control = { kind = "text", placeholder = "120 Mbps", presets = [{ value = "auto", label = "Automatic (adaptive for Wi-Fi devices)" }, { value = "always", label = "Always adaptive" }, { value = "off", label = "Slower on Wi-Fi only" }, { value = "none", label = "Off" }] }
+
+[[setting]]
+key = "bitrate_adaptation"
+search = ["adaptive bitrate", "automatic bitrate", "dynamic bitrate", "unstable wifi", "lag spikes"]
+part = "video_stream"
+type = "enum"
+default = "on"
+override_allowed = true
+tier = "home"
+category = "video"
+group = "Bitrate and network"
+label = "Bitrate"
+description = "Auto lowers bitrate when pictures are lost and restores it when the connection settles."
+details = "Auto also responds to rising delay if you choose Favor low delay and use a compatible device. Keep requested bitrate can cause stutter on weak connections. If the device manages bitrate, its choice takes priority. Changes apply on the next connection."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "off", label = "Keep requested bitrate" }, { value = "on", label = "Auto" }, { value = "delay", label = "Auto · Favor low delay" }] }
+doc_default = "`on`"
+doc_summary = "Automatically lowers bitrate on congestion and restores it when stable: `off`, `on` (packet loss), or `delay` (packet loss + rising latency). See [Adaptive bitrate](configuration.md#adaptive-bitrate)."
+rust_accessor = { kind = "enum_ci", method = "bitrate_adaptation", ret = "BitrateAdaptation", variants = [["off", "BitrateAdaptation::Off"], ["on", "BitrateAdaptation::On"], ["delay", "BitrateAdaptation::Delay"]], doc = "Adaptive bitrate: `off`, `on` (default) or `delay`." }
+
+[[setting]]
+key = "dvr_enabled"
+search = ["record gameplay", "shadowplay", "recording", "save clip"]
+part = "video_stream"
+type = "bool"
+default = false
+category = "video"
+group = "Stream DVR and clips"
+label = "Instant replay & clips"
+description = "Keep the last moments of a stream in memory so you can save them as a clip, or record from now on."
+details = "Inserts a keyframe every 4 seconds. Saves MP4 clips (H.264/HEVC/AV1 + Opus) on a background thread without slowing the stream. Unavailable for PyroWave or passthrough audio."
+control = { kind = "toggle" }
+rust_accessor = { kind = "bool", method = "dvr_enabled", doc = "Stream DVR: keep a replay buffer and save clips (`dvr_enabled`, off by default)." }
+
+[[setting]]
+key = "dvr_ring_seconds"
+part = "video_stream"
+type = "enum"
+default = 60
+category = "video"
+group = "Stream DVR and clips"
+label = "Replay buffer length"
+description = "Seconds of recent gameplay kept in RAM for Instant replay (subject to Replay buffer memory limit). Use 30 seconds on PCs with 16 GB RAM or less."
+details = "Very high bitrates may fit fewer seconds inside the configured memory limit."
+inactive_hint = "Enable Instant replay & clips to use this setting."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "30", label = "30 seconds" }, { value = "60", label = "60 seconds" }, { value = "90", label = "90 seconds" }, { value = "120", label = "120 seconds" }] }
+visible_when = { on = "dvr_enabled", default = false }
+rust_accessor = { kind = "set_int", method = "dvr_ring_seconds", ret = "u16", allowed = [30, 60, 90, 120], doc = "`dvr_ring_seconds`: 30, 60 (the default), 90 or 120 seconds of replay buffer." }
+
+[[setting]]
+key = "dvr_max_ram_mb"
+part = "video_stream"
+type = "int"
+default = 512
+advanced = true
+category = "video"
+group = "Stream DVR and clips"
+label = "Replay buffer memory limit"
+description = "Maximum RAM reserved for the instant replay buffer (128 to 2048 MiB). Raise for longer replays at high 4K bitrates."
+inactive_hint = "Enable Instant replay & clips to use this setting."
+control = { kind = "number", min = 128, max = 2048, step = 64, unit = "MiB" }
+visible_when = { on = "dvr_enabled", default = false }
+rust_accessor = { kind = "clamped_int", method = "dvr_max_ram_mb", ret = "u32", min = 128, max = 2048, doc = "The replay buffer's memory ceiling in MiB (`dvr_max_ram_mb`, clamped to 128..=2048, 512 by default)." }
+validate = { kind = "int_range", min = 128, max = 2048, error = "dvr_max_ram_mb must be between 128 and 2048" }
+
+[[setting]]
+key = "dvr_quota_gb"
+part = "video_stream"
+type = "int"
+default = 20
+category = "video"
+group = "Stream DVR and clips"
+label = "Clips storage limit"
+description = "Maximum disk space for saved clips. When full, the oldest replay clips are deleted while manual recordings are kept."
+inactive_hint = "Enable Instant replay & clips to use this setting."
+validate = { kind = "int_range", min = 5, max = 500, error = "dvr_quota_gb must be between 5 and 500" }
+control = { kind = "number", min = 5, max = 500, step = 1, unit = "GiB" }
+visible_when = { on = "dvr_enabled", default = false }
+rust_accessor = { kind = "ranged_int", method = "dvr_quota_gb", ret = "u32", min = 5, max = 500, doc = "The clips quota in GiB (`dvr_quota_gb`, 5 to 500, 20 by default)." }
+
+[[setting]]
+key = "dvr_directory"
+part = "video_stream"
+type = "string"
+default = ""
+category = "video"
+group = "Stream DVR and clips"
+label = "Clips folder"
+description = "Folder where saved clips and recordings are stored. Leave empty for the default clips folder next to Rubylight's config."
+inactive_hint = "Enable Instant replay & clips to use this setting."
+control = { kind = "text", placeholder = "clips", mono = true, browse = "directory" }
+visible_when = { on = "dvr_enabled", default = false }
+rust_accessor = { kind = "opt_path", method = "dvr_directory", doc = "The clips folder; `None` (empty) is `clips` in the configuration folder." }

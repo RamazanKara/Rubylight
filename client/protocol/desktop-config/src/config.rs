@@ -4,7 +4,9 @@
 
 mod art;
 pub mod backup;
-mod defaults_gen;
+mod defaults_gen {
+    include!(concat!(env!("OUT_DIR"), "/defaults_gen.rs"));
+}
 mod enums;
 mod files;
 mod host;
@@ -136,6 +138,10 @@ pub struct Settings {
     /// Wayland; Fastest (`false`) presents immediately (`IMMEDIATE` on Wayland, async flips on
     /// KMS, no scan-wait on Windows) for lowest latency and may tear.
     pub vrr_tear_free: bool,
+    /// macOS on Apple silicon, with Variable refresh rate on: keep one processor core lightly
+    /// awake while a Real VRR stream presents pictures, so they reach the display on time. Off by
+    /// default, and rests on battery or when the Mac gets hot. `NIGHTJAR_MAC_AWAKE` overrides it.
+    pub mac_vrr_awake_core: bool,
     /// Without VRR: wait for the display's refresh (no tearing).
     pub vsync: bool,
     /// Without VRR: how pictures wait for the display (Android's `frame_pacing`).
@@ -184,6 +190,10 @@ pub struct Settings {
     /// trackpad swipes to the PC. Never takes effect without a compatible PC.
     pub exclusive_trackpad: bool,
     pub right_alt_as_meta: bool,
+    /// macOS only: what the Command key sends during a stream (`Default`: Windows key when Send
+    /// system keys is on, otherwise stays with this Mac; `Ctrl`: Ctrl so copy, paste and undo match
+    /// macOS habits).
+    pub macos_command_key: MacCommandKey,
     /// macOS only: swap Command (`LGUI`/`RGUI`) with Alt (`LALT`/`RALT`) so Command sends Alt and
     /// Option sends the Windows key (when Send system keys is enabled).
     pub swap_macos_modifiers: bool,
@@ -290,6 +300,9 @@ pub struct Settings {
     pub mic_gain: u32,
     /// Preferred SDL recording device name; empty uses the OS default microphone.
     pub mic_input_device: String,
+    /// macOS only: 1-based input channel on a multi-input microphone, or `0` for Automatic
+    /// (which excludes inputs labelled as loopback).
+    pub mic_input_channel: u32,
     /// "Noise suppression" on the microphone (Android's `checkbox_mic_noise_suppression`):
     /// WebRTC's noise suppressor before Opus (`stream::mic_dsp`), or the Windows voice DSP's own
     /// with echo cancellation. On by default, as on Android and as that DSP already runs it.
@@ -835,6 +848,8 @@ pub(super) mod labels {
     pub const WORK_SHORTCUT_SMART: &str = en("Smart");
     pub const WORK_SHORTCUT_LOCAL: &str = en("Local");
     pub const WORK_SHORTCUT_REMOTE: &str = en("Remote");
+    pub const WINDOWS_KEY: &str = en("Windows key");
+    pub const CTRL: &str = en("Ctrl");
 }
 
 #[cfg(test)]

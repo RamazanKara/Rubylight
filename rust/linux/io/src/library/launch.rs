@@ -96,6 +96,7 @@ pub(crate) fn command(action: &Launch, contained: bool) -> Result<(PathBuf, Vec<
                 "heroic" => "com.heroicgameslauncher.hgl",
                 "lutris" => "net.lutris.Lutris",
                 "bottles" => "com.usebottles.bottles",
+                "itch" => "io.itch.itch",
                 _ => anyhow::bail!("The {scheme} launcher is unavailable on Linux."),
             };
             // The launcher itself where it is installed: a desktop without a handler for its

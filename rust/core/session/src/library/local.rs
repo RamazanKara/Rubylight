@@ -1,6 +1,6 @@
 //! Local game folder executable heuristics and final library scan deduplication.
 use super::{Game, Launch, Source, containing_folders, file_name_of, folder_key, name_key};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
 /// A program below a game folder: its path relative to the folder, and its size.
@@ -173,16 +173,76 @@ pub fn local(folder: &Path, programs: &[Program]) -> Option<Game> {
     Some(game)
 }
 
-/// The scan's games once every source is read, sorted by name: one per launcher and id,
-/// and no game-folder entry for a folder a launcher already lists or one that holds a
-/// launcher's games (a library, not a game). A launcher's folder that holds game folders
-/// (a record pointing at `D:\Games`) hides none of them.
+/// Extract the normalized ROM file key from either `Source::Rom` (`<profile>:<path>`) or
+/// `Source::Emulator` (`rom:<canonical path>`).
+fn rom_target_key(game: &Game) -> Option<String> {
+    match game.source {
+        Source::Rom => {
+            let (_, path) = game.id.split_once(':')?;
+            (!path.is_empty()).then(|| folder_key(path))
+        }
+        Source::Emulator => {
+            let path = game.id.strip_prefix("rom:")?;
+            (!path.is_empty()).then(|| folder_key(path))
+        }
+        _ => None,
+    }
+}
+
+/// Merge metadata from `other` into `kept` without ever changing `kept.id` or `kept.source`.
+/// When both entries belong to `Source::Emulator`, prefer a deterministic launch command so
+/// discovery order cannot flip the launch target.
+fn merge_duplicate(kept: &mut Game, other: Game) {
+    if kept.cover.is_none() {
+        kept.cover = other.cover;
+    }
+    if kept.cover_url.is_none() {
+        kept.cover_url = other.cover_url;
+    }
+    kept.playtime_minutes = match (kept.playtime_minutes, other.playtime_minutes) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    };
+    kept.last_played = match (kept.last_played, other.last_played) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    };
+    // Existing library_rom_profiles entries always keep their own launch command.
+    if kept.source != Source::Emulator {
+        return;
+    }
+    let replace_launch = match (&kept.launch, &other.launch) {
+        (None, Some(_)) => true,
+        (Some(a), Some(b)) => b.command() < a.command(),
+        _ => false,
+    };
+    if replace_launch {
+        kept.launch = other.launch;
+        kept.unavailable_reason = other.unavailable_reason;
+        kept.working_dir = other.working_dir;
+    }
+}
+
+/// The scan's games once every source is read, sorted by name:
+/// - one entry per `(source, id)`
+/// - `Source::Emulator` entries sharing a `rom:<canonical path>` ID merge without ever
+///   changing the ID, and yield to an existing `Source::Rom` entry for the same file
+/// - the ancestor-folder filter drops only unprefixed `Source::Local` folder-scan games whose
+///   folder holds another launcher's game (never prefixed catalogues or `Source::Emulator`).
 pub fn finish(mut games: Vec<Game>) -> Vec<Game> {
     let mut seen = HashSet::with_capacity(games.len());
-    games.retain(|game| seen.insert((game.source, game.id.clone())));
-    if games.iter().any(|game| game.source == Source::Local) {
+    games.retain(|game| {
+        game.source == Source::Emulator || seen.insert((game.source, game.id.clone()))
+    });
+    if games
+        .iter()
+        .any(|game| game.source == Source::Local && !super::is_prefixed_local(&game.id))
+    {
         let mut launcher_folders = HashSet::new();
-        for game in games.iter().filter(|game| game.source != Source::Local) {
+        for game in games
+            .iter()
+            .filter(|game| !matches!(game.source, Source::Local | Source::Emulator))
+        {
             let path = folder_key(&game.install_dir);
             for folder in containing_folders(&path) {
                 if !launcher_folders.contains(folder) {
@@ -192,9 +252,234 @@ pub fn finish(mut games: Vec<Game>) -> Vec<Game> {
         }
         games.retain(|game| {
             game.source != Source::Local
+                || super::is_prefixed_local(&game.id)
                 || !launcher_folders.contains(&folder_key(&game.install_dir))
         });
     }
-    games.sort_by_cached_key(|game| (game.name.to_lowercase(), game.source, game.id.clone()));
-    games
+
+    // Place Source::Rom before Source::Emulator so library_rom_profiles always wins on merge.
+    let mut merged: Vec<Game> = Vec::with_capacity(games.len());
+    let mut by_rom: HashMap<String, usize> = HashMap::new();
+    let (rom_games, rest): (Vec<_>, Vec<_>) = games
+        .into_iter()
+        .partition(|game| game.source == Source::Rom);
+    for game in rom_games {
+        if let Some(key) = rom_target_key(&game) {
+            by_rom.entry(key).or_insert(merged.len());
+        }
+        merged.push(game);
+    }
+    for game in rest {
+        if game.source == Source::Emulator
+            && let Some(key) = rom_target_key(&game)
+        {
+            if let Some(&idx) = by_rom.get(&key) {
+                merge_duplicate(&mut merged[idx], game);
+                continue;
+            }
+            by_rom.insert(key, merged.len());
+        }
+        merged.push(game);
+    }
+    merged.sort_by_cached_key(|game| (game.name.to_lowercase(), game.source, game.id.clone()));
+    merged
+}
+
+#[cfg(test)]
+mod dedup_tests {
+    use super::*;
+    use crate::library::import;
+    use serde_json::json;
+    use std::path::Path;
+
+    fn emu_entry(
+        rom: &Path,
+        program: &str,
+        cover: Option<&str>,
+        mins: Option<u64>,
+        ts: Option<u64>,
+    ) -> Game {
+        let mut g = Game::new(
+            Source::Emulator,
+            super::super::paths::canonical_rom_id(rom),
+            "Orbit".into(),
+            Path::new(""),
+            Some(Launch::Program {
+                program: program.into(),
+                arguments: String::new(),
+            }),
+        );
+        g.cover = cover.map(PathBuf::from);
+        g.playtime_minutes = mins;
+        g.last_played = ts;
+        g
+    }
+
+    #[test]
+    fn two_roms_in_one_folder_stay_separately_importable() {
+        let a = emu_entry(
+            Path::new("/roms/snes/Alpha.sfc"),
+            "/usr/bin/retroarch",
+            None,
+            None,
+            None,
+        );
+        let b = emu_entry(
+            Path::new("/roms/snes/Beta.sfc"),
+            "/usr/bin/retroarch",
+            None,
+            None,
+            None,
+        );
+        let games = finish(vec![a, b]);
+        let mut apps = Vec::new();
+        let r1 = import(
+            &mut apps,
+            &games,
+            &[super::super::Selection {
+                source: games[0].source,
+                id: games[0].id.clone(),
+            }],
+        );
+        let r2 = import(
+            &mut apps,
+            &games,
+            &[super::super::Selection {
+                source: games[1].source,
+                id: games[1].id.clone(),
+            }],
+        );
+        assert_eq!(r1[0].result, "added");
+        assert_eq!(r2[0].result, "added");
+        assert_eq!(apps.len(), 2);
+    }
+
+    #[test]
+    fn same_rom_from_three_programs_has_stable_id_in_every_order() {
+        let rom = Path::new("/roms/gc/Orbit.rvz");
+        let a = emu_entry(
+            rom,
+            "/usr/bin/retroarch",
+            Some("/thumbs/Orbit.png"),
+            None,
+            None,
+        );
+        let b = emu_entry(rom, "/usr/bin/es-de", None, Some(95), Some(1_700_000_000));
+        let c = emu_entry(
+            rom,
+            "/usr/bin/dolphin-emu",
+            None,
+            Some(120),
+            Some(1_800_000_000),
+        );
+        let orders = [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ];
+        let base = [a, b, c];
+        let mut expected_id = None;
+        let mut expected_uuid = None;
+        for order in orders {
+            let input = order.into_iter().map(|i| base[i].clone()).collect();
+            let finished = finish(input);
+            assert_eq!(finished.len(), 1);
+            let game = &finished[0];
+            assert_eq!(game.cover.as_deref(), Some(Path::new("/thumbs/Orbit.png")));
+            assert_eq!(game.playtime_minutes, Some(120));
+            assert_eq!(game.last_played, Some(1_800_000_000));
+            assert_eq!(
+                game.launch.as_ref().unwrap().command(),
+                "\"/usr/bin/dolphin-emu\""
+            );
+            if let Some(id) = &expected_id {
+                assert_eq!(&game.id, id);
+                assert_eq!(Some(game.uuid()), expected_uuid);
+            } else {
+                expected_id = Some(game.id.clone());
+                expected_uuid = Some(game.uuid());
+            }
+        }
+    }
+
+    #[test]
+    fn existing_rom_profile_wins_and_doom_never_matches_steam_by_title() {
+        let rom = Path::new("/roms/snes/Doom.sfc");
+        let profile = Game::new(
+            Source::Rom,
+            format!("snes:{}", folder_key(&rom.to_string_lossy())),
+            "Doom".into(),
+            Path::new("/usr/bin"),
+            Some(Launch::Program {
+                program: "/usr/bin/snes9x".into(),
+                arguments: String::new(),
+            }),
+        );
+        let emu = emu_entry(
+            rom,
+            "/usr/bin/retroarch",
+            Some("/thumbs/Doom.png"),
+            Some(42),
+            None,
+        );
+        let finished = finish(vec![emu, profile]);
+        assert_eq!(finished.len(), 1);
+        assert_eq!(finished[0].source, Source::Rom);
+        assert!(finished[0].id.starts_with("snes:"));
+        assert_eq!(
+            finished[0].cover.as_deref(),
+            Some(Path::new("/thumbs/Doom.png"))
+        );
+        assert_eq!(finished[0].playtime_minutes, Some(42));
+
+        let steam_doom = json!({
+            "uuid": "steam-doom",
+            "name": "Doom",
+            "steam-id": "2280",
+            "launcher-source": "steam",
+            "launcher-id": "2280",
+        });
+        let standalone = emu_entry(
+            Path::new("/roms/psx/Doom.chd"),
+            "/usr/bin/duckstation",
+            None,
+            None,
+            None,
+        );
+        assert!(!standalone.matches(&steam_doom));
+        let mut apps = vec![steam_doom];
+        let res = import(
+            &mut apps,
+            std::slice::from_ref(&standalone),
+            &[super::super::Selection {
+                source: standalone.source,
+                id: standalone.id.clone(),
+            }],
+        );
+        assert_eq!(res[0].result, "added");
+    }
+
+    #[test]
+    fn ancestor_filter_does_not_drop_emulator_rom_beside_store_game() {
+        let steam = Game::new(
+            Source::Steam,
+            "100".into(),
+            "Store Game".into(),
+            Path::new("/games/StoreGame"),
+            None,
+        );
+        let mut rom = emu_entry(
+            Path::new("/games/Rom.iso"),
+            "/usr/bin/dolphin-emu",
+            None,
+            None,
+            None,
+        );
+        rom.install_dir = "/games".into();
+        let finished = finish(vec![steam, rom]);
+        assert_eq!(finished.len(), 2);
+    }
 }

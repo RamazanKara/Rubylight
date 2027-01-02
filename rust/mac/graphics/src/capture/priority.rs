@@ -55,11 +55,26 @@ impl Default for Priority {
     }
 }
 
+fn enter_from(
+    current: Option<Quality>,
+    class: Class,
+    apply: impl FnOnce(Quality) -> bool,
+) -> Option<Quality> {
+    match current {
+        Some(old) if old.0 as u32 == class as u32 && old.1 == 0 => None,
+        Some(old) => apply(Quality(class, 0)).then_some(old),
+        None => {
+            // An opted-out thread (`QOS_CLASS_UNSPECIFIED`) still needs the
+            // elevated class applied, even though `Drop` cannot restore it.
+            let _ = apply(Quality(class, 0));
+            None
+        }
+    }
+}
+
 impl Priority {
     fn enter(class: Class) -> Self {
-        let previous = Quality::current().filter(|old| {
-            (old.0 as u32 != class as u32 || old.1 != 0) && Quality(class, 0).apply()
-        });
+        let previous = enter_from(Quality::current(), class, Quality::apply);
         Self {
             previous,
             thread_bound: PhantomData,
@@ -120,4 +135,15 @@ fn nested_media_guards_restore_the_class_and_offset() {
     })
     .join()
     .unwrap();
+}
+
+#[test]
+fn unspecified_prior_qos_still_applies_requested_class() {
+    let mut applied = None;
+    let previous = enter_from(None, QOS_CLASS_USER_INTERACTIVE, |target| {
+        applied = Some((target.0 as u32, target.1));
+        true
+    });
+    assert_eq!(applied, Some((QOS_CLASS_USER_INTERACTIVE as u32, 0)));
+    assert!(previous.is_none());
 }

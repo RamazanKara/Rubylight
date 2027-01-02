@@ -373,7 +373,10 @@ pub(crate) async fn run(args: crate::cli::Args, assets: PathBuf) -> Result<()> {
     }
     // Before anything reads or changes the profile.
     #[cfg(target_os = "macos")]
-    butterpollo_win_display::display_recovery::own(&directory)?;
+    {
+        butterpollo_win_display::display_recovery::own(&directory)?;
+        butterpollo_win_graphics::timing::disable_power_throttling();
+    }
     let startup_writer = StartupWriter::new();
     {
         use tracing_subscriber::prelude::*;

@@ -295,7 +295,7 @@ fn record<'a>(v: &Vector, bytes: &'a mut Vec<u8>) -> Any<'a> {
         }),
         "bulk-hello" => Any::Bulk(BulkHello {
             first: v.hex("first").try_into().unwrap(),
-            receive_kib: 0,
+            receive_kib: v.n("receive_kib"),
         }),
         "refused" => Any::Urgent(Urgent::Refused {
             kind: v.n("type"),

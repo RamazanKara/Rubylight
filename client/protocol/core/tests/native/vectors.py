@@ -188,7 +188,7 @@ client("client-hello-tagged", 1, 0, (1, 1), 3, 1, [], [1], [], [(1, b""), (65535
 host("host-hello", 2, 0x010203FF, [300], [1, 2, 3, 5, 6])
 host("host-hello-tagged", 2, 1, [], [], [(300, b"\x05" * 40), (2, b"")])
 host("host-hello-largest", 1, 2**32 - 1, [65535] * 255, [255] * 255)
-record("bulk-hello", 3, raw("first", bytes(range(0x40, 0x60))))
+record("bulk-hello", 3, raw("first", bytes(range(0x40, 0x60))), u32("receive_kib", 4096))
 record("refused", 4, u16("type", 0x8009), u16("reason", 1))
 record("track-ready", 16, u16("track", 3), u16("epoch", 2), u32("picture", 70000), u8("format", 0))
 record("track-ready-sound", 16, u16("track", 2), u16("epoch", 0), u32("picture", 0), u8("format", 1))

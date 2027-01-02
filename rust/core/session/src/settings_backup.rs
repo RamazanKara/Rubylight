@@ -567,7 +567,7 @@ pub fn read<R: Read + Seek>(reader: R) -> Result<Archive> {
         if file.is_dir() {
             continue;
         }
-        let name = file.name().to_owned();
+        let name = file.name()?.into_owned();
         if !file.is_file() {
             bail!("{name} in the archive is not a plain file");
         }

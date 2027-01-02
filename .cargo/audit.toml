@@ -1,0 +1,20 @@
+# Explicit ignore list for cargo-audit (checked weekly by .github/workflows/rust-audit.yml).
+# Only advisories that cannot be fixed by a safe compatible bump or do not apply to our code
+# belong here. Every entry stays listed in $GITHUB_STEP_SUMMARY. Any new advisory fails red.
+
+[advisories]
+ignore = [
+    # rsa 0.9.10 (Marvin Attack timing side-channel in RSA PKCS#1 v1.5 decryption).
+    # We use rsa only for key generation, PEM/DER encoding, and pkcs1v15::SigningKey -- never
+    # RSA decryption of attacker-chosen ciphertexts (rust/core/crypto/src/crypto.rs:10,
+    # rust/core/crypto/src/pairing.rs:460,502,517,532,
+    # client/protocol/engine/src/http/identity.rs:6,36,63). Note: decrypt_block at
+    # rust/core/crypto/src/crypto.rs:88 is Aes128 ECB, not RSA. Requires rsa >=0.10.0.
+    "RUSTSEC-2023-0071",
+
+    # crypto-bigint 0.5.5 (timing variability in operations intended to be constant-time).
+    # Transitive via elliptic-curve 0.13.8 <- ecdsa 0.16.9 / p256 0.13.2 / p384 0.13.1
+    # <- dimpl 0.7.6 / str0m-rust-crypto 0.6.0 (WebRTC DTLS). Requires crypto-bigint >=0.7.6
+    # via an upstream dimpl / str0m-rust-crypto / RustCrypto elliptic-curve upgrade.
+    "RUSTSEC-2026-0387",
+]

@@ -296,43 +296,36 @@ impl InlineSender {
                 lost: unrecoverable,
             },
         );
-        let stamps = {
-            let mut performance = ctx.s.stats.performance.lock().unwrap();
-            if unrecoverable {
-                performance.record_given_up(sent.bytes as u64);
-            } else {
-                performance.record_timing(
-                    finished,
-                    butterpollo_media_policy::performance::Timing {
-                        period: ctx.stream_period,
-                        encode: latency,
-                        host: processing,
-                        age,
-                        sent: micros(finished.saturating_duration_since(claimed)),
-                    },
-                    sent.bytes as u64,
-                );
-            }
-            if let Some(claim) = claim.filter(|_| !unrecoverable) {
-                let stamps = slices::stamps(
-                    &claim,
-                    (first_polled, last_polled),
-                    streamed.early_blocks(),
-                    packetize_started,
-                    sent.first_sent,
-                    finished,
-                );
-                performance.record_stages(
-                    &stamps,
-                    crate::video_send::moonlight_us(Some(claim.key), packetize_started),
-                );
-                ctx.s
-                    .record_sent(wire_frame, timestamp, &stamps, self.start);
-                Some(stamps)
-            } else {
-                None
-            }
-        };
+        let stamps = claim.filter(|_| !unrecoverable).map(|claim| {
+            slices::stamps(
+                &claim,
+                (first_polled, last_polled),
+                streamed.early_blocks(),
+                packetize_started,
+                sent.first_sent,
+                finished,
+            )
+        });
+        let moonlight_host_us = claim.filter(|_| !unrecoverable).map_or(0, |claim| {
+            crate::video_send::moonlight_us(Some(claim.key), packetize_started)
+        });
+        ctx.s.record_video_frame_sent(
+            wire_frame,
+            timestamp,
+            finished,
+            butterpollo_media_policy::performance::Timing {
+                period: ctx.stream_period,
+                encode: latency,
+                host: processing,
+                age,
+                sent: micros(finished.saturating_duration_since(claimed)),
+            },
+            sent.bytes as u64,
+            stamps.as_ref(),
+            moonlight_host_us,
+            self.start,
+            unrecoverable,
+        );
         ctx.s
             .timing_report
             .record(|| butterpollo_session::session::timing_report::Sample {

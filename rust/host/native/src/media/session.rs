@@ -1362,4 +1362,253 @@ mod review_m5_tests {
         media.remove_native(&id, false);
         host.shutdown().await;
     }
+
+    #[tokio::test]
+    async fn native_video_records_shared_host_timings_timing_record_and_session_history() {
+        use butterpollo_media_policy::{
+            encoded::{Encoded, Unit},
+            performance::{Claim, Claims},
+            timing_record,
+        };
+        use butterpollo_stream::stream::native::Sink;
+        use rubylight_native::wire::feedback::{Feedback, Need, TrackState};
+
+        let f = Fixture::new();
+        let client = f.client(u32::MAX);
+        let media = Media::loopback().unwrap();
+        let host = crate::listen_on(
+            f.host.clone(),
+            std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+            Arc::new(()),
+            axum::Router::new(),
+            false,
+            Some(media.clone()),
+        )
+        .unwrap();
+        let mut ep = rubylight_native::endpoint(
+            std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+            None,
+            Arc::new(()),
+        )
+        .unwrap();
+        ep.set_default_client_config(
+            rubylight_native::client_config(
+                crate::identity(&f.host).unwrap(),
+                Some(&f.host.identity.der),
+                false,
+            )
+            .unwrap(),
+        );
+        let conn = rubylight_native::Connection::new(
+            ep.connect(host.endpoint.local_addr().unwrap(), "localhost")
+                .unwrap()
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let mut urgent = conn
+            .open(rubylight_native::wire::stream::URGENT)
+            .await
+            .unwrap();
+        let (ciphers, fastest) = rubylight_wire::native_media::ciphers();
+        let hello = ClientHello {
+            version: VERSION,
+            role: role::PLAY,
+            ciphers,
+            fastest,
+            picture_tracks: 1,
+            sound_tracks: 1,
+            kinds: vec![
+                kind::PICTURE,
+                kind::PARITY,
+                kind::SOUND,
+                kind::FEEDBACK,
+                kind::CLOCK,
+                kind::INPUT,
+            ],
+            codecs: vec![rubylight_native::wire::hello::CodecOffer {
+                codec: codec::HEVC,
+                width: 1280,
+                height: 720,
+                rate: 120_000,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut buf = vec![];
+        assert!(hello.encode_into(&mut buf));
+        urgent.write_record(&buf).await.unwrap();
+        let _ = urgent.read_record(&mut buf).await.unwrap();
+        let link = host
+            .service
+            .hub
+            .as_ref()
+            .unwrap()
+            .routes
+            .read()
+            .unwrap()
+            .peers
+            .values()
+            .find_map(Weak::upgrade)
+            .unwrap();
+        let answer = Answer {
+            plan: Plan {
+                revision: 1,
+                pictures: vec![Picture {
+                    id: 5,
+                    width: 1280,
+                    height: 720,
+                    rate_millihz: 120_000,
+                    bitrate_kbps: 13_804,
+                    codec: codec::HEVC,
+                    bits: 8,
+                    chroma: chroma::YUV420,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let (active, answer) = host
+            .service
+            .sessions
+            .begin(
+                &host.service,
+                [1; 32],
+                &link,
+                answer,
+                &Options::default(),
+                None,
+            )
+            .unwrap();
+        let track = answer.tracks.pictures[0].track;
+
+        let neg = butterpollo_media_policy::rtsp::Negotiated {
+            codec: 1,
+            width: 1280,
+            height: 720,
+            fps: 120,
+            rate_millihz: 120_000,
+            bitrate_kbps: 13_804,
+            ..Default::default()
+        };
+        let mut nv_launch = f.launch(client, Role::Stream);
+        nv_launch.transport = Transport::Native;
+        let nv = Session::new(nv_launch, neg);
+        let id = nv.launch.id.clone();
+        *nv.media_epoch.write().unwrap() = Some(link.output.start);
+        let (sink, rows) = timing_record::channel(8);
+        *nv.timing_record.write().unwrap() = Some(Arc::new(sink));
+        f.host
+            .sessions
+            .lock()
+            .unwrap()
+            .active
+            .insert(id.clone(), nv.clone());
+        let _ = active.session.set(Arc::downgrade(&nv));
+        media.register_native(&id, active.clone());
+
+        let mut claims = Claims::default();
+        for i in 0..3u32 {
+            let now = Instant::now();
+            let presented = now - Duration::from_millis(3);
+            let claimed = now - Duration::from_millis(2);
+            claims.push(Claim {
+                key: presented,
+                presented,
+                detected: presented,
+                acquired: claimed,
+                published: claimed,
+                claimed,
+                submitted: claimed,
+                ready: now,
+            });
+            let frame = Encoded {
+                bytes: vec![0, 0, 0, 1, 0x40, i as u8, 2, 3, 4, 5],
+                framing: None,
+                unit: Unit::Whole,
+                idr: i == 0,
+                after_invalidation: false,
+                ltr_marked: false,
+                frame_cap_bytes: None,
+                reencoded: false,
+                frame_cap_target: None,
+                latency: Some(Duration::from_millis(2)),
+                ready_at: Some(now),
+                presentation: Some(presented),
+            };
+            active
+                .video(&nv, frame, Duration::from_millis(2), &mut claims)
+                .unwrap();
+            std::thread::sleep(Duration::from_millis(4));
+        }
+
+        // Feed one Feedback report so loss_percent is populated too.
+        active.feedback(
+            &link,
+            &Feedback {
+                report: 1,
+                stride: 1,
+                tracks: vec![TrackState {
+                    track: track.id,
+                    epoch: track.epoch,
+                    need: Need::Nothing,
+                    have: 3,
+                    shards: 10,
+                    lost: 1,
+                    unrepaired: 0,
+                }],
+                ..Default::default()
+            },
+        );
+
+        assert_eq!(nv.stats.frames.load(Ordering::Relaxed), 3);
+        assert!(nv.stats.packets.load(Ordering::Relaxed) >= 3);
+        assert!(nv.stats.bytes.load(Ordering::Relaxed) > 0);
+        assert_eq!(nv.stats.video_frame.load(Ordering::Acquire), 4);
+
+        let snap = nv
+            .stats
+            .performance
+            .lock()
+            .unwrap()
+            .snapshot(Instant::now());
+        assert!(
+            snap["fps"].as_f64().unwrap_or(0.) > 0.,
+            "native performance snapshot must report non-zero fps: {snap}"
+        );
+        assert!(
+            snap["encode_mean_ms"].as_f64().unwrap_or(0.) > 0.,
+            "native performance snapshot must report encode_mean_ms: {snap}"
+        );
+        assert_eq!(snap["stages"]["frames"], 3);
+
+        // Drop timing_record sender so receiver drains cleanly.
+        *nv.timing_record.write().unwrap() = None;
+        let recorded: Vec<_> = rows.try_iter().collect();
+        assert_eq!(
+            recorded.len(),
+            3,
+            "BUTTERPOLLO_TIMING_RECORD must record every native frame"
+        );
+        assert_eq!(recorded[0].wire_frame, 1);
+        assert_eq!(recorded[2].wire_frame, 3);
+
+        let t0 = Instant::now();
+        f.host.session_history.sample(&nv.launch.id, 0, t0);
+        f.host
+            .session_history
+            .sample(&nv.launch.id, 3, t0 + Duration::from_secs(1));
+        f.host
+            .record_session(&nv, butterpollo_session::session_history::REASON_ENDED);
+        let entry = &f.host.session_history.entries()[0];
+        assert_eq!(entry.transport, "native");
+        assert!(entry.mean_fps > 0.);
+        assert!(entry.mean_bitrate_kbps > 0.);
+        assert!(entry.loss_percent.is_some());
+        assert!(entry.timing.is_some());
+
+        media.remove_native(&id, false);
+        host.shutdown().await;
+    }
 }

@@ -881,22 +881,6 @@ impl Transport<'_> {
                 "paced video frame delayed"
             );
         }
-        let mut performance = s.stats.performance.lock().unwrap();
-        if unrecoverable {
-            performance.record_given_up(sent_bytes as u64);
-        } else {
-            performance.record_timing(
-                sent,
-                Timing {
-                    period,
-                    encode: frame.latency,
-                    host: frame.processing,
-                    age: frame.age,
-                    sent: micros(sent.saturating_duration_since(frame.claimed)),
-                },
-                sent_bytes as u64,
-            );
-        }
         let stamps = frame.claim.filter(|_| !unrecoverable).map(|claim| {
             // A streamed frame is encoded when its last unit is in hand, which can be
             // after its first block was sent; its first unit and early blocks go with it.
@@ -912,13 +896,26 @@ impl Transport<'_> {
             }
             stamps
         });
-        if let (Some(stamps), Some(claim)) = (&stamps, frame.claim) {
-            performance.record_stages(
-                stamps,
-                crate::video_send::moonlight_us(Some(claim.key), frame.packetized),
-            );
-        }
-        drop(performance);
+        let moonlight_host_us = frame.claim.filter(|_| !unrecoverable).map_or(0, |claim| {
+            crate::video_send::moonlight_us(Some(claim.key), frame.packetized)
+        });
+        s.record_video_frame_sent(
+            frame.wire_frame,
+            frame.timestamp,
+            sent,
+            Timing {
+                period,
+                encode: frame.latency,
+                host: frame.processing,
+                age: frame.age,
+                sent: micros(sent.saturating_duration_since(frame.claimed)),
+            },
+            sent_bytes as u64,
+            stamps.as_ref(),
+            moonlight_host_us,
+            start,
+            unrecoverable,
+        );
 
         s.timing_report
             .record(|| butterpollo_session::session::timing_report::Sample {
@@ -946,9 +943,6 @@ impl Transport<'_> {
                         .fold((0, 0), |(d, p), &(a, b)| (d + a, p + b))
                 }),
             });
-        if let Some(stamps) = &stamps {
-            s.record_sent(frame.wire_frame, frame.timestamp, stamps, start);
-        }
         if Instant::now() >= self.link_due {
             self.link_due = Instant::now() + Duration::from_secs(2);
         }

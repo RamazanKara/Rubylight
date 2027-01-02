@@ -1,3 +1,14 @@
+2027-01-02 — RamazanKara's Rubylight (formerly Butterpollo,
+https://github.com/RamazanKara/Rubylight) adapted `getAvailableApis` feature
+detection in client/tizen/app/tizen-tv-quirks.js and EMSS/socket error mappings
+in client/tizen/app/{tizen-emss-host.js,tizen-wasm-runtime.js} from Samsung
+Electronics' Tizen TV WebAssembly Emscripten library (`library_tizen_tv_wasm.js`,
+`library_tizen_emss.js`, `library_tizen_sockfs.js`; Copyright 2020 Samsung
+Electronics, dual-licensed MIT / University of Illinois NCSA Open Source
+License), and uses `rusty-opus` 1.2.4 (BSD-3-Clause, pure-Rust Opus decoder) in
+client/tizen/wasm/src/audio_pipeline.rs. Standalone under client/tizen and never
+linked into iOS, iPadOS or tvOS builds.
+
 2027-01-01 — RamazanKara's Rubylight (formerly Butterpollo,
 https://github.com/RamazanKara/Rubylight) ported Samsung Tizen EMSS codec
 profile/level selection, audio track parameters and packet timing into

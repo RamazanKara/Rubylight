@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use butterpollo_gamestream::reconnect_harness::Harness;
+use butterpollo_media_policy::packet::AudioPacketizer;
 use butterpollo_stream::stream::Media;
 
 /// Genuine RFC 6716 5 ms 48 kHz stereo Opus frame (440 Hz tone, 61 bytes).
@@ -133,7 +134,8 @@ async fn main() -> anyhow::Result<()> {
     });
 
     // Real 5 ms 48 kHz stereo Opus RTP sender targeting the audio UDP peer learned
-    // by `media_for_audio` from the client's audio ping.
+    // by `media_for_audio` from the client's audio ping, matching the session's
+    // negotiated encryption (plaintext, AES-128-CBC, or AEAD).
     let audio_udp = UdpSocket::bind(SocketAddr::new(bind_ip, 0))?;
     let audio_sender_port = audio_udp.local_addr()?.port();
     let audio_sent = Arc::new(AtomicU64::new(0));
@@ -142,28 +144,40 @@ async fn main() -> anyhow::Result<()> {
     let audio_stop_bg = audio_stop.clone();
     let host_for_audio = harness.h.clone();
     let audio_thread = std::thread::spawn(move || {
-        let mut seq: u16 = 0;
-        let mut ts: u32 = 0;
-        let mut pkt = Vec::with_capacity(12 + OPUS_STEREO_5MS.len());
+        let mut packetizers: std::collections::HashMap<String, AudioPacketizer> =
+            std::collections::HashMap::new();
         while !audio_stop_bg.load(Ordering::Acquire) {
-            let active_ids: Vec<String> = {
+            let active: Vec<_> = {
                 let sessions = host_for_audio.sessions.lock().unwrap();
-                sessions.active.keys().cloned().collect()
+                sessions
+                    .active
+                    .iter()
+                    .map(|(id, s)| (id.clone(), s.clone()))
+                    .collect()
             };
-            for id in active_ids {
+            packetizers.retain(|id, _| active.iter().any(|(a, _)| a == id));
+            for (id, s) in active {
                 let peer = media_for_audio.peers.lock().unwrap().get(&id, true);
                 if let Some(peer) = peer {
-                    pkt.clear();
-                    pkt.push(0x80);
-                    pkt.push(97); // RTP_PAYLOAD_TYPE_AUDIO
-                    pkt.extend_from_slice(&seq.to_be_bytes());
-                    pkt.extend_from_slice(&ts.to_be_bytes());
-                    pkt.extend_from_slice(&0x52554259u32.to_be_bytes());
-                    pkt.extend_from_slice(OPUS_STEREO_5MS);
-                    if audio_udp.send_to(&pkt, peer).is_ok() {
-                        seq = seq.wrapping_add(1);
-                        ts = ts.wrapping_add(240);
-                        audio_sent_bg.fetch_add(1, Ordering::Relaxed);
+                    let packetizer = packetizers.entry(id).or_insert_with(|| {
+                        let encrypted = s.config.encryption & 4 != 0;
+                        if encrypted && s.config.audio_aead {
+                            let suite = if s.config.uses_chacha20() {
+                                butterpollo_crypto::aead_media::MediaSuite::ChaCha20Poly1305
+                            } else {
+                                butterpollo_crypto::aead_media::MediaSuite::Aes128Gcm
+                            };
+                            AudioPacketizer::with_aead(s.launch.key, s.launch.key_id, suite, 5)
+                        } else {
+                            AudioPacketizer::new(s.launch.key, s.launch.key_id, encrypted, 5)
+                        }
+                    });
+                    if let Ok(packets) = packetizer.encode(OPUS_STEREO_5MS) {
+                        for pkt in packets {
+                            if audio_udp.send_to(&pkt, peer).is_ok() {
+                                audio_sent_bg.fetch_add(1, Ordering::Relaxed);
+                            }
+                        }
                     }
                 }
             }

@@ -98,22 +98,33 @@ pub const NOTE_LIFE: Duration = Duration::from_secs(120);
 pub const SWITCH_LIFE: Duration = Duration::from_secs(5 * 60);
 
 /// An intentional "Switch user" request written before disconnecting the console to Winlogon.
+/// Timed against monotonic boot uptime (`boot_uptime_s` .. `until_uptime_s`) so NTP wall-clock
+/// steps never cancel or extend the reservation and a PC restart ends it immediately.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IntentionalSwitch {
     /// The requesting device's UUID (`device_uuid`), or empty when started from the local console.
     pub initiator: String,
-    /// Unix time (seconds) when the switch began.
-    pub at: u64,
-    /// Unix time (seconds) when the reservation expires (`at + SWITCH_LIFE`).
-    pub until: u64,
+    /// Monotonic seconds since boot when the switch began.
+    pub boot_uptime_s: u64,
+    /// Monotonic seconds since boot when the reservation expires (`boot_uptime_s + SWITCH_LIFE`).
+    pub until_uptime_s: u64,
 }
 
 impl IntentionalSwitch {
-    pub fn is_active_at(&self, now: u64) -> bool {
-        now >= self.at && now < self.until
+    /// Active iff the PC has not rebooted (`uptime_s >= boot_uptime_s`) and the five-minute
+    /// monotonic window has not elapsed (`uptime_s < until_uptime_s`).
+    pub fn is_active_at(&self, uptime_s: u64) -> bool {
+        uptime_s >= self.boot_uptime_s && uptime_s < self.until_uptime_s
+    }
+    /// Whether this PC appears to have rebooted since the switch began.
+    pub fn rebooted_at(&self, uptime_s: u64) -> bool {
+        uptime_s < self.boot_uptime_s
     }
     pub fn allows_device(&self, device: &str) -> bool {
         self.initiator.is_empty() || self.initiator == device
+    }
+    pub fn remaining_secs(&self, uptime_s: u64) -> u64 {
+        self.until_uptime_s.saturating_sub(uptime_s)
     }
 }
 
@@ -147,18 +158,19 @@ impl Note {
 
     /// Starts an intentional "Switch user" for `initiator` (empty for the local web console):
     /// clears every stale auto-return note so the previous device cannot come back onto the
-    /// sign-in screen, and reserves the sign-in screen for [`SWITCH_LIFE`] (5 minutes).
-    pub fn begin_switch(&self, initiator: &str) -> anyhow::Result<IntentionalSwitch> {
-        self.begin_switch_at(initiator, unix_now())
-    }
-
-    pub fn begin_switch_at(&self, initiator: &str, now: u64) -> anyhow::Result<IntentionalSwitch> {
+    /// sign-in screen, and reserves the sign-in screen for [`SWITCH_LIFE`] (5 minutes) measured
+    /// by monotonic `uptime_s` (seconds since boot).
+    pub fn begin_switch_at(
+        &self,
+        initiator: &str,
+        uptime_s: u64,
+    ) -> anyhow::Result<IntentionalSwitch> {
         let _lock = self.lock.lock().unwrap_or_else(|p| p.into_inner());
         let _ = crate::state::remove_if_there(&self.path);
         let switch = IntentionalSwitch {
             initiator: initiator.into(),
-            at: now,
-            until: now.saturating_add(SWITCH_LIFE.as_secs()),
+            boot_uptime_s: uptime_s,
+            until_uptime_s: uptime_s.saturating_add(SWITCH_LIFE.as_secs()),
         };
         crate::state::write_json(&self.switch_path, &switch)?;
         Ok(switch)
@@ -169,35 +181,30 @@ impl Note {
         self.switch_path.exists()
     }
 
-    /// The active intentional switch, if one is currently within its 5-minute window.
-    pub fn active_switch(&self) -> Option<IntentionalSwitch> {
-        self.active_switch_at(unix_now())
-    }
-
-    pub fn active_switch_at(&self, now: u64) -> Option<IntentionalSwitch> {
+    /// The active intentional switch at monotonic `uptime_s`, if within its 5-minute window
+    /// and on the same boot.
+    pub fn active_switch_at(&self, uptime_s: u64) -> Option<IntentionalSwitch> {
         let _lock = self.lock.lock().unwrap_or_else(|p| p.into_inner());
         let sw: IntentionalSwitch = std::fs::read(&self.switch_path)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())?;
-        sw.is_active_at(now).then_some(sw)
+        sw.is_active_at(uptime_s).then_some(sw)
     }
 
-    /// If an intentional switch file exists and has expired (past `until`), removes it and
-    /// returns it once so the host can notify the player and return Winlogon to normal state.
-    pub fn take_expired_switch(&self) -> Option<IntentionalSwitch> {
-        self.take_expired_switch_at(unix_now())
-    }
-
-    pub fn take_expired_switch_at(&self, now: u64) -> Option<IntentionalSwitch> {
+    /// If an intentional switch file exists and has ended at monotonic `uptime_s` (past
+    /// `until_uptime_s` or after a PC restart where `uptime_s < boot_uptime_s`), removes it and
+    /// returns `(switch, rebooted)` once.
+    pub fn take_ended_switch_at(&self, uptime_s: u64) -> Option<(IntentionalSwitch, bool)> {
         let _lock = self.lock.lock().unwrap_or_else(|p| p.into_inner());
         let sw: IntentionalSwitch = std::fs::read(&self.switch_path)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())?;
-        if sw.is_active_at(now) {
+        if sw.is_active_at(uptime_s) {
             return None;
         }
         let _ = crate::state::remove_if_there(&self.switch_path);
-        Some(sw)
+        let rebooted = sw.rebooted_at(uptime_s);
+        Some((sw, rebooted))
     }
 
     /// Clears any intentional switch note (called once a user signs in or on disconnect failure).
@@ -347,7 +354,7 @@ mod tests {
 
         let sw = note.begin_switch_at("tv", 1010).unwrap();
         assert_eq!(sw.initiator, "tv");
-        assert_eq!(sw.until, 1010 + SWITCH_LIFE.as_secs());
+        assert_eq!(sw.until_uptime_s, 1010 + SWITCH_LIFE.as_secs());
         assert_eq!(
             note.returned_at("old-device", 1011),
             None,
@@ -357,12 +364,18 @@ mod tests {
         assert!(!sw.allows_device("old-device"));
         assert_eq!(note.active_switch_at(1010), Some(sw.clone()));
         assert_eq!(note.active_switch_at(1309), Some(sw.clone()));
-        assert_eq!(note.take_expired_switch_at(1309), None);
+        assert_eq!(note.take_ended_switch_at(1309), None);
 
-        // At 5 minutes (1310), the switch expires and is taken once.
+        // A PC restart (uptime resets below boot_uptime_s) ends the switch immediately.
+        assert_eq!(note.active_switch_at(15), None);
+        assert_eq!(note.take_ended_switch_at(15), Some((sw.clone(), true)));
+        assert!(!note.has_switch_file());
+
+        // At 5 minutes (1310), the switch expires and is taken once with rebooted = false.
+        let sw = note.begin_switch_at("tv", 1010).unwrap();
         assert_eq!(note.active_switch_at(1310), None);
-        assert_eq!(note.take_expired_switch_at(1310), Some(sw));
-        assert_eq!(note.take_expired_switch_at(1311), None);
+        assert_eq!(note.take_ended_switch_at(1310), Some((sw, false)));
+        assert_eq!(note.take_ended_switch_at(1311), None);
         assert!(!note.has_switch_file());
     }
 

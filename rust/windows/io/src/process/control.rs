@@ -238,6 +238,28 @@ impl Process {
         }
     }
     /// Ask Windows to end the whole job, without waiting for it to be gone.
+    /// Clears `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` so closing this process handle (e.g. on an
+    /// intentional Windows user switch) leaves the child process and its tree running in the
+    /// disconnected user session.
+    pub fn detach_job(&self) -> Result<()> {
+        let limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
+            BasicLimitInformation: JOBOBJECT_BASIC_LIMIT_INFORMATION {
+                LimitFlags: JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        // SAFETY: `self.job` is an owned job handle and `limits` is a live local matching its size.
+        unsafe {
+            SetInformationJobObject(
+                raw(&self.job),
+                JobObjectExtendedLimitInformation,
+                (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )?;
+        }
+        Ok(())
+    }
     pub fn terminate(&self) -> Result<()> {
         // SAFETY: `self.job` is an owned job handle that stays open while `self` lives.
         unsafe { TerminateJobObject(raw(&self.job), 0)? };

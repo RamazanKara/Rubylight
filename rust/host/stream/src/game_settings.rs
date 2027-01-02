@@ -285,6 +285,16 @@ impl Swap {
     pub fn released(&mut self) {
         self.finished = true;
     }
+    /// Detaches this swap for an intentional Windows user switch: flushes all recorded game
+    /// PIDs to `game-settings/journal.json` (under the user's SID) and prevents `Drop` from
+    /// restoring files under the still-running game. When the user signs back in, `adopt` and
+    /// `retrier` find the game and put the settings back once it closes.
+    pub fn detach_for_user_switch(&mut self) {
+        flush(Some(&self.id));
+        locked(&LIVE).remove(&self.id);
+        locked(&ADOPTED).remove(&self.id);
+        self.finished = true;
+    }
     /// What [`hand_over`] needs, taken under the app's lock and used after it.
     pub fn handle(&self) -> Handle {
         Handle {
@@ -416,7 +426,7 @@ pub fn launching(
     )
 }
 
-fn launching_for(
+pub(crate) fn launching_for(
     h: &Shared,
     app: &App,
     args: &HashMap<String, String>,
@@ -644,7 +654,7 @@ fn retry(h: &Shared) -> bool {
     retry_for(h, crate::session_control::current_windows_sid().as_deref())
 }
 
-fn retry_for(h: &Shared, current_sid: Option<&str>) -> bool {
+pub(crate) fn retry_for(h: &Shared, current_sid: Option<&str>) -> bool {
     // One adoption or recovery of the journal at a time: a launch or the console may adopt too.
     let _adopting = locked(&ADOPT);
     retry_locked(h, current_sid)

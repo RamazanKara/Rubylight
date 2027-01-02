@@ -191,7 +191,25 @@ impl RunningApp {
             }
         }
     }
+    /// Detaches this running app for an intentional Windows user switch: clears
+    /// `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` on the child job, flushes recorded game PIDs into
+    /// `game-settings/journal.json` without restoring under the running game, and prevents
+    /// `Drop`/`stop` from terminating the game or running undo commands.
+    pub fn detach_for_user_switch(&mut self) {
+        self.watch_game();
+        if let Some(child) = &self.child {
+            let _ = child.detach_job();
+        }
+        if let Some(swap) = self.settings_swap.as_mut() {
+            swap.detach_for_user_switch();
+        }
+        self.detached_for_switch = true;
+    }
+
     pub fn stop(&mut self) {
+        if self.detached_for_switch {
+            return;
+        }
         self.look_for_game();
         // What runs now is what the files wait for, should it outlive the stop below.
         self.watch_game();

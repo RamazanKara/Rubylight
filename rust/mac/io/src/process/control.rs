@@ -136,6 +136,9 @@ impl Process {
         self.leave.store(true, Ordering::Release);
     }
     /// End everything the command started, without waiting for it to be gone.
+    pub fn detach_job(&self) -> Result<()> {
+        Ok(())
+    }
     pub fn terminate(&self) -> Result<()> {
         self.job.kill();
         let _ = self.handle.signal(libc::SIGKILL);

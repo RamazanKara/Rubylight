@@ -1446,6 +1446,9 @@ pub fn launch_webrtc(
     let attempt = crate::continue_here::Attempt::new(h, &request.client.uuid, true);
     let outcome = (|| -> Result<Launch> {
         check_streaming_session(h, "launch_request")?;
+        // Browser/WebRTC streams (including guest rooms) must respect an active intentional
+        // user switch reserving the Windows sign-in screen for the requesting device.
+        crate::session_return::allow_device(h, &request.client.uuid)?;
         h.request_codec_probe();
         if crate::updater::installing(h) {
             return Err(LaunchRefusal::Unavailable(

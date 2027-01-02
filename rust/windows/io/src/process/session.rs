@@ -541,7 +541,14 @@ fn fast_user_switching_hidden_by_policy() -> bool {
             Some(&mut size),
         )
     };
-    read.is_ok() && value == 1
+    read.is_ok() && value != 0
+}
+
+/// Monotonic seconds since this PC booted (`GetTickCount64`), immune to NTP wall-clock jumps
+/// and reset to 0 across a PC restart.
+pub fn boot_uptime_secs() -> u64 {
+    // SAFETY: GetTickCount64 has no preconditions.
+    unsafe { windows::Win32::System::SystemInformation::GetTickCount64() / 1000 }
 }
 
 pub(super) fn fast_user_switching_reason(

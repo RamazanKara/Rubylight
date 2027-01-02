@@ -150,6 +150,9 @@ impl Process {
         }
     }
     /// End everything the command started, without waiting for it to be gone.
+    pub fn detach_job(&self) -> Result<()> {
+        Ok(())
+    }
     pub fn terminate(&self) -> Result<()> {
         self.job.kill();
         let _ = signal(&self.handle, libc::SIGKILL);

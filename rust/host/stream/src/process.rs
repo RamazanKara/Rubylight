@@ -236,6 +236,9 @@ pub struct RunningApp {
     launcher_only: bool,
     /// The launched game's window first seen, and the brings-back since (issue #131).
     focus: Option<Focus>,
+    /// Detached for an intentional Windows user switch: `Drop`/`stop` leaves the running game,
+    /// its undo commands, and its journaled `game_settings` swap untouched.
+    detached_for_switch: bool,
 }
 /// The processes of this host's user session, among which a running app's
 /// game processes are found: a launcher may run the same program for several
@@ -244,6 +247,12 @@ pub struct RunningApp {
 /// console and launch requests wait on.
 pub use butterpollo_win_io::process::session_processes;
 impl RunningApp {
+    /// Attach a swapped game-settings handle in tests.
+    #[cfg(test)]
+    pub(crate) fn set_settings_swap(&mut self, swap: crate::game_settings::Swap) {
+        self.settings_swap = Some(swap);
+    }
+
     /// Take the place of the placeholder a launch before sign-in left, as the same
     /// session: its generation, and the display the game's stream is on.
     pub fn take_place_of(&mut self, placeholder: &mut RunningApp, owner: String) {
@@ -533,6 +542,7 @@ impl RunningApp {
             game_seen: false,
             launcher_only: only_opens_launchers(app),
             focus: None,
+            detached_for_switch: false,
             exit_timeout: exit_timeout(app, &butterpollo_config::config::Config::default()),
             settings_swap: None,
             settings_watch: std::time::Instant::now(),

@@ -342,6 +342,20 @@ impl Pool {
     pub fn in_use(&self) -> bool {
         self.connected(true)
     }
+    /// Whether any device other than `except` (including both its screens) currently holds a
+    /// live controller session.
+    pub fn in_use_by_other(&self, except: Option<&str>) -> bool {
+        use butterpollo_session::state::device_uuid;
+        let entries = self.0.lock().unwrap();
+        let except = except.map(device_uuid);
+        entries.iter().any(|(k, entry)| {
+            if Arc::strong_count(&entry.pads) <= 1 {
+                return false;
+            }
+            let owner = k.rsplit_once(':').map_or(k.as_str(), |(uuid, _)| uuid);
+            except.is_none_or(|ex| device_uuid(owner) != ex)
+        })
+    }
     pub(crate) fn connected(&self, wait: bool) -> bool {
         let entries = if wait {
             self.0.lock().unwrap()

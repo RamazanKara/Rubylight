@@ -10,25 +10,28 @@ use butterpollo_session::{native::LAUNCH, session::session_return::SWITCH_LIFE, 
 use butterpollo_stream::{
     state::Shared,
     tls::Connection,
-    user_switch::{self, Refusal},
+    user_switch::{self, Caller, Refusal},
 };
 use rubylight_native_api::{
     error::ErrorCode,
     session::{SwitchUserAccepted, SwitchUserStatus},
 };
 
-fn may_switch(h: &Shared, client: &Client) -> (bool, bool) {
-    let is_guest = guest(h, client);
-    let has_right = client.allows(LAUNCH) && client.allows_host_control();
-    (has_right, is_guest)
+fn switch_caller<'a>(h: &Shared, client: &'a Client) -> Caller<'a> {
+    Caller {
+        device: Some(&client.uuid),
+        has_launch: client.allows(LAUNCH),
+        has_host_control: client.allows_host_control(),
+        is_guest: guest(h, client),
+        local_console: false,
+    }
 }
 
 /// `GET /session/switch-user`.
 pub async fn read(State(h): State<Shared>, Extension(c): Extension<Connection>) -> Reply {
     let client = caller(&h, &c)?;
-    let (has_right, is_guest) = may_switch(&h, &client);
     let status = tokio::task::spawn_blocking(move || {
-        match user_switch::check(&h, Some(&client.uuid), has_right, is_guest) {
+        match user_switch::check(&h, switch_caller(&h, &client)) {
             Ok(()) => SwitchUserStatus {
                 available: true,
                 reason: None,
@@ -52,9 +55,8 @@ pub async fn trigger(
 ) -> Reply {
     let client = caller(&h, &c)?;
     expect_empty_body(request).await?;
-    let (has_right, is_guest) = may_switch(&h, &client);
     let accepted = tokio::task::spawn_blocking(move || {
-        user_switch::trigger(&h, Some(&client.uuid), has_right, is_guest)
+        user_switch::trigger(&h, switch_caller(&h, &client))
     })
     .await
     .map_err(|error| Failure::internal("switch Windows user", error))?
@@ -63,7 +65,7 @@ pub async fn trigger(
         Refusal::Unavailable(msg) => Failure::new(ErrorCode::TemporarilyUnavailable, msg),
         Refusal::Busy(msg) => Failure::new(ErrorCode::HostInUse, msg),
     })?;
-    let expires_in_s = u32::try_from(accepted.until.saturating_sub(accepted.at))
+    let expires_in_s = u32::try_from(accepted.until_uptime_s.saturating_sub(accepted.boot_uptime_s))
         .unwrap_or(SWITCH_LIFE.as_secs() as u32);
     Ok(json(
         StatusCode::ACCEPTED,
@@ -101,6 +103,12 @@ mod tests {
         }
         fn desk_idle_seconds(&self) -> Option<u32> {
             Some(120)
+        }
+        fn session_owner(&self) -> butterpollo_session::session::session_return::Owner {
+            butterpollo_session::session::session_return::Owner::Account("S-1-5-21-1001".into())
+        }
+        fn boot_uptime_secs(&self) -> u64 {
+            500
         }
     }
 
@@ -160,11 +168,27 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::ACCEPTED);
         assert_eq!(backend.disconnects.load(Ordering::Acquire), 1);
 
-        // While another device streams, POST returns Busy (409).
-        let mut other = f.client(LAUNCH);
-        other.uuid = "other-device".into();
-        let _other_stream = f.session(other, Role::Stream);
+        // A second switch while one is already under way returns HostInUse (409).
         let err = trigger(State(f.host.clone()), Extension(conn.clone()), empty_post())
+            .await
+            .unwrap_err();
+        assert_eq!(err.0.code, ErrorCode::HostInUse);
+
+        // While another device streams (fresh fixture), POST returns HostInUse (409).
+        let f2 = Fixture::new();
+        f2.host.user_switch.use_backend(backend.clone());
+        let _ = f2.client(LAUNCH);
+        {
+            let mut paired = f2.host.paired.write().unwrap();
+            paired.clients[0]
+                .extra
+                .insert("host_control".into(), json!(true));
+        }
+        let conn2 = f2.connection(true);
+        let mut other = f2.client(LAUNCH);
+        other.uuid = "other-device".into();
+        let _other_stream = f2.session(other, Role::Stream);
+        let err = trigger(State(f2.host.clone()), Extension(conn2), empty_post())
             .await
             .unwrap_err();
         assert_eq!(err.0.code, ErrorCode::HostInUse);

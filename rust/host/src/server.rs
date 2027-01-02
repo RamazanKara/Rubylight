@@ -318,6 +318,7 @@ fn apply_seat_contract_args(args: &mut crate::cli::Args) -> Result<Option<String
         return Ok(None);
     }
     butterpollo_win_io::process::disable_dumpable()?;
+    butterpollo_win_io::input::enable_seat_contract();
     args.no_tray = true;
     if args.config_dir.is_none()
         && let Ok(dir) = std::env::var("RUBYLIGHT_CONFIG_DIR")

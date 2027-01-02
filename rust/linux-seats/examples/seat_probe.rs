@@ -81,6 +81,22 @@ fn main() {
             );
             println!("PASS hidden {}", args[1]);
         }
+        Some("pads-reject-check") => {
+            let mut s = UnixStream::connect(&args[1]).expect("connect pads.sock");
+            let _ = s.set_read_timeout(Some(Duration::from_millis(500)));
+            let _ = s.write_all(b"CREATE 0\n");
+            let mut b = [0u8; 16];
+            match s.read(&mut b) {
+                Ok(0) => println!("PASS pads.sock closed unauthorized caller immediately"),
+                Err(e)
+                    if e.kind() == ErrorKind::ConnectionReset
+                        || e.kind() == ErrorKind::BrokenPipe =>
+                {
+                    println!("PASS pads.sock reset unauthorized caller ({e})");
+                }
+                other => panic!("FAIL pads.sock kept unauthorized caller open: {other:?}"),
+            }
+        }
         other => panic!("unknown mode {other:?}"),
     }
 }

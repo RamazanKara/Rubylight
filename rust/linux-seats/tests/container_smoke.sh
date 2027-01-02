@@ -139,6 +139,9 @@ fi
 if in_seat "$PID1" "$S1_UID" "$S1_GID" rubylight-seat@rl-seat-1.service test -r /run/dbus/system_bus_socket; then
     echo "FAIL F5: System D-Bus socket readable from Seat 1!" >&2; exit 1
 fi
+# F3 / pads.sock: Owner (uid 1000) and non-MainPID child inside Seat 1 are rejected immediately!
+setpriv --reuid=1000 --regid=1000 --clear-groups /usr/libexec/rubylight/seat_probe pads-reject-check /run/rubylight/pads.sock
+in_seat "$PID1" "$S1_UID" "$S1_GID" rubylight-seat@rl-seat-1.service /usr/libexec/rubylight/seat_probe pads-reject-check /run/rubylight/pads.sock
 
 # Blocked: PC local IPv4/IPv6, gateway, LAN router, Seat 2, and abstract Unix socket!
 in_seat "$PID1" "$S1_UID" "$S1_GID" rubylight-seat@rl-seat-1.service /usr/libexec/rubylight/seat_probe check-connect "${HOST_IP4}:47989" deny

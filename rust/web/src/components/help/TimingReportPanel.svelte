@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { api, type TimingReport } from '../../lib/api';
+  import { poll } from '../../lib/format';
   import Button from '../Button.svelte';
   import Panel from '../Panel.svelte';
 
@@ -36,11 +37,10 @@
     finally { refreshing = false; }
   }
   onMount(() => {
-    void refresh();
-    const timer = setInterval(() => {
-      if (!busy && !document.hidden) void refresh();
+    const stop = poll(() => {
+      if (!busy) return refresh();
     }, 1000);
-    return () => { clearInterval(timer); revoke(); sequence++; };
+    return () => { stop(); revoke(); sequence++; };
   });
 
   async function run(action: string, target = job) {

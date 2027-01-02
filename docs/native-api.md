@@ -934,10 +934,10 @@ Listed while the host's `launch_curtain` is on (off by default). A launch that s
 
 ## Physical monitor privacy curtain (`session.privacy_curtain`)
 
-Listed for devices with View or Launch. Reads and toggles the host's physical monitor privacy curtain (`off`, `blank`, or `poster`), which covers physical monitors with a topmost `WDA_EXCLUDEFROMCAPTURE` window hidden from stream capture.
+Listed for non-guest devices with View or Launch. Reads and toggles the host's physical monitor privacy curtain (`off`, `blank`, or `poster`). On Windows and Linux, `GET /capabilities` lists `session.privacy_curtain` and `privacy_curtain_modes: ["blank", "poster"]` (older hosts omit `privacy_curtain_modes`, which means both). On macOS, only black screens are supported, so `GET /capabilities` omits `session.privacy_curtain` (keeping older clients from hitting an error on the second press) and sends `privacy_curtain_modes: ["blank"]`; newer clients cycle `off -> blank -> off`. Guests are never advertised the curtain and receive `403 permission_required` on both routes.
 
 - `GET /session/privacy-curtain` returns `mode` (`off`, `blank`, `poster`), `active`, `emergency_dismissed`, `can_toggle`, `monitors_covered`, `monitors_total`, and `coverage_complete`. The total counts physical monitors including those excluded to protect capture. A zero total means no verified physical targets. Only a nonzero, fully covered set makes both `active` and `coverage_complete` true. A requested mode may remain set during partial coverage. Older hosts omit both new fields and their `active` only indicates some coverage.
-- `POST /session/privacy-curtain` with `{"mode": "off" | "blank" | "poster"}` (strict request schema, unknown fields return `400 invalid_request`; requires Launch permission) updates the active session's curtain mode live and returns the updated `PrivacyCurtainStatus`.
+- `POST /session/privacy-curtain` with `{"mode": "off" | "blank" | "poster"}` (strict request schema, unknown fields or modes unsupported on this host such as `"poster"` on macOS return `400 invalid_request`; requires Launch permission and either active session ownership or Host control, never a guest) updates the active session's curtain mode live and returns the updated `PrivacyCurtainStatus`.
 
 ```json
 { "mode": "off", "active": false, "emergency_dismissed": false,

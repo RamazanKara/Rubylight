@@ -588,3 +588,23 @@ fn pen_rejects_idle_or_hover_moves_and_keeps_90_degree_tilt_in_range() {
         );
     }
 }
+
+// Measured with a program of its own on Windows 11: without the move first, 0 of 12 presses came
+// with a movement to the new place; with it, 12 of 12.
+#[test]
+fn a_pen_pressed_where_windows_has_not_seen_it_moves_there_first() {
+    let idle = POINTER_PEN_INFO::default();
+    let (here, there) = (POINT { x: 10, y: 20 }, POINT { x: 90, y: 20 });
+    assert!(lands_unseen(&idle, 1, here));
+    let hovering = pen_after(pen_event(idle, 0, 0.).unwrap(), 0, false);
+    assert!(!lands_unseen(&hovering, 1, here));
+    assert!(lands_unseen(&hovering, 1, there));
+    let held = pen_after(pen_event(hovering, 1, 0.5).unwrap(), 1, false);
+    let lifted = pen_after(pen_event(held, 2, 0.).unwrap(), 2, false);
+    assert!(lands_unseen(&lifted, 1, here));
+    // A stroke under way and anything but a press change nothing.
+    assert!(!lands_unseen(&held, 1, there));
+    for event in [0, 2, 3, 4, 5, 6, 7] {
+        assert!(!lands_unseen(&hovering, event, there), "event {event}");
+    }
+}

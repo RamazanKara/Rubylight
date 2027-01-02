@@ -406,6 +406,10 @@ impl Injector {
             return Ok(());
         };
         let location = self.location(rect, x, y);
+        if lands_unseen(&self.pen, event, location) {
+            // Should Windows refuse the move, the press itself still counts.
+            let _ = self.pen(0, tool, buttons, x, y, 0., rotation, tilt, roll);
+        }
         let Some(frame) = pen_frame(
             self.pen, event, tool, buttons, location, pressure, rotation, tilt, roll,
         ) else {
@@ -500,6 +504,15 @@ fn pointer_event(p: &mut POINTER_INFO, event: u8, location: POINT) {
     if matches!(event, 0 | 1 | 3) {
         p.ptPixelLocation = location;
     }
+}
+/// Whether the pen goes down where Windows has not seen it yet. A program with its own pen
+/// handling then gets a press without a movement, and one that picks the control under the pen
+/// by its movement presses the previous one (nightjar #557): such a press moves there first.
+fn lands_unseen(pen: &POINTER_PEN_INFO, event: u8, location: POINT) -> bool {
+    let seen = &pen.pointerInfo;
+    event == 1
+        && seen.pointerFlags & POINTER_FLAG_INCONTACT == POINTER_FLAG_NONE
+        && (seen.pointerFlags == POINTER_FLAG_NONE || seen.ptPixelLocation != location)
 }
 /// The pen's next frame from its last state, or None when there is nothing
 /// to inject: Windows can pass a button only with an active pen.

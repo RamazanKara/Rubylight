@@ -1,0 +1,1 @@
+- **A pen's first press lands where you put it.** When a tablet sends a press without a hover before it, Rubylight on Windows now moves the pen there first. Drawing apps no longer take the press for the spot before. This covers every client, older ones too.

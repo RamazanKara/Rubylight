@@ -21,7 +21,14 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 fn udp() -> UdpSocket {
-    UdpSocket::bind("127.0.0.1:0").unwrap()
+    // Nightjar derives its base HTTP port as HTTPS port + 5 in test fixtures;
+    // Windows ephemeral ports reach 65535 and would otherwise overflow u16.
+    loop {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        if socket.local_addr().unwrap().port() <= u16::MAX - 5 {
+            return socket;
+        }
+    }
 }
 
 fn setup(f: &Fixture) -> (Listener, Endpoint) {

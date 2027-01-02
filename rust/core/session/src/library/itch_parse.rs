@@ -277,12 +277,12 @@ mod tests {
             {"path":"bin/game.x86_64","flavor":"linux","arch":"amd64","depth":1}
         ]}"#;
         assert_eq!(
-            pick_executable_for(dir.path(), verdict, false).as_deref(),
-            Some(lin.as_path())
+            pick_executable_for(dir.path(), verdict, false),
+            Some(paths::clean_canonical(std::fs::canonicalize(&lin).unwrap()))
         );
         assert_eq!(
-            pick_executable_for(dir.path(), verdict, true).as_deref(),
-            Some(win.as_path())
+            pick_executable_for(dir.path(), verdict, true),
+            Some(paths::clean_canonical(std::fs::canonicalize(&win).unwrap()))
         );
         assert!(safe_relative(dir.path(), "../escape").is_none());
         #[cfg(unix)]

@@ -342,8 +342,8 @@ mod tests {
         assert!(games[0].install_dir.is_empty());
         assert_eq!(games[0].name, "Chrono Sample");
         assert_eq!(
-            games[0].cover.as_deref(),
-            Some(std::fs::canonicalize(&boxart).unwrap().as_path())
+            games[0].cover,
+            Some(paths::clean_canonical(std::fs::canonicalize(&boxart).unwrap()))
         );
         let Some(Launch::Program { program, arguments }) = &games[0].launch else {
             panic!("expected launch command");

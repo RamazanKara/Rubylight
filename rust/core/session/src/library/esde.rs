@@ -299,16 +299,16 @@ mod tests {
         assert!(games[0].install_dir.is_empty());
         assert_eq!(games[0].name, "Chrono Sample");
         assert_eq!(
-            games[0].cover.as_deref(),
-            Some(std::fs::canonicalize(&cover1).unwrap().as_path())
+            games[0].cover,
+            Some(paths::clean_canonical(std::fs::canonicalize(&cover1).unwrap()))
         );
         assert_eq!(games[0].playtime_minutes, Some(61));
         assert_eq!(games[0].last_played, Some(1_798_749_000));
 
         assert_eq!(games[1].name, "Pixel Runner");
         assert_eq!(
-            games[1].cover.as_deref(),
-            Some(std::fs::canonicalize(&cover2).unwrap().as_path())
+            games[1].cover,
+            Some(paths::clean_canonical(std::fs::canonicalize(&cover2).unwrap()))
         );
         assert_eq!(games[1].playtime_minutes, Some(2));
         assert_eq!(games[1].last_played, Some(1_794_734_100));
@@ -336,8 +336,8 @@ mod tests {
                 .unwrap();
         assert_eq!(games.len(), 1);
         assert_eq!(
-            games[0].cover.as_deref(),
-            Some(std::fs::canonicalize(&cover).unwrap().as_path())
+            games[0].cover,
+            Some(paths::clean_canonical(std::fs::canonicalize(&cover).unwrap()))
         );
         let no_media_xml = format!(
             r#"<gameList><game><path>./Pixel Runner.sfc</path><name>Pixel Runner</name><image>{}</image></game></gameList>"#,

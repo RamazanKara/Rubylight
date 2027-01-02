@@ -57,6 +57,27 @@ pub fn is_safe_rel_path(value: &str) -> bool {
         .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
 }
 
+/// Strip Windows' extended-length verbatim prefix (`\\?\C:\...` -> `C:\...`) after
+/// `canonicalize()` so saved launch paths, covers and canonical IDs stay clean.
+pub fn clean_canonical(path: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(raw) = path.to_str()
+            && let Some(rest) = raw.strip_prefix(r"\\?\")
+        {
+            let bytes = rest.as_bytes();
+            if bytes.len() >= 3
+                && bytes[0].is_ascii_alphabetic()
+                && bytes[1] == b':'
+                && bytes[2] == b'\\'
+            {
+                return PathBuf::from(rest);
+            }
+        }
+    }
+    path
+}
+
 /// Resolve `candidate` as a regular file whose canonical path stays strictly inside one of
 /// `allowed_roots`. Never follows a symlink to a file outside those roots.
 pub fn checked_file_within(candidate: &Path, allowed_roots: &[&Path]) -> Option<PathBuf> {
@@ -84,7 +105,7 @@ pub fn checked_file_within(candidate: &Path, allowed_roots: &[&Path]) -> Option<
             continue;
         };
         if canonical.starts_with(&canon_root) {
-            return Some(canonical);
+            return Some(clean_canonical(canonical));
         }
     }
     None
@@ -100,7 +121,8 @@ pub fn checked_local_file(candidate: &Path) -> Option<PathBuf> {
     if meta.file_type().is_symlink() {
         let canonical = std::fs::canonicalize(candidate).ok()?;
         let parent = std::fs::canonicalize(candidate.parent()?).ok()?;
-        return (canonical.is_file() && canonical.starts_with(&parent)).then_some(canonical);
+        return (canonical.is_file() && canonical.starts_with(&parent))
+            .then(|| clean_canonical(canonical));
     }
     meta.is_file().then(|| candidate.to_path_buf())
 }
@@ -108,7 +130,9 @@ pub fn checked_local_file(candidate: &Path) -> Option<PathBuf> {
 /// Canonical normalized key for a ROM file path, used to derive a single stable `rom:<path>` ID
 /// regardless of which emulator or playlist discovered the file.
 pub fn canonical_rom_key(path: &Path) -> String {
-    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let resolved = std::fs::canonicalize(path)
+        .map(clean_canonical)
+        .unwrap_or_else(|_| path.to_path_buf());
     folder_key(&resolved.to_string_lossy())
 }
 

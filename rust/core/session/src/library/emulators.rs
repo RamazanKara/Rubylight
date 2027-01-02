@@ -723,7 +723,9 @@ mod tests {
         assert_eq!(games[0].name, "Orbit Legends");
         assert_eq!(
             games[0].cover,
-            Some(std::fs::canonicalize(ps3_game.join("ICON0.PNG")).unwrap())
+            Some(paths::clean_canonical(
+                std::fs::canonicalize(ps3_game.join("ICON0.PNG")).unwrap()
+            ))
         );
         assert!(games[0].launch.as_ref().unwrap().command().contains("--no-gui"));
 

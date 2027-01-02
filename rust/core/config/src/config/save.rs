@@ -277,9 +277,7 @@ impl Config {
             if matches!(
                 key,
                 "log_path" | "file_state" | "credentials_file" | "file_apps" | "cert" | "pkey"
-            ) && Path::new(value)
-                .file_name()
-                .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("hooks.json"))
+            ) && is_hooks_file_name(value)
             {
                 bail!("{key} cannot point to hooks.json");
             }
@@ -300,25 +298,49 @@ impl Config {
     }
 }
 
+/// Matches `hooks.json` case-insensitively after stripping Windows trailing
+/// dots, spaces, and NTFS alternate data stream suffixes (`::$DATA`).
+fn is_hooks_file_name(path: &str) -> bool {
+    let base = path.rsplit(['\\', '/']).next().unwrap_or(path);
+    let stem = base
+        .split(':')
+        .next()
+        .unwrap_or(base)
+        .trim_end_matches(['.', ' ']);
+    stem.eq_ignore_ascii_case("hooks.json")
+}
+
 #[cfg(test)]
 mod hooks_guard_tests {
     use super::*;
 
     #[test]
-    fn config_refuses_location_keys_pointing_to_hooks_json() {
+    fn config_refuses_location_keys_pointing_to_hooks_json_variants() {
         let mut cfg = Config::default();
-        for key in [
-            "log_path",
-            "file_state",
-            "credentials_file",
-            "file_apps",
-            "cert",
-            "pkey",
+        for variant in [
+            "hooks.json",
+            "HOOKS.JSON",
+            "hooks.json.",
+            "hooks.json ",
+            "hooks.json::$DATA",
+            r"C:\ProgramData\Butterpollo\config\hooks.json.",
         ] {
-            cfg.values.insert(key.into(), "hooks.json".into());
-            let err = cfg.check_saved([&key.to_owned()]).unwrap_err();
-            assert!(err.to_string().contains("hooks.json"), "{key}: {err}");
-            cfg.values.remove(key);
+            for key in [
+                "log_path",
+                "file_state",
+                "credentials_file",
+                "file_apps",
+                "cert",
+                "pkey",
+            ] {
+                cfg.values.insert(key.into(), variant.into());
+                let err = cfg.check_saved([&key.to_owned()]).unwrap_err();
+                assert!(
+                    err.to_string().contains("hooks.json"),
+                    "{key}={variant:?}: {err}"
+                );
+                cfg.values.remove(key);
+            }
         }
     }
 }

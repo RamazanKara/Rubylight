@@ -1,23 +1,22 @@
-//! Host lifecycle events: vocabulary, bounded catch-up ring, wildcard matching,
-//! and sanitized environment projection for command hooks.
+//! Host lifecycle events: vocabulary, pattern matching, and sanitized env projection
+//! for command hooks.
 //!
-//! Pure and runtime-agnostic. Every JSON envelope keeps `schema_version`
-//! additive-only within v1 (`docs/designs/00-protocol-reservations.md` §10.5–10.6).
+//! Lists only events the host actually emits today (`crate::webhook::EVENTS` plus
+//! `game.launching`). Event data arrives only via `RL_EVENT_*` environment variables
+//! (size-capped, control characters stripped) and JSON on standard input.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::VecDeque;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const SCHEMA_VERSION: u32 = 1;
-pub const RING_CAPACITY: usize = 1024;
 /// Maximum byte length of a flattened `RL_EVENT_*` leaf value (UTF-8 boundary safe).
 pub const MAX_ENV_VALUE_BYTES: usize = 4096;
 /// Maximum byte length of `RL_EVENT_JSON` so Windows environment blocks stay bounded.
 pub const MAX_JSON_BYTES: usize = 16 * 1024;
 
-/// Reserved host event names: existing webhook names plus §10.6 additions.
+/// Events the host actually emits today (`crate::webhook::EVENTS` plus `game.launching`).
 pub const EVENTS: &[&str] = &[
     "pairing.paired",
     "pairing.unpaired",
@@ -29,23 +28,13 @@ pub const EVENTS: &[&str] = &[
     "power.shutdown",
     "power.hibernate",
     "update.started",
-    "stream.started",
-    "stream.ended",
     "game.launching",
-    "access.requested",
-    "access.expiring",
-    "access.ended",
-    "host.sleeping",
-    "host.waking",
-    "display.disturbed",
-    "display.recovered",
-    "console.switching",
 ];
 
 /// Events on which a hook may set `hold: true`.
-pub const HOLDABLE_EVENTS: &[&str] = &["game.launching", "host.sleeping"];
+pub const HOLDABLE_EVENTS: &[&str] = &["game.launching"];
 
-/// One host lifecycle event stored in the catch-up ring and handed to hooks.
+/// One host lifecycle event handed to command hooks.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HostEvent {
     pub schema_version: u32,
@@ -56,6 +45,20 @@ pub struct HostEvent {
 }
 
 impl HostEvent {
+    /// Creates an event stamped with the current UNIX time and `seq`.
+    pub fn now(seq: u64, event: &str, data: Value) -> Self {
+        let time_unix_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        Self {
+            schema_version: SCHEMA_VERSION,
+            seq,
+            time_unix_ms,
+            event: event.to_owned(),
+            data,
+        }
+    }
+
     /// Returns the client/device name carried by this event, if any.
     pub fn client_name(&self) -> Option<&str> {
         self.data
@@ -103,6 +106,21 @@ impl HostEvent {
     }
 }
 
+/// Lock-free monotonic event sequence counter.
+pub struct EventSeq(AtomicU64);
+
+impl Default for EventSeq {
+    fn default() -> Self {
+        Self(AtomicU64::new(1))
+    }
+}
+
+impl EventSeq {
+    pub fn next(&self) -> u64 {
+        self.0.fetch_add(1, Ordering::Relaxed)
+    }
+}
+
 /// Validates an exact event name or `domain.*` wildcard prefix.
 pub fn is_valid_pattern(pattern: &str) -> bool {
     let trimmed = pattern.trim();
@@ -129,105 +147,12 @@ pub fn kind_matches(pattern: &str, event: &str) -> bool {
     pattern == event
 }
 
-/// Result of replaying missed events from an [`EventBus`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ReplayBatch {
-    pub events: Vec<HostEvent>,
-    pub dropped: bool,
-    pub latest_seq: u64,
-}
-
-struct BusState {
-    next_seq: u64,
-    ring: VecDeque<HostEvent>,
-    capacity: usize,
-}
-
-/// Bounded in-memory catch-up ring with monotonic sequence numbers.
-pub struct EventBus {
-    state: Mutex<BusState>,
-}
-
-impl Default for EventBus {
-    fn default() -> Self {
-        Self::new(RING_CAPACITY)
-    }
-}
-
-impl EventBus {
-    pub fn new(capacity: usize) -> Self {
-        Self {
-            state: Mutex::new(BusState {
-                next_seq: 1,
-                ring: VecDeque::with_capacity(capacity.clamp(1, RING_CAPACITY)),
-                capacity: capacity.max(1),
-            }),
-        }
-    }
-
-    pub fn emit(&self, event: &str, data: Value) -> HostEvent {
-        self.emit_at(event, data, now_unix_ms())
-    }
-
-    pub fn emit_at(&self, event: &str, data: Value, time_unix_ms: u64) -> HostEvent {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let seq = state.next_seq;
-        state.next_seq = state.next_seq.saturating_add(1);
-        let ev = HostEvent {
-            schema_version: SCHEMA_VERSION,
-            seq,
-            time_unix_ms,
-            event: event.to_owned(),
-            data,
-        };
-        if state.ring.len() == state.capacity {
-            state.ring.pop_front();
-        }
-        state.ring.push_back(ev.clone());
-        ev
-    }
-
-    pub fn latest_seq(&self) -> u64 {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .next_seq
-            .saturating_sub(1)
-    }
-
-    pub fn replay_since(&self, since_seq: u64, patterns: Option<&[String]>) -> ReplayBatch {
-        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let latest_seq = state.next_seq.saturating_sub(1);
-        let dropped = since_seq > latest_seq
-            || state
-                .ring
-                .front()
-                .is_some_and(|oldest| since_seq.saturating_add(1) < oldest.seq);
-        let events = state
-            .ring
-            .iter()
-            .filter(|ev| ev.seq > since_seq)
-            .filter(|ev| match patterns {
-                None | Some([]) => true,
-                Some(pats) => pats.iter().any(|p| kind_matches(p, &ev.event)),
-            })
-            .cloned()
-            .collect();
-        ReplayBatch {
-            events,
-            dropped,
-            latest_seq,
-        }
-    }
-}
-
 /// Serializes `ev` as JSON for stdin (uncapped) or `RL_EVENT_JSON` (capped to [`MAX_JSON_BYTES`]).
 pub fn event_json(ev: &HostEvent) -> String {
     serde_json::to_string(ev).unwrap_or_else(|_| "{}".to_owned())
 }
 
 /// Projects `ev` into sanitized, size-capped `RL_EVENT_*` environment pairs.
-/// Control characters are stripped; values never enter any command line.
 pub fn flatten_env(ev: &HostEvent) -> Vec<(String, String)> {
     let mut out = vec![
         (
@@ -296,64 +221,32 @@ fn sanitize_env_value(input: &str) -> String {
     cleaned[..end].to_owned()
 }
 
-fn now_unix_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn event_catalog_includes_every_webhook_and_holdable_event() {
+    fn event_catalog_matches_emitted_events() {
         for name in crate::webhook::EVENTS.iter().chain(HOLDABLE_EVENTS) {
             assert!(EVENTS.contains(name), "EVENTS missing {name:?}");
         }
+        assert_eq!(EVENTS.len(), crate::webhook::EVENTS.len() + 1);
+        assert_eq!(HOLDABLE_EVENTS, &["game.launching"]);
     }
 
     #[test]
     fn pattern_validation_and_matching() {
-        assert!(is_valid_pattern("stream.started"));
-        assert!(is_valid_pattern("stream.*"));
-        for bad in [
-            "",
-            "*",
-            ".*",
-            "stream*",
-            "stream.*.*",
-            " stream",
-            ".a",
-            "a.",
-        ] {
+        assert!(is_valid_pattern("session.*"));
+        for bad in ["", "*", ".*", "session*", "a.*.*", " a", ".a", "a."] {
             assert!(!is_valid_pattern(bad), "expected invalid: {bad}");
         }
-        assert!(kind_matches("stream.*", "stream.started"));
-        assert!(!kind_matches("stream.*", "stream"));
-        assert!(!kind_matches("stream.*", "streaming.started"));
+        assert!(kind_matches("session.*", "session.started"));
+        assert!(!kind_matches("session.*", "session"));
+        assert!(!kind_matches("session.*", "sessions.started"));
     }
 
     #[test]
-    fn ring_replays_filters_reports_overflow_and_restart() {
-        let bus = EventBus::new(3);
-        bus.emit_at("stream.started", json!({"n": 1}), 100);
-        bus.emit_at("game.launching", json!({"n": 2}), 200);
-        bus.emit_at("stream.ended", json!({"n": 3}), 300);
-        assert_eq!(bus.replay_since(1, None).events.len(), 2);
-        assert_eq!(
-            bus.replay_since(0, Some(&["stream.*".into()])).events.len(),
-            2
-        );
-        bus.emit_at("host.sleeping", json!({"n": 4}), 400);
-        bus.emit_at("host.waking", json!({"n": 5}), 500);
-        assert!(bus.replay_since(1, None).dropped);
-        assert!(!bus.replay_since(2, None).dropped);
-        assert!(bus.replay_since(99, None).dropped);
-    }
-
-    #[test]
-    fn flatten_env_strips_controls_and_caps_json_size() {
+    fn flatten_env_strips_controls_and_caps_json() {
         let ev = HostEvent {
             schema_version: SCHEMA_VERSION,
             seq: 42,
@@ -361,7 +254,6 @@ mod tests {
             event: "game.launching".into(),
             data: json!({
                 "device": {"name": "Living\r\nRoom\0TV"},
-                "app": {"id": 7, "name": "Hades"},
                 "blob": "x".repeat(MAX_JSON_BYTES + 2048),
             }),
         };
@@ -371,24 +263,5 @@ mod tests {
         assert!(env["RL_EVENT_JSON"].len() <= MAX_JSON_BYTES);
         let parsed: Value = serde_json::from_str(&env["RL_EVENT_JSON"]).unwrap();
         assert_eq!(parsed["truncated"], json!(true));
-        assert_eq!(parsed["seq"], json!(42));
-    }
-
-    #[test]
-    fn identity_helpers_cover_device_and_app_shapes() {
-        let ev = HostEvent {
-            schema_version: 1,
-            seq: 1,
-            time_unix_ms: 0,
-            event: "game.launching".into(),
-            data: json!({
-                "device": {"name": "Deck & TV"},
-                "app": {"id": 12, "name": "Portal"},
-            }),
-        };
-        assert_eq!(ev.client_name(), Some("Deck & TV"));
-        assert!(ev.matches_app("12"));
-        assert!(ev.matches_app("Portal"));
-        assert!(!ev.matches_app("Other"));
     }
 }

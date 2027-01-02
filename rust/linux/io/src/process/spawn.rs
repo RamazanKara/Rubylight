@@ -154,7 +154,7 @@ impl Process {
     }
 
     fn start(
-        mut command: Command,
+        command: Command,
         directory: Option<&Path>,
         extras: &BTreeMap<String, String>,
         lifetime: Lifetime<'_>,

@@ -1,18 +1,16 @@
-//! Owner-configured command hooks and launch/sleep holds (pure host logic).
+//! Owner-configured command hooks and launch holds (pure host logic).
 //!
-//! No administrator rights and no shell: every hook is a full executable path
-//! plus literal argument list (`run: Vec<String>`), always running as the
-//! signed-in player with their ordinary rights. Event values arrive only via
-//! sanitized `RL_EVENT_*` environment variables and JSON on standard input.
-//! Logs, support bundles, and device screens expose only the hook's own name
-//! from the file, never its path or arguments.
+//! No administrator rights and no shell: every hook is a full local executable
+//! path plus literal arguments (`run: Vec<String>`), running as the signed-in
+//! player with ordinary rights. Event data arrives only via sanitized `RL_EVENT_*`
+//! environment variables and JSON on standard input. Logs and warnings expose
+//! only the hook's own name from `hooks.json`, never its path or arguments.
 
 use crate::events::{HOLDABLE_EVENTS, HostEvent, is_valid_pattern, kind_matches};
-use rubylight_protocol::launch_curtain::{MAX_REASON_BYTES, clip};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 pub const MAX_HOOKS: usize = 32;
@@ -22,9 +20,8 @@ pub const MAX_ARGS: usize = 64;
 pub const MAX_ARG_BYTES: usize = 4096;
 pub const DEFAULT_OBSERVER_TIMEOUT_S: u32 = 30;
 pub const MAX_OBSERVER_TIMEOUT_S: u32 = 600;
-pub const DEFAULT_HOLD_TIMEOUT_S: u32 = 10;
+pub const DEFAULT_HOLD_TIMEOUT_S: u32 = 30;
 pub const MAX_HOLD_TIMEOUT_S: u32 = 60;
-pub const DEFAULT_HOLD_REASON: &str = "Waiting for a host script to finish.";
 
 /// Operator hook configuration stored in `hooks.json`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -34,38 +31,36 @@ pub struct HooksConfig {
     pub hooks: Vec<HookEntry>,
 }
 
-/// One command hook entry (always unprivileged, always direct exec, no shell).
+/// One command hook entry (always unprivileged, direct exec, no shell).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct HookEntry {
-    /// Human-facing hook name shown in logs and on the player's screen.
+    /// Human-facing name shown in logs and warnings (never `run`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// Optional stable identifier used for debounce tracking and fallback display.
+    /// Optional stable identifier for debounce tracking and fallback display.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
-    /// Exact event name (e.g. `game.launching`) or `domain.*` wildcard.
+    /// Exact event name or `domain.*` wildcard.
     pub on: String,
     #[serde(default)]
     pub disabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filter: Option<HookFilter>,
-    /// Full path to executable followed by literal arguments (`run[0]` is program).
+    /// Full local path to executable followed by literal arguments.
     pub run: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-    /// Timeout in seconds (`None` => 10 s for holds, 30 s for observers).
+    /// Timeout in seconds (`None` => 30 s default; cap 60 s for holds, 600 s otherwise).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_s: Option<u32>,
     /// Minimum gap between observer firings in milliseconds (ignored for holds).
     #[serde(default)]
     pub debounce_ms: u64,
-    /// Hold `game.launching` or `host.sleeping` until this hook completes or is dismissed.
+    /// Hold `game.launching` until this program ends or its time limit expires.
     #[serde(default)]
     pub hold: bool,
 }
 
-/// Exact-match filters on fields actually populated by host events.
+/// Exact-match filters on fields emitted by the host.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct HookFilter {
@@ -91,30 +86,76 @@ impl HookFilter {
     }
 }
 
-/// Validates a hook executable path: full local path required, no UNC paths,
-/// no `.bat`/`.cmd` batch scripts (which implicitly run `cmd.exe`), no NUL/controls.
+/// Normalizes a single path component the way Windows does (strips ADS `:$DATA`
+/// / `:stream` suffixes and trailing dots or spaces).
+fn strip_win_component(name: &str) -> &str {
+    name.split(':')
+        .next()
+        .unwrap_or(name)
+        .trim_end_matches(['.', ' '])
+}
+
+/// Checks whether a hook executable path is safe on the current OS.
 pub fn validate_program_path(program: &str) -> Result<(), String> {
+    validate_program_path_for(program, cfg!(windows))
+}
+
+/// Platform-explicit path check (lets Linux tests verify Windows spellings too):
+/// rejects network/device paths via [`crate::network_path::refused`], trailing
+/// dots/spaces, NTFS alternate data streams (`::$DATA`), relative paths, and
+/// `.bat`/`.cmd` scripts (which implicitly run `cmd.exe`).
+pub fn validate_program_path_for(program: &str, windows: bool) -> Result<(), String> {
     if program.is_empty() || program.chars().any(char::is_control) {
         return Err("program path must not be empty or contain control characters".into());
     }
-    if program.starts_with(r"\\") || program.starts_with("//") {
-        return Err("UNC network paths are not allowed for hook programs".into());
+    if let Some(refusal) = crate::network_path::refused(program) {
+        return Err(format!("hook program path refused: {refusal:?}"));
     }
-    let bytes = program.as_bytes();
-    let is_win_abs = bytes.len() >= 3
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && matches!(bytes[2], b'\\' | b'/');
-    let is_unix_abs = program.starts_with('/');
-    if !(is_win_abs || is_unix_abs) {
-        return Err("hook program must use a full absolute path".into());
-    }
-    let lower = program.to_ascii_lowercase();
-    if lower.ends_with(".bat") || lower.ends_with(".cmd") {
-        return Err(
-            "batch files (.bat/.cmd) are not supported; name the interpreter executable directly (for example powershell.exe or python.exe with its full path)"
-                .into(),
-        );
+    if windows {
+        let bytes = program.as_bytes();
+        let is_win_abs = bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && matches!(bytes[2], b'\\' | b'/');
+        if !is_win_abs {
+            return Err(
+                "hook program must use a full local path (for example C:\\Tools\\hook.exe)".into(),
+            );
+        }
+        let rest = &program[3..];
+        if rest.contains(':') {
+            return Err("alternate data streams (such as ::$DATA) are not allowed".into());
+        }
+        if let Some(last) = rest.rsplit(['\\', '/']).next() {
+            if last.ends_with(['.', ' ']) {
+                return Err("hook program path must not end with a dot or space".into());
+            }
+            let lower = strip_win_component(last).to_ascii_lowercase();
+            if lower.ends_with(".bat") || lower.ends_with(".cmd") {
+                return Err(
+                    "batch files (.bat/.cmd) are not supported; name the interpreter executable directly (for example powershell.exe or python.exe with its full path)"
+                        .into(),
+                );
+            }
+        }
+    } else {
+        if !program.starts_with('/') {
+            return Err("hook program must use a full absolute path".into());
+        }
+        if let Some(last) = program.rsplit('/').next() {
+            if last.ends_with(['.', ' ']) || last.contains("::") {
+                return Err(
+                    "hook program path must not end with a dot, space, or stream suffix".into(),
+                );
+            }
+            let lower = strip_win_component(last).to_ascii_lowercase();
+            if lower.ends_with(".bat") || lower.ends_with(".cmd") {
+                return Err(
+                    "batch files (.bat/.cmd) are not supported; name the interpreter executable directly"
+                        .into(),
+                );
+            }
+        }
     }
     Ok(())
 }
@@ -141,7 +182,7 @@ impl HookEntry {
         }
     }
 
-    /// Hook name from `name` or `id` only — never leaks any part of `run`.
+    /// Hook name from `name` or `id` only — never exposes `run`.
     pub fn display_name(&self, index: usize) -> String {
         for candidate in [self.name.as_deref(), self.id.as_deref()] {
             if let Some(raw) = candidate {
@@ -155,24 +196,8 @@ impl HookEntry {
         format!("hook {}", index + 1)
     }
 
-    /// Log-safe label: only the hook's own name and index, never path or args.
     pub fn log_label(&self, index: usize) -> String {
         format!("{} (#{})", self.display_name(index), index + 1)
-    }
-
-    /// Player-facing waiting text naming the hook and (when set) its reason.
-    pub fn waiting_message(&self, index: usize) -> String {
-        let name = self.display_name(index);
-        let text = match self
-            .reason
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            Some(reason) => format!("Waiting for {name}: {reason}"),
-            None => format!("Waiting for {name}."),
-        };
-        sanitize_reason(Some(&text))
     }
 
     pub fn matches_event(&self, ev: &HostEvent) -> bool {
@@ -181,7 +206,6 @@ impl HookEntry {
 }
 
 impl HooksConfig {
-    /// Validates every entry structurally without ever echoing `run`.
     pub fn validate(&self) -> Result<(), String> {
         if self.hooks.len() > MAX_HOOKS {
             return Err(format!("too many hooks (max {MAX_HOOKS})"));
@@ -222,11 +246,6 @@ impl HooksConfig {
                     HOLDABLE_EVENTS.join(", ")
                 )));
             }
-            if let Some(reason) = &h.reason
-                && reason.contains('\0')
-            {
-                return Err(at("`reason` contains a NUL byte"));
-            }
         }
         Ok(())
     }
@@ -260,21 +279,6 @@ pub fn parse_hooks(text: &str) -> Result<HooksConfig, String> {
         serde_json::from_str(text).map_err(|e| format!("hooks.json is invalid JSON: {e}"))?;
     config.validate()?;
     Ok(config)
-}
-
-fn sanitize_reason(raw: Option<&str>) -> String {
-    let cleaned: String = raw
-        .unwrap_or_default()
-        .chars()
-        .filter(|c| !c.is_control())
-        .collect();
-    let trimmed = cleaned.trim();
-    let text = if trimmed.is_empty() {
-        DEFAULT_HOLD_REASON
-    } else {
-        trimmed
-    };
-    clip(text, MAX_REASON_BYTES).to_owned()
 }
 
 /// Per-hook debounce tracker for non-holding observer events.
@@ -350,182 +354,10 @@ impl Drop for OwnedHookPermit {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HoldResult {
     Completed,
-    Released,
     Cancelled,
     TimedOut,
     Failed(String),
     Refused(String),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PendingHold {
-    pub hook_index: usize,
-    pub label: String,
-    pub reason: String,
-    pub timeout: Duration,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HoldOutcome {
-    pub hook_index: usize,
-    pub label: String,
-    pub reason: String,
-    pub result: HoldResult,
-    pub elapsed: Duration,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HoldStatus {
-    pub token: String,
-    pub event: String,
-    pub reason: String,
-    pub remaining: Duration,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum HoldError {
-    AlreadyHolding,
-}
-
-struct ActiveHold {
-    token: String,
-    event: String,
-    reason: String,
-    deadline: Instant,
-    released: bool,
-}
-
-/// Coordinates a single active hold cycle with recursion guard, shared deadline,
-/// explicit release, and fail-open completion.
-#[derive(Default)]
-pub struct HoldCoordinator {
-    active: Mutex<Option<ActiveHold>>,
-}
-
-impl HoldCoordinator {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn begin(
-        &self,
-        token: String,
-        event: &str,
-        reason: &str,
-        timeout: Duration,
-        now: Instant,
-    ) -> Result<HoldStatus, HoldError> {
-        let clamped = timeout.clamp(
-            Duration::from_secs(1),
-            Duration::from_secs(u64::from(MAX_HOLD_TIMEOUT_S)),
-        );
-        let reason = sanitize_reason(Some(reason));
-        let mut guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.is_some() {
-            return Err(HoldError::AlreadyHolding);
-        }
-        *guard = Some(ActiveHold {
-            token: token.clone(),
-            event: event.to_owned(),
-            reason: reason.clone(),
-            deadline: now + clamped,
-            released: false,
-        });
-        Ok(HoldStatus {
-            token,
-            event: event.to_owned(),
-            reason,
-            remaining: clamped,
-        })
-    }
-
-    pub fn set_reason(&self, token: &str, reason: &str) -> bool {
-        let mut guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(active) = guard.as_mut().filter(|a| a.token == token) else {
-            return false;
-        };
-        active.reason = sanitize_reason(Some(reason));
-        true
-    }
-
-    pub fn release(&self, token: &str) -> bool {
-        let mut guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(active) = guard.as_mut().filter(|a| a.token == token) else {
-            return false;
-        };
-        active.released = true;
-        true
-    }
-
-    pub fn is_released(&self, token: &str) -> bool {
-        self.active
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-            .is_some_and(|a| a.token == token && a.released)
-    }
-
-    pub fn status(&self, now: Instant) -> Option<HoldStatus> {
-        let guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
-        let active = guard.as_ref()?;
-        Some(HoldStatus {
-            token: active.token.clone(),
-            event: active.event.clone(),
-            reason: active.reason.clone(),
-            remaining: active.deadline.saturating_duration_since(now),
-        })
-    }
-
-    pub fn finish(&self, token: &str) {
-        let mut guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.as_ref().is_some_and(|a| a.token == token) {
-            *guard = None;
-        }
-    }
-}
-
-/// Runs matching holding hooks sequentially under a single shared deadline.
-pub fn run_holds_with_deadline(
-    holds: &[PendingHold],
-    shared_deadline: Duration,
-    cancel: &AtomicBool,
-    released: impl Fn() -> bool,
-    mut on_reason: impl FnMut(&str),
-    mut runner: impl FnMut(&PendingHold, Duration, &AtomicBool) -> HoldResult,
-) -> Vec<HoldOutcome> {
-    let deadline = Instant::now() + shared_deadline;
-    let mut outcomes = Vec::with_capacity(holds.len());
-    for hold in holds {
-        if cancel.load(Ordering::Acquire) {
-            outcomes.push(outcome(hold, HoldResult::Cancelled, Duration::ZERO));
-            continue;
-        }
-        if released() {
-            outcomes.push(outcome(hold, HoldResult::Released, Duration::ZERO));
-            continue;
-        }
-        let now = Instant::now();
-        if now >= deadline {
-            outcomes.push(outcome(hold, HoldResult::TimedOut, Duration::ZERO));
-            continue;
-        }
-        let budget = hold.timeout.min(deadline.saturating_duration_since(now));
-        on_reason(&hold.reason);
-        let started = Instant::now();
-        let result = runner(hold, budget, cancel);
-        outcomes.push(outcome(hold, result, started.elapsed()));
-    }
-    outcomes
-}
-
-fn outcome(hold: &PendingHold, result: HoldResult, elapsed: Duration) -> HoldOutcome {
-    HoldOutcome {
-        hook_index: hold.hook_index,
-        label: hold.label.clone(),
-        reason: hold.reason.clone(),
-        result,
-        elapsed,
-    }
 }
 
 #[cfg(test)]
@@ -535,96 +367,112 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn parse_rejects_shell_elevated_batch_unc_relative_and_oversized() {
-        let ok = parse_hooks(
-            r#"{"hooks":[
-                {"name":"AVR switch","id":"avr","on":"game.launching","run":["/usr/bin/avr","--on"],"reason":"HDMI 2","hold":true,"timeout_s":15},
-                {"on":"stream.*","run":["C:\\Tools\\notify.exe","hello"],"debounce_ms":500,"filter":{"client":"TV"}}
-            ]}"#,
-        )
-        .unwrap();
-        assert_eq!(ok.hooks.len(), 2);
-        assert_eq!(ok.hooks[0].effective_timeout(), Duration::from_secs(15));
-        assert_eq!(ok.hooks[1].effective_timeout(), Duration::from_secs(30));
+    fn path_validation_blocks_unc_mixed_slashes_trailing_dots_spaces_ads_and_batch() {
+        for bad_win in [
+            r"\\server\share\x.exe",
+            r"//server/share/x.exe",
+            r"/\server\share\x.exe",
+            r"\/server/share/x.exe",
+            r"\\?\UNC\server\share\x.exe",
+            r"C:\Tools\run.bat",
+            r"C:\Tools\run.CMD",
+            r"C:\Tools\run.bat.",
+            r"C:\Tools\run.bat ",
+            r"C:\Tools\run.exe::$DATA",
+            r"C:\Tools\run.bat::$DATA",
+            r"C:\Tools\run.exe.",
+            r"C:\Tools\run.exe ",
+            r"C:rel.exe",
+            r"/unix/path",
+            r"relative.exe",
+        ] {
+            assert!(
+                validate_program_path_for(bad_win, true).is_err(),
+                "expected Windows refusal for {bad_win:?}"
+            );
+        }
+        assert!(validate_program_path_for(r"C:\Tools\hook.exe", true).is_ok());
 
+        for bad_unix in [
+            r"/\server/share/x",
+            r"\/server/share/x",
+            "/tmp/run.bat",
+            "/tmp/run.bat.",
+            "/tmp/run.bat ",
+            "/tmp/run::$DATA",
+            "relative",
+        ] {
+            assert!(
+                validate_program_path_for(bad_unix, false).is_err(),
+                "expected Unix refusal for {bad_unix:?}"
+            );
+        }
+        assert!(validate_program_path_for("/usr/local/bin/avr-switch", false).is_ok());
+    }
+
+    #[test]
+    fn parse_enforces_schema_limits_and_never_leaks_command() {
         for bad in [
-            // Legacy string run, shell, elevated, removed filter fields rejected
-            r#"{"hooks":[{"on":"stream.started","run":"/usr/bin/a"}]}"#,
-            r#"{"hooks":[{"on":"stream.started","run":["/usr/bin/a"],"shell":true}]}"#,
-            r#"{"hooks":[{"on":"stream.started","run":["/usr/bin/a"],"elevated":true}]}"#,
-            r#"{"hooks":[{"on":"stream.started","run":["/usr/bin/a"],"filter":{"preset":"low"}}]}"#,
-            // Relative, UNC, batch files rejected
-            r#"{"hooks":[{"on":"stream.started","run":["avr.exe"]}]}"#,
-            r#"{"hooks":[{"on":"stream.started","run":["C:avr.exe"]}]}"#,
-            r#"{"hooks":[{"on":"stream.started","run":["\\\\server\\share\\a.exe"]}]}"#,
-            r#"{"hooks":[{"on":"stream.started","run":["//server/share/a.exe"]}]}"#,
-            r#"{"hooks":[{"on":"stream.started","run":["C:\\tools\\run.bat"]}]}"#,
-            r#"{"hooks":[{"on":"stream.started","run":["C:\\tools\\run.CMD"]}]}"#,
-            // Invalid event / hold / timeout
-            r#"{"hooks":[{"on":"*","run":["/usr/bin/a"]}]}"#,
-            r#"{"hooks":[{"on":"stream.started","run":["/usr/bin/a"],"hold":true}]}"#,
+            r#"{"hooks":[{"on":"session.started","run":"/usr/bin/a"}]}"#,
+            r#"{"hooks":[{"on":"session.started","run":["/usr/bin/a"],"shell":true}]}"#,
+            r#"{"hooks":[{"on":"session.started","run":["/usr/bin/a"],"elevated":true}]}"#,
+            r#"{"hooks":[{"on":"session.started","run":["/usr/bin/a"],"reason":"x"}]}"#,
+            r#"{"hooks":[{"on":"session.started","run":["/usr/bin/a"],"hold":true}]}"#,
             r#"{"hooks":[{"on":"game.launching","run":["/usr/bin/a"],"hold":true,"timeout_s":61}]}"#,
-            r#"{"hooks":[{"on":"stream.started","run":["/usr/bin/a"],"timeout_s":0}]}"#,
-            r#"{"hooks":[{"on":"stream.started","run":[]}]}"#,
+            r#"{"hooks":[{"on":"host.sleeping","run":["/usr/bin/a"],"hold":true}]}"#,
+            r#"{"hooks":[{"on":"session.started","run":[]}]}"#,
         ] {
             assert!(parse_hooks(bad).is_err(), "expected error for {bad}");
         }
         let huge = " ".repeat(MAX_HOOKS_FILE_BYTES + 1);
         assert!(parse_hooks(&huge).is_err());
-    }
 
-    #[test]
-    fn labels_and_waiting_text_never_leak_command_or_inline_secrets() {
         let entry = HookEntry {
             name: None,
             id: None,
             on: "game.launching".into(),
             disabled: false,
             filter: None,
-            run: vec![
-                "/opt/tools/notify".into(),
-                "--token=SUPER_SECRET_123".into(),
-            ],
-            reason: None,
+            run: vec!["/opt/secret-tool".into(), "--token=XYZ".into()],
             timeout_s: None,
             debounce_ms: 0,
             hold: true,
         };
+        assert_eq!(entry.effective_timeout(), Duration::from_secs(30));
         assert_eq!(entry.display_name(0), "hook 1");
         assert_eq!(entry.log_label(0), "hook 1 (#1)");
-        assert_eq!(entry.waiting_message(0), "Waiting for hook 1.");
-        assert!(!entry.log_label(0).contains("notify"));
-        assert!(!entry.log_label(0).contains("SUPER_SECRET"));
+        assert!(!entry.log_label(0).contains("secret"));
+        assert!(!entry.log_label(0).contains("XYZ"));
     }
 
     #[test]
-    fn hold_and_observer_lists_are_disjoint_and_filtered() {
-        let cfg = parse_hooks(
-            r#"{"hooks":[
-                {"on":"game.launching","run":["/bin/a"],"hold":true,"filter":{"app":"42"}},
-                {"on":"game.launching","run":["/bin/b"],"hold":true,"filter":{"client":"Phone"}},
-                {"on":"game.*","run":["/bin/c"]},
-                {"on":"game.launching","run":["/bin/d"],"disabled":true}
-            ]}"#,
-        )
+    fn disjoint_matching_and_debounce_gate() {
+        let (a, c) = if cfg!(windows) {
+            (r"C:\\Tools\\a.exe", r"C:\\Tools\\c.exe")
+        } else {
+            ("/bin/a", "/bin/c")
+        };
+        let cfg = parse_hooks(&format!(
+            r#"{{"hooks":[
+                {{"on":"game.launching","run":["{a}"],"hold":true,"filter":{{"app":"42"}}}},
+                {{"on":"game.*","run":["{c}"]}}
+            ]}}"#
+        ))
         .unwrap();
         let ev = HostEvent {
             schema_version: SCHEMA_VERSION,
             seq: 1,
             time_unix_ms: 0,
             event: "game.launching".into(),
-            data: json!({"device": {"name": "TV"}, "app": {"id": 42, "name": "Hades"}}),
+            data: json!({"app": {"id": 42, "name": "Hades"}}),
         };
         assert_eq!(cfg.holding_indices(&ev), vec![0]);
-        assert_eq!(cfg.observer_indices(&ev), vec![2]);
-    }
+        assert_eq!(cfg.observer_indices(&ev), vec![1]);
 
-    #[test]
-    fn debounce_concurrency_coordinator_and_deadline() {
         let mut deb = DebounceState::default();
         let t0 = Instant::now();
         assert!(deb.should_fire("a", 200, t0));
-        assert!(!deb.should_fire("a", 200, t0 + Duration::from_millis(100)));
+        assert!(!deb.should_fire("a", 200, t0 + Duration::from_millis(50)));
         assert!(deb.should_fire("a", 200, t0 + Duration::from_millis(200)));
 
         let gate = Arc::new(ConcurrencyGate::new(1));
@@ -632,62 +480,5 @@ mod tests {
         assert!(gate.try_acquire_owned().is_none());
         drop(p);
         assert_eq!(gate.active(), 0);
-
-        let coord = HoldCoordinator::new();
-        assert!(
-            coord
-                .begin(
-                    "t1".into(),
-                    "game.launching",
-                    "r\r\n1",
-                    Duration::from_secs(5),
-                    t0
-                )
-                .is_ok()
-        );
-        assert_eq!(coord.status(t0).unwrap().reason, "r1");
-        assert_eq!(
-            coord.begin(
-                "t2".into(),
-                "game.launching",
-                "x",
-                Duration::from_secs(5),
-                t0
-            ),
-            Err(HoldError::AlreadyHolding)
-        );
-        assert!(coord.release("t1"));
-        assert!(coord.is_released("t1"));
-        coord.finish("t1");
-        assert!(coord.status(t0).is_none());
-
-        let holds = vec![
-            PendingHold {
-                hook_index: 0,
-                label: "h1".into(),
-                reason: "r1".into(),
-                timeout: Duration::from_secs(5),
-            },
-            PendingHold {
-                hook_index: 1,
-                label: "h2".into(),
-                reason: "r2".into(),
-                timeout: Duration::from_secs(5),
-            },
-        ];
-        let cancel = AtomicBool::new(false);
-        let out = run_holds_with_deadline(
-            &holds,
-            Duration::from_millis(25),
-            &cancel,
-            || false,
-            |_| {},
-            |_, _, _| {
-                std::thread::sleep(Duration::from_millis(40));
-                HoldResult::TimedOut
-            },
-        );
-        assert_eq!(out[0].result, HoldResult::TimedOut);
-        assert_eq!(out[1].result, HoldResult::TimedOut);
     }
 }

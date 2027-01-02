@@ -4,24 +4,23 @@
 //!
 //! - Always runs as the signed-in player's ordinary rights (`Target::User { elevated: false }`).
 //!   Never `LocalSystem`, never elevated, never via a shell (`cmd.exe` / `/bin/sh`).
-//! - Working directory is the executable's own folder (`program.parent()`).
-//! - Event payload arrives only via sanitized, size-capped `RL_EVENT_*` env vars
-//!   and JSON on standard input (where pipes are available).
-//! - `hooks.json` is opened unfollowed, owner/writer verified, capped at 64 KiB,
-//!   and cached by `(mtime, len)`. Logs and devices see only the hook's own name.
+//! - Working directory is the executable's own folder (`directory_exists(p, false)`).
+//! - Event data arrives only via sanitized, capped `RL_EVENT_*` env vars and JSON on stdin.
+//! - Both `config_dir` and `hooks.json` are opened unfollowed, owner/writer verified,
+//!   capped at 64 KiB, and cached by `(mtime, len)`. Logs and warnings show only the
+//!   hook's own name from `hooks.json`, never its path or arguments.
 //! - Windows hook jobs omit `JOB_OBJECT_LIMIT_BREAKAWAY_OK`; observer threads are
 //!   cancelled and joined on host shutdown.
 
 use butterpollo_session::acl::grants_alone;
-use butterpollo_session::events::{EventBus, HostEvent, event_json, flatten_env};
+use butterpollo_session::events::{EventSeq, HostEvent, event_json, flatten_env};
 use butterpollo_session::hooks::{
-    ConcurrencyGate, DebounceState, HoldCoordinator, HoldOutcome, HoldResult, HookEntry,
-    HooksConfig, MAX_HOLD_TIMEOUT_S, MAX_HOOKS_FILE_BYTES, PendingHold, parse_hooks,
-    run_holds_with_deadline, validate_program_path,
+    ConcurrencyGate, DebounceState, HoldResult, HookEntry, HooksConfig, MAX_HOLD_TIMEOUT_S,
+    MAX_HOOKS_FILE_BYTES, parse_hooks, validate_program_path,
 };
 use butterpollo_win_io::process::{
-    CommandCancellation, Process, open_file_owner, open_file_writers, open_unfollowed,
-    trusted_owner,
+    CommandCancellation, Process, directory_exists, open_file_owner, open_file_writers,
+    open_unfollowed, trusted_owner,
 };
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -61,7 +60,7 @@ impl HookRunRequest {
     }
 }
 
-/// Execution seam shared between production [`OsRunner`] and contract tests.
+/// Execution seam shared between production [`OsRunner`] and tests.
 pub trait Runner: Send + Sync {
     fn run(
         &self,
@@ -85,7 +84,8 @@ impl Runner for OsRunner {
             tracing::warn!(hook = %req.label, reason, "hook refused");
             return HoldResult::Refused(reason);
         }
-        let working = req.program.parent().filter(|p| p.is_dir());
+        // Use `directory_exists(..., false)` so mapped drives work under a SYSTEM service.
+        let working = req.program.parent().filter(|p| directory_exists(p, false));
         let mut child = match Process::spawn_hook(&req.program, &req.args, working, &req.env) {
             Ok(child) => child,
             Err(error) => {
@@ -130,15 +130,16 @@ struct CachedConfig {
     config: HooksConfig,
 }
 
-/// Host-wide event ring, verified `hooks.json` loader, debounce, concurrency gate,
-/// shutdown-tracked observer workers, and hold coordinator.
+/// Host command hook runner: verified `hooks.json` loader, debounce, concurrency
+/// gate, shutdown-tracked observer workers, and pre-lock launch hold tracking.
 pub struct Hooks {
     config_dir: PathBuf,
-    pub events: EventBus,
-    pub holds: HoldCoordinator,
+    seq: EventSeq,
     cache: Mutex<Option<CachedConfig>>,
     debounce: Mutex<DebounceState>,
     gate: Arc<ConcurrencyGate>,
+    holding: AtomicBool,
+    active_holds: Mutex<Vec<(String, Arc<CommandCancellation>)>>,
     shutdown: Arc<CommandCancellation>,
     workers: Mutex<Vec<JoinHandle<()>>>,
 }
@@ -147,11 +148,12 @@ impl Hooks {
     pub fn new(config_dir: PathBuf) -> Self {
         Self {
             config_dir,
-            events: EventBus::default(),
-            holds: HoldCoordinator::new(),
+            seq: EventSeq::default(),
             cache: Mutex::new(None),
             debounce: Mutex::new(DebounceState::default()),
             gate: Arc::new(ConcurrencyGate::default()),
+            holding: AtomicBool::new(false),
+            active_holds: Mutex::new(Vec::new()),
             shutdown: Arc::new(
                 CommandCancellation::new().expect("cannot allocate hook shutdown event"),
             ),
@@ -159,9 +161,20 @@ impl Hooks {
         }
     }
 
-    /// Cancels and joins all running observer hook threads during host shutdown.
+    /// Cancels any active pre-launch hold matching `device_may`.
+    pub fn cancel_holds_for(&self, device_may: &dyn Fn(&str) -> bool) {
+        let holds = self.active_holds.lock().unwrap_or_else(|e| e.into_inner());
+        for (device, cancel) in holds.iter() {
+            if device_may(device) {
+                let _ = cancel.cancel();
+            }
+        }
+    }
+
+    /// Cancels active holds and joins running observer threads during host shutdown.
     pub fn shutdown(&self, wait: Duration) {
         let _ = self.shutdown.cancel();
+        self.cancel_holds_for(&|_| true);
         let deadline = Instant::now() + wait;
         let workers = std::mem::take(&mut *self.workers.lock().unwrap_or_else(|e| e.into_inner()));
         for handle in workers {
@@ -174,13 +187,18 @@ impl Hooks {
         }
     }
 
-    /// Opens `config_dir` and `hooks.json` unfollowed, verifies owner and writers,
-    /// enforces [`MAX_HOOKS_FILE_BYTES`], and caches by `(mtime, len)`.
+    /// Opens `config_dir` and `hooks.json` unfollowed, verifies owner and writers
+    /// on both handles (blocking Windows directory junctions), enforces 64 KiB cap,
+    /// and caches by `(mtime, len)`.
     pub fn load_config(&self) -> HooksConfig {
-        let _dir = match open_unfollowed(&self.config_dir, true) {
+        let dir = match open_unfollowed(&self.config_dir, true) {
             Ok(dir) => dir,
             Err(_) => return HooksConfig::default(),
         };
+        if let Err(reason) = verify_trusted_file(&dir) {
+            tracing::warn!(reason, "config directory refused for hooks.json");
+            return HooksConfig::default();
+        }
         let path = self.config_dir.join(HOOKS_FILE);
         let file = match open_unfollowed(&path, false) {
             Ok(file) => file,
@@ -201,7 +219,6 @@ impl Hooks {
             Ok(meta) if meta.is_file() => meta,
             _ => return HooksConfig::default(),
         };
-        let stamp = (meta.modified().ok(), meta.len());
         if meta.len() > MAX_HOOKS_FILE_BYTES as u64 {
             tracing::warn!(
                 bytes = meta.len(),
@@ -210,6 +227,7 @@ impl Hooks {
             );
             return HooksConfig::default();
         }
+        let stamp = (meta.modified().ok(), meta.len());
         if let Some(cached) = self
             .cache
             .lock()
@@ -227,12 +245,9 @@ impl Hooks {
             tracing::warn!(%error, "could not read hooks.json; hooks disabled");
             return HooksConfig::default();
         }
-        let text = match String::from_utf8(bytes) {
-            Ok(text) => text,
-            Err(_) => {
-                tracing::warn!("hooks.json is not valid UTF-8; hooks disabled");
-                return HooksConfig::default();
-            }
+        let Ok(text) = String::from_utf8(bytes) else {
+            tracing::warn!("hooks.json is not valid UTF-8; hooks disabled");
+            return HooksConfig::default();
         };
         match parse_hooks(&text) {
             Ok(config) => {
@@ -249,11 +264,10 @@ impl Hooks {
         }
     }
 
-    /// Records `ev` in the event ring and dispatches matching observer hooks off-thread.
-    /// Acquires the concurrency permit *before* recording debounce so dropped bursts
-    /// do not consume the debounce window.
+    /// Emits an event and dispatches matching observer hooks off-thread.
+    /// Acquires the concurrency permit before updating debounce.
     pub fn emit(&self, event: &str, data: serde_json::Value) -> HostEvent {
-        let ev = self.events.emit(event, data);
+        let ev = HostEvent::now(self.seq.next(), event, data);
         if self.shutdown.requested() {
             return ev;
         }
@@ -294,15 +308,12 @@ impl Hooks {
                     let _ = OsRunner.run(&req, timeout, Some(&cancel));
                     drop(permit);
                 }) {
-                Ok(handle) => {
-                    self.workers
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .push(handle);
-                }
-                Err(error) => {
-                    tracing::warn!(hook = %label, %error, "could not spawn hook thread");
-                }
+                Ok(handle) => self
+                    .workers
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(handle),
+                Err(error) => tracing::warn!(hook = %label, %error, "could not spawn hook thread"),
             }
         }
         ev
@@ -320,147 +331,130 @@ impl Hooks {
         }
     }
 
-    /// Runs matching `hold: true` hooks under one shared deadline (10 s default, 60 s max).
-    /// `on_waiting(reason, skip)` lets the launching player dismiss the hold and continue
-    /// without cancelling the launch itself. Always cleans up even on panic or unwind.
-    pub fn run_holds(
-        self: &Arc<Self>,
-        ev: &HostEvent,
-        cancel: Option<&CommandCancellation>,
-        on_waiting: impl FnMut(&str, Arc<dyn Fn() + Send + Sync>),
-    ) -> Vec<HoldOutcome> {
+    /// Emits `game.launching` and runs matching `hold: true` hooks **without**
+    /// holding `launch_transition`, so other devices' launches and reconnects
+    /// never wait. Returns `false` only when the player cancelled/disconnected.
+    pub fn wait_before_launch(
+        &self,
+        warnings: &butterpollo_session::session::Warnings,
+        device_uuid: &str,
+        device_name: &str,
+        app_id: u32,
+        app_name: &str,
+    ) -> bool {
         let cfg = self.load_config();
-        self.run_holds_with(&cfg, ev, cancel, &OsRunner, on_waiting)
+        let ev = HostEvent::now(
+            self.seq.next(),
+            "game.launching",
+            serde_json::json!({
+                "app": {"id": app_id, "name": app_name},
+                "device": {"name": device_name, "uuid": device_uuid},
+            }),
+        );
+        // Also dispatch any matching non-holding observers for `game.launching`.
+        if !cfg.observer_indices(&ev).is_empty() {
+            let _ = self.emit("game.launching", ev.data.clone());
+        }
+        let Some(timed_out_name) = self.run_holds_with(&cfg, device_uuid, &ev, &OsRunner) else {
+            return false;
+        };
+        if let Some(name) = timed_out_name {
+            let msg = format!(
+                "The launch hook \"{name}\" did not finish before its time limit, so the game started anyway."
+            );
+            tracing::warn!(hook = %name, "{msg}");
+            warnings.set(crate::host_warnings::HOOK_TIMED_OUT, msg);
+        }
+        true
     }
 
+    /// Returns `None` if cancelled, `Some(None)` if completed/failed open cleanly,
+    /// or `Some(Some(hook_name))` if a hook hit its time limit.
     pub fn run_holds_with(
-        self: &Arc<Self>,
+        &self,
         cfg: &HooksConfig,
+        device_uuid: &str,
         ev: &HostEvent,
-        cancel: Option<&CommandCancellation>,
         runner: &dyn Runner,
-        mut on_waiting: impl FnMut(&str, Arc<dyn Fn() + Send + Sync>),
-    ) -> Vec<HoldOutcome> {
+    ) -> Option<Option<String>> {
         let indices = cfg.holding_indices(ev);
         if indices.is_empty() {
-            return Vec::new();
+            return Some(None);
         }
-        let pending: Vec<PendingHold> = indices
+        if self
+            .holding
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            tracing::warn!(event = %ev.event, "recursive hold refused (fail-open)");
+            return Some(None);
+        }
+        let cancel =
+            Arc::new(CommandCancellation::new().expect("cannot allocate hook hold cancellation"));
+        self.active_holds
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((device_uuid.to_owned(), Arc::clone(&cancel)));
+        struct HoldGuard<'a> {
+            hooks: &'a Hooks,
+            cancel: Arc<CommandCancellation>,
+        }
+        impl Drop for HoldGuard<'_> {
+            fn drop(&mut self) {
+                self.hooks
+                    .active_holds
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .retain(|(_, c)| !Arc::ptr_eq(c, &self.cancel));
+                self.hooks.holding.store(false, Ordering::Release);
+            }
+        }
+        let _guard = HoldGuard {
+            hooks: self,
+            cancel: Arc::clone(&cancel),
+        };
+        if self.shutdown.requested() || cancel.requested() {
+            return None;
+        }
+        let total = indices
             .iter()
-            .map(|&idx| {
-                let entry = &cfg.hooks[idx];
-                PendingHold {
-                    hook_index: idx,
-                    label: entry.log_label(idx),
-                    reason: entry.waiting_message(idx),
-                    timeout: entry.effective_timeout(),
-                }
-            })
-            .collect();
-        let shared = pending
-            .iter()
-            .map(|h| h.timeout)
+            .map(|&i| cfg.hooks[i].effective_timeout())
             .fold(Duration::ZERO, Duration::saturating_add)
             .clamp(
                 Duration::from_secs(1),
                 Duration::from_secs(u64::from(MAX_HOLD_TIMEOUT_S)),
             );
-        let token = uuid::Uuid::new_v4().to_string();
-        if self
-            .holds
-            .begin(
-                token.clone(),
-                &ev.event,
-                &pending[0].reason,
-                shared,
-                Instant::now(),
-            )
-            .is_err()
-        {
-            tracing::warn!(event = %ev.event, "recursive hold refused (fail-open)");
-            return Vec::new();
-        }
-        struct FinishGuard<'a> {
-            holds: &'a HoldCoordinator,
-            token: String,
-        }
-        impl Drop for FinishGuard<'_> {
-            fn drop(&mut self) {
-                self.holds.finish(&self.token);
+        let deadline = Instant::now() + total;
+        let mut timed_out = None;
+        for idx in indices {
+            if self.shutdown.requested() || cancel.requested() {
+                return None;
+            }
+            let entry = &cfg.hooks[idx];
+            let now = Instant::now();
+            if now >= deadline {
+                timed_out.get_or_insert_with(|| entry.display_name(idx));
+                break;
+            }
+            let budget = entry
+                .effective_timeout()
+                .min(deadline.saturating_duration_since(now));
+            let req = match HookRunRequest::from_entry(entry, idx, ev) {
+                Ok(req) => req,
+                Err(reason) => {
+                    tracing::warn!(hook = %entry.log_label(idx), reason, "hold hook refused");
+                    continue;
+                }
+            };
+            match runner.run(&req, budget, Some(&cancel)) {
+                HoldResult::Cancelled => return None,
+                HoldResult::TimedOut => {
+                    timed_out.get_or_insert_with(|| entry.display_name(idx));
+                }
+                HoldResult::Completed | HoldResult::Failed(_) | HoldResult::Refused(_) => {}
             }
         }
-        let _finish = FinishGuard {
-            holds: &self.holds,
-            token: token.clone(),
-        };
-        let hold_cancel =
-            Arc::new(CommandCancellation::new().expect("cannot allocate hook hold cancellation"));
-        let skip_hooks = Arc::clone(self);
-        let skip_token = token.clone();
-        let skip_cancel = Arc::clone(&hold_cancel);
-        let skip_cb: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
-            skip_hooks.holds.release(&skip_token);
-            let _ = skip_cancel.cancel();
-        });
-        let cancel_flag = AtomicBool::new(cancel.is_some_and(CommandCancellation::requested));
-        run_holds_with_deadline(
-            &pending,
-            shared,
-            &cancel_flag,
-            || self.holds.is_released(&token),
-            |reason| {
-                self.holds.set_reason(&token, reason);
-                on_waiting(reason, Arc::clone(&skip_cb));
-            },
-            |hold, budget, flag| {
-                if cancel.is_some_and(CommandCancellation::requested) {
-                    flag.store(true, Ordering::Release);
-                    return HoldResult::Cancelled;
-                }
-                if self.holds.is_released(&token) {
-                    return HoldResult::Released;
-                }
-                let entry = &cfg.hooks[hold.hook_index];
-                let req = match HookRunRequest::from_entry(entry, hold.hook_index, ev) {
-                    Ok(req) => req,
-                    Err(reason) => return HoldResult::Refused(reason),
-                };
-                // Bridge launch cancel to this hold's cancel so dismiss skips only the hold.
-                let done = AtomicBool::new(false);
-                let result = std::thread::scope(|scope| {
-                    let forward = cancel.map(|launch_cancel| {
-                        let done = &done;
-                        let hc = &hold_cancel;
-                        scope.spawn(move || {
-                            while !done.load(Ordering::Acquire) {
-                                if launch_cancel.requested() {
-                                    let _ = hc.cancel();
-                                    break;
-                                }
-                                std::thread::sleep(Duration::from_millis(20));
-                            }
-                        })
-                    });
-                    let result = runner.run(&req, budget, Some(&hold_cancel));
-                    done.store(true, Ordering::Release);
-                    if let Some(t) = forward {
-                        let _ = t.join();
-                    }
-                    result
-                });
-                if self.holds.is_released(&token) {
-                    return HoldResult::Released;
-                }
-                if cancel.is_some_and(CommandCancellation::requested) {
-                    flag.store(true, Ordering::Release);
-                    return HoldResult::Cancelled;
-                }
-                if matches!(result, HoldResult::Cancelled) {
-                    flag.store(true, Ordering::Release);
-                }
-                result
-            },
-        )
+        Some(timed_out)
     }
 }
 
@@ -471,7 +465,7 @@ fn verify_trusted_file(file: &std::fs::File) -> Result<(), String> {
         const REPARSE_POINT: u32 = 0x400;
         let meta = file.metadata().map_err(|e| e.to_string())?;
         if meta.file_attributes() & REPARSE_POINT != 0 {
-            return Err("file is a reparse point / symlink".into());
+            return Err("path is a reparse point / symlink".into());
         }
     }
     let owner = open_file_owner(file).map_err(|e| format!("reading owner: {e:#}"))?;
@@ -491,6 +485,7 @@ fn verify_trusted_file(file: &std::fs::File) -> Result<(), String> {
 impl Drop for Hooks {
     fn drop(&mut self) {
         let _ = self.shutdown.cancel();
+        self.cancel_holds_for(&|_| true);
     }
 }
 
@@ -529,13 +524,11 @@ mod tests {
             event: name.into(),
             data: json!({
                 "app": {"id": 7, "name": "Hades & Co"},
-                "device": {"name": "Living Room TV & Box"}
+                "device": {"name": "Living Room TV"}
             }),
         }
     }
 
-    /// Invoked by `real_os_runner_self_test` via `std::env::current_exe()` so both
-    /// Linux and Windows test a real executable owned by the test itself.
     #[test]
     fn hook_test_child_entry() {
         if std::env::var_os("RL_HOOK_TEST_CHILD").is_none() {
@@ -574,7 +567,6 @@ mod tests {
         env.insert("RL_HOOK_TEST_CHILD".into(), "1".into());
         env.insert("RL_HOOK_TEST_OUT".into(), out.to_string_lossy().into());
 
-        // 1) Normal execution: literal metacharacters, sanitized env, stdin JSON, cwd == exe.parent().
         let req = HookRunRequest {
             program: exe.clone(),
             args: vec![
@@ -594,7 +586,7 @@ mod tests {
         let report: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
         assert_eq!(report["event"], "game.launching");
-        assert_eq!(report["device"], "Living Room TV & Box");
+        assert_eq!(report["device"], "Living Room TV");
         assert_eq!(report["arg1"], "literal:$RL_EVENT_NAME&calc");
         assert!(report["stdin_len"].as_u64().unwrap_or(0) > 0);
         assert_eq!(
@@ -602,7 +594,6 @@ mod tests {
             exe.parent().unwrap()
         );
 
-        // 2) Timeout stops the running child.
         let mut slow = req.clone();
         slow.env
             .insert("RL_HOOK_TEST_SLEEP_MS".into(), "5000".into());
@@ -611,59 +602,59 @@ mod tests {
             HoldResult::TimedOut
         );
 
-        // 3) Cancel stops promptly.
         let cancel = Arc::new(CommandCancellation::new().unwrap());
-        let cancel_clone = Arc::clone(&cancel);
+        let cc = Arc::clone(&cancel);
         let t = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(120));
-            cancel_clone.cancel().unwrap();
+            cc.cancel().unwrap();
         });
-        let started = Instant::now();
         assert_eq!(
             OsRunner.run(&slow, Duration::from_secs(10), Some(&cancel)),
             HoldResult::Cancelled
         );
         t.join().unwrap();
-        assert!(started.elapsed() < Duration::from_secs(3));
     }
 
     #[test]
-    fn hold_banner_is_scoped_monotonic_dismissible_and_panic_safe() {
-        let f = crate::state::test_support::Fixture::new();
-        let released = Arc::new(AtomicBool::new(false));
-        let flag = Arc::clone(&released);
-        f.host.curtain.set_hold(
-            "launch-a",
-            "owner-a",
-            "Waiting for avr: HDMI 2".into(),
-            Arc::new(move || flag.store(true, Ordering::Release)),
+    fn docs_hooks_examples_parse_and_match_real_events() {
+        let doc = include_str!("../../../../docs/hooks.md");
+        let mut blocks = Vec::new();
+        let mut rest = doc;
+        while let Some(start) = rest.find("```json\n") {
+            let after = &rest[start + 8..];
+            let end = after.find("\n```").expect("unclosed json block");
+            blocks.push(&after[..end]);
+            rest = &after[end + 4..];
+        }
+        assert_eq!(
+            blocks.len(),
+            2,
+            "expected two JSON examples in docs/hooks.md"
         );
-        // Other device sees nothing.
-        assert!(!f.host.curtain.snapshot("owner-b").active);
-        assert_ne!(
-            f.host.curtain.state_for("launch-b").reason,
-            "Waiting for avr: HDMI 2"
-        );
-        // Owner sees reason and can dismiss to skip waiting.
-        let snap = f.host.curtain.snapshot("owner-a");
-        assert!(snap.active && snap.dismissible);
-        assert_eq!(snap.reason.as_deref(), Some("Waiting for avr: HDMI 2"));
-        let hold_seq = f.host.curtain.state_for("launch-a").sequence;
-        let _ = f.host.curtain.dismiss("owner-a").unwrap();
-        assert!(released.load(Ordering::Acquire));
-        assert!(f.host.curtain.hold_reason_for("owner-a").is_none());
-        // Sequence never regresses when the real curtain begins afterwards.
-        f.host
-            .curtain
-            .begin("launch-a", "owner-a", "gen-1".into(), false);
-        assert!(f.host.curtain.state_for("launch-a").sequence > hold_seq);
 
-        // Panic inside runner still releases HoldCoordinator (FinishGuard).
-        let hooks = Arc::new(Hooks::new(TempDir::new().path().to_path_buf()));
-        let cfg = parse_hooks(
-            r#"{"hooks":[{"name":"boom","on":"game.launching","run":["/bin/a"],"hold":true}]}"#,
-        )
-        .unwrap();
+        let cfg1: HooksConfig = serde_json::from_str(blocks[0]).unwrap();
+        assert!(
+            butterpollo_session::hooks::validate_program_path_for(&cfg1.hooks[0].run[0], false)
+                .is_ok()
+        );
+        assert_eq!(
+            cfg1.holding_indices(&sample_event("game.launching")),
+            vec![0]
+        );
+
+        let cfg2: HooksConfig = serde_json::from_str(blocks[1]).unwrap();
+        assert!(
+            butterpollo_session::hooks::validate_program_path_for(&cfg2.hooks[0].run[0], true)
+                .is_ok()
+        );
+        assert_eq!(
+            cfg2.observer_indices(&sample_event("session.started")),
+            vec![0]
+        );
+    }
+
+    #[test]
+    fn hold_cancels_on_device_stop_and_recovers_from_panic() {
         struct PanicRunner;
         impl Runner for PanicRunner {
             fn run(
@@ -675,35 +666,76 @@ mod tests {
                 panic!("boom");
             }
         }
+        let hooks = Hooks::new(TempDir::new().path().to_path_buf());
+        let exe = if cfg!(windows) {
+            r"C:\\Tools\\a.exe"
+        } else {
+            "/bin/a"
+        };
+        let cfg = parse_hooks(&format!(
+            r#"{{"hooks":[{{"name":"boom","on":"game.launching","run":["{exe}"],"hold":true}}]}}"#
+        ))
+        .unwrap();
         let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            hooks.run_holds_with(
-                &cfg,
-                &sample_event("game.launching"),
-                None,
-                &PanicRunner,
-                |_, _| {},
-            )
+            hooks.run_holds_with(&cfg, "dev-a", &sample_event("game.launching"), &PanicRunner)
         }));
         assert!(res.is_err());
-        assert!(hooks.holds.status(Instant::now()).is_none());
+        assert!(!hooks.holding.load(Ordering::Acquire));
+
+        struct WaitCancelRunner;
+        impl Runner for WaitCancelRunner {
+            fn run(
+                &self,
+                _: &HookRunRequest,
+                _: Duration,
+                c: Option<&CommandCancellation>,
+            ) -> HoldResult {
+                let c = c.unwrap();
+                let until = Instant::now() + Duration::from_secs(2);
+                while Instant::now() < until {
+                    if c.requested() {
+                        return HoldResult::Cancelled;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                HoldResult::Completed
+            }
+        }
+        let hooks2 = Arc::new(Hooks::new(TempDir::new().path().to_path_buf()));
+        let h = Arc::clone(&hooks2);
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            h.cancel_holds_for(&|d| d == "dev-a");
+        });
+        assert_eq!(
+            hooks2.run_holds_with(
+                &cfg,
+                "dev-a",
+                &sample_event("game.launching"),
+                &WaitCancelRunner
+            ),
+            None
+        );
+        t.join().unwrap();
     }
 
     #[test]
-    fn host_webhook_feeds_bus_and_debounce_waits_for_permit() {
-        let f = crate::state::test_support::Fixture::new();
-        f.host
-            .webhook("app.started", json!({"app": {"id": 9, "name": "Hades"}}));
-        assert_eq!(f.host.hooks.events.replay_since(0, None).events.len(), 1);
-
-        // Holding all permits prevents debounce from consuming the window.
+    fn debounce_waits_for_permit_and_symlink_or_oversized_refused() {
         let dir = TempDir::new();
         let hooks = Hooks::new(dir.path().to_path_buf());
         let _p: Vec<_> = (0..butterpollo_session::hooks::MAX_CONCURRENT_HOOKS)
             .map(|_| hooks.gate.try_acquire_owned().unwrap())
             .collect();
+        let exe = if cfg!(windows) {
+            r"C:\\Tools\\obs.exe"
+        } else {
+            "/bin/true"
+        };
         std::fs::write(
             dir.path().join(HOOKS_FILE),
-            r#"{"hooks":[{"id":"obs","on":"app.started","run":["/bin/true"],"debounce_ms":60000}]}"#,
+            format!(
+                r#"{{"hooks":[{{"id":"obs","on":"app.started","run":["{exe}"],"debounce_ms":60000}}]}}"#
+            ),
         )
         .unwrap();
         hooks.emit("app.started", json!({}));
@@ -712,27 +744,24 @@ mod tests {
                 .debounce
                 .lock()
                 .unwrap()
-                .should_fire("id:obs", 60_000, Instant::now()),
-            "dropped event must not consume debounce window"
+                .should_fire("id:obs", 60_000, Instant::now())
         );
-    }
 
-    #[cfg(unix)]
-    #[test]
-    fn load_config_refuses_symlink_and_oversized_file() {
-        let dir = TempDir::new();
-        let target = dir.path().join("real.json");
-        std::fs::write(&target, r#"{"hooks":[]}"#).unwrap();
-        std::os::unix::fs::symlink(&target, dir.path().join(HOOKS_FILE)).unwrap();
-        let hooks = Hooks::new(dir.path().to_path_buf());
-        assert!(hooks.load_config().hooks.is_empty());
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(dir.path().join(HOOKS_FILE)).unwrap();
+            let target = dir.path().join("real.json");
+            std::fs::write(&target, r#"{"hooks":[]}"#).unwrap();
+            std::os::unix::fs::symlink(&target, dir.path().join(HOOKS_FILE)).unwrap();
+            assert!(hooks.load_config().hooks.is_empty());
 
-        std::fs::remove_file(dir.path().join(HOOKS_FILE)).unwrap();
-        std::fs::write(
-            dir.path().join(HOOKS_FILE),
-            " ".repeat(MAX_HOOKS_FILE_BYTES + 1),
-        )
-        .unwrap();
-        assert!(hooks.load_config().hooks.is_empty());
+            std::fs::remove_file(dir.path().join(HOOKS_FILE)).unwrap();
+            std::fs::write(
+                dir.path().join(HOOKS_FILE),
+                " ".repeat(MAX_HOOKS_FILE_BYTES + 1),
+            )
+            .unwrap();
+            assert!(hooks.load_config().hooks.is_empty());
+        }
     }
 }

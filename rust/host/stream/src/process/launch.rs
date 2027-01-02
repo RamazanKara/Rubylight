@@ -583,58 +583,6 @@ fn launch_in(
     let baseline = lossless
         .as_ref()
         .map(|_| butterpollo_win_io::process::processes().unwrap_or_default());
-    // Emit `game.launching` (real client name, not shell-sanitized) and wait for any
-    // `hold: true` command hooks before swapping game files or running prep commands,
-    // so a cancelled or skipped launch leaves nothing to undo.
-    let cancellation = h.launch_cancellation();
-    let owner_uuid = environment
-        .get("SUNSHINE_CLIENT_UUID")
-        .map(String::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    let raw_client_name = args
-        .get("clientName")
-        .map(String::as_str)
-        .unwrap_or_default();
-    let hold_launch_id = format!("hook-launch-{}", uuid::Uuid::new_v4());
-    let launch_event = h.hooks.emit(
-        "game.launching",
-        serde_json::json!({
-            "app": {"id": app.id(), "name": app.name},
-            "device": {
-                "name": raw_client_name,
-                "uuid": owner_uuid,
-            }
-        }),
-    );
-    {
-        struct ClearHold<'a> {
-            curtain: &'a crate::launch_curtain::Tracker,
-            launch_id: String,
-        }
-        impl Drop for ClearHold<'_> {
-            fn drop(&mut self) {
-                self.curtain.clear_hold(&self.launch_id);
-            }
-        }
-        let _clear = ClearHold {
-            curtain: &h.curtain,
-            launch_id: hold_launch_id.clone(),
-        };
-        let _outcomes = h
-            .hooks
-            .run_holds(&launch_event, cancellation.as_deref(), |msg, skip| {
-                h.curtain
-                    .set_hold(&hold_launch_id, &owner_uuid, msg.to_owned(), skip);
-            });
-        // Dismiss skips only the hold (HoldResult::Released); only a real launch cancel stops launch.
-        if cancellation
-            .as_deref()
-            .is_some_and(butterpollo_win_io::process::CommandCancellation::requested)
-        {
-            anyhow::bail!(LAUNCH_STOPPED);
-        }
-    }
     // The game reads its own settings files as it starts: the device's own go in first (a
     // launch they cannot be swapped for fails), then the stream's keys.
     let settings_swap = crate::launch::timed("game settings", || {
@@ -661,6 +609,7 @@ fn launch_in(
     };
     let exit_grace = std::time::Duration::from_secs(config.game_exit_grace_secs());
     let steam_big_picture = !pair && resolve_steam_big_picture(background, args, &app, &config);
+    let cancellation = h.launch_cancellation();
     let mut running = match RunningApp::with_environment_cancellable_options(
         &app,
         environment,

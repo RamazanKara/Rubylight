@@ -1,6 +1,6 @@
 name: Rust dependency audit and Miri
 
-# Checks known security notices for all three Cargo.lock files, dependency licenses
+# Checks known security notices for all seven Cargo.lock files, dependency licenses
 # against deny.toml (aligned with rust/THIRD_PARTY.md), and runs Miri over the small
 # portable protocol crates. Runs once a week and on manual dispatch only -- never on
 # pull requests or pushes.
@@ -36,7 +36,14 @@ jobs:
           status=0
           mkdir -p audit-out
           db="$RUNNER_TEMP/advisory-db"
-          for entry in "root:Cargo.lock" "client:client/protocol/Cargo.lock" "service:rust/service/Cargo.lock"; do
+          for entry in \
+            "root:Cargo.lock" \
+            "client:client/protocol/Cargo.lock" \
+            "service:rust/service/Cargo.lock" \
+            "truehdr:rust/truehdr-runtime/Cargo.lock" \
+            "vdisplay:rust/drivers/rubylight-vdisplay/Cargo.lock" \
+            "vgamepad:rust/drivers/rubylight-vgamepad/Cargo.lock" \
+            "linux-seats:rust/linux-seats/Cargo.lock"; do
             name="${entry%%:*}"
             lock="${entry#*:}"
             if [ "$name" = "root" ]; then
@@ -44,7 +51,8 @@ jobs:
             else
               fetch_flag="--no-fetch"
             fi
-            # Fails only on vulnerability advisories; unmaintained warnings stay visible in the summary.
+            # Reads .cargo/audit.toml automatically: fails only on unignored vulnerability advisories.
+            # Unmaintained warnings and explicitly ignored notices stay visible in the summary.
             cargo audit --db "$db" $fetch_flag -f "$lock" --json > "audit-out/audit-${name}.json" 2> "audit-out/audit-${name}.err"
             rc=$?
             echo "${name}_rc=$rc" >> "$GITHUB_OUTPUT"
@@ -59,10 +67,19 @@ jobs:
           set +e
           status=0
           mkdir -p audit-out
-          for entry in "root:Cargo.toml" "client:client/protocol/Cargo.toml" "service:rust/service/Cargo.toml"; do
+          for entry in \
+            "root:Cargo.toml" \
+            "client:client/protocol/Cargo.toml" \
+            "service:rust/service/Cargo.toml" \
+            "truehdr:rust/truehdr-runtime/Cargo.toml" \
+            "vdisplay:rust/drivers/rubylight-vdisplay/Cargo.toml" \
+            "vgamepad:rust/drivers/rubylight-vgamepad/Cargo.toml" \
+            "linux-seats:rust/linux-seats/Cargo.toml"; do
             name="${entry%%:*}"
             manifest="${entry#*:}"
-            cargo deny --config deny.toml --locked --manifest-path "$manifest" check --hide-inclusion-graph licenses > "audit-out/licenses-${name}.txt" 2>&1
+            # The WDK driver workspaces pin a Windows-msvc toolchain tuple in rust-toolchain.toml;
+            # override to the installed Linux toolchain so cargo metadata can read their graph.
+            RUSTUP_TOOLCHAIN=1.98.1 cargo deny --config deny.toml --locked --manifest-path "$manifest" check --hide-inclusion-graph licenses > "audit-out/licenses-${name}.txt" 2>&1
             rc=$?
             echo "${name}_rc=$rc" >> "$GITHUB_OUTPUT"
             if [ "$rc" -ne 0 ]; then
@@ -74,12 +91,32 @@ jobs:
         if: always()
         run: |
           python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
-          import json, pathlib
+          import json, pathlib, tomllib
 
           out = pathlib.Path("audit-out")
+          audit_cfg = tomllib.loads(pathlib.Path(".cargo/audit.toml").read_text(encoding="utf-8"))
+          ignored = set(audit_cfg.get("advisories", {}).get("ignore", []))
+          lockfiles = [
+              ("root", "Cargo.lock"),
+              ("client", "client/protocol/Cargo.lock"),
+              ("service", "rust/service/Cargo.lock"),
+              ("truehdr", "rust/truehdr-runtime/Cargo.lock"),
+              ("vdisplay", "rust/drivers/rubylight-vdisplay/Cargo.lock"),
+              ("vgamepad", "rust/drivers/rubylight-vgamepad/Cargo.lock"),
+              ("linux-seats", "rust/linux-seats/Cargo.lock"),
+          ]
+          manifests = [
+              ("root", "Cargo.toml"),
+              ("client", "client/protocol/Cargo.toml"),
+              ("service", "rust/service/Cargo.toml"),
+              ("truehdr", "rust/truehdr-runtime/Cargo.toml"),
+              ("vdisplay", "rust/drivers/rubylight-vdisplay/Cargo.toml"),
+              ("vgamepad", "rust/drivers/rubylight-vgamepad/Cargo.toml"),
+              ("linux-seats", "rust/linux-seats/Cargo.toml"),
+          ]
           print("## Rust security notices (cargo-audit)")
           print()
-          for name, lock in [("root", "Cargo.lock"), ("client", "client/protocol/Cargo.lock"), ("service", "rust/service/Cargo.lock")]:
+          for name, lock in lockfiles:
               p = out / f"audit-{name}.json"
               if not p.exists():
                   print(f"- **{lock}**: did not run")
@@ -90,17 +127,26 @@ jobs:
                   print(f"- **{lock}**: unreadable output ({exc})")
                   continue
               vulns = data.get("vulnerabilities", {}).get("list", [])
+              active = [v for v in vulns if v.get("advisory", {}).get("id") not in ignored]
               unmaint = data.get("warnings", {}).get("unmaintained", [])
-              print(f"- **{lock}**: {len(vulns)} vulnerability notice(s), {len(unmaint)} unmaintained warning(s)")
-              for v in vulns:
+              print(f"- **{lock}**: {len(active)} active notice(s), {len(unmaint)} unmaintained warning(s)")
+              for v in active:
                   adv = v.get("advisory", {})
                   pkg = v.get("package", {})
                   patched = ", ".join(v.get("versions", {}).get("patched", [])) or "none"
-                  print(f"  - `{adv.get('id', '?')}` `{pkg.get('name', '?')} {pkg.get('version', '?')}` — {adv.get('title', '')} (patched: `{patched}`)")
+                  print(f"  - ACTIVE `{adv.get('id', '?')}` `{pkg.get('name', '?')} {pkg.get('version', '?')}` — {adv.get('title', '')} (patched: `{patched}`)")
+          print()
+          print("### Explicitly ignored notices (`.cargo/audit.toml`)")
+          print()
+          if ignored:
+              for aid in sorted(ignored):
+                  print(f"- `{aid}` (ignored per `.cargo/audit.toml`; see file for rationale and code location)")
+          else:
+              print("- none")
           print()
           print("## Dependency licenses (cargo-deny)")
           print()
-          for name, manifest in [("root", "Cargo.toml"), ("client", "client/protocol/Cargo.toml"), ("service", "rust/service/Cargo.toml")]:
+          for name, manifest in manifests:
               p = out / f"licenses-{name}.txt"
               if not p.exists():
                   print(f"- **{manifest}**: did not run")

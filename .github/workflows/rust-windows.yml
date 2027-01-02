@@ -235,6 +235,16 @@ jobs:
       tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: rust/web/package-lock.json
+      - name: Check translations and folded fragments before releasing
+        run: |
+          (cd rust/web && npm ci --no-audit --no-fund)
+          python3 tools/i18n.py check --cut
+          python3 tools/generated_docs.py fold-fragments --check
       - id: version
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then
@@ -593,6 +603,8 @@ jobs:
           cache-dependency-path: rust/web/package-lock.json
       - name: Check the web console
         working-directory: rust/web
+        env:
+          RUBYLIGHT_I18N_CUT: ${{ (startsWith(github.ref, 'refs/tags/v') || inputs.publish) && '1' || '' }}
         run: |
           npm ci --no-audit --no-fund
           npm run check

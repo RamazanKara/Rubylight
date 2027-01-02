@@ -219,5 +219,116 @@ class NightjarSettingsCodegen(unittest.TestCase):
         self.assertEqual(stale, ['client/app/src/main/res/values/design_tokens.xml'])
 
 
+class ListMergeAndFragmentFolding(unittest.TestCase):
+    def test_list_merge_merges_prepended_credits_and_table_rows_without_conflict(self):
+        import list_merge  # noqa: E402
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = pathlib.Path(tmp)
+            # 1. Prepend-only NOTICE / THIRD_PARTY.md merge.
+            base = tdir / 'base.md'
+            ours = tdir / 'ours.md'
+            theirs = tdir / 'theirs.md'
+            base.write_text('# Third-party code\n\nExisting entry.\n', encoding='utf-8', newline='\n')
+            ours.write_text('# Third-party code\n\n2027-01-02 Ours credit.\n\nExisting entry.\n', encoding='utf-8', newline='\n')
+            theirs.write_text('# Third-party code\n\n2027-01-02 Theirs credit.\n\nExisting entry.\n', encoding='utf-8', newline='\n')
+            self.assertEqual(list_merge.merge_files(str(base), str(ours), str(theirs), name='rust/THIRD_PARTY.md'), 0)
+            merged = ours.read_text(encoding='utf-8')
+            self.assertIn('2027-01-02 Ours credit.', merged)
+            self.assertIn('2027-01-02 Theirs credit.', merged)
+            self.assertTrue(merged.endswith('Existing entry.\n'))
+
+            # Two different credits that both link back to this project are still two credits.
+            own = 'for Rubylight (https://github.com/RamazanKara/Rubylight).'
+            base.write_text('Existing notice.\n', encoding='utf-8', newline='\n')
+            ours.write_text(f'2027-01-01 — `a.rs` from https://example.org/one {own}\n\nExisting notice.\n', encoding='utf-8', newline='\n')
+            theirs.write_text(f'2027-01-02 — `b.rs` from https://example.org/two {own}\n\nExisting notice.\n', encoding='utf-8', newline='\n')
+            self.assertEqual(list_merge.merge_files(str(base), str(ours), str(theirs), name='NOTICE'), 0)
+            self.assertIn('/one', ours.read_text(encoding='utf-8'))
+            self.assertIn('/two', ours.read_text(encoding='utf-8'))
+
+            # 2. Markdown table row merge in code-map.md (both sides append different rows).
+            base.write_text('## Where to start\n\n| Area | Start |\n| --- | --- |\n| Audio | audio.rs |\n', encoding='utf-8', newline='\n')
+            ours.write_text('## Where to start\n\n| Area | Start |\n| --- | --- |\n| Audio | audio.rs |\n| Feature A | a.rs |\n', encoding='utf-8', newline='\n')
+            theirs.write_text('## Where to start\n\n| Area | Start |\n| --- | --- |\n| Audio | audio.rs |\n| Feature B | b.rs |\n', encoding='utf-8', newline='\n')
+            self.assertEqual(list_merge.merge_files(str(base), str(ours), str(theirs), name='docs/code-map.md'), 0)
+            merged = ours.read_text(encoding='utf-8')
+            self.assertIn('| Feature A | a.rs |', merged)
+            self.assertIn('| Feature B | b.rs |', merged)
+
+            # 3. Conflicting edit to the exact same row returns exit 1 with conflict markers.
+            ours.write_text('## Where to start\n\n| Area | Start |\n| --- | --- |\n| Audio | audio_a.rs |\n', encoding='utf-8', newline='\n')
+            theirs.write_text('## Where to start\n\n| Area | Start |\n| --- | --- |\n| Audio | audio_b.rs |\n', encoding='utf-8', newline='\n')
+            self.assertEqual(list_merge.merge_files(str(base), str(ours), str(theirs), name='docs/code-map.md'), 1)
+            self.assertIn('<<<<<<< ours', ours.read_text(encoding='utf-8'))
+
+            # 4. Overlapping credit edit (same URL/path, different date) conflicts instead of silently duplicating.
+            base.write_text('Existing notice.\n', encoding='utf-8', newline='\n')
+            ours.write_text('2027-01-01 — Port from https://example.org/proj (`a.rs`).\n\nExisting notice.\n', encoding='utf-8', newline='\n')
+            theirs.write_text('2027-01-02 — Port from https://example.org/proj (`a.rs`).\n\nExisting notice.\n', encoding='utf-8', newline='\n')
+            self.assertEqual(list_merge.merge_files(str(base), str(ours), str(theirs), name='NOTICE'), 1)
+            self.assertIn('<<<<<<< ours', ours.read_text(encoding='utf-8'))
+
+            # 5. Escaped pipe in first column is not split by _row_key.
+            self.assertEqual(list_merge._row_key('| `a\\|b` | summary |'), '`a\\|b`')
+
+    def test_fold_fragments_check_is_read_only_and_deduplicates_credits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / 'NOTICE').write_text('Old notice.\n', encoding='utf-8', newline='\n')
+            (root / 'rust').mkdir(parents=True)
+            (root / 'rust/THIRD_PARTY.md').write_text('# Third-party code\n\nOld credit.\n', encoding='utf-8', newline='\n')
+            (root / 'docs').mkdir(parents=True)
+            (root / 'docs/code-map.md').write_text(
+                '## Where to start\n\n| Area | Start |\n| --- | --- |\n| Audio | a.rs |\n',
+                encoding='utf-8',
+                newline='\n',
+            )
+            (root / 'docs/credits.d').mkdir(parents=True)
+            (root / 'docs/credits.d/feat.toml').write_text(
+                'date = "2027-01-02"\nnotice = "2027-01-02 — New notice."\nthird_party = "On 2027-01-02 new credit."\n',
+                encoding='utf-8',
+                newline='\n',
+            )
+            (root / 'docs/code-map.d').mkdir(parents=True)
+            (root / 'docs/code-map.d/feat.toml').write_text(
+                'target = "docs/code-map.md"\nsection = "## Where to start"\nrow = "| New | new.rs |"\n',
+                encoding='utf-8',
+                newline='\n',
+            )
+            self.assertEqual(generated_docs.validate_fragments(root), [])
+            self.assertEqual(len(generated_docs.unfolded_fragments(root)), 2)
+
+            # `fold-fragments --check` MUST fail when unfolded fragments exist AND MUST NOT write to NOTICE!
+            with mock.patch.object(generated_docs, 'ROOT', root):
+                rc = generated_docs.main(['fold-fragments', '--check'])
+            self.assertEqual(rc, 1)
+            self.assertEqual((root / 'NOTICE').read_text(encoding='utf-8'), 'Old notice.\n')
+            self.assertEqual((root / 'rust/THIRD_PARTY.md').read_text(encoding='utf-8'), '# Third-party code\n\nOld credit.\n')
+
+            # Folding writes once and deletes fragments; folding a duplicate credit skips it cleanly.
+            changed, consumed = generated_docs.fold_fragments(root, remove=True)
+            self.assertEqual(sorted(changed), ['NOTICE', 'docs/code-map.md', 'rust/THIRD_PARTY.md'])
+            self.assertEqual(len(consumed), 2)
+            self.assertIn('2027-01-02 — New notice.', (root / 'NOTICE').read_text(encoding='utf-8'))
+            self.assertIn('On 2027-01-02 new credit.', (root / 'rust/THIRD_PARTY.md').read_text(encoding='utf-8'))
+            self.assertIn('| New | new.rs |', (root / 'docs/code-map.md').read_text(encoding='utf-8'))
+            self.assertFalse((root / 'docs/credits.d/feat.toml').exists())
+
+            # Re-adding the same credit block does not duplicate it in NOTICE.
+            (root / 'docs/credits.d/dup.toml').write_text(
+                'date = "2027-01-02"\nnotice = "2027-01-02 — New notice."\n',
+                encoding='utf-8',
+                newline='\n',
+            )
+            changed2, _ = generated_docs.fold_fragments(root, remove=True)
+            self.assertEqual(changed2, [])
+            self.assertEqual((root / 'NOTICE').read_text(encoding='utf-8').count('2027-01-02 — New notice.'), 1)
+
+            # Now `--check` passes with exit 0.
+            with mock.patch.object(generated_docs, 'ROOT', root):
+                self.assertEqual(generated_docs.main(['fold-fragments', '--check']), 0)
+
+
 if __name__ == '__main__':
     unittest.main()

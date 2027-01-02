@@ -171,9 +171,9 @@ class ScaffoldTests(unittest.TestCase):
         self.assertNotIn('console', entry)
         self.assertEqual(entry['rust_accessor']['kind'], 'bool')
         self.assertIn('[[docs.sections]] entry "### This PC"', out)
-        self.assertIn('catalog_parity.rs: settings (toml_keys)\n', out)
+        self.assertNotIn('catalog_parity.rs', out)
         self.assertIn('python tools/generated_docs.py', out)
-        self.assertIn('python tools/i18n.py apply <spec.json>', out)
+        self.assertIn('rust/assets/locale/en.json', out)
         self.assertNotIn('[rust]', out)
         self.assertFalse((self.root / 'rust/release/notes.d/fast_resume.md').exists())
 
@@ -208,7 +208,7 @@ class ScaffoldTests(unittest.TestCase):
         self.assertNotIn('console', entry)
         for order in ('settings_30_order', 'override_order', 'restart_order'):
             self.assertIn(f'Add "ext_flag" to [rust] {order}', out)
-        self.assertIn('catalog_parity.rs: settings (toml_keys), overrides, restarts, SETTINGS_30\n', out)
+        self.assertIn('butterpollo_config::config::RESTART_KEYS', out)
         self.assertIn('settings30.rs', out)
         self.assertIn('[[docs.sections]] entry "### Sound & controls"', out)
 
@@ -227,7 +227,7 @@ class ScaffoldTests(unittest.TestCase):
         rendered, _ = scaffold.generate_setting_stub('x', 'bool', 'true', 'X', 'Y', group='G', settings_30=True)
         self.assertIn('pending = true', rendered)
         self.assertIn('pending.length', rendered)
-        self.assertIn('parts.length', rendered)
+        self.assertNotIn('parts.length', rendered)
         rc, _, _ = run_cli([
             '--root', str(self.root), 'setting', 'BadKey',
             '--type', 'bool', '--default', 'true', '--group', 'G', '--label', 'X', '--description', 'Y',

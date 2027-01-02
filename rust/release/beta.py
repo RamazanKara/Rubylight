@@ -319,6 +319,22 @@ def verify(commit):
     return parents[0]
 
 
+def check_cut_ready():
+    """Refuse to cut a beta while translations are incomplete or drop-in fragments remain unfolded."""
+    checks = (
+        ('tools/i18n.py', [sys.executable, str(ROOT / 'tools/i18n.py'), 'check', '--cut'], 'translations are incomplete'),
+        ('tools/generated_docs.py', [sys.executable, str(ROOT / 'tools/generated_docs.py'), 'fold-fragments', '--check'], 'unfolded credit/code-map fragments remain'),
+    )
+    for rel, cmd, label in checks:
+        if not (ROOT / rel).is_file():
+            continue
+        res = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, encoding='utf-8', errors='replace')
+        if res.returncode != 0:
+            detail = (res.stderr or res.stdout).strip().splitlines()
+            tail = '; '.join(detail[-5:]) if detail else f'exit {res.returncode}'
+            raise Refused(f'Beta cut blocked: {label} ({tail})')
+
+
 def prepare():
     if git('status', '--porcelain'):
         raise Refused('Prepare the next beta in a clean checkout')
@@ -331,6 +347,7 @@ def prepare():
     tag = next_tag('HEAD', host, app)
     if cargo_version(git('show', 'HEAD:Cargo.toml')) == tag[1:]:
         raise Refused(f'Main already has {tag[1:]}')
+    check_cut_ready()
     subprocess.run([sys.executable, str(ROOT / 'rust/release/bump.py'), tag[1:], '--beta-number'], check=True)
 
 

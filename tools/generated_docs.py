@@ -237,6 +237,9 @@ def render_rust_catalog(cat, _existing):
         'use anyhow::{Result, bail};',
         'use std::path::PathBuf;',
         '',
+        '/// Total number of `[[setting]]` entries in `rust/core/config/settings.toml`.',
+        f'pub const SETTING_COUNT: usize = {len(cat["setting"])};',
+        '',
         '/// Playback programs selected when voice chat routing is first enabled.',
         *rs_list('pub const DEFAULT_VOICE_CHAT_APPS: &[&str]', by_key['voice_chat_apps']['default']),
         '',
@@ -1304,26 +1307,202 @@ def install(root=ROOT):
     # This Python, else python on PATH; neither: git's own merge, markers included.
     script = 'tools/generated_docs.py'
     python = pathlib.Path(sys.executable).as_posix()
-    driver = (f'PY="{python}"; command -v "$PY" >/dev/null 2>&1 || PY=python; '
+    driver = (f'PY="{python}"; command -v "$PY" >/dev/null 2>&1 || PY=python3; '
               f'if test -f {script} && command -v "$PY" >/dev/null 2>&1; then "$PY" {script} merge %O %A %B %P; '
               'else git merge-file -L ours -L base -L theirs %A %O %B; fi')
     for key, value in ((f'merge.{DRIVER}.name', 'Rubylight generated docs (regenerate after merging)'),
                        (f'merge.{DRIVER}.driver', driver)):
         subprocess.run(['git', '-C', str(root), 'config', key, value], check=True)
-    print(f'merge driver {DRIVER} registered for this clone and its worktrees')
+    list_script = 'tools/list_merge.py'
+    list_driver = (f'PY="{python}"; command -v "$PY" >/dev/null 2>&1 || PY=python3; '
+                   f'if test -f {list_script} && command -v "$PY" >/dev/null 2>&1; then "$PY" {list_script} %O %A %B %P; '
+                   'else git merge-file -L ours -L base -L theirs %A %O %B; fi')
+    for key, value in (('merge.rubylight-list.name', 'Rubylight list and table merge driver'),
+                       ('merge.rubylight-list.driver', list_driver)):
+        subprocess.run(['git', '-C', str(root), 'config', key, value], check=True)
+    print(f'merge drivers {DRIVER} and rubylight-list registered for this clone and its worktrees')
+
+
+CREDITS_D = 'docs/credits.d'
+CODE_MAP_D = 'docs/code-map.d'
+
+
+def validate_fragments(root=ROOT):
+    """Validate optional drop-in fragment TOMLs under docs/credits.d/ and docs/code-map.d/."""
+    errors = []
+    credits_dir = root / CREDITS_D
+    if credits_dir.is_dir():
+        for path in sorted(credits_dir.glob('*.toml')):
+            try:
+                data = tomllib.loads(path.read_text(encoding='utf-8'))
+            except tomllib.TOMLDecodeError as exc:
+                errors.append(f'{path.relative_to(root).as_posix()}: invalid TOML ({exc})')
+                continue
+            if not isinstance(data.get('date'), str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', data['date']):
+                errors.append(f'{path.relative_to(root).as_posix()}: missing YYYY-MM-DD "date"')
+            if not isinstance(data.get('notice'), str) or not data['notice'].strip():
+                errors.append(f'{path.relative_to(root).as_posix()}: missing non-empty "notice"')
+            if 'third_party' in data and (not isinstance(data['third_party'], str) or not data['third_party'].strip()):
+                errors.append(f'{path.relative_to(root).as_posix()}: "third_party" must be a non-empty string')
+    map_dir = root / CODE_MAP_D
+    if map_dir.is_dir():
+        for path in sorted(map_dir.glob('*.toml')):
+            try:
+                data = tomllib.loads(path.read_text(encoding='utf-8'))
+            except tomllib.TOMLDecodeError as exc:
+                errors.append(f'{path.relative_to(root).as_posix()}: invalid TOML ({exc})')
+                continue
+            target = data.get('target')
+            if target not in ('docs/code-map.md', 'client/docs/code-map.md'):
+                errors.append(f'{path.relative_to(root).as_posix()}: target must be docs/code-map.md or client/docs/code-map.md')
+            if not isinstance(data.get('section'), str) or not data['section'].startswith('## '):
+                errors.append(f'{path.relative_to(root).as_posix()}: section must start with "## "')
+            row = data.get('row')
+            if not isinstance(row, str) or not (row.strip().startswith('|') and row.strip().endswith('|')):
+                errors.append(f'{path.relative_to(root).as_posix()}: row must be a Markdown table row "| ... |"')
+    return errors
+
+
+def unfolded_fragments(root=ROOT):
+    """Return sorted repo-relative paths of any pending drop-in credit/code-map fragments."""
+    pending = []
+    for rel in (CREDITS_D, CODE_MAP_D):
+        d = root / rel
+        if d.is_dir():
+            pending.extend(p.relative_to(root).as_posix() for p in sorted(d.glob('*.toml')))
+    return pending
+
+
+def _unique_new_blocks(blocks, existing_text):
+    """Return stripped blocks not already present in existing_text or earlier in blocks."""
+    seen = set()
+    norm_existing = ' '.join(existing_text.split())
+    out = []
+    for block in blocks:
+        stripped = block.strip()
+        if not stripped:
+            continue
+        norm = ' '.join(stripped.split())
+        if norm in seen or stripped in existing_text or norm in norm_existing:
+            continue
+        seen.add(norm)
+        out.append(stripped)
+    return out
+
+
+def fold_fragments(root=ROOT, remove=True):
+    """Fold drop-in docs/credits.d/*.toml and docs/code-map.d/*.toml into NOTICE, THIRD_PARTY.md and code maps."""
+    errs = validate_fragments(root)
+    if errs:
+        raise RuntimeError('invalid fragments:\n  ' + '\n  '.join(errs))
+    changed = []
+    consumed = []
+
+    credits_dir = root / CREDITS_D
+    if credits_dir.is_dir():
+        items = []
+        for path in sorted(credits_dir.glob('*.toml')):
+            items.append((path, tomllib.loads(path.read_text(encoding='utf-8'))))
+        if items:
+            # Newest date first, deterministic by filename.
+            items.sort(key=lambda pair: (pair[1]['date'], pair[0].name), reverse=True)
+            notice_path = root / 'NOTICE'
+            notice_txt = notice_path.read_text(encoding='utf-8')
+            notice_blocks = _unique_new_blocks([data['notice'] for _, data in items], notice_txt)
+            if notice_blocks:
+                new_notice = '\n\n'.join(notice_blocks) + '\n\n' + notice_txt.lstrip('\n')
+                notice_path.write_text(new_notice, encoding='utf-8', newline='\n')
+                changed.append('NOTICE')
+            raw_tp = [data['third_party'] for _, data in items if data.get('third_party')]
+            if raw_tp:
+                tp_path = root / 'rust/THIRD_PARTY.md'
+                tp_txt = tp_path.read_text(encoding='utf-8')
+                tp_blocks = _unique_new_blocks(raw_tp, tp_txt)
+                if tp_blocks:
+                    heading_end = tp_txt.find('\n\n')
+                    if heading_end != -1 and tp_txt.startswith('# '):
+                        new_tp = tp_txt[:heading_end + 2] + '\n\n'.join(tp_blocks) + '\n\n' + tp_txt[heading_end + 2:].lstrip('\n')
+                    else:
+                        new_tp = '\n\n'.join(tp_blocks) + '\n\n' + tp_txt.lstrip('\n')
+                    tp_path.write_text(new_tp, encoding='utf-8', newline='\n')
+                    changed.append('rust/THIRD_PARTY.md')
+            consumed.extend(p for p, _ in items)
+
+    map_dir = root / CODE_MAP_D
+    if map_dir.is_dir():
+        by_target = {}
+        for path in sorted(map_dir.glob('*.toml')):
+            data = tomllib.loads(path.read_text(encoding='utf-8'))
+            by_target.setdefault(data['target'], []).append((path, data))
+        for target, entries in sorted(by_target.items()):
+            tpath = root / target
+            lines = tpath.read_text(encoding='utf-8').splitlines()
+            for _, data in entries:
+                sec = data['section'].strip()
+                row = data['row'].strip()
+                try:
+                    sec_idx = lines.index(sec)
+                except ValueError as exc:
+                    raise RuntimeError(f'{target}: section {sec!r} not found') from exc
+                # Find the last row of the first table under `sec`.
+                insert_at = None
+                in_table = False
+                for idx in range(sec_idx + 1, len(lines)):
+                    if lines[idx].startswith('## '):
+                        break
+                    if lines[idx].lstrip().startswith('|'):
+                        in_table = True
+                        insert_at = idx + 1
+                    elif in_table:
+                        break
+                if insert_at is None:
+                    raise RuntimeError(f'{target}: no table under {sec!r}')
+                if row not in lines[sec_idx:insert_at]:
+                    lines.insert(insert_at, row)
+            tpath.write_text('\n'.join(lines) + '\n', encoding='utf-8', newline='\n')
+            changed.append(target)
+            consumed.extend(p for p, _ in entries)
+
+    if remove:
+        for path in consumed:
+            path.unlink()
+    return changed, [p.relative_to(root).as_posix() for p in consumed]
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    parser.add_argument('action', nargs='?', default='regen', choices=['regen', 'install', 'merge'])
+    parser.add_argument('action', nargs='?', default='regen', choices=['regen', 'install', 'merge', 'fold-fragments'])
     parser.add_argument('files', nargs='*')
     parser.add_argument('--check', action='store_true', help='fail when a generated doc is stale; change nothing')
     argv = list(sys.argv[1:] if argv is None else argv)
-    if not any(a in ('regen', 'install', 'merge') for a in argv):
+    if not any(a in ('regen', 'install', 'merge', 'fold-fragments') for a in argv):
         argv.insert(0, 'regen')  # `generated_docs.py --check client/docs/settings.md`
     args = parser.parse_args(argv)
     if args.action == 'install':
         install()
+        return 0
+    if args.action == 'fold-fragments':
+        if args.check:
+            errs = validate_fragments(ROOT)
+            if errs:
+                print('Invalid fragments:\n  ' + '\n  '.join(errs), file=sys.stderr)
+                return 1
+            pending = unfolded_fragments(ROOT)
+            if pending:
+                print(
+                    'Unfolded fragments remain: ' + ', '.join(pending)
+                    + '. Run `python tools/generated_docs.py fold-fragments` before release.',
+                    file=sys.stderr,
+                )
+                return 1
+            print('No unfolded fragments.')
+            return 0
+        try:
+            changed, consumed = fold_fragments(ROOT, remove=True)
+        except RuntimeError as error:
+            print(error, file=sys.stderr)
+            return 1
+        print(f'Folded {len(consumed)} fragment(s) into: {", ".join(changed) if changed else "nothing changed"}')
         return 0
     if args.action == 'merge':
         if len(args.files) != 4:
@@ -1332,6 +1511,10 @@ def main(argv=None):
     docs = [d for d in DOCS if not args.files or d.path in {f.replace('\\', '/') for f in args.files}]
     if not docs:
         parser.error('no generated doc among ' + ', '.join(args.files))
+    frag_errors = validate_fragments(ROOT)
+    if frag_errors:
+        print('Invalid fragments:\n  ' + '\n  '.join(frag_errors), file=sys.stderr)
+        return 1
     try:
         stale = run_all(args.check, docs)
     except RuntimeError as error:

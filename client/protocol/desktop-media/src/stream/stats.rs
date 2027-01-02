@@ -536,6 +536,24 @@ impl Streaming {
         );
         let (completed, drops) = (video.0 - self.last_video.0, video.1 - self.last_video.1);
         let decoder_drops = video.2 - self.last_video.2;
+        shared
+            .timing
+            .tap
+            .second(|| nightjar_core::http::native_api::timing_report::Second {
+                received: Some(received as i64),
+                decoded: Some(decoded as i64),
+                shown: Some(self.window.shown as i64),
+                rate_mhz: Some(i64::from(shared.fps_millihz.load(Ordering::Relaxed))),
+                drops: Some(decoder_drops as i64),
+                lost: Some(drops as i64),
+                rtt_us: stats.rtt.map(|r| r.0.as_micros() as i64),
+                buffer_us: Some(c.audio_queued_us.load(Ordering::Relaxed) as i64),
+                underruns: Some(now.5.saturating_sub(last.5) as i64),
+                concealed: Some(now.6.saturating_sub(last.6) as i64),
+                key_requests: None,
+                flags: Some(i64::from(self.menu_visible)),
+                ..Default::default()
+            });
         self.last_video = video;
         // Only PyroWave's decoder passes over frames for newer ones, when it falls behind.
         let skipped = stats.frames_skipped - self.last_skipped;

@@ -805,7 +805,7 @@ class FrameLatencyStats {
         if (confirmed) {
             metrics.recordScanout(screenNs - frame.outputNs, screenNs);
         }
-        finish(frame, valid ? "rendered" : "invalid_render_time");
+        finish(frame, valid ? "rendered" : "invalid_render_time", valid && confirmed ? screenNs : 0);
         return valid;
     }
 
@@ -996,6 +996,30 @@ class FrameLatencyStats {
     }
 
     private void finish(Frame frame, String status) {
+        finish(frame, status, 0);
+    }
+
+    static long activeTimingGeneration() {
+        return com.limelight.nvstream.jni.NightjarSessionJni.activeTimingGeneration;
+    }
+
+    private void finish(Frame frame, String status, long screenNs) {
+        long token = activeTimingGeneration();
+        if (token != 0) {
+            int reason;
+            switch (status) {
+                case "replaced": reason = 1; break;
+                case "dropped": reason = 2; break;
+                case "decoder_stall": reason = 3; break;
+                case "release_failed": reason = 4; break;
+                case "output_unobserved": reason = 5; break;
+                default: reason = 0;
+            }
+            com.limelight.nvstream.jni.NightjarSessionJni.timingFrame(token, frame.number,
+                    frame.receiveNs, frame.enqueueNs, frame.inputNs, frame.outputNs,
+                    frame.schedVsyncNs, frame.releaseNs, frame.handoffNs, screenNs,
+                    frame.queueDepth, reason);
+        }
         pending.remove(frame);
         if (frame.outputIndex != -1) {
             outputTable.remove(frame.outputIndex);

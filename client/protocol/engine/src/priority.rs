@@ -40,7 +40,7 @@
 
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use crate::stream_settings::StreamLocation;
@@ -597,7 +597,7 @@ fn raise_nice_with(
             return Ok(Raised {
                 by: RaisedBy::Os,
                 value: nice,
-            })
+            });
         }
         Err(e) => e,
     };
@@ -877,3 +877,13 @@ pub(crate) mod tests;
 #[doc(hidden)]
 #[cfg(any(test, feature = "test-support"))]
 pub mod socket_tests;
+
+/// Best effort. The timing report never raises a stream worker's priority.
+pub(crate) fn background() {
+    #[cfg(windows)]
+    let _ = windows_thread::set_current(-1);
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let _ = set_thread_nice(10);
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
+    let _ = macos_thread::set_current(0x09, 0);
+}

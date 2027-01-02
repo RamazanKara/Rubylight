@@ -626,6 +626,13 @@ impl Streaming {
             ControlEvent::ClockSync { reply, received } => {
                 let receive_us =
                     session::now_us().saturating_sub(received.elapsed().as_micros() as u64);
+                self.shared.timing.tap.exchange(
+                    reply.client_us,
+                    reply.host_receive_us,
+                    reply.host_send_us,
+                    receive_us,
+                    0,
+                );
                 self.offset.add(&reply, receive_us);
                 self.capture_clock
                     .accept_clock_sync_reply(&reply, receive_us);
@@ -633,6 +640,13 @@ impl Streaming {
             ControlEvent::CaptureClock { reply, received } => {
                 let receive_us =
                     session::now_us().saturating_sub(received.elapsed().as_micros() as u64);
+                self.shared.timing.tap.exchange(
+                    reply.client_us,
+                    reply.host_receive_us,
+                    reply.host_send_us,
+                    receive_us,
+                    0,
+                );
                 self.capture_clock.accept_capture_reply(&reply, receive_us);
             }
             ControlEvent::HdrMode { enabled, metadata } => {

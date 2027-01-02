@@ -733,6 +733,24 @@ class TimingZip(Temporary):
         self.text = text.getvalue()
         return json.loads(out.read_text())
 
+    def test_device_only_reports_distinguish_older_hosts_from_interrupted_transfers(self):
+        del self.files['host.csv'], self.files['clock.csv']
+        self.files['seconds.csv'] = 'segment,side,at_us,rate_mhz\n0,1,0,100000\n'
+        for partial, reason in [(6, 'PC did not participate'), (7, 'Transfer interrupted')]:
+            self.manifest.update(partial=partial)
+            self.read()
+            self.assertIn(reason, self.text)
+
+    def test_empty_device_only_report_reads_cleanly(self):
+        del self.files['host.csv'], self.files['clock.csv']
+        self.files['device.csv'] = 'segment,picture,outcome\n'
+        self.files['seconds.csv'] = 'segment,side,at_us\n'
+        self.manifest.update(host_rows=0, device_rows=0, partial=6)
+        report = self.read()
+        self.assertEqual(report['pictures'], 0)
+        self.assertIn('No completed pictures in the window.', self.text)
+        self.assertIn('PC did not participate.', self.text)
+
     def test_only_lf_separates_rows_and_negative_rates_are_rejected(self):
         import timing_zip
         for separator in [b'\r', b'\x0b', b'\x0c', b'\x1c', b'\x1d', b'\x1e']:

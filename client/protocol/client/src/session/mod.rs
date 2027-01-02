@@ -86,11 +86,11 @@ impl InputHandle {
 
 impl Session {
     /// One report per connection, independent of where the menu lives.
-    pub fn timing(&self) -> Arc<crate::timing::Report> {
+    pub fn timing(&self, tap: &Arc<crate::timing::Tap>) -> Arc<crate::timing::Report> {
         self.parts
             .shared
             .timing
-            .get_or_init(Default::default)
+            .get_or_init(|| Arc::new(crate::timing::Report::with_tap(tap.clone())))
             .clone()
     }
 

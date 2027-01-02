@@ -50,7 +50,7 @@ impl<'a> App<'a> {
             self.on_event(event);
         }
         self.finish_media_failure();
-        if let Some(event) = self.running.as_ref().and_then(|r| r.timing.event()) {
+        if let Some(event) = self.running.as_ref().and_then(|r| r.media.report.event()) {
             use nightjar_core::timing::Event as Notice;
             match event {
                 Notice::Consent => self.toast(tr("Include Nightjar timings?").to_owned()),
@@ -103,6 +103,20 @@ impl<'a> App<'a> {
             self.pads.keep_rumbling(self.sdl, Instant::now(), still);
             if self.overlay.telemetry.is_some() {
                 self.poll_clock_probe();
+            } else if let Some(running) = self.running.as_mut()
+                && running.media.report.tap.enabled()
+                && running
+                    .report_probe
+                    .is_none_or(|t| t.elapsed() >= Duration::from_millis(250))
+                && running
+                    .media
+                    .offers(rubylight_protocol::control::CLOCK_SYNC_MESSAGE_TYPE)
+            {
+                // A negotiated clock exchange needs no statistics subscription.
+                running.report_probe = Some(Instant::now());
+                let _ = running
+                    .session
+                    .send_clock_sync_probe(nightjar_core::session::now_us());
             }
             let previous = self.overlay.sample;
             self.update_stats();
@@ -1360,6 +1374,18 @@ impl<'a> App<'a> {
                 drops.saturating_sub(self.overlay.health_drops),
             )
         });
+        if let Some((_, r, d)) = self.overlay.sample {
+            running.media.report.tap.second(|| {
+                nightjar_core::http::native_api::timing_report::Second {
+                    received: Some(received.saturating_sub(r) as i64),
+                    decoded: Some(decoded.saturating_sub(d) as i64),
+                    rate_mhz: Some(i64::from(running.fps) * 1000),
+                    lost: Some(drops.saturating_sub(self.overlay.health_drops) as i64),
+                    rtt_us: stats.rtt.map(|r| r.0.as_micros() as i64),
+                    ..Default::default()
+                }
+            });
+        }
         self.overlay.sample = Some((now, received, decoded));
         self.overlay.health_drops = drops;
         // Pictures waiting inside the TV (NDL's render buffer), beside the ones in Nightjar's queue.

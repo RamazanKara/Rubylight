@@ -1006,6 +1006,9 @@ final class GameLifecycle {
         // Shown again on the next stream unless it was read.
         game.overlays.dismissStreamMenuHint(false);
         game.foreground = false;
+        if (game.timingReport != null) {
+            game.timingReport.onBackground();
+        }
         if (game.keyboardInput != null) {
             game.keyboardInput.setAccessibilityKeyTargetActive(false);
         }

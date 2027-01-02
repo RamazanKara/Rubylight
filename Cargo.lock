@@ -2693,6 +2693,7 @@ name = "nightjar-engine"
 version = "0.1.0"
 dependencies = [
  "aes",
+ "concurrent-queue",
  "libc",
  "nightjar-policy",
  "rand_core 0.6.4",
@@ -2711,6 +2712,7 @@ dependencies = [
  "windows-sys 0.61.2",
  "zbus",
  "zeroize",
+ "zip",
 ]
 
 [[package]]

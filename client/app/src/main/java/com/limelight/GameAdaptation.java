@@ -1,5 +1,7 @@
 package com.limelight;
 
+import com.limelight.nvstream.jni.NightjarSessionJni;
+
 import com.limelight.binding.video.LinkNoticeStatus;
 import com.limelight.binding.video.MediaCodecDecoderRenderer;
 import com.limelight.computers.HostCapabilityCache;
@@ -102,6 +104,7 @@ final class GameAdaptation {
             }
             game.decoderRenderer.setStreamBitrateKbps(game.currentBitrate == 0 ? game.prefConfig.bitrate : game.currentBitrate);
             game.streamConnection.tellSlowerGames();
+            long timing = game.timingReport == null ? 0 : NightjarSessionJni.activeTimingGeneration;
             if (game.timingReport != null) game.timingReport.tick();
             if (game.foreground && !game.hostActionInProgress) {
                 // A hanging decoder holds the locks this sample reads for seconds: never on the main thread.
@@ -118,6 +121,12 @@ final class GameAdaptation {
                     game.streamHealth.add(sample);
                     com.limelight.utils.WifiFacts wifi = game.wifiDiagnostics == null ? null : game.wifiDiagnostics.latest();
                     int kbps = game.currentBitrate == 0 ? game.prefConfig.bitrate : game.currentBitrate;
+                    if (timing != 0 && sample.fresh) {
+                        NightjarSessionJni.timingSecond(timing, fps * 1000, Math.round(sample.receivedFps),
+                                sample.shownFps < 0 ? -1 : Math.round(sample.shownFps), sample.lateFrames,
+                                Math.round(sample.jitterMs * 1000), sample.pictures.thermalKnown ? sample.thermal : -1,
+                                kbps);
+                    }
                     int link = wifi == null ? 0 : wifi.rxMbps > 0 ? wifi.rxMbps : wifi.linkMbps;
                     boolean weak = wifi != null && (wifi.weakSignal() || (link > 0 && kbps >= link * 1000L));
                     packetOperation(weak ? 0 : kbps, false);

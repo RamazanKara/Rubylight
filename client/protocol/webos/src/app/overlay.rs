@@ -890,9 +890,9 @@ impl<'a> App<'a> {
                     MenuPage::Doctor => {
                         use nightjar_desktop_ui::ui::timing::{Export, show};
                         if let Some(press) =
-                            show(ui, running.timing.view(), Export::Pc, focus_first)
+                            show(ui, running.media.report.view(), Export::Pc, focus_first)
                         {
-                            running.timing.press(press);
+                            running.media.report.press(press);
                         }
                         if let Some(diagnosis) = &diagnosis {
                             doctor_action = nightjar_desktop_ui::ui::doctor_card::show(

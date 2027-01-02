@@ -408,7 +408,7 @@ mod dedup_tests {
         let mut apps = vec![steam_doom];
         let res = import(
             &mut apps,
-            &[standalone.clone()],
+            std::slice::from_ref(&standalone),
             &[super::super::Selection {
                 source: standalone.source,
                 id: standalone.id.clone(),

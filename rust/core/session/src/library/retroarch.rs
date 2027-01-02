@@ -370,7 +370,7 @@ mod tests {
         std::fs::create_dir_all(&outside).unwrap();
         let evil_core = outside.join("evil_libretro.so");
         std::fs::write(&evil_core, b"so").unwrap();
-        assert!(choose_core(&evil_core.to_string_lossy(), "", &[allowed.clone()]).is_none());
+        assert!(choose_core(&evil_core.to_string_lossy(), "", std::slice::from_ref(&allowed)).is_none());
         assert!(choose_core(r"\\attacker\share\evil.dll", "", &[allowed]).is_none());
         assert!(rom_file_path(r"\\attacker\share\rom.sfc").is_none());
         assert!(rom_file_path("/roms/bad\nname.sfc").is_none());

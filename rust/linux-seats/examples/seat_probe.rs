@@ -30,7 +30,13 @@ fn configure_udp_rcvbuf(sock: &UdpSocket, req_bytes: Option<i32>) -> i32 {
     let mut len = std::mem::size_of::<i32>() as libc::socklen_t;
     // SAFETY: valid socket fd and output buffer for getsockopt(SO_RCVBUF).
     unsafe {
-        libc::getsockopt(fd, libc::SOL_SOCKET, libc::SO_RCVBUF, (&raw mut actual).cast(), &raw mut len);
+        libc::getsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            libc::SO_RCVBUF,
+            (&raw mut actual).cast(),
+            &raw mut len,
+        );
     }
     actual
 }
@@ -61,7 +67,10 @@ fn main() {
                     }
                 }
                 Err(e) => {
-                    assert_eq!(expect, "deny", "connect {addr} failed ({e}), expected {expect}");
+                    assert_eq!(
+                        expect, "deny",
+                        "connect {addr} failed ({e}), expected {expect}"
+                    );
                     println!("PASS connect {addr} blocked ({e})");
                 }
             }
@@ -82,16 +91,25 @@ fn main() {
             }
         }
         Some("check-ro") => {
-            assert!(!std::fs::read_to_string(&args[1]).expect("read RO failed").is_empty());
+            assert!(
+                !std::fs::read_to_string(&args[1])
+                    .expect("read RO failed")
+                    .is_empty()
+            );
             let err = std::fs::write(&args[2], b"trojan").expect_err("RO write must fail");
             assert!(
-                err.raw_os_error() == Some(libc::EROFS) || err.kind() == ErrorKind::PermissionDenied,
+                err.raw_os_error() == Some(libc::EROFS)
+                    || err.kind() == ErrorKind::PermissionDenied,
                 "expected EROFS/EACCES, got {err}"
             );
             println!("PASS ro check {} (write -> {err})", args[1]);
         }
         Some("check-hidden") => {
-            assert!(!Path::new(&args[1]).exists(), "FAIL {} is visible!", args[1]);
+            assert!(
+                !Path::new(&args[1]).exists(),
+                "FAIL {} is visible!",
+                args[1]
+            );
             println!("PASS hidden {}", args[1]);
         }
         Some("udp-bench-recv") => {
@@ -99,7 +117,8 @@ fn main() {
             let sock = UdpSocket::bind(&args[1]).expect("udp bind");
             let req_buf = args.get(3).and_then(|s| s.parse::<i32>().ok());
             let actual_rcvbuf = configure_udp_rcvbuf(&sock, req_buf);
-            sock.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            sock.set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
             let mut buf = [0u8; 2048];
             let mut received = 0u64;
             let mut bytes = 0u64;
@@ -130,7 +149,10 @@ fn main() {
                 max_seq = max_seq.max(seq + 1);
                 let _ = t0;
             }
-            let elapsed = start.map(|t| t.elapsed().as_secs_f64()).unwrap_or(1.0).max(0.001);
+            let elapsed = start
+                .map(|t| t.elapsed().as_secs_f64())
+                .unwrap_or(1.0)
+                .max(0.001);
             let mbps = (bytes as f64 * 8.0) / (elapsed * 1_000_000.0);
             let loss_pct = if max_seq > 0 {
                 (max_seq.saturating_sub(received) as f64) * 100.0 / (max_seq as f64)
@@ -139,7 +161,10 @@ fn main() {
             };
             jitters_us.sort_unstable();
             let p50 = jitters_us.get(jitters_us.len() / 2).copied().unwrap_or(0);
-            let p99 = jitters_us.get((jitters_us.len() * 99) / 100).copied().unwrap_or(0);
+            let p99 = jitters_us
+                .get((jitters_us.len() * 99) / 100)
+                .copied()
+                .unwrap_or(0);
             let line = format!(
                 "rx={received}/{max_seq} mbps={mbps:.1} loss={loss_pct:.3}% rcvbuf={actual_rcvbuf} jitter_p50={p50}us jitter_p99={p99}us\n"
             );
@@ -171,7 +196,8 @@ fn main() {
             let sock = UdpSocket::bind("0.0.0.0:0").expect("udp bind");
             let req_buf = args.get(3).and_then(|s| s.parse::<i32>().ok());
             let actual_rcvbuf = configure_udp_rcvbuf(&sock, req_buf);
-            sock.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            sock.set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
             sock.send_to(b"PING", srv).expect("send trigger");
             run_udp_receiver(&sock, actual_rcvbuf, &args[2]);
         }
@@ -235,7 +261,10 @@ fn run_udp_receiver(sock: &UdpSocket, actual_rcvbuf: i32, out_file: &str) {
         bytes += n as u64;
         max_seq = max_seq.max(seq + 1);
     }
-    let elapsed = start.map(|t| t.elapsed().as_secs_f64()).unwrap_or(1.0).max(0.001);
+    let elapsed = start
+        .map(|t| t.elapsed().as_secs_f64())
+        .unwrap_or(1.0)
+        .max(0.001);
     let mbps = (bytes as f64 * 8.0) / (elapsed * 1_000_000.0);
     let loss_pct = if max_seq > 0 {
         (max_seq.saturating_sub(received) as f64) * 100.0 / (max_seq as f64)
@@ -244,7 +273,10 @@ fn run_udp_receiver(sock: &UdpSocket, actual_rcvbuf: i32, out_file: &str) {
     };
     jitters_us.sort_unstable();
     let p50 = jitters_us.get(jitters_us.len() / 2).copied().unwrap_or(0);
-    let p99 = jitters_us.get((jitters_us.len() * 99) / 100).copied().unwrap_or(0);
+    let p99 = jitters_us
+        .get((jitters_us.len() * 99) / 100)
+        .copied()
+        .unwrap_or(0);
     let line = format!(
         "rx={received}/{max_seq} mbps={mbps:.1} loss={loss_pct:.3}% rcvbuf={actual_rcvbuf} jitter_p50={p50}us jitter_p99={p99}us\n"
     );

@@ -120,6 +120,7 @@ sleep 0.3
 echo "=== Step 1: start cap-dropped rubylight-seats.service, enable, create, doctor ==="
 systemctl start rubylight-seats.service
 systemctl is-active --quiet rubylight-seats.service
+[[ -S /run/rubylight/pads.sock ]]
 /usr/libexec/rubylight/rubylight-seats enable --owner owner >/dev/null
 S1_ID=$(/usr/libexec/rubylight/rubylight-seats create "Player One" | sed -n 's/.*"id": "\([^"]*\)".*/\1/p')
 S2_ID=$(/usr/libexec/rubylight/rubylight-seats create "Player Two" | sed -n 's/.*"id": "\([^"]*\)".*/\1/p')
@@ -135,7 +136,11 @@ PID2=$(systemctl show -p MainPID --value rubylight-seat@rl-seat-2.service)
 [[ "$PID1" -gt 1 && "$PID2" -gt 1 ]]
 [[ "$(cat /proc/sys/net/ipv4/ip_forward)" == "0" ]]
 [[ "$(cat /proc/sys/net/ipv6/conf/all/forwarding)" == "0" ]]
-echo "Verified ip_forward=0 & ipv6.conf.all.forwarding=0 untouched!"
+grep -q '"Player One"' /run/rubylight/seats-live.json
+grep -q '48100' /run/rubylight/seats-live.json
+grep -q '"Player Two"' /run/rubylight/seats-live.json
+grep -q '48200' /run/rubylight/seats-live.json
+echo "Verified ip_forward=0, ipv6.conf.all.forwarding=0, and seats-live.json!"
 
 in_seat() {
     local pid="$1" uid="$2" gid="$3" unit="$4"; shift 4
@@ -235,7 +240,7 @@ echo "PASS restart-after-crash + single-seat delete while Seat 2 stayed up!"
 /usr/libexec/rubylight/rubylight-seats uninstall
 ! id rl-seat-2 >/dev/null 2>&1
 ! id rl-pasta >/dev/null 2>&1
-[[ ! -e /run/netns/rl-seat-2 && ! -e /var/lib/rubylight-seats/ledger.json ]]
+[[ ! -e /run/netns/rl-seat-2 && ! -e /var/lib/rubylight-seats/ledger.json && ! -e /run/rubylight/seats-live.json && ! -e /run/rubylight/pads.sock ]]
 ! nft list table inet rubylight_seats >/dev/null 2>&1
 nft list table inet host_existing >/dev/null
 id owner >/dev/null 2>&1

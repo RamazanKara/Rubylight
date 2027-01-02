@@ -20,8 +20,7 @@ pub const SEAT_PORT_ABOVE: u16 = 30;
 
 pub const MAX_IPC_BYTES: usize = 64 * 1024;
 pub const MAX_TRUST_FILE_BYTES: u64 = 8 * 1024 * 1024;
-pub const MAX_PADS_PER_SEAT: usize = 8;
-pub const MAX_CUSE_OPENS_PER_SEAT: usize = 16;
+pub const MAX_PADS_PER_SEAT: usize = 4;
 
 /// Allowed supplementary groups for managed seats: `render` only (never input/video/audio/wheel).
 pub const SEAT_GROUPS: &[&str] = &["render"];
@@ -53,7 +52,9 @@ pub struct SeatSlot(u8);
 impl SeatSlot {
     pub fn new(slot: u8) -> Result<Self, PolicyError> {
         if !(MIN_SLOT..=MAX_SLOT).contains(&slot) {
-            return Err(PolicyError(format!("seat slot {slot} outside {MIN_SLOT}..={MAX_SLOT}")));
+            return Err(PolicyError(format!(
+                "seat slot {slot} outside {MIN_SLOT}..={MAX_SLOT}"
+            )));
         }
         Ok(Self(slot))
     }
@@ -84,7 +85,9 @@ pub fn parse_managed_account(name: &str) -> Result<SeatSlot, PolicyError> {
 
 pub fn validate_seat_id(id: &str) -> Result<(), PolicyError> {
     if !(12..=32).contains(&id.len())
-        || !id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
     {
         return Err(PolicyError(format!("invalid seat id: {id}")));
     }
@@ -111,14 +114,18 @@ pub fn verify_managed_account_record(
     let slot = parse_managed_account(account)?;
     validate_seat_id(seat_id)?;
     if gecos != expected_gecos(seat_id) {
-        return Err(PolicyError(format!("refusing operation on {account}: GECOS mismatch")));
+        return Err(PolicyError(format!(
+            "refusing operation on {account}: GECOS mismatch"
+        )));
     }
     Ok(slot)
 }
 
 pub fn validate_owner_uid(uid: u32) -> Result<(), PolicyError> {
     if uid < 1000 || (60_001..=65_535).contains(&uid) || uid >= (1 << 31) {
-        return Err(PolicyError(format!("uid {uid} is not an ordinary user account")));
+        return Err(PolicyError(format!(
+            "uid {uid} is not an ordinary user account"
+        )));
     }
     Ok(())
 }
@@ -131,13 +138,19 @@ pub struct PeerCred {
 }
 
 /// Authorizes control IPC on `/run/rubylight/seats.sock`: root or recorded owner UID only.
-pub fn authorize_control_peer(peer: PeerCred, recorded_owner_uid: Option<u32>) -> Result<(), PolicyError> {
+pub fn authorize_control_peer(
+    peer: PeerCred,
+    recorded_owner_uid: Option<u32>,
+) -> Result<(), PolicyError> {
     if peer.uid == 0 {
         return Ok(());
     }
     match recorded_owner_uid {
         Some(owner) if owner == peer.uid && validate_owner_uid(owner).is_ok() => Ok(()),
-        _ => Err(PolicyError(format!("uid {} is not authorized on seats.sock", peer.uid))),
+        _ => Err(PolicyError(format!(
+            "uid {} is not authorized on seats.sock",
+            peer.uid
+        ))),
     }
 }
 
@@ -273,7 +286,10 @@ impl Ledger {
             return Ok(seat);
         }
         if self.active_count() >= usize::from(self.active_limit) {
-            return Err(PolicyError(format!("active seat limit ({}) reached", self.active_limit)));
+            return Err(PolicyError(format!(
+                "active seat limit ({}) reached",
+                self.active_limit
+            )));
         }
         Ok(seat)
     }
@@ -287,10 +303,11 @@ pub enum CompositorPref {
 }
 
 /// Non-secret contract environment written to `/run/rubylight/seats/<user>.env` (S2, D6).
-/// Contains NO pad token or secret (pad broker uses a pre-authenticated `O_CLOEXEC` fd).
+/// Contains NO pad token or secret (`pads.sock` authenticates via kernel `SO_PEERCRED` MainPID).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SeatContractEnv {
     pub seat_id: String,
+    pub seat_name: String,
     pub account: String,
     pub base_port: u16,
     pub config_dir: PathBuf,
@@ -301,7 +318,15 @@ pub struct SeatContractEnv {
 impl SeatContractEnv {
     pub fn render(&self) -> Result<String, PolicyError> {
         validate_seat_id(&self.seat_id)?;
+        validate_display_name(&self.seat_name)?;
         parse_managed_account(&self.account)?;
+        if self
+            .seat_name
+            .chars()
+            .any(|c| c == '"' || c == '\'' || c == '\\' || c == '\n')
+        {
+            return Err(PolicyError("invalid seat display name".into()));
+        }
         for path in [&self.config_dir, &self.trust_dir] {
             let s = path.to_string_lossy();
             if !path.is_absolute() || s.chars().any(|c| c.is_control() || c == '"' || c == '\'') {
@@ -315,6 +340,7 @@ impl SeatContractEnv {
         Ok(format!(
             "RUBYLIGHT_SEAT_CONTRACT=1\n\
              RUBYLIGHT_SEAT_ID={id}\n\
+             RUBYLIGHT_SEAT_NAME={name}\n\
              RUBYLIGHT_SEAT_BASE_PORT={port}\n\
              RUBYLIGHT_CONFIG_DIR={cfg}\n\
              RUBYLIGHT_TRUST_DIR={trust}\n\
@@ -323,6 +349,7 @@ impl SeatContractEnv {
              RUBYLIGHT_PAIRING=console_only\n\
              RUBYLIGHT_SEAT_COMPOSITOR={comp}\n",
             id = self.seat_id,
+            name = self.seat_name.trim(),
             port = self.base_port,
             cfg = self.config_dir.display(),
             trust = self.trust_dir.display(),
@@ -337,11 +364,15 @@ pub fn is_native_route_blocked_on_seat(path: &str) -> bool {
 }
 
 pub fn is_trust_copy_file_allowed(file_name: &str) -> bool {
-    matches!(file_name, "assigned-clients.json" | "seat-defaults.json" | "gpu-settings.json")
+    matches!(
+        file_name,
+        "assigned-clients.json" | "seat-defaults.json" | "gpu-settings.json"
+    )
 }
 
 pub fn has_path_traversal(path: &Path) -> bool {
-    path.components().any(|c| matches!(c, std::path::Component::ParentDir))
+    path.components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
 }
 
 #[cfg(test)]
@@ -354,7 +385,14 @@ mod tests {
     fn managed_account_gecos_groups_and_ports() {
         assert_eq!(parse_managed_account("rl-seat-1").unwrap().number(), 1);
         assert!(parse_managed_account("rambo").is_err());
-        assert!(verify_managed_account_record("rl-seat-2", &expected_gecos("aabbccddeeff"), "aabbccddeeff").is_ok());
+        assert!(
+            verify_managed_account_record(
+                "rl-seat-2",
+                &expected_gecos("aabbccddeeff"),
+                "aabbccddeeff"
+            )
+            .is_ok()
+        );
         assert!(verify_managed_account_record("rl-seat-2", "wrong", "aabbccddeeff").is_err());
         assert_eq!(SEAT_GROUPS, &["render"]);
 
@@ -372,6 +410,7 @@ mod tests {
     fn seat_contract_has_no_pad_token_and_hardens_process_fd_s2_d6() {
         let env = SeatContractEnv {
             seat_id: "001122334455".into(),
+            seat_name: "Seat 1".into(),
             account: "rl-seat-1".into(),
             base_port: 48_100,
             config_dir: PathBuf::from("/var/lib/rubylight-seats/seats/001122334455/config"),
@@ -383,6 +422,7 @@ mod tests {
         // S2: ZERO secret or token in environment!
         assert!(!env.contains("TOKEN"));
         assert!(!env.contains("SECRET"));
+        assert!(env.contains("RUBYLIGHT_SEAT_NAME=Seat 1\n"));
         assert!(env.contains("RUBYLIGHT_WEB_CONSOLE=0\n"));
         assert!(env.contains("RUBYLIGHT_PAIRING=console_only\n"));
         for blocked in SEAT_DISABLED_NATIVE_PREFIXES {
@@ -398,7 +438,10 @@ mod tests {
         #[allow(unsafe_code)]
         {
             assert_eq!(unsafe { libc::prctl(libc::PR_GET_DUMPABLE, 0, 0, 0, 0) }, 0);
-            assert_ne!(unsafe { libc::fcntl(fd, libc::F_GETFD) } & libc::FD_CLOEXEC, 0);
+            assert_ne!(
+                unsafe { libc::fcntl(fd, libc::F_GETFD) } & libc::FD_CLOEXEC,
+                0
+            );
         }
         // Child shell testing `<&fd` must fail because FD_CLOEXEC closed it across exec.
         let st = std::process::Command::new("/bin/sh")
@@ -406,17 +449,31 @@ mod tests {
             .stderr(std::process::Stdio::null())
             .status()
             .unwrap();
-        assert!(!st.success(), "child inherited pad-broker fd despite FD_CLOEXEC");
+        assert!(
+            !st.success(),
+            "child inherited pad-broker fd despite FD_CLOEXEC"
+        );
     }
 
     #[test]
     fn ipc_auth_and_framing() {
-        let owner = PeerCred { pid: 10, uid: 1000, gid: 1000 };
-        let seat = PeerCred { pid: 11, uid: 980, gid: 980 };
+        let owner = PeerCred {
+            pid: 10,
+            uid: 1000,
+            gid: 1000,
+        };
+        let seat = PeerCred {
+            pid: 11,
+            uid: 980,
+            gid: 980,
+        };
         assert!(authorize_control_peer(owner, Some(1000)).is_ok());
         assert!(authorize_control_peer(seat, Some(1000)).is_err());
         let frame = encode_ipc_frame(&serde_json::json!({"op": "list"})).unwrap();
-        assert_eq!(decode_ipc_frame::<serde_json::Value>(&frame).unwrap()["op"], "list");
+        assert_eq!(
+            decode_ipc_frame::<serde_json::Value>(&frame).unwrap()["op"],
+            "list"
+        );
         assert!(encode_ipc_frame(&"x".repeat(MAX_IPC_BYTES + 1)).is_err());
     }
 }

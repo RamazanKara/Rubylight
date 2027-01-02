@@ -1,6 +1,6 @@
-//! Systemd slice/service generators, Polkit lockdown, CUSE allowlist, and udev sysfs `PHYS`
-//! `node-owner` policy. Static seat sandboxing directives live in `rubylight-seat@.service`;
-//! this drop-in emits ONLY per-seat directives (netns, slice, home, resolv.conf, RO game mounts).
+//! Systemd slice/service generators, Polkit lockdown, and udev sysfs `PHYS` `node-owner`
+//! policy. Static seat sandboxing directives live in `rubylight-seat@.service`; this drop-in
+//! emits ONLY per-seat directives (netns, slice, home, resolv.conf, RO game mounts).
 
 use crate::model::{PolicyError, SeatSlot, parse_managed_account};
 use crate::mounts::SeatMountPlan;
@@ -26,7 +26,10 @@ impl Default for SliceLimits {
 }
 
 pub fn render_user_slice_dropin(uid: u32, limits: SliceLimits) -> Result<String, PolicyError> {
-    if limits.memory_high_mib == 0 || limits.memory_max_mib < limits.memory_high_mib || limits.tasks_max < 64 {
+    if limits.memory_high_mib == 0
+        || limits.memory_max_mib < limits.memory_high_mib
+        || limits.tasks_max < 64
+    {
         return Err(PolicyError("invalid slice limits".into()));
     }
     Ok(format!(
@@ -91,7 +94,11 @@ pub fn render_seat_service_dropin(
             lib.seat_steamapps.join("common").display(),
         ));
         for (_, host_priv, seat_dst) in &lib.private_dirs {
-            out.push_str(&format!("BindPaths={}:{}\n", host_priv.display(), seat_dst.display()));
+            out.push_str(&format!(
+                "BindPaths={}:{}\n",
+                host_priv.display(),
+                seat_dst.display()
+            ));
         }
     }
     Ok(out)
@@ -113,40 +120,14 @@ pub fn render_polkit_rule() -> &'static str {
      });\n"
 }
 
-pub const EV_SYN: u16 = 0x00;
-pub const EV_KEY: u16 = 0x01;
-pub const EV_REL: u16 = 0x02;
-pub const EV_ABS: u16 = 0x03;
-pub const EV_MSC: u16 = 0x04;
-pub const EV_SW: u16 = 0x05;
-pub const EV_LED: u16 = 0x11;
-pub const EV_FF: u16 = 0x15;
-
-pub fn cuse_event_type_allowed(ev_type: u16) -> bool {
-    matches!(ev_type, EV_SYN | EV_KEY | EV_ABS | EV_MSC | EV_FF)
-}
-pub fn cuse_key_bit_allowed(code: u16) -> bool {
-    matches!(code, 0x120..=0x13f | 0x220..=0x223 | 0x2c0..=0x2e7)
-}
-pub fn cuse_abs_bit_allowed(code: u16) -> bool {
-    code <= 0x17
-}
-
-pub fn validate_cuse_node(is_char_dev: bool, uid: u32, gid: u32, mode: u32) -> Result<(), PolicyError> {
-    if !is_char_dev || uid != 0 || gid != 0 || (mode & 0o777) != 0o600 {
-        return Err(PolicyError(format!(
-            "refusing CUSE: /dev/cuse must be char root:root 0600 (got char={is_char_dev} {uid}:{gid} {:04o})",
-            mode & 0o777
-        )));
-    }
-    Ok(())
-}
-
 /// Reads `phys` directly from sysfs for a udev `DEVPATH` (S3: never relies on `ENV{PHYS}`).
 pub fn read_phys_from_sysfs(sysfs_root: &Path, devpath: &str) -> Option<String> {
     let rel = devpath.strip_prefix('/')?;
     let rel_path = Path::new(rel);
-    if rel_path.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+    if rel_path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
         return None;
     }
     let dev_dir = sysfs_root.join(rel_path);
@@ -173,12 +154,19 @@ pub fn read_phys_from_sysfs(sysfs_root: &Path, devpath: &str) -> Option<String> 
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NodeOwnerDecision {
-    AssignSeat { account: String, logind_seat: String },
+    AssignSeat {
+        account: String,
+        logind_seat: String,
+    },
     RefuseRootOnly,
     LeaveHostUnchanged,
 }
 
-pub fn decide_node_owner(phys: &str, vouched_account: Option<&str>, is_kbd_or_mouse: bool) -> NodeOwnerDecision {
+pub fn decide_node_owner(
+    phys: &str,
+    vouched_account: Option<&str>,
+    is_kbd_or_mouse: bool,
+) -> NodeOwnerDecision {
     if !phys.starts_with("rubylight-seat:") {
         return NodeOwnerDecision::LeaveHostUnchanged;
     }
@@ -197,7 +185,9 @@ pub fn decide_node_owner(phys: &str, vouched_account: Option<&str>, is_kbd_or_mo
 pub fn vouch_filename(phys: &str) -> Result<String, PolicyError> {
     if !phys.starts_with("rubylight-seat:")
         || phys.len() > 63
-        || !phys.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'-' | b'_'))
+        || !phys
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'-' | b'_'))
     {
         return Err(PolicyError("invalid rubylight-seat phys stamp".into()));
     }
@@ -246,7 +236,9 @@ mod tests {
 
         assert!(unit.contains("NetworkNamespacePath=/run/netns/rl-seat-1\n"));
         assert!(unit.contains("Requires=rubylight-seat-prepare@rl-seat-1.service\n"));
-        assert!(unit.contains("BindReadOnlyPaths=/run/rubylight-seats/ns/rl-seat-1.resolv.conf:/etc/resolv.conf\n"));
+        assert!(unit.contains(
+            "BindReadOnlyPaths=/run/rubylight-seats/ns/rl-seat-1.resolv.conf:/etc/resolv.conf\n"
+        ));
         assert!(unit.contains("/common:/run/media/rubylight/"));
         // No duplicated static directives or /dev/tty or PAMName.
         assert!(!unit.contains("/dev/tty"));
@@ -257,10 +249,13 @@ mod tests {
     #[test]
     fn node_owner_reads_phys_from_sysfs_devpath_not_env_s3() {
         let tmp = tempfile::tempdir().unwrap();
-        let dev = tmp.path().join("devices/virtual/input/input9/event7/device");
+        let dev = tmp
+            .path()
+            .join("devices/virtual/input/input9/event7/device");
         fs::create_dir_all(&dev).unwrap();
         fs::write(dev.join("phys"), "rubylight-seat:001122334455:aa\n").unwrap();
-        let phys = read_phys_from_sysfs(tmp.path(), "/devices/virtual/input/input9/event7").unwrap();
+        let phys =
+            read_phys_from_sysfs(tmp.path(), "/devices/virtual/input/input9/event7").unwrap();
         assert_eq!(phys, "rubylight-seat:001122334455:aa");
         assert_eq!(
             decide_node_owner(&phys, Some("rl-seat-1"), false),
@@ -269,25 +264,40 @@ mod tests {
                 logind_seat: "seat-rl-seat-1".into(),
             }
         );
-        assert_eq!(decide_node_owner(&phys, None, false), NodeOwnerDecision::RefuseRootOnly);
-        assert_eq!(decide_node_owner(&phys, Some("rl-seat-1"), true), NodeOwnerDecision::RefuseRootOnly);
-
-        let hid = tmp.path().join("devices/virtual/misc/uhid/0003:054C:0CE6.0001/hidraw/hidraw2/device");
-        fs::create_dir_all(&hid).unwrap();
-        fs::write(hid.join("uevent"), "HID_PHYS=rubylight-seat:001122334455:bb\n").unwrap();
         assert_eq!(
-            read_phys_from_sysfs(tmp.path(), "/devices/virtual/misc/uhid/0003:054C:0CE6.0001/hidraw/hidraw2").as_deref(),
+            decide_node_owner(&phys, None, false),
+            NodeOwnerDecision::RefuseRootOnly
+        );
+        assert_eq!(
+            decide_node_owner(&phys, Some("rl-seat-1"), true),
+            NodeOwnerDecision::RefuseRootOnly
+        );
+
+        let hid = tmp
+            .path()
+            .join("devices/virtual/misc/uhid/0003:054C:0CE6.0001/hidraw/hidraw2/device");
+        fs::create_dir_all(&hid).unwrap();
+        fs::write(
+            hid.join("uevent"),
+            "HID_PHYS=rubylight-seat:001122334455:bb\n",
+        )
+        .unwrap();
+        assert_eq!(
+            read_phys_from_sysfs(
+                tmp.path(),
+                "/devices/virtual/misc/uhid/0003:054C:0CE6.0001/hidraw/hidraw2"
+            )
+            .as_deref(),
             Some("rubylight-seat:001122334455:bb")
         );
         assert!(read_phys_from_sysfs(tmp.path(), "/../../etc/passwd").is_none());
     }
 
     #[test]
-    fn cuse_and_polkit_policies() {
-        assert!(cuse_key_bit_allowed(0x130) && !cuse_key_bit_allowed(30) && !cuse_key_bit_allowed(99));
-        assert!(cuse_abs_bit_allowed(0x00) && !cuse_abs_bit_allowed(0x35));
-        assert!(validate_cuse_node(true, 0, 0, 0o020_600).is_ok());
-        assert!(validate_cuse_node(true, 0, 0, 0o020_666).is_err());
-        assert!(render_polkit_rule().contains("polkit.Result.NO"));
+    fn polkit_policy_denies_system_actions() {
+        let rule = render_polkit_rule();
+        assert!(rule.contains("polkit.Result.NO"));
+        assert!(rule.contains("org.freedesktop.login1."));
+        assert!(rule.contains("org.freedesktop.systemd1."));
     }
 }

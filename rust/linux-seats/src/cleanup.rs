@@ -29,19 +29,40 @@ impl Default for SeatPaths {
 }
 
 impl SeatPaths {
-    pub fn seats_sock(&self) -> PathBuf { self.run_dir.join("seats.sock") }
-    pub fn pads_sock(&self) -> PathBuf { self.run_dir.join("pads.sock") }
-    pub fn vouched_dir(&self) -> PathBuf { self.run_dir.join("pads").join("vouched") }
-    pub fn seat_env_file(&self, account: &str) -> PathBuf { self.run_dir.join("seats").join(format!("{account}.env")) }
+    pub fn seats_sock(&self) -> PathBuf {
+        self.run_dir.join("seats.sock")
+    }
+    pub fn pads_sock(&self) -> PathBuf {
+        self.run_dir.join("pads.sock")
+    }
+    pub fn seats_live_file(&self) -> PathBuf {
+        self.run_dir.join("seats-live.json")
+    }
+    pub fn vouched_dir(&self) -> PathBuf {
+        self.run_dir.join("pads").join("vouched")
+    }
+    pub fn seat_env_file(&self, account: &str) -> PathBuf {
+        self.run_dir.join("seats").join(format!("{account}.env"))
+    }
     pub fn slice_dropin_file(&self, uid: u32) -> PathBuf {
-        self.systemd_run_dir.join(format!("user-{uid}.slice.d")).join("50-rubylight-seat.conf")
+        self.systemd_run_dir
+            .join(format!("user-{uid}.slice.d"))
+            .join("50-rubylight-seat.conf")
     }
     pub fn service_dropin_file(&self, account: &str) -> PathBuf {
-        self.systemd_run_dir.join(format!("rubylight-seat@{account}.service.d")).join("50-rubylight-seat.conf")
+        self.systemd_run_dir
+            .join(format!("rubylight-seat@{account}.service.d"))
+            .join("50-rubylight-seat.conf")
     }
-    pub fn seat_stage_dir(&self, seat_id: &str) -> PathBuf { self.stage_dir.join(seat_id) }
-    pub fn seat_data_dir(&self, seat_id: &str) -> PathBuf { self.state_dir.join("seats").join(seat_id) }
-    pub fn seat_trust_dir(&self, seat_id: &str) -> PathBuf { self.state_dir.join("trust").join(seat_id) }
+    pub fn seat_stage_dir(&self, seat_id: &str) -> PathBuf {
+        self.stage_dir.join(seat_id)
+    }
+    pub fn seat_data_dir(&self, seat_id: &str) -> PathBuf {
+        self.state_dir.join("seats").join(seat_id)
+    }
+    pub fn seat_trust_dir(&self, seat_id: &str) -> PathBuf {
+        self.state_dir.join("trust").join(seat_id)
+    }
 }
 
 /// Ordered cleanup action executed strictly in sequence (zero `CAP_SYS_ADMIN`/`CAP_NET_ADMIN`
@@ -60,7 +81,11 @@ pub enum CleanupAction {
 
 /// Plans crash-recovery cleanup at daemon start/restart.
 /// NEVER stops or touches seats present in `active_units`!
-pub fn plan_crash_recovery(paths: &SeatPaths, ledger: &Ledger, active_units: &[String]) -> Vec<CleanupAction> {
+pub fn plan_crash_recovery(
+    paths: &SeatPaths,
+    ledger: &Ledger,
+    active_units: &[String],
+) -> Vec<CleanupAction> {
     let mut actions = Vec::new();
     let any_active = !active_units.is_empty();
     let mut touched_systemd = false;
@@ -70,20 +95,30 @@ pub fn plan_crash_recovery(paths: &SeatPaths, ledger: &Ledger, active_units: &[S
         if active_units.contains(&unit) {
             continue;
         }
-        actions.push(CleanupAction::StopUnit(format!("rubylight-seat-prepare@{}.service", seat.account)));
+        actions.push(CleanupAction::StopUnit(format!(
+            "rubylight-seat-prepare@{}.service",
+            seat.account
+        )));
         if let Some(uid) = seat.uid {
             actions.push(CleanupAction::StopSlice(uid));
         }
-        actions.push(CleanupAction::RemoveFileIfExists(paths.seat_env_file(&seat.account)));
-        actions.push(CleanupAction::RemoveFileIfExists(paths.service_dropin_file(&seat.account)));
+        actions.push(CleanupAction::RemoveFileIfExists(
+            paths.seat_env_file(&seat.account),
+        ));
+        actions.push(CleanupAction::RemoveFileIfExists(
+            paths.service_dropin_file(&seat.account),
+        ));
         if let Some(uid) = seat.uid {
-            actions.push(CleanupAction::RemoveFileIfExists(paths.slice_dropin_file(uid)));
+            actions.push(CleanupAction::RemoveFileIfExists(
+                paths.slice_dropin_file(uid),
+            ));
         }
         touched_systemd = true;
     }
 
     if !any_active {
         actions.push(CleanupAction::RemoveFileIfExists(paths.pads_sock()));
+        actions.push(CleanupAction::RemoveFileIfExists(paths.seats_live_file()));
         actions.push(CleanupAction::RemoveDirTreeIfExists(paths.vouched_dir()));
     }
     if touched_systemd {
@@ -121,7 +156,9 @@ pub fn plan_seat_delete(
     let mut actions = if let Some(u) = uid {
         plan_seat_stop(paths, account, u)
     } else {
-        vec![CleanupAction::StopUnit(format!("rubylight-seat-prepare@{account}.service"))]
+        vec![CleanupAction::StopUnit(format!(
+            "rubylight-seat-prepare@{account}.service"
+        ))]
     };
     if let Some(g) = gecos {
         verify_managed_account_record(account, g, seat_id)?;
@@ -130,8 +167,12 @@ pub fn plan_seat_delete(
             seat_id: seat_id.to_owned(),
         });
     }
-    actions.push(CleanupAction::RemoveDirTreeIfExists(paths.seat_data_dir(seat_id)));
-    actions.push(CleanupAction::RemoveDirTreeIfExists(paths.seat_trust_dir(seat_id)));
+    actions.push(CleanupAction::RemoveDirTreeIfExists(
+        paths.seat_data_dir(seat_id),
+    ));
+    actions.push(CleanupAction::RemoveDirTreeIfExists(
+        paths.seat_trust_dir(seat_id),
+    ));
     actions.push(CleanupAction::DaemonReload);
     actions.push(CleanupAction::ReloadAndTriggerUdev);
     Ok(actions)
@@ -150,14 +191,25 @@ pub fn plan_uninstall(
             .iter()
             .find(|(a, _)| a == &seat.account)
             .map(|(_, g)| g.as_str());
-        actions.extend(plan_seat_delete(paths, &seat.id, &seat.account, seat.uid, gecos)?);
+        actions.extend(plan_seat_delete(
+            paths,
+            &seat.id,
+            &seat.account,
+            seat.uid,
+            gecos,
+        )?);
     }
     actions.push(CleanupAction::DeletePastaUser);
     actions.push(CleanupAction::RemoveFileIfExists(paths.pads_sock()));
     actions.push(CleanupAction::RemoveFileIfExists(paths.seats_sock()));
+    actions.push(CleanupAction::RemoveFileIfExists(paths.seats_live_file()));
     actions.push(CleanupAction::RemoveDirTreeIfExists(paths.vouched_dir()));
-    actions.push(CleanupAction::RemoveFileIfExists(paths.state_dir.join("ledger.json")));
-    actions.push(CleanupAction::RemoveFileIfExists(paths.state_dir.join("owner")));
+    actions.push(CleanupAction::RemoveFileIfExists(
+        paths.state_dir.join("ledger.json"),
+    ));
+    actions.push(CleanupAction::RemoveFileIfExists(
+        paths.state_dir.join("owner"),
+    ));
     actions.push(CleanupAction::DaemonReload);
     actions.push(CleanupAction::ReloadAndTriggerUdev);
     Ok(actions)
@@ -169,7 +221,10 @@ pub fn remove_file_no_follow(path: &Path) -> std::io::Result<()> {
             std::fs::remove_file(path)?;
             // Also prune empty runtime `.d` drop-in parent directory if empty.
             if let Some(parent) = path.parent()
-                && parent.file_name().and_then(|s| s.to_str()).is_some_and(|n| n.ends_with(".d"))
+                && parent
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|n| n.ends_with(".d"))
             {
                 let _ = std::fs::remove_dir(parent);
             }
@@ -189,8 +244,12 @@ mod tests {
     fn daemon_restart_cleanup_preserves_running_seat_and_cleans_stopped_seat_s3() {
         let paths = SeatPaths::default();
         let mut ledger = Ledger::new(1000).unwrap();
-        ledger.add_seat("001122334455".into(), "Live".into()).unwrap();
-        ledger.add_seat("66778899aabb".into(), "Dead".into()).unwrap();
+        ledger
+            .add_seat("001122334455".into(), "Live".into())
+            .unwrap();
+        ledger
+            .add_seat("66778899aabb".into(), "Dead".into())
+            .unwrap();
         ledger.seats[0].uid = Some(980);
         ledger.seats[1].uid = Some(981);
 
@@ -198,9 +257,13 @@ mod tests {
         let plan = plan_crash_recovery(&paths, &ledger, &active);
 
         assert!(!plan.contains(&CleanupAction::StopSlice(980)));
-        assert!(!plan.contains(&CleanupAction::StopUnit("rubylight-seat-prepare@rl-seat-1.service".into())));
+        assert!(!plan.contains(&CleanupAction::StopUnit(
+            "rubylight-seat-prepare@rl-seat-1.service".into()
+        )));
         assert!(!plan.contains(&CleanupAction::RemoveFileIfExists(paths.pads_sock())));
-        assert!(plan.contains(&CleanupAction::StopUnit("rubylight-seat-prepare@rl-seat-2.service".into())));
+        assert!(plan.contains(&CleanupAction::StopUnit(
+            "rubylight-seat-prepare@rl-seat-2.service".into()
+        )));
         assert!(plan.contains(&CleanupAction::StopSlice(981)));
     }
 
@@ -211,7 +274,9 @@ mod tests {
         ledger.add_seat("001122334455".into(), "P1".into()).unwrap();
         ledger.seats[0].uid = Some(980);
 
-        assert!(plan_uninstall(&paths, &ledger, &[("rl-seat-1".into(), "real user".into())]).is_err());
+        assert!(
+            plan_uninstall(&paths, &ledger, &[("rl-seat-1".into(), "real user".into())]).is_err()
+        );
 
         let plan = plan_uninstall(
             &paths,
@@ -220,12 +285,27 @@ mod tests {
         )
         .unwrap();
         let pos = |pred: &dyn Fn(&CleanupAction) -> bool| plan.iter().position(pred).unwrap();
-        let i_stop = pos(&|a| matches!(a, CleanupAction::StopUnit(u) if u == "rubylight-seat@rl-seat-1.service"));
-        let i_prep = pos(&|a| matches!(a, CleanupAction::StopUnit(u) if u == "rubylight-seat-prepare@rl-seat-1.service"));
+        let i_stop = pos(
+            &|a| matches!(a, CleanupAction::StopUnit(u) if u == "rubylight-seat@rl-seat-1.service"),
+        );
+        let i_prep = pos(
+            &|a| matches!(a, CleanupAction::StopUnit(u) if u == "rubylight-seat-prepare@rl-seat-1.service"),
+        );
         let i_del = pos(&|a| matches!(a, CleanupAction::DeleteManagedUser { .. }));
-        let i_home = pos(&|a| matches!(a, CleanupAction::RemoveDirTreeIfExists(p) if p.ends_with("001122334455")));
+        let i_home = pos(
+            &|a| matches!(a, CleanupAction::RemoveDirTreeIfExists(p) if p.ends_with("001122334455")),
+        );
         let i_pasta = pos(&|a| matches!(a, CleanupAction::DeletePastaUser));
-        let i_udev = plan.iter().rposition(|a| matches!(a, CleanupAction::ReloadAndTriggerUdev)).unwrap();
-        assert!(i_stop < i_prep && i_prep < i_del && i_del < i_home && i_home < i_pasta && i_pasta < i_udev);
+        let i_udev = plan
+            .iter()
+            .rposition(|a| matches!(a, CleanupAction::ReloadAndTriggerUdev))
+            .unwrap();
+        assert!(
+            i_stop < i_prep
+                && i_prep < i_del
+                && i_del < i_home
+                && i_home < i_pasta
+                && i_pasta < i_udev
+        );
     }
 }

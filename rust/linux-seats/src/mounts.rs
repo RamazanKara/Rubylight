@@ -153,14 +153,23 @@ pub fn validate_library_probe(
         return Err("steamapps/common missing or failed O_NOFOLLOW/owner check".into());
     }
     if !IDMAP_FILESYSTEMS.contains(&probe.fs_type.as_str()) {
-        return Err(format!("filesystem '{}' does not support idmapped mounts", probe.fs_type));
+        return Err(format!(
+            "filesystem '{}' does not support idmapped mounts",
+            probe.fs_type
+        ));
     }
     let source_steamapps = probe.path.join("steamapps");
     let source_common = source_steamapps.join("common");
     let key = library_key(&source_common);
     let stage_base = run_stage_root.join(seat_id).join(&key);
-    let seat_steamapps = PathBuf::from("/run/media/rubylight").join(&key).join("steamapps");
-    let priv_base = state_root.join("seats").join(seat_id).join("private").join(&key);
+    let seat_steamapps = PathBuf::from("/run/media/rubylight")
+        .join(&key)
+        .join("steamapps");
+    let priv_base = state_root
+        .join("seats")
+        .join(seat_id)
+        .join("private")
+        .join(&key);
     let private_dirs = ["compatdata", "shadercache", "downloading", "temp"]
         .into_iter()
         .map(|sub| (sub, priv_base.join(sub), seat_steamapps.join(sub)))
@@ -210,12 +219,10 @@ pub fn build_seat_mount_plan(
 
 pub fn mountinfo_line_is_ro_hardened(mountinfo_line: &str, expected_target: &str) -> bool {
     let fields: Vec<&str> = mountinfo_line.split_whitespace().collect();
-    fields.len() >= 6
-        && fields[4] == expected_target
-        && {
-            let opts: Vec<&str> = fields[5].split(',').collect();
-            opts.contains(&"ro") && opts.contains(&"nosuid") && opts.contains(&"nodev")
-        }
+    fields.len() >= 6 && fields[4] == expected_target && {
+        let opts: Vec<&str> = fields[5].split(',').collect();
+        opts.contains(&"ro") && opts.contains(&"nosuid") && opts.contains(&"nodev")
+    }
 }
 
 /// Atomic read-only idmapped mount via `open_tree` + `mount_setattr` + `move_mount` (S4).
@@ -292,8 +299,14 @@ pub mod linux_idmap {
                 return Err(io::Error::other("child unshare(CLONE_NEWUSER) failed"));
             }
             // Linux mount_setattr translates fs_id (col 1) -> visible_id (col 2).
-            fs::write(format!("/proc/{pid}/uid_map"), format!("{owner_uid} {seat_uid} 1\n"))?;
-            fs::write(format!("/proc/{pid}/gid_map"), format!("{owner_gid} {seat_gid} 1\n"))?;
+            fs::write(
+                format!("/proc/{pid}/uid_map"),
+                format!("{owner_uid} {seat_uid} 1\n"),
+            )?;
+            fs::write(
+                format!("/proc/{pid}/gid_map"),
+                format!("{owner_gid} {seat_gid} 1\n"),
+            )?;
             let ns = File::open(format!("/proc/{pid}/ns/user"))?;
             Ok(ns.into())
         })();
@@ -369,7 +382,11 @@ pub mod linux_idmap {
         if rc != 0 {
             return Err(io::Error::new(
                 io::Error::last_os_error().kind(),
-                format!("mount_setattr(IDMAP|RDONLY) refused on {}: {}", src.display(), io::Error::last_os_error()),
+                format!(
+                    "mount_setattr(IDMAP|RDONLY) refused on {}: {}",
+                    src.display(),
+                    io::Error::last_os_error()
+                ),
             ));
         }
         // SAFETY: attach the already-hardened detached mount onto `dst`.
@@ -391,7 +408,8 @@ pub mod linux_idmap {
 
     /// Probes whether `open_tree` + `mount_setattr(MOUNT_ATTR_IDMAP)` works on `probe_dir` (`doctor`).
     pub fn probe_idmap_support(probe_dir: &Path) -> Result<(), String> {
-        let c_src = CString::new(probe_dir.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
+        let c_src =
+            CString::new(probe_dir.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
         let tfd = unsafe {
             libc::syscall(
                 libc::SYS_open_tree,
@@ -401,10 +419,14 @@ pub mod linux_idmap {
             )
         };
         if tfd < 0 {
-            return Err(format!("open_tree unavailable: {}", io::Error::last_os_error()));
+            return Err(format!(
+                "open_tree unavailable: {}",
+                io::Error::last_os_error()
+            ));
         }
         let tree = unsafe { OwnedFd::from_raw_fd(tfd as i32) };
-        let userns = make_idmap_userns(0, 0, 1, 1).map_err(|e| format!("userns for idmap failed: {e}"))?;
+        let userns =
+            make_idmap_userns(0, 0, 1, 1).map_err(|e| format!("userns for idmap failed: {e}"))?;
         let attr = MountAttr {
             attr_set: REQUIRED_LIBRARY_MOUNT_ATTRS,
             attr_clr: 0,
@@ -463,7 +485,10 @@ mod tests {
         .unwrap();
         assert_eq!(plan.libraries.len(), 1);
         let lib = &plan.libraries[0];
-        assert_eq!(lib.source_common, PathBuf::from("/games/steam/steamapps/common"));
+        assert_eq!(
+            lib.source_common,
+            PathBuf::from("/games/steam/steamapps/common")
+        );
         assert_eq!(lib.mount_attrs, REQUIRED_LIBRARY_MOUNT_ATTRS);
         assert!(is_safe_manifest_name("appmanifest_730.acf"));
         assert!(!is_safe_manifest_name("compatdata"));
@@ -494,7 +519,10 @@ mod tests {
     #[test]
     fn vdf_and_mountinfo_validation() {
         let vdf = "\"libraryfolders\"\n{\n\"0\" { \"path\" \"/games/steam\" }\n}\n";
-        assert_eq!(parse_libraryfolders_vdf(vdf).unwrap(), vec![PathBuf::from("/games/steam")]);
+        assert_eq!(
+            parse_libraryfolders_vdf(vdf).unwrap(),
+            vec![PathBuf::from("/games/steam")]
+        );
         assert!(mountinfo_line_is_ro_hardened(
             "1 2 3:4 /s /t ro,nosuid,nodev - btrfs /dev/x rw",
             "/t"

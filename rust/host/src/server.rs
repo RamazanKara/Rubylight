@@ -300,12 +300,44 @@ fn surface_service_restart_limit(h: &state::Shared) {
     delete_restart_limit_marker(&marker);
 }
 
-pub(crate) async fn run(args: crate::cli::Args, assets: PathBuf) -> Result<()> {
+#[cfg(target_os = "linux")]
+fn apply_seat_contract_args(args: &mut crate::cli::Args) -> Result<Option<String>> {
+    if !args.seat_contract {
+        return Ok(None);
+    }
+    butterpollo_win_io::process::disable_dumpable()?;
+    args.no_tray = true;
+    if args.config_dir.is_none()
+        && let Ok(dir) = std::env::var("RUBYLIGHT_CONFIG_DIR")
+        && !dir.is_empty()
+    {
+        args.config_dir = Some(PathBuf::from(dir));
+    }
+    if let Ok(port_str) = std::env::var("RUBYLIGHT_SEAT_BASE_PORT") {
+        let port: u16 = port_str
+            .parse()
+            .context("RUBYLIGHT_SEAT_BASE_PORT must be a valid port")?;
+        anyhow::ensure!(
+            (48100..=48800).contains(&port) && port.is_multiple_of(100),
+            "RUBYLIGHT_SEAT_BASE_PORT {port} outside managed seat block 48100..=48800"
+        );
+        args.port = Some(port);
+    }
+    let seat_name = std::env::var("RUBYLIGHT_SEAT_NAME")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    Ok(seat_name)
+}
+
+pub(crate) async fn run(mut args: crate::cli::Args, assets: PathBuf) -> Result<()> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     anyhow::ensure!(
         !butterpollo_win_io::process::elevated()?,
         "Start Rubylight as your desktop user. The host cannot run as root."
     );
+    #[cfg(target_os = "linux")]
+    let seat_contract_name = apply_seat_contract_args(&mut args)?;
     let supervised = args.service_stop_source.is_some();
     anyhow::ensure!(
         !cfg!(target_os = "macos") || !supervised,
@@ -352,6 +384,22 @@ pub(crate) async fn run(args: crate::cli::Args, assets: PathBuf) -> Result<()> {
             .init();
     }
     let h = state::Host::load(directory, assets, args.port)?;
+    #[cfg(target_os = "linux")]
+    if args.seat_contract {
+        // Seats live in an isolated pasta netns; the owner's host announces seats on mDNS.
+        let mut config = h.config.write().unwrap();
+        config
+            .values
+            .insert("enable_discovery".into(), "false".into());
+        if let Some(seat_name) = &seat_contract_name
+            && config.get("sunshine_name", "").trim().is_empty()
+        {
+            let pc = butterpollo_win_io::net::host_name().unwrap_or_else(|| "Rubylight".into());
+            config
+                .values
+                .insert("sunshine_name".into(), format!("{pc} \u{2013} {seat_name}"));
+        }
+    }
     #[cfg(target_os = "linux")]
     {
         use butterpollo_win_graphics::encoder::interrupted;

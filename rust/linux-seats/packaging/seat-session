@@ -27,9 +27,11 @@ if [[ -n "${RUBYLIGHT_SEAT_TEST_EXEC:-}" ]]; then
     exec "$RUBYLIGHT_SEAT_TEST_EXEC"
 fi
 
-# Production path (Slices 3-5): butterpollo sets PR_SET_DUMPABLE=0 immediately and receives
-# its pre-authenticated pad-broker socket fd (FD_CLOEXEC), never via environment variables.
+# Production path: butterpollo --seat-contract sets PR_SET_DUMPABLE=0 immediately, disables
+# in-seat mDNS (owner host announces seats), locks the seat port, and authenticates to pads.sock
+# via kernel SO_PEERCRED (MainPID).
 exec /usr/lib/rubylight/butterpollo \
+    --seat-contract \
     --config-dir "${RUBYLIGHT_CONFIG_DIR:?}" \
     --port "${RUBYLIGHT_SEAT_BASE_PORT:?}" \
     --no-tray

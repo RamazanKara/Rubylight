@@ -9,5 +9,6 @@ pub mod cleanup;
 pub mod model;
 pub mod mounts;
 pub mod network;
+pub mod pads;
 pub mod systemd;
 pub mod units;

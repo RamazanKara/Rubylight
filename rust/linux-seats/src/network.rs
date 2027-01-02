@@ -138,7 +138,11 @@ impl PrepareLock {
             .map_err(|e| PolicyError(format!("open {}: {e}", path.display())))?;
         // SAFETY: `f` holds a valid open file descriptor; LOCK_EX blocks until acquired.
         if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) } != 0 {
-            return Err(PolicyError(format!("flock {}: {}", path.display(), std::io::Error::last_os_error())));
+            return Err(PolicyError(format!(
+                "flock {}: {}",
+                path.display(),
+                std::io::Error::last_os_error()
+            )));
         }
         Ok(Self(f))
     }
@@ -160,12 +164,20 @@ pub fn parse_resolv_nameservers(content: &str) -> (Vec<Ipv4Addr>, Vec<std::net::
     v4.insert(Ipv4Addr::new(127, 0, 0, 53));
     for line in content.lines() {
         let trimmed = line.split('#').next().unwrap_or("").trim();
-        let Some(rest) = trimmed.strip_prefix("nameserver") else { continue };
-        let Some(tok) = rest.split_whitespace().next() else { continue };
+        let Some(rest) = trimmed.strip_prefix("nameserver") else {
+            continue;
+        };
+        let Some(tok) = rest.split_whitespace().next() else {
+            continue;
+        };
         if let Ok(ip) = tok.parse::<IpAddr>() {
             match ip {
-                IpAddr::V4(a) => { v4.insert(a); }
-                IpAddr::V6(a) => { v6.insert(a); }
+                IpAddr::V4(a) => {
+                    v4.insert(a);
+                }
+                IpAddr::V6(a) => {
+                    v6.insert(a);
+                }
             }
         }
     }
@@ -184,21 +196,39 @@ pub fn render_nft_table(
     dns_v6: &[std::net::Ipv6Addr],
 ) -> String {
     let mut out = String::new();
-    out.push_str(&format!("table inet {NFT_TABLE}\nflush table inet {NFT_TABLE}\n"));
+    out.push_str(&format!(
+        "table inet {NFT_TABLE}\nflush table inet {NFT_TABLE}\n"
+    ));
     out.push_str(&format!("table inet {NFT_TABLE} {{\n"));
     out.push_str("    chain output {\n");
     out.push_str("        type filter hook output priority 0; policy accept;\n");
     out.push_str(&format!("        meta skuid != {pasta_uid} return\n"));
     out.push_str("        ct state established,related accept\n");
     if !dns_v4.is_empty() {
-        let list = dns_v4.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
-        out.push_str(&format!("        ip daddr {{ {list} }} udp dport 53 accept\n"));
-        out.push_str(&format!("        ip daddr {{ {list} }} tcp dport 53 accept\n"));
+        let list = dns_v4
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push_str(&format!(
+            "        ip daddr {{ {list} }} udp dport 53 accept\n"
+        ));
+        out.push_str(&format!(
+            "        ip daddr {{ {list} }} tcp dport 53 accept\n"
+        ));
     }
     if !dns_v6.is_empty() {
-        let list = dns_v6.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
-        out.push_str(&format!("        ip6 daddr {{ {list} }} udp dport 53 accept\n"));
-        out.push_str(&format!("        ip6 daddr {{ {list} }} tcp dport 53 accept\n"));
+        let list = dns_v6
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push_str(&format!(
+            "        ip6 daddr {{ {list} }} udp dport 53 accept\n"
+        ));
+        out.push_str(&format!(
+            "        ip6 daddr {{ {list} }} tcp dport 53 accept\n"
+        ));
     }
     out.push_str(
         "        fib daddr type local drop\n\
@@ -226,7 +256,9 @@ pub fn parse_pasta_version_date(version_out: &str) -> Option<(u32, u32, u32)> {
             return Some((y, m, d));
         }
         // Format gitYYYYMMDD
-        if let Some(idx) = tok.find("20") && tok.len() >= idx + 8 {
+        if let Some(idx) = tok.find("20")
+            && tok.len() >= idx + 8
+        {
             let s = &tok[idx..idx + 8];
             if s.bytes().all(|b| b.is_ascii_digit()) {
                 let y = s[0..4].parse().ok()?;
@@ -243,21 +275,39 @@ pub fn parse_pasta_version_date(version_out: &str) -> Option<(u32, u32, u32)> {
 
 /// Verifies `pasta --version` and `pasta --help` support all required isolation flags.
 pub fn validate_pasta_capabilities(version_out: &str, help_out: &str) -> Result<String, String> {
-    let required = ["--no-map-gw", "--map-host-loopback", "--dns-forward", "--userns", "--netns", "--tcp-ns", "--udp-ns"];
-    let missing: Vec<&str> = required.into_iter().filter(|f| !help_out.contains(f)).collect();
+    let required = [
+        "--no-map-gw",
+        "--map-host-loopback",
+        "--dns-forward",
+        "--userns",
+        "--netns",
+        "--tcp-ns",
+        "--udp-ns",
+    ];
+    let missing: Vec<&str> = required
+        .into_iter()
+        .filter(|f| !help_out.contains(f))
+        .collect();
     if !missing.is_empty() {
         return Err(format!(
             "installed pasta (package `passt`) is too old (missing {}); install passt >= 2024_02_20",
             missing.join(", ")
         ));
     }
-    if let Some(date) = parse_pasta_version_date(version_out) && date < MIN_PASTA_VERSION {
+    if let Some(date) = parse_pasta_version_date(version_out)
+        && date < MIN_PASTA_VERSION
+    {
         return Err(format!(
             "installed pasta ({:04}_{:02}_{:02}) is too old; upgrade package `passt` to >= 2024_02_20",
             date.0, date.1, date.2
         ));
     }
-    Ok(version_out.lines().next().unwrap_or("pasta").trim().to_owned())
+    Ok(version_out
+        .lines()
+        .next()
+        .unwrap_or("pasta")
+        .trim()
+        .to_owned())
 }
 
 /// Finds an absolute tool path across Arch/Debian/Fedora (`/usr/bin` and `/usr/sbin`).
@@ -296,7 +346,8 @@ pub fn check_net_prereqs() -> Result<String, String> {
     );
     let label = validate_pasta_capabilities(&ver_str, &help_str)?;
 
-    let nft = find_tool("nft").ok_or("nftables (`nft`) not installed: install package `nftables`")?;
+    let nft =
+        find_tool("nft").ok_or("nftables (`nft`) not installed: install package `nftables`")?;
     let out = Command::new(&nft)
         .args(["list", "tables"])
         .output()
@@ -307,7 +358,9 @@ pub fn check_net_prereqs() -> Result<String, String> {
             String::from_utf8_lossy(&out.stderr).trim()
         ));
     }
-    Ok(format!("{label}, /dev/net/tun, and nftables ready (no ip_forward needed)"))
+    Ok(format!(
+        "{label}, /dev/net/tun, and nftables ready (no ip_forward needed)"
+    ))
 }
 
 /// Checks if a host inbound firewall (`ufw` or `firewalld`) appears active and returns plain
@@ -340,9 +393,13 @@ pub fn firewall_port_advice(slots: &[SeatSlot]) -> String {
         .status()
         .is_ok_and(|s| s.success());
     if ufw_on {
-        format!("ufw active: allow inbound TCP+UDP {ports} yourself (rubylight-seats never alters ufw)")
+        format!(
+            "ufw active: allow inbound TCP+UDP {ports} yourself (rubylight-seats never alters ufw)"
+        )
     } else if fw_on {
-        format!("firewalld active: allow inbound TCP+UDP {ports} yourself (rubylight-seats never alters firewalld)")
+        format!(
+            "firewalld active: allow inbound TCP+UDP {ports} yourself (rubylight-seats never alters firewalld)"
+        )
     } else {
         format!("no ufw/firewalld active; inbound seat ports: TCP+UDP {ports}")
     }
@@ -352,7 +409,9 @@ pub fn firewall_port_advice(slots: &[SeatSlot]) -> String {
 pub fn ensure_pasta_account() -> Result<(u32, u32), PolicyError> {
     if let Some((uid, gid, gecos)) = lookup_pasta_passwd()? {
         if gecos != PASTA_GECOS {
-            return Err(PolicyError(format!("refusing to reuse {PASTA_ACCOUNT}: GECOS mismatch")));
+            return Err(PolicyError(format!(
+                "refusing to reuse {PASTA_ACCOUNT}: GECOS mismatch"
+            )));
         }
         return Ok((uid, gid));
     }
@@ -384,8 +443,14 @@ pub fn lookup_pasta_passwd() -> Result<Option<(u32, u32, String)>, PolicyError> 
             continue;
         }
         let _pw = f.next();
-        let uid = f.next().and_then(|s| s.parse().ok()).ok_or_else(|| PolicyError("bad pasta uid".into()))?;
-        let gid = f.next().and_then(|s| s.parse().ok()).ok_or_else(|| PolicyError("bad pasta gid".into()))?;
+        let uid = f
+            .next()
+            .and_then(|s| s.parse().ok())
+            .ok_or_else(|| PolicyError("bad pasta uid".into()))?;
+        let gid = f
+            .next()
+            .and_then(|s| s.parse().ok())
+            .ok_or_else(|| PolicyError("bad pasta gid".into()))?;
         let gecos = f.next().unwrap_or("").to_owned();
         return Ok(Some((uid, gid, gecos)));
     }
@@ -442,7 +507,8 @@ pub fn setup_seat_netns(seat: SeatNet) -> Result<(), PolicyError> {
             .spawn()
             .map_err(|e| PolicyError(format!("spawn unshare holder: {e}")))?;
 
-        let self_net = fs::read_link("/proc/self/ns/net").map_err(|e| PolicyError(e.to_string()))?;
+        let self_net =
+            fs::read_link("/proc/self/ns/net").map_err(|e| PolicyError(e.to_string()))?;
         let pid = holder.id();
         let holder_net_p = PathBuf::from(format!("/proc/{pid}/ns/net"));
         let holder_user_p = PathBuf::from(format!("/proc/{pid}/ns/user"));
@@ -477,16 +543,33 @@ pub fn setup_seat_netns(seat: SeatNet) -> Result<(), PolicyError> {
                 "timed out waiting for seat userns/netns (last_err={last_err})"
             )));
         }
-        let m1 = run_ok(Command::new(&mount).args(["--bind"]).arg(&holder_user_p).arg(&userns), "bind userns");
-        let m2 = m1.and_then(|()| run_ok(Command::new(&mount).args(["--bind"]).arg(&holder_net_p).arg(&netns), "bind netns"));
+        let m1 = run_ok(
+            Command::new(&mount)
+                .args(["--bind"])
+                .arg(&holder_user_p)
+                .arg(&userns),
+            "bind userns",
+        );
+        let m2 = m1.and_then(|()| {
+            run_ok(
+                Command::new(&mount)
+                    .args(["--bind"])
+                    .arg(&holder_net_p)
+                    .arg(&netns),
+                "bind netns",
+            )
+        });
         let _ = holder.kill();
         let _ = holder.wait();
         m2?;
 
         // Write seat's resolv.conf pointing to pasta's `--dns-forward` address.
         let rconf = seat.resolv_conf_path();
-        fs::write(&rconf, format!("# Managed by rubylight-seats\nnameserver {}\n", seat.gw_ip4))
-            .map_err(|e| PolicyError(e.to_string()))?;
+        fs::write(
+            &rconf,
+            format!("# Managed by rubylight-seats\nnameserver {}\n", seat.gw_ip4),
+        )
+        .map_err(|e| PolicyError(e.to_string()))?;
         fs::set_permissions(&rconf, fs::Permissions::from_mode(0o644))
             .map_err(|e| PolicyError(e.to_string()))?;
 
@@ -558,7 +641,9 @@ fn cleanup_single_seat_pasta(seat: SeatNet) {
     let _ = fs::remove_file(&pid_file);
     let umount = find_tool("umount");
     for p in [seat.netns_path(), seat.userns_path()] {
-        if p.exists() && let Some(ref u) = umount {
+        if p.exists()
+            && let Some(ref u) = umount
+        {
             let _ = Command::new(u).arg(&p).stderr(Stdio::null()).status();
         }
         let _ = fs::remove_file(&p);
@@ -567,7 +652,9 @@ fn cleanup_single_seat_pasta(seat: SeatNet) {
 }
 
 fn any_pasta_running() -> bool {
-    let Ok(entries) = fs::read_dir(PASTA_RUN_DIR) else { return false };
+    let Ok(entries) = fs::read_dir(PASTA_RUN_DIR) else {
+        return false;
+    };
     entries.flatten().any(|e| {
         e.path().extension().and_then(|s| s.to_str()) == Some("pid")
             && fs::read_to_string(e.path())
@@ -593,9 +680,13 @@ pub fn apply_nft_table(
         .map_err(|e| PolicyError(format!("spawn nft: {e}")))?;
     if let Some(mut stdin) = child.stdin.take() {
         use std::io::Write;
-        stdin.write_all(rules.as_bytes()).map_err(|e| PolicyError(format!("write nft: {e}")))?;
+        stdin
+            .write_all(rules.as_bytes())
+            .map_err(|e| PolicyError(format!("write nft: {e}")))?;
     }
-    let out = child.wait_with_output().map_err(|e| PolicyError(format!("wait nft: {e}")))?;
+    let out = child
+        .wait_with_output()
+        .map_err(|e| PolicyError(format!("wait nft: {e}")))?;
     if !out.status.success() {
         return Err(PolicyError(format!(
             "nft apply failed: {}",
@@ -608,7 +699,9 @@ pub fn apply_nft_table(
 /// Removes ONLY `table inet rubylight_seats` when no seats remain (never touches other tables).
 pub fn delete_nft_table() {
     if let Some(nft) = find_tool("nft") {
-        let _ = Command::new(&nft).args(["delete", "table", "inet", NFT_TABLE]).status();
+        let _ = Command::new(&nft)
+            .args(["delete", "table", "inet", NFT_TABLE])
+            .status();
     }
 }
 
@@ -618,13 +711,20 @@ fn chown_0700(path: &Path, uid: u32, gid: u32) -> Result<(), PolicyError> {
         .map_err(|_| PolicyError("nul in path".into()))?;
     // SAFETY: NUL-terminated path; `lchown` does not follow symlinks.
     if unsafe { libc::lchown(cpath.as_ptr(), uid, gid) } != 0 {
-        return Err(PolicyError(format!("lchown {}: {}", path.display(), std::io::Error::last_os_error())));
+        return Err(PolicyError(format!(
+            "lchown {}: {}",
+            path.display(),
+            std::io::Error::last_os_error()
+        )));
     }
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).map_err(|e| PolicyError(e.to_string()))
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+        .map_err(|e| PolicyError(e.to_string()))
 }
 
 fn run_ok(cmd: &mut Command, label: &str) -> Result<(), PolicyError> {
-    let out = cmd.output().map_err(|e| PolicyError(format!("{label}: {e}")))?;
+    let out = cmd
+        .output()
+        .map_err(|e| PolicyError(format!("{label}: {e}")))?;
     if !out.status.success() {
         return Err(PolicyError(format!(
             "{label} failed: {}",
@@ -643,27 +743,43 @@ mod tests {
         let s1 = SeatNet::for_slot(SeatSlot::new(1).unwrap());
         let args = s1.pasta_args();
         assert!(args.contains(&"--no-map-gw".to_owned()));
-        assert!(args.windows(2).any(|w| w == ["--map-host-loopback", "none"]));
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["--map-host-loopback", "none"])
+        );
         assert!(args.windows(2).any(|w| w == ["-T", "none"]));
         assert!(args.windows(2).any(|w| w == ["-U", "none"]));
         assert!(args.windows(2).any(|w| w == ["-t", "48095-48130"]));
         assert!(args.windows(2).any(|w| w == ["-u", "48095-48130"]));
-        assert!(args.windows(2).any(|w| w == ["--dns-forward", "10.203.1.1"]));
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["--dns-forward", "10.203.1.1"])
+        );
 
-        let (v4, v6) = parse_resolv_nameservers("# comment\nnameserver 192.168.1.1\nnameserver 127.0.0.53\n");
+        let (v4, v6) =
+            parse_resolv_nameservers("# comment\nnameserver 192.168.1.1\nnameserver 127.0.0.53\n");
         let nft = render_nft_table(975, &v4, &v6);
         assert!(nft.starts_with("table inet rubylight_seats\nflush table inet rubylight_seats\n"));
-        assert!(!nft.contains("flush ruleset") && !nft.contains("hook forward") && !nft.contains("dnat"));
+        assert!(
+            !nft.contains("flush ruleset")
+                && !nft.contains("hook forward")
+                && !nft.contains("dnat")
+        );
         assert!(nft.contains("meta skuid != 975 return"));
         assert!(nft.contains("ct state established,related accept"));
         assert!(nft.contains("ip daddr { 127.0.0.53, 192.168.1.1 } udp dport 53 accept"));
         assert!(nft.contains("fib daddr type local drop"));
-        assert!(nft.contains("192.168.0.0/16") && nft.contains("224.0.0.0/4") && nft.contains("fc00::/7"));
+        assert!(
+            nft.contains("192.168.0.0/16")
+                && nft.contains("224.0.0.0/4")
+                && nft.contains("fc00::/7")
+        );
     }
 
     #[test]
     fn pasta_version_and_flag_validation_rejects_old_passt() {
-        let good_help = "--no-map-gw --map-host-loopback --dns-forward --userns --netns --tcp-ns --udp-ns";
+        let good_help =
+            "--no-map-gw --map-host-loopback --dns-forward --userns --netns --tcp-ns --udp-ns";
         assert!(validate_pasta_capabilities("pasta 2026_12_23.4f22a85\n", good_help).is_ok());
         assert!(validate_pasta_capabilities("pasta 0.0~git20240220.1e6f92b\n", good_help).is_ok());
         assert!(validate_pasta_capabilities("pasta 0.0~git20230309.7c7625d\n", good_help).is_err());

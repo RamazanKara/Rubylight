@@ -34,8 +34,66 @@ struct DiscoverySpec {
     bind: IpAddr,
     only_v6: bool,
     hostname: String,
+    host_display_name: String,
     instance: String,
     http_port: u16,
+}
+
+/// Non-secret live seat list written by `rubylight-seats` (`/run/rubylight/seats-live.json`) so
+/// the owner's host announces each active seat on LAN mDNS as `<HostName> – <SeatName>`.
+#[cfg(target_os = "linux")]
+const SEATS_LIVE_PATH: &str = "/run/rubylight/seats-live.json";
+
+#[cfg(any(target_os = "linux", test))]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+struct LiveSeatEntry {
+    name: String,
+    base_port: u16,
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn seat_mdns_instance(host_display_name: &str, seat_name: &str) -> String {
+    let seat_name = seat_name.trim();
+    if seat_name.is_empty() {
+        return instance_label(host_display_name);
+    }
+    instance_label(&format!("{host_display_name} \u{2013} {seat_name}"))
+}
+
+/// Keeps seat port blocks `[base_port - 5 ..= base_port + 30]` strictly disjoint from the
+/// ordinary host's port block `[owner_http_port - 5 ..= owner_http_port + 30]` and within the
+/// managed seat range `48100..=48800` (100-port stride).
+#[cfg(any(target_os = "linux", test))]
+fn seat_port_disjoint_from_owner(owner_http_port: u16, seat_base_port: u16) -> bool {
+    if !(48100..=48800).contains(&seat_base_port) || !seat_base_port.is_multiple_of(100) {
+        return false;
+    }
+    let owner_lo = owner_http_port.saturating_sub(5);
+    let owner_hi = owner_http_port.saturating_add(30);
+    let seat_lo = seat_base_port.saturating_sub(5);
+    let seat_hi = seat_base_port.saturating_add(30);
+    seat_hi < owner_lo || seat_lo > owner_hi
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn parse_live_seats(json: &str, owner_http_port: u16) -> Vec<LiveSeatEntry> {
+    let Ok(entries) = serde_json::from_str::<Vec<LiveSeatEntry>>(json) else {
+        return Vec::new();
+    };
+    entries
+        .into_iter()
+        .filter(|e| {
+            !e.name.trim().is_empty() && seat_port_disjoint_from_owner(owner_http_port, e.base_port)
+        })
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+fn read_live_seats(owner_http_port: u16) -> Vec<LiveSeatEntry> {
+    let Ok(text) = std::fs::read_to_string(SEATS_LIVE_PATH) else {
+        return Vec::new();
+    };
+    parse_live_seats(&text, owner_http_port)
 }
 
 fn filter_addresses_for(bind: IpAddr, only_v6: bool, addrs: Vec<IpAddr>) -> Vec<IpAddr> {
@@ -171,6 +229,25 @@ impl DaemonBackend for MdnsBackend {
                 service
             };
             daemon.register(service)?;
+            #[cfg(target_os = "linux")]
+            for seat in read_live_seats(self.spec.http_port) {
+                let seat_instance = seat_mdns_instance(&self.spec.host_display_name, &seat.name);
+                let seat_svc = ServiceInfo::new(
+                    "_nvstream._tcp.local.",
+                    &seat_instance,
+                    &self.spec.hostname,
+                    addresses.as_str(),
+                    seat.base_port,
+                    None,
+                )?;
+                let seat_svc = if self.spec.bind.is_unspecified() && advertise.is_empty() {
+                    seat_svc.enable_addr_auto()
+                } else {
+                    seat_svc
+                };
+                daemon.register(seat_svc)?;
+                tracing::debug!(instance = %seat_instance, port = seat.base_port, "Linux seat mDNS registered");
+            }
             tracing::debug!(instance = %self.spec.instance, "Moonlight discovery registered");
             Ok(())
         })();
@@ -404,11 +481,70 @@ impl RecoveryRetry {
     }
 }
 
+#[cfg(target_os = "linux")]
+struct SeatWatch {
+    stop: Arc<(Mutex<bool>, Condvar)>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+#[cfg(target_os = "linux")]
+impl SeatWatch {
+    fn start(http_port: u16, reloader: Arc<Mutex<Reloader<MdnsBackend>>>) -> Option<Self> {
+        let stop = Arc::new((Mutex::new(false), Condvar::new()));
+        let stop_bg = Arc::clone(&stop);
+        let thread = std::thread::Builder::new()
+            .name("mdns-linux-seats".into())
+            .spawn(move || {
+                let mut last = read_live_seats(http_port);
+                let (lock, cv) = &*stop_bg;
+                loop {
+                    let guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
+                    if *guard {
+                        return;
+                    }
+                    let (guard, _) = cv
+                        .wait_timeout(guard, Duration::from_secs(3))
+                        .unwrap_or_else(PoisonError::into_inner);
+                    if *guard {
+                        return;
+                    }
+                    drop(guard);
+                    let now = read_live_seats(http_port);
+                    if now != last {
+                        last = now;
+                        let mut r = reloader.lock().unwrap_or_else(PoisonError::into_inner);
+                        r.addresses = None;
+                        let _ = r.on_quiet();
+                    }
+                }
+            })
+            .ok()?;
+        Some(Self {
+            stop,
+            thread: Some(thread),
+        })
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for SeatWatch {
+    fn drop(&mut self) {
+        let (lock, cv) = &*self.stop;
+        *lock.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        cv.notify_all();
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
 pub struct Discovery {
     /// Windows' interface change notification: `None` when Windows refused it, and the daemon's
     /// own interval is the fallback. Dropped before the reloader shuts down, so its worker thread
     /// cannot race or wake a shut-down daemon.
     watch: Option<butterpollo_win_io::net::InterfaceChanges>,
+    #[cfg(target_os = "linux")]
+    seat_watch: Option<SeatWatch>,
     retry: Arc<RecoveryRetry>,
     reloader: Arc<Mutex<Reloader<MdnsBackend>>>,
 }
@@ -434,11 +570,13 @@ impl Discovery {
             "{}.local.",
             hostname.trim_end_matches('.').to_ascii_lowercase()
         );
-        let instance = instance_label(&super::host_name(config));
+        let host_display_name = super::host_name(config);
+        let instance = instance_label(&host_display_name);
         let spec = DiscoverySpec {
             bind,
             only_v6: !super::listens_ipv4(bind),
             hostname,
+            host_display_name,
             instance: instance.clone(),
             http_port: config.ports()?.http,
         };
@@ -485,8 +623,12 @@ impl Discovery {
                 "interface change notifications are unavailable; Moonlight discovery re-reads the interfaces on its own timer instead"
             );
         }
+        #[cfg(target_os = "linux")]
+        let seat_watch = SeatWatch::start(config.ports()?.http, Arc::clone(&reloader));
         Ok(Some(Self {
             watch,
+            #[cfg(target_os = "linux")]
+            seat_watch,
             retry,
             reloader,
         }))
@@ -498,6 +640,10 @@ impl Drop for Discovery {
         // Drop the interface watcher first so no new retries can be scheduled, then stop any
         // active recovery thread before locking and shutting down the daemon.
         self.watch = None;
+        #[cfg(target_os = "linux")]
+        {
+            self.seat_watch = None;
+        }
         self.retry.shutdown();
         self.reloader
             .lock()
@@ -776,5 +922,36 @@ mod tests {
             pick_advertise("100.64.0.5".parse().unwrap(), &physical, &all),
             vec!["100.64.0.5".parse::<IpAddr>().unwrap()]
         );
+    }
+
+    #[test]
+    fn linux_seat_mdns_names_and_port_separation_guard() {
+        assert_eq!(
+            seat_mdns_instance("Living Room PC", "Seat 2"),
+            "Living Room PC \u{2013} Seat 2"
+        );
+        // 63-byte DNS label cap never splits UTF-8 or emits invalid labels.
+        let clipped = seat_mdns_instance(&"A".repeat(60), "Seat 2");
+        assert!(clipped.len() <= 63);
+
+        // Ordinary Rubylight (47989 -> 47984..=48010) never overlaps Seat 1..8 (48100..=48800).
+        assert!(seat_port_disjoint_from_owner(47989, 48100));
+        assert!(seat_port_disjoint_from_owner(47989, 48200));
+        assert!(seat_port_disjoint_from_owner(47989, 48800));
+        // If owner manually moved their own host onto 48100, Seat 1 is rejected from colliding!
+        assert!(!seat_port_disjoint_from_owner(48100, 48100));
+        assert!(!seat_port_disjoint_from_owner(48095, 48100));
+        assert!(seat_port_disjoint_from_owner(48100, 48200));
+        // Ports outside managed seat slots are rejected.
+        assert!(!seat_port_disjoint_from_owner(47989, 47989));
+        assert!(!seat_port_disjoint_from_owner(47989, 48150));
+
+        let seats = parse_live_seats(
+            r#"[{"name":"Seat 1","base_port":48100},{"name":"Seat 2","base_port":48200}]"#,
+            48100,
+        );
+        assert_eq!(seats.len(), 1);
+        assert_eq!(seats[0].name, "Seat 2");
+        assert_eq!(seats[0].base_port, 48200);
     }
 }

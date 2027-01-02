@@ -219,7 +219,7 @@ impl Desktop {
 
 impl Drop for Desktop {
     fn drop(&mut self) {
-        self.gate.stop();
+        self.gate.close();
         if let Some(queue) = self.queue.upgrade() {
             queue.close();
         }
@@ -307,6 +307,7 @@ impl Injector {
     /// Installs the session's shared atomic revocation gate so kick, revoke,
     /// expiry, Leave, permission loss, and session stop refuse worker delivery at once.
     pub fn set_input_gate(&mut self, gate: InputGate) {
+        let gate = gate.for_worker();
         self.backend.set_gate(gate.clone());
         if let Some(worker) = &mut self.desktop {
             worker.gate = gate.clone();

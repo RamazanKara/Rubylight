@@ -795,3 +795,65 @@ fn idle_handover_median_stays_well_below_one_millisecond() {
         "idle hand-over median must stay far below 1 ms: p50={p50:.1}us p95={p95:.1}us p99={p99:.1}us"
     );
 }
+
+#[test]
+fn a_reconnect_in_the_same_session_still_types() {
+    let session_gate = InputGate::new();
+    let connect = || {
+        let (sink, _open) = SlowSink::new((100.0, 100.0), Duration::ZERO);
+        *_open.0.lock().unwrap() = true;
+        let (front_sink, front_open) = SlowSink::new((100.0, 100.0), Duration::ZERO);
+        *front_open.0.lock().unwrap() = true;
+        let worker_sink = sink.clone();
+        let mut injector = Injector::new_control_with(
+            "display-1",
+            "disabled",
+            &Config::default(),
+            Default::default(),
+            || true,
+            move || Ok(Box::new(SharedSink(front_sink))),
+            move || Ok(Box::new(SharedSink(worker_sink))),
+            single_display,
+            Duration::from_millis(500),
+            Instant::now,
+            Duration::ZERO,
+            |_, _, _| {},
+        )
+        .expect("injector");
+        injector.set_input_gate(session_gate.clone());
+        (injector, sink)
+    };
+    let types = |injector: &mut Injector, sink: &SlowSink| {
+        injector.apply_all(&[Event::Text("a".into())]);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            if sink
+                .events()
+                .iter()
+                .any(|e| matches!(e, PostedEvent::Unicode { down: true, .. }))
+            {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        false
+    };
+
+    // The new connection is there before the old one is let go, and another one comes after it.
+    let (old, _) = connect();
+    let (mut new, new_sink) = connect();
+    drop(old);
+    assert!(types(&mut new, &new_sink), "the second connection is mute");
+    drop(new);
+    let (mut third, third_sink) = connect();
+    assert!(
+        types(&mut third, &third_sink),
+        "the third connection is mute"
+    );
+
+    session_gate.stop();
+    let (mut kicked, kicked_sink) = connect();
+    kicked.apply_all(&[Event::Text("b".into())]);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(kicked_sink.events().is_empty(), "an ended session typed");
+}

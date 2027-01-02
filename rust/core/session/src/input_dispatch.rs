@@ -93,6 +93,8 @@ impl Record {
 #[derive(Clone, Default)]
 pub struct InputGate {
     inner: Arc<InputGateInner>,
+    /// Set when the one worker this handle was made for has closed ([`Self::for_worker`]).
+    closed: Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[derive(Default)]
@@ -105,6 +107,21 @@ struct InputGateInner {
 impl InputGate {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The same session's gate for one worker. A control connection may come back while its
+    /// session goes on, so closing a worker must not stop the one that follows it.
+    pub fn for_worker(&self) -> Self {
+        Self {
+            inner: self.inner.clone(),
+            closed: Default::default(),
+        }
+    }
+
+    /// Stops non-release input of this handle's worker alone.
+    pub fn close(&self) {
+        self.closed
+            .store(true, std::sync::atomic::Ordering::Release);
     }
 
     /// Captures the current epoch when a desktop batch is queued.
@@ -131,8 +148,8 @@ impl InputGate {
             });
     }
 
-    /// Permanently stops non-release input delivery (kick, revoke, expiry, Leave,
-    /// session stop, close, or drop).
+    /// Permanently stops the session's non-release input delivery (kick, revoke, expiry,
+    /// Leave, or session stop).
     pub fn stop(&self) {
         use std::sync::atomic::Ordering;
         self.inner.stopped.store(true, Ordering::Release);
@@ -141,7 +158,7 @@ impl InputGate {
 
     pub fn is_stopped(&self) -> bool {
         use std::sync::atomic::Ordering;
-        if self.inner.stopped.load(Ordering::Acquire) {
+        if self.inner.stopped.load(Ordering::Acquire) || self.closed.load(Ordering::Acquire) {
             return true;
         }
         let end = self.inner.access_end.load(Ordering::Acquire);

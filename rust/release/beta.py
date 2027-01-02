@@ -378,7 +378,7 @@ def plan(file, rehearse, cut=None, rebuild=False):
     numbered = '-beta.' in current
     if numbered and (current != tag[1:] or not re.search(
             rf'(?m)^\s*versionName "{re.escape(current)}"$', git('show', f'{commit}:client/app/build.gradle'))):
-        raise Refused(f'Main must carry {tag[1:]} in both apps. Run beta.py prepare before the cut')
+        raise Refused(f'Main must carry {tag[1:]} in both apps. Before the cut, run npm ci in rust/web and beta.py prepare in a clean checkout of main')
     if cut:
         tools = next(signed_files.runs('developer-tools.yml', 'push', commit=cut, green=False), None)
         if not tools or tools['conclusion'] != 'success':

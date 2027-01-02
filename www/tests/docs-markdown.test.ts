@@ -86,7 +86,7 @@ test('notes, tips and warnings', async () => {
 })
 
 test('a badge another site draws stands there in words', async () => {
-  const { html, problems } = await page('# T\n\n<a href="https://example.com/"><img src="https://img.shields.io/github/v/release/a/b?label=x" alt="Newest beta"></a>')
+  const { html, problems } = await page('# T\n\nText <a href="https://example.com/"><img src="https://img.shields.io/github/v/release/a/b?label=x" alt="Newest beta"></a> here')
   assert.match(html, /<a href="https:\/\/example\.com\/"[^>]*>.*Newest beta.*<\/a>/)
   assert.doesNotMatch(html, /img\.shields\.io/)
   assert.deepEqual(problems, [])

@@ -1,4 +1,10 @@
 2027-01-02 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight,
+formerly Butterpollo) includes a test-only reference model (`DeckPulseRef`) in
+rust/core/input-policy/src/dualsense/tests.rs ported from DeckPulse's waveform-to-rumble
+conversion rule shared by otrivert (@otrivert) under GPL-3.0 in
+https://github.com/RamazanKara/Rubylight/issues/580#issuecomment-8301674599.
+
+2027-01-02 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight,
 formerly Butterpollo) added opt-in OpenXR headset support in client/openxr/ and
 client/app/src/openxr/ (excluded from default builds and Apple targets). The EGL3
 pbuffer and SurfaceTexture OES-to-2D blit fallback in

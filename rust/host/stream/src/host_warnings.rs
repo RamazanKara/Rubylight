@@ -322,7 +322,7 @@ pub fn visible(directory: &Path, warnings: &Warnings) -> Vec<Warning> {
 /// Warnings that report a change Rubylight made or what the graphics card can do. The console
 /// lists them as good to know (`NOTES` in `host-readiness.ts`); with nothing broken, the tray
 /// stays "Ready".
-const FOR_INFORMATION: [&str; 13] = [
+const FOR_INFORMATION: [&str; 14] = [
     CRASHED,
     FOCUS_LEFT_OUT,
     CODEC_LEFT_OUT,
@@ -336,6 +336,7 @@ const FOR_INFORMATION: [&str; 13] = [
     NETWORK_COVER,
     FIREWALL_PART,
     GAMESCOPE_OLDER,
+    HOOK_TIMED_OUT,
 ];
 
 /// What the tray says instead of "Ready", and the console page that helps.

@@ -358,13 +358,18 @@ impl Hooks {
         let Some(timed_out_name) = self.run_holds_with(&cfg, device_uuid, &ev, &OsRunner) else {
             return false;
         };
-        if let Some(name) = timed_out_name {
-            let msg = format!(
-                "The launch hook \"{name}\" did not finish before its time limit, so the game started anyway."
-            );
-            tracing::warn!(hook = %name, "{msg}");
-            warnings.set(crate::host_warnings::HOOK_TIMED_OUT, msg);
-        }
+        let Some(name) = timed_out_name else {
+            // The program works again, so the last time is no news any more.
+            if !cfg.holding_indices(&ev).is_empty() {
+                warnings.clear(crate::host_warnings::HOOK_TIMED_OUT);
+            }
+            return true;
+        };
+        let msg = format!(
+            "The launch hook \"{name}\" did not finish before its time limit, so the game started anyway."
+        );
+        tracing::warn!(hook = %name, "{msg}");
+        warnings.set(crate::host_warnings::HOOK_TIMED_OUT, msg);
         true
     }
 

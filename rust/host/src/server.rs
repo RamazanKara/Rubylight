@@ -2088,7 +2088,9 @@ mod private_profile_tests {
         fn extract_routes(src: &str, file: &str) -> Vec<String> {
             let code = src.split("#[cfg(test)]\nmod tests").next().unwrap_or(src);
             let mut out = Vec::new();
-            let mut rest = code;
+            // `Routes::route` only hands on what its callers register, and they are read here too.
+            let code = code.replace("self.router.route(path, methods)", "");
+            let mut rest = code.as_str();
             while let Some(idx) = rest.find(".route(") {
                 rest = &rest[idx + ".route(".len()..];
                 let arg = rest

@@ -669,7 +669,7 @@ mod tests {
             Duration::from_millis(250),
             Duration::from_millis(5),
         );
-        assert_eq!(immediate.ready, true);
+        assert!(immediate.ready);
         assert_eq!(immediate.waited, Duration::ZERO);
         assert_eq!(immediate.polls, 1);
 

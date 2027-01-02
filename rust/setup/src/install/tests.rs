@@ -330,20 +330,10 @@ fn a_port_a_program_holds_is_not_free() -> Result<()> {
         assert!(side_by_side::table_holds_port(port));
         assert!(!port_free(port));
     }
-    // A port just let go can be taken at once by another test or program (CI flaked on it),
-    // so a free one is looked for among a few released ones.
-    let mut free = false;
-    for _ in 0..20 {
-        let port = {
-            let probe = std::net::TcpListener::bind(("127.0.0.1", 0))?;
-            probe.local_addr()?.port()
-        };
-        if port_free(port) {
-            free = true;
-            break;
-        }
-    }
-    assert!(free, "no released port was free");
+    // Windows sets whole blocks of 100 neighbouring ports aside, and another test or program can
+    // take any single one, so a free one is looked for far apart instead of one after another.
+    let free = (20_011u16..60_000).step_by(997).any(port_free);
+    assert!(free, "no port from 20011 to 60000 was free");
     Ok(())
 }
 #[test]

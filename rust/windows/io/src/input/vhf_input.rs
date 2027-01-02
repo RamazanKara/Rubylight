@@ -64,6 +64,10 @@ const RETRY: Duration = Duration::from_secs(5);
 /// [`RETRY`] apart. The first try waits too: an open handle must not hold the device while
 /// Windows restarts its driver (#310).
 const REOPEN_TRIES: usize = 12;
+/// How long the host keeps trying to reopen a virtual keyboard, mouse, or touchpad after the
+/// driver was lost before giving up on the first-party VHF path for the stream.
+pub(super) const REOPEN_WINDOW: Duration =
+    Duration::from_secs(RETRY.as_secs() * REOPEN_TRIES as u64);
 /// How many losses the sessions that share a device get it back after: a driver that keeps
 /// stopping is left alone, and they stay on `SendInput`.
 const REOPEN_LIMIT: u8 = 3;
@@ -77,8 +81,9 @@ const CHILD_READY_POLL: Duration = Duration::from_millis(50);
 const GUID_DEVINTERFACE_KEYBOARD: GUID = GUID::from_u128(0x884b_96c3_56ef_11d1_bc8c_00a0_c914_05dd);
 /// Standard Windows device interface GUID for started mouse class devices (`GUID_DEVINTERFACE_MOUSE`).
 const GUID_DEVINTERFACE_MOUSE: GUID = GUID::from_u128(0x378d_e44c_56ef_11d1_bc8c_00a0_c914_05dd);
-/// Grace window for mid-stream VHF touchpad PnP restarts (e.g. sleep/resume).
-const TOUCHPAD_RECOVERY_GRACE: Duration = Duration::from_secs(3);
+/// Fast-retry window for mid-stream VHF touchpad PnP restarts (e.g. sleep/resume or a driver
+/// process restart); after this window, retries slow to [`RETRY`] until [`REOPEN_WINDOW`].
+const TOUCHPAD_RECOVERY_GRACE: Duration = Duration::from_secs(10);
 /// Retry interval during mid-stream VHF touchpad recovery so SetupAPI is not hammered per frame.
 const TOUCHPAD_RECOVERY_RETRY: Duration = Duration::from_millis(250);
 /// Matches `rubylight-vgamepad` `MAX_TOTAL_DELTA` (`32_767 * 4`) so coalesced relative deltas
@@ -2641,12 +2646,29 @@ mod tests {
         ));
         assert!(lost_at.is_some());
 
-        // Once the 3 s grace window expires, clear `lost_at` and enforce full 5 s RETRY.
+        // A slow driver restart (~5 s, past the old 3 s grace window) must still retry promptly
+        // instead of clearing `lost_at` and enforcing the full 5 s RETRY cooldown.
+        let slow_restart_fail = Some(base + Duration::from_millis(2900));
+        assert!(!should_skip_touchpad_open_retry(
+            slow_restart_fail,
+            &mut lost_at,
+            base + Duration::from_millis(5065)
+        ));
+        assert!(lost_at.is_some());
+
+        // Once the 10 s fast-retry window expires, clear `lost_at` and enforce full 5 s RETRY
+        // so recovery does not busy-loop when the driver stays gone.
+        let late_fail = base + TOUCHPAD_RECOVERY_GRACE - Duration::from_millis(100);
         assert!(should_skip_touchpad_open_retry(
-            Some(base + Duration::from_millis(2900)),
+            Some(late_fail),
             &mut lost_at,
             base + TOUCHPAD_RECOVERY_GRACE
         ));
         assert!(lost_at.is_none());
+        assert!(!should_skip_touchpad_open_retry(
+            Some(late_fail),
+            &mut lost_at,
+            late_fail + RETRY
+        ));
     }
 }

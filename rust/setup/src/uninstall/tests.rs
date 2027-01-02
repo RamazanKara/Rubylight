@@ -444,6 +444,7 @@ fn voice_chat_uninstall_restores_speakers_before_apps_even_if_recovery_fails() -
                 apps = true;
                 Ok(false)
             },
+            |_| Ok(()),
         );
         assert!(apps);
         assert_eq!(notes.len(), usize::from(fails));
@@ -463,9 +464,11 @@ fn uninstall_consumes_audio_journals_once_after_host_shutdown() -> Result<()> {
     let index = |text: &str| stopped.find(text).unwrap();
     let speakers = index(r#"run_audio_recovery(&install, dir, "speakers")"#);
     let apps = index(r#"run_audio_recovery(&install, dir, "apps")"#);
+    let steam_speakers = index(r#"run_audio_recovery(&install, dir, "steam-speakers")"#);
     assert!(speakers < apps);
-    assert!(apps < index("remove_earlier_folder("));
-    assert!(apps < index("let drivers_trusted"));
+    assert!(apps < steam_speakers);
+    assert!(steam_speakers < index("remove_earlier_folder("));
+    assert!(steam_speakers < index("let drivers_trusted"));
     assert_eq!(stopped.matches("restore_audio(").count(), 1);
 
     let dir = tempfile::tempdir()?;
@@ -475,9 +478,70 @@ fn uninstall_consumes_audio_journals_once_after_host_shutdown() -> Result<()> {
         |_, _| Ok(()),
         |_| anyhow::bail!("device unavailable"),
         |_| Ok(true),
+        |_| Ok(()),
     );
     let message = notes.join("\n\n");
     assert_eq!(message.matches("Windows Sound settings").count(), 1);
     assert_eq!(message.matches("Volume mixer").count(), 1);
+    Ok(())
+}
+
+#[test]
+fn uninstall_removes_created_steam_speakers_after_defaults_and_without_work_policy() -> Result<()> {
+    // Runs on a profile with NO second-desktop policy or work-windows-changes.json.
+    let dir = tempfile::tempdir()?;
+    let audio_file = dir.path().join("audio-recovery.json");
+    let created_file = dir.path().join(CREATED_STEAM_SPEAKERS);
+    std::fs::write(&audio_file, b"saved")?;
+    std::fs::write(
+        &created_file,
+        br#"{"instance_id":"ROOT\\STEAMSTREAMINGSPEAKERS\\0000"}"#,
+    )?;
+
+    let order = std::cell::RefCell::new(Vec::new());
+    let notes = restore_audio(
+        dir.path(),
+        |_, _| Ok(()),
+        |_| {
+            order.borrow_mut().push("speakers");
+            Ok(())
+        },
+        |_| {
+            order.borrow_mut().push("apps");
+            Ok(false)
+        },
+        |_| {
+            assert!(
+                !audio_file.exists(),
+                "sound defaults must be restored first"
+            );
+            order.borrow_mut().push("steam-speakers");
+            Ok(())
+        },
+    );
+    assert_eq!(*order.borrow(), ["speakers", "apps", "steam-speakers"]);
+    assert!(notes.is_empty());
+    assert!(!created_file.exists(), "record file deleted after removal");
+
+    // Works when only steam-speakers-created.json exists (no audio-recovery.json, no Work policy).
+    std::fs::write(
+        &created_file,
+        br#"{"instance_id":"ROOT\\STEAMSTREAMINGSPEAKERS\\0000"}"#,
+    )?;
+    let mut ran = false;
+    let notes = restore_audio(
+        dir.path(),
+        |_, _| Ok(()),
+        |_| panic!("no audio-recovery.json"),
+        |_| Ok(false),
+        |_| {
+            ran = true;
+            anyhow::bail!("PnP busy")
+        },
+    );
+    assert!(ran);
+    assert!(!created_file.exists(), "record deleted even on failed task");
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].contains("Windows Sound settings"));
     Ok(())
 }

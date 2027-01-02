@@ -1352,3 +1352,131 @@ fn install_settling_waits_for_install_until_flushes_when_due_and_ignores_unrelat
     *STEAM_INSTALL.lock().unwrap() = None;
     assert!(!steam_install_running(dir.path()));
 }
+
+#[test]
+fn created_steam_speakers_record_skips_preexisting_or_unreadable_and_keeps_when_used_or_uncertain()
+{
+    let dir = tempfile::tempdir().unwrap();
+    let sample = CreatedSteamSpeakers {
+        instance_id: r"ROOT\STEAMSTREAMINGSPEAKERS\0000".into(),
+        first_install_filetime: Some(1_000_000_000),
+        install_filetime: Some(1_000_000_000),
+        created_unix_secs: Some(1_700_000_000),
+    };
+
+    // Pre-existing device (identity = None) or missing FirstInstallDate is never recorded.
+    let mut committed = 0;
+    finalize_created_devnode(dir.path(), None, || committed += 1);
+    finalize_created_devnode(
+        dir.path(),
+        Some(CreatedSteamSpeakers {
+            first_install_filetime: None,
+            ..sample.clone()
+        }),
+        || committed += 1,
+    );
+    assert_eq!(committed, 2);
+    assert_eq!(read_created_steam_speakers(dir.path()).unwrap(), None);
+
+    // Created device with readable FirstInstallDate is recorded beside audio-recovery.json.
+    finalize_created_devnode(dir.path(), Some(sample.clone()), || committed += 1);
+    assert_eq!(committed, 3);
+    assert!(dir.path().join(CREATED_SPEAKERS_FILE).is_file());
+    assert_eq!(
+        read_created_steam_speakers(dir.path()).unwrap().as_ref(),
+        Some(&sample)
+    );
+
+    // Unchanged and unused -> safe to remove (returns None).
+    let unchanged = CreatedSteamSpeakers {
+        instance_id: r"root\steamstreamingspeakers\0000".into(),
+        first_install_filetime: Some(1_000_000_000),
+        install_filetime: Some(1_000_000_000 + INSTALL_DATE_GRACE_TICKS),
+        created_unix_secs: None,
+    };
+    assert_eq!(
+        keep_steam_speakers_reason(&sample, Some(&unchanged), false, false, false),
+        None
+    );
+
+    // Missing / different instance ID, missing FirstInstallDate (recorded or current),
+    // recreated, reinstalled, in-use/unknown, Steam log usage, or another host -> keep!
+    for (recorded, current, in_use, steam_log, other_host) in [
+        (sample.clone(), None, false, false, false),
+        (
+            sample.clone(),
+            Some(CreatedSteamSpeakers {
+                instance_id: r"ROOT\STEAMSTREAMINGSPEAKERS\0001".into(),
+                ..unchanged.clone()
+            }),
+            false,
+            false,
+            false,
+        ),
+        (
+            CreatedSteamSpeakers {
+                first_install_filetime: None,
+                ..sample.clone()
+            },
+            Some(unchanged.clone()),
+            false,
+            false,
+            false,
+        ),
+        (
+            sample.clone(),
+            Some(CreatedSteamSpeakers {
+                first_install_filetime: None,
+                ..unchanged.clone()
+            }),
+            false,
+            false,
+            false,
+        ),
+        (
+            sample.clone(),
+            Some(CreatedSteamSpeakers {
+                first_install_filetime: Some(2_000_000_000),
+                ..unchanged.clone()
+            }),
+            false,
+            false,
+            false,
+        ),
+        (
+            sample.clone(),
+            Some(CreatedSteamSpeakers {
+                install_filetime: Some(1_000_000_000 + INSTALL_DATE_GRACE_TICKS + 1),
+                ..unchanged.clone()
+            }),
+            false,
+            false,
+            false,
+        ),
+        (sample.clone(), Some(unchanged.clone()), true, false, false),
+        (sample.clone(), Some(unchanged.clone()), false, true, false),
+        (sample.clone(), Some(unchanged.clone()), false, false, true),
+    ] {
+        assert!(
+            keep_steam_speakers_reason(&recorded, current.as_ref(), in_use, steam_log, other_host)
+                .is_some(),
+            "expected keep for in_use={in_use} steam_log={steam_log} other_host={other_host}"
+        );
+    }
+
+    // Steam streaming_log.txt detection: ignores absent/unrelated/older logs, catches Remote Play.
+    let steam_root = tempfile::tempdir().unwrap();
+    let logs = steam_root.path().join("logs");
+    std::fs::create_dir(&logs).unwrap();
+    let roots = [steam_root.path().to_path_buf()];
+    assert!(!steam_used_speakers_in_logs(&roots, Some(0)));
+    std::fs::write(logs.join("streaming_log.txt"), "Initializing streaming\n").unwrap();
+    assert!(!steam_used_speakers_in_logs(&roots, Some(0)));
+    std::fs::write(
+        logs.join("streaming_log.txt"),
+        "Starting stream\nUsing audio device: Speakers (Steam Streaming Speakers)\n",
+    )
+    .unwrap();
+    assert!(steam_used_speakers_in_logs(&roots, Some(0)));
+    assert!(!steam_used_speakers_in_logs(&roots, Some(u64::MAX)));
+}

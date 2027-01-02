@@ -84,6 +84,8 @@ fn what_a_mac_has(offered: Offered) -> Offered {
         nvidia_enhancements: 0,
         hdr_calibration: false,
         gamepad_override: false,
+        launch_curtain: false,
+        launch_curtain_stream: false,
         ..offered
     }
 }
@@ -243,7 +245,8 @@ fn clipboard_sync(config: &Config, launch: &Launch) -> bool {
 /// `launch_curtain` is on, on the stream of the device that starts the game (a guest's or a
 /// co-op player's joins a game already up, and a background stream shows no PC screen).
 pub fn launch_curtain_stream(config: &Config, launch: &Launch) -> bool {
-    config.launch_curtain()
+    !cfg!(target_os = "macos")
+        && config.launch_curtain()
         && launch.options.extensions.launch_curtain
         && launch.role == butterpollo_session::session::Role::Stream
         && launch.guest().is_none()
@@ -776,6 +779,7 @@ mod tests {
             assert!(!lines.contains(attribute), "{lines}");
         }
         assert!(stream.clipboard_sync && stream.hires_pcm.is_some());
+        assert!(!listed.launch_curtain && !stream.launch_curtain && !stream.launch_curtain_stream);
         // Where the pointer is, but not its shape: it stays in the video.
         let ids = stream.control_ids();
         assert!(ids.contains(&0x5542) && !ids.contains(&0x5540), "{ids:x?}");

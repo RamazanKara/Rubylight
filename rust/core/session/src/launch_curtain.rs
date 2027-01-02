@@ -97,8 +97,12 @@ pub struct Look {
     pub launcher: Option<LauncherNotice>,
     /// Last manifest sample for this launch, if Steam still has work to do.
     pub download: Option<Download>,
-    /// Whether Windows shows its secure desktop (a UAC prompt).
+    /// Whether Windows shows its secure desktop (a UAC prompt or lock screen).
     pub secure_desktop: bool,
+    /// Whether the PC's user session is locked (`WTS_SESSIONSTATE_LOCK`): a locked PC shows a
+    /// secure desktop too, and must lift the curtain so the player can unlock it instead of
+    /// showing a false administrator-approval prompt.
+    pub session_locked: bool,
     /// Now, for when a prompt was first seen.
     pub now_unix_ms: u64,
 }
@@ -195,6 +199,9 @@ impl Curtain {
         } else if look.elapsed >= TIMEOUT {
             next.phase = Phase::TimedOut;
             next.reason = REASON_TIMED_OUT.into();
+        } else if look.session_locked {
+            next.phase = Phase::Ready;
+            next.flags = flags::DESKTOP_OR_LAUNCHER;
         } else if look.secure_desktop {
             let since = *self.uac_since.get_or_insert(look.now_unix_ms);
             self.prompt_since = since;

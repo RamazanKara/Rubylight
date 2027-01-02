@@ -30,6 +30,7 @@ pub(crate) trait DesktopReader {
     fn active_window(&mut self) -> Option<ForegroundWindow>;
     fn image_path(&mut self, pid: u32) -> Option<String>;
     fn secure_desktop_shown(&mut self) -> bool;
+    fn session_locked(&mut self) -> bool;
 }
 
 #[derive(Default)]
@@ -53,6 +54,9 @@ impl DesktopReader for WinDesktop {
     }
     fn secure_desktop_shown(&mut self) -> bool {
         butterpollo_win_io::input::secure_desktop_shown()
+    }
+    fn session_locked(&mut self) -> bool {
+        butterpollo_win_io::process::session_locked().unwrap_or(false)
     }
 }
 
@@ -156,6 +160,10 @@ impl<R: DesktopReader> DesktopSnapshot<R> {
 
     pub(crate) fn secure_desktop_shown(&mut self) -> bool {
         self.reader.secure_desktop_shown()
+    }
+
+    pub(crate) fn session_locked(&mut self) -> bool {
+        self.reader.session_locked()
     }
 
     pub(crate) fn invalidate_windows(&mut self) {
@@ -592,6 +600,10 @@ mod tests {
             }
 
             fn secure_desktop_shown(&mut self) -> bool {
+                false
+            }
+
+            fn session_locked(&mut self) -> bool {
                 false
             }
         }

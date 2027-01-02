@@ -23,6 +23,8 @@ pub fn offered(h: &Shared, config: &Config) -> Offered {
             guests_changed: true,
             quick_suspend: quick_suspend(config),
             text_input: text_input(h, config),
+            // `rlDisplayScale` is read on every virtual display launch here too.
+            display_scale: true,
             ..Offered::default()
         };
     }

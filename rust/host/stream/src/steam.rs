@@ -762,6 +762,7 @@ fn fingerprint(settings: &Settings, roots: &[PathBuf]) -> u64 {
         };
         stamp(&apps.join("libraryfolders.vdf"));
         stamp(&root.join("appcache").join("appinfo.vdf"));
+        stamp(&root.join("appcache").join("appinfo"));
     }
     hasher.finish()
 }

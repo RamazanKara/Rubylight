@@ -789,9 +789,18 @@ fn v42_app_record(
 }
 
 fn build_appinfo_v42_shard(shard_index: u8, keys: &[String], apps: &[(u32, &[u8])]) -> Vec<u8> {
-    let mut index = Vec::with_capacity(apps.len() * 80);
+    let entries: Vec<(u32, u32, &[u8])> = apps.iter().map(|&(id, vdf)| (id, 64, vdf)).collect();
+    build_appinfo_v42_shard_with_summaries(shard_index, keys, &entries)
+}
+
+fn build_appinfo_v42_shard_with_summaries(
+    shard_index: u8,
+    keys: &[String],
+    apps: &[(u32, u32, &[u8])],
+) -> Vec<u8> {
+    let mut index = Vec::new();
     let mut data_section = Vec::new();
-    for &(appid, vdf_bytes) in apps {
+    for &(appid, summary_size, vdf_bytes) in apps {
         let offset = data_section.len() as u32;
         let digest = ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, vdf_bytes);
         data_section.extend_from_slice(digest.as_ref());
@@ -800,7 +809,8 @@ fn build_appinfo_v42_shard(shard_index: u8, keys: &[String], apps: &[(u32, &[u8]
         index.extend(appid.to_le_bytes());
         index.extend(offset.to_le_bytes());
         index.extend(size.to_le_bytes());
-        index.extend([0u8; 68]);
+        index.extend(summary_size.to_le_bytes());
+        index.resize(index.len() + summary_size as usize, 0);
     }
     let mut string_table = Vec::new();
     for key in keys {
@@ -1042,13 +1052,13 @@ fn corrupt_truncated_or_unsupported_v42_shards_are_distinguished_gracefully() {
         })
     );
 
-    // Bad index_bytes.
+    // Truncated index_bytes.
     let mut bad_idx = valid.clone();
     bad_idx[20..24].copy_from_slice(&40u32.to_le_bytes());
     assert_eq!(
         parse_appinfo_entries(&bad_idx, &BTreeSet::from([target])),
         Err(AppInfoError::Corrupt {
-            reason: "index size mismatch"
+            reason: "truncated shard index"
         })
     );
 
@@ -1354,5 +1364,91 @@ fn legacy_appinfo_v28_v29_and_hybrid_v42_migration_coexistence() {
             .unwrap()
             .name,
         "Legacy Game"
+    );
+}
+
+#[test]
+fn v42_variable_summary_size_and_hostile_string_count() {
+    // Real Steam v42 index entries vary in length (`16 + summary_size`) when an app
+    // carries `additionalcontentforapps` or `ReleaseStateOverrideCountries`.
+    assert_eq!(appinfo_shard(990080), 0x04);
+    assert_eq!(appinfo_shard(3086180), 0x04);
+
+    let mut keys = Vec::new();
+    let opt1 = v42_launch_option(&mut keys, "0", "first.exe", "", "default", &[]);
+    let rec1 = v42_app_record(&mut keys, "Extended Summary", "Game", false, vec![opt1]);
+    let opt2 = v42_launch_option(&mut keys, "0", "second.exe", "", "default", &[]);
+    let rec2 = v42_app_record(&mut keys, "Target Game", "Game", true, vec![opt2]);
+
+    // First entry has summary_size = 84 (larger than minimum 64), second has 72.
+    let shard = build_appinfo_v42_shard_with_summaries(
+        0x04,
+        &keys,
+        &[(3086180, 84, &rec1), (990080, 72, &rec2)],
+    );
+    let parsed = parse_appinfo_entries(&shard, &BTreeSet::from([990080])).unwrap();
+    assert_eq!(
+        parsed[&990080].at(&["common", "name"]).and_then(Vdf::text),
+        Some("Target Game")
+    );
+
+    // Hostile string_count on an all-zero table must fail cleanly without huge allocation.
+    let mut hostile = shard.clone();
+    hostile[24..28].copy_from_slice(&10_000_000u32.to_le_bytes());
+    assert_eq!(
+        parse_appinfo_entries(&hostile, &BTreeSet::from([990080])),
+        Err(AppInfoError::Corrupt {
+            reason: "truncated string table"
+        })
+    );
+}
+
+#[test]
+fn v42_5000_app_library_lookup_is_fast() {
+    let mut by_shard: BTreeMap<u8, Vec<(u32, Vec<u8>)>> = BTreeMap::new();
+    let mut keys = Vec::new();
+    for appid in 1..=5000u32 {
+        let opt = v42_launch_option(&mut keys, "0", "game.exe", "", "default", &[]);
+        let rec = v42_app_record(
+            &mut keys,
+            &format!("Game {appid}"),
+            "Game",
+            false,
+            vec![opt],
+        );
+        by_shard
+            .entry(appinfo_shard(appid))
+            .or_default()
+            .push((appid, rec));
+    }
+    let shards: BTreeMap<u8, Vec<u8>> = by_shard
+        .iter()
+        .map(|(&shard, apps)| {
+            let refs: Vec<(u32, &[u8])> = apps.iter().map(|(id, v)| (*id, v.as_slice())).collect();
+            (shard, build_appinfo_v42_shard(shard, &keys, &refs))
+        })
+        .collect();
+
+    // Measure single-app lookup (launch path) and full 5,000-app parse (discovery path).
+    let single_start = std::time::Instant::now();
+    let single_shard = &shards[&appinfo_shard(4999)];
+    let single = parse_appinfo_entries(single_shard, &BTreeSet::from([4999])).unwrap();
+    let single_elapsed = single_start.elapsed();
+    assert_eq!(
+        single[&4999].at(&["common", "name"]).and_then(Vdf::text),
+        Some("Game 4999")
+    );
+
+    let all_start = std::time::Instant::now();
+    let mut total = 0usize;
+    for (shard, bytes) in &shards {
+        let wanted: BTreeSet<u32> = by_shard[shard].iter().map(|(id, _)| *id).collect();
+        total += parse_appinfo_entries(bytes, &wanted).unwrap().len();
+    }
+    let all_elapsed = all_start.elapsed();
+    assert_eq!(total, 5000);
+    eprintln!(
+        "v42 5000-app timing: single={:?}, all_5000={:?}",
+        single_elapsed, all_elapsed
     );
 }

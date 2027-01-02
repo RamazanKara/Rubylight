@@ -1,2 +1,2 @@
 # Windows
-- **Steam games launch in Background Streaming with Steam's sharded AppInfo v42 cache.** Rubylight now reads sharded `appcache/appinfo/appinfo_*.vdf` files using Valve's shard hash, verifies each record's SHA-1 digest, keeps legacy `appinfo.vdf` fallback, and distinguishes missing caches, missing shards, corrupt files, and unsupported formats from unlisted apps.
+- **Steam games start in Background Streaming with Steam's sharded app cache.** Steam replaced its single `appinfo.vdf` with sharded files under `appcache/appinfo/`. Rubylight now reads both formats so Steam games resolve, launch, and show their names again, with clearer errors if a cache or shard is missing or damaged. Thanks to **AymanYac** (@AymanYac, #598).

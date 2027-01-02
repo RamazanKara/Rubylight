@@ -292,16 +292,11 @@ pub fn discover_checked_with(roots: &[PathBuf], include_shortcuts: bool) -> Disc
 }
 /// The names and types [`appinfo`] reads for `wanted`, by app.
 type AppNames = BTreeMap<u32, (String, String)>;
-/// The app cache file the last [`app_names`] read: its path, size and time, and the apps asked for.
-type AppNamesKey = (PathBuf, u64, std::time::SystemTime, BTreeSet<u32>);
-/// The last app cache read. The file runs to tens of megabytes and the library checks read it
-/// every few minutes, mostly unchanged.
-static APP_NAMES: std::sync::Mutex<Option<(AppNamesKey, AppNames)>> = std::sync::Mutex::new(None);
 const MAX_CACHED_NAME_FILES: usize = 256;
-type ShardAppNamesCache = BTreeMap<PathBuf, ((u64, SystemTime, BTreeSet<u32>), AppNames)>;
-static SHARD_APP_NAMES: LazyLock<Mutex<ShardAppNamesCache>> = LazyLock::new(Default::default);
-/// The names and types of `wanted` in the app cache at `path`, `None` when it cannot be read. The
-/// file is read again only when its size, its time or `wanted` changed since the last read.
+type AppNamesCache = BTreeMap<PathBuf, ((u64, SystemTime, BTreeSet<u32>), AppNames)>;
+/// Recently read app cache files (sharded v42 or legacy `appinfo.vdf`). The library
+/// checks read them every few minutes, mostly unchanged.
+static APP_NAMES: LazyLock<Mutex<AppNamesCache>> = LazyLock::new(Default::default);
 pub(super) const MAX_APPINFO_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Why an app cache file could not be read into memory.
@@ -319,8 +314,7 @@ pub(super) fn is_plain_dir(path: &Path) -> bool {
         .is_ok_and(|meta| !shortcuts::is_reparse_point(&meta) && meta.is_dir())
 }
 
-pub(super) fn read_appinfo_checked(path: &Path) -> Result<Vec<u8>, ReadAppInfoError> {
-    use std::io::Read;
+pub(super) fn plain_file_meta(path: &Path) -> Result<std::fs::Metadata, ReadAppInfoError> {
     let meta = std::fs::symlink_metadata(path).map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             ReadAppInfoError::Missing
@@ -337,6 +331,12 @@ pub(super) fn read_appinfo_checked(path: &Path) -> Result<Vec<u8>, ReadAppInfoEr
     if meta.len() > MAX_APPINFO_BYTES {
         return Err(ReadAppInfoError::TooLarge);
     }
+    Ok(meta)
+}
+
+pub(super) fn read_appinfo_checked(path: &Path) -> Result<Vec<u8>, ReadAppInfoError> {
+    use std::io::Read;
+    let _ = plain_file_meta(path)?;
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(windows)]
@@ -371,37 +371,16 @@ pub(super) fn read_appinfo_checked(path: &Path) -> Result<Vec<u8>, ReadAppInfoEr
     Ok(data)
 }
 
+/// The names and types of `wanted` in the app cache at `path`, `None` when it cannot be read.
+/// The file is read again only when its size, its time or `wanted` changed since the last read.
 fn app_names(path: &Path, wanted: &BTreeSet<u32>) -> Option<AppNames> {
-    let meta = std::fs::symlink_metadata(path).ok()?;
-    if shortcuts::is_reparse_point(&meta) || !meta.is_file() || meta.len() > MAX_APPINFO_BYTES {
-        return None;
-    }
-    let stamp = meta.modified().ok().map(|modified| (meta.len(), modified));
-    let key = stamp.map(|(size, modified)| (path.to_owned(), size, modified, wanted.clone()));
-    if let Some(key) = &key
-        && let Some((last, found)) = &*APP_NAMES.lock().unwrap_or_else(|e| e.into_inner())
-        && last == key
-    {
-        return Some(found.clone());
-    }
-    let found = appinfo(&read_appinfo_checked(path).ok()?, wanted);
-    if let Some(key) = key {
-        *APP_NAMES.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, found.clone()));
-    }
-    Some(found)
-}
-
-fn shard_app_names(path: &Path, wanted: &BTreeSet<u32>) -> Option<AppNames> {
-    let meta = std::fs::symlink_metadata(path).ok()?;
-    if shortcuts::is_reparse_point(&meta) || !meta.is_file() || meta.len() > MAX_APPINFO_BYTES {
-        return None;
-    }
+    let meta = plain_file_meta(path).ok()?;
     let stamp = meta
         .modified()
         .ok()
         .map(|modified| (meta.len(), modified, wanted.clone()));
     if let Some(stamp) = &stamp
-        && let Some((last, found)) = SHARD_APP_NAMES
+        && let Some((last, found)) = APP_NAMES
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(path)
@@ -424,9 +403,7 @@ fn shard_app_names(path: &Path, wanted: &BTreeSet<u32>) -> Option<AppNames> {
         })
         .collect();
     if let Some(stamp) = stamp {
-        let mut cache = SHARD_APP_NAMES
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut cache = APP_NAMES.lock().unwrap_or_else(PoisonError::into_inner);
         if cache.len() >= MAX_CACHED_NAME_FILES && !cache.contains_key(path) {
             cache.clear();
         }
@@ -456,7 +433,7 @@ fn app_names_in_root(root: &Path, wanted: &BTreeSet<u32>) -> Option<AppNames> {
         let mut read_any = false;
         for (shard, shard_wanted) in by_shard {
             let shard_path = sharded_dir.join(format!("appinfo_{shard:02x}.vdf"));
-            if let Some(found) = shard_app_names(&shard_path, &shard_wanted) {
+            if let Some(found) = app_names(&shard_path, &shard_wanted) {
                 read_any = true;
                 merged.extend(found);
             }

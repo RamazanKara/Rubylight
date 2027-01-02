@@ -59,6 +59,7 @@ export const cast: readonly Group[] = [
       { role: { en: 'USB devices and quick updates on the Mac', de: 'USB-Geräte und schnelle Updates auf dem Mac' }, by: [['jtsorlinis', github('jtsorlinis')]] },
       { role: { en: 'Steady text on a quiet PyroWave desktop', de: 'Ruhiger Text auf dem Desktop mit PyroWave' }, by: [['JackRushante', github('JackRushante')]] },
       { role: { en: 'This website, told to machines', de: 'Diese Website, für Maschinen erzählt' }, by: [['stemyk8-ops', github('stemyk8-ops')]] },
+      { role: { en: 'Sharded Steam app cache lookup', de: 'Aufgeteilter Steam-App-Cache' }, by: [['AymanYac', github('AymanYac')]] },
       {
         role: { en: 'And also', de: 'Und außerdem' },
         by: ['justin-delano', 'umbertomarotta', 'griff12', 'kobimx', 'fpanizza1', 'MarcAlmirallBertran', 'chakib-belgaid', 'madesho', 'Sapd', 'karsyboy', 'bclarke123', 'JordanBourgault', 'n8jadams', 'jevonlipsey', 'buldezir', 'mayankvijay123', 'morka842', 'johonathan', 'hood', 'lennybakkalian'].map((name) => [name, github(name)] as const),

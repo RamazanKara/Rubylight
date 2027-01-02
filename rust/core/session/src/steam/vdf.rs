@@ -163,8 +163,12 @@ const APPINFO_V28_MAGIC: u32 = 0x0756_4428;
 const APPINFO_V29_MAGIC: u32 = 0x0756_4429;
 const APPINFO_V42_MAGIC: u32 = 0x0756_442a;
 const V42_HEADER_BYTES: usize = 44;
-const V42_INDEX_ENTRY_BYTES: usize = 80;
+const V42_INDEX_FIXED_BYTES: usize = 16;
 const V42_RECORD_HASH_BYTES: usize = 20;
+/// Upper bound on string-table entries so a hostile all-zero 256 MiB file cannot
+/// force a multi-gigabyte `Vec<&[u8]>` allocation. Steam's full monolithic table
+/// stays well under one million strings; per-shard tables are much smaller.
+const MAX_STRING_TABLE_ENTRIES: u32 = 1 << 22;
 
 /// Why a binary app cache file could not be parsed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -243,6 +247,9 @@ fn u32_le(data: &[u8], at: usize) -> Option<u32> {
 }
 
 fn parse_string_table(data: &[u8], start: usize, end: usize, count: u32) -> Option<Vec<&[u8]>> {
+    if count > MAX_STRING_TABLE_ENTRIES {
+        return None;
+    }
     let mut at = start;
     let remaining = end.checked_sub(at)?;
     let mut keys = Vec::with_capacity((count as usize).min(remaining).min(1 << 18));
@@ -286,14 +293,6 @@ fn parse_appinfo_v42(
             reason: "invalid shard header",
         });
     }
-    let expected_index_bytes = usize::try_from(app_count)
-        .ok()
-        .and_then(|count| count.checked_mul(V42_INDEX_ENTRY_BYTES));
-    if expected_index_bytes != Some(index_bytes as usize) {
-        return Err(AppInfoError::Corrupt {
-            reason: "index size mismatch",
-        });
-    }
     let Some(strings_start) = V42_HEADER_BYTES.checked_add(index_bytes as usize) else {
         return Err(AppInfoError::Corrupt {
             reason: "truncated shard sections",
@@ -319,19 +318,38 @@ fn parse_appinfo_v42(
     if app_count == 0 {
         return Ok(found);
     }
-    let Some(keys) = parse_string_table(data, strings_start, data_start, string_count) else {
-        return Err(AppInfoError::Corrupt {
-            reason: "truncated string table",
-        });
-    };
 
-    for i in 0..(app_count as usize) {
-        let entry_at = V42_HEADER_BYTES + i * V42_INDEX_ENTRY_BYTES;
-        let Some(app) = u32_le(data, entry_at) else {
+    // Index entries have variable length: 16-byte fixed header (appid, data_offset,
+    // data_size, summary_size) followed by `summary_size` bytes of summary fields.
+    // Parse the string table lazily only if at least one `wanted` app is present.
+    let mut keys: Option<Vec<&[u8]>> = None;
+    let mut entry_at = V42_HEADER_BYTES;
+    for _ in 0..(app_count as usize) {
+        let Some(summary_start) = entry_at.checked_add(V42_INDEX_FIXED_BYTES) else {
             return Err(AppInfoError::Corrupt {
                 reason: "truncated shard index",
             });
         };
+        if summary_start > strings_start {
+            return Err(AppInfoError::Corrupt {
+                reason: "truncated shard index",
+            });
+        }
+        let app = u32_le(data, entry_at).unwrap_or(0);
+        let data_offset = u32_le(data, entry_at + 4).unwrap_or(0) as usize;
+        let data_size = u32_le(data, entry_at + 8).unwrap_or(0) as usize;
+        let summary_size = u32_le(data, entry_at + 12).unwrap_or(0) as usize;
+        let Some(next_entry) = summary_start.checked_add(summary_size) else {
+            return Err(AppInfoError::Corrupt {
+                reason: "truncated shard index",
+            });
+        };
+        if next_entry > strings_start {
+            return Err(AppInfoError::Corrupt {
+                reason: "truncated shard index",
+            });
+        }
+        entry_at = next_entry;
         if app == 0 {
             return Err(AppInfoError::Corrupt {
                 reason: "zero app ID in shard index",
@@ -340,16 +358,6 @@ fn parse_appinfo_v42(
         if !wanted.contains(&app) {
             continue;
         }
-        let Some(data_offset) = u32_le(data, entry_at + 4).map(|v| v as usize) else {
-            return Err(AppInfoError::Corrupt {
-                reason: "truncated shard index",
-            });
-        };
-        let Some(data_size) = u32_le(data, entry_at + 8).map(|v| v as usize) else {
-            return Err(AppInfoError::Corrupt {
-                reason: "truncated shard index",
-            });
-        };
         if data_size <= V42_RECORD_HASH_BYTES
             || data_offset
                 .checked_add(data_size)
@@ -359,6 +367,19 @@ fn parse_appinfo_v42(
                 reason: "app record out of bounds",
             });
         }
+        let table = match keys.as_deref() {
+            Some(table) => table,
+            None => {
+                let Some(parsed) =
+                    parse_string_table(data, strings_start, data_start, string_count)
+                else {
+                    return Err(AppInfoError::Corrupt {
+                        reason: "truncated string table",
+                    });
+                };
+                keys.insert(parsed).as_slice()
+            }
+        };
         let rec_start = data_start + data_offset;
         let vdf_start = rec_start + V42_RECORD_HASH_BYTES;
         let rec_end = rec_start + data_size;
@@ -372,7 +393,7 @@ fn parse_appinfo_v42(
             });
         }
         let mut cursor = vdf_start;
-        let Some(root) = binary_object(data, &mut cursor, rec_end, Some(&keys), 0) else {
+        let Some(root) = binary_object(data, &mut cursor, rec_end, Some(table), 0) else {
             return Err(AppInfoError::Corrupt {
                 reason: "malformed binary VDF record",
             });

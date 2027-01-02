@@ -3,7 +3,8 @@
 //! every 16 ms) and its positions (0x5542 version 1, unreliable) or, for automatic mouse mode,
 //! its whole state (0x5542 version 2). For a state session every pass also reads Windows' own
 //! cursor and clip from the injector (`GetCursorInfo` and `GetClipCursor`), on the control
-//! loop's existing cadence, never on the frame path.
+//! loop's existing cadence, never on the frame path. So does a stream that offers positions
+//! alone (a Mac's): its pointer stays in the video, and no shape goes out.
 
 use super::super::*;
 use super::peer::ControlPeer;
@@ -34,12 +35,17 @@ pub(super) fn handle_cursor_packet(
         return false;
     }
     // The device draws the cursor: the stream leaves it out of the video, and the pass
-    // below sends its shapes.
+    // below sends its shapes. Where only positions are offered it stays in the video.
     let Ok(config) = p.config(h, s) else {
         return true;
     };
     let offered = crate::extensions::cursor_shape_for_launch(h, &config, &s.launch);
-    match s.client_cursor.on_request(payload, offered, p.cursor_owner) {
+    let answer = if !offered && crate::extensions::cursor_position(&config) {
+        s.client_cursor.on_position_request(payload, p.cursor_owner)
+    } else {
+        s.client_cursor.on_request(payload, offered, p.cursor_owner)
+    };
+    match answer {
         Some(enabled) => {
             if enabled && let Some(injector) = p.injector.as_ref() {
                 injector.note_client_cursor_enabled();
@@ -48,6 +54,7 @@ pub(super) fn handle_cursor_packet(
                 client = %s.launch.client.name,
                 enabled,
                 state = s.client_cursor.state_session(),
+                position_only = s.client_cursor.position_session(),
                 "client-drawn cursor"
             );
             s.wake_recovery();
@@ -91,6 +98,13 @@ pub(super) fn send_cursor_updates(
             s.client_cursor.shape_not_sent(p.cursor_owner);
         }
     }
+    // Positions alone: no capture notes the pointer, so this pass reads it.
+    if s.client_cursor.position_session()
+        && let Some(os) = os_cursor(p)
+    {
+        s.client_cursor
+            .note_position(p.cursor_owner, os, Instant::now());
+    }
     // Host cursor position sync (0x5542): unreliable, latest wins, sent only when the client
     // opted in with a v2 CursorShapeRequest.
     if s.client_cursor.pos_queued()
@@ -102,13 +116,7 @@ pub(super) fn send_cursor_updates(
     // now, the capture's pointer as the frame path noted it. A change beyond the position goes
     // reliably as well, with the same seq, so it cannot be lost.
     if s.client_cursor.state_session() {
-        let os = p
-            .injector
-            .as_mut()
-            .and_then(|i| i.os_cursor())
-            .map(|reading| {
-                OsCursor::from_fractions(reading.showing, reading.position, reading.clip)
-            });
+        let os = os_cursor(p);
         if let Some((state, reliable)) = s.client_cursor.take_state_with_os(p.cursor_owner, os) {
             send(host, peer_id, p, s, POSITION, &state, Delivery::Unreliable);
             if reliable {
@@ -116,6 +124,16 @@ pub(super) fn send_cursor_updates(
             }
         }
     }
+}
+
+/// The system's own cursor, read now.
+fn os_cursor(p: &mut ControlPeer) -> Option<OsCursor> {
+    let reading = p.injector.as_mut()?.os_cursor()?;
+    Some(OsCursor::from_fractions(
+        reading.showing,
+        reading.position,
+        reading.clip,
+    ))
 }
 
 /// Position and mode changes keep channel zero while a large shape is in flight.

@@ -134,6 +134,7 @@ fn only_the_games_own(offered: Offered) -> Offered {
         keyboard_layout: false,
         pen_barrel_roll: false,
         cursor_shape: false,
+        cursor_position: false,
         frame_warp: false,
         motion_cover_stream: false,
         transport_feedback: false,
@@ -265,6 +266,7 @@ fn offer(h: &Shared, config: &Config, dolby: u8) -> Offered {
         keyboard_layout: keyboard_layout(h, config),
         pen_barrel_roll: pen_barrel_roll(config),
         cursor_shape: cursor_shape(h, config, None),
+        cursor_position: cursor_position(config),
         pipeline_rates: pipeline_rates(h, config),
         // `rlDisplayScale` is read on every virtual display launch.
         display_scale: true,
@@ -435,6 +437,13 @@ fn pen_barrel_roll(config: &Config) -> bool {
 /// driver advertises `CAP_HARDWARE_CURSOR`.
 pub fn cursor_shape_for_launch(h: &Shared, config: &Config, launch: &Launch) -> bool {
     cursor_shape(h, config, Some(launch))
+}
+
+/// Input (F): where the pointer is (0x5542), for a stream that keeps it in the video: on macOS,
+/// where the capture cannot supply it apart from the desktop. Like the click it is for, it needs
+/// the mouse.
+pub fn cursor_position(config: &Config) -> bool {
+    cfg!(target_os = "macos") && config.boolean("mouse", true)
 }
 
 /// How far one wheel notch scrolls here, in points: known on macOS, where the host posts the
@@ -767,6 +776,10 @@ mod tests {
             assert!(!lines.contains(attribute), "{lines}");
         }
         assert!(stream.clipboard_sync && stream.hires_pcm.is_some());
+        // Where the pointer is, but not its shape: it stays in the video.
+        let ids = stream.control_ids();
+        assert!(ids.contains(&0x5542) && !ids.contains(&0x5540), "{ids:x?}");
+        assert!(!cursor_position(&Config::parse("mouse = false\n").unwrap()));
         // Refused with its reason before the encoder starts.
         let mut wanted = butterpollo_media_policy::rtsp::Negotiated {
             codec: 1,

@@ -23,70 +23,90 @@ REPO_ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 CACHE_DIR="${VM_CACHE_DIR:-$HOME/.cache/more-devices/linux-seats}"
 LOG_DIR="${VM_LOG_DIR:-/home/rambo/logs/native-stack/more-devices/linux-seats}"
 DISK="$CACHE_DIR/vm-disk.qcow2"
-SSH_KEY="$CACHE_DIR/vm_key"
+SEED_ISO="$CACHE_DIR/seed.iso"
+SSH_KEY="${VM_SSH_KEY:-$CACHE_DIR/vm_id_ed25519}"
 SSH_PORT="${VM_SSH_PORT:-22222}"
 SEAT1_FWD_BASE="${VM_SEAT1_PORT:-48100}"
 SEAT2_FWD_BASE="${VM_SEAT2_PORT:-48200}"
-BUTTERPOLLO_BIN="${BUTTERPOLLO_BIN:-$CACHE_DIR/butterpollo}"
-SEATS_BIN="${SEATS_BIN:-$CACHE_DIR/rubylight-seats}"
-NIGHTJAR_CLI="${NIGHTJAR_CLI:-$CACHE_DIR/nightjar-cli}"
-AUDIO_SECS="${AUDIO_SECS:-60}"
+BIN_DIR="${VM_BIN_DIR:-$CACHE_DIR/bin-beta-after}"
+BUTTERPOLLO_BIN="${BUTTERPOLLO_BIN:-$BIN_DIR/butterpollo}"
+SEATS_BIN="${SEATS_BIN:-$BIN_DIR/rubylight-seats}"
+PROBE_BIN="${PROBE_BIN:-$BIN_DIR/seat_probe}"
+NIGHTJAR_CLI="${NIGHTJAR_CLI:-$BIN_DIR/nightjar-cli}"
+QEMU_IMAGE="${VM_QEMU_IMAGE:-rl-win-vm}"
+AUDIO_SECS="${AUDIO_SECS:-62}"
 
 mkdir -p "$LOG_DIR"
 QEMU_PID=""
+VM_CONTAINER="rl-linux-seats-vm"
 
 cleanup() {
     if [[ -n "$QEMU_PID" ]] && kill -0 "$QEMU_PID" 2>/dev/null; then
         ssh_vm "poweroff" >/dev/null 2>&1 || true
-        for _ in $(seq 1 20); do
+        for _ in $(seq 1 15); do
             kill -0 "$QEMU_PID" 2>/dev/null || break
             sleep 1
         done
         kill "$QEMU_PID" 2>/dev/null || true
     fi
+    docker rm -fv "$VM_CONTAINER" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
-for f in "$DISK" "$SSH_KEY" "$BUTTERPOLLO_BIN" "$SEATS_BIN" "$NIGHTJAR_CLI"; do
+for f in "$DISK" "$SSH_KEY" "$BUTTERPOLLO_BIN" "$SEATS_BIN" "$PROBE_BIN" "$NIGHTJAR_CLI"; do
     [[ -e "$f" ]] || { echo "Missing required artifact: $f" >&2; exit 1; }
 done
 
 ssh_vm() {
-    ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 \
+    ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 \
         -i "$SSH_KEY" -p "$SSH_PORT" root@127.0.0.1 "$@"
 }
 scp_vm() {
-    scp -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    scp -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
         -i "$SSH_KEY" -P "$SSH_PORT" "$@"
 }
 
 echo "=== [1/7] Booting throw-away KVM VM (4 cores, 8 GB, software VGA, SLIRP only) ==="
-qemu-system-x86_64 \
-    -enable-kvm -cpu host -smp 4 -m 8192 \
-    -vga std -display none -nographic -serial "file:$LOG_DIR/vm-qemu.log" \
-    -drive "file=$DISK,format=qcow2,if=virtio" \
-    -netdev "user,id=net0,hostfwd=tcp:127.0.0.1:${SSH_PORT}-:22,\
-hostfwd=tcp:127.0.0.1:48095-:48095,hostfwd=tcp:127.0.0.1:48100-:48100,hostfwd=tcp:127.0.0.1:48101-:48101,hostfwd=tcp:127.0.0.1:48121-:48121,\
+NETDEV="user,id=net0,hostfwd=tcp:127.0.0.1:${SSH_PORT}-:22,\
+hostfwd=tcp:127.0.0.1:48095-:48095,hostfwd=tcp:127.0.0.1:48100-:48100,hostfwd=tcp:127.0.0.1:48101-:48101,hostfwd=tcp:127.0.0.1:48102-:48102,hostfwd=tcp:127.0.0.1:48121-:48121,\
 hostfwd=udp:127.0.0.1:48109-:48109,hostfwd=udp:127.0.0.1:48110-:48110,hostfwd=udp:127.0.0.1:48111-:48111,hostfwd=udp:127.0.0.1:48113-:48113,\
-hostfwd=tcp:127.0.0.1:48195-:48195,hostfwd=tcp:127.0.0.1:48200-:48200,hostfwd=tcp:127.0.0.1:48221-:48221,\
-hostfwd=udp:127.0.0.1:48209-:48209,hostfwd=udp:127.0.0.1:48210-:48210,hostfwd=udp:127.0.0.1:48211-:48211,hostfwd=udp:127.0.0.1:48213-:48213" \
-    -device virtio-net-pci,netdev=net0 &
+hostfwd=tcp:127.0.0.1:48195-:48195,hostfwd=tcp:127.0.0.1:48200-:48200,hostfwd=tcp:127.0.0.1:48201-:48201,hostfwd=tcp:127.0.0.1:48202-:48202,hostfwd=tcp:127.0.0.1:48221-:48221,\
+hostfwd=udp:127.0.0.1:48209-:48209,hostfwd=udp:127.0.0.1:48210-:48210,hostfwd=udp:127.0.0.1:48211-:48211,hostfwd=udp:127.0.0.1:48213-:48213"
+
+if command -v qemu-system-x86_64 >/dev/null 2>&1; then
+    qemu-system-x86_64 \
+        -enable-kvm -cpu host -smp 4 -m 8192 \
+        -vga std -display none -nographic -serial "file:$LOG_DIR/vm-qemu.log" \
+        -drive "file=$DISK,format=qcow2,if=virtio" \
+        ${SEED_ISO:+-drive "file=$SEED_ISO,format=raw,if=virtio,readonly=on"} \
+        -netdev "$NETDEV" -device virtio-net-pci,netdev=net0 &
+else
+    docker rm -fv "$VM_CONTAINER" >/dev/null 2>&1 || true
+    docker run --rm --name "$VM_CONTAINER" --pull=never \
+        --network host --device /dev/kvm -v "$CACHE_DIR:/work" "$QEMU_IMAGE" \
+        qemu-system-x86_64 \
+            -enable-kvm -cpu host -smp 4 -m 8192 \
+            -vga std -display none -serial file:/work/vm-serial.log \
+            -drive file=/work/vm-disk.qcow2,format=qcow2,if=virtio \
+            -drive file=/work/seed.iso,format=raw,if=virtio,readonly=on \
+            -netdev "$NETDEV" -device virtio-net-pci,netdev=net0 >"$LOG_DIR/vm-qemu.log" 2>&1 &
+fi
 QEMU_PID=$!
 
-for _ in $(seq 1 60); do
-    ssh_vm "systemctl is-system-running --wait || true" >/dev/null 2>&1 && break
+for _ in $(seq 1 90); do
+    ssh_vm "uname -a" >/dev/null 2>&1 && break
     sleep 2
 done
-ssh_vm "uname -a; ufw status; systemctl is-active docker"
+ssh_vm "systemctl is-system-running --wait || true; ufw status | head -n 5; systemctl is-active docker"
 
 echo "=== [2/7] Snapshot BEFORE state (accounts, units, mounts, nft, rules, sysctls) ==="
 ssh_vm 'bash -euo pipefail' <<'SNAP_BEFORE'
-mkdir -p /tmp/rl-snap
+rm -rf /tmp/rl-snap && mkdir -p /tmp/rl-snap
 cut -d: -f1 /etc/passwd | sort >/tmp/rl-snap/accounts.before
-systemctl list-unit-files 'rubylight-seat*' --no-legend | sort >/tmp/rl-snap/units.before
-awk '{print $5}' /proc/self/mountinfo | grep -E 'rubylight|netns' | sort >/tmp/rl-snap/mounts.before || true
-nft list tables | sort >/tmp/rl-snap/nft.before
-ls -1 /etc/udev/rules.d /usr/share/polkit-1/rules.d | grep rubylight-seats | sort >/tmp/rl-snap/rules.before || true
+{ systemctl list-unit-files 'rubylight-seat*' --no-legend || true; } | sort >/tmp/rl-snap/units.before
+{ awk '{print $5}' /proc/self/mountinfo | grep -E 'rubylight|netns' || true; } | sort >/tmp/rl-snap/mounts.before
+{ nft list tables || true; } | sort >/tmp/rl-snap/nft.before
+{ ls -1 /etc/udev/rules.d /usr/share/polkit-1/rules.d 2>/dev/null | grep rubylight-seats || true; } | sort >/tmp/rl-snap/rules.before
 cat /proc/sys/net/ipv4/ip_forward /proc/sys/net/ipv6/conf/all/forwarding >/tmp/rl-snap/sysctls.before
 SNAP_BEFORE
 
@@ -216,10 +236,10 @@ systemctl daemon-reload
 udevadm control --reload
 
 cut -d: -f1 /etc/passwd | sort >/tmp/rl-snap/accounts.after
-systemctl list-unit-files 'rubylight-seat*' --no-legend | sort >/tmp/rl-snap/units.after
-awk '{print $5}' /proc/self/mountinfo | grep -E 'rubylight|netns' | sort >/tmp/rl-snap/mounts.after || true
-nft list tables | sort >/tmp/rl-snap/nft.after
-ls -1 /etc/udev/rules.d /usr/share/polkit-1/rules.d | grep rubylight-seats | sort >/tmp/rl-snap/rules.after || true
+{ systemctl list-unit-files 'rubylight-seat*' --no-legend || true; } | sort >/tmp/rl-snap/units.after
+{ awk '{print $5}' /proc/self/mountinfo | grep -E 'rubylight|netns' || true; } | sort >/tmp/rl-snap/mounts.after
+{ nft list tables || true; } | sort >/tmp/rl-snap/nft.after
+{ ls -1 /etc/udev/rules.d /usr/share/polkit-1/rules.d 2>/dev/null | grep rubylight-seats || true; } | sort >/tmp/rl-snap/rules.after
 cat /proc/sys/net/ipv4/ip_forward /proc/sys/net/ipv6/conf/all/forwarding >/tmp/rl-snap/sysctls.after
 
 for k in accounts units mounts nft rules sysctls; do

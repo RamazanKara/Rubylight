@@ -7390,5 +7390,14 @@
 "“{streamPreset}” is not a stream preset, so the host ignores it. Choose one.": "「{streamPreset}」はストリームのプリセットではないため、ホストは無視します。選び直してください。",
 "“{text}” is not a time of day. Enter one as HH:MM on the 24-hour clock, for example 03:00.": "「{text}」は時刻ではありません。03:00 のように、24 時間表記の HH:MM で入力してください。",
 "−100 to 100 (0 is neutral).": "−100～100（0 で調整なし）。",
-"≤ {fps} fps": "≤ {fps} FPS"
+"≤ {fps} fps": "≤ {fps} FPS",
+"Play over the internet could not reach the address directory": "インターネット経由でプレイがアドレスディレクトリに接続できませんでした",
+"The PC could not publish its address for Play over the internet, usually because the router or firewall blocks outgoing UDP traffic.": "この PC はインターネット経由でプレイ用のアドレスを公開できませんでした。通常はルーターまたはファイアウォールが送信 UDP 通信をブロックしています。",
+"Check that your router and firewall allow outgoing UDP traffic, or use Tailscale in Settings, Network on the PC.": "ルーターとファイアウォールが送信 UDP 通信を許可しているか確認するか、PC の「設定 › ネットワーク」で Tailscale を使用してください。",
+"Gamescope is not installed": "Gamescope がインストールされていません",
+"The game is set to run in a private Gamescope display, but Rubylight could not find Gamescope on this PC.": "このゲームは専用の Gamescope ディスプレイで起動する設定になっていますが、この PC に Gamescope が見つかりませんでした。",
+"Install Gamescope with your distribution's package manager, or turn off Run in a private Gamescope display on the game's page.": "ディストリビューションのパッケージマネージャーで Gamescope をインストールするか、ゲームのページで「専用の Gamescope ディスプレイで実行」をオフにしてください。",
+"This Windows has no driver for the chosen Xbox controller": "この Windows には選択した Xbox コントローラー用のドライバーがありません",
+"The chosen Xbox One or Xbox Series virtual controller needs a Windows driver that Windows Server does not include, so games cannot see the controller.": "選択した Xbox One または Xbox Series 仮想コントローラーには Windows Server に含まれていない Windows ドライバーが必要なため、ゲームからコントローラーが見えません。",
+"Choose Automatic or Xbox 360 (works without focus) under Virtual controller type in Settings, Sound & controls on the PC.": "PC の「設定 › サウンドと操作」の「仮想コントローラーの種類」で「自動」または「Xbox 360（フォーカスなしで動作）」を選んでください。"
 }

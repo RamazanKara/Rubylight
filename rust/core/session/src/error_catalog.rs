@@ -33,27 +33,51 @@ pub fn for_code(code: ErrorCode) -> Option<Explanation> {
             "This device is not paired with the PC",
             Some("Pair this device with the PC again."),
         ),
-        PermissionRequired => says("This device needs a permission", None),
-        HostControlRequired => says("Host control is off for this device", None),
-        Forbidden => says("This device is not allowed to do that", None),
+        PermissionRequired => says(
+            "This device needs a permission",
+            Some(
+                "On the PC, open Devices, choose Settings beside this device, and allow what it asked for.",
+            ),
+        ),
+        HostControlRequired => says(
+            "Host control is off for this device",
+            Some(
+                "On the PC, open Devices, choose Settings beside this device, and turn on Host control under Custom permissions.",
+            ),
+        ),
+        Forbidden => says(
+            "This device is not allowed to do that",
+            Some("Check this device's permissions under Devices on the PC."),
+        ),
         NoSession => says("No session is running", None),
         NotSessionOwner => says(
             "Another device owns this session",
             Some("Use the device that started it, or move the stream here with Continue here."),
         ),
-        SessionBusy => says("The PC is starting or stopping a stream", None),
+        SessionBusy => says(
+            "The PC is starting or stopping a stream",
+            Some("Wait a few seconds, then try again."),
+        ),
         DriverRejected => says(
             "The graphics driver refused the change",
             Some(
                 "The PC put the earlier values back. Choose another value, or update the graphics driver on the PC.",
             ),
         ),
-        TemporarilyUnavailable => says("The PC can't do this right now", None),
+        TemporarilyUnavailable => says(
+            "The PC can't do this right now",
+            Some("Wait a moment, then try again."),
+        ),
         Internal => says(
             "Something went wrong on the PC",
             Some("Try again. If it keeps failing, open Help in the Rubylight console on the PC."),
         ),
-        FileTransferDisabled => says("File transfer is off on the PC", None),
+        FileTransferDisabled => says(
+            "File transfer is off on the PC",
+            Some(
+                "Turn on File transfer in Settings on the PC, and allow it for this device under Devices.",
+            ),
+        ),
         InvalidName => says(
             "The PC refuses this file name",
             Some("Rename the file, then try again."),
@@ -70,26 +94,66 @@ pub fn for_code(code: ErrorCode) -> Option<Explanation> {
             "The PC's drive is full",
             Some("Free up space on the PC, then send the file again."),
         ),
-        NoConsoleUser => says("Nobody is signed in on the PC", None),
-        TransferBusy => says("A file transfer is already running", None),
-        UsbDisabled => says("USB forwarding is off", None),
+        NoConsoleUser => says(
+            "Nobody is signed in on the PC",
+            Some(
+                "Sign in to Windows on the PC, or start Desktop to sign in from this device, then try again.",
+            ),
+        ),
+        TransferBusy => says(
+            "A file transfer is already running",
+            Some("Wait for the current file transfer to finish, then try again."),
+        ),
+        UsbDisabled => says(
+            "USB forwarding is off",
+            Some(
+                "On the PC, open Devices, press Set up for USB devices, and allow them for this device.",
+            ),
+        ),
         UsbLimit => says(
             "The PC forwards as many USB devices as it allows",
             Some("Detach a USB device you no longer use, then try again."),
         ),
-        FoldersDisabled => says("No folders are shared", None),
-        FolderUnreadable => says("Windows blocks this folder", None),
+        FoldersDisabled => says(
+            "No folders are shared",
+            Some(
+                "Add a shared folder under Shared folders in Settings, Network on the PC, then allow it for this device under Devices.",
+            ),
+        ),
+        FolderUnreadable => says(
+            "Windows blocks this folder",
+            Some(
+                "Choose another folder, or check that your Windows account can read it on the PC.",
+            ),
+        ),
         CoopRefused => says("This co-op game can't be joined", None),
         HostInUse => says(
             "The PC is in use",
             Some("Wait until it is free, or end the other stream on its device, then try again."),
         ),
-        TokenExpired => says("The confirmation expired", None),
+        TokenExpired => says(
+            "The confirmation expired",
+            Some("Start the action again and confirm it right away."),
+        ),
         UpdateUnavailable => says("The update can't be installed", None),
-        WrongPin => says("The PIN does not match", None),
-        PairingUnconfirmed => says("The new device did not finish pairing", None),
-        PairingEnded => says("Too many wrong PINs", None),
-        PairingCooldown => says("A wrong PIN just came from this device", None),
+        WrongPin => says(
+            "The PIN does not match",
+            Some("Check the PIN shown on the device and enter it again."),
+        ),
+        PairingUnconfirmed => says(
+            "The new device did not finish pairing",
+            Some(
+                "Try pairing the device again, keeping the app open on the device until it finishes.",
+            ),
+        ),
+        PairingEnded => says(
+            "Too many wrong PINs",
+            Some("Start pairing again from the device."),
+        ),
+        PairingCooldown => says(
+            "A wrong PIN just came from this device",
+            Some("Wait a moment, then check the PIN and try again."),
+        ),
         // The message names the reason (the feature is off, the disk is full, ...).
         DvrRefused => says("Instant Replay can't do that right now", None),
         RevisionConflict => says(

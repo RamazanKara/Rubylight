@@ -28,7 +28,7 @@ INPUTS = (SERVICE, 'rust/core/src/update_recovery.rs', 'rust/core/src/update_fil
           'rust/core/src/state/file.rs', 'rust/assets/version_info.rs', 'rust/assets/butterpollo.ico')
 # The only Cargo configuration in the repository's .cargo/config.toml that the
 # service's build may meet: settings build.ps1 overrides.
-OVERRIDDEN_CONFIG = {('target', 'x86_64-pc-windows-gnu', 'linker')}
+OVERRIDDEN_CONFIG = {('target', 'x86_64-pc-windows-gnu', 'linker'), ('target', 'x86_64-pc-windows-gnu', 'rustflags')}
 
 
 def config_keys(text):

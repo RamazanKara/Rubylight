@@ -99,6 +99,7 @@ main() {
 	image=
 	[ ! -e /run/ostree-booted ] || image=image
 	case "$image $(. /etc/os-release && echo "${ID:-} ${ID_LIKE:-}") " in
+	*' nixos '*) stop "On NixOS, install Rubylight with its flake instead of this script. See $repository/blob/main/docs/linux-nixos.md" ;;
 	*' steamos '*) format=pkg.tar.zst manager=home ;;
 	image*) format=rpm manager=rpm-ostree ;;
 	*' debian '* | *' ubuntu '*) format=deb manager=apt ;;
@@ -157,7 +158,12 @@ main() {
 		packages $root pacman -U --noconfirm ||
 			stop "pacman did not install it. If it couldn't find some files, update the system with sudo pacman -Syu and run this again."
 		;;
-	dnf) packages $root dnf install -y ;;
+	dnf)
+		packages $root dnf install -y
+		if ! rpm -q mesa-va-drivers-freeworld >/dev/null 2>&1; then
+			printf '\nNote: Fedora leaves H.264 and HEVC hardware encoding out of its default Mesa package.\nFor AMD hardware encoding, install mesa-va-drivers-freeworld from RPM Fusion: %s/blob/main/docs/linux-install.md\n' "$repository"
+		fi
+		;;
 	zypper) packages $root zypper --non-interactive install --allow-unsigned-rpm ;;
 	rpm-ostree)
 		image_packages

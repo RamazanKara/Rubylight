@@ -305,8 +305,7 @@ impl Settings {
                 vec![]
             }
         };
-        let emulators_and_itch =
-            config.boolean(EMULATORS_AND_ITCH_KEY, cfg!(target_os = "linux"));
+        let emulators_and_itch = config.boolean(EMULATORS_AND_ITCH_KEY, cfg!(target_os = "linux"));
         let mut sources: BTreeMap<Source, Options> = SYNCED
             .into_iter()
             .map(|source| (source, Options::from_config(config, source)))

@@ -262,7 +262,8 @@ mod tests {
                  INSERT INTO games VALUES (9, 'Legacy', 'legacy', 'wine', 1);",
             )
             .unwrap();
-        let (games, warning) = read_db(&file, dir.path(), None, &test_client(), "flatpak:").unwrap();
+        let (games, warning) =
+            read_db(&file, dir.path(), None, &test_client(), "flatpak:").unwrap();
         assert!(warning.is_none());
         assert_eq!(games.len(), 1);
         assert_eq!(games[0].id, "lutris:flatpak:9");

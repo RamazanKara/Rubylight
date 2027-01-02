@@ -43,7 +43,11 @@ pub(super) fn entry_app_id(
     entry: &std::collections::BTreeMap<&str, &str>,
     exec_words: &[String],
 ) -> Option<String> {
-    if let Some(id) = entry.get("X-Flatpak").map(|s| s.trim()).filter(|s| plain(s)) {
+    if let Some(id) = entry
+        .get("X-Flatpak")
+        .map(|s| s.trim())
+        .filter(|s| plain(s))
+    {
         return Some(id.to_owned());
     }
     let mut iter = exec_words.iter().skip(1);

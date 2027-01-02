@@ -54,7 +54,9 @@ pub const EMULATORS: &[EmulatorSpec] = &[
         name: "Dolphin",
         format: ConfigFormat::DolphinIni,
         config_rel: "Config/Dolphin.ini",
-        extensions: &[".iso", ".gcm", ".rvz", ".wbfs", ".wad", ".ciso", ".gcz", ".dol"],
+        extensions: &[
+            ".iso", ".gcm", ".rvz", ".wbfs", ".wad", ".ciso", ".gcz", ".dol",
+        ],
         cover_dirs: &["Cache/GameCovers"],
         launch_prefix: &["-b", "-e"],
         flatpak_id: "org.DolphinEmu.dolphin-emu",
@@ -282,7 +284,9 @@ fn parse_rpcs3_yaml(text: &str) -> ParsedConfig {
         let path_str = value.trim().trim_matches(['"', '\'']);
         if id.is_empty()
             || path_str.is_empty()
-            || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
         {
             continue;
         }
@@ -310,10 +314,8 @@ struct CemuGamePaths {
 }
 
 fn parse_cemu_xml(text: &str) -> ParsedConfig {
-    let settings: CemuSettings =
-        quick_xml::de::from_str(text.trim_start_matches('\u{feff}')).unwrap_or(CemuSettings {
-            game_paths: None,
-        });
+    let settings: CemuSettings = quick_xml::de::from_str(text.trim_start_matches('\u{feff}'))
+        .unwrap_or(CemuSettings { game_paths: None });
     let folders = settings
         .game_paths
         .into_iter()
@@ -383,13 +385,18 @@ pub fn parse_cemu_meta_title(text: &str) -> Option<String> {
         .find(|s| !s.is_empty())
 }
 
-fn find_local_cover(config_dir: &Path, spec: &EmulatorSpec, game_path: &Path, key: Option<&str>) -> Option<PathBuf> {
+fn find_local_cover(
+    config_dir: &Path,
+    spec: &EmulatorSpec,
+    game_path: &Path,
+    key: Option<&str>,
+) -> Option<PathBuf> {
     if let Some(parent) = game_path.parent() {
         let stem = game_path.file_stem().map(|s| s.to_string_lossy());
         if let Some(stem) = stem
-            && let Some(found) = COVER_EXTS
-                .iter()
-                .find_map(|ext| paths::checked_file_within(&parent.join(format!("{stem}.{ext}")), &[parent]))
+            && let Some(found) = COVER_EXTS.iter().find_map(|ext| {
+                paths::checked_file_within(&parent.join(format!("{stem}.{ext}")), &[parent])
+            })
         {
             return Some(found);
         }
@@ -401,17 +408,21 @@ fn find_local_cover(config_dir: &Path, spec: &EmulatorSpec, game_path: &Path, ke
             }
         }
     }
-    let stem = game_path.file_stem().map(|s| s.to_string_lossy().into_owned());
+    let stem = game_path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned());
     for dir_rel in spec.cover_dirs {
         let dir = config_dir.join(dir_rel);
         for candidate_stem in [key, stem.as_deref()].into_iter().flatten() {
-            if candidate_stem.is_empty() || candidate_stem.contains(['/', '\\', '\0']) || candidate_stem == ".." {
+            if candidate_stem.is_empty()
+                || candidate_stem.contains(['/', '\\', '\0'])
+                || candidate_stem == ".."
+            {
                 continue;
             }
-            if let Some(found) = COVER_EXTS
-                .iter()
-                .find_map(|ext| paths::checked_file_within(&dir.join(format!("{candidate_stem}.{ext}")), &[&dir]))
-            {
+            if let Some(found) = COVER_EXTS.iter().find_map(|ext| {
+                paths::checked_file_within(&dir.join(format!("{candidate_stem}.{ext}")), &[&dir])
+            }) {
                 return Some(found);
             }
         }
@@ -419,7 +430,12 @@ fn find_local_cover(config_dir: &Path, spec: &EmulatorSpec, game_path: &Path, ke
     None
 }
 
-fn build_launch(spec: &EmulatorSpec, exe: Option<&Path>, flatpak_bin: Option<&Path>, target: &Path) -> Option<Launch> {
+fn build_launch(
+    spec: &EmulatorSpec,
+    exe: Option<&Path>,
+    flatpak_bin: Option<&Path>,
+    target: &Path,
+) -> Option<Launch> {
     let target_arg = quote_arg(&target.to_string_lossy());
     if let Some(exe) = exe {
         let mut words: Vec<String> = spec.launch_prefix.iter().map(|s| (*s).to_owned()).collect();
@@ -727,7 +743,14 @@ mod tests {
                 std::fs::canonicalize(ps3_game.join("ICON0.PNG")).unwrap()
             ))
         );
-        assert!(games[0].launch.as_ref().unwrap().command().contains("--no-gui"));
+        assert!(
+            games[0]
+                .launch
+                .as_ref()
+                .unwrap()
+                .command()
+                .contains("--no-gui")
+        );
 
         let cemu_dir = dir.path().join("cemu");
         let wiiu_code = dir.path().join("wiiu/game/code");
@@ -755,7 +778,14 @@ mod tests {
         assert!(errors.is_empty());
         assert_eq!(games.len(), 1);
         assert_eq!(games[0].name, "Sky Island Adventure");
-        assert!(games[0].launch.as_ref().unwrap().command().contains("-f -g"));
+        assert!(
+            games[0]
+                .launch
+                .as_ref()
+                .unwrap()
+                .command()
+                .contains("-f -g")
+        );
     }
 
     #[test]
@@ -767,7 +797,10 @@ mod tests {
         std::fs::create_dir_all(&roms).unwrap();
         std::fs::write(
             cfg.join("Config/Dolphin.ini"),
-            format!("[General]\nISOPath0 = {}\nRecursiveISOPaths = false\n", roms.display()),
+            format!(
+                "[General]\nISOPath0 = {}\nRecursiveISOPaths = false\n",
+                roms.display()
+            ),
         )
         .unwrap();
         for i in 0..20_000 {

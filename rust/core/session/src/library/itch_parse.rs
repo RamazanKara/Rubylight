@@ -194,9 +194,12 @@ pub fn build_itch_game(row: ItchRow<'_>, key: &str, has_client: bool) -> Option<
     {
         return None;
     }
-    let install_dir = if !row.custom_dir.is_empty() && paths::is_safe_abs_path(Path::new(row.custom_dir)) {
+    let install_dir = if !row.custom_dir.is_empty()
+        && paths::is_safe_abs_path(Path::new(row.custom_dir))
+    {
         PathBuf::from(row.custom_dir)
-    } else if paths::is_safe_abs_path(Path::new(row.install_root)) && plain_segment(row.folder_name) {
+    } else if paths::is_safe_abs_path(Path::new(row.install_root)) && plain_segment(row.folder_name)
+    {
         let joined = Path::new(row.install_root).join(row.folder_name);
         if !paths::is_safe_abs_path(&joined) {
             return None;

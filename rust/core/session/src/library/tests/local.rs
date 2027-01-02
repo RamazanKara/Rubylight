@@ -15,10 +15,8 @@ fn emulators_and_itch_switch_respects_platform_default_and_explicit_override() {
         cfg!(target_os = "linux")
     );
     let off = Settings::from_config(
-        &butterpollo_config::config::Config::parse(
-            "library_emulators_and_itch_enabled = false\n",
-        )
-        .unwrap(),
+        &butterpollo_config::config::Config::parse("library_emulators_and_itch_enabled = false\n")
+            .unwrap(),
     );
     assert!(!off.emulators_and_itch);
     assert!(!off.enabled(Source::Emulator));

@@ -51,7 +51,9 @@ struct WinSqlite {
     exec: unsafe extern "C" fn(
         *mut c_void,
         *const c_char,
-        Option<unsafe extern "C" fn(*mut c_void, c_int, *mut *mut c_char, *mut *mut c_char) -> c_int>,
+        Option<
+            unsafe extern "C" fn(*mut c_void, c_int, *mut *mut c_char, *mut *mut c_char) -> c_int,
+        >,
         *mut c_void,
         *mut *mut c_char,
     ) -> c_int,
@@ -192,7 +194,10 @@ fn find_itch_client() -> bool {
 }
 
 fn read_db(file: &Path, has_client: bool) -> Result<(Vec<Game>, Option<String>)> {
-    ensure!(paths::is_safe_abs_path(file), "Invalid itch.io library path");
+    ensure!(
+        paths::is_safe_abs_path(file),
+        "Invalid itch.io library path"
+    );
     let meta = std::fs::symlink_metadata(file)?;
     ensure!(
         meta.is_file() && !meta.file_type().is_symlink() && meta.len() <= MAX_DB_BYTES,
@@ -215,7 +220,10 @@ fn read_db(file: &Path, has_client: bool) -> Result<(Vec<Game>, Option<String>)>
         ptr: raw_db,
         _deadline: None,
     };
-    ensure!(rc == SQLITE_OK && !db.ptr.is_null(), "Could not open butler.db");
+    ensure!(
+        rc == SQLITE_OK && !db.ptr.is_null(),
+        "Could not open butler.db"
+    );
     let mut deadline = Box::new(Instant::now() + QUERY_TIMEOUT);
     let deadline_ptr: *mut c_void = (&mut *deadline as *mut Instant).cast();
     let pragma = CString::new("PRAGMA trusted_schema = OFF;")?;
@@ -223,9 +231,20 @@ fn read_db(file: &Path, has_client: bool) -> Result<(Vec<Game>, Option<String>)>
     unsafe {
         (api.busy_timeout)(db.ptr, 100);
         (api.limit)(db.ptr, SQLITE_LIMIT_LENGTH, 16 * 1024 * 1024);
-        let pragma_rc = (api.exec)(db.ptr, pragma.as_ptr(), None, ptr::null_mut(), ptr::null_mut());
+        let pragma_rc = (api.exec)(
+            db.ptr,
+            pragma.as_ptr(),
+            None,
+            ptr::null_mut(),
+            ptr::null_mut(),
+        );
         ensure!(pragma_rc == SQLITE_OK, "Could not disable trusted_schema");
-        (api.progress_handler)(db.ptr, PROGRESS_STEP_OPS, Some(progress_deadline), deadline_ptr);
+        (api.progress_handler)(
+            db.ptr,
+            PROGRESS_STEP_OPS,
+            Some(progress_deadline),
+            deadline_ptr,
+        );
     }
     db._deadline = Some(deadline);
 
@@ -270,7 +289,10 @@ fn read_db(file: &Path, has_client: bool) -> Result<(Vec<Game>, Option<String>)>
         api: &api,
         ptr: raw_stmt,
     };
-    ensure!(rc == SQLITE_OK && !stmt.ptr.is_null(), "Invalid itch.io query");
+    ensure!(
+        rc == SQLITE_OK && !stmt.ptr.is_null(),
+        "Invalid itch.io query"
+    );
 
     let mut games = Vec::new();
     let mut truncated = None;
@@ -370,8 +392,14 @@ mod tests {
         let past = Instant::now() - Duration::from_secs(1);
         // SAFETY: both `Instant` values stay live on this stack frame.
         unsafe {
-            assert_eq!(progress_deadline((&future as *const Instant).cast_mut().cast()), 0);
-            assert_eq!(progress_deadline((&past as *const Instant).cast_mut().cast()), 1);
+            assert_eq!(
+                progress_deadline((&future as *const Instant).cast_mut().cast()),
+                0
+            );
+            assert_eq!(
+                progress_deadline((&past as *const Instant).cast_mut().cast()),
+                1
+            );
             assert_eq!(progress_deadline(ptr::null_mut()), 0);
         }
     }

@@ -292,7 +292,13 @@ mod dedup_tests {
     use serde_json::json;
     use std::path::Path;
 
-    fn emu_entry(rom: &Path, program: &str, cover: Option<&str>, mins: Option<u64>, ts: Option<u64>) -> Game {
+    fn emu_entry(
+        rom: &Path,
+        program: &str,
+        cover: Option<&str>,
+        mins: Option<u64>,
+        ts: Option<u64>,
+    ) -> Game {
         let mut g = Game::new(
             Source::Emulator,
             super::super::paths::canonical_rom_id(rom),
@@ -311,8 +317,20 @@ mod dedup_tests {
 
     #[test]
     fn two_roms_in_one_folder_stay_separately_importable() {
-        let a = emu_entry(Path::new("/roms/snes/Alpha.sfc"), "/usr/bin/retroarch", None, None, None);
-        let b = emu_entry(Path::new("/roms/snes/Beta.sfc"), "/usr/bin/retroarch", None, None, None);
+        let a = emu_entry(
+            Path::new("/roms/snes/Alpha.sfc"),
+            "/usr/bin/retroarch",
+            None,
+            None,
+            None,
+        );
+        let b = emu_entry(
+            Path::new("/roms/snes/Beta.sfc"),
+            "/usr/bin/retroarch",
+            None,
+            None,
+            None,
+        );
         let games = finish(vec![a, b]);
         let mut apps = Vec::new();
         let r1 = import(
@@ -339,9 +357,21 @@ mod dedup_tests {
     #[test]
     fn same_rom_from_three_programs_has_stable_id_in_every_order() {
         let rom = Path::new("/roms/gc/Orbit.rvz");
-        let a = emu_entry(rom, "/usr/bin/retroarch", Some("/thumbs/Orbit.png"), None, None);
+        let a = emu_entry(
+            rom,
+            "/usr/bin/retroarch",
+            Some("/thumbs/Orbit.png"),
+            None,
+            None,
+        );
         let b = emu_entry(rom, "/usr/bin/es-de", None, Some(95), Some(1_700_000_000));
-        let c = emu_entry(rom, "/usr/bin/dolphin-emu", None, Some(120), Some(1_800_000_000));
+        let c = emu_entry(
+            rom,
+            "/usr/bin/dolphin-emu",
+            None,
+            Some(120),
+            Some(1_800_000_000),
+        );
         let orders = [
             [0, 1, 2],
             [0, 2, 1],
@@ -388,12 +418,21 @@ mod dedup_tests {
                 arguments: String::new(),
             }),
         );
-        let emu = emu_entry(rom, "/usr/bin/retroarch", Some("/thumbs/Doom.png"), Some(42), None);
+        let emu = emu_entry(
+            rom,
+            "/usr/bin/retroarch",
+            Some("/thumbs/Doom.png"),
+            Some(42),
+            None,
+        );
         let finished = finish(vec![emu, profile]);
         assert_eq!(finished.len(), 1);
         assert_eq!(finished[0].source, Source::Rom);
         assert!(finished[0].id.starts_with("snes:"));
-        assert_eq!(finished[0].cover.as_deref(), Some(Path::new("/thumbs/Doom.png")));
+        assert_eq!(
+            finished[0].cover.as_deref(),
+            Some(Path::new("/thumbs/Doom.png"))
+        );
         assert_eq!(finished[0].playtime_minutes, Some(42));
 
         let steam_doom = json!({
@@ -403,7 +442,13 @@ mod dedup_tests {
             "launcher-source": "steam",
             "launcher-id": "2280",
         });
-        let standalone = emu_entry(Path::new("/roms/psx/Doom.chd"), "/usr/bin/duckstation", None, None, None);
+        let standalone = emu_entry(
+            Path::new("/roms/psx/Doom.chd"),
+            "/usr/bin/duckstation",
+            None,
+            None,
+            None,
+        );
         assert!(!standalone.matches(&steam_doom));
         let mut apps = vec![steam_doom];
         let res = import(
@@ -426,7 +471,13 @@ mod dedup_tests {
             Path::new("/games/StoreGame"),
             None,
         );
-        let mut rom = emu_entry(Path::new("/games/Rom.iso"), "/usr/bin/dolphin-emu", None, None, None);
+        let mut rom = emu_entry(
+            Path::new("/games/Rom.iso"),
+            "/usr/bin/dolphin-emu",
+            None,
+            None,
+            None,
+        );
         rom.install_dir = "/games".into();
         let finished = finish(vec![steam, rom]);
         assert_eq!(finished.len(), 2);

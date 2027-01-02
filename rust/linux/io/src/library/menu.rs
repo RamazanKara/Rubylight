@@ -37,10 +37,9 @@ pub(super) fn discover_user(games: &mut Vec<Game>, errors: &mut Vec<String>) {
 /// (handled by `flatpak.rs`) and games Steam, Heroic, Lutris, Bottles or itch.io list themselves.
 pub(super) fn discover_system(games: &mut Vec<Game>, errors: &mut Vec<String>) {
     let system = std::env::var_os("XDG_DATA_DIRS").filter(|dirs| !dirs.is_empty());
-    let mut roots: Vec<PathBuf> = std::env::split_paths(
-        &system.unwrap_or_else(|| "/usr/local/share:/usr/share".into()),
-    )
-    .collect();
+    let mut roots: Vec<PathBuf> =
+        std::env::split_paths(&system.unwrap_or_else(|| "/usr/local/share:/usr/share".into()))
+            .collect();
     roots.push(PathBuf::from("/var/lib/snapd/desktop"));
     discover_roots(&roots, games, errors);
 }

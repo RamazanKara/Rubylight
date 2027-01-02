@@ -19,7 +19,9 @@ fn parse_timestamp(value: ValueRef<'_>) -> Option<u64> {
     match value {
         ValueRef::Integer(ts) => (ts > 0).then_some(ts as u64),
         ValueRef::Real(ts) if ts.is_finite() && ts > 0.0 && ts < 1e12 => Some(ts as u64),
-        ValueRef::Text(bytes) => std::str::from_utf8(bytes).ok().and_then(parse_timestamp_str),
+        ValueRef::Text(bytes) => std::str::from_utf8(bytes)
+            .ok()
+            .and_then(parse_timestamp_str),
         _ => None,
     }
 }
@@ -201,7 +203,10 @@ mod tests {
 
         let sql = SAMPLE_SQL.replace("__INSTALL_ROOT__", root.to_str().unwrap());
         let file = dir.path().join("butler.db");
-        Connection::open(&file).unwrap().execute_batch(&sql).unwrap();
+        Connection::open(&file)
+            .unwrap()
+            .execute_batch(&sql)
+            .unwrap();
 
         let (games, warning) = read_db(&file, Some(&test_client()), "").unwrap();
         assert!(warning.is_none());
@@ -288,7 +293,8 @@ mod tests {
             .unwrap();
         for i in 1..=10_005_i64 {
             g.execute((i, format!("Itch {i}"))).unwrap();
-            c.execute((format!("c-{i}"), i, format!("dir-{i}"))).unwrap();
+            c.execute((format!("c-{i}"), i, format!("dir-{i}")))
+                .unwrap();
         }
         drop(g);
         drop(c);

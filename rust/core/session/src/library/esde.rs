@@ -283,14 +283,20 @@ mod tests {
         std::fs::write(dir.path().join("Pixel Runner.sfc"), b"rom").unwrap();
         std::fs::write(dir.path().join("Hidden Demo.sfc"), b"rom").unwrap();
 
-        let (games, truncated) =
-            parse_gamelist(SAMPLE_XML.as_bytes(), "snes", dir.path(), None, 100, |_, _| {
+        let (games, truncated) = parse_gamelist(
+            SAMPLE_XML.as_bytes(),
+            "snes",
+            dir.path(),
+            None,
+            100,
+            |_, _| {
                 Some(Launch::Program {
                     program: "/usr/bin/retroarch".into(),
                     arguments: String::new(),
                 })
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         assert!(!truncated);
         assert_eq!(games.len(), 2);
 
@@ -300,7 +306,9 @@ mod tests {
         assert_eq!(games[0].name, "Chrono Sample");
         assert_eq!(
             games[0].cover,
-            Some(paths::clean_canonical(std::fs::canonicalize(&cover1).unwrap()))
+            Some(paths::clean_canonical(
+                std::fs::canonicalize(&cover1).unwrap()
+            ))
         );
         assert_eq!(games[0].playtime_minutes, Some(61));
         assert_eq!(games[0].last_played, Some(1_798_749_000));
@@ -308,7 +316,9 @@ mod tests {
         assert_eq!(games[1].name, "Pixel Runner");
         assert_eq!(
             games[1].cover,
-            Some(paths::clean_canonical(std::fs::canonicalize(&cover2).unwrap()))
+            Some(paths::clean_canonical(
+                std::fs::canonicalize(&cover2).unwrap()
+            ))
         );
         assert_eq!(games[1].playtime_minutes, Some(2));
         assert_eq!(games[1].last_played, Some(1_794_734_100));
@@ -331,21 +341,35 @@ mod tests {
             r#"<gameList><game><path>./Pixel Runner.sfc</path><name>Pixel Runner</name><image>{}</image></game></gameList>"#,
             outside.display()
         );
-        let (games, _) =
-            parse_gamelist(xml.as_bytes(), "snes", &rom_dir, Some(&media), 10, |_, _| None)
-                .unwrap();
+        let (games, _) = parse_gamelist(
+            xml.as_bytes(),
+            "snes",
+            &rom_dir,
+            Some(&media),
+            10,
+            |_, _| None,
+        )
+        .unwrap();
         assert_eq!(games.len(), 1);
         assert_eq!(
             games[0].cover,
-            Some(paths::clean_canonical(std::fs::canonicalize(&cover).unwrap()))
+            Some(paths::clean_canonical(
+                std::fs::canonicalize(&cover).unwrap()
+            ))
         );
         let no_media_xml = format!(
             r#"<gameList><game><path>./Pixel Runner.sfc</path><name>Pixel Runner</name><image>{}</image></game></gameList>"#,
             outside.display()
         );
-        let (games, _) =
-            parse_gamelist(no_media_xml.as_bytes(), "snes", &rom_dir, None, 10, |_, _| None)
-                .unwrap();
+        let (games, _) = parse_gamelist(
+            no_media_xml.as_bytes(),
+            "snes",
+            &rom_dir,
+            None,
+            10,
+            |_, _| None,
+        )
+        .unwrap();
         assert_eq!(games[0].cover, None);
     }
 }

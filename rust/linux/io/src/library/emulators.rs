@@ -80,11 +80,7 @@ fn config_dirs_for(home: &Path, spec: &EmulatorSpec) -> Vec<PathBuf> {
     dirs.into_iter().filter(|d| d.is_dir()).collect()
 }
 
-fn esde_launch(
-    system: &str,
-    rom_path: &Path,
-    appimage_dirs: &[PathBuf],
-) -> Option<Launch> {
+fn esde_launch(system: &str, rom_path: &Path, appimage_dirs: &[PathBuf]) -> Option<Launch> {
     let emu_id = match system.to_ascii_lowercase().as_str() {
         "gc" | "gamecube" | "wii" => "dolphin",
         "ps2" => "pcsx2",
@@ -148,9 +144,12 @@ pub(super) fn discover(games: &mut Vec<Game>, errors: &mut Vec<String>) {
         retro_native.join("playlists"),
         retro_flatpak.join("playlists"),
     ];
-    let thumbs = [retro_native.join("thumbnails"), retro_flatpak.join("thumbnails")]
-        .into_iter()
-        .find(|d| d.is_dir());
+    let thumbs = [
+        retro_native.join("thumbnails"),
+        retro_flatpak.join("thumbnails"),
+    ]
+    .into_iter()
+    .find(|d| d.is_dir());
     retroarch::scan_playlists(
         &playlist_dirs,
         retro_exe.as_deref(),

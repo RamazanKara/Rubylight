@@ -85,6 +85,15 @@ impl Arrivals {
         report
     }
 
+    pub fn start_sound(&mut self, audio: TrackState) -> &mut Feedback {
+        let report = &mut self.report;
+        report.entries.clear();
+        report.missing.clear();
+        report.tracks.clear();
+        report.tracks.push(audio);
+        report
+    }
+
     pub fn write(&mut self, now: u64, out: &mut Vec<u8>) -> u8 {
         let report = &mut self.report;
         let room = ((FIRST_DATAGRAM - MIN_DATAGRAM - report.encoded_len()) / 2).min(MAX_ENTRIES);

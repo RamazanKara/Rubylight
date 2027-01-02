@@ -218,6 +218,7 @@ pub(super) fn prepare(
             monitor,
             display,
             scale_percent,
+            render_scale_percent,
         } = &p.source
         else {
             unreachable!()
@@ -229,11 +230,18 @@ pub(super) fn prepare(
                     Display::Physical => HostDisplay::Physical,
                     Display::Extended => HostDisplay::Virtual(Arrangement::Extended),
                     Display::Exclusive => HostDisplay::Virtual(Arrangement::Exclusive),
+                    Display::ExtendedPrimary => HostDisplay::Virtual(Arrangement::Primary),
+                    Display::ExtendedPrimaryIsolated => {
+                        HostDisplay::Virtual(Arrangement::PrimaryIsolated)
+                    }
+                    Display::ExtendedIsolated => HostDisplay::Virtual(Arrangement::Isolated),
                 })
             }),
             scale: scale_percent.map(|percent| DisplayScale::parse(percent.to_string())),
+            render_scale: render_scale_percent.map(i64::from),
             ..Default::default()
         };
+        r.scale_factor = render_scale_percent.map(|percent| percent.to_string());
         r.mode = Some(format!(
             "{}x{}x{}.{:03}",
             p.width,
@@ -275,5 +283,147 @@ pub(crate) fn apply(plan: &mut Plan, n: &Negotiated) {
         };
         p.bitrate_kbps = n.bitrate_kbps;
         p.invalidation = n.references != 1 && n.codec != 3;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rubylight_native::wire::hello::CodecOffer;
+    use rubylight_native_api::stream::Sound;
+
+    fn sample_hello() -> ClientHello {
+        ClientHello {
+            role: role::PLAY,
+            picture_tracks: 1,
+            sound_tracks: 1,
+            kinds: vec![kind::PICTURE, kind::PARITY, kind::SOUND],
+            codecs: vec![CodecOffer {
+                codec: codec::H264,
+                width: 1920,
+                height: 1080,
+                rate: 124_416,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn extended_display_modes_map_to_virtual_arrangements() {
+        let hello = sample_hello();
+        for (display, wire, expected) in [
+            (
+                Display::ExtendedPrimary,
+                "\"extended_primary\"",
+                Arrangement::Primary,
+            ),
+            (
+                Display::ExtendedPrimaryIsolated,
+                "\"extended_primary_isolated\"",
+                Arrangement::PrimaryIsolated,
+            ),
+            (
+                Display::ExtendedIsolated,
+                "\"extended_isolated\"",
+                Arrangement::Isolated,
+            ),
+        ] {
+            assert_eq!(serde_json::to_string(&display).unwrap(), wire);
+            assert_eq!(serde_json::from_str::<Display>(wire).unwrap(), display);
+            let launch = Launch {
+                app_id: 1,
+                plan: Plan {
+                    pictures: vec![Picture {
+                        id: 1,
+                        source: PictureSource::Display {
+                            monitor: None,
+                            display: Some(display),
+                            scale_percent: None,
+                            render_scale_percent: None,
+                        },
+                        width: 1280,
+                        height: 720,
+                        rate_millihz: 60_000,
+                        bitrate_kbps: 10_000,
+                        codec: codec::H264,
+                        bits: 8,
+                        chroma: chroma::YUV420,
+                        ..Default::default()
+                    }],
+                    sounds: vec![Sound {
+                        id: 2,
+                        source: SoundSource::Mix,
+                        codec: audio_ext::CODEC_OPUS,
+                        channels: 2,
+                        packet_ms: 5,
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let (request, _) = prepare(&hello, &launch).ok().unwrap();
+            assert_eq!(
+                request.display.host,
+                Some(Ok(HostDisplay::Virtual(expected)))
+            );
+        }
+    }
+
+    #[test]
+    fn virtual_display_render_scale_sets_render_scale_beside_dpi() {
+        let hello = sample_hello();
+        let source = PictureSource::Display {
+            monitor: None,
+            display: Some(Display::Extended),
+            scale_percent: Some(175),
+            render_scale_percent: Some(150),
+        };
+        let wire = serde_json::to_string(&source).unwrap();
+        assert!(wire.contains("\"scale_percent\":175"));
+        assert!(wire.contains("\"render_scale_percent\":150"));
+        assert_eq!(
+            serde_json::from_str::<PictureSource>(&wire).unwrap(),
+            source
+        );
+
+        let unscaled = serde_json::to_string(&PictureSource::default()).unwrap();
+        assert!(!unscaled.contains("render_scale_percent"));
+
+        let launch = Launch {
+            app_id: 1,
+            plan: Plan {
+                pictures: vec![Picture {
+                    id: 1,
+                    source,
+                    width: 1280,
+                    height: 720,
+                    rate_millihz: 60_000,
+                    bitrate_kbps: 10_000,
+                    codec: codec::H264,
+                    bits: 8,
+                    chroma: chroma::YUV420,
+                    ..Default::default()
+                }],
+                sounds: vec![Sound {
+                    id: 2,
+                    source: SoundSource::Mix,
+                    codec: audio_ext::CODEC_OPUS,
+                    channels: 2,
+                    packet_ms: 5,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let (request, _) = prepare(&hello, &launch).ok().unwrap();
+        assert_eq!(request.display.render_scale, Some(150));
+        assert_eq!(request.scale_factor.as_deref(), Some("150"));
+        assert_eq!(
+            request.display.scale,
+            Some(DisplayScale::parse("175".into()))
+        );
     }
 }

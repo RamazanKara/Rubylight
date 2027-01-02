@@ -155,6 +155,16 @@ impl Session {
                         .ok_or_else(crate::connect::stream::unavailable)?;
                     parts.outcome = Some(outcome);
                     native_input::Source::Microphone(play)
+                } else if play.speakers_only() {
+                    let (play, audio, outcome) = play.start_speakers(
+                        config,
+                        audio,
+                        parts.shared.clone(),
+                        parts.audio_shared.clone(),
+                    )?;
+                    parts.outcome = Some(outcome);
+                    parts.audio = Some(audio);
+                    native_input::Source::Speakers(play)
                 } else {
                     let started = play.start_media(
                         config,

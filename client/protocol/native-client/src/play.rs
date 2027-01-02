@@ -63,6 +63,10 @@ pub enum Failure {
     Stale,
 }
 
+pub(crate) fn speakers_only_plan(plan: &Plan) -> bool {
+    plan.pictures.is_empty() && !plan.microphone && plan.sounds.len() == 1
+}
+
 fn offer(plan: &Plan) -> Result<ClientHello, Failure> {
     if microphone::only(plan) {
         let (ciphers, fastest) = rubylight_wire::native_media::ciphers();
@@ -72,6 +76,18 @@ fn offer(plan: &Plan) -> Result<ClientHello, Failure> {
             ciphers,
             fastest,
             kinds: vec![kind::CLOCK, kind::FEEDBACK, kind::PATH],
+            ..Default::default()
+        });
+    }
+    if speakers_only_plan(plan) {
+        let (ciphers, fastest) = rubylight_wire::native_media::ciphers();
+        return Ok(ClientHello {
+            version: wire::VERSION,
+            role: role::SPEAKERS,
+            ciphers,
+            fastest,
+            sound_tracks: 1,
+            kinds: vec![kind::SOUND, kind::CLOCK, kind::FEEDBACK, kind::PATH],
             ..Default::default()
         });
     }
@@ -241,6 +257,27 @@ fn validate(
         }
         return Ok(answer);
     }
+    if speakers_only_plan(desired) {
+        let ([s], [audio], [mix]) = (
+            &answer.plan.sounds[..],
+            &answer.tracks.sounds[..],
+            &desired.sounds[..],
+        ) else {
+            return Err(Failure::Invalid);
+        };
+        if !answer.plan.pictures.is_empty()
+            || !answer.tracks.pictures.is_empty()
+            || answer.plan.microphone
+            || answer.tracks.microphone.is_some()
+            || audio.entry != s.id
+            || s.id != mix.id
+            || audio.track.id == 0
+            || s != mix
+        {
+            return Err(Failure::Invalid);
+        }
+        return Ok(answer);
+    }
     let ([p], [s], [video], [audio]) = (
         &answer.plan.pictures[..],
         &answer.plan.sounds[..],
@@ -299,7 +336,9 @@ impl Active {
         let mut answer = self.answer.clone();
         if let Some((revision, kbps)) = *self.rate.lock().unwrap() {
             answer.plan.revision = revision;
-            answer.plan.pictures[0].bitrate_kbps = kbps;
+            if let Some(picture) = answer.plan.pictures.first_mut() {
+                picture.bitrate_kbps = kbps;
+            }
         }
         answer
     }
@@ -447,7 +486,8 @@ impl Play {
                             let _ = live.termination.set(reason);
                             latest.sockets.wake_readers();
                             live.input.wake();
-                            if microphone::only(&latest.answer.plan)
+                            if (microphone::only(&latest.answer.plan)
+                                || speakers_only_plan(&latest.answer.plan))
                                 && let Some(session) = live.listener()
                             {
                                 session.terminate(reason);
@@ -502,6 +542,12 @@ impl Play {
         );
     }
 
+    pub fn speakers_only(&self) -> bool {
+        speakers_only_plan(&self.live.current().answer.plan)
+    }
+    pub fn wake_readers(&self) {
+        self.live.current().sockets.wake_readers();
+    }
     pub fn ended(&self) -> bool {
         self.live.termination.get().is_some()
     }
@@ -538,7 +584,7 @@ impl Play {
         Ok(sequence)
     }
     pub fn pause(&self, paused: bool) {
-        if !self.microphone_only() {
+        if !self.microphone_only() && !self.speakers_only() {
             self.paused.send_replace(paused);
         }
     }
@@ -732,7 +778,7 @@ async fn drive(
             }
             result = command => result.map_or_else(ended, |_| Some(error::GRACEFUL)),
             _ = planning => Some(error::GRACEFUL),
-            result = desktop::serve(live, reject.clone()), if !microphone::only(&live.current().answer.plan) => result.map_or_else(ended, |_| Some(error::GRACEFUL)),
+            result = desktop::serve(live, reject.clone()), if !microphone::only(&live.current().answer.plan) && !speakers_only_plan(&live.current().answer.plan) => result.map_or_else(ended, |_| Some(error::GRACEFUL)),
             error = open.connection.closed() => Cause::connection(&error).termination(),
             result = listen => result.map_or_else(ended, Some),
             result = live.roam.monitor(live, &open.endpoint, &open.connection, &open.sockets, paused) => result,

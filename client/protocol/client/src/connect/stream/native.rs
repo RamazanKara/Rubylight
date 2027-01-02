@@ -52,9 +52,23 @@ const RESUME: Unsupported = Unsupported {
     reason: "The PC did not identify which game to continue on the native connection.",
 };
 
-fn needs_classic(req: &LaunchRequest, caps: &HostCapabilities, o: Offer) -> Option<Unsupported> {
-    if !req.mic_only && (req.role != AppRole::Stream || req.small_stream_input_only)
-        || req.speakers_only
+fn needs_classic(
+    req: &LaunchRequest,
+    caps: &HostCapabilities,
+    listing: Option<&NativeCapabilities>,
+    o: Offer,
+) -> Option<Unsupported> {
+    let speakers_only = req.speakers_only
+        && !req.mic_only
+        && req.role == AppRole::InputOnly
+        && !req.small_stream_input_only
+        && !o.resume
+        && caps.has(crate::http::Feature::SpeakersOnly)
+        && listing
+            .is_some_and(|l| l.has_feature(rubylight_native_api::feature::NATIVE_SPEAKERS_ONLY));
+    if !req.mic_only
+        && !speakers_only
+        && (req.role != AppRole::Stream || req.small_stream_input_only || req.speakers_only)
     {
         return Some(ROLE);
     }
@@ -67,19 +81,28 @@ fn needs_classic(req: &LaunchRequest, caps: &HostCapabilities, o: Offer) -> Opti
     if o.guest {
         return Some(GUEST);
     }
-    if req.mic_only {
+    if req.mic_only || speakers_only {
         return None;
     }
-    if matches!(
+    if (matches!(
         req.host_display,
         HostDisplay::ExtendedPrimary
             | HostDisplay::ExtendedPrimaryIsolated
             | HostDisplay::ExtendedIsolated
-    ) || (req.wants_virtual_display(caps) && req.virtual_display_scale != 100)
+    ) && !listing
+        .is_some_and(|l| l.has_feature(rubylight_native_api::feature::NATIVE_EXTENDED_DISPLAYS)))
+        || (req.wants_virtual_display(caps)
+            && req.virtual_display_scale != 100
+            && !listing
+                .is_some_and(|l| l.has_feature(rubylight_native_api::feature::NATIVE_RENDER_SCALE)))
     {
         return Some(DISPLAY);
     }
-    if o.resume && !caps.runs_desktop() && caps.quit_target().is_none() {
+    if o.resume
+        && !caps.runs_desktop()
+        && caps.quit_target().is_none()
+        && !listing.is_some_and(|l| l.has_feature(rubylight_native_api::feature::NATIVE_RESUME))
+    {
         return Some(RESUME);
     }
     None
@@ -132,6 +155,9 @@ fn picture(req: &LaunchRequest, caps: &HostCapabilities, o: Offer) -> Option<Pic
         HostDisplay::Physical => Some(Display::Physical),
         HostDisplay::Exclusive => Some(Display::Exclusive),
         HostDisplay::Extended => Some(Display::Extended),
+        HostDisplay::ExtendedPrimary => Some(Display::ExtendedPrimary),
+        HostDisplay::ExtendedPrimaryIsolated => Some(Display::ExtendedPrimaryIsolated),
+        HostDisplay::ExtendedIsolated => Some(Display::ExtendedIsolated),
         _ if req.wants_virtual_display(caps) => Some(Display::Extended),
         _ => None,
     };
@@ -140,6 +166,12 @@ fn picture(req: &LaunchRequest, caps: &HostCapabilities, o: Offer) -> Option<Pic
         display,
         scale_percent: if req.virtual_display_dpi != 0 {
             Some(req.virtual_display_dpi.try_into().ok()?)
+        } else {
+            None
+        },
+        render_scale_percent: if req.wants_virtual_display(caps) && req.virtual_display_scale != 100
+        {
+            Some(req.virtual_display_scale.try_into().ok()?)
         } else {
             None
         },
@@ -203,7 +235,6 @@ fn build(req: &LaunchRequest, caps: &HostCapabilities, o: Offer) -> Option<Launc
             ..Default::default()
         });
     }
-    let p = picture(req, caps, o)?;
     let channels = req.audio.channel_count;
     let offered = caps
         .evidence()
@@ -221,15 +252,34 @@ fn build(req: &LaunchRequest, caps: &HostCapabilities, o: Offer) -> Option<Launc
         packet_ms,
         ..Default::default()
     };
+    if req.speakers_only {
+        return Some(Launch {
+            app_id: 0,
+            plan: Plan {
+                sounds: vec![sound],
+                ..Default::default()
+            },
+            options: Options {
+                host_audio: req.play_local_audio,
+                wireless: o.wireless,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+    }
+    let p = picture(req, caps, o)?;
     let ask = req.asks(caps);
+    let running = if o.resume && !caps.runs_desktop() {
+        caps.quit_target()
+    } else {
+        None
+    };
+    let resume = o.resume && !caps.runs_desktop() && running.is_none();
     Some(Launch {
         app_id: u32::try_from(req.app_id).unwrap_or_default(),
         app_uuid: (!req.app_uuid.is_empty()).then(|| req.app_uuid.clone()),
-        running: if o.resume && !caps.runs_desktop() {
-            Some(caps.quit_target()?)
-        } else {
-            None
-        },
+        resume,
+        running,
         plan: Plan {
             pictures: vec![p],
             sounds: vec![sound],
@@ -330,7 +380,7 @@ pub(super) fn launch(
         }
         return classic();
     }
-    if let Some(feature) = needs_classic(req, caps, o)
+    if let Some(feature) = needs_classic(req, caps, listing, o)
         .or_else(|| pc.page_peer().is_some_and(|p| p.second).then_some(SCREENS))
     {
         if o.mode == Mode::Native || o.recover_native {

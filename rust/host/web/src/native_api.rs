@@ -698,7 +698,15 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
         .chain(
             h.native_play_port()
                 .is_some()
-                .then_some(feature::NATIVE_CONNECTION),
+                .then_some([
+                    feature::NATIVE_CONNECTION,
+                    feature::NATIVE_RESUME,
+                    feature::NATIVE_EXTENDED_DISPLAYS,
+                    feature::NATIVE_RENDER_SCALE,
+                    feature::NATIVE_SPEAKERS_ONLY,
+                ])
+                .into_iter()
+                .flatten(),
         )
         .chain(extension_features)
         // Excluded on macOS: stereo-only sound (no headphone surround), no client mic playback,

@@ -144,7 +144,10 @@ fn a_missing_offer_or_a_second_screen_cannot_start_native() {
         other_screen: Some((720, 480)),
         ..Default::default()
     };
-    assert_eq!(needs_classic(&req, &caps, Offer::default()), Some(SCREENS));
+    assert_eq!(
+        needs_classic(&req, &caps, Some(&listing), Offer::default()),
+        Some(SCREENS)
+    );
 }
 
 #[test]
@@ -213,9 +216,10 @@ fn existing_desktop_reuses_its_app_id_and_dpi_is_windows_scale() {
         bitrate_kbps: 12000,
         ..Default::default()
     };
-    assert_eq!(needs_classic(&req, &caps, offer), None);
+    assert_eq!(needs_classic(&req, &caps, None, offer), None);
     let play = build(&req, &caps, offer).unwrap();
     assert_eq!(play.app_id, 7);
+    assert!(!play.resume);
     assert!(play.running.is_none());
     assert!(matches!(
         play.plan.pictures[0].source,
@@ -357,7 +361,7 @@ fn native_input_microphone_only_does_not_require_a_decoder_or_an_app() {
         ..Default::default()
     };
     let offer = Offer::default();
-    assert_eq!(needs_classic(&req, &caps, offer), None);
+    assert_eq!(needs_classic(&req, &caps, None, offer), None);
     let voice = build(&req, &caps, offer).unwrap();
     assert!(
         voice.plan.microphone && voice.plan.pictures.is_empty() && voice.plan.sounds.is_empty()
@@ -367,6 +371,7 @@ fn native_input_microphone_only_does_not_require_a_decoder_or_an_app() {
         needs_classic(
             &req,
             &caps,
+            None,
             Offer {
                 guest: true,
                 ..offer
@@ -496,4 +501,265 @@ fn invalidation_follows_decoder_video_capabilities_and_skips_pyrowave() {
         ..Default::default()
     };
     assert!(!build(&req, &caps, pyrowave).unwrap().plan.pictures[0].invalidation);
+}
+
+#[test]
+fn resume_without_game_target_needs_both_sides_and_falls_back_on_older_host() {
+    let (caps, mut listing, pc) = paired_listing();
+    let req = LaunchRequest {
+        app_id: 9,
+        ..Default::default()
+    };
+    let offer = Offer {
+        resume: true,
+        formats: VIDEO_FORMAT_H264,
+        server_formats: SCM_H264,
+        bitrate_kbps: 10_000,
+        ..Default::default()
+    };
+    // Older host listing (connection.native.v1 only) keeps the classic Moonlight road.
+    assert_eq!(
+        needs_classic(&req, &caps, Some(&listing), offer),
+        Some(RESUME)
+    );
+    super::launch(&pc, &req, &caps, Some(&listing), offer, classic)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        fallback_notice(Some(classic_road(&req.ri_key))),
+        Some(RESUME.road)
+    );
+
+    // Host advertising connection.native.resume.v1 lets native Play resume without GameTarget.
+    listing
+        .capabilities
+        .features
+        .push(rubylight_native_api::feature::NATIVE_RESUME.into());
+    assert_eq!(needs_classic(&req, &caps, Some(&listing), offer), None);
+    let built = build(&req, &caps, offer).unwrap();
+    assert!(built.resume);
+    assert!(built.running.is_none());
+
+    // When GameTarget IS present, native Play still sends `running: Some(target)` with `resume: false`.
+    let with_target = HostCapabilities::from_server_info_xml(
+        "<root><PairStatus>1</PairStatus><currentgame>9</currentgame><GameQuitTarget>9.321cc676-7410-4bdf-bd40-ad077d399d19.1</GameQuitTarget></root>",
+    )
+    .unwrap();
+    let targeted = build(&req, &with_target, offer).unwrap();
+    assert!(!targeted.resume);
+    assert!(targeted.running.is_some());
+}
+
+#[test]
+fn extended_display_modes_need_both_sides_and_fall_back_on_older_host() {
+    let (caps, mut listing, pc) = paired_listing();
+    let offer = Offer {
+        formats: VIDEO_FORMAT_H264,
+        server_formats: SCM_H264,
+        bitrate_kbps: 10_000,
+        ..Default::default()
+    };
+    for (host_display, expected) in [
+        (HostDisplay::ExtendedPrimary, Display::ExtendedPrimary),
+        (
+            HostDisplay::ExtendedPrimaryIsolated,
+            Display::ExtendedPrimaryIsolated,
+        ),
+        (HostDisplay::ExtendedIsolated, Display::ExtendedIsolated),
+    ] {
+        let req = LaunchRequest {
+            host_display,
+            ..Default::default()
+        };
+        // Older host listing (connection.native.v1 only) keeps the classic Moonlight road.
+        assert_eq!(
+            needs_classic(&req, &caps, Some(&listing), offer),
+            Some(DISPLAY)
+        );
+        super::launch(&pc, &req, &caps, Some(&listing), offer, classic)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            fallback_notice(Some(classic_road(&req.ri_key))),
+            Some(DISPLAY.road)
+        );
+
+        let mut newer = listing.clone();
+        newer
+            .capabilities
+            .features
+            .push(rubylight_native_api::feature::NATIVE_EXTENDED_DISPLAYS.into());
+        assert_eq!(needs_classic(&req, &caps, Some(&newer), offer), None);
+        let built = build(&req, &caps, offer).unwrap();
+        assert!(matches!(
+            built.plan.pictures[0].source,
+            PictureSource::Display {
+                display: Some(d),
+                ..
+            } if d == expected
+        ));
+    }
+    listing
+        .capabilities
+        .features
+        .push(rubylight_native_api::feature::NATIVE_EXTENDED_DISPLAYS.into());
+    // Unrelated render-scale fallback still stays on Moonlight when scale != 100.
+    let caps_vd = HostCapabilities::from_server_info_xml(
+        "<root><PairStatus>1</PairStatus><RustHostVersion>9.0.0</RustHostVersion><VirtualDisplayAvailable>1</VirtualDisplayAvailable></root>",
+    )
+    .unwrap();
+    let scaled = LaunchRequest {
+        host_display: HostDisplay::ExtendedPrimary,
+        virtual_display: true,
+        virtual_display_scale: 150,
+        ..Default::default()
+    };
+    assert_eq!(
+        needs_classic(&scaled, &caps_vd, Some(&listing), offer),
+        Some(DISPLAY)
+    );
+}
+
+#[test]
+fn virtual_display_render_scale_needs_both_sides_and_keeps_dpi_separate() {
+    let (_, mut listing, pc) = paired_listing();
+    let caps = HostCapabilities::from_server_info_xml(
+        "<root><PairStatus>1</PairStatus><RustHostVersion>9.0.0</RustHostVersion><VirtualDisplayCapable>1</VirtualDisplayCapable><VirtualDisplayDriverReady>1</VirtualDisplayDriverReady></root>",
+    )
+    .unwrap();
+    let offer = Offer {
+        formats: VIDEO_FORMAT_H264,
+        server_formats: SCM_H264,
+        bitrate_kbps: 10_000,
+        ..Default::default()
+    };
+    let req = LaunchRequest {
+        host_display: HostDisplay::Extended,
+        virtual_display: true,
+        virtual_display_scale: 150,
+        virtual_display_dpi: 175,
+        ..Default::default()
+    };
+    // Older host listing (without NATIVE_RENDER_SCALE) keeps the classic Moonlight road.
+    assert_eq!(
+        needs_classic(&req, &caps, Some(&listing), offer),
+        Some(DISPLAY)
+    );
+    super::launch(&pc, &req, &caps, Some(&listing), offer, classic)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        fallback_notice(Some(classic_road(&req.ri_key))),
+        Some(DISPLAY.road)
+    );
+
+    // Newer host advertising NATIVE_RENDER_SCALE sends render_scale_percent beside scale_percent.
+    listing
+        .capabilities
+        .features
+        .push(rubylight_native_api::feature::NATIVE_RENDER_SCALE.into());
+    assert_eq!(needs_classic(&req, &caps, Some(&listing), offer), None);
+    let built = build(&req, &caps, offer).unwrap();
+    assert!(matches!(
+        built.plan.pictures[0].source,
+        PictureSource::Display {
+            display: Some(Display::Extended),
+            scale_percent: Some(175),
+            render_scale_percent: Some(150),
+            ..
+        }
+    ));
+
+    // Default 100% scale omits render_scale_percent on the wire.
+    let unscaled = build(
+        &LaunchRequest {
+            virtual_display_scale: 100,
+            ..req
+        },
+        &caps,
+        offer,
+    )
+    .unwrap();
+    assert!(matches!(
+        unscaled.plan.pictures[0].source,
+        PictureSource::Display {
+            scale_percent: Some(175),
+            render_scale_percent: None,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn speakers_only_needs_both_sides_and_falls_back_on_older_host() {
+    let (_, mut listing, pc) = paired_listing();
+    let base_caps = HostCapabilities::from_server_info_xml(
+        "<root><PairStatus>1</PairStatus><NativeApiVersion>1</NativeApiVersion></root>",
+    )
+    .unwrap();
+    listing
+        .capabilities
+        .features
+        .push(rubylight_native_api::feature::SPEAKERS_ONLY.into());
+    let caps = base_caps.with_native(&listing);
+    assert!(caps.has(crate::http::Feature::SpeakersOnly));
+
+    let req = LaunchRequest {
+        role: AppRole::InputOnly,
+        speakers_only: true,
+        ..Default::default()
+    };
+    let offer = Offer::default();
+
+    // Older host without connection.native.speakers_only.v1 stays on Moonlight.
+    assert_eq!(
+        needs_classic(&req, &caps, Some(&listing), offer),
+        Some(ROLE)
+    );
+    super::launch(&pc, &req, &caps, Some(&listing), offer, classic)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        fallback_notice(Some(classic_road(&req.ri_key))),
+        Some(ROLE.road)
+    );
+
+    // Newer host with both session.speakers_only and connection.native.speakers_only.v1 uses native Play.
+    listing
+        .capabilities
+        .features
+        .push(rubylight_native_api::feature::NATIVE_SPEAKERS_ONLY.into());
+    assert_eq!(needs_classic(&req, &caps, Some(&listing), offer), None);
+    let built = build(&req, &caps, offer).unwrap();
+    assert_eq!(built.app_id, 0);
+    assert!(built.plan.pictures.is_empty());
+    assert!(!built.plan.microphone);
+    assert_eq!(built.plan.sounds.len(), 1);
+    assert_eq!(built.plan.sounds[0].codec, audio::CODEC_OPUS);
+
+    // Guest or resume still cannot take speakers-only over native.
+    assert_eq!(
+        needs_classic(
+            &req,
+            &caps,
+            Some(&listing),
+            Offer {
+                guest: true,
+                ..offer
+            }
+        ),
+        Some(GUEST)
+    );
+    assert_eq!(
+        needs_classic(
+            &req,
+            &caps,
+            Some(&listing),
+            Offer {
+                resume: true,
+                ..offer
+            }
+        ),
+        Some(ROLE)
+    );
 }

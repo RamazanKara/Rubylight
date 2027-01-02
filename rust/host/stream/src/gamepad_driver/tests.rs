@@ -384,7 +384,11 @@ fn display_repair_runs_once_clears_warning_and_refuses_during_stream() {
 
     // Declined display driver is detected from driver-repair.json.
     assert!(!display_left_out(&h.directory));
-    std::fs::write(h.directory.join("driver-repair.json"), r#"{"declined":true}"#).unwrap();
+    std::fs::write(
+        h.directory.join("driver-repair.json"),
+        r#"{"declined":true}"#,
+    )
+    .unwrap();
     assert!(display_left_out(&h.directory));
 
     // Active stream refuses repair.

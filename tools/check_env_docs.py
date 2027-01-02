@@ -70,6 +70,7 @@ INTERNAL_ENV_VARS: dict[str, str] = {
     "BUTTERPOLLO_TEST_PRESENT_STATS": "internal test hook for motion_probe binary",
     "BUTTERPOLLO_TEST_TONE_PATTERN": "internal test hook for audio_probe binary",
     "NIGHTJAR_FLATPAK_SAVED_PRELOAD": "internal handoff variable set by Flatpak launcher script",
+    "NIGHTJAR_MAC_AWAKE": "developer override for the Mac app's steadier-frames setting, described in client/protocol/desktop/README.md",
     "NIGHTJAR_MCP_SESSION_ID": "internal IPC session identifier passed to MCP bridge",
     "NIGHTJAR_SCREENSHOT_DIR": "internal screenshot output directory for desktop UI captures",
     "NIGHTJAR_SHOTS_BEHIND": "internal screenshot harness option in desktop-ui/src/shot.rs",

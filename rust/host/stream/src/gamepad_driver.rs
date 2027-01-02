@@ -536,13 +536,7 @@ fn run_driver_setup(setup: &Path, driver: &str, prefixes: &[&str]) -> Repair {
     let output = Command::new(setup)
         // Setup outlives a host that ends meanwhile.
         .creation_flags(0x0100_0000 | 0x0800_0000)
-        .args([
-            "--repair-drivers",
-            "--driver",
-            driver,
-            "--now",
-            "--quiet",
-        ])
+        .args(["--repair-drivers", "--driver", driver, "--now", "--quiet"])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output();

@@ -1,9 +1,12 @@
-//! Thin OS and systemd adapter for `rubylight-seats` (Slices 1–2, revised for S1–S6).
+//! Thin OS and systemd adapter for `rubylight-seats` (`pasta` + `output` nftables + fail-closed
+//! idmapped RO mounts).
 //!
-//! Invokes absolute binaries with argv arrays (zero shell), keeps long-running daemon free of
-//! `CAP_SYS_ADMIN`/`CAP_NET_ADMIN` via `rubylight-seat-prepare@.service`, mounts ONLY
-//! `steamapps/common` + `appmanifest_*.acf` RO with atomic `open_tree`/`mount_setattr`/`move_mount`
-//! (failing closed without idmap), and chgrps trust copies to seat GID.
+//! Privilege boundary:
+//! - Long-running daemon (`rubylight-seats.service`) holds ZERO `CAP_SYS_ADMIN`/`CAP_NET_ADMIN`
+//!   and NEVER invokes `nft`, `ip`, `mount`, `umount`, or `open_tree` in-process.
+//! - Short-lived `rubylight-seat-prepare@.service` executes `prepare` and `teardown` serialized
+//!   under `PrepareLock`: slice stop happens BEFORE unmount/netns teardown, and crash `seat-reap`
+//!   leaves `ledger.json`, `.env`, drop-ins, `pasta`, netns, and mounts completely clean.
 
 use crate::cleanup::{
     CleanupAction, SeatPaths, plan_crash_recovery, plan_seat_delete, plan_seat_stop, plan_uninstall,
@@ -19,7 +22,8 @@ use crate::mounts::{
     mountinfo_line_is_ro_hardened, parse_libraryfolders_vdf,
 };
 use crate::network::{
-    SeatNet, check_net_prereqs, find_tool, setup_seat_netns, teardown_seat_netns,
+    PASTA_ACCOUNT, PASTA_GECOS, PrepareLock, SeatNet, check_net_prereqs, find_tool,
+    firewall_port_advice, lookup_pasta_passwd, setup_seat_netns, teardown_seat_netns,
 };
 use crate::units::{
     NodeOwnerDecision, SliceLimits, decide_node_owner, read_phys_from_sysfs,
@@ -28,6 +32,7 @@ use crate::units::{
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::net::UnixDatagram;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -75,8 +80,6 @@ pub fn load_ledger(paths: &SeatPaths) -> io::Result<Ledger> {
 
 pub fn save_ledger(paths: &SeatPaths, ledger: &Ledger) -> io::Result<()> {
     fs::create_dir_all(&paths.state_dir)?;
-    // 0711: traverse-only for seat users to reach their own 0700 home / 0750 trust dir;
-    // directory listing is denied and ledger.json/owner remain 0600 root:root.
     fs::set_permissions(&paths.state_dir, fs::Permissions::from_mode(0o711))?;
     let tmp = paths.state_dir.join("ledger.json.tmp");
     let dst = paths.state_dir.join("ledger.json");
@@ -154,7 +157,8 @@ fn ensure_managed_os_account(account: &str, gecos: &str, home: &Path) -> Result<
         }
         return Ok(());
     }
-    let mut cmd = Command::new("/usr/bin/useradd");
+    let useradd = find_tool("useradd").ok_or_else(|| PolicyError("useradd missing".into()))?;
+    let mut cmd = Command::new(useradd);
     cmd.args([
         "--system", "--no-create-home",
         "--home-dir", home.to_str().ok_or_else(|| PolicyError("non-utf8 home".into()))?,
@@ -168,7 +172,7 @@ fn ensure_managed_os_account(account: &str, gecos: &str, home: &Path) -> Result<
     run_checked(&mut cmd, "useradd")
 }
 
-/// Queries systemd for which ledger seats currently have an active service unit (S3).
+/// Queries systemd for which ledger seats currently have an active service unit.
 pub fn list_active_seat_units(ledger: &Ledger) -> Vec<String> {
     ledger
         .seats
@@ -183,28 +187,43 @@ pub fn list_active_seat_units(ledger: &Ledger) -> Vec<String> {
         .collect()
 }
 
-fn active_seat_nets(ledger: &Ledger, include_slot: Option<SeatSlot>) -> Vec<SeatNet> {
-    let active_units = list_active_seat_units(ledger);
-    let mut slots: Vec<SeatSlot> = ledger
-        .seats
-        .iter()
-        .filter(|s| active_units.contains(&format!("rubylight-seat@{}.service", s.account)))
-        .map(|s| s.slot)
-        .collect();
-    if let Some(s) = include_slot && !slots.contains(&s) {
-        slots.push(s);
+/// Synchronizes `ledger` seat states from live `systemctl is-active` so crashed seats never
+/// leak an active slot.
+fn sync_ledger_from_live(ledger: &mut Ledger) -> Vec<String> {
+    let active = list_active_seat_units(ledger);
+    for seat in &mut ledger.seats {
+        let unit = format!("rubylight-seat@{}.service", seat.account);
+        seat.state = if active.contains(&unit) {
+            SeatState::Running
+        } else {
+            SeatState::Stopped
+        };
     }
-    slots.sort();
-    slots.into_iter().map(SeatNet::for_slot).collect()
+    active
 }
 
-/// Writes non-secret env + slice/service drop-ins and starts the seat via systemd (S1, S4, S5).
-/// The daemon needs NO `CAP_SYS_ADMIN` or `CAP_NET_ADMIN`; `rubylight-seat-prepare@.service`
-/// creates the netns, nftables rules, and `0700` idmapped RO mounts fail-closed first!
+/// Runs the long-lived cap-dropped supervisor (`rubylight-seats.service`, `Type=notify`).
+/// Sends `READY=1` via `$NOTIFY_SOCKET` and waits until stopped (Slices 3–5 add IPC/pad broker).
+pub fn run_serve(paths: &SeatPaths) -> Result<(), PolicyError> {
+    fs::create_dir_all(&paths.run_dir).map_err(|e| PolicyError(e.to_string()))?;
+    if let Ok(sock_path) = std::env::var("NOTIFY_SOCKET")
+        && let Ok(sock) = UnixDatagram::unbound()
+    {
+        let _ = sock.send_to(b"READY=1\n", &sock_path);
+    }
+    // Wait until SIGTERM/SIGINT terminates the daemon.
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+    }
+}
+
+/// Writes non-secret env + slice/service drop-ins and starts the seat via systemd.
+/// Holds ZERO `CAP_SYS_ADMIN`/`CAP_NET_ADMIN`; `rubylight-seat-prepare@.service` enforces all
+/// `pasta`/nftables/idmap prerequisites and fails closed before the seat unit ever launches.
 pub fn start_seat(paths: &SeatPaths, seat_id: &str) -> Result<(), PolicyError> {
     validate_seat_id(seat_id)?;
-    check_net_prereqs().map_err(PolicyError)?;
     let mut ledger = load_ledger(paths).map_err(|e| PolicyError(format!("load ledger: {e}")))?;
+    let _ = sync_ledger_from_live(&mut ledger);
     let seat = ledger.can_start(seat_id)?.clone();
     let uid = seat.uid.ok_or_else(|| PolicyError("seat has no uid".into()))?;
     let (actual_uid, gid, gecos, _) = lookup_passwd_entry(Path::new("/etc/passwd"), &seat.account)
@@ -219,7 +238,6 @@ pub fn start_seat(paths: &SeatPaths, seat_id: &str) -> Result<(), PolicyError> {
     write_private_file(&paths.slice_dropin_file(uid), slice_conf.as_bytes(), 0o644)
         .map_err(|e| PolicyError(e.to_string()))?;
 
-    // S2: NO pad token or secret in env file!
     let env_file = paths.seat_env_file(&seat.account);
     let contract = SeatContractEnv {
         seat_id: seat.id.clone(),
@@ -261,8 +279,7 @@ pub fn start_seat(paths: &SeatPaths, seat_id: &str) -> Result<(), PolicyError> {
         "start seat",
     );
     if let Err(err) = start_res {
-        // S1: roll back drop-ins/env/stages/netns on start failure.
-        let _ = execute_cleanup_actions(paths, &ledger, &plan_seat_stop(paths, &seat.id, &seat.account, seat.slot, uid));
+        let _ = execute_cleanup_actions(&plan_seat_stop(paths, &seat.account, uid));
         return Err(err);
     }
 
@@ -272,10 +289,12 @@ pub fn start_seat(paths: &SeatPaths, seat_id: &str) -> Result<(), PolicyError> {
     save_ledger(paths, &ledger).map_err(|e| PolicyError(e.to_string()))
 }
 
-/// Runs inside `rubylight-seat-prepare@<user>.service` (short-lived, `CAP_SYS_ADMIN` + `CAP_NET_ADMIN`).
-/// Sets up per-seat netns + `inet rubylight_seats` nftables AND `0700` atomic idmapped RO mounts (S1, S4).
+/// Runs inside `rubylight-seat-prepare@<user>.service` (privileged oneshot, serialized by
+/// `PrepareLock`). Sets up unprivileged `pasta` + `table inet rubylight_seats` `output` hook
+/// AND `0700` atomic idmapped RO game mounts (fail-closed on any missing prerequisite).
 pub fn run_prepare(paths: &SeatPaths, account: &str) -> Result<(), PolicyError> {
     let slot = parse_managed_account(account)?;
+    let _lock = PrepareLock::acquire()?;
     let ledger = load_ledger(paths).map_err(|e| PolicyError(e.to_string()))?;
     let seat = ledger
         .seats
@@ -289,12 +308,13 @@ pub fn run_prepare(paths: &SeatPaths, account: &str) -> Result<(), PolicyError> 
     let (owner_gid, _) = lookup_owner_ids(ledger.owner_uid)
         .ok_or_else(|| PolicyError("owner passwd entry missing".into()))?;
 
-    // 1. S1: create per-seat netns + veth + `inet rubylight_seats` (fails closed if nft/ip missing).
-    let nets = active_seat_nets(&ledger, Some(slot));
-    setup_seat_netns(SeatNet::for_slot(slot), &nets)?;
+    // Unmount any stale stage tree first so re-runs never stack mounts.
+    let _ = unmount_stage_tree(&paths.seat_stage_dir(&seat.id));
 
-    // 2. S4: create 0700 root:root stage dir, copy RO appmanifest_*.acf, and atomically
-    //    idmap-mount ONLY `steamapps/common` (fails closed if idmap unsupported!).
+    // 1. Set up `pasta` (as `rl-pasta`) + `table inet rubylight_seats` output hook (fail-closed).
+    setup_seat_netns(SeatNet::for_slot(slot))?;
+
+    // 2. Stage 0700 root:root dir, copy RO appmanifest_*.acf, atomically idmap-mount `common`.
     let res = (|| -> Result<(), PolicyError> {
         let probes = probe_owner_steam_libraries(ledger.owner_uid);
         let plan = build_seat_mount_plan(
@@ -307,7 +327,7 @@ pub fn run_prepare(paths: &SeatPaths, account: &str) -> Result<(), PolicyError> 
         )?;
         if let Some(parent) = paths.stage_dir.parent() {
             fs::create_dir_all(parent).map_err(|e| PolicyError(e.to_string()))?;
-            fs::set_permissions(parent, fs::Permissions::from_mode(0o700)).map_err(|e| PolicyError(e.to_string()))?;
+            fs::set_permissions(parent, fs::Permissions::from_mode(0o711)).map_err(|e| PolicyError(e.to_string()))?;
         }
         fs::create_dir_all(&paths.stage_dir).map_err(|e| PolicyError(e.to_string()))?;
         fs::set_permissions(&paths.stage_dir, fs::Permissions::from_mode(0o700)).map_err(|e| PolicyError(e.to_string()))?;
@@ -315,13 +335,10 @@ pub fn run_prepare(paths: &SeatPaths, account: &str) -> Result<(), PolicyError> 
         for lib in &plan.libraries {
             fs::create_dir_all(&lib.stage_common).map_err(|e| PolicyError(e.to_string()))?;
             fs::create_dir_all(&lib.stage_manifests).map_err(|e| PolicyError(e.to_string()))?;
-            // Create empty mountpoint subdirs in stage_manifests (never owner's compatdata!).
             for sub in ["common", "compatdata", "shadercache", "downloading", "temp"] {
                 fs::create_dir_all(lib.stage_manifests.join(sub)).map_err(|e| PolicyError(e.to_string()))?;
             }
-            // Copy ONLY verified regular owner-owned appmanifest_*.acf files (read-only 0444).
             copy_steam_manifests(&lib.source_steamapps, &lib.stage_manifests, ledger.owner_uid)?;
-            // Atomic open_tree + mount_setattr(RDONLY|IDMAP|NOSUID|NODEV) + move_mount (S4).
             linux_idmap::mount_ro_idmapped(
                 &lib.source_common,
                 &lib.stage_common,
@@ -344,14 +361,13 @@ pub fn run_prepare(paths: &SeatPaths, account: &str) -> Result<(), PolicyError> 
 
     if res.is_err() {
         let _ = unmount_stage_tree(&paths.seat_stage_dir(&seat.id));
-        let remaining = active_seat_nets(&ledger, None);
-        let _ = teardown_seat_netns(slot, &remaining);
+        let _ = teardown_seat_netns(slot);
     }
     res
 }
 
-/// Invoked by `rubylight-seat@.service` `ExecStopPost=-+` after a crash or stop (S3).
-/// Stops `rubylight-seat-prepare@<user>.service` so `teardown` runs in PID 1's real mount/netns.
+/// Invoked by `rubylight-seat@.service` `ExecStopPost=-+` after a crash or stop.
+/// Stops `rubylight-seat-prepare@<user>.service` so `run_teardown` runs in PID 1's namespaces.
 pub fn run_seat_reap(account: &str) -> Result<(), PolicyError> {
     parse_managed_account(account)?;
     let _ = Command::new("/usr/bin/systemctl")
@@ -360,35 +376,60 @@ pub fn run_seat_reap(account: &str) -> Result<(), PolicyError> {
     Ok(())
 }
 
-/// Runs on `rubylight-seat-prepare@.service` stop in PID 1's real mount & network namespaces (S3).
+/// Runs on `rubylight-seat-prepare@.service` stop (serialized under `PrepareLock`).
+/// Strict order: stop `user-<uid>.slice` BEFORE tearing down `pasta`/netns and unmounting stage,
+/// then remove runtime `.env`/drop-ins, reload systemd, and mark seat `Stopped` in `ledger.json`.
 pub fn run_teardown(paths: &SeatPaths, account: &str) -> Result<(), PolicyError> {
     let slot = parse_managed_account(account)?;
-    let ledger = load_ledger(paths).map_err(|e| PolicyError(e.to_string()))?;
-    if let Some(seat) = ledger.seats.iter().find(|s| s.account == account) {
-        let _ = unmount_stage_tree(&paths.seat_stage_dir(&seat.id));
-        if let Some(uid) = seat.uid {
-            let _ = Command::new("/usr/bin/systemctl").args(["stop", &format!("user-{uid}.slice")]).status();
-        }
+    let _lock = PrepareLock::acquire()?;
+    let mut ledger = load_ledger(paths).ok();
+    let seat_info = ledger
+        .as_ref()
+        .and_then(|l| l.seats.iter().find(|s| s.account == account).cloned());
+
+    // 1. Stop slice FIRST so no seat process holds open files or mount refs.
+    if let Some(ref seat) = seat_info
+        && let Some(uid) = seat.uid
+    {
+        let _ = Command::new("/usr/bin/systemctl").args(["stop", &format!("user-{uid}.slice")]).status();
     }
-    let remaining: Vec<SeatNet> = active_seat_nets(&ledger, None)
-        .into_iter()
-        .filter(|n| n.slot != slot)
-        .collect();
-    teardown_seat_netns(slot, &remaining)
+
+    // 2. Tear down pasta + netns/userns + nft table (if last seat).
+    let net_res = teardown_seat_netns(slot);
+
+    // 3. Unmount staged RO library mounts and remove runtime .env + drop-ins.
+    if let Some(ref seat) = seat_info {
+        let _ = unmount_stage_tree(&paths.seat_stage_dir(&seat.id));
+        let _ = remove_file_no_follow(&paths.seat_env_file(&seat.account));
+        let _ = remove_file_no_follow(&paths.service_dropin_file(&seat.account));
+        if let Some(uid) = seat.uid {
+            let _ = remove_file_no_follow(&paths.slice_dropin_file(uid));
+        }
+        let _ = Command::new("/usr/bin/systemctl").arg("daemon-reload").status();
+    }
+
+    // 4. Sync ledger so a crash never leaves a seat stuck `Running`.
+    if let Some(ref mut l) = ledger {
+        if let Some(s) = l.seats.iter_mut().find(|s| s.account == account) {
+            s.state = SeatState::Stopped;
+        }
+        let _ = save_ledger(paths, l);
+    }
+    net_res
 }
 
 pub fn stop_seat(paths: &SeatPaths, seat_id: &str) -> Result<(), PolicyError> {
     let mut ledger = load_ledger(paths).map_err(|e| PolicyError(e.to_string()))?;
     let seat = ledger.seats.iter().find(|s| s.id == seat_id).ok_or_else(|| PolicyError("unknown seat".into()))?.clone();
-    let actions = plan_seat_stop(paths, &seat.id, &seat.account, seat.slot, seat.uid.unwrap_or(0));
-    execute_cleanup_actions(paths, &ledger, &actions)?;
+    let actions = plan_seat_stop(paths, &seat.account, seat.uid.unwrap_or(0));
+    execute_cleanup_actions(&actions)?;
     if let Some(s) = ledger.seats.iter_mut().find(|s| s.id == seat_id) {
         s.state = SeatState::Stopped;
     }
     save_ledger(paths, &ledger).map_err(|e| PolicyError(e.to_string()))
 }
 
-/// Deletes a single managed seat cleanly while leaving other seats untouched (S3).
+/// Deletes a single managed seat cleanly while leaving other seats untouched.
 pub fn delete_seat(paths: &SeatPaths, seat_id: &str) -> Result<(), PolicyError> {
     let mut ledger = load_ledger(paths).map_err(|e| PolicyError(e.to_string()))?;
     let seat = ledger.seats.iter().find(|s| s.id == seat_id).ok_or_else(|| PolicyError("unknown seat".into()))?.clone();
@@ -396,15 +437,18 @@ pub fn delete_seat(paths: &SeatPaths, seat_id: &str) -> Result<(), PolicyError> 
         .ok()
         .flatten()
         .map(|(_, _, g, _)| g);
-    let actions = plan_seat_delete(paths, &seat.id, &seat.account, seat.slot, seat.uid, gecos.as_deref())?;
-    execute_cleanup_actions(paths, &ledger, &actions)?;
+    let actions = plan_seat_delete(paths, &seat.id, &seat.account, seat.uid, gecos.as_deref())?;
+    execute_cleanup_actions(&actions)?;
     ledger.seats.retain(|s| s.id != seat_id);
     save_ledger(paths, &ledger).map_err(|e| PolicyError(e.to_string()))
 }
 
-/// Runs live-aware crash recovery (preserves active seats!) or full uninstall (S3).
+/// Runs live-aware crash recovery (preserves running seats!) or full uninstall.
+/// Zero `CAP_SYS_ADMIN`/`CAP_NET_ADMIN` calls in-process.
 pub fn run_cleanup(paths: &SeatPaths, uninstall: bool) -> Result<(), PolicyError> {
-    let ledger = load_ledger(paths).map_err(|e| PolicyError(e.to_string()))?;
+    let Ok(mut ledger) = load_ledger(paths) else {
+        return Ok(());
+    };
     let actions = if uninstall {
         let mut gecos_list = Vec::new();
         for seat in &ledger.seats {
@@ -414,15 +458,15 @@ pub fn run_cleanup(paths: &SeatPaths, uninstall: bool) -> Result<(), PolicyError
         }
         plan_uninstall(paths, &ledger, &gecos_list)?
     } else {
-        let active = list_active_seat_units(&ledger);
+        let active = sync_ledger_from_live(&mut ledger);
+        let _ = save_ledger(paths, &ledger);
         plan_crash_recovery(paths, &ledger, &active)
     };
-    execute_cleanup_actions(paths, &ledger, &actions)
+    execute_cleanup_actions(&actions)
 }
 
-/// Executes cleanup actions strictly in planned order (S3).
-pub fn execute_cleanup_actions(paths: &SeatPaths, ledger: &Ledger, actions: &[CleanupAction]) -> Result<(), PolicyError> {
-    let _ = paths;
+/// Executes daemon-safe cleanup actions strictly in planned order.
+pub fn execute_cleanup_actions(actions: &[CleanupAction]) -> Result<(), PolicyError> {
     for action in actions {
         match action {
             CleanupAction::StopUnit(unit) => {
@@ -430,16 +474,6 @@ pub fn execute_cleanup_actions(paths: &SeatPaths, ledger: &Ledger, actions: &[Cl
             }
             CleanupAction::StopSlice(uid) => {
                 let _ = Command::new("/usr/bin/systemctl").args(["stop", &format!("user-{uid}.slice")]).status();
-            }
-            CleanupAction::TeardownNetns { slot } => {
-                let remaining: Vec<SeatNet> = active_seat_nets(ledger, None)
-                    .into_iter()
-                    .filter(|n| n.slot != *slot)
-                    .collect();
-                let _ = teardown_seat_netns(*slot, &remaining);
-            }
-            CleanupAction::UnmountTree(dir) => {
-                let _ = unmount_stage_tree(dir);
             }
             CleanupAction::RemoveFileIfExists(p) => {
                 remove_file_no_follow(p).map_err(|e| PolicyError(format!("rm {}: {e}", p.display())))?;
@@ -452,7 +486,16 @@ pub fn execute_cleanup_actions(paths: &SeatPaths, ledger: &Ledger, actions: &[Cl
             CleanupAction::DeleteManagedUser { account, seat_id } => {
                 if let Ok(Some((_, _, gecos, _))) = lookup_passwd_entry(Path::new("/etc/passwd"), account) {
                     verify_managed_account_record(account, &gecos, seat_id)?;
-                    run_checked(Command::new("/usr/bin/userdel").arg(account), "userdel")?;
+                    let userdel = find_tool("userdel").ok_or_else(|| PolicyError("userdel missing".into()))?;
+                    run_checked(Command::new(userdel).arg(account), "userdel")?;
+                }
+            }
+            CleanupAction::DeletePastaUser => {
+                if let Ok(Some((_, _, gecos))) = lookup_pasta_passwd()
+                    && gecos == PASTA_GECOS
+                    && let Some(userdel) = find_tool("userdel")
+                {
+                    let _ = Command::new(userdel).arg(PASTA_ACCOUNT).status();
                 }
             }
             CleanupAction::DaemonReload => {
@@ -471,7 +514,20 @@ pub fn execute_cleanup_actions(paths: &SeatPaths, ledger: &Ledger, actions: &[Cl
     Ok(())
 }
 
-/// Evaluates udev `node-owner` reading `phys` directly from `<sysfs><devpath>` (S3).
+/// Records a root-owned vouch file binding a virtual controller `phys` stamp to a managed seat
+/// account so `65-rubylight-seats.rules` assigns `0600 <seat>:root` via `node-owner`.
+pub fn vouch_pad(paths: &SeatPaths, account: &str, phys: &str) -> Result<PathBuf, PolicyError> {
+    parse_managed_account(account)?;
+    let name = vouch_filename(phys)?;
+    let dir = paths.vouched_dir();
+    fs::create_dir_all(&dir).map_err(|e| PolicyError(e.to_string()))?;
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).map_err(|e| PolicyError(e.to_string()))?;
+    let p = dir.join(name);
+    write_private_file(&p, format!("{account}\n").as_bytes(), 0o600).map_err(|e| PolicyError(e.to_string()))?;
+    Ok(p)
+}
+
+/// Evaluates udev `node-owner` reading `phys` directly from `<sysfs><devpath>`.
 pub fn run_node_owner(paths: &SeatPaths, sysfs_root: &Path, devpath: &str, is_kbd_or_mouse: bool) -> String {
     let Some(phys) = read_phys_from_sysfs(sysfs_root, devpath) else {
         return String::new();
@@ -494,7 +550,7 @@ pub fn run_node_owner(paths: &SeatPaths, sysfs_root: &Path, devpath: &str, is_kb
 }
 
 /// Safely copies an allowlisted trust file with `O_NOFOLLOW`, `nlink == 1`, `<= 8 MiB`,
-/// and sets owner `0:seat_gid` mode `0640` so the seat can read (never write) it (S6).
+/// and sets owner `0:seat_gid` mode `0640` atomically via tmp+rename.
 pub fn copy_trust_file(
     src_dir: &Path,
     dst_dir: &Path,
@@ -516,19 +572,23 @@ pub fn copy_trust_file(
     }
     let mut data = Vec::with_capacity(meta.len() as usize);
     f.read_to_end(&mut data).map_err(|e| PolicyError(e.to_string()))?;
+    let tmp = dst_dir.join(format!(".{file_name}.tmp"));
     let dst = dst_dir.join(file_name);
-    write_private_file(&dst, &data, 0o640).map_err(|e| PolicyError(e.to_string()))?;
-    chown_path(&dst, 0, seat_gid, 0o640)
+    write_private_file(&tmp, &data, 0o640).map_err(|e| PolicyError(e.to_string()))?;
+    chown_path(&tmp, 0, seat_gid, 0o640)?;
+    fs::rename(&tmp, &dst).map_err(|e| PolicyError(e.to_string()))
 }
 
-/// Runs `doctor` checks: netns/nftables (S1), idmapped mounts (S4), `/dev/cuse` (D5), cgroup v2, owner.
+/// Runs `doctor` checks: `pasta` (`passt`) + `/dev/net/tun` + `nft`, idmapped mounts, `/dev/cuse`,
+/// cgroup v2, systemd version, owner, and inbound firewall port guidance (never modifies firewall).
 pub fn run_doctor(paths: &SeatPaths) -> Vec<DoctorCheck> {
     let net_res = check_net_prereqs();
     let cuse_res = fs::symlink_metadata("/dev/cuse")
         .map_err(|e| e.to_string())
         .and_then(|m| validate_cuse_node(m.file_type().is_char_device(), m.uid(), m.gid(), m.mode()).map_err(|e| e.0));
-    let idmap_probe_dir = load_ledger(paths)
-        .ok()
+    let ledger = load_ledger(paths).ok();
+    let idmap_probe_dir = ledger
+        .as_ref()
         .and_then(|l| probe_owner_steam_libraries(l.owner_uid).into_iter().next().map(|p| p.path.join("steamapps/common")))
         .unwrap_or_else(|| paths.state_dir.clone());
     let idmap_res = if idmap_probe_dir.is_dir() {
@@ -538,13 +598,66 @@ pub fn run_doctor(paths: &SeatPaths) -> Vec<DoctorCheck> {
     };
     let cg2 = Path::new("/sys/fs/cgroup/cgroup.controllers").is_file();
     let owner_ok = paths.state_dir.join("owner").is_file();
+    let slots: Vec<SeatSlot> = ledger
+        .as_ref()
+        .map(|l| l.seats.iter().map(|s| s.slot).collect())
+        .unwrap_or_default();
+    let fw_detail = firewall_port_advice(&slots);
+    let sd_res = check_systemd_version();
     vec![
-        DoctorCheck { id: "netns_nftables", ok: net_res.is_ok(), detail: net_res.err().unwrap_or_else(|| "ip netns and nftables ready".into()) },
-        DoctorCheck { id: "idmapped_mounts", ok: idmap_res.is_ok(), detail: idmap_res.err().unwrap_or_else(|| format!("idmapped RO mounts supported on {}", idmap_probe_dir.display())) },
-        DoctorCheck { id: "cuse_node", ok: cuse_res.is_ok(), detail: cuse_res.err().unwrap_or_else(|| "/dev/cuse is char root:root 0600".into()) },
-        DoctorCheck { id: "cgroup_v2", ok: cg2, detail: if cg2 { "unified cgroup v2 active" } else { "cgroup v2 missing" }.into() },
-        DoctorCheck { id: "owner_recorded", ok: owner_ok, detail: if owner_ok { "owner uid recorded" } else { "run rubylight-seats enable --owner <user>" }.into() },
+        DoctorCheck {
+            id: "pasta_and_nftables",
+            ok: net_res.is_ok(),
+            detail: match net_res { Ok(m) => m, Err(e) => e },
+        },
+        DoctorCheck {
+            id: "systemd_version",
+            ok: sd_res.is_ok(),
+            detail: match sd_res { Ok(m) => m, Err(e) => e },
+        },
+        DoctorCheck {
+            id: "idmapped_mounts",
+            ok: idmap_res.is_ok(),
+            detail: idmap_res.err().unwrap_or_else(|| format!("idmapped RO mounts supported on {}", idmap_probe_dir.display())),
+        },
+        DoctorCheck {
+            id: "cuse_node",
+            ok: cuse_res.is_ok(),
+            detail: cuse_res.err().unwrap_or_else(|| "/dev/cuse is char root:root 0600".into()),
+        },
+        DoctorCheck {
+            id: "cgroup_v2",
+            ok: cg2,
+            detail: if cg2 { "unified cgroup v2 active" } else { "cgroup v2 missing (kernel unified hierarchy required)" }.into(),
+        },
+        DoctorCheck {
+            id: "inbound_firewall",
+            ok: true,
+            detail: fw_detail,
+        },
+        DoctorCheck {
+            id: "owner_recorded",
+            ok: owner_ok,
+            detail: if owner_ok { "owner uid recorded" } else { "run rubylight-seats enable --owner <user>" }.into(),
+        },
     ]
+}
+
+fn check_systemd_version() -> Result<String, String> {
+    let out = Command::new("/usr/bin/systemctl")
+        .arg("--version")
+        .output()
+        .map_err(|e| format!("systemctl --version: {e}"))?;
+    let first = String::from_utf8_lossy(&out.stdout).lines().next().unwrap_or("").to_owned();
+    let ver: u32 = first
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .ok_or_else(|| format!("could not parse systemd version from `{first}`"))?;
+    if ver < 247 {
+        return Err(format!("systemd {ver} is too old; systemd >= 247 required for ProtectProc=invisible"));
+    }
+    Ok(format!("systemd {ver} (>= 247)"))
 }
 
 fn copy_steam_manifests(src_steamapps: &Path, dst_manifests: &Path, owner_uid: u32) -> Result<(), PolicyError> {
@@ -571,12 +684,12 @@ fn copy_steam_manifests(src_steamapps: &Path, dst_manifests: &Path, owner_uid: u
 }
 
 fn unmount_path(path: &Path) -> bool {
+    let Some(umount) = find_tool("umount") else { return false };
     let s = path.to_string_lossy();
-    Command::new("/usr/bin/umount").arg(&*s).status().is_ok_and(|st| st.success())
-        || Command::new("/usr/bin/umount").args(["-l", &*s]).status().is_ok_and(|st| st.success())
+    Command::new(&umount).arg(&*s).status().is_ok_and(|st| st.success())
+        || Command::new(&umount).args(["-l", &*s]).status().is_ok_and(|st| st.success())
 }
 
-/// Unmounts all staged `common` mounts under `seat_stage_dir` and removes directories ONLY after unmount succeeds (S3).
 fn unmount_stage_tree(seat_stage_dir: &Path) -> Result<(), PolicyError> {
     if !seat_stage_dir.is_dir() {
         return Ok(());
@@ -696,8 +809,6 @@ mod tests {
         fs::hard_link(src.join("seat-defaults.json"), src.join("assigned-clients.json")).unwrap();
         assert!(copy_trust_file(&src, &dst, "assigned-clients.json", uid, gid).is_err());
 
-        // Non-root test: lchown(0, gid) requires root; verify chgrp failure when non-root proves
-        // `copy_trust_file` actually calls `lchown(0, seat_gid)` (S6) and succeeds as root!
         fs::remove_file(src.join("seat-defaults.json")).unwrap();
         let res = copy_trust_file(&src, &dst, "assigned-clients.json", uid, gid);
         if uid == 0 {
@@ -724,7 +835,6 @@ mod tests {
         fs::write(dev.join("phys"), "rubylight-seat:001122334455:abcd\n").unwrap();
         fs::create_dir_all(paths.vouched_dir()).unwrap();
 
-        // Reads phys from sysfs DEVPATH (no ENV{PHYS} needed) and fails closed without root vouch.
         assert_eq!(
             run_node_owner(&paths, &sys, "/devices/virtual/input/input5/event9", false),
             "RL_SEAT_REFUSED=1\n"

@@ -1,4 +1,4 @@
-//! CLI entrypoint for `rubylight-seats` (Slices 1–2).
+//! CLI entrypoint for `rubylight-seats`.
 
 #![deny(unsafe_code)]
 
@@ -32,9 +32,10 @@ fn run() -> Result<(), String> {
         args.drain(0..2);
     }
     let Some(cmd) = args.first().map(String::as_str) else {
-        return Err("usage: rubylight-seats <enable|create|start|stop|delete|list|doctor|prepare|teardown|seat-reap|node-owner|copy-trust|cleanup|uninstall>".into());
+        return Err("usage: rubylight-seats <serve|enable|create|start|stop|delete|list|doctor|prepare|teardown|seat-reap|vouch-pad|node-owner|copy-trust|cleanup|uninstall>".into());
     };
     match cmd {
+        "serve" => systemd::run_serve(&paths).map_err(|e| e.0)?,
         "enable" => {
             let ledger = systemd::enable_owner(&paths, &flag_val(&args, "--owner")?).map_err(|e| e.0)?;
             println!("{}", serde_json::to_string_pretty(&ledger).map_err(|e| e.to_string())?);
@@ -53,6 +54,11 @@ fn run() -> Result<(), String> {
         "prepare" => systemd::run_prepare(&paths, &flag_val(&args, "--user")?).map_err(|e| e.0)?,
         "teardown" => systemd::run_teardown(&paths, &flag_val(&args, "--user")?).map_err(|e| e.0)?,
         "seat-reap" => systemd::run_seat_reap(&flag_val(&args, "--user")?).map_err(|e| e.0)?,
+        "vouch-pad" => {
+            let p = systemd::vouch_pad(&paths, &flag_val(&args, "--seat")?, &flag_val(&args, "--phys")?)
+                .map_err(|e| e.0)?;
+            println!("{}", p.display());
+        }
         "copy-trust" => {
             let src = PathBuf::from(flag_val(&args, "--src")?);
             let dst = PathBuf::from(flag_val(&args, "--dst")?);

@@ -1,5 +1,6 @@
-# Managed seat unit: NO PAMName=login (D2), dedicated netns via rubylight-seat-prepare@.service (S1),
-# ProtectProc=invisible + DevicePolicy=closed (S5), and crash seat-reap (S3).
+# Managed seat unit: NO PAMName=login, dedicated pasta netns via rubylight-seat-prepare@.service,
+# ProtectProc=invisible + DevicePolicy=closed (renderD* + DAC-isolated char-input/char-hidraw only),
+# and crash seat-reap.
 [Unit]
 Description=Rubylight multi-seat %i
 After=local-fs.target
@@ -16,6 +17,14 @@ TemporaryFileSystem=/dev/shm:mode=1777,size=512M
 ProtectHome=tmpfs
 TemporaryFileSystem=/run/media:mode=0755
 DevicePolicy=closed
+DeviceAllow=/dev/null rw
+DeviceAllow=/dev/zero rw
+DeviceAllow=/dev/full rw
+DeviceAllow=/dev/random r
+DeviceAllow=/dev/urandom r
+DeviceAllow=/dev/dri/renderD* rw
+DeviceAllow=char-input rw
+DeviceAllow=char-hidraw rw
 RuntimeDirectory=rubylight-seat-%i
 RuntimeDirectoryMode=0700
 Environment=XDG_SESSION_TYPE=wayland

@@ -1,5 +1,6 @@
-//! Systemd slice/service generators (S1, S4, S5), Polkit lockdown (D4), CUSE allowlist
-//! and udev sysfs `PHYS` `node-owner` policy (S3, D5).
+//! Systemd slice/service generators, Polkit lockdown, CUSE allowlist, and udev sysfs `PHYS`
+//! `node-owner` policy. Static seat sandboxing directives live in `rubylight-seat@.service`;
+//! this drop-in emits ONLY per-seat directives (netns, slice, home, resolv.conf, RO game mounts).
 
 use crate::model::{PolicyError, SeatSlot, parse_managed_account};
 use crate::mounts::SeatMountPlan;
@@ -40,11 +41,10 @@ pub fn render_user_slice_dropin(uid: u32, limits: SliceLimits) -> Result<String,
     ))
 }
 
-/// Renders the hardened drop-in for `rubylight-seat@<user>.service` (S1, S3, S4, S5).
-/// - `NetworkNamespacePath=/run/netns/rl-seat-<k>` (S1: isolated netns + abstract sockets).
-/// - `Requires=` / `After=` / `BindsTo=rubylight-seat-prepare@<user>.service` (fail-closed!).
-/// - `ProtectProc=invisible` + `DevicePolicy=closed` + render-only `DeviceAllow=` (S5).
-/// - Mounts ONLY `steamapps/common` + RO manifests stage (NEVER whole `steamapps/`, S4).
+/// Renders ONLY per-seat directives for `rubylight-seat@<user>.service`.
+/// Static directives (`ProtectProc=invisible`, `PrivateTmp=yes`, `PrivateIPC=yes`,
+/// `TemporaryFileSystem=/dev/shm`, `ProtectHome=tmpfs`, `DevicePolicy=closed`, render/input
+/// `DeviceAllow=`) live once in `packaging/rubylight-seat@.service` (no duplication).
 pub fn render_seat_service_dropin(
     account: &str,
     uid: u32,
@@ -67,24 +67,12 @@ pub fn render_seat_service_dropin(
          Slice=user-{uid}.slice\n\
          NetworkNamespacePath={netns}\n\
          EnvironmentFile={env}\n\
-         ProtectProc=invisible\n\
-         PrivateTmp=yes\n\
-         PrivateIPC=yes\n\
-         TemporaryFileSystem=/dev/shm:mode=1777,size=512M\n\
-         ProtectHome=tmpfs\n\
          BindPaths={home}\n\
-         TemporaryFileSystem=/run/media:mode=0755\n\
-         DevicePolicy=closed\n\
-         DeviceAllow=/dev/null rw\n\
-         DeviceAllow=/dev/zero rw\n\
-         DeviceAllow=/dev/full rw\n\
-         DeviceAllow=/dev/random r\n\
-         DeviceAllow=/dev/urandom r\n\
-         DeviceAllow=/dev/tty rw\n\
-         DeviceAllow=/dev/dri/renderD* rw\n",
+         BindReadOnlyPaths={resolv}:/etc/resolv.conf\n",
         netns = net.netns_path().display(),
         env = env_file.display(),
         home = plan.seat_home.display(),
+        resolv = net.resolv_conf_path().display(),
     );
     if nvidia_present {
         out.push_str(
@@ -94,7 +82,6 @@ pub fn render_seat_service_dropin(
         );
     }
     for lib in &plan.libraries {
-        // S4: RO stage_manifests holds ONLY appmanifest_*.acf + empty subdirs; RO stage_common is idmapped.
         out.push_str(&format!(
             "BindReadOnlyPaths={}:{}\n\
              BindReadOnlyPaths={}:{}\n",
@@ -155,9 +142,7 @@ pub fn validate_cuse_node(is_char_dev: bool, uid: u32, gid: u32, mode: u32) -> R
     Ok(())
 }
 
-/// Reads `phys` directly from sysfs for a udev `DEVPATH` (S3: never relies on non-existent `ENV{PHYS}`).
-/// Checks `<sysfs><devpath>/device/phys`, then `<sysfs><devpath>/phys`, then `HID_PHYS=` in
-/// `<sysfs><devpath>/device/uevent`. Rejects `..` traversal in `devpath`.
+/// Reads `phys` directly from sysfs for a udev `DEVPATH` (S3: never relies on `ENV{PHYS}`).
 pub fn read_phys_from_sysfs(sysfs_root: &Path, devpath: &str) -> Option<String> {
     let rel = devpath.strip_prefix('/')?;
     let rel_path = Path::new(rel);
@@ -226,7 +211,7 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
-    fn seat_unit_enforces_netns_protect_proc_device_policy_and_common_only_s1_s4_s5() {
+    fn seat_unit_dropin_is_minimal_and_binds_netns_resolv_and_common_only() {
         let slice = render_user_slice_dropin(980, SliceLimits::default()).unwrap();
         assert!(slice.contains("MemoryMax=16384M") && slice.contains("TasksMax=4096"));
 
@@ -259,19 +244,13 @@ mod tests {
         )
         .unwrap();
 
-        // S1: dedicated netns + fail-closed prepare unit (no eBPF!).
         assert!(unit.contains("NetworkNamespacePath=/run/netns/rl-seat-1\n"));
         assert!(unit.contains("Requires=rubylight-seat-prepare@rl-seat-1.service\n"));
-        assert!(!unit.contains("slice-guard"));
-        // S5: ProtectProc=invisible + DevicePolicy=closed + renderD* only (never card* / modeset / snd).
-        assert!(unit.contains("ProtectProc=invisible\n"));
-        assert!(unit.contains("DevicePolicy=closed\n"));
-        assert!(unit.contains("DeviceAllow=/dev/dri/renderD* rw\n"));
-        assert!(!unit.contains("/dev/dri/card"));
-        assert!(!unit.contains("nvidia-modeset"));
-        assert!(!unit.contains("/dev/snd"));
-        // S4: mounts only stage_common & stage_manifests, never raw owner steamapps.
+        assert!(unit.contains("BindReadOnlyPaths=/run/rubylight-seats/ns/rl-seat-1.resolv.conf:/etc/resolv.conf\n"));
         assert!(unit.contains("/common:/run/media/rubylight/"));
+        // No duplicated static directives or /dev/tty or PAMName.
+        assert!(!unit.contains("/dev/tty"));
+        assert!(!unit.contains("ProtectProc="));
         assert!(!unit.contains("PAMName="));
     }
 
@@ -293,7 +272,6 @@ mod tests {
         assert_eq!(decide_node_owner(&phys, None, false), NodeOwnerDecision::RefuseRootOnly);
         assert_eq!(decide_node_owner(&phys, Some("rl-seat-1"), true), NodeOwnerDecision::RefuseRootOnly);
 
-        // HID_PHYS fallback in uevent for hidraw nodes.
         let hid = tmp.path().join("devices/virtual/misc/uhid/0003:054C:0CE6.0001/hidraw/hidraw2/device");
         fs::create_dir_all(&hid).unwrap();
         fs::write(hid.join("uevent"), "HID_PHYS=rubylight-seat:001122334455:bb\n").unwrap();
@@ -301,7 +279,6 @@ mod tests {
             read_phys_from_sysfs(tmp.path(), "/devices/virtual/misc/uhid/0003:054C:0CE6.0001/hidraw/hidraw2").as_deref(),
             Some("rubylight-seat:001122334455:bb")
         );
-        // Traversal rejected.
         assert!(read_phys_from_sysfs(tmp.path(), "/../../etc/passwd").is_none());
     }
 

@@ -669,6 +669,134 @@ pub(crate) mod tests {
         }
     }
 
+    /// Issue #614 points 1 to 4 through the real serverinfo and launch parsers on macOS.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_mac_serverinfo_and_launch_handle_scroll_fec_input_repeat_and_ltr_ack() {
+        use butterpollo_media_policy::extensions::{
+            FecChoice, LaunchFec, SCROLL_POINTS_SERVERINFO_FIELD,
+        };
+        use rubylight_protocol::{fec_report, input_repeat, session_cipher};
+
+        let f = butterpollo_stream::state::test_support::Fixture::new();
+        let plain = f.client(u32::MAX);
+        let scroll_tag = format!(
+            "<{SCROLL_POINTS_SERVERINFO_FIELD}>{}</{SCROLL_POINTS_SERVERINFO_FIELD}>",
+            butterpollo_win_io::input::PIXELS_PER_NOTCH
+        );
+        for client in [None, Some(&plain)] {
+            let body = serverinfo_xml(&f.host, client).await;
+            assert!(body.contains(&scroll_tag), "{body}");
+            assert!(
+                body.contains(&format!(
+                    "<{}>1</{}>",
+                    fec_report::SERVERINFO_FIELD,
+                    fec_report::SERVERINFO_FIELD
+                )),
+                "{body}"
+            );
+            assert!(
+                body.contains(&format!(
+                    "<{}>1</{}>",
+                    input_repeat::SERVERINFO_FIELD,
+                    input_repeat::SERVERINFO_FIELD
+                )),
+                "{body}"
+            );
+            assert!(
+                body.contains(&format!(
+                    "<{}>1</{}>",
+                    session_cipher::LTR_ACK_SERVERINFO_FIELD,
+                    session_cipher::LTR_ACK_SERVERINFO_FIELD
+                )),
+                "{body}"
+            );
+            for absent in [
+                rubylight_protocol::hdr::DYNAMIC_SERVERINFO_FIELD,
+                butterpollo_media_policy::display_policy::SECOND_SCREEN_SERVERINFO_FIELD,
+                rubylight_protocol::controller_identity::SERVERINFO_FIELD,
+                butterpollo_media_policy::extensions::AWAY_WAKE_RELAY_SERVERINFO_FIELD,
+                rubylight_protocol::launch_curtain::SERVERINFO_FIELD,
+            ] {
+                assert!(!body.contains(&format!("<{absent}>")), "{absent}: {body}");
+            }
+        }
+
+        // Turning off high-resolution scrolling withdraws ScrollPointsPerNotch.
+        f.host
+            .config
+            .write()
+            .unwrap()
+            .values
+            .insert("high_resolution_scrolling".into(), "false".into());
+        let without_scroll = serverinfo_xml(&f.host, Some(&plain)).await;
+        assert!(
+            !without_scroll.contains(&format!("<{SCROLL_POINTS_SERVERINFO_FIELD}>")),
+            "{without_scroll}"
+        );
+
+        // Real `/launch` query parsing forwards FEC choice, repeated input, and LTR ACKs.
+        let args = Args::from([
+            ("rlFecPercentage".into(), "auto".into()),
+            ("rlInputRepeat".into(), "1".into()),
+            ("rlLtrAck".into(), "1".into()),
+        ]);
+        let parsed = super::launch::request(&args);
+        assert_eq!(parsed.extensions.fec, LaunchFec::Chosen(FecChoice::Auto));
+        assert!(parsed.extensions.input_repeat);
+        assert!(parsed.extensions.ltr_ack);
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[tokio::test]
+    async fn windows_and_linux_serverinfo_extension_xml_is_unchanged_byte_for_byte() {
+        let f = butterpollo_stream::state::test_support::Fixture::new();
+        let plain = f.client(u32::MAX);
+        let body = serverinfo_xml(&f.host, Some(&plain)).await;
+        let expected_extensions: String =
+            butterpollo_stream::extensions::offered(&f.host, &f.host.config_snapshot())
+                .serverinfo_fields()
+                .into_iter()
+                .map(|(k, v)| format!("<{k}>{v}</{k}>"))
+                .collect();
+        // Exact pre-change extension tail in serverinfo_xml for default Windows/Linux fixture.
+        let baseline = concat!(
+            "<HdrFormats>79</HdrFormats>",
+            "<MaxVideoPacket>8192</MaxVideoPacket>",
+            "<FecControlVersion>1</FecControlVersion>",
+            "<BandwidthProbeVersion>1</BandwidthProbeVersion>",
+            "<AudioCodecs>3</AudioCodecs>",
+            "<AudioLayouts>15</AudioLayouts>",
+            "<TextInputVersion>3</TextInputVersion>",
+            "<KeyboardLayoutVersion>1</KeyboardLayoutVersion>",
+            "<PenBarrelRollVersion>1</PenBarrelRollVersion>",
+            "<PipelineRatesVersion>1</PipelineRatesVersion>",
+            "<DisplayScaleVersion>1</DisplayScaleVersion>",
+            "<SecondScreenVersion>1</SecondScreenVersion>",
+            "<FrameWarpProtocol>2</FrameWarpProtocol>",
+            "<MotionCoverVersion>1</MotionCoverVersion>",
+            "<ControllerIdentityVersion>1</ControllerIdentityVersion>",
+            "<StreamDvrVersion>1</StreamDvrVersion>",
+            "<HdrDynamicControl>1</HdrDynamicControl>",
+            "<PartyAudioVersion>1</PartyAudioVersion>",
+            "<AudioHiResPcmVersion>1</AudioHiResPcmVersion>",
+            "<PairingPakeVersion>1</PairingPakeVersion>",
+            "<SessionCiphers>7</SessionCiphers>",
+            "<LtrAckVersion>1</LtrAckVersion>",
+            "<InputRepeatVersion>1</InputRepeatVersion>",
+            "<HdrCalibrationVersion>1</HdrCalibrationVersion>",
+            "<GamepadOverrideVersion>1</GamepadOverrideVersion>",
+            "<WifiKeepAwakeVersion>1</WifiKeepAwakeVersion>",
+            "<AccessNoticeVersion>1</AccessNoticeVersion>",
+            "<GuestsChangedVersion>1</GuestsChangedVersion>",
+        );
+        assert_eq!(expected_extensions.as_bytes(), baseline.as_bytes());
+        assert!(
+            body.contains(baseline),
+            "serverinfo extension XML drifted:\nexpected: {baseline}\nbody: {body}"
+        );
+    }
+
     #[cfg(any(windows, target_os = "linux"))]
     #[tokio::test]
     async fn serverinfo_always_advertises_audio_passthrough_codecs() {

@@ -49,13 +49,8 @@ fn authority(client: &Client) -> Authority {
 
 /// Why `action` can't be done on this system at all, whatever the device may do. Asked before a
 /// request is accepted: an accepted one tells the device that the PC goes down.
-fn unsupported(action: Action) -> Option<&'static str> {
-    #[cfg(target_os = "macos")]
-    if matches!(action, Action::Restart | Action::Shutdown) {
-        return butterpollo_win_io::power::power_off_unavailable(matches!(action, Action::Restart));
-    }
-    let _ = action;
-    None
+fn unsupported(h: &Shared, action: Action) -> Option<&'static str> {
+    h.power.backend().power_off_unavailable(action)
 }
 
 /// `GET /power`.
@@ -83,12 +78,12 @@ fn offer(h: &Shared, client: &Client, local: IpAddr) -> Power {
     let refusal = h.power.last_refusal(&client.uuid, Instant::now());
     Power {
         restart: to_avail(
-            &unsupported(Action::Restart)
+            &unsupported(h, Action::Restart)
                 .map(str::to_owned)
                 .or_else(|| offer.restart_shutdown_reason.clone()),
         ),
         shutdown: to_avail(
-            &unsupported(Action::Shutdown)
+            &unsupported(h, Action::Shutdown)
                 .map(str::to_owned)
                 .or_else(|| offer.restart_shutdown_reason.clone()),
         ),
@@ -201,7 +196,7 @@ fn power_blocking(
             return;
         }
     };
-    if let Some(reason) = unsupported(action) {
+    if let Some(reason) = unsupported(h, action) {
         let failure = Failure::new(ErrorCode::TemporarilyUnavailable, format!("{reason}."));
         let _ = respond.send(Err(refused(what, connection, Some(&client), failure)));
         return;
@@ -390,4 +385,223 @@ fn install_blocking(h: &Shared, c: &Connection) -> Reply {
         serde_json::json!({"device": h.webhook_device(&client.uuid), "version": version}),
     );
     Ok(json(StatusCode::ACCEPTED, &update))
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    use axum::body::{Body, to_bytes};
+    use butterpollo_session::power_action::SleepStates;
+    use butterpollo_stream::{power_action::Backend, state::test_support::Fixture};
+    use std::sync::{Arc, Mutex};
+    use tower::ServiceExt;
+
+    struct FakePower {
+        calls: Mutex<Vec<Action>>,
+        unavailable: Mutex<Option<&'static str>>,
+    }
+
+    impl FakePower {
+        fn new() -> Self {
+            Self {
+                calls: Mutex::new(Vec::new()),
+                unavailable: Mutex::new(None),
+            }
+        }
+    }
+
+    impl Backend for FakePower {
+        fn states(&self) -> anyhow::Result<SleepStates> {
+            Ok(SleepStates {
+                s3: true,
+                ..Default::default()
+            })
+        }
+        fn suspend(&self) -> anyhow::Result<()> {
+            panic!("restart/shutdown test must not suspend")
+        }
+        fn power_off(&self, action: Action) -> anyhow::Result<()> {
+            self.calls.lock().unwrap().push(action);
+            Ok(())
+        }
+        fn power_off_unavailable(&self, _action: Action) -> Option<&'static str> {
+            *self.unavailable.lock().unwrap()
+        }
+    }
+
+    async fn call(
+        f: &Fixture,
+        end: ConnectionEnd,
+        method: &str,
+        uri: &str,
+        body: &str,
+    ) -> axum::response::Response {
+        let req = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_owned()))
+            .unwrap();
+        crate::native_api::router()
+            .with_state(f.host.clone())
+            .layer(Extension(f.connection(true)))
+            .layer(Extension(end))
+            .oneshot(req)
+            .await
+            .unwrap()
+    }
+
+    /// Issue #614 point 6: real `GET /power`, `POST /power/restart`, and `POST /power/shutdown`
+    /// paths on macOS using a fake backend (never touches loginwindow or reboots any machine).
+    #[tokio::test]
+    async fn mac_power_restart_and_shutdown_use_token_permissions_and_fake_backend() {
+        let f = Fixture::new();
+        let fake = Arc::new(FakePower::new());
+        f.host.power.set_backend(fake.clone());
+        let client = f.client(u32::MAX);
+
+        // Host control alone does not grant Restart and shut down PC.
+        f.host.paired.write().unwrap().clients[0]
+            .extra
+            .insert("host_control".into(), serde_json::json!(true));
+        let resp = call(
+            &f,
+            ConnectionEnd::default(),
+            "GET",
+            "/api/native/v1/power",
+            "",
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let power: Power =
+            serde_json::from_slice(&to_bytes(resp.into_body(), 64 * 1024).await.unwrap()).unwrap();
+        assert!(!power.restart.available && !power.shutdown.available);
+        assert!(power.token.is_none());
+
+        let denied = call(
+            &f,
+            ConnectionEnd::default(),
+            "POST",
+            "/api/native/v1/power/restart",
+            r#"{"token":"unused"}"#,
+        )
+        .await;
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+
+        // Grant `allow_restart_shutdown`, then verify a guest still cannot use it.
+        f.host.paired.write().unwrap().clients[0]
+            .extra
+            .insert("allow_restart_shutdown".into(), serde_json::json!(true));
+        let guest = f.guest_stream(client);
+        let guest_resp = call(
+            &f,
+            ConnectionEnd::default(),
+            "GET",
+            "/api/native/v1/power",
+            "",
+        )
+        .await;
+        let guest_power: Power =
+            serde_json::from_slice(&to_bytes(guest_resp.into_body(), 64 * 1024).await.unwrap())
+                .unwrap();
+        assert!(!guest_power.restart.available && !guest_power.shutdown.available);
+        let guest_post = call(
+            &f,
+            ConnectionEnd::default(),
+            "POST",
+            "/api/native/v1/power/shutdown",
+            r#"{"token":"unused"}"#,
+        )
+        .await;
+        assert_eq!(guest_post.status(), StatusCode::FORBIDDEN);
+        guest.stop();
+        f.host
+            .sessions
+            .lock()
+            .unwrap()
+            .active
+            .remove(&guest.launch.id);
+
+        // When macOS loginwindow automation is unavailable, GET reports the reason and POST is 503.
+        *fake.unavailable.lock().unwrap() = Some(
+            "macOS does not allow Rubylight to restart or shut down this Mac without confirmation",
+        );
+        let unavail = call(
+            &f,
+            ConnectionEnd::default(),
+            "GET",
+            "/api/native/v1/power",
+            "",
+        )
+        .await;
+        let unavail_power: Power =
+            serde_json::from_slice(&to_bytes(unavail.into_body(), 64 * 1024).await.unwrap())
+                .unwrap();
+        assert!(!unavail_power.restart.available);
+        assert!(
+            unavail_power
+                .restart
+                .reason
+                .as_deref()
+                .is_some_and(|r| r.contains("macOS does not allow"))
+        );
+        let unavail_post = call(
+            &f,
+            ConnectionEnd::default(),
+            "POST",
+            "/api/native/v1/power/restart",
+            &format!(
+                r#"{{"token":"{}"}}"#,
+                unavail_power.token.as_deref().unwrap_or("x")
+            ),
+        )
+        .await;
+        assert_eq!(unavail_post.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(fake.calls.lock().unwrap().is_empty());
+
+        // When available and permitted, both restart and shutdown invoke the fake backend after 202.
+        *fake.unavailable.lock().unwrap() = None;
+        for (path, expected) in [
+            ("/api/native/v1/power/restart", Action::Restart),
+            ("/api/native/v1/power/shutdown", Action::Shutdown),
+        ] {
+            let get = call(
+                &f,
+                ConnectionEnd::default(),
+                "GET",
+                "/api/native/v1/power",
+                "",
+            )
+            .await;
+            assert_eq!(get.status(), StatusCode::OK);
+            let offer: Power =
+                serde_json::from_slice(&to_bytes(get.into_body(), 64 * 1024).await.unwrap())
+                    .unwrap();
+            assert!(offer.restart.available && offer.shutdown.available);
+            let token = offer.token.expect("token offered");
+            let end = ConnectionEnd::default();
+            let post = call(
+                &f,
+                end.clone(),
+                "POST",
+                path,
+                &format!(r#"{{"token":"{token}"}}"#),
+            )
+            .await;
+            assert_eq!(post.status(), StatusCode::ACCEPTED);
+            end.finish(true);
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while !fake.calls.lock().unwrap().contains(&expected) {
+                assert!(
+                    Instant::now() < deadline,
+                    "fake backend never ran {expected:?}"
+                );
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+        assert_eq!(
+            *fake.calls.lock().unwrap(),
+            vec![Action::Restart, Action::Shutdown]
+        );
+    }
 }

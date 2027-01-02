@@ -238,6 +238,15 @@ class ListMergeAndFragmentFolding(unittest.TestCase):
             self.assertIn('2027-01-02 Theirs credit.', merged)
             self.assertTrue(merged.endswith('Existing entry.\n'))
 
+            # Two different credits that both link back to this project are still two credits.
+            own = 'for Rubylight (https://github.com/RamazanKara/Rubylight).'
+            base.write_text('Existing notice.\n', encoding='utf-8', newline='\n')
+            ours.write_text(f'2027-01-01 — `a.rs` from https://example.org/one {own}\n\nExisting notice.\n', encoding='utf-8', newline='\n')
+            theirs.write_text(f'2027-01-02 — `b.rs` from https://example.org/two {own}\n\nExisting notice.\n', encoding='utf-8', newline='\n')
+            self.assertEqual(list_merge.merge_files(str(base), str(ours), str(theirs), name='NOTICE'), 0)
+            self.assertIn('/one', ours.read_text(encoding='utf-8'))
+            self.assertIn('/two', ours.read_text(encoding='utf-8'))
+
             # 2. Markdown table row merge in code-map.md (both sides append different rows).
             base.write_text('## Where to start\n\n| Area | Start |\n| --- | --- |\n| Audio | audio.rs |\n', encoding='utf-8', newline='\n')
             ours.write_text('## Where to start\n\n| Area | Start |\n| --- | --- |\n| Audio | audio.rs |\n| Feature A | a.rs |\n', encoding='utf-8', newline='\n')

@@ -31,9 +31,14 @@ def _fallback(base_p, ours_p, theirs_p):
 _CREDIT_ID_RE = re.compile(r'https?://[^\s)>`"]+|[`][^`]+[`]')
 
 
+# Every credit links back to this project, so its own addresses identify none of them.
+_OWN_PROJECT_RE = re.compile(r'https?://github\.com/RamazanKara/(?:Rubylight|nightjar)/?(?:\.git)?', re.IGNORECASE)
+
+
 def _credit_identities(paragraph):
     """Extract URLs and backticked paths that identify which credit/upstream entry a paragraph describes."""
-    return {m.group(0).rstrip('.,;:') for m in _CREDIT_ID_RE.finditer(paragraph)}
+    found = {m.group(0).rstrip('.,;:') for m in _CREDIT_ID_RE.finditer(paragraph)}
+    return {identity for identity in found if not _OWN_PROJECT_RE.fullmatch(identity)}
 
 
 def _normalize_para(paragraph):

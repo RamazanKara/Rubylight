@@ -4,6 +4,8 @@
 //! (GPL-3.0-or-later) and Chase Payne's libvirtualgamepad 9edbce11 (MIT).
 //! Descriptor and calibration notices are retained in descriptors.rs.
 //! Updated 2027-01-01 to convert actuator audio for ordinary rumble controllers.
+//! Updated 2027-01-02 to align USB status, feature 0x20/0x22, HostTimestamp echo,
+//! and output/audio diagnostics with a real wired DualSense (RL#601).
 use crate::{
     controller_audio, haptics,
     input::Input,
@@ -27,8 +29,148 @@ pub const TAIL_IDLE: Duration = Duration::from_millis(16);
 /// Upper age bound for flushing an idle tail: past this (e.g. after a driver stall or resume),
 /// discard the orphaned fragment instead of re-stamping it as fresh audio.
 pub const TAIL_MAX_AGE: Duration = Duration::from_millis(56);
+/// USB input report status[1] bits on a wired DualSense with no 3.5 mm jack:
+/// bit 3 (`PluggedUsbData`, `0x08`) | bit 4 (`PluggedUsbPower`, `0x10`).
+const USB_STATUS_PLUGGED: u8 = 0x18;
+/// Minimum interval between periodic HID output / USB audio diagnostic summaries.
+const OUTPUT_DIAG_INTERVAL: Duration = Duration::from_secs(5);
 static SEQUENCES: [AtomicU32; 16] = [const { AtomicU32::new(0) }; 16];
 static SPEAKER_SEQUENCES: [AtomicU32; 16] = [const { AtomicU32::new(0) }; 16];
+
+/// Bounded diagnostic summary of HID output report 0x02 mode flags, unsupported
+/// feature reads, and USB ISO OUT speaker/actuator levels (no personal data).
+#[derive(Default)]
+struct OutputDiag {
+    reports: u32,
+    flag0: u8,
+    flag1: u8,
+    flag2: u8,
+    audio_ctl: u8,
+    power_save: u8,
+    rumble_left_peak: u8,
+    rumble_right_peak: u8,
+    iso_frames: u32,
+    speaker_peak: u16,
+    actuator_peak: u16,
+    last_mode: Option<[u8; 4]>,
+    mode_burst: u8,
+    last_logged: Option<Instant>,
+    unsupported_features: [u64; 4],
+}
+
+impl OutputDiag {
+    fn reset(&mut self) {
+        self.reports = 0;
+        self.audio_ctl = 0;
+        self.power_save = 0;
+        self.rumble_left_peak = 0;
+        self.rumble_right_peak = 0;
+        self.iso_frames = 0;
+        self.speaker_peak = 0;
+        self.actuator_peak = 0;
+        self.last_mode = None;
+        self.mode_burst = 0;
+        self.last_logged = None;
+    }
+
+    fn record_output(&mut self, controller: u16, bytes: &[u8], now: Instant) {
+        self.reports = self.reports.saturating_add(1);
+        self.flag0 = bytes[1];
+        self.flag1 = bytes[2];
+        self.flag2 = bytes[39];
+        if bytes[1] & 0x80 != 0 {
+            self.audio_ctl = bytes[8];
+        }
+        if bytes[2] & 0x02 != 0 {
+            self.power_save = bytes[10];
+        }
+        self.rumble_left_peak = self.rumble_left_peak.max(bytes[4]);
+        self.rumble_right_peak = self.rumble_right_peak.max(bytes[3]);
+        // Vibration/haptics mode bits: compatible vibration, haptics select,
+        // improved compatible vibration, haptic power-save/mute, audio output path.
+        let mode = [
+            bytes[1] & 0x03,
+            bytes[39] & 0x04,
+            self.power_save & 0x84,
+            self.audio_ctl & 0x30,
+        ];
+        let interval_elapsed = self
+            .last_logged
+            .is_none_or(|at| now.saturating_duration_since(at) >= OUTPUT_DIAG_INTERVAL);
+        let mode_changed = self.last_mode != Some(mode);
+        if mode_changed {
+            self.last_mode = Some(mode);
+        }
+        if interval_elapsed || (mode_changed && self.mode_burst < 8) {
+            if interval_elapsed {
+                self.mode_burst = 0;
+            } else {
+                self.mode_burst = self.mode_burst.saturating_add(1);
+            }
+            self.emit(controller, now);
+        }
+    }
+
+    fn record_iso(&mut self, controller: u16, frames: &[[u8; 8]], now: Instant) {
+        if frames.is_empty() {
+            return;
+        }
+        self.iso_frames = self.iso_frames.saturating_add(frames.len() as u32);
+        for frame in frames {
+            let s0 = i16::from_le_bytes([frame[0], frame[1]]).unsigned_abs();
+            let s1 = i16::from_le_bytes([frame[2], frame[3]]).unsigned_abs();
+            let a0 = i16::from_le_bytes([frame[4], frame[5]]).unsigned_abs();
+            let a1 = i16::from_le_bytes([frame[6], frame[7]]).unsigned_abs();
+            self.speaker_peak = self.speaker_peak.max(s0).max(s1);
+            self.actuator_peak = self.actuator_peak.max(a0).max(a1);
+        }
+        match self.last_logged {
+            None => self.last_logged = Some(now),
+            Some(at) if now.saturating_duration_since(at) >= OUTPUT_DIAG_INTERVAL => {
+                self.emit(controller, now);
+            }
+            Some(_) => {}
+        }
+    }
+
+    fn note_unsupported_feature(&mut self, controller: u16, id: u8) {
+        let word = usize::from(id >> 6);
+        let bit = 1u64 << (id & 63);
+        if self.unsupported_features[word] & bit == 0 {
+            self.unsupported_features[word] |= bit;
+            tracing::info!(
+                controller,
+                report = format_args!("{id:#04x}"),
+                "DualSense unsupported HID feature report"
+            );
+        }
+    }
+
+    fn emit(&mut self, controller: u16, now: Instant) {
+        tracing::info!(
+            controller,
+            reports = self.reports,
+            flag0 = format_args!("{:#04x}", self.flag0),
+            flag1 = format_args!("{:#04x}", self.flag1),
+            flag2 = format_args!("{:#04x}", self.flag2),
+            audio_ctl = format_args!("{:#04x}", self.audio_ctl),
+            power_save = format_args!("{:#04x}", self.power_save),
+            rumble_left_peak = self.rumble_left_peak,
+            rumble_right_peak = self.rumble_right_peak,
+            iso_frames = self.iso_frames,
+            actuator_peak = self.actuator_peak,
+            speaker_peak = self.speaker_peak,
+            "DualSense HID output and audio summary"
+        );
+        self.reports = 0;
+        self.rumble_left_peak = 0;
+        self.rumble_right_peak = 0;
+        self.iso_frames = 0;
+        self.speaker_peak = 0;
+        self.actuator_peak = 0;
+        self.last_logged = Some(now);
+    }
+}
 
 pub struct DualSense {
     slot: u8,
@@ -53,6 +195,7 @@ pub struct DualSense {
     waveform: bool,
     fallback: rumble::Rumble,
     noted_haptics: Option<&'static str>,
+    diag: OutputDiag,
     packetizer: haptics::Packetizer,
     pcm: haptics::Queue,
     speaker_packetizer: haptics::Packetizer,
@@ -78,6 +221,7 @@ impl DualSense {
         input[33] = 0x80;
         input[37] = 0x80;
         input[53] = 0x2a; // wired, charged
+        input[54] = USB_STATUS_PLUGGED;
         Self {
             slot,
             client,
@@ -101,6 +245,7 @@ impl DualSense {
             waveform: false,
             fallback: Default::default(),
             noted_haptics: None,
+            diag: Default::default(),
             packetizer: Default::default(),
             pcm: Default::default(),
             speaker_packetizer: Default::default(),
@@ -215,11 +360,8 @@ impl DualSense {
                     self.audio_pending = true;
                 }
                 self.audio_flags = flags;
-                self.input[54] = 8 | if flags & controller_audio::HEADPHONES != 0 {
-                    1
-                } else {
-                    0
-                };
+                self.input[54] =
+                    USB_STATUS_PLUGGED | u8::from(flags & controller_audio::HEADPHONES != 0);
             }
         } else if kind == controller_audio::MICROPHONE
             && self.audio_flags & (controller_audio::CAPTURE | controller_audio::MUTED)
@@ -248,11 +390,14 @@ impl DualSense {
     }
     pub fn suspend_audio(&mut self) {
         self.noted_haptics = None;
+        self.diag.reset();
         self.audio_flags = 0;
+        self.input[54] = USB_STATUS_PLUGGED;
         self.clear_pcm();
     }
     pub fn reset_feedback_state(&mut self) {
         self.noted_haptics = None;
+        self.diag.reset();
         self.fallback.reset_sent();
     }
     pub fn clear_pcm(&mut self) {
@@ -421,9 +566,16 @@ impl DualSense {
         self.input.to_vec()
     }
     fn hid_output(&mut self, bytes: &[u8]) -> bool {
+        self.hid_output_at(bytes, Instant::now())
+    }
+    fn hid_output_at(&mut self, bytes: &[u8], now: Instant) -> bool {
         if !(48..=64).contains(&bytes.len()) || bytes[0] != 2 {
             return false;
         }
+        // Real DualSense echoes output report 0x02's 32-bit HostTimestamp
+        // (bytes 33..37) into input report 0x01 bytes 44..48.
+        self.input[44..48].copy_from_slice(&bytes[33..37]);
+        self.diag.record_output(self.client, bytes, now);
         // SDL and Steam Input stop emulated rumble with an unflagged zero report,
         // or on DualSense FW >= 0x0224 with `FLAG0_HAPTICS_SELECT` (`0x02`) while
         // clearing `FLAG0_COMPATIBLE_VIBRATION` (`0x01`) and `FLAG2_COMPATIBLE_VIBRATION` (`0x04`).
@@ -546,6 +698,11 @@ impl DualSense {
         match id {
             5 => Some(CALIBRATION.to_vec()),
             0x20 => Some(FIRMWARE.to_vec()),
+            0x22 => {
+                let mut bytes = vec![0; 64];
+                bytes[0] = 0x22;
+                Some(bytes)
+            }
             0x85 => Some(vec![0x85, 0, 0]),
             9 => {
                 let mut bytes = vec![0; 20];
@@ -665,7 +822,14 @@ impl DualSense {
         if ty & 0x1f == 1 && index == 3 {
             return match (ty, code, value >> 8) {
                 (0xa1, 1, 1) if value as u8 == 1 => Some(self.input_report()),
-                (0xa1, 1, 3) => self.feature(value as u8),
+                (0xa1, 1, 3) => {
+                    let id = value as u8;
+                    let answer = self.feature(id);
+                    if answer.is_none() {
+                        self.diag.note_unsupported_feature(self.client, id);
+                    }
+                    answer
+                }
                 (0x21, 9, 2) if value as u8 == 2 => {
                     let accepted = if length == 47 {
                         let mut report = vec![2];
@@ -815,14 +979,10 @@ impl Device for DualSense {
             return Some(samples);
         }
         let need_playback = self.audio_flags & controller_audio::PLAYBACK != 0;
-        let now = if need_playback || self.waveform {
-            Some(Instant::now())
-        } else {
-            None
-        };
+        let now = Instant::now();
+        let frames = data.as_chunks::<8>().0;
+        self.diag.record_iso(self.client, frames, now);
         if need_playback {
-            let now = now.unwrap();
-            let frames = data.as_chunks::<8>().0;
             let mut packetizer = std::mem::take(&mut self.speaker_packetizer);
             if frames.is_empty() {
                 packetizer.push_with(&[], now, |_| {});
@@ -841,8 +1001,6 @@ impl Device for DualSense {
         if self.waveform {
             // Windows/game audio already applies volume. Preserve only the two
             // actuator channels byte-for-byte; speaker sound travels separately.
-            let now = now.unwrap();
-            let frames = data.as_chunks::<8>().0;
             let mut packetizer = std::mem::take(&mut self.packetizer);
             if frames.is_empty() {
                 packetizer.push_with(&[], now, |_| {});
@@ -857,7 +1015,7 @@ impl Device for DualSense {
             }
             self.packetizer = packetizer;
         } else if !data.is_empty() {
-            self.fallback.push(data, Instant::now());
+            self.fallback.push(data, now);
         }
         Some(vec![])
     }

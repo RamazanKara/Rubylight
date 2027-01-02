@@ -21,7 +21,6 @@ const VALUE_FLAGS: &[&str] = &[
     "--device",
     "--env",
     "--env-fd",
-    "--file-forwarding",
     "--filesystem",
     "--installation",
     "--nofilesystem",
@@ -255,6 +254,22 @@ mod tests {
         assert_eq!(
             entry_app_id(&empty, &spaced_flags).as_deref(),
             Some("org.example.Spaced")
+        );
+        let file_forwarding = vec![
+            "flatpak".into(),
+            "run".into(),
+            "--branch=stable".into(),
+            "--arch=x86_64".into(),
+            "--command=retro-game".into(),
+            "--file-forwarding".into(),
+            "org.x.Y".into(),
+            "@@u".into(),
+            "%U".into(),
+            "@@".into(),
+        ];
+        assert_eq!(
+            entry_app_id(&empty, &file_forwarding).as_deref(),
+            Some("org.x.Y")
         );
         assert_eq!(
             parse_flatpak_info(FLATPAK_INFO).as_deref(),

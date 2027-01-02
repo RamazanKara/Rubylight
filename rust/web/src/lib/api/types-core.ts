@@ -443,7 +443,7 @@ export interface PendingPairing {
   webrtc?: boolean;
 }
 
-export type LibrarySource = 'steam' | 'epic' | 'battlenet' | 'ea' | 'ubisoft' | 'gog' | 'microsoft' | 'local' | 'rom';
+export type LibrarySource = 'steam' | 'epic' | 'battlenet' | 'ea' | 'ubisoft' | 'gog' | 'microsoft' | 'local' | 'rom' | 'emulator';
 export interface DiscoveredGame {
   source: LibrarySource;
   id: string;

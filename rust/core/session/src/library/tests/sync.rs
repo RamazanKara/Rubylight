@@ -1072,3 +1072,49 @@ fn renamed_playnite_epic_keeps_custom_artwork_and_only_matches_a_unique_title() 
     assert!(renamed.matches(&distinct[1]));
     assert_eq!(sync(&mut apps, &[game, other]).added, 2);
 }
+
+#[test]
+fn turning_emulators_and_itch_off_keeps_already_synced_itch_and_rom_games() {
+    let on = sync_settings(
+        r#"library_local_folders = ["D:\\Games"]
+library_auto_sync = true
+library_autosync_remove_uninstalled = true
+library_emulators_and_itch_enabled = true
+"#,
+    );
+    let off = sync_settings(
+        r#"library_local_folders = ["D:\\Games"]
+library_auto_sync = true
+library_autosync_remove_uninstalled = true
+library_emulators_and_itch_enabled = false
+"#,
+    );
+    let itch_game = Game::new(
+        Source::Local,
+        "itch:cave-1".into(),
+        "Star Drifter".into(),
+        Path::new(r"D:\itch\star-drifter"),
+        Some(Launch::Uri {
+            uri: "itch://install?game_id=1&launch".into(),
+        }),
+    );
+    let rom_game = Game::new(
+        Source::Emulator,
+        "rom:/roms/snes/chrono.sfc".into(),
+        "Chrono Sample".into(),
+        Path::new(""),
+        Some(Launch::Program {
+            program: "/usr/bin/retroarch".into(),
+            arguments: String::new(),
+        }),
+    );
+    let mut apps = Vec::new();
+    let added = reconcile(&mut apps, &[itch_game, rom_game], &on, &Source::ALL, &[]);
+    assert_eq!(added.added, 2);
+    assert_eq!(apps.len(), 2);
+
+    // Turning the switch off omits both from the scan, yet neither may be removed.
+    let kept = reconcile(&mut apps, &[], &off, &Source::ALL, &[]);
+    assert_eq!(kept.removed, 0, "{kept:?} {apps:?}");
+    assert_eq!(apps.len(), 2);
+}

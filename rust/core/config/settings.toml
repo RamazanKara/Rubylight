@@ -140,6 +140,7 @@ ubisoft = "Ubisoft Connect options"
 gog = "GOG options"
 local = "Game folders"
 rom = "ROM folders"
+emulator = "ROM folders"
 playnite = "Playnite"
 
 [[web.main_sections]]

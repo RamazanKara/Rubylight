@@ -2,7 +2,7 @@
 import { type Setting } from '../settings-types';
 import { folders, on, playnite, playniteRecent, playniteSync, recent, steam } from './rules.gen';
 
-export const LAUNCHER_GROUPS: Record<string, string> = { steam: 'Steam options', epic: 'Epic Games options', battlenet: 'Battle.net options', microsoft: 'Microsoft Store and Xbox options', ea: 'EA app options', ubisoft: 'Ubisoft Connect options', gog: 'GOG options', local: 'Game folders', rom: 'ROM folders', playnite: 'Playnite' };
+export const LAUNCHER_GROUPS: Record<string, string> = { steam: 'Steam options', epic: 'Epic Games options', battlenet: 'Battle.net options', microsoft: 'Microsoft Store and Xbox options', ea: 'EA app options', ubisoft: 'Ubisoft Connect options', gog: 'GOG options', local: 'Game folders', rom: 'ROM folders', emulator: 'ROM folders', playnite: 'Playnite' };
 
 export const settings: Setting[] = [
   {

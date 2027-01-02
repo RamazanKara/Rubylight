@@ -16,6 +16,7 @@
     // Game folders and ROM folders are on when configured.
     local: null,
     rom: null,
+    emulator: 'library_emulators_and_itch_enabled',
   };
   /** A launcher's own sync switch of earlier releases, kept as an override of the shared Library sync one (`library_auto_sync`) where it differed. */
   export const AUTO_SYNC_KEYS: Record<LibrarySource, string> = {
@@ -28,9 +29,10 @@
     microsoft: 'microsoft_auto_sync',
     local: 'library_local_auto_sync',
     rom: 'library_rom_auto_sync',
+    emulator: 'library_emulator_auto_sync',
   };
   /** Shown order: the big launchers first, game folders and ROM folders last. */
-  export const LAUNCHER_ORDER: LibrarySource[] = posixHost ? ['steam', 'epic', 'gog', 'local', 'rom'] : ['steam', 'epic', 'battlenet', 'microsoft', 'ea', 'ubisoft', 'gog', 'local', 'rom'];
+  export const LAUNCHER_ORDER: LibrarySource[] = posixHost ? ['steam', 'epic', 'gog', 'local', 'rom', 'emulator'] : ['steam', 'epic', 'battlenet', 'microsoft', 'ea', 'ubisoft', 'gog', 'local', 'rom', 'emulator'];
   /** Settings › Games, where the games' settings are. */
   export const GAMES_SETTINGS = '/settings/games';
   /** A launcher's options: its own group in Settings › Games, as Steam's. */

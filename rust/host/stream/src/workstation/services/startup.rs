@@ -1904,14 +1904,16 @@ fn measurement_result<T>(
             "Work startup measurement failed"
         );
         let mut stopped = Stopped::from(reason);
+        // Right after a restart the second desktop can take longer to come up than one check waits.
         stopped.signing_in = !asked
             && butterpollo_session::workstation::supervisor::Refusal::from_error(&err).is_some_and(
                 |r| {
-                    r.reason == RefusalReason::OwnerConsole
-                        && matches!(
-                            r.step,
-                            Some(RefusalStep::InputDesktop | RefusalStep::ConsoleSignIn)
-                        )
+                    r.reason == RefusalReason::ChildDesktop
+                        || r.reason == RefusalReason::OwnerConsole
+                            && matches!(
+                                r.step,
+                                Some(RefusalStep::InputDesktop | RefusalStep::ConsoleSignIn)
+                            )
                 },
             );
         stopped
@@ -2456,7 +2458,11 @@ mod tests {
                 true,
                 false
             ),
-            Err(CHILD_DESKTOP.into())
+            // Nobody asked, so it is worth another check by itself.
+            Err(Stopped {
+                signing_in: true,
+                ..CHILD_DESKTOP.into()
+            })
         );
         let dir = std::path::Path::new("workstation-blocker-test");
         report(dir, DISABLED);
@@ -3138,6 +3144,20 @@ mod tests {
         let expected_looks: usize = 1 + SIGN_IN_WAIT.iter().map(|&n| n as usize + 1).sum::<usize>();
         assert_eq!(never_looks, expected_looks);
         assert_eq!(run(true, &never).1, [false]);
+        // A second desktop that came up too slowly on a PC still busy with its start: again by itself.
+        let slow = |asked| {
+            measurement_result::<()>(
+                Err(RefusalReason::ChildDesktop.into_error()),
+                true,
+                true,
+                asked,
+            )
+        };
+        let (_, slow_checks) = run(false, &|by_itself| {
+            if by_itself { Ok(()) } else { slow(false) }
+        });
+        assert_eq!(slow_checks, [false, true]);
+        assert!(!slow(true).unwrap_err().signing_in);
     }
 
     /// Fault 2 replay: password opened the session, then first-sound virtual

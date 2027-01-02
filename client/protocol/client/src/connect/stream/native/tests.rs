@@ -432,3 +432,32 @@ fn launch_curtain_progress_option_follows_host_capability() {
     assert!(!off.options.launch_curtain);
     assert!(!off.options.launch_curtain_progress);
 }
+
+#[test]
+fn running_game_guests_changed_and_session_switch_follow_capabilities() {
+    let bare =
+        HostCapabilities::from_server_info_xml("<root><PairStatus>1</PairStatus></root>").unwrap();
+    let rich = HostCapabilities::from_server_info_xml(
+        "<root><PairStatus>1</PairStatus><appversion>7.1.431.-1</appversion><RustHostVersion>8.3.2</RustHostVersion><GuestsChangedVersion>1</GuestsChangedVersion></root>",
+    )
+    .unwrap();
+    let offer = Offer {
+        formats: VIDEO_FORMAT_H264,
+        server_formats: SCM_H264,
+        bitrate_kbps: 10_000,
+        ..Default::default()
+    };
+    let req = LaunchRequest {
+        running_game: true,
+        session_switch: true,
+        ..Default::default()
+    };
+    let built_bare = build(&req, &bare, offer).unwrap();
+    assert!(built_bare.options.running_game);
+    assert!(!built_bare.options.guests_changed);
+    assert!(!built_bare.options.session_switch);
+    let built_rich = build(&req, &rich, offer).unwrap();
+    assert!(built_rich.options.running_game);
+    assert!(built_rich.options.guests_changed);
+    assert!(built_rich.options.session_switch);
+}

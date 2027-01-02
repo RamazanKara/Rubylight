@@ -1283,3 +1283,231 @@ async fn launch_curtain_delivers_progress_and_lift_and_ignores_unnegotiated() {
     .await
     .unwrap()
 }
+
+#[tokio::test]
+async fn running_game_guests_changed_and_session_switch_deliver_and_gate() {
+    use nightjar_engine::control::{ControlEvent, model::termination};
+    use rubylight_native::wire::record::{Message, State, reason};
+    use rubylight_protocol::{
+        guests_changed::{GUESTS_CHANGED_MESSAGE_TYPE, NOTICE},
+        running_game::{self, RUNNING_GAME_MESSAGE_TYPE},
+    };
+
+    struct Events {
+        events: mpsc::Sender<ControlEvent>,
+        ended: mpsc::Sender<i32>,
+    }
+    impl Listener for Events {
+        fn control_event(&self, event: ControlEvent) {
+            let _ = self.events.try_send(event);
+        }
+        fn connection_terminated(&self, error: i32) {
+            let _ = self.ended.try_send(error);
+        }
+    }
+
+    timeout(Duration::from_secs(5), async {
+        // 1. Negotiated: 0x555D, 0x555F, and reason::SESSION_SWITCH all deliver cleanly.
+        let (tx, mut incoming) = mpsc::channel(16);
+        let (server, pc, socket) = pair_with(Arc::new(Hook(tx)));
+        let mut launch_req = launch();
+        launch_req.options.running_game = true;
+        launch_req.options.guests_changed = true;
+        launch_req.options.session_switch = true;
+        let start = tokio::task::spawn_blocking(move || Play::start(&pc, launch_req));
+        let (conn, mut urgent) = admit(&server, &socket, &mut incoming).await;
+        let (s, q) = request(&conn).await;
+        s.answer(
+            q.method,
+            &Answer {
+                status: 200,
+                json: serde_json::to_vec(&answer(1)).unwrap(),
+                body: vec![],
+            },
+        )
+        .await
+        .unwrap();
+        let play = start.await.unwrap().unwrap();
+        let (ev_tx, mut ev_rx) = mpsc::channel(8);
+        let (end_tx, mut end_rx) = mpsc::channel(2);
+        let (out_tx, _) = mpsc::channel(8);
+        let shared = Arc::new(Shared::new(
+            Arc::new(Events {
+                events: ev_tx,
+                ended: end_tx,
+            }),
+            false,
+            false,
+        ));
+        let started = play
+            .start_media(
+                SessionConfig::default(),
+                Box::new(Output(out_tx.clone())),
+                Box::new(Output(out_tx)),
+                shared.clone(),
+                Arc::new(AudioShared::default()),
+            )
+            .unwrap();
+        shared.started();
+        assert!(
+            started
+                .outcome
+                .host_control_messages
+                .contains(&RUNNING_GAME_MESSAGE_TYPE)
+        );
+        assert!(
+            started
+                .outcome
+                .host_control_messages
+                .contains(&GUESTS_CHANGED_MESSAGE_TYPE)
+        );
+
+        let mut state_stream = conn
+            .open(rubylight_native::wire::stream::STATE)
+            .await
+            .unwrap();
+        let mut buf = Vec::new();
+        assert!(
+            State::Message(Message {
+                action: false,
+                scope: 0,
+                epoch: 0,
+                id: RUNNING_GAME_MESSAGE_TYPE,
+                payload: &running_game::encode(Some(620)),
+            })
+            .encode_into(&mut buf)
+        );
+        state_stream.write_record(&buf).await.unwrap();
+        assert_eq!(
+            ev_rx.recv().await,
+            Some(ControlEvent::RunningGame(Some(620)))
+        );
+
+        buf.clear();
+        assert!(
+            State::Message(Message {
+                action: false,
+                scope: 0,
+                epoch: 0,
+                id: RUNNING_GAME_MESSAGE_TYPE,
+                payload: &running_game::encode(None),
+            })
+            .encode_into(&mut buf)
+        );
+        state_stream.write_record(&buf).await.unwrap();
+        assert_eq!(ev_rx.recv().await, Some(ControlEvent::RunningGame(None)));
+
+        buf.clear();
+        assert!(
+            State::Message(Message {
+                action: false,
+                scope: 0,
+                epoch: 0,
+                id: GUESTS_CHANGED_MESSAGE_TYPE,
+                payload: &NOTICE,
+            })
+            .encode_into(&mut buf)
+        );
+        state_stream.write_record(&buf).await.unwrap();
+        assert_eq!(ev_rx.recv().await, Some(ControlEvent::GuestsChanged));
+
+        buf.clear();
+        assert!(
+            Urgent::TrackEnded {
+                track: 4,
+                reason: reason::SESSION_SWITCH,
+            }
+            .encode_into(&mut buf)
+        );
+        urgent.write_record(&buf).await.unwrap();
+        assert_eq!(end_rx.recv().await, Some(termination::SESSION_SWITCH));
+        drop(started);
+
+        // 2. Unnegotiated: 0x555D/0x555F ignored, and SESSION_SWITCH maps to GRACEFUL.
+        let (tx, mut incoming) = mpsc::channel(16);
+        let (server, pc, socket) = pair_with(Arc::new(Hook(tx)));
+        let (play, conn, mut urgent) = start_for_stop(&server, pc, &socket, &mut incoming).await;
+        let (ev_tx, mut ev_rx) = mpsc::channel(8);
+        let (end_tx, mut end_rx) = mpsc::channel(2);
+        let (out_tx, _) = mpsc::channel(8);
+        let shared = Arc::new(Shared::new(
+            Arc::new(Events {
+                events: ev_tx,
+                ended: end_tx,
+            }),
+            false,
+            false,
+        ));
+        let started = play
+            .start_media(
+                SessionConfig::default(),
+                Box::new(Output(out_tx.clone())),
+                Box::new(Output(out_tx)),
+                shared.clone(),
+                Arc::new(AudioShared::default()),
+            )
+            .unwrap();
+        shared.started();
+        assert!(
+            !started
+                .outcome
+                .host_control_messages
+                .contains(&RUNNING_GAME_MESSAGE_TYPE)
+        );
+        assert!(
+            !started
+                .outcome
+                .host_control_messages
+                .contains(&GUESTS_CHANGED_MESSAGE_TYPE)
+        );
+        let mut state_stream = conn
+            .open(rubylight_native::wire::stream::STATE)
+            .await
+            .unwrap();
+        buf.clear();
+        assert!(
+            State::Message(Message {
+                action: false,
+                scope: 0,
+                epoch: 0,
+                id: RUNNING_GAME_MESSAGE_TYPE,
+                payload: &running_game::encode(Some(620)),
+            })
+            .encode_into(&mut buf)
+        );
+        state_stream.write_record(&buf).await.unwrap();
+        buf.clear();
+        assert!(
+            State::Message(Message {
+                action: false,
+                scope: 0,
+                epoch: 0,
+                id: GUESTS_CHANGED_MESSAGE_TYPE,
+                payload: &NOTICE,
+            })
+            .encode_into(&mut buf)
+        );
+        state_stream.write_record(&buf).await.unwrap();
+        assert!(
+            timeout(Duration::from_millis(100), ev_rx.recv())
+                .await
+                .is_err()
+        );
+        buf.clear();
+        assert!(
+            Urgent::TrackEnded {
+                track: 4,
+                reason: reason::SESSION_SWITCH,
+            }
+            .encode_into(&mut buf)
+        );
+        urgent.write_record(&buf).await.unwrap();
+        assert_eq!(
+            end_rx.recv().await,
+            Some(nightjar_engine::session::error::GRACEFUL)
+        );
+        drop(started);
+    })
+    .await
+    .unwrap()
+}

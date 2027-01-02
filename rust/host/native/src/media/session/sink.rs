@@ -170,12 +170,16 @@ impl Sink for Active {
         }
     }
     fn ended(&self, failed: bool) {
+        use butterpollo_session::session::session_return::Switch;
         self.silence_pads();
+        let switch = self.session_switch_decision();
         let mut state = self.state.lock().unwrap();
         let reason = if self.host.upgrade().is_some_and(|service| {
             service.h.moves.owner_revision() != state.answer.attachment.owner_revision
         }) {
             reason::MOVED
+        } else if switch == Switch::StaysAway {
+            reason::GONE
         } else if failed {
             reason::ENCODER
         } else if state.ending && state.lost.is_none() {
@@ -200,6 +204,14 @@ impl Sink for Active {
             if self.session().is_some_and(|s| s.access_ended())
                 && self.send_access_ended_locked(&mut state, &link)
             {
+                self.wake.notify_all();
+                return;
+            }
+            if switch == Switch::ComesBack && self.send_session_switch_locked(&mut state, &link) {
+                self.wake.notify_all();
+                return;
+            }
+            if state.session_switch_sent {
                 self.wake.notify_all();
                 return;
             }

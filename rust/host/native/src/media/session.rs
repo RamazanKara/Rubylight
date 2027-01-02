@@ -152,6 +152,36 @@ impl Book {
         });
     }
 
+    /// Notify every live session whose client asked about Windows session switches
+    /// before closing the endpoint at shutdown. Returns whether any session was notified.
+    pub(crate) fn notify_session_switch(&self) -> bool {
+        let live: Vec<Arc<Active>> = self
+            .sessions
+            .lock()
+            .unwrap()
+            .values()
+            .filter_map(|entry| match entry {
+                Entry::Live(weak) => weak.upgrade(),
+                Entry::Lost(_) => None,
+            })
+            .collect();
+        let mut notified = false;
+        for active in live {
+            let mut state = active.state.lock().unwrap();
+            if state.ending {
+                continue;
+            }
+            if let Some(link) = state.link.upgrade()
+                && state.on(&link)
+                && active.send_session_switch_locked(&mut state, &link)
+            {
+                active.stop(&mut state);
+                notified = true;
+            }
+        }
+        notified
+    }
+
     /// Check again under the shared launch turn after admission. Another
     /// connection might have returned or started a new stream in the meantime.
     pub(crate) fn holds(&self, saved: &Arc<Recovery>) -> bool {
@@ -247,6 +277,7 @@ impl Book {
             sounding: false,
             access_warning: None,
             access_ended_sent: false,
+            session_switch_sent: false,
         };
         let watched = (!answer.plan.pictures.is_empty() || answer.plan.microphone)
             .then(|| {
@@ -481,8 +512,8 @@ impl Link {
             self.connection.close(close::LIMIT);
         }
     }
-    fn notify_final(&self, event: Urgent<'_>) -> bool {
-        crate::device::Event::final_notice(event)
+    fn notify_final(&self, event: Urgent<'_>, close_code: u32) -> bool {
+        crate::device::Event::final_notice(event, close_code)
             .is_ok_and(|record| self.events.try_send(record).is_ok())
     }
     pub(super) fn disconnect(&self) {
@@ -593,6 +624,7 @@ struct State {
     /// deadline for which a 5-minute warning was queued.
     access_warning: Option<u64>,
     access_ended_sent: bool,
+    session_switch_sent: bool,
 }
 impl State {
     fn last_received(&self) -> Option<Instant> {
@@ -639,18 +671,65 @@ impl Active {
             return true;
         }
         let payload = Notice::Ended.encode();
-        let queued = link.notify_final(Urgent::Message(Message {
-            action: false,
-            scope: 0,
-            epoch: 0,
-            id: ACCESS_UPDATE_MESSAGE_TYPE,
-            payload: &payload,
-        }));
+        let queued = link.notify_final(
+            Urgent::Message(Message {
+                action: false,
+                scope: 0,
+                epoch: 0,
+                id: ACCESS_UPDATE_MESSAGE_TYPE,
+                payload: &payload,
+            }),
+            close::REVOKED,
+        );
         if queued {
             state.access_ended_sent = true;
             if let Some(end) = self.session().and_then(|s| s.access_end()) {
                 state.access_warning = Some(end);
             }
+        }
+        queued
+    }
+    fn session_switch_decision(&self) -> butterpollo_session::session::session_return::Switch {
+        use butterpollo_session::session::session_return::Switch;
+        if !butterpollo_stream::session_return::switching() {
+            return Switch::No;
+        }
+        let Some(service) = self.host.upgrade() else {
+            return Switch::No;
+        };
+        let Some(session) = self.session() else {
+            return Switch::No;
+        };
+        butterpollo_stream::session_return::goodbye(&service.h, &session, true)
+    }
+    fn send_session_switch_locked(&self, state: &mut State, link: &Link) -> bool {
+        use butterpollo_session::session::session_return::Switch;
+        if state.session_switch_sent {
+            return true;
+        }
+        if self.session_switch_decision() != Switch::ComesBack {
+            return false;
+        }
+        let Some(track) = state
+            .answer
+            .tracks
+            .pictures
+            .first()
+            .map(|p| p.track.id)
+            .or_else(|| state.answer.tracks.sounds.first().map(|s| s.track.id))
+            .or_else(|| state.answer.tracks.microphone.map(|m| m.id))
+        else {
+            return false;
+        };
+        let queued = link.notify_final(
+            Urgent::TrackEnded {
+                track,
+                reason: reason::SESSION_SWITCH,
+            },
+            close::DONE,
+        );
+        if queued {
+            state.session_switch_sent = true;
         }
         queued
     }
@@ -1413,6 +1492,257 @@ mod review_m5_tests {
 
             media.remove_native(&id, false);
             host.shutdown().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn running_game_guests_changed_and_session_switch_emit_only_when_negotiated() {
+        use butterpollo_stream::stream::native::Sink;
+        use rubylight_native::wire::record::{Message, State};
+        use rubylight_protocol::{
+            guests_changed::{self, GUESTS_CHANGED_MESSAGE_TYPE},
+            running_game::{self, RUNNING_GAME_MESSAGE_TYPE},
+        };
+
+        struct SwitchGuard;
+        impl Drop for SwitchGuard {
+            fn drop(&mut self) {
+                butterpollo_session::session::set_session_switching_for_test(false);
+            }
+        }
+
+        for negotiated in [true, false] {
+            let f = Fixture::new();
+            std::fs::create_dir_all(&f.host.directory).unwrap();
+            let client = f.client(u32::MAX);
+            let mut steam_app = butterpollo_session::state::App::desktop();
+            steam_app
+                .extra
+                .insert("launcher-source".into(), serde_json::json!("steam"));
+            steam_app
+                .extra
+                .insert("launcher-id".into(), serde_json::json!("620"));
+            let app_id = steam_app.id();
+            f.host.apps.write().unwrap().push(steam_app);
+            let recorder = Arc::new(reconnect_harness::Fixture {
+                record_inputs: AtomicBool::new(true),
+                ..Default::default()
+            });
+            f.host.set_reconnect_fixture(recorder.clone());
+            let media = Media::loopback().unwrap();
+            let host = crate::listen_on(
+                f.host.clone(),
+                std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+                Arc::new(()),
+                axum::Router::new(),
+                false,
+                Some(media.clone()),
+            )
+            .unwrap();
+            let mut ep = rubylight_native::endpoint(
+                std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+                None,
+                Arc::new(()),
+            )
+            .unwrap();
+            ep.set_default_client_config(
+                rubylight_native::client_config(
+                    crate::identity(&f.host).unwrap(),
+                    Some(&f.host.identity.der),
+                    false,
+                )
+                .unwrap(),
+            );
+            let conn = rubylight_native::Connection::new(
+                ep.connect(host.endpoint.local_addr().unwrap(), "localhost")
+                    .unwrap()
+                    .await
+                    .unwrap(),
+            )
+            .unwrap();
+            let mut urgent = conn
+                .open(rubylight_native::wire::stream::URGENT)
+                .await
+                .unwrap();
+            let (ciphers, fastest) = rubylight_wire::native_media::ciphers();
+            let mut buf = Vec::new();
+            ClientHello {
+                version: VERSION,
+                role: role::PLAY,
+                ciphers,
+                fastest,
+                picture_tracks: 1,
+                sound_tracks: 1,
+                kinds: vec![
+                    kind::PICTURE,
+                    kind::PARITY,
+                    kind::SOUND,
+                    kind::FEEDBACK,
+                    kind::CLOCK,
+                    kind::INPUT,
+                ],
+                codecs: vec![rubylight_native::wire::hello::CodecOffer {
+                    codec: codec::H264,
+                    width: 1280,
+                    height: 720,
+                    rate: 60000,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }
+            .encode_into(&mut buf);
+            urgent.write_record(&buf).await.unwrap();
+            let _ = urgent.read_record(&mut buf).await.unwrap();
+            let link = host
+                .service
+                .hub
+                .as_ref()
+                .unwrap()
+                .routes
+                .read()
+                .unwrap()
+                .peers
+                .values()
+                .find_map(Weak::upgrade)
+                .unwrap();
+            let answer = Answer {
+                plan: Plan {
+                    revision: 1,
+                    pictures: vec![Picture {
+                        id: 1,
+                        width: 1280,
+                        height: 720,
+                        rate_millihz: 60_000,
+                        bitrate_kbps: 8000,
+                        codec: codec::H264,
+                        bits: 8,
+                        chroma: chroma::YUV420,
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let options = Options {
+                running_game: negotiated,
+                guests_changed: negotiated,
+                session_switch: negotiated,
+                ..Default::default()
+            };
+            let (active, _) = host
+                .service
+                .sessions
+                .begin(&host.service, [1; 32], &link, answer, &options, None)
+                .unwrap();
+            let mut launch = f.launch(client.clone(), Role::Stream);
+            launch.app_id = app_id;
+            launch.transport = Transport::Native;
+            launch.options.extensions.running_game = negotiated;
+            launch.options.extensions.guests_changed = negotiated;
+            launch.options.extensions.session_switch = negotiated;
+            let session = Session::new(launch, Default::default());
+            session.note_input(
+                &rubylight_wire::input::Input::Relative { x: 1, y: 0 },
+                Instant::now(),
+            );
+            let id = session.launch.id.clone();
+            f.host
+                .sessions
+                .lock()
+                .unwrap()
+                .active
+                .insert(id.clone(), session.clone());
+            active.clone().attached(&session);
+            media.register_native(&id, active.clone());
+            let mut poll = media.recorded_input(&f.host);
+
+            // First poll starts running_game's Watch thread and initializes guest_revision.
+            poll();
+            f.host.config_version.fetch_add(1, Ordering::AcqRel);
+            if negotiated {
+                let mut state_stream = tokio::time::timeout(Duration::from_secs(2), async {
+                    // Wait for Watch thread to complete its first read and guests_changed to fire.
+                    loop {
+                        poll();
+                        if let Ok(incoming) =
+                            tokio::time::timeout(Duration::from_millis(50), conn.incoming()).await
+                        {
+                            break incoming.unwrap().await.unwrap();
+                        }
+                    }
+                })
+                .await
+                .unwrap();
+                assert_eq!(state_stream.kind(), rubylight_native::wire::stream::STATE);
+                let mut saw_game = false;
+                let mut saw_guests = false;
+                let deadline = Instant::now() + Duration::from_secs(3);
+                while !(saw_game && saw_guests) && Instant::now() < deadline {
+                    poll();
+                    if let Ok(Ok(rec)) = tokio::time::timeout(
+                        Duration::from_millis(100),
+                        state_stream.read_record(&mut buf),
+                    )
+                    .await
+                    {
+                        if let Some(State::Message(Message {
+                            action: false,
+                            scope: 0,
+                            epoch: 0,
+                            id,
+                            payload,
+                        })) = State::decode(rec)
+                        {
+                            if id == RUNNING_GAME_MESSAGE_TYPE {
+                                assert_eq!(running_game::decode(payload), Some(Some(620)));
+                                saw_game = true;
+                            } else if id == GUESTS_CHANGED_MESSAGE_TYPE {
+                                assert!(guests_changed::decode(payload));
+                                saw_guests = true;
+                            }
+                        }
+                    }
+                }
+                assert!(saw_game, "expected 0x555D running game");
+                assert!(saw_guests, "expected 0x555F guests changed");
+            } else {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                poll();
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(150), conn.incoming())
+                        .await
+                        .is_err()
+                );
+            }
+
+            // Session switch on Listener::shutdown sends TrackEnded { reason: SESSION_SWITCH }.
+            let _guard = SwitchGuard;
+            butterpollo_session::session::set_session_switching_for_test(true);
+            let shutdown = tokio::spawn(host.shutdown());
+            if negotiated {
+                let rec =
+                    tokio::time::timeout(Duration::from_secs(2), urgent.read_record(&mut buf))
+                        .await
+                        .unwrap()
+                        .unwrap();
+                assert_eq!(
+                    Urgent::decode(rec),
+                    Some(Urgent::TrackEnded {
+                        track: 1,
+                        reason: reason::SESSION_SWITCH,
+                    })
+                );
+                conn.close(close::DONE);
+            } else {
+                assert!(
+                    tokio::time::timeout(Duration::from_secs(2), urgent.read_record(&mut buf))
+                        .await
+                        .unwrap()
+                        .is_err()
+                );
+            }
+            shutdown.await.unwrap();
+            media.remove_native(&id, false);
         }
     }
 }

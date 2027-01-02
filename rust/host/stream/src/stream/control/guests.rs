@@ -14,12 +14,14 @@ pub(super) fn revision(h: &Shared) -> ((u64, u64), u64) {
     )
 }
 
-pub(super) fn send(
+pub(in crate::stream) fn due(h: &Shared, p: &ControlPeer) -> bool {
+    p.guest_revision.is_some_and(|last| last != revision(h))
+}
+
+pub(in crate::stream) fn poll(
     h: &Shared,
-    host: &mut Host<ControlSocket>,
-    peer_id: PeerID,
     p: &mut ControlPeer,
-    s: &Arc<Session>,
+    mut emit: impl FnMut(&mut ControlPeer, &[u8]) -> bool,
 ) {
     let Some(last) = p.guest_revision else { return };
     let current = revision(h);
@@ -27,12 +29,24 @@ pub(super) fn send(
         return;
     }
     // A failed send leaves the revision due on the next pass.
-    if let Ok(message) = p.encrypt(s, GUESTS_CHANGED_MESSAGE_TYPE, &NOTICE)
-        && host
-            .peer_mut(peer_id)
-            .send(0, &Packet::new(message, PacketKind::Reliable))
-            .is_ok()
-    {
+    if emit(p, &NOTICE) {
         p.guest_revision = Some(current);
     }
+}
+
+pub(super) fn send(
+    h: &Shared,
+    host: &mut Host<ControlSocket>,
+    peer_id: PeerID,
+    p: &mut ControlPeer,
+    s: &Arc<Session>,
+) {
+    poll(h, p, |p, payload| {
+        p.encrypt(s, GUESTS_CHANGED_MESSAGE_TYPE, payload)
+            .is_ok_and(|message| {
+                host.peer_mut(peer_id)
+                    .send(0, &Packet::new(message, PacketKind::Reliable))
+                    .is_ok()
+            })
+    });
 }

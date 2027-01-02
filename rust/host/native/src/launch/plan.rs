@@ -202,7 +202,8 @@ pub(super) fn prepare(
             motion_cover: opts.motion_cover,
             session_switch: opts.session_switch,
             access_notice: opts.access_notice,
-            running_game: request.running.is_some(),
+            running_game: opts.running_game,
+            guests_changed: opts.guests_changed,
             ..Default::default()
         },
         ..Default::default()

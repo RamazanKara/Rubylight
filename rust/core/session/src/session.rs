@@ -210,6 +210,11 @@ pub fn session_switching() -> bool {
     SESSION_SWITCHING.load(Ordering::Acquire)
 }
 
+#[cfg(any(test, feature = "test-internals"))]
+pub fn set_session_switching_for_test(on: bool) {
+    SESSION_SWITCHING.store(on, Ordering::Release);
+}
+
 /// The 0x0109 reason a stream's client hears ([`Session::termination_reason`]). A host
 /// restarting for a session switch tells a client that asked so before any failure: a stream
 /// that failed because Windows took its display away with the session still comes back.

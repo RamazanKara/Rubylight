@@ -127,6 +127,16 @@ impl Play {
                 .host_control_messages
                 .push(rubylight_protocol::launch_curtain::LAUNCH_CURTAIN_STATE_MESSAGE_TYPE);
         }
+        if self.live.extensions.running_game {
+            outcome
+                .host_control_messages
+                .push(rubylight_protocol::running_game::RUNNING_GAME_MESSAGE_TYPE);
+        }
+        if self.live.extensions.guests_changed {
+            outcome
+                .host_control_messages
+                .push(rubylight_protocol::guests_changed::GUESTS_CHANGED_MESSAGE_TYPE);
+        }
         let track = active.answer.tracks.pictures[0].track;
         let source = Source {
             video: Video::new(track.id, track.epoch),

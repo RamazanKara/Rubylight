@@ -20,7 +20,9 @@ use rubylight_protocol::{
         CURSOR_SHAPE_REQUEST_MESSAGE_TYPE as REQUEST, CursorPosition, CursorShape,
         CursorShapeRequest, CursorState,
     },
+    guests_changed::{self, GUESTS_CHANGED_MESSAGE_TYPE as GUESTS_CHANGED},
     launch_curtain::{CurtainState, LAUNCH_CURTAIN_STATE_MESSAGE_TYPE as LAUNCH_CURTAIN},
+    running_game::{self, RUNNING_GAME_MESSAGE_TYPE as RUNNING_GAME},
 };
 
 impl Play {
@@ -193,6 +195,18 @@ async fn read(
                         continue;
                     };
                     Event::LaunchCurtain(state)
+                }
+                RUNNING_GAME if live.extensions.running_game => {
+                    let Some(app) = running_game::decode(m.payload) else {
+                        continue;
+                    };
+                    Event::RunningGame(app)
+                }
+                GUESTS_CHANGED if live.extensions.guests_changed => {
+                    if !guests_changed::decode(m.payload) {
+                        continue;
+                    }
+                    Event::GuestsChanged
                 }
                 _ => continue,
             },

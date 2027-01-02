@@ -28,7 +28,7 @@ const APPROVAL_TIME: Duration = Duration::from_secs(300);
 pub(crate) struct Event {
     expires: Instant,
     bytes: Vec<u8>,
-    final_notice: bool,
+    final_close: Option<u32>,
 }
 impl Event {
     pub fn new(record: Urgent<'_>) -> Result<Self> {
@@ -37,13 +37,13 @@ impl Event {
         Ok(Self {
             bytes,
             expires: Instant::now() + Duration::from_secs(3),
-            final_notice: false,
+            final_close: None,
         })
     }
 
-    pub fn final_notice(record: Urgent<'_>) -> Result<Self> {
+    pub fn final_notice(record: Urgent<'_>, close_code: u32) -> Result<Self> {
         let mut event = Self::new(record)?;
-        event.final_notice = true;
+        event.final_close = Some(close_code);
         Ok(event)
     }
 }
@@ -300,16 +300,21 @@ impl Device {
                     _=tick.tick(),if self.link.is_some()=>check_view()?,
                     event=rx.recv()=>{
                         let Some(event)=event else {return Ok::<_,anyhow::Error>(())};
-                        if event.final_notice {
+                        if let Some(close_code) = event.final_close {
                             ensure!(event.expires > Instant::now());
                             let _ = timeout_at(event.expires, async {
                                 writer.write_record(&event.bytes).await?;
-                                let _ = timeout(Duration::from_millis(500), writer.finish()).await;
+                                let _ = timeout(Duration::from_millis(200), writer.finish()).await;
+                                // Wait briefly for the peer to read the final record and close;
+                                // closing immediately on QUIC FIN ACK can drop unread stream data.
+                                let _ =
+                                    timeout(Duration::from_millis(400), self.connection.closed())
+                                        .await;
                                 Ok::<_, std::io::Error>(())
                             })
                             .await;
-                            self.connection.close(close::REVOKED);
-                            anyhow::bail!("access ended");
+                            self.connection.close(close_code);
+                            anyhow::bail!("final notice sent ({close_code})");
                         }
                         check_view()?;
                         ensure!(event.expires>Instant::now());

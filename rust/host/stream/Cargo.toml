@@ -53,7 +53,7 @@ xmltree = "=0.10.3"
 xml-rs = "0.8"
 
 [features]
-test-support = ["butterpollo-win-io/test-folder", "butterpollo-win-io/test-route", "butterpollo-win-io/test-session-lock"]
+test-support = ["butterpollo-session/test-internals", "butterpollo-win-io/test-folder", "butterpollo-win-io/test-route", "butterpollo-win-io/test-session-lock"]
 
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
 libc = "0.2"

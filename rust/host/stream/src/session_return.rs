@@ -56,6 +56,12 @@ impl Returns {
     }
 }
 
+/// Whether a Windows session switch is currently in progress.
+pub fn switching() -> bool {
+    butterpollo_session::session::session_switching()
+        || butterpollo_win_io::process::console_moved_on()
+}
+
 /// What a stream that ends hears about a Windows session switch, `switching` when one is under
 /// way. A device that may come back is noted for the next host.
 pub fn goodbye(h: &Host, s: &Session, switching: bool) -> Switch {

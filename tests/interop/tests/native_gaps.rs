@@ -330,3 +330,123 @@ async fn launch_curtain_with_steam_download_progress_matches_moonlight_and_nativ
     }
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn running_game_guests_changed_and_session_switch_match_moonlight_and_native() -> Result<()> {
+    use nightjar_policy::recovery::SESSION_SWITCH;
+    use rubylight_protocol::{
+        guests_changed::GUESTS_CHANGED_MESSAGE_TYPE, running_game::RUNNING_GAME_MESSAGE_TYPE,
+    };
+    use std::sync::atomic::Ordering;
+
+    struct SwitchGuard;
+    impl Drop for SwitchGuard {
+        fn drop(&mut self) {
+            butterpollo_session::session::set_session_switching_for_test(false);
+        }
+    }
+
+    for native in [false, true] {
+        let _guard = SwitchGuard;
+        butterpollo_session::session::set_session_switching_for_test(false);
+        let h = Harness::configured_with(10_000, 1, "", Some(native_api::router())).await?;
+        {
+            let mut apps = h.h.apps.write().unwrap();
+            apps[0]
+                .extra
+                .insert("launcher-source".into(), serde_json::json!("steam"));
+            apps[0]
+                .extra
+                .insert("launcher-id".into(), serde_json::json!("620"));
+        }
+        let (listener, https_pc, native_pc) = if native {
+            let (listener, native_pc) = bind_native_play(&h)?;
+            let https_pc = HostClient::new(
+                "127.0.0.1",
+                h.ports.http,
+                Arc::new(native_pc.identity().unwrap().clone()),
+            )?
+            .with_https_port(h.ports.https)
+            .with_server_certificate_pem(&h.h.identity.certificate)?;
+            (Some(listener), https_pc, Some(native_pc))
+        } else {
+            let https_pc = device(&h, u32::MAX, &[])?;
+            (None, https_pc, None)
+        };
+
+        let ask = LaunchRequest {
+            running_game: true,
+            session_switch: true,
+            ..Default::default()
+        };
+        let (session, stream, recorder) = if let Some(native_pc) = native_pc {
+            start_native(&h, &https_pc, native_pc, ask, Offer::default()).await?
+        } else {
+            let (_, session, stream, recorder) = stream_asking(&h, &https_pc, ask).await?;
+            (session, stream, recorder)
+        };
+
+        let offered = recorder
+            .seen(|s| s.control_messages.clone())
+            .expect("host_control_messages");
+        assert!(
+            offered.contains(&RUNNING_GAME_MESSAGE_TYPE),
+            "missing 0x555D (native={native}): {offered:?}"
+        );
+        assert!(
+            offered.contains(&GUESTS_CHANGED_MESSAGE_TYPE),
+            "missing 0x555F (native={native}): {offered:?}"
+        );
+
+        // 1. Running game (0x555D) matches classic and native.
+        until(
+            if native {
+                "native 0x555D running game"
+            } else {
+                "classic 0x555D running game"
+            },
+            LOADED,
+            || recorder.saw(|e| *e == ControlEvent::RunningGame(Some(620))),
+        )
+        .await;
+
+        // 2. Guests changed (0x555F) matches classic and native.
+        h.h.config_version.fetch_add(1, Ordering::AcqRel);
+        until(
+            if native {
+                "native 0x555F guests changed"
+            } else {
+                "classic 0x555F guests changed"
+            },
+            LOADED,
+            || recorder.saw(|e| *e == ControlEvent::GuestsChanged),
+        )
+        .await;
+
+        // 3. Windows session switch terminates with termination::SESSION_SWITCH (-111).
+        session.note_input(
+            &butterpollo_input_policy::input::Input::Relative { x: 1, y: 0 },
+            std::time::Instant::now(),
+        );
+        butterpollo_session::session::set_session_switching_for_test(true);
+        if let Some(listener) = listener {
+            listener.shutdown().await;
+        } else {
+            session.stop();
+        }
+        until(
+            if native {
+                "native session switch termination"
+            } else {
+                "classic session switch termination"
+            },
+            LOADED,
+            || recorder.seen(|s| s.terminated) == Some(SESSION_SWITCH),
+        )
+        .await;
+
+        stream.stop();
+        h.finish().await?;
+    }
+    Ok(())
+}

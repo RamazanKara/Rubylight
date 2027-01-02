@@ -16,7 +16,9 @@ use rubylight_protocol::{
         CURSOR_POSITION_MESSAGE_TYPE as POSITION, CURSOR_SHAPE_MESSAGE_TYPE as SHAPE,
         CURSOR_SHAPE_REQUEST_MESSAGE_TYPE as REQUEST, CursorShape, CursorShapeRequest,
     },
+    guests_changed::GUESTS_CHANGED_MESSAGE_TYPE as GUESTS_CHANGED,
     launch_curtain::LAUNCH_CURTAIN_STATE_MESSAGE_TYPE as LAUNCH_CURTAIN,
+    running_game::RUNNING_GAME_MESSAGE_TYPE as RUNNING_GAME,
 };
 use std::{collections::VecDeque, sync::Mutex};
 
@@ -40,7 +42,10 @@ impl Desktop {
             return false;
         }
         let mut queue = self.changes.lock().unwrap();
-        if matches!(kind, POSITION | LAUNCH_CURTAIN) {
+        if matches!(
+            kind,
+            POSITION | LAUNCH_CURTAIN | RUNNING_GAME | GUESTS_CHANGED
+        ) {
             queue.retain(|(k, _)| *k != kind);
         }
         if queue.len() >= 16 {
@@ -83,7 +88,7 @@ impl Desktop {
         self.changes
             .lock()
             .unwrap()
-            .retain(|(k, _)| *k == LAUNCH_CURTAIN);
+            .retain(|(k, _)| matches!(*k, LAUNCH_CURTAIN | RUNNING_GAME | GUESTS_CHANGED));
         self.offers.clear();
         self.copies.lock().unwrap().clear();
         // Keep only setup preferences and non-private session state through
@@ -104,7 +109,7 @@ impl Link {
             return false;
         };
         let state = active.state.lock().unwrap();
-        let private_desktop = kind != LAUNCH_CURTAIN;
+        let private_desktop = !matches!(kind, LAUNCH_CURTAIN | RUNNING_GAME | GUESTS_CHANGED);
         if state.ending
             || !state.on(self)
             || !self.live()
@@ -112,6 +117,7 @@ impl Link {
             || state.answer.tracks.pictures.is_empty()
             || host.h.moves.owner_revision() != state.answer.attachment.owner_revision
             || (private_desktop && active.screen.get().is_none_or(|screen| screen.private()))
+            || (kind == RUNNING_GAME && active.screen.get().is_some_and(|screen| screen.away()))
         {
             return false;
         }
@@ -125,6 +131,12 @@ impl Link {
         };
         if kind == LAUNCH_CURTAIN {
             return butterpollo_stream::extensions::launch_curtain_stream(&cfg, &s.launch);
+        }
+        if kind == RUNNING_GAME {
+            return butterpollo_stream::extensions::running_game_stream(&cfg, &s.launch);
+        }
+        if kind == GUESTS_CHANGED {
+            return butterpollo_stream::extensions::guests_changed_stream(&s.launch);
         }
         if matches!(kind, body::CURSOR | POSITION | SHAPE) {
             return butterpollo_stream::extensions::cursor_shape_for_launch(
@@ -224,7 +236,7 @@ impl Link {
 }
 
 impl Active {
-    pub(super) fn session_state(&self, link: &Link, desk: &mut InputDesk<'_>) {
+    pub(super) fn session_state(&self, link: &Link, desk: &mut InputDesk<'_>, away: bool) {
         desk.launch_curtain(|payload| {
             link.desktop.publish(
                 LAUNCH_CURTAIN,
@@ -233,6 +245,32 @@ impl Active {
                     scope: 0,
                     epoch: 0,
                     id: LAUNCH_CURTAIN,
+                    payload,
+                }),
+            )
+        });
+        if !away {
+            desk.running_game(|payload| {
+                link.desktop.publish(
+                    RUNNING_GAME,
+                    State::Message(Message {
+                        action: false,
+                        scope: 0,
+                        epoch: 0,
+                        id: RUNNING_GAME,
+                        payload,
+                    }),
+                )
+            });
+        }
+        desk.guests_changed(|payload| {
+            link.desktop.publish(
+                GUESTS_CHANGED,
+                State::Message(Message {
+                    action: false,
+                    scope: 0,
+                    epoch: 0,
+                    id: GUESTS_CHANGED,
                     payload,
                 }),
             )

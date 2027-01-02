@@ -234,6 +234,8 @@ pub mod reason {
     pub const LOCKED: u16 = 11;
     /// A track goes on after [`super::Urgent::TrackPause`].
     pub const RESUMED: u16 = 12;
+    /// Windows moved the console to another session; the host restarts for it.
+    pub const SESSION_SWITCH: u16 = 13;
 }
 
 /// What [`Urgent::Stop`] and [`Urgent::Revoke`] name.

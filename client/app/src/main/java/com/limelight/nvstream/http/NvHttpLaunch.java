@@ -140,6 +140,7 @@ final class NvHttpLaunch {
                     .put("recover_native", sc.recoveringNative())
                     .put("formats", ctx.negotiatedVideoFormats)
                     .put("server_formats", ctx.serverCodecModeSupport)
+                    .put("video_capabilities", ctx.videoCapabilities)
                     .put("bitrate_kbps", ctx.startBitrateKbps)
                     .put("packed", sc.isPacked444())
                     .put("full_range", sc.getColorRange() != 0)

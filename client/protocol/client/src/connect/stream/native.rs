@@ -182,6 +182,8 @@ fn picture(req: &LaunchRequest, caps: &HostCapabilities, o: Offer) -> Option<Pic
         },
         vrr: req.vrr,
         full_range: o.full_range,
+        invalidation: codec != codec::PYROWAVE
+            && nightjar_engine::stream_settings::decoder_supports_rfi(format, o.video_capabilities),
     })
 }
 

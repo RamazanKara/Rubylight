@@ -461,3 +461,39 @@ fn running_game_guests_changed_and_session_switch_follow_capabilities() {
     assert!(built_rich.options.guests_changed);
     assert!(built_rich.options.session_switch);
 }
+
+#[test]
+fn invalidation_follows_decoder_video_capabilities_and_skips_pyrowave() {
+    use crate::stream_settings::{
+        CAPABILITY_REFERENCE_FRAME_INVALIDATION_AVC, CAPABILITY_REFERENCE_FRAME_INVALIDATION_HEVC,
+        SCM_HEVC, SCM_PYROWAVE, VIDEO_FORMAT_H265, VIDEO_FORMAT_PYROWAVE,
+    };
+    let caps =
+        HostCapabilities::from_server_info_xml("<root><PairStatus>1</PairStatus></root>").unwrap();
+    let req = LaunchRequest::default();
+
+    let hevc_rfi = Offer {
+        formats: VIDEO_FORMAT_H265,
+        server_formats: SCM_HEVC,
+        video_capabilities: CAPABILITY_REFERENCE_FRAME_INVALIDATION_HEVC,
+        bitrate_kbps: 10_000,
+        ..Default::default()
+    };
+    assert!(build(&req, &caps, hevc_rfi).unwrap().plan.pictures[0].invalidation);
+
+    let hevc_only_avc_rfi = Offer {
+        video_capabilities: CAPABILITY_REFERENCE_FRAME_INVALIDATION_AVC,
+        ..hevc_rfi
+    };
+    assert!(!build(&req, &caps, hevc_only_avc_rfi).unwrap().plan.pictures[0].invalidation);
+
+    let pyrowave = Offer {
+        formats: VIDEO_FORMAT_PYROWAVE,
+        server_formats: SCM_PYROWAVE,
+        video_capabilities: CAPABILITY_REFERENCE_FRAME_INVALIDATION_HEVC
+            | CAPABILITY_REFERENCE_FRAME_INVALIDATION_AVC,
+        bitrate_kbps: 10_000,
+        ..Default::default()
+    };
+    assert!(!build(&req, &caps, pyrowave).unwrap().plan.pictures[0].invalidation);
+}

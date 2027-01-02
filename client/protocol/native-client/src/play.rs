@@ -270,6 +270,7 @@ fn validate(
         || p.height == 0
         || p.rate_millihz == 0
         || p.rate_millihz > want.rate_millihz
+        || (p.invalidation && !want.invalidation)
         || s != mix
         || answer.plan.microphone != desired.microphone
         || answer.tracks.microphone.is_some() != desired.microphone

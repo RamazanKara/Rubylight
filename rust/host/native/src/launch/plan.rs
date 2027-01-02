@@ -114,6 +114,11 @@ pub(crate) fn check(hello: &ClientHello, plan: &Plan) -> Result<Negotiated, Fail
         }
         n.csc_mode = 2 | u8::from(p.full_range);
         n.vrr_low_latency = p.vrr;
+        n.references = if p.invalidation && p.codec != codec::PYROWAVE {
+            0
+        } else {
+            1
+        };
     }
     if let Some(sound) = plan.sounds.first() {
         if sound.source != SoundSource::Mix {
@@ -269,5 +274,6 @@ pub(crate) fn apply(plan: &mut Plan, n: &Negotiated) {
             chroma::YUV420
         };
         p.bitrate_kbps = n.bitrate_kbps;
+        p.invalidation = n.references != 1 && n.codec != 3;
     }
 }

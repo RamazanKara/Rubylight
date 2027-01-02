@@ -29,6 +29,7 @@ pub(super) struct Video {
     model: u16,
     beside: Small,
     number: u32,
+    encoder_frame: u64,
     epoch: u16,
     description: Option<Description>,
 }
@@ -305,6 +306,8 @@ impl Sink for Active {
     ) -> Result<()> {
         let claim = claims.take(frame.presentation, frame.ready_at);
         let mut video = self.video.lock().unwrap();
+        video.encoder_frame = video.encoder_frame.wrapping_add(1);
+        let encoder_frame = video.encoder_frame;
         let desc = describe(s);
         let (link, track) = {
             let mut state = self.state.lock().unwrap();
@@ -365,6 +368,14 @@ impl Sink for Active {
         video.description = Some(desc);
         video.number = video.number.wrapping_add(1);
         let number = video.number;
+        let reference = self.refs.lock().unwrap().record(
+            track.epoch,
+            number,
+            encoder_frame,
+            frame.idr,
+            frame.ltr_marked,
+            frame.after_invalidation,
+        );
         let when = claim.as_ref().map(|c| c.presented).or(frame.presentation);
         let head = PictureHead {
             kind: if frame.idr {
@@ -376,7 +387,7 @@ impl Sink for Active {
             },
             description: frame.idr.then_some(desc),
             captured_us: when.map_or_else(|| link.output.now(), |at| captured(&link, at)),
-            reference: if frame.idr { 0 } else { number.wrapping_sub(1) },
+            reference,
             timed_picture: number.wrapping_sub(1),
             encode_us: video.previous_us,
         };

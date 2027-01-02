@@ -1511,3 +1511,56 @@ async fn running_game_guests_changed_and_session_switch_deliver_and_gate() {
     .await
     .unwrap()
 }
+
+#[tokio::test]
+async fn invalidation_negotiation_allows_downgrade_rejects_upgrade() {
+    timeout(Duration::from_secs(5), async {
+        // 1. Host downgrading invalidation true -> false is accepted.
+        let (tx, mut incoming) = mpsc::channel(16);
+        let (server, pc, socket) = pair_with(Arc::new(Hook(tx)));
+        let mut req = launch();
+        req.plan.pictures[0].invalidation = true;
+        let start = tokio::task::spawn_blocking(move || Play::start(&pc, req));
+        let (conn, _urgent) = admit(&server, &socket, &mut incoming).await;
+        let (s, q) = request(&conn).await;
+        let mut reply = answer(1);
+        reply.plan.pictures[0].invalidation = false;
+        s.answer(
+            q.method,
+            &Answer {
+                status: 200,
+                json: serde_json::to_vec(&reply).unwrap(),
+                body: vec![],
+            },
+        )
+        .await
+        .unwrap();
+        let play = start.await.unwrap().unwrap();
+        assert!(!play.answer().plan.pictures[0].invalidation);
+        drop(play);
+
+        // 2. Host upgrading invalidation false -> true is rejected as Invalid.
+        let (tx, mut incoming) = mpsc::channel(16);
+        let (server, pc, socket) = pair_with(Arc::new(Hook(tx)));
+        let req = launch();
+        assert!(!req.plan.pictures[0].invalidation);
+        let start = tokio::task::spawn_blocking(move || Play::start(&pc, req));
+        let (conn, _urgent) = admit(&server, &socket, &mut incoming).await;
+        let (s, q) = request(&conn).await;
+        let mut reply = answer(1);
+        reply.plan.pictures[0].invalidation = true;
+        s.answer(
+            q.method,
+            &Answer {
+                status: 200,
+                json: serde_json::to_vec(&reply).unwrap(),
+                body: vec![],
+            },
+        )
+        .await
+        .unwrap();
+        assert!(matches!(start.await.unwrap(), Err(Failure::Invalid)));
+    })
+    .await
+    .unwrap()
+}

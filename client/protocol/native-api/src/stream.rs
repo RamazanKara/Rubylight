@@ -120,6 +120,9 @@ pub struct Picture {
     pub vrr: bool,
     #[serde(default)]
     pub full_range: bool,
+    /// Client asks for reference-frame invalidation; host answers whether it is active.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub invalidation: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -640,3 +640,230 @@ async fn files_folders_and_clips_routes_match_https_over_native_route_and_file()
     h.finish().await?;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reference_frame_invalidation_negotiation_matches_moonlight_and_native() -> Result<()> {
+    use nightjar_core::sdp::CAPABILITY_REFERENCE_FRAME_INVALIDATION_AVC;
+
+    for (client_rfi, offers_rfi, backend) in [
+        (true, true, "nvenc"),
+        (false, true, "nvenc"),
+        (true, false, "software"),
+    ] {
+        let video_capabilities = if client_rfi {
+            CAPABILITY_REFERENCE_FRAME_INVALIDATION_AVC
+        } else {
+            0
+        };
+        for native in [false, true] {
+            let h = Harness::configured_with(10_000, 1, "", Some(native_api::router())).await?;
+            *h.h.probed_encoder.lock().unwrap() = backend;
+            let codec_flags = 0x101 | if offers_rfi { 0x4000_0000 } else { 0 };
+            h.h.codecs
+                .store(codec_flags, std::sync::atomic::Ordering::Release);
+
+            let (listener, https_pc, native_pc) = if native {
+                let (listener, native_pc) = bind_native_play(&h)?;
+                let https_pc = HostClient::new(
+                    "127.0.0.1",
+                    h.ports.http,
+                    Arc::new(native_pc.identity().unwrap().clone()),
+                )?
+                .with_https_port(h.ports.https)
+                .with_server_certificate_pem(&h.h.identity.certificate)?;
+                (Some(listener), https_pc, Some(native_pc))
+            } else {
+                let https_pc = device(&h, u32::MAX, &[])?;
+                (None, https_pc, None)
+            };
+
+            let (session, stream, _recorder) = if let Some(native_pc) = native_pc {
+                let info = https_pc.server_info(true)?;
+                let mut listing = https_pc.native_capabilities_with_files()?;
+                listing
+                    .capabilities
+                    .features
+                    .push(rubylight_native_api::feature::NATIVE_CONNECTION.into());
+                let apps = https_pc.app_list(&info.capabilities)?;
+                let desktop = h.h.apps.read().unwrap()[0].clone();
+                let app = apps
+                    .iter()
+                    .find(|app| app.id as u32 == desktop.id())
+                    .unwrap();
+                let request = LaunchRequest {
+                    app_id: app.id,
+                    app_uuid: app.uuid.clone(),
+                    width: 640,
+                    height: 480,
+                    fps: 60,
+                    ri_key: KEY,
+                    ri_key_id: KEY_ID,
+                    ..Default::default()
+                };
+                let caps = info.capabilities.clone();
+                let launched = tokio::task::spawn_blocking(move || {
+                    launch_stream(
+                        &native_pc,
+                        &request,
+                        &caps,
+                        Some(&listing),
+                        Offer {
+                            mode: Mode::Native,
+                            formats: VIDEO_FORMAT_H264,
+                            server_formats: info.server_codec_mode_support,
+                            video_capabilities,
+                            bitrate_kbps: 10_000,
+                            ..Default::default()
+                        },
+                        || panic!("native parity test must never fall back to Moonlight"),
+                    )
+                })
+                .await??
+                .expect("native launch ticket");
+
+                let recorder = Recorder::default();
+                let mut iv = [0; 16];
+                iv[..4].copy_from_slice(&KEY_ID.to_be_bytes());
+                let config = SessionConfig {
+                    stream: StreamConfig {
+                        width: 640,
+                        height: 480,
+                        fps: 60,
+                        packet_size: 1024,
+                        remote_input_aes_key: KEY,
+                        remote_input_aes_iv: iv,
+                        supported_video_formats: VIDEO_FORMAT_H264,
+                        video_capabilities,
+                        ..Default::default()
+                    },
+                    location: Location::Auto,
+                    ..Default::default()
+                };
+                let host_info = HostInfo {
+                    address: "127.0.0.1".into(),
+                    app_version: info.game_stream().app_version.clone().expect("appversion"),
+                    rtsp_session_url: launched.ticket.rtsp_session_url().map(str::to_owned),
+                    server_codec_mode_support: info.server_codec_mode_support,
+                };
+                let rec = recorder.clone();
+                let stream = tokio::task::spawn_blocking(move || {
+                    Stream::start(
+                        &host_info,
+                        config,
+                        Box::new(rec.clone()),
+                        Box::new(rec.clone()),
+                        Arc::new(rec),
+                        &Interrupt::default(),
+                    )
+                })
+                .await?
+                .map_err(|e| anyhow::anyhow!("Native Play did not start: {e:?}"))?;
+                let session =
+                    h.h.sessions
+                        .lock()
+                        .unwrap()
+                        .active
+                        .values()
+                        .next()
+                        .expect("active native session")
+                        .clone();
+                until("native HEVC video", LOADED, || recorder.frames() > 2).await;
+                (session, stream, recorder)
+            } else {
+                let info = https_pc.server_info(true)?;
+                let apps = https_pc.app_list(&info.capabilities)?;
+                let desktop = h.h.apps.read().unwrap()[0].clone();
+                let app = apps
+                    .iter()
+                    .find(|app| app.id as u32 == desktop.id())
+                    .unwrap();
+                let launched = https_pc
+                    .launch(
+                        &LaunchRequest {
+                            app_id: app.id,
+                            app_uuid: app.uuid.clone(),
+                            width: 640,
+                            height: 480,
+                            fps: 60,
+                            ri_key: KEY,
+                            ri_key_id: KEY_ID,
+                            ..Default::default()
+                        },
+                        &info,
+                    )?
+                    .expect("classic launch");
+                let recorder = Recorder::default();
+                let mut iv = [0; 16];
+                iv[..4].copy_from_slice(&KEY_ID.to_be_bytes());
+                let config = SessionConfig {
+                    stream: StreamConfig {
+                        width: 640,
+                        height: 480,
+                        fps: 60,
+                        packet_size: 1024,
+                        remote_input_aes_key: KEY,
+                        remote_input_aes_iv: iv,
+                        supported_video_formats: VIDEO_FORMAT_H264,
+                        video_capabilities,
+                        ..Default::default()
+                    },
+                    location: Location::Auto,
+                    ..Default::default()
+                };
+                let host_info = HostInfo {
+                    address: "127.0.0.1".into(),
+                    app_version: info.game_stream().app_version.clone().expect("appversion"),
+                    rtsp_session_url: launched.ticket.rtsp_session_url().map(str::to_owned),
+                    server_codec_mode_support: info.server_codec_mode_support,
+                };
+                let rec = recorder.clone();
+                let stream = tokio::task::spawn_blocking(move || {
+                    Stream::start(
+                        &host_info,
+                        config,
+                        Box::new(rec.clone()),
+                        Box::new(rec.clone()),
+                        Arc::new(rec),
+                        &Interrupt::default(),
+                    )
+                })
+                .await?
+                .map_err(|e| anyhow::anyhow!("Classic stream did not start: {e:?}"))?;
+                let session =
+                    h.h.sessions
+                        .lock()
+                        .unwrap()
+                        .active
+                        .values()
+                        .next()
+                        .expect("active classic session")
+                        .clone();
+                until("classic HEVC video", LOADED, || recorder.frames() > 2).await;
+                (session, stream, recorder)
+            };
+
+            // Classic RTSP keeps ANNOUNCE's client-offered `references` and gates
+            // RFI on DESCRIBE's `refPicInvalidation:1`; native negotiates the
+            // effective `invalidation` bit in LAUNCH so `references` is 1 whenever
+            // either side declines RFI.
+            let expected_references = if native {
+                if client_rfi && offers_rfi { 0 } else { 1 }
+            } else if client_rfi {
+                0
+            } else {
+                1
+            };
+            assert_eq!(
+                session.config.references, expected_references,
+                "native={native} client_rfi={client_rfi} offers_rfi={offers_rfi} backend={backend}"
+            );
+
+            stream.stop();
+            if let Some(listener) = listener {
+                listener.shutdown().await;
+            }
+            h.finish().await?;
+        }
+    }
+    Ok(())
+}

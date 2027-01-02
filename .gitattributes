@@ -50,8 +50,6 @@ rust/core/config/src/config/*_gen.rs text eol=lf merge=rubylight-generated
 rust/web/src/lib/schema/*.gen.ts text eol=lf merge=rubylight-generated
 client/app/src/main/res/drawable/ic_home_nightjar.xml text eol=lf merge=rubylight-generated
 client/app/src/main/res/values/design_tokens.xml text eol=lf merge=rubylight-generated
-client/protocol/desktop-ui/src/ui/design_tokens.rs text eol=lf merge=rubylight-generated
-client/protocol/desktop-ui/src/ui/design_tokens/looks.rs text eol=lf merge=rubylight-generated
 # Interface sounds stay byte for byte as designed.
 client/design/sounds/*.wav binary
 

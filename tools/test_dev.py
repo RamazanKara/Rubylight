@@ -2361,10 +2361,13 @@ class LinuxTier0(unittest.TestCase):
             self.assertEqual(lanes['host-decky'].kind, 'web')
             self.assertEqual(dev.NPM_CHECKS['host-decky'], ('rust/decky', 'npm test'))
 
-        # Token sources trigger generated-docs.
-        tok, _ = checks('client/design/tokens.json', platform='linux')
-        self.assertIn('generated-docs', tok)
-        self.assertIn('client/protocol/desktop-ui/src/ui/design_tokens.rs', tok['generated-docs'].items)
+        # Token and brand SVG sources trigger generated-docs and nightjar-desktop-ui.
+        for path in ('client/design/tokens.json', 'client/site/assets/nightjar.svg'):
+            tok, _ = checks(path, platform='linux')
+            self.assertIn('generated-docs', tok, path)
+            self.assertIn('client/app/src/main/res/values/design_tokens.xml', tok['generated-docs'].items)
+            self.assertIn('client-protocol', tok, path)
+            self.assertIn('nightjar-desktop-ui', tok['client-protocol'].items)
 
     def test_client_scripts_python_uses_jsonschema_venv_when_system_lacks_it(self):
         with tempfile.TemporaryDirectory() as td:

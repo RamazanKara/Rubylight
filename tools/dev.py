@@ -304,6 +304,11 @@ CLIENT_WIDE = (
     'client/protocol/Cargo.toml', 'client/protocol/Cargo.lock', 'client/protocol/vendor/',
     'client/plugins/', 'client/app/src/main/res/font/', 'client/app/src/main/assets/PluginFonts-OFL.txt',
 )
+# Design sources read directly by client/protocol/desktop-ui/build.rs.
+CLIENT_DESKTOP_UI_INPUTS = (
+    'client/design/tokens.json',
+    'client/site/assets/nightjar.svg',
+)
 # The website, the documents it shows with their pictures, and the console's colours and font, which it shares.
 # Together with every *.md they are the paths of its workflow.
 WEBSITE_INPUTS = ('www/', 'docs/', 'client/docs/', 'client/plugins/', 'client/site/assets/', 'client/app/src/main/res/values/',
@@ -516,7 +521,10 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
                    and not p.startswith(('client/app/', 'docs/', 'tools/', 'rust/web/', 'rust/release/', 'www/'))]
     host = workspace(root, '.')[0] if cargo_paths else {}
     client, client_default = {}, set()
-    if any(p.startswith(CLIENT_WORKSPACE + '/') or under(p, CLIENT_WIDE) for p in paths if not p.endswith('.md')):
+    if any(
+        p.startswith(CLIENT_WORKSPACE + '/') or under(p, CLIENT_WIDE) or under(p, CLIENT_DESKTOP_UI_INPUTS)
+        for p in paths if not p.endswith('.md')
+    ):
         client, client_default = workspace(root, CLIENT_WORKSPACE)
     host_paths = set(host).union(*(deps for _, deps in host.values()))
     interop = root / 'tests/interop'
@@ -576,6 +584,9 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
             else:
                 client_all = True
             interop_hit = True
+            hit = True
+        if under(path, CLIENT_DESKTOP_UI_INPUTS) and 'client/protocol/desktop-ui' in client:
+            client_dirs.add('client/protocol/desktop-ui')
             hit = True
         if path.startswith('tests/interop/'):
             interop_hit = True

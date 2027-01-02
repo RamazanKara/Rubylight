@@ -205,7 +205,7 @@ class NightjarSettingsCodegen(unittest.TestCase):
 
     def test_nightjar_token_check_reports_only_actually_stale_target(self):
         token_docs = [d for d in generated_docs.DOCS if generated_docs._is_nightjar_tokens_doc(d)]
-        self.assertEqual(len(token_docs), 4)
+        self.assertEqual(len(token_docs), 2)
         self.assertIn('client/app/src/main/res/drawable/ic_home_nightjar.xml', [d.path for d in token_docs])
         fake_out = subprocess.CompletedProcess(
             args=[],

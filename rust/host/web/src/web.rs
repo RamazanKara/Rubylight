@@ -683,7 +683,9 @@ pub(crate) async fn api(
             | ("POST", "/api/updates/install")
             | ("POST", "/api/updates/install_now")
             | ("POST", "/api/updates/cancel")
-            | ("POST", "/api/updates/check") => maintenance::handle(&h, method.as_str(), path)?,
+            | ("POST", "/api/updates/check") => {
+                maintenance::handle(&h, method.as_str(), path, &data)?
+            }
             ("GET", "/api/health/crashdump")
             | ("POST", "/api/health/crashdump/dismiss")
             | ("GET", "/api/logs/export_crash/manifest") => {
@@ -813,7 +815,7 @@ pub(crate) async fn api(
             | ("POST", "/api/webhooks/delete")
             | ("POST", "/api/webhooks/test") => webhooks::handle(&h, method.as_str(), path, &data)?,
             ("POST", "/api/restart") | ("POST", "/api/quit") => {
-                maintenance::handle(&h, method.as_str(), path)?
+                maintenance::handle(&h, method.as_str(), path, &data)?
             }
             ("DELETE", p) if p.starts_with("/api/apps/") => {
                 apps::handle(&h, method.as_str(), path, &data)?

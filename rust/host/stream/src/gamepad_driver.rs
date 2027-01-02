@@ -15,7 +15,7 @@ use std::{
     path::Path,
     sync::{
         Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
     },
     time::Duration,
 };
@@ -32,13 +32,17 @@ pub const XBOX_UNSEEN_SETUP: &str = "gamepad_xbox_unseen_setup";
 /// service waits as long before it sets up a missing driver.
 const AGAIN: Duration = Duration::from_secs(60);
 
+const REPAIR_NONE: u8 = 0;
+const REPAIR_GAMEPAD: u8 = 1;
+const REPAIR_DISPLAY: u8 = 2;
+
 #[derive(Default)]
 pub struct Driver {
     /// A thread looks every [`AGAIN`] until the driver works.
     watching: AtomicBool,
-    repairing: AtomicBool,
+    /// Single lock for both driver repairs (`REPAIR_NONE`, `REPAIR_GAMEPAD`, `REPAIR_DISPLAY`).
+    repair_lock: AtomicU8,
     last: Mutex<Option<Repair>>,
-    display_repairing: AtomicBool,
     display_last: Mutex<Option<Repair>>,
 }
 
@@ -64,6 +68,34 @@ impl Running {
 impl Drop for Running {
     fn drop(&mut self) {
         self.1(&self.0.gamepad_driver).store(false, Ordering::Release);
+    }
+}
+
+/// Single-lock guard shared by virtual gamepad and virtual display repairs so both can never race
+/// onto setup's lock at the same time. Clears on drop, including on panic.
+struct RepairGuard(Shared);
+impl RepairGuard {
+    fn start(h: &Shared, kind: u8) -> Result<Self, String> {
+        match h.gamepad_driver.repair_lock.compare_exchange(
+            REPAIR_NONE,
+            kind,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => Ok(Self(h.clone())),
+            Err(REPAIR_DISPLAY) => {
+                Err("The virtual display driver is already being set up.".into())
+            }
+            Err(_) => Err("The gamepad driver is already being set up.".into()),
+        }
+    }
+}
+impl Drop for RepairGuard {
+    fn drop(&mut self) {
+        self.0
+            .gamepad_driver
+            .repair_lock
+            .store(REPAIR_NONE, Ordering::Release);
     }
 }
 
@@ -314,7 +346,7 @@ pub fn status(h: &Shared) -> Value {
     let native_hid_driver = butterpollo_win_io::input::vhid_driver_present();
     json!({
         "status": true,
-        "repairing": h.gamepad_driver.repairing.load(Ordering::Acquire),
+        "repairing": h.gamepad_driver.repair_lock.load(Ordering::Acquire) == REPAIR_GAMEPAD,
         "works": butterpollo_win_io::input::gamepad_driver() == GamepadDriver::Works,
         "last": *h.gamepad_driver.last.lock().unwrap(),
         "usbip_available": usbip_available,
@@ -365,11 +397,7 @@ fn repair_with(
             "{busy} The driver can be set up once nothing runs."
         ));
     }
-    if h.gamepad_driver.display_repairing.load(Ordering::Acquire) {
-        return Err("The virtual display driver is already being set up.".into());
-    }
-    let running = Running::start(h, |driver| &driver.repairing)
-        .ok_or("The gamepad driver is already being set up.")?;
+    let running = RepairGuard::start(h, REPAIR_GAMEPAD)?;
     let h = h.clone();
     std::thread::spawn(move || {
         let _running = running;
@@ -409,11 +437,11 @@ fn repair_with(
     Ok(())
 }
 
-/// The virtual display driver's repair state, for Home's "Set up again".
+/// The virtual display driver's repair state, for Home's "Repair".
 pub fn display_status(h: &Shared) -> Value {
     json!({
         "status": true,
-        "repairing": h.gamepad_driver.display_repairing.load(Ordering::Acquire),
+        "repairing": h.gamepad_driver.repair_lock.load(Ordering::Acquire) == REPAIR_DISPLAY,
         "works": butterpollo_win_display::display::virtual_display_status()["ready"]
             .as_bool()
             .unwrap_or(false),
@@ -459,11 +487,7 @@ fn repair_display_with(
             "{busy} The driver can be set up once nothing runs."
         ));
     }
-    if h.gamepad_driver.repairing.load(Ordering::Acquire) {
-        return Err("The gamepad driver is already being set up.".into());
-    }
-    let running = Running::start(h, |driver| &driver.display_repairing)
-        .ok_or("The virtual display driver is already being set up.")?;
+    let running = RepairGuard::start(h, REPAIR_DISPLAY)?;
     let h = h.clone();
     std::thread::spawn(move || {
         let _running = running;

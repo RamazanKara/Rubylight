@@ -37,7 +37,7 @@ fn followed(states: &[GamepadDriver]) -> Vec<Option<String>> {
 /// Waits for the repair's thread.
 fn ended_repair(h: &Shared) -> Value {
     let end = Instant::now() + Duration::from_secs(20);
-    while h.gamepad_driver.repairing.load(Ordering::Acquire) {
+    while h.gamepad_driver.repair_lock.load(Ordering::Acquire) != REPAIR_NONE {
         assert!(Instant::now() < end, "the repair never ended");
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -192,6 +192,10 @@ fn a_repair_runs_once_at_a_time_and_clears_the_warning() {
     )
     .unwrap();
     assert_eq!(status(h)["repairing"], true);
+    assert_eq!(
+        repair_display_with(h, || panic!("display while gamepad repairs"), || true),
+        Err("The gamepad driver is already being set up.".into())
+    );
     let second = repair_with(h, || panic!("two at once"), || GamepadDriver::Works);
     assert_eq!(
         second,
@@ -311,7 +315,7 @@ fn controller_path_shows_active_way_without_silent_switch() {
 
 fn ended_display_repair(h: &Shared) -> Value {
     let end = Instant::now() + Duration::from_secs(20);
-    while h.gamepad_driver.display_repairing.load(Ordering::Acquire) {
+    while h.gamepad_driver.repair_lock.load(Ordering::Acquire) != REPAIR_NONE {
         assert!(Instant::now() < end, "the display repair never ended");
         std::thread::sleep(Duration::from_millis(5));
     }

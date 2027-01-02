@@ -371,11 +371,14 @@ function warned(metadata: Metadata, dismissed: string[] = []): Check[] {
       ...(warning.code.startsWith('encoder_crash_')
         ? { fix: { kind: 'retry', label: 'Try again', code: warning.code } satisfies Fix }
         : { warning: warning.code }),
-      ...(warning.code === 'gamepad_driver_broken' || warning.code === 'gamepad_driver_not_updated'
+      ...(warning.code === 'gamepad_driver_broken'
         ? { fix: { kind: 'driver', label: 'Set up again' } satisfies Fix }
         : {}),
+      ...(warning.code === 'gamepad_driver_not_updated'
+        ? { fix: { kind: 'driver', label: 'Repair' } satisfies Fix }
+        : {}),
       ...(warning.code === 'display_driver_not_updated'
-        ? { fix: { kind: 'driver', driver: 'display', label: 'Set up again' } satisfies Fix }
+        ? { fix: { kind: 'driver', driver: 'display', label: 'Repair' } satisfies Fix }
         : {}),
       ...(warning.code === 'gamepad_xbox_unseen'
         ? { fix: setting('Use Xbox 360 (works without focus)', { gamepad: 'xinput_x360' }, 'Controllers play as Xbox 360 (works without focus).') }

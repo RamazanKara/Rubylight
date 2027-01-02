@@ -734,7 +734,8 @@ export const api = {
     state: () => get<UpdatesState>('/api/updates'),
     check: () => post<Ok>('/api/updates/check'),
     install: () => post<Ok>('/api/updates/install'),
-    installNow: () => post<Ok>('/api/updates/install_now'),
+    installNow: (options?: { ifIdle?: boolean }) =>
+      post<Ok>('/api/updates/install_now', options?.ifIdle ? { if_idle: true } : {}),
     cancel: () => post<Ok>('/api/updates/cancel'),
   },
   power: {

@@ -223,21 +223,20 @@ pub(super) fn tell_restart(h: &Shared, text: Option<String>) {
         None => h.warnings.clear(RESTART_WINDOWS),
     }
 }
-/// What it means that `driver` stayed behind, and what to do. The installer is named by its
-/// version: who updates in the console has only the one first downloaded, which refuses.
+/// What it means that `driver` stayed behind; Home and Updates offer the one-click Repair button.
 fn driver_warning(driver: &str, older_works: bool, version: &str) -> Option<String> {
     Some(match (driver, older_works) {
         ("display", true) => format!(
-            "The virtual display driver could not be updated for Rubylight {version}. Streams go on with the older driver. Run the Rubylight {version} installer from the release page on this PC: it repairs the driver or says what stops it."
+            "The virtual display driver could not be updated for Rubylight {version}. Streams go on with the older driver."
         ),
         ("display", false) => format!(
-            "The virtual display driver could not be set up for Rubylight {version}. Until it works, streams show a physical monitor. Run the Rubylight {version} installer from the release page on this PC: it repairs the driver or says what stops it."
+            "The virtual display driver could not be set up for Rubylight {version}. Until it works, streams show a physical monitor."
         ),
         ("gamepad", true) => format!(
-            "The virtual gamepad driver could not be updated for Rubylight {version}. Controllers go on with the older driver. Run the Rubylight {version} installer from the release page on this PC: it repairs the driver or says what stops it."
+            "The virtual gamepad driver could not be updated for Rubylight {version}. Controllers go on with the older driver."
         ),
         ("gamepad", false) => format!(
-            "The virtual gamepad driver could not be set up for Rubylight {version}. Until it works, controllers may not work in games. Run the Rubylight {version} installer from the release page on this PC: it repairs the driver or says what stops it."
+            "The virtual gamepad driver could not be set up for Rubylight {version}. Until it works, controllers may not work in games."
         ),
         _ => return None,
     })

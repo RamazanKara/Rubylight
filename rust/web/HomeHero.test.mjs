@@ -260,7 +260,7 @@ test('the virtual display driver fix asks setup once and clears the warning when
   const ended = (last) => ({ status: true, repairing: false, works: !last?.error, last });
   const fixing = { ...metadata, warnings: [behind], capture_status: { ...metadata.capture_status, displays: [{ name: 'D1' }] } };
   const [check] = problems(fixing);
-  assert.deepEqual(check.fix, { kind: 'driver', driver: 'display', label: 'Set up again' });
+  assert.deepEqual(check.fix, { kind: 'driver', driver: 'display', label: 'Repair' });
   const realSetTimeout = globalThis.setTimeout;
   const run = async (answers) => {
     const { sent, restore } = serve(answers);

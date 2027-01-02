@@ -770,6 +770,7 @@ pub async fn maintain(
     // store client (issue #131), plus launcher prompts and curtain state: run in one exclusive
     // pass sharing a single OS process/window snapshot per tick.
     let mut look_at = Instant::now();
+    let mut curtain_was_up = false;
     let looking = Arc::new(AtomicBool::new(false));
     // Who is signed in, for streams that a Windows session switch ends or brought back.
     let mut owner_at = Instant::now();
@@ -909,6 +910,12 @@ pub async fn maintain(
             let h = h.clone();
             spawn_exclusive(&steam_returning, move || crate::steam_account::tick(&h));
         }
+        let curtain_up = h.curtain.up();
+        if curtain_up && !curtain_was_up {
+            // Look immediately when a new curtain rises instead of waiting out the idle interval.
+            look_at = Instant::now();
+        }
+        curtain_was_up = curtain_up;
         if Instant::now() >= look_at && !resting {
             look_at = crate::launch_curtain::next_look(&h, crate::launch_focus::EVERY);
             let h = h.clone();

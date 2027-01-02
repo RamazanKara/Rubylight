@@ -337,6 +337,11 @@ pub fn begin_for(
         resume || !waits || crate::gamescope::held(launch),
         display,
     );
+    // Wake the housekeeping loop so the curtain's first look runs immediately instead of
+    // waiting up to `launch_focus::EVERY` (2 s).
+    if h.curtain.up() {
+        h.wake_maintenance();
+    }
     if launch.options.extensions.launch_curtain_progress
         && h.curtain.up()
         && let Some(appid) = app.and_then(|app| crate::game_updates::steam_app(app, None))
@@ -400,6 +405,7 @@ pub(crate) fn tick_with<R: crate::launch_focus::DesktopReader>(
         |desktop, pid| desktop.is_store_client(pid),
         crate::launch_focus::foreground_size,
         |desktop| desktop.secure_desktop_shown(),
+        |desktop| desktop.session_locked(),
     );
 }
 
@@ -422,6 +428,7 @@ fn look(
         |(), pid| store_client(pid),
         foreground_size,
         |()| secure_desktop(),
+        |()| false,
     );
 }
 
@@ -433,6 +440,7 @@ fn look_with<Ctx>(
     store_client: impl Fn(&mut Ctx, u32) -> bool,
     foreground_size: impl FnOnce(&str, Option<ForegroundWindow>, u32) -> ForegroundSize,
     secure_desktop: impl FnOnce(&mut Ctx) -> bool,
+    session_locked: impl FnOnce(&mut Ctx) -> bool,
 ) {
     let Some((generation, started, display)) = h.curtain.waiting() else {
         return;
@@ -478,6 +486,7 @@ fn look_with<Ctx>(
         }
     }
     look.secure_desktop = look.app_running && secure_desktop(ctx);
+    look.session_locked = look.secure_desktop && session_locked(ctx);
     look.launcher = seen
         .as_ref()
         .and_then(|(_, owner)| h.notes.launcher_notice(owner));

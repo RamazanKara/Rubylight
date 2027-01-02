@@ -641,3 +641,39 @@ fn launch_curtain_download_changes_do_not_hold_the_game_or_hide_prompts() {
     assert_eq!(curtain.state().phase, Phase::Ready);
     assert!(curtain.state().download.is_none());
 }
+
+#[test]
+fn launch_curtain_locked_session_lifts_instead_of_showing_uac() {
+    let mut curtain = Curtain::new(false);
+    assert!(curtain.look(&Look {
+        secure_desktop: true,
+        session_locked: true,
+        download: Some(Download {
+            state: rubylight_protocol::launch_curtain::DownloadState::Updating,
+            done: 0,
+            total: 100,
+        }),
+        ..at(1.0)
+    }));
+    assert_eq!(curtain.state().phase, Phase::Ready);
+    assert!(curtain.state().has(flags::DESKTOP_OR_LAUNCHER));
+    assert!(!curtain.state().has(flags::UAC_SECURE_DESKTOP));
+    assert!(!curtain.state().has(flags::DISMISSIBLE));
+    assert_eq!(curtain.state().prompt, PromptKind::None);
+    assert!(curtain.state().download.is_none());
+    assert!(!curtain.active());
+}
+
+#[test]
+fn launch_curtain_unlocked_secure_desktop_still_asks_for_uac() {
+    let mut curtain = Curtain::new(false);
+    assert!(curtain.look(&Look {
+        secure_desktop: true,
+        session_locked: false,
+        ..at(1.0)
+    }));
+    assert_eq!(curtain.state().phase, Phase::AttentionNeeded);
+    assert_eq!(curtain.state().prompt, PromptKind::Uac);
+    assert!(curtain.state().has(flags::UAC_SECURE_DESKTOP));
+    assert!(curtain.active());
+}

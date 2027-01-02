@@ -238,6 +238,7 @@ def render_rust_catalog(cat, _existing):
         'use std::path::PathBuf;',
         '',
         '/// Total number of `[[setting]]` entries in `rust/core/config/settings.toml`.',
+        '#[cfg(test)]',
         f'pub const SETTING_COUNT: usize = {len(cat["setting"])};',
         '',
         '/// Playback programs selected when voice chat routing is first enabled.',

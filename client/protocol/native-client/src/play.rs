@@ -342,6 +342,11 @@ fn sound_id(epoch: u16, format: u8) -> u32 {
     (u32::from(epoch) << 8) | u32::from(format)
 }
 
+#[derive(Clone, Copy, Default)]
+struct Extensions {
+    access_notice: bool,
+}
+
 struct Live {
     pub active: RwLock<Arc<Active>>,
     termination: OnceLock<i32>,
@@ -350,6 +355,7 @@ struct Live {
     shared: OnceLock<std::sync::Weak<nightjar_engine::session::Shared>>,
     rate_change: bool,
     clipboard: bool,
+    extensions: Extensions,
 }
 
 impl Live {
@@ -413,6 +419,9 @@ impl Play {
                             shared: Default::default(),
                             clipboard: launch.options.clipboard_sync,
                             rate_change: launch.options.rate_change == Some(true),
+                            extensions: Extensions {
+                                access_notice: launch.options.access_notice,
+                            },
                         });
                         Ok((open, live))
                     }
@@ -557,83 +566,109 @@ async fn drive(
         };
         let mut buf = vec![];
         let (reject, mut rejections) = tokio::sync::mpsc::channel(8);
-        let listen =
-            async {
-                loop {
-                    let incoming = reader.read_record(&mut buf).await?;
-                    let active = live.current();
-                    match Urgent::decode(incoming) {
-                        Some(Urgent::MotorZero {
+        let listen = async {
+            loop {
+                let incoming = reader.read_record(&mut buf).await?;
+                let active = live.current();
+                match Urgent::decode(incoming) {
+                    Some(Urgent::MotorZero {
+                        controller,
+                        generation,
+                        counter,
+                    }) => active.haptics(
+                        live,
+                        wire::datagram::Haptics {
                             controller,
                             generation,
                             counter,
-                        }) => active.haptics(
-                            live,
-                            wire::datagram::Haptics {
-                                controller,
-                                generation,
-                                counter,
-                                what: wire::datagram::haptic::LEVELS,
-                                bytes: &[0; 8],
-                            },
-                        ),
-                        Some(Urgent::Message(m)) if !m.action => live.pad_message(m),
-                        Some(Urgent::FocusLost { lease }) => live.input.lost(lease),
-                        Some(Urgent::Revoke { what, id, .. } | Urgent::Stop { what, id })
-                            if active.concerns(what, id) =>
+                            what: wire::datagram::haptic::LEVELS,
+                            bytes: &[0; 8],
+                        },
+                    ),
+                    Some(Urgent::Message(m))
+                        if !m.action
+                            && m.scope == 0
+                            && m.epoch == 0
+                            && m.id == rubylight_protocol::access::ACCESS_UPDATE_MESSAGE_TYPE =>
+                    {
+                        if live.extensions.access_notice
+                            && let Some(notice) =
+                                rubylight_protocol::access::Notice::decode(m.payload)
                         {
-                            return Ok::<_, io::Error>(error::GRACEFUL);
-                        }
-                        Some(Urgent::TrackEnded { track, reason })
-                            if active.concerns(record::target::TRACK, track.into()) =>
-                        {
-                            return Ok(if reason == record::reason::ENCODER {
-                                error::HOST_FAILED
-                            } else {
-                                error::GRACEFUL
-                            });
-                        }
-                        Some(
-                            Urgent::TrackReady {
-                                track,
-                                epoch,
-                                format,
-                                ..
+                            if let Some(shared) = live.listener()
+                                && !shared.stopping.load(Ordering::Acquire)
+                            {
+                                shared.listener.control_event(
+                                    nightjar_engine::control::ControlEvent::AccessNotice(notice),
+                                );
                             }
-                            | Urgent::TrackChanged {
-                                track,
-                                epoch,
-                                format,
-                                ..
-                            },
-                        ) => {
-                            if active
-                                .answer
-                                .tracks
-                                .pictures
-                                .first()
-                                .is_some_and(|p| track == p.track.id)
-                            {
-                                active.video_epoch.store(epoch, Ordering::Release);
-                            } else if active
-                                .answer
-                                .tracks
-                                .sounds
-                                .first()
-                                .is_some_and(|s| track == s.track.id)
-                            {
-                                active
-                                    .audio_epoch_format
-                                    .store(sound_id(epoch, format), Ordering::Release);
+                            if notice == rubylight_protocol::access::Notice::Ended {
+                                return Ok::<_, io::Error>(error::GRACEFUL);
                             }
                         }
-                        None if incoming.kind & record::ACTION != 0 => reject
-                            .try_send(incoming.kind)
-                            .map_err(|_| io::ErrorKind::InvalidData)?,
-                        _ => {}
                     }
+                    Some(Urgent::Message(m)) if !m.action => live.pad_message(m),
+                    Some(Urgent::Message(m)) if m.action => reject
+                        .try_send(incoming.kind)
+                        .map_err(|_| io::ErrorKind::InvalidData)?,
+                    Some(Urgent::FocusLost { lease }) => live.input.lost(lease),
+                    Some(Urgent::Revoke { what, id, .. } | Urgent::Stop { what, id })
+                        if active.concerns(what, id) =>
+                    {
+                        return Ok::<_, io::Error>(error::GRACEFUL);
+                    }
+                    Some(Urgent::TrackEnded { track, reason })
+                        if active.concerns(record::target::TRACK, track.into()) =>
+                    {
+                        return Ok(if reason == record::reason::ENCODER {
+                            error::HOST_FAILED
+                        } else {
+                            error::GRACEFUL
+                        });
+                    }
+                    Some(
+                        Urgent::TrackReady {
+                            track,
+                            epoch,
+                            format,
+                            ..
+                        }
+                        | Urgent::TrackChanged {
+                            track,
+                            epoch,
+                            format,
+                            ..
+                        },
+                    ) => {
+                        if active
+                            .answer
+                            .tracks
+                            .pictures
+                            .first()
+                            .is_some_and(|p| track == p.track.id)
+                        {
+                            active.video_epoch.store(epoch, Ordering::Release);
+                        } else if active
+                            .answer
+                            .tracks
+                            .sounds
+                            .first()
+                            .is_some_and(|s| track == s.track.id)
+                        {
+                            active
+                                .audio_epoch_format
+                                .store(sound_id(epoch, format), Ordering::Release);
+                        }
+                    }
+                    None if incoming.kind & record::ACTION != 0 => {
+                        reject
+                            .try_send(incoming.kind)
+                            .map_err(|_| io::ErrorKind::InvalidData)?
+                    }
+                    _ => {}
                 }
-            };
+            }
+        };
         let paused = pause.clone();
         let command = async {
             if *pause.borrow() {

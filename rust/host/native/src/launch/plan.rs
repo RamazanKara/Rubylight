@@ -200,6 +200,7 @@ pub(super) fn prepare(
             launch_curtain: opts.launch_curtain,
             motion_cover: opts.motion_cover,
             session_switch: opts.session_switch,
+            access_notice: opts.access_notice,
             running_game: request.running.is_some(),
             ..Default::default()
         },

@@ -42,6 +42,11 @@ pub struct Listener {
 }
 
 impl Listener {
+    #[cfg(feature = "test-support")]
+    pub fn local_addr(&self) -> std::io::Result<SocketAddr> {
+        self.endpoint.local_addr()
+    }
+
     fn stop(&self) {
         self.endpoint.close(close::DONE.into(), b"");
         self.service.stopping.send_replace(true);
@@ -135,6 +140,18 @@ pub fn listen(
     listen_on(h, socket, packets, router, false, None)
 }
 
+/// Loopback Play listener for interop tests, keeping `native_ports::ENABLED` off.
+#[cfg(feature = "test-support")]
+pub fn listen_play(
+    h: Shared,
+    socket: UdpSocket,
+    router: Router,
+    pipeline: Arc<butterpollo_stream::stream::Media>,
+) -> Result<Listener> {
+    anyhow::ensure!(socket.local_addr()?.ip().is_loopback());
+    listen_on(h, socket, Arc::new(()), router, false, Some(pipeline))
+}
+
 fn listen_on(
     h: Shared,
     socket: UdpSocket,
@@ -145,7 +162,7 @@ fn listen_on(
 ) -> Result<Listener> {
     let mut config = server_config(identity(&h)?, tls::native_proof())?;
     let hub = (rubylight_protocol::native_ports::ENABLED
-        || cfg!(test) && socket.local_addr()?.ip().is_loopback())
+        || cfg!(any(test, feature = "test-support")) && socket.local_addr()?.ip().is_loopback())
     .then(|| media::Hub::new(&socket, packets.clone()))
     .transpose()?;
     let (packets, per_connection): (Arc<dyn Packets>, Option<(ServerConfig, Duration)>) = match &hub

@@ -12,7 +12,7 @@ rubylight-native = { path = "../../client/protocol/native", default-features = f
 tower = { version = "0.5", features = ["util"] }
 anyhow.workspace = true
 axum = "0.8"
-butterpollo-native = { path = "../../rust/host/native" }
+butterpollo-native = { path = "../../rust/host/native", features = ["test-support"] }
 butterpollo-crypto = { path = "../../rust/core/crypto" }
 butterpollo-input-policy = { path = "../../rust/core/input-policy" }
 butterpollo-media-policy = { path = "../../rust/core/media-policy" }

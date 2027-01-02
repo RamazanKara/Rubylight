@@ -186,11 +186,16 @@ fn picture(req: &LaunchRequest, caps: &HostCapabilities, o: Offer) -> Option<Pic
 }
 
 fn build(req: &LaunchRequest, caps: &HostCapabilities, o: Offer) -> Option<Launch> {
+    let access_notice = req.role == AppRole::Stream && caps.takes_access_notice_query();
     if req.mic_only {
         return Some(Launch {
             app_id: 0,
             plan: Plan {
                 microphone: true,
+                ..Default::default()
+            },
+            options: Options {
+                access_notice,
                 ..Default::default()
             },
             ..Default::default()
@@ -239,6 +244,7 @@ fn build(req: &LaunchRequest, caps: &HostCapabilities, o: Offer) -> Option<Launc
             launch_curtain: ask.launch_curtain,
             motion_cover: req.motion_cover,
             session_switch: req.session_switch,
+            access_notice,
             rate_change: req.rate_change.then_some(true),
             wireless: o.wireless,
             ..Default::default()

@@ -497,6 +497,14 @@ impl UrgentWriter {
         }
         self.0.write_all(bytes).await.map_err(Into::into)
     }
+
+    /// Close the outgoing urgent stream cleanly and wait for the peer to
+    /// acknowledge its final bytes before tearing down the connection.
+    pub async fn finish(&mut self) -> io::Result<()> {
+        self.0.finish().map_err(io::Error::other)?;
+        let _ = self.0.stopped().await;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

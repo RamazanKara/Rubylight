@@ -887,3 +887,202 @@ async fn review_m3_roaming_off_still_recovers_on_same_network() {
     .await
     .unwrap()
 }
+
+#[tokio::test]
+async fn access_notice_warns_ends_without_reconnect_and_ignores_unnegotiated() {
+    use nightjar_engine::control::ControlEvent;
+    use rubylight_native::wire::record::{Message, reason};
+    use rubylight_protocol::access::{ACCESS_UPDATE_MESSAGE_TYPE, Notice};
+
+    struct Events {
+        events: mpsc::Sender<ControlEvent>,
+        ended: mpsc::Sender<i32>,
+    }
+    impl Listener for Events {
+        fn control_event(&self, event: ControlEvent) {
+            let _ = self.events.try_send(event);
+        }
+        fn connection_terminated(&self, error: i32) {
+            let _ = self.ended.try_send(error);
+        }
+    }
+
+    timeout(Duration::from_secs(8), async {
+        // 1. Negotiated: Ending warns, Ended emits and terminates GRACEFUL without reconnecting,
+        //    and an unknown Urgent::Message action is refused.
+        let (tx, mut incoming) = mpsc::channel(16);
+        let (server, pc, socket) = pair_with(Arc::new(Hook(tx)));
+        let mut req = launch();
+        req.options.access_notice = true;
+        let player = tokio::task::spawn_blocking(move || Play::start(&pc, req));
+        let (conn, mut urgent) = admit(&server, &socket, &mut incoming).await;
+        let (s, q) = request(&conn).await;
+        assert_eq!(q.method, method::LAUNCH);
+        let received = serde_json::from_slice::<Launch>(&q.json).unwrap();
+        assert!(received.options.access_notice);
+        s.answer(
+            q.method,
+            &Answer {
+                status: 200,
+                json: serde_json::to_vec(&answer(1)).unwrap(),
+                body: vec![],
+            },
+        )
+        .await
+        .unwrap();
+        let play = player.await.unwrap().unwrap();
+        let (ev_tx, mut ev_rx) = mpsc::channel(8);
+        let (end_tx, mut end_rx) = mpsc::channel(2);
+        let (out_tx, _) = mpsc::channel(8);
+        let shared = Arc::new(Shared::new(
+            Arc::new(Events {
+                events: ev_tx,
+                ended: end_tx,
+            }),
+            false,
+            false,
+        ));
+        let started = play
+            .start_media(
+                SessionConfig::default(),
+                Box::new(Output(out_tx.clone())),
+                Box::new(Output(out_tx)),
+                shared.clone(),
+                Arc::new(AudioShared::default()),
+            )
+            .unwrap();
+        shared.started();
+        assert!(
+            started
+                .outcome
+                .host_control_messages
+                .contains(&ACCESS_UPDATE_MESSAGE_TYPE)
+        );
+
+        let mut buf = vec![];
+        // Unknown Urgent::Message with action=true must be refused.
+        assert!(
+            Urgent::Message(Message {
+                action: true,
+                scope: 0,
+                epoch: 0,
+                id: ACCESS_UPDATE_MESSAGE_TYPE,
+                payload: &Notice::Ended.encode(),
+            })
+            .encode_into(&mut buf)
+        );
+        urgent.write_record(&buf).await.unwrap();
+        let mut reply = vec![];
+        assert_eq!(
+            Urgent::decode(urgent.read_record(&mut reply).await.unwrap()),
+            Some(Urgent::Refused {
+                kind: wire::record::kind::MESSAGE_ACTION,
+                reason: reason::UNKNOWN,
+            })
+        );
+
+        buf.clear();
+        assert!(
+            Urgent::Message(Message {
+                action: false,
+                scope: 0,
+                epoch: 0,
+                id: ACCESS_UPDATE_MESSAGE_TYPE,
+                payload: &Notice::Ending(240).encode(),
+            })
+            .encode_into(&mut buf)
+        );
+        urgent.write_record(&buf).await.unwrap();
+        assert_eq!(
+            ev_rx.recv().await,
+            Some(ControlEvent::AccessNotice(Notice::Ending(240)))
+        );
+
+        buf.clear();
+        assert!(
+            Urgent::Message(Message {
+                action: false,
+                scope: 0,
+                epoch: 0,
+                id: ACCESS_UPDATE_MESSAGE_TYPE,
+                payload: &Notice::Ended.encode(),
+            })
+            .encode_into(&mut buf)
+        );
+        urgent.write_record(&buf).await.unwrap();
+        assert_eq!(
+            ev_rx.recv().await,
+            Some(ControlEvent::AccessNotice(Notice::Ended))
+        );
+        assert_eq!(
+            end_rx.recv().await,
+            Some(nightjar_engine::session::error::GRACEFUL)
+        );
+        assert!(started.playback.play.ended());
+        // Must NOT attempt to reconnect after Notice::Ended.
+        assert!(
+            timeout(Duration::from_millis(150), server.accept())
+                .await
+                .is_err()
+        );
+        drop(started);
+
+        // 2. Unnegotiated: Notice::Ended is ignored.
+        let (tx, mut incoming) = mpsc::channel(16);
+        let (server, pc, socket) = pair_with(Arc::new(Hook(tx)));
+        let (play, _conn, mut urgent) = start_for_stop(&server, pc, &socket, &mut incoming).await;
+        let (ev_tx, mut ev_rx) = mpsc::channel(8);
+        let (end_tx, mut end_rx) = mpsc::channel(2);
+        let (out_tx, _) = mpsc::channel(8);
+        let shared = Arc::new(Shared::new(
+            Arc::new(Events {
+                events: ev_tx,
+                ended: end_tx,
+            }),
+            false,
+            false,
+        ));
+        let started = play
+            .start_media(
+                SessionConfig::default(),
+                Box::new(Output(out_tx.clone())),
+                Box::new(Output(out_tx)),
+                shared.clone(),
+                Arc::new(AudioShared::default()),
+            )
+            .unwrap();
+        shared.started();
+        assert!(
+            !started
+                .outcome
+                .host_control_messages
+                .contains(&ACCESS_UPDATE_MESSAGE_TYPE)
+        );
+        buf.clear();
+        assert!(
+            Urgent::Message(Message {
+                action: false,
+                scope: 0,
+                epoch: 0,
+                id: ACCESS_UPDATE_MESSAGE_TYPE,
+                payload: &Notice::Ended.encode(),
+            })
+            .encode_into(&mut buf)
+        );
+        urgent.write_record(&buf).await.unwrap();
+        assert!(
+            timeout(Duration::from_millis(100), ev_rx.recv())
+                .await
+                .is_err()
+        );
+        assert!(
+            timeout(Duration::from_millis(50), end_rx.recv())
+                .await
+                .is_err()
+        );
+        assert!(!started.playback.play.ended());
+        drop(started);
+    })
+    .await
+    .unwrap()
+}

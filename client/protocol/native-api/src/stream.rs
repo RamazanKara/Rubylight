@@ -36,6 +36,8 @@ pub struct Options {
     pub launch_curtain: bool,
     pub motion_cover: bool,
     pub session_switch: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub access_notice: bool,
     pub rate_change: Option<bool>,
     pub wireless: bool,
     /// Granted socket buffers, pictures first, everything else second.

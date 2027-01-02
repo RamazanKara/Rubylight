@@ -38,6 +38,8 @@ pub struct Driver {
     watching: AtomicBool,
     repairing: AtomicBool,
     last: Mutex<Option<Repair>>,
+    display_repairing: AtomicBool,
+    display_last: Mutex<Option<Repair>>,
 }
 
 /// How a repair somebody asked for ended.
@@ -163,6 +165,12 @@ fn needed(controllers: bool, pad: &str) -> bool {
 fn left_out(directory: &Path) -> bool {
     butterpollo_session::state::load_json(&directory.join("driver-repair.json"), Value::Null)
         .is_ok_and(|record| record["gamepad"]["declined"] == true)
+}
+
+/// Setup's record of the virtual display driver left out with `--no-display-driver`.
+fn display_left_out(directory: &Path) -> bool {
+    butterpollo_session::state::load_json(&directory.join("driver-repair.json"), Value::Null)
+        .is_ok_and(|record| record["declined"] == true)
 }
 
 /// Why the last repair failed, else what setup noted when it installed the driver.
@@ -327,6 +335,12 @@ pub fn repair(h: &Shared) -> Result<(), String> {
     if !butterpollo_win_io::service::is_installed_host(&h.directory) {
         return Err("Only the installed Rubylight can set up its drivers.".into());
     }
+    if left_out(&h.directory) {
+        return Err(
+            "The virtual gamepad driver was left out when Rubylight was installed. Run the Rubylight installer to include it."
+                .into(),
+        );
+    }
     let setup = std::env::current_exe()
         .ok()
         .and_then(|host| Some(host.parent()?.join("uninstall.exe")))
@@ -351,6 +365,9 @@ fn repair_with(
             "{busy} The driver can be set up once nothing runs."
         ));
     }
+    if h.gamepad_driver.display_repairing.load(Ordering::Acquire) {
+        return Err("The virtual display driver is already being set up.".into());
+    }
     let running = Running::start(h, |driver| &driver.repairing)
         .ok_or("The gamepad driver is already being set up.")?;
     let h = h.clone();
@@ -371,10 +388,18 @@ fn repair_with(
             ),
         }
         let why = done.error.clone();
+        let ok = done.error.is_none() && !done.restart;
         *h.gamepad_driver.last.lock().unwrap() = Some(done);
         // Somebody is waiting for it: no second look first.
         if state == GamepadDriver::Works {
             works(&h.directory, &h.warnings);
+            if ok {
+                crate::host_warnings::withdraw(
+                    &h.directory,
+                    &h.warnings,
+                    crate::updater::GAMEPAD_DRIVER,
+                );
+            }
         } else {
             tell(&h.warnings, state, why.as_deref());
         }
@@ -384,8 +409,104 @@ fn repair_with(
     Ok(())
 }
 
+/// The virtual display driver's repair state, for Home's "Set up again".
+pub fn display_status(h: &Shared) -> Value {
+    json!({
+        "status": true,
+        "repairing": h.gamepad_driver.display_repairing.load(Ordering::Acquire),
+        "works": butterpollo_win_display::display::virtual_display_status()["ready"]
+            .as_bool()
+            .unwrap_or(false),
+        "last": *h.gamepad_driver.display_last.lock().unwrap(),
+    })
+}
+
+/// Has setup set the virtual display driver up again, because somebody asked.
+pub fn repair_display(h: &Shared) -> Result<(), String> {
+    if !butterpollo_win_io::service::is_installed_host(&h.directory) {
+        return Err("Only the installed Rubylight can set up its drivers.".into());
+    }
+    if display_left_out(&h.directory) {
+        return Err(
+            "The virtual display driver was left out when Rubylight was installed. Run the Rubylight installer to include it."
+                .into(),
+        );
+    }
+    let setup = std::env::current_exe()
+        .ok()
+        .and_then(|host| Some(host.parent()?.join("uninstall.exe")))
+        .filter(|setup| setup.is_file())
+        .ok_or("Rubylight's setup is missing in its folder. Run the Rubylight installer again.")?;
+    repair_display_with(
+        h,
+        move || run_display_setup(&setup),
+        || {
+            butterpollo_win_display::display::virtual_display_status()["ready"]
+                .as_bool()
+                .unwrap_or(false)
+        },
+    )
+}
+
+fn repair_display_with(
+    h: &Shared,
+    setup: impl FnOnce() -> Repair + Send + 'static,
+    ready: impl Fn() -> bool + Send + 'static,
+) -> Result<(), String> {
+    if let Err(busy) = crate::power_action::idle_or_busy(h) {
+        let busy = busy.message();
+        return Err(format!(
+            "{busy} The driver can be set up once nothing runs."
+        ));
+    }
+    if h.gamepad_driver.repairing.load(Ordering::Acquire) {
+        return Err("The gamepad driver is already being set up.".into());
+    }
+    let running = Running::start(h, |driver| &driver.display_repairing)
+        .ok_or("The virtual display driver is already being set up.")?;
+    let h = h.clone();
+    std::thread::spawn(move || {
+        let _running = running;
+        tracing::info!("setting up the virtual display driver again, as asked on the console");
+        let mut done = setup();
+        if done.error.is_none() && !done.restart && !ready() {
+            done.error = Some("Windows still doesn't start the driver.".into());
+        }
+        match &done.error {
+            Some(error) => tracing::warn!(%error, "the virtual display driver was not set up"),
+            None => tracing::info!(
+                restart = done.restart,
+                "the virtual display driver was set up"
+            ),
+        }
+        let ok = done.error.is_none() && !done.restart;
+        *h.gamepad_driver.display_last.lock().unwrap() = Some(done);
+        if ok {
+            crate::host_warnings::withdraw(
+                &h.directory,
+                &h.warnings,
+                crate::updater::DISPLAY_DRIVER,
+            );
+        }
+        h.wake_maintenance();
+    });
+    Ok(())
+}
+
 /// `uninstall.exe` is setup itself. It has no window here: the console shows how it went.
 fn run_setup(setup: &Path) -> Repair {
+    run_driver_setup(setup, "gamepad", &[SETUP_FAILED])
+}
+
+fn run_display_setup(setup: &Path) -> Repair {
+    run_driver_setup(
+        setup,
+        "display",
+        &[DISPLAY_SETUP_FAILED, VIRTUAL_DISPLAY_SETUP_FAILED],
+    )
+}
+
+fn run_driver_setup(setup: &Path, driver: &str, prefixes: &[&str]) -> Repair {
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
     let output = Command::new(setup)
@@ -394,7 +515,7 @@ fn run_setup(setup: &Path) -> Repair {
         .args([
             "--repair-drivers",
             "--driver",
-            "gamepad",
+            driver,
             "--now",
             "--quiet",
         ])
@@ -402,21 +523,30 @@ fn run_setup(setup: &Path) -> Repair {
         .stderr(Stdio::null())
         .output();
     match output {
-        Ok(output) => ended(output.status.code(), &output.stdout),
+        Ok(output) => ended_with(output.status.code(), &output.stdout, prefixes),
         Err(error) => failed(format!("Setup could not start ({error}).")),
     }
 }
 /// How setup starts and ends what it says of a driver that failed (rust/setup/src/install/drivers.rs).
 const SETUP_FAILED: &str = "The virtual gamepad driver could not be set up: ";
+const DISPLAY_SETUP_FAILED: &str = "The Rubylight display driver could not be set up: ";
+const VIRTUAL_DISPLAY_SETUP_FAILED: &str = "The virtual display driver could not be set up: ";
 const SETUP_ADVICE: &str = "The Rubylight service tries again within a day";
 /// What setup's exit code and its answer mean.
+#[cfg(test)]
 fn ended(code: Option<i32>, said: &[u8]) -> Repair {
+    ended_with(code, said, &[SETUP_FAILED])
+}
+fn ended_with(code: Option<i32>, said: &[u8], prefixes: &[&str]) -> Repair {
     /// ERROR_SUCCESS_REBOOT_REQUIRED
     const RESTART: i32 = 3010;
     let said = String::from_utf8_lossy(said);
     // Only the reason: that the driver failed and how to try again, the console says itself.
     let said = said.trim();
-    let said = said.strip_prefix(SETUP_FAILED).unwrap_or(said);
+    let said = prefixes
+        .iter()
+        .find_map(|prefix| said.strip_prefix(prefix))
+        .unwrap_or(said);
     let said = said.split(SETUP_ADVICE).next().unwrap_or(said).trim();
     match code {
         Some(0 | RESTART) => Repair {

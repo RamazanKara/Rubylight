@@ -246,6 +246,10 @@ test('a driver that stayed behind after an update has its own title, and Updates
   assert.match(panel, /driversFailed = \$derived\(Boolean\(lastInstall\?\.drivers_failed\)\)/);
   // Who updates here has only the installer first downloaded, and that one refuses.
   assert.match(panel, /Run the installer of this version from the release page on this PC\./);
+  const [gamepadBehind] = problems({ ...ready, warnings: [{ code: 'gamepad_driver_not_updated', message: 'Run setup again.' }] });
+  assert.deepEqual(gamepadBehind.fix, { kind: 'driver', label: 'Set up again' });
+  const [displayBehind] = problems({ ...ready, warnings: [{ code: 'display_driver_not_updated', message: 'Run setup again.' }] });
+  assert.deepEqual(displayBehind.fix, { kind: 'driver', driver: 'display', label: 'Set up again' });
 });
 
 test('actionable host warnings link straight to their settings or troubleshoot page', () => {

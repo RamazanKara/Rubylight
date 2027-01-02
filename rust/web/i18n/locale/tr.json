@@ -7399,5 +7399,16 @@
 "Install Gamescope with your distribution's package manager, or turn off Run in a private Gamescope display on the game's page.": "Dağıtımınızın paket yöneticisiyle Gamescope’u kurun veya oyunun sayfasında “Özel Gamescope ekranında çalıştır” seçeneğini kapatın.",
 "This Windows has no driver for the chosen Xbox controller": "Bu Windows’ta seçilen Xbox kumandası için sürücü yok",
 "The chosen Xbox One or Xbox Series virtual controller needs a Windows driver that Windows Server does not include, so games cannot see the controller.": "Seçilen Xbox One veya Xbox Series sanal kumandası, Windows Server’da bulunmayan bir Windows sürücüsü gerektirir; bu yüzden oyunlar kumandayı göremez.",
-"Choose Automatic or Xbox 360 (works without focus) under Virtual controller type in Settings, Sound & controls on the PC.": "Bilgisayarda Ayarlar, Ses ve kontroller altındaki “Sanal kumanda türü” bölümünde “Otomatik” veya “Xbox 360 (odak olmadan çalışır)” seçeneğini seçin."
+"Choose Automatic or Xbox 360 (works without focus) under Virtual controller type in Settings, Sound & controls on the PC.": "Bilgisayarda Ayarlar, Ses ve kontroller altındaki “Sanal kumanda türü” bölümünde “Otomatik” veya “Xbox 360 (odak olmadan çalışır)” seçeneğini seçin.",
+"Rubylight’s setup sets up the virtual display driver again from this installation. It takes up to a minute, and no stream may run.": "Rubylight kurulumu, sanal ekran sürücüsünü bu kurulumdan yeniden ayarlar. Bir dakika kadar sürer ve hiçbir yayın çalışıyor olmamalıdır.",
+"The virtual display driver is still being set up. Check again in a minute.": "Sanal ekran sürücüsü hâlâ kuruluyor. Bir dakika sonra tekrar kontrol et.",
+"The virtual display driver could not be set up: {error}": "Sanal ekran sürücüsü kurulamadı: {error}",
+"The virtual display driver is already being set up.": "Sanal ekran sürücüsü zaten kuruluyor.",
+"The Rubylight display driver could not be set up: ": "Rubylight ekran sürücüsü kurulamadı: ",
+"The virtual display driver could not be set up: ": "Sanal ekran sürücüsü kurulamadı: ",
+"Display driver repair is only available on Windows.": "Ekran sürücüsü onarımı yalnızca Windows’ta kullanılabilir.",
+"The virtual display driver is set up. Restart Windows to finish.": "Sanal ekran sürücüsü kuruldu. Tamamlamak için Windows’u yeniden başlat.",
+"The virtual display driver was not set up": "Sanal ekran sürücüsü kurulmadı",
+"The virtual gamepad driver was left out when Rubylight was installed. Run the Rubylight installer to include it.": "Rubylight kurulurken sanal oyun kumandası sürücüsü dışarıda bırakıldı. Eklemek için Rubylight kurulumunu çalıştır.",
+"The virtual display driver was left out when Rubylight was installed. Run the Rubylight installer to include it.": "Rubylight kurulurken sanal ekran sürücüsü dışarıda bırakıldı. Eklemek için Rubylight kurulumunu çalıştır."
 }

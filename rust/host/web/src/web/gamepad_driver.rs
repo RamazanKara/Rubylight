@@ -27,6 +27,19 @@ pub(super) async fn handle(h: &Shared, method: &Method, path: &str) -> Response 
                 Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
             }
         }
+        ("GET", "/api/display-driver") => {
+            match tokio::task::spawn_blocking(move || gamepad_driver::display_status(&h)).await {
+                Ok(status) => Json(status).into_response(),
+                Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+            }
+        }
+        ("POST", "/api/display-driver/repair") => {
+            match tokio::task::spawn_blocking(move || gamepad_driver::repair_display(&h)).await {
+                Ok(Ok(())) => (StatusCode::ACCEPTED, Json(json!({"status": true}))).into_response(),
+                Ok(Err(reason)) => error(StatusCode::CONFLICT, &reason),
+                Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+            }
+        }
         _ => error(StatusCode::NOT_FOUND, "not found"),
     }
 }
@@ -35,10 +48,8 @@ pub(super) async fn handle(h: &Shared, method: &Method, path: &str) -> Response 
 mod tests {
     #[test]
     fn api_tokens_cannot_set_up_a_driver() {
-        assert!(
-            !super::super::token_catalog()
-                .iter()
-                .any(|scope| scope.path.contains("gamepad-driver"))
-        );
+        assert!(!super::super::token_catalog().iter().any(|scope| {
+            scope.path.contains("gamepad-driver") || scope.path.contains("display-driver")
+        }));
     }
 }

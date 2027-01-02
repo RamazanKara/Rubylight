@@ -511,7 +511,13 @@ pub(crate) async fn api(
     if path == "/api/nvidia-component" || path.starts_with("/api/nvidia-component/") {
         return nvidia_component::handle(&h, &method, path).await;
     }
-    if path == "/api/gamepad-driver" || path == "/api/gamepad-driver/repair" {
+    if matches!(
+        path,
+        "/api/gamepad-driver"
+            | "/api/gamepad-driver/repair"
+            | "/api/display-driver"
+            | "/api/display-driver/repair"
+    ) {
         return gamepad_driver::handle(&h, &method, path).await;
     }
     #[cfg(windows)]

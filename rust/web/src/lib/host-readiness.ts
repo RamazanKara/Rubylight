@@ -12,8 +12,8 @@ export type Fix =
   | { kind: 'settings'; label: string; values: Record<string, string | boolean>; done: string }
   /** Uses again what a warning says is left out since the graphics driver crashed. */
   | { kind: 'retry'; label: string; code: string }
-  /** Has setup set the virtual gamepad driver up again. */
-  | { kind: 'driver'; label: string }
+  /** Has setup set a virtual driver (gamepad or display) up again. */
+  | { kind: 'driver'; driver?: 'gamepad' | 'display'; label: string }
   /** Lets this host through Windows Firewall again. */
   | { kind: 'firewall'; label: string };
 
@@ -371,7 +371,12 @@ function warned(metadata: Metadata, dismissed: string[] = []): Check[] {
       ...(warning.code.startsWith('encoder_crash_')
         ? { fix: { kind: 'retry', label: 'Try again', code: warning.code } satisfies Fix }
         : { warning: warning.code }),
-      ...(warning.code === 'gamepad_driver_broken' ? { fix: { kind: 'driver', label: 'Set up again' } satisfies Fix } : {}),
+      ...(warning.code === 'gamepad_driver_broken' || warning.code === 'gamepad_driver_not_updated'
+        ? { fix: { kind: 'driver', label: 'Set up again' } satisfies Fix }
+        : {}),
+      ...(warning.code === 'display_driver_not_updated'
+        ? { fix: { kind: 'driver', driver: 'display', label: 'Set up again' } satisfies Fix }
+        : {}),
       ...(warning.code === 'gamepad_xbox_unseen'
         ? { fix: setting('Use Xbox 360 (works without focus)', { gamepad: 'xinput_x360' }, 'Controllers play as Xbox 360 (works without focus).') }
         : {}),

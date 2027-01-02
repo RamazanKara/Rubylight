@@ -7399,5 +7399,16 @@
 "Install Gamescope with your distribution's package manager, or turn off Run in a private Gamescope display on the game's page.": "請使用發行版的套件管理員安裝 Gamescope，或在遊戲頁面關閉「在專用 Gamescope 顯示器中執行」。",
 "This Windows has no driver for the chosen Xbox controller": "這台 Windows 沒有所選 Xbox 控制器的驅動程式",
 "The chosen Xbox One or Xbox Series virtual controller needs a Windows driver that Windows Server does not include, so games cannot see the controller.": "所選的 Xbox One 或 Xbox Series 虛擬控制器需要 Windows Server 未內建的 Windows 驅動程式，因此遊戲無法偵測到控制器。",
-"Choose Automatic or Xbox 360 (works without focus) under Virtual controller type in Settings, Sound & controls on the PC.": "請在電腦的「設定 › 聲音與控制」的「虛擬控制器類型」下選擇「自動」或「Xbox 360（無需焦點即可運作）」。"
+"Choose Automatic or Xbox 360 (works without focus) under Virtual controller type in Settings, Sound & controls on the PC.": "請在電腦的「設定 › 聲音與控制」的「虛擬控制器類型」下選擇「自動」或「Xbox 360（無需焦點即可運作）」。",
+"Rubylight’s setup sets up the virtual display driver again from this installation. It takes up to a minute, and no stream may run.": "Rubylight 安裝程式會從此安裝重新設定虛擬顯示器驅動程式。這最多需要一分鐘，且不得有正在進行的串流。",
+"The virtual display driver is still being set up. Check again in a minute.": "虛擬顯示器驅動程式仍在設定中。請在一分鐘後再檢查。",
+"The virtual display driver could not be set up: {error}": "無法設定虛擬顯示器驅動程式：{error}",
+"The virtual display driver is already being set up.": "虛擬顯示器驅動程式已在設定中。",
+"The Rubylight display driver could not be set up: ": "無法設定 Rubylight 顯示器驅動程式：",
+"The virtual display driver could not be set up: ": "無法設定虛擬顯示器驅動程式：",
+"Display driver repair is only available on Windows.": "顯示器驅動程式修復僅適用於 Windows。",
+"The virtual display driver is set up. Restart Windows to finish.": "虛擬顯示器驅動程式已設定完成。請重新啟動 Windows 以完成。",
+"The virtual display driver was not set up": "虛擬顯示器驅動程式未設定",
+"The virtual gamepad driver was left out when Rubylight was installed. Run the Rubylight installer to include it.": "安裝 Rubylight 時未包含虛擬手把驅動程式。請執行 Rubylight 安裝程式以加入它。",
+"The virtual display driver was left out when Rubylight was installed. Run the Rubylight installer to include it.": "安裝 Rubylight 時未包含虛擬顯示器驅動程式。請執行 Rubylight 安裝程式以加入它。"
 }

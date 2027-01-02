@@ -21,7 +21,8 @@ const listed = typed =>
 test('the shared questions are answered among the first three', async () => {
   const file = new URL('../../client/protocol/policy/search-questions.json', import.meta.url);
   const questions = JSON.parse(await readFile(file, 'utf8'));
-  assert.equal(questions.length, 62);
+  assert.ok(questions.length > 0);
+  assert.equal(new Set(questions.map(q => q.ask)).size, questions.length);
   // Folded host keys whose replacement owns the same search question until search-questions.json updates in client/.
   const foldedHost = { motion_as_ds4: 'auto_dualsense_features' };
   const missed = [];

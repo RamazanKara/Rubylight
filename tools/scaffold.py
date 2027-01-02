@@ -455,26 +455,15 @@ def generate_setting_stub(
     if accessor:
         accessor['doc'] = f'{" ".join(label.split())} (`{key}`).'
         entry['rust_accessor'] = accessor
+    entry['doc_section'] = CATEGORY_DOC_SECTIONS[category]
     toml_entry = '[[setting]]\n' + ''.join(f'{k} = {toml_value(v)}\n' for k, v in entry.items())
 
-    steps = ['Paste the entry into rust/core/config/settings.toml']
-    steps.append(
-        f'Add "{key}" to the keys of the [[docs.sections]] entry "{CATEGORY_DOC_SECTIONS[category]}" '
-        '(category ' + category + '; this alone lists it in the All settings tables of docs/settings.md)'
-    )
-    for flag, order in ((settings_30, 'settings_30_order'), (override_allowed, 'override_order'),
-                        (restart, 'restart_order')):
-        if flag:
-            steps.append(f'Add "{key}" to [rust] {order}')
+    steps = ['Paste the entry into the matching topic file under rust/core/config/settings.d/ (doc_section, override_allowed, restart, and settings_30 are picked up automatically without editing settings.toml)']
     if settings_30:
-        steps.append('Update the count test in rust/core/config/src/config/settings30.rs')
-        steps.append('The entry is pending until its feature ships: raise `pending.length` in '
-                     'rust/web/SettingsSchema.test.mjs; once it ships, drop `pending` and list the key in LIVE '
+        steps.append('The entry is pending until its feature ships; once it ships, drop `pending` and list the key in LIVE '
                      '(settings30.rs) and `live` (SettingsSchema.test.mjs)')
         if override_allowed:
             steps.append(f'Add "{key}" to PER_DEVICE in rust/core/config/src/config/settings30.rs')
-    if restart:
-        steps.append(f'Regenerate host settings (`python tools/generated_docs.py`) so "{key}" enters butterpollo_config::config::RESTART_KEYS')
     steps.append('[web] tier lists: only for a non-everyday setting (everyday settings need none)')
     if not accessor:
         steps.append('No rust_accessor emitted: add one, or hand-write it on Config, if code reads the key')

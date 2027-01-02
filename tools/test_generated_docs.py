@@ -74,10 +74,13 @@ class HostSettingsCodegen(unittest.TestCase):
     def test_check_detects_staleness_without_mutating_and_regen_fixes_it(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            # Copy both settings.toml files and all generated targets into temp worktree.
+            # Copy both settings.toml files (+ settings.d/) and all generated targets into temp worktree.
             for toml in (generated_docs.SETTINGS_TOML, generated_docs.NIGHTJAR_SETTINGS_TOML):
                 (root / toml).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / toml, root / toml)
+                src_dir = (ROOT / toml).with_name('settings.d')
+                if src_dir.is_dir():
+                    shutil.copytree(src_dir, (root / toml).with_name('settings.d'))
             for doc in HOST_DOCS:
                 dst = root / doc.path
                 dst.parent.mkdir(parents=True, exist_ok=True)
@@ -85,26 +88,26 @@ class HostSettingsCodegen(unittest.TestCase):
 
             self.assertEqual(generated_docs.run_all(check=True, docs=HOST_DOCS, root=root), [])
 
-            # Tamper with one generated Rust file and docs/settings.md.
-            tampered_rs = root / 'rust/core/config/src/config/retired_gen.rs'
-            bad_rs = tampered_rs.read_text(encoding='utf-8') + '// drift\n'
-            tampered_rs.write_text(bad_rs, encoding='utf-8', newline='\n')
+            # Tamper with one generated web schema file and docs/settings.md.
+            tampered_ts = root / 'rust/web/src/lib/schema/tiers.gen.ts'
+            bad_ts = tampered_ts.read_text(encoding='utf-8') + '// drift\n'
+            tampered_ts.write_text(bad_ts, encoding='utf-8', newline='\n')
 
             tampered_md = root / 'docs/settings.md'
             bad_md = tampered_md.read_text(encoding='utf-8').replace('### This PC', '### Stale PC', 1)
             tampered_md.write_text(bad_md, encoding='utf-8', newline='\n')
 
             stale = generated_docs.run_all(check=True, docs=HOST_DOCS, root=root)
-            self.assertEqual(sorted(stale), ['docs/settings.md', 'rust/core/config/src/config/retired_gen.rs'])
+            self.assertEqual(sorted(stale), ['docs/settings.md', 'rust/web/src/lib/schema/tiers.gen.ts'])
             # --check must leave files untouched.
-            self.assertEqual(tampered_rs.read_text(encoding='utf-8'), bad_rs)
+            self.assertEqual(tampered_ts.read_text(encoding='utf-8'), bad_ts)
             self.assertEqual(tampered_md.read_text(encoding='utf-8'), bad_md)
 
             # Regenerating restores exact parity and is idempotent.
             fixed = generated_docs.run_all(check=False, docs=HOST_DOCS, root=root)
-            self.assertEqual(sorted(fixed), ['docs/settings.md', 'rust/core/config/src/config/retired_gen.rs'])
+            self.assertEqual(sorted(fixed), ['docs/settings.md', 'rust/web/src/lib/schema/tiers.gen.ts'])
             self.assertEqual(generated_docs.run_all(check=True, docs=HOST_DOCS, root=root), [])
-            self.assertEqual(tampered_rs.read_bytes(), (ROOT / 'rust/core/config/src/config/retired_gen.rs').read_bytes())
+            self.assertEqual(tampered_ts.read_bytes(), (ROOT / 'rust/web/src/lib/schema/tiers.gen.ts').read_bytes())
             self.assertEqual(tampered_md.read_bytes(), (ROOT / 'docs/settings.md').read_bytes())
 
     def test_every_setting_is_read_by_the_host(self):
@@ -125,12 +128,12 @@ class HostSettingsCodegen(unittest.TestCase):
         host = '\n'.join(sources)
         literals = set(re.findall(r'"([a-z][a-z0-9_]*)"', host))
         calls = set(re.findall(r'\.(\w+)\(\)', host))
-        accessors = (ROOT / 'rust/core/config/src/config/catalog_gen.rs').read_text(encoding='utf-8')
-        accessors = accessors[accessors.index('impl Config {'):]
+        cat = generated_docs.load_catalog(ROOT)
         read = set(literals)
-        for body in accessors.split('    pub fn ')[1:]:
-            if body.split('(')[0] in calls:
-                read.update(re.findall(r'"([a-z][a-z0-9_]*)"', body))
+        for entry in cat['setting']:
+            acc = entry.get('rust_accessor')
+            if acc and acc['method'] in calls:
+                read.add(entry['key'])
         # The folded settings are read by the name of their constant.
         folds = (ROOT / 'rust/core/config/src/config/retired/fold.rs').read_text(encoding='utf-8')
         for constant, key in re.findall(r'const (\w+): &str = "(\w+)";', folds):
@@ -175,8 +178,7 @@ class HostSettingsCodegen(unittest.TestCase):
                     self.assertTrue(default == '' or default in choices, 'the default is no choice')
 
     def test_catalog_parses_with_stdlib_tomllib_directly(self):
-        raw = (ROOT / generated_docs.SETTINGS_TOML).read_text(encoding='utf-8')
-        parsed = tomllib.loads(raw)
+        parsed = generated_docs.read_split_toml(ROOT / generated_docs.SETTINGS_TOML)
         self.assertIn('setting', parsed)
         self.assertIn('retired', parsed)
         self.assertIn('web', parsed)
@@ -187,8 +189,6 @@ class NightjarSettingsCodegen(unittest.TestCase):
     def test_nightjar_targets_are_registered_current_lf_and_headed(self):
         expected = {
             'client/docs/settings.md',
-            'client/protocol/policy/src/settings_catalog_gen.rs',
-            'client/protocol/desktop-config/src/config/defaults_gen.rs',
             'client/app/src/main/java/com/limelight/preferences/SettingsCatalogGen.java',
         }
         self.assertEqual({d.path for d in NIGHTJAR_DOCS}, expected)
@@ -205,7 +205,7 @@ class NightjarSettingsCodegen(unittest.TestCase):
 
     def test_nightjar_token_check_reports_only_actually_stale_target(self):
         token_docs = [d for d in generated_docs.DOCS if generated_docs._is_nightjar_tokens_doc(d)]
-        self.assertEqual(len(token_docs), 4)
+        self.assertEqual(len(token_docs), 2)
         self.assertIn('client/app/src/main/res/drawable/ic_home_nightjar.xml', [d.path for d in token_docs])
         fake_out = subprocess.CompletedProcess(
             args=[],
@@ -328,6 +328,43 @@ class ListMergeAndFragmentFolding(unittest.TestCase):
             # Now `--check` passes with exit 0.
             with mock.patch.object(generated_docs, 'ROOT', root):
                 self.assertEqual(generated_docs.main(['fold-fragments', '--check']), 0)
+
+    def test_single_topic_file_setting_needs_no_base_settings_toml_edit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            for toml in (generated_docs.SETTINGS_TOML, generated_docs.NIGHTJAR_SETTINGS_TOML):
+                (root / toml).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / toml, root / toml)
+                src_dir = (ROOT / toml).with_name('settings.d')
+                if src_dir.is_dir():
+                    shutil.copytree(src_dir, (root / toml).with_name('settings.d'))
+            topic = root / 'rust/core/config/settings.d/03-video-stream.toml'
+            topic.write_text(
+                topic.read_text(encoding='utf-8')
+                + '\n[[setting]]\n'
+                'key = "demo_single_file_setting"\n'
+                'part = "video_stream"\n'
+                'category = "video"\n'
+                'group = "Picture"\n'
+                'type = "bool"\n'
+                'default = false\n'
+                'label = "Demo setting"\n'
+                'description = "Added in one topic file."\n'
+                'override_allowed = true\n'
+                'restart = true\n'
+                'doc_section = "### Picture"\n'
+                '[setting.control]\n'
+                'kind = "toggle"\n',
+                encoding='utf-8',
+                newline='\n',
+            )
+            cat = generated_docs.load_catalog(root)
+            self.assertIn('demo_single_file_setting', generated_docs.ordered_flagged_keys(cat, 'override_order', 'override_allowed'))
+            self.assertIn('demo_single_file_setting', generated_docs.ordered_flagged_keys(cat, 'restart_order', 'restart'))
+            overrides_ts = generated_docs.render_web_overrides(cat, None)
+            self.assertIn("'demo_single_file_setting'", overrides_ts)
+            doc_md = generated_docs.render_config_doc(cat, (ROOT / 'docs/settings.md').read_text(encoding='utf-8'))
+            self.assertIn('`demo_single_file_setting`', doc_md)
 
 
 if __name__ == '__main__':

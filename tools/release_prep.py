@@ -1028,7 +1028,7 @@ def build_review_packet(
             "severity": "medium",
             "detail": "Release workflow, signing script, or Android build.gradle changed; verify signing invariants.",
         })
-    if any(f.endswith("settings.toml") for f in all_files):
+    if any(f.endswith("settings.toml") or "/settings.d/" in f for f in all_files):
         risk_flags.append({
             "code": "settings_schema_changed",
             "severity": "medium",

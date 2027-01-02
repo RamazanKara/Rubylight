@@ -22,9 +22,11 @@ import argparse, importlib.util, json, pathlib, re, shutil, subprocess, sys, tom
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DRIVER = 'rubylight-generated'
 SETTINGS_TOML = 'rust/core/config/settings.toml'
-HOST_SETTINGS_INPUTS = (SETTINGS_TOML, 'tools/generated_docs.py')
+HOST_SETTINGS_DIR = 'rust/core/config/settings.d/'
+HOST_SETTINGS_INPUTS = (SETTINGS_TOML, HOST_SETTINGS_DIR, 'tools/generated_docs.py')
 NIGHTJAR_SETTINGS_TOML = 'client/protocol/policy/settings.toml'
-NIGHTJAR_SETTINGS_INPUTS = (NIGHTJAR_SETTINGS_TOML, 'client/scripts/generate-settings.py')
+NIGHTJAR_SETTINGS_DIR = 'client/protocol/policy/settings.d/'
+NIGHTJAR_SETTINGS_INPUTS = (NIGHTJAR_SETTINGS_TOML, NIGHTJAR_SETTINGS_DIR, 'client/scripts/generate-settings.py')
 NIGHTJAR_DESIGN_TOKENS_INPUTS = ('client/design/tokens.json', 'client/site/assets/nightjar.svg',
                                  'client/scripts/gen_design_tokens.py')
 SETTINGS_MARKERS = ('<!-- BEGIN GENERATED SETTINGS -->', '<!-- END GENERATED SETTINGS -->')
@@ -43,10 +45,56 @@ class Doc:
 
 # ---------- Host settings catalog loader & helpers ----------
 
+def read_split_toml(base_path):
+    """Load a base TOML catalog plus any sorted `settings.d/*.toml` topic fragments."""
+    parts = [base_path.read_text(encoding='utf-8')]
+    split_dir = base_path.with_name('settings.d')
+    if split_dir.is_dir():
+        parts.extend(p.read_text(encoding='utf-8') for p in sorted(split_dir.glob('*.toml')))
+    return tomllib.loads('\n'.join(parts))
+
+
+def ordered_flagged_keys(cat, order_key, flag_key):
+    """Preserve legacy order from `[rust].<order_key>` and auto-append any newly flagged settings."""
+    by_key = cat['_by_key']
+    keys = []
+    for key in cat['rust'][order_key]:
+        if not by_key[key].get(flag_key):
+            raise ValueError(f'{key} in {order_key} but {flag_key} is false')
+        keys.append(key)
+    seen = set(keys)
+    for entry in cat.get('setting', []):
+        if entry.get(flag_key) and entry['key'] not in seen:
+            keys.append(entry['key'])
+            seen.add(entry['key'])
+    return keys
+
+
 def validate_docs_sections(cat):
-    """Ensure every setting in settings.toml is accounted for in docs.sections or docs.outside_console."""
+    """Ensure every setting in settings.toml + settings.d/ is placed in docs.sections or outside_console.
+
+    New settings may declare `doc_section = "### Heading"` (or `part = "outside_console"`) directly
+    in their topic file so adding a setting never has to edit base settings.toml.
+    """
     by_key = cat['_by_key']
     docs = cat['docs']
+    sections_by_heading = {sec['heading']: sec for sec in docs['sections']}
+    listed_in_sections = {key for sec in docs['sections'] for key in sec['keys']}
+    outside_set = set(docs.get('outside_console', []))
+    for entry in cat.get('setting', []):
+        key = entry['key']
+        if key in listed_in_sections or key in outside_set:
+            continue
+        sec_heading = entry.get('doc_section')
+        if sec_heading:
+            if sec_heading not in sections_by_heading:
+                raise ValueError(f'Unknown doc_section {sec_heading!r} on setting {key!r}')
+            sections_by_heading[sec_heading]['keys'].append(key)
+            listed_in_sections.add(key)
+        elif entry.get('part') == 'outside_console':
+            docs.setdefault('outside_console', []).append(key)
+            outside_set.add(key)
+
     section_keys = []
     for sec in docs['sections']:
         for key in sec['keys']:
@@ -79,25 +127,12 @@ def validate_docs_sections(cat):
 
 
 def load_catalog(root=ROOT):
-    data = tomllib.loads((root / SETTINGS_TOML).read_text(encoding='utf-8'))
+    data = read_split_toml(root / SETTINGS_TOML)
     by_key = {entry['key']: entry for entry in data['setting']}
     data['_by_key'] = by_key
-    data['_search_filler'] = tomllib.loads((root / NIGHTJAR_SETTINGS_TOML).read_text(encoding='utf-8'))['search']['filler']
+    data['_search_filler'] = read_split_toml(root / NIGHTJAR_SETTINGS_TOML)['search']['filler']
     validate_docs_sections(data)
     return data
-
-
-def rs_str(value):
-    return json.dumps(value, ensure_ascii=False)
-
-
-def rs_list(name, values):
-    # rustfmt keeps a list of up to 60 characters on one line.
-    items = [rs_str(value) for value in values]
-    short = ', '.join(items)
-    if len(short) <= 60:
-        return [f'{name} = &[{short}];']
-    return [f'{name} = &[', *(f'    {item},' for item in items), '];']
 
 
 def ts_str(value):
@@ -219,417 +254,6 @@ def select_choices(cat, entry):
     choices = [o['value'] for o in options if o['value'] != '']
     choices.extend(s for s in aliases.get('spellings', {}) if s not in choices)
     return choices, aliases.get('match') == 'letters'
-
-
-def render_rust_catalog(cat, _existing):
-    by_key = cat['_by_key']
-    rust = cat['rust']
-    lines = [
-        '//! Generated host settings catalog: overrides, 3.0 list, restart keys, typed accessors, and save validation.',
-        '//! Generated from `rust/core/config/settings.toml` by `tools/generated_docs.py`; do not edit by hand.',
-        '',
-        'use super::{',
-        '    BitrateAdaptation, Config, DisplayAdjust, MAX_STREAM_RESOLUTION, PrivacyCurtainMode,',
-        '    QuickSuspendMode, RemoteTakeoverConfirm, RemoveRemoteMonitor, SwapChainChoice, TouchMode,',
-        '    UpdatesMode, invalid, parse_boolean, parse_display_sizes, parse_integer,',
-        '    parse_max_stream_resolution, unquote,',
-        '};',
-        'use anyhow::{Result, bail};',
-        'use std::path::PathBuf;',
-        '',
-        '/// Total number of `[[setting]]` entries in `rust/core/config/settings.toml`.',
-        '#[cfg(test)]',
-        f'pub const SETTING_COUNT: usize = {len(cat["setting"])};',
-        '',
-        '/// Playback programs selected when voice chat routing is first enabled.',
-        *rs_list('pub const DEFAULT_VOICE_CHAT_APPS: &[&str]', by_key['voice_chat_apps']['default']),
-        '',
-        '/// Hardware metrics the host may report (`hardware_metrics_selection`).',
-        'pub const HARDWARE_METRICS: &[&str] = &[',
-    ]
-    for metric in rust['hardware_metrics']:
-        lines.append(f'    {rs_str(metric)},')
-    lines.extend([
-        '];',
-        '',
-        '/// Keys a device or an app may override (`override_allowed`).',
-        'pub const OVERRIDE_ALLOWED: &[&str] = &[',
-    ])
-    for key in rust['override_order']:
-        assert by_key[key].get('override_allowed'), f'{key} in override_order but override_allowed is false'
-        lines.append(f'    {rs_str(key)},')
-    lines.extend([
-        '];',
-        '',
-        '/// Settings read only when the host starts (`restart_required`).',
-        'pub const RESTART_KEYS: &[&str] = &[',
-    ])
-    for key in rust['restart_order']:
-        assert by_key[key].get('restart'), f'{key} in restart_order but restart is false'
-        lines.append(f'    {rs_str(key)},')
-    lines.extend([
-        '];',
-        '',
-        '/// What the host starts with when one of [`RESTART_KEYS`] is not set, as `sunshine.conf` would spell it.',
-        'pub(super) const RESTART_DEFAULTS: &[(&str, &str)] = &[',
-    ])
-    for key in rust['restart_order']:
-        default = by_key[key]['default']
-        default = str(default).lower() if isinstance(default, bool) else str(default)
-        lines.append(f'    ({rs_str(key)}, {rs_str(default)}),')
-    lines.extend([
-        '];',
-        '',
-        '/// Every 3.0 setting with its default, as `sunshine.conf` would spell it.',
-        'pub const SETTINGS_30: &[(&str, &str)] = &[',
-    ])
-    for key in rust['settings_30_order']:
-        entry = by_key[key]
-        assert entry.get('settings_30'), f'{key} in settings_30_order but settings_30 is false'
-        lines.append(f'    ({rs_str(key)}, {rs_str(entry["settings_30_default"])}),')
-    lines.extend([
-        '];',
-        '',
-        '/// The values of every `validate = "select"` setting, legacy spellings included, and whether the host',
-        '/// reads them by their letters and digits alone.',
-        '#[rustfmt::skip]',
-        'pub(super) const CHOICES: &[(&str, bool, &[&str])] = &[',
-    ])
-    for entry in cat['setting']:
-        if entry.get('validate', {}).get('kind') != 'select':
-            continue
-        choices, letters = select_choices(cat, entry)
-        literals = ', '.join(map(rs_str, choices))
-        lines.append(f'    ({rs_str(entry["key"])}, {str(letters).lower()}, &[{literals}]),')
-    lines.extend([
-        '];',
-        '',
-        '/// Validate changed settings before saving (`Config::update_with`).',
-        'pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) -> Result<()> {',
-        '    for (key, _, choices) in CHOICES {',
-        '        if changed(key)',
-        '            && !super::save::valid_choice(key, unquote(next.values[*key].trim()), choices)',
-        '        {',
-        '            let choices = choices.join(", ");',
-        '            bail!("{key} must be one of {choices}");',
-        '        }',
-        '    }',
-        '    let check_tristate = |key: &str| -> Result<()> {',
-        '        if changed(key) {',
-        '            let value = unquote(next.values[key].trim());',
-        '            if value != "auto" && parse_boolean(value).is_none() {',
-        '                bail!("{key} must be auto, enabled or disabled");',
-        '            }',
-        '        }',
-        '        Ok(())',
-        '    };',
-    ])
-    for entry in cat['setting']:
-        v = entry.get('validate')
-        if not v:
-            continue
-        key = entry['key']
-        kind = v['kind']
-        if kind == 'int_range':
-            lo, hi = v['min'], v['max']
-            cond = f'        && !parse_integer(&next.values[{rs_str(key)}]).is_some_and(|n| ({lo}..={hi}).contains(&n))'
-            lines.append(f'    if changed({rs_str(key)})')
-            if len(cond) <= 100:
-                lines.append(cond)
-            else:
-                lines.append(f'        && !parse_integer(&next.values[{rs_str(key)}])')
-                lines.append(f'            .is_some_and(|n| ({lo}..={hi}).contains(&n))')
-            lines.extend([
-                '    {',
-                f'        bail!({rs_str(v["error"])});',
-                '    }',
-            ])
-        elif kind in ('select', 'host'):
-            # A select is checked against CHOICES above; `host` marks a value that
-            # rust/core/session/src/config_ext.rs checks or clamps.
-            continue
-        elif kind == 'tristate':
-            lines.append(f'    check_tristate({rs_str(key)})?;')
-        elif kind == 'swap_chain':
-            lines.extend([
-                f'    if changed({rs_str(key)})',
-                f'        && SwapChainChoice::parse(&next.values[{rs_str(key)}]).is_none()',
-                '    {',
-                f'        bail!("{key} must be auto, enable, enabled or disabled");',
-                '    }',
-            ])
-        elif kind == 'display_sizes':
-            lines.extend([
-                f'    if changed({rs_str(key)}) {{',
-                f'        parse_display_sizes(&next.list({rs_str(key)}))?;',
-                '    }',
-            ])
-        elif kind == 'max_stream_resolution':
-            lines.extend([
-                '    if changed(MAX_STREAM_RESOLUTION) {',
-                '        parse_max_stream_resolution(&next.values[MAX_STREAM_RESOLUTION])?;',
-                '    }',
-            ])
-        elif kind == 'bool':
-            line = f'    if changed({rs_str(key)}) && parse_boolean(&next.values[{rs_str(key)}]).is_none() {{'
-            # rustfmt puts the opening brace alone if only the condition fits.
-            if len(line) <= 100:
-                lines.append(line)
-            elif len(line) - 2 <= 100:
-                lines.extend([line[:-2], '    {'])
-            else:
-                lines.extend([
-                    f'    if changed({rs_str(key)})',
-                    f'        && parse_boolean(&next.values[{rs_str(key)}]).is_none()',
-                    '    {',
-                ])
-            lines.extend([
-                f'        bail!({rs_str(v["error"])});',
-                '    }',
-            ])
-        elif kind == 'zero_or_range':
-            lo, hi = v['min'], v['max']
-            lines.extend([
-                f'    if changed({rs_str(key)})',
-                f'        && !parse_integer(&next.values[{rs_str(key)}])',
-                f'            .is_some_and(|n| n == 0 || ({lo}..={hi}).contains(&n))',
-                '    {',
-                f'        bail!({rs_str(v["error"])});',
-                '    }',
-            ])
-        elif kind == 'hardware_metrics_list':
-            lines.extend([
-                f'    if changed({rs_str(key)}) {{',
-                f'        for metric in next.list({rs_str(key)}) {{',
-                '            if !HARDWARE_METRICS.contains(&metric.as_str()) {',
-                '                bail!("unknown hardware metric: {metric}");',
-                '            }',
-                '        }',
-                '    }',
-            ])
-        else:
-            raise ValueError(f'Unknown validation kind: {kind}')
-    lines.extend([
-        '    Ok(())',
-        '}',
-        '',
-        'impl Config {',
-        '    fn check_range(',
-        '        &self,',
-        '        key: &str,',
-        '        value: i64,',
-        '        default: i64,',
-        '        range: std::ops::RangeInclusive<i64>,',
-        '    ) -> i64 {',
-        '        if range.contains(&value) {',
-        '            value',
-        '        } else {',
-        '            invalid(key, self.get(key, ""));',
-        '            default',
-        '        }',
-        '    }',
-    ])
-    for entry in cat['setting']:
-        acc = entry.get('rust_accessor')
-        if not acc:
-            continue
-        key = entry['key']
-        method = acc['method']
-        kind = acc['kind']
-        doc = acc['doc']
-        lines.append(f'    /// {doc}')
-        if kind == 'bool':
-            df = 'true' if entry['default'] else 'false'
-            lines.extend([
-                f'    pub fn {method}(&self) -> bool {{',
-                f'        self.boolean({rs_str(key)}, {df})',
-                '    }',
-            ])
-        elif kind == 'clamped_int':
-            df = entry['default']
-            lo, hi, ret = acc['min'], acc['max'], acc['ret']
-            expr = f'        self.integer({rs_str(key)}, {df}).clamp({lo}, {hi}) as {ret}'
-            lines.append(f'    pub fn {method}(&self) -> {ret} {{')
-            if len(expr) <= 72:
-                lines.append(expr)
-            else:
-                lines.append(f'        self.integer({rs_str(key)}, {df})')
-                lines.append(f'            .clamp({lo}, {hi}) as {ret}')
-            lines.append('    }')
-        elif kind == 'ranged_int':
-            df = entry['default']
-            lo, hi, ret = acc['min'], acc['max'], acc['ret']
-            lines.extend([
-                f'    pub fn {method}(&self) -> {ret} {{',
-                '        self.check_range(',
-                f'            {rs_str(key)},',
-                f'            self.integer({rs_str(key)}, {df}),',
-                f'            {df},',
-                f'            {lo}..={hi},',
-                f'        ) as {ret}',
-                '    }',
-            ])
-        elif kind == 'mib_bytes':
-            df = entry['default']
-            lo = acc['min']
-            hi_expr = acc.get('max_expr', str(acc.get('max', '')))
-            lines.extend([
-                f'    pub fn {method}(&self) -> u64 {{',
-                '        const MIB: i64 = 1024 * 1024;',
-                '        let mib = self.check_range(',
-                f'            {rs_str(key)},',
-                f'            self.integer({rs_str(key)}, {df}),',
-                f'            {df},',
-                f'            {lo}..={hi_expr.replace("(1024 * 1024)", "MIB")},',
-                '        );',
-                '        (mib * MIB) as u64',
-                '    }',
-            ])
-        elif kind == 'set_int':
-            df = entry['default']
-            ret = acc['ret']
-            pat = ' | '.join(str(x) for x in acc['allowed'])
-            lines.extend([
-                f'    pub fn {method}(&self) -> {ret} {{',
-                f'        let value = self.integer({rs_str(key)}, {df});',
-                f'        if matches!(value, {pat}) {{',
-                f'            value as {ret}',
-                '        } else {',
-                f'            invalid({rs_str(key)}, self.get({rs_str(key)}, ""));',
-                f'            {df}',
-                '        }',
-                '    }',
-            ])
-        elif kind == 'opt_path':
-            lines.extend([
-                f'    pub fn {method}(&self) -> Option<PathBuf> {{',
-                f'        let value = unquote(self.get({rs_str(key)}, "").trim()).trim();',
-                '        (!value.is_empty()).then(|| PathBuf::from(value))',
-                '    }',
-            ])
-        elif kind in ('enum_ci', 'enum_exact'):
-            df = entry['default']
-            ret = acc['ret']
-            default_variant = next(v for name, v in acc['variants'] if name == df)
-            lines.append(f'    pub fn {method}(&self) -> {ret} {{')
-            if kind == 'enum_ci':
-                lines.append(f'        let value = self.get({rs_str(key)}, {rs_str(df)});')
-                lines.append('        match unquote(value.trim()).to_ascii_lowercase().as_str() {')
-            else:
-                lines.append(f'        let value = unquote(self.get({rs_str(key)}, {rs_str(df)}).trim()).trim();')
-                lines.append('        match value {')
-            for name, variant in acc['variants']:
-                lines.append(f'            {rs_str(name)} => {variant},')
-            lines.extend([
-                '            _ => {',
-                f'                invalid({rs_str(key)}, value);',
-                f'                {default_variant}',
-                '            }',
-                '        }',
-                '    }',
-            ])
-        else:
-            raise ValueError(f'Unknown rust_accessor kind: {kind}')
-    lines.append('}')
-    return '\n'.join(lines) + '\n'
-
-
-def render_rust_retired(cat, _existing):
-    ret = cat['retired']
-    lines = [
-        '//! Generated tables of retired, renamed, removed, and folded host settings.',
-        '//! Generated from `rust/core/config/settings.toml` by `tools/generated_docs.py`; do not edit by hand.',
-        '',
-        '/// Setting values Rubylight no longer offers, and what replaces each.',
-        'pub const RETIRED_VALUES: &[(&str, &str, &str)] = &[',
-    ]
-    for item in ret['values']:
-        lines.append(f'    ({rs_str(item["key"])}, {rs_str(item["old"])}, {rs_str(item["current"])}),')
-    lines.extend([
-        '];',
-        '',
-        '/// Settings saved under an earlier name and the name the host reads now.',
-        'pub const RENAMED_KEYS: &[(&str, &str)] = &[',
-    ])
-    for item in ret['renamed']:
-        pair = f'    ({rs_str(item["old"])}, {rs_str(item["current"])}),'
-        if len(pair) <= 70:
-            lines.append(pair)
-        else:
-            lines.extend([
-                '    (',
-                f'        {rs_str(item["old"])},',
-                f'        {rs_str(item["current"])},',
-                '    ),',
-            ])
-    lines.extend([
-        '];',
-        '',
-        '/// Launchers whose sync options earlier releases kept under per-launcher keys.',
-        'pub const LIBRARY_PREFIXES: &[&str] = &[',
-    ])
-    for p in ret['library_prefixes']:
-        lines.append(f'    {rs_str(p)},')
-    lines.extend([
-        '];',
-        '',
-        '/// Launchers that record when a game was played.',
-        'pub const LIBRARY_HISTORY_PREFIXES: &[&str] = &['
-        + ', '.join(rs_str(p) for p in ret['library_history_prefixes']) + '];',
-        '',
-        '/// Shared Library sync options: `(name, default, prefixes)`.',
-        'pub const LIBRARY_SYNC_OPTIONS: &[(&str, &str, &[&str])] = &[',
-    ])
-    for item in ret['library_sync_options']:
-        ref = 'LIBRARY_PREFIXES' if item['scope'] == 'all' else 'LIBRARY_HISTORY_PREFIXES'
-        lines.append(f'    ({rs_str(item["option"])}, {rs_str(item["default"])}, {ref}),')
-    lines.extend([
-        '];',
-        '',
-        '/// Settings of features Rubylight removed, dropped silently on load.',
-        'pub const REMOVED_KEYS: &[&str] = &[',
-    ])
-    for k in ret['removed']:
-        lines.append(f'    {rs_str(k)},')
-    lines.extend([
-        '];',
-        '',
-        '/// Prefixes of retired FFmpeg-only Quick Sync and software encoder knobs.',
-        'pub const REMOVED_PREFIXES: &[&str] = &['
-        + ', '.join(rs_str(p) for p in ret['removed_prefixes']) + '];',
-        '',
-        '/// Settings folded into another setting.',
-        'pub const FOLDED_KEYS: &[&str] = &[',
-    ])
-    for k in ret['folded']:
-        lines.append(f'    {rs_str(k)},')
-    lines.extend([
-        '];',
-        '',
-        '/// Minimum QP keys and their old defaults when the retired switch was on.',
-        'pub const MIN_QP: &[(&str, i64)] = &[',
-    ])
-    for item in ret['min_qp']:
-        lines.append(f'    ({rs_str(item["key"])}, {item["default"]}),')
-    lines.extend([
-        '];',
-        '',
-        '/// App record keys Rubylight no longer reads.',
-        'pub const REMOVED_APP_KEYS: &[&str] = &['
-        + ', '.join(rs_str(k) for k in ret['removed_app_keys']) + '];',
-        '',
-        '/// App switches saved under an earlier name.',
-    ])
-    app_pairs = [f'({rs_str(item["old"])}, {rs_str(item["current"])})' for item in ret['renamed_app_switches']]
-    single = 'pub const RENAMED_APP_SWITCHES: &[(&str, &str)] = &[' + ', '.join(app_pairs) + '];'
-    if len(single) <= 100:
-        lines.append(single)
-    else:
-        lines.append('pub const RENAMED_APP_SWITCHES: &[(&str, &str)] = &[')
-        for p in app_pairs:
-            lines.append(f'    {p},')
-        lines.append('];')
-    return '\n'.join(lines) + '\n'
 
 
 # ---------- Web TypeScript generators ----------
@@ -822,8 +446,7 @@ def render_web_overrides(cat, _existing):
         '/** Keys a device or an app may override (`override_allowed`), in the order the host lists them. */',
         'export const OVERRIDE_ALLOWED: readonly string[] = [',
     ]
-    for key in cat['rust']['override_order']:
-        assert by_key[key].get('override_allowed'), f'{key} in override_order but override_allowed is false'
+    for key in ordered_flagged_keys(cat, 'override_order', 'override_allowed'):
         lines.append(f'  {ts_str(key)},')
     lines.extend(['];', ''])
     return '\n'.join(lines)
@@ -1065,28 +688,20 @@ def render_config_doc(cat, existing):
 DOCS = [
     Doc('client/docs/settings.md', [sys.executable, 'scripts/generate-settings.py', '--target', 'docs/settings.md'], 'client',
         SETTINGS_MARKERS,
-        (NIGHTJAR_SETTINGS_TOML, 'client/scripts/generate-settings.py', 'client/app/src/main/res/', 'client/app/src/main/java/')),
+        (NIGHTJAR_SETTINGS_TOML, NIGHTJAR_SETTINGS_DIR, 'client/scripts/generate-settings.py', 'client/app/src/main/res/', 'client/app/src/main/java/')),
     Doc('client/docs/devices.md', ['node', 'scripts/device-docs.mjs'], 'client',
         ('<!-- device-results:start -->', '<!-- device-results:end -->'),
         ('client/scripts/device-docs.mjs', 'client/site/data/device-results.json'),
         check_command=['node', 'scripts/device-docs.mjs', '--check']),
-    # Nightjar settings generated from client/protocol/policy/settings.toml (standalone client/scripts/generate-settings.py)
-    Doc('client/protocol/policy/src/settings_catalog_gen.rs',
-        [sys.executable, 'scripts/generate-settings.py', '--target', 'protocol/policy/src/settings_catalog_gen.rs'], 'client',
-        inputs=NIGHTJAR_SETTINGS_INPUTS),
-    Doc('client/protocol/desktop-config/src/config/defaults_gen.rs',
-        [sys.executable, 'scripts/generate-settings.py', '--target', 'protocol/desktop-config/src/config/defaults_gen.rs'], 'client',
-        inputs=NIGHTJAR_SETTINGS_INPUTS),
+    # Nightjar settings generated from client/protocol/policy/settings.toml (Rust modules are generated in build.rs)
     Doc('client/app/src/main/java/com/limelight/preferences/SettingsCatalogGen.java',
         [sys.executable, 'scripts/generate-settings.py', '--target', 'app/src/main/java/com/limelight/preferences/SettingsCatalogGen.java'], 'client',
         inputs=NIGHTJAR_SETTINGS_INPUTS),
-    # Host settings generated from rust/core/config/settings.toml
-    Doc('rust/core/config/src/config/catalog_gen.rs', inputs=HOST_SETTINGS_INPUTS, render=render_rust_catalog),
-    Doc('rust/core/config/src/config/retired_gen.rs', inputs=HOST_SETTINGS_INPUTS, render=render_rust_retired),
+    # Host settings generated from rust/core/config/settings.toml (Rust config modules are generated in build.rs)
     Doc('rust/web/src/lib/schema/rules.gen.ts', inputs=HOST_SETTINGS_INPUTS, render=render_web_rules),
     Doc('rust/web/src/lib/schema/tiers.gen.ts', inputs=HOST_SETTINGS_INPUTS, render=render_web_tiers),
     Doc('rust/web/src/lib/schema/overrides.gen.ts', inputs=HOST_SETTINGS_INPUTS, render=render_web_overrides),
-    Doc('rust/web/src/lib/schema/search.gen.ts', inputs=(*HOST_SETTINGS_INPUTS, NIGHTJAR_SETTINGS_TOML),
+    Doc('rust/web/src/lib/schema/search.gen.ts', inputs=(*HOST_SETTINGS_INPUTS, NIGHTJAR_SETTINGS_TOML, NIGHTJAR_SETTINGS_DIR),
         render=render_web_search),
     Doc('rust/web/src/lib/schema/basics_core.gen.ts', inputs=HOST_SETTINGS_INPUTS, render=render_web_part('basics_core')),
     Doc('rust/web/src/lib/schema/basics_io.gen.ts', inputs=HOST_SETTINGS_INPUTS, render=render_web_part('basics_io')),
@@ -1097,20 +712,12 @@ DOCS = [
     Doc('rust/web/src/lib/schema/library.gen.ts', inputs=HOST_SETTINGS_INPUTS, render=render_web_part('library', export_launcher_groups=True)),
     Doc('rust/web/src/lib/schema/extensions.gen.ts', inputs=HOST_SETTINGS_INPUTS, render=render_web_part('extensions')),
     Doc('docs/settings.md', markers=SETTINGS_MARKERS, inputs=HOST_SETTINGS_INPUTS, render=render_config_doc),
-    # Nightjar design tokens generated from client/design/tokens.json
+    # Nightjar design tokens generated from client/design/tokens.json (Rust tokens are generated in desktop-ui/build.rs)
     Doc('client/app/src/main/res/drawable/ic_home_nightjar.xml',
         [sys.executable, 'scripts/gen_design_tokens.py'], 'client',
         inputs=NIGHTJAR_DESIGN_TOKENS_INPUTS,
         check_command=[sys.executable, 'scripts/gen_design_tokens.py', '--check']),
     Doc('client/app/src/main/res/values/design_tokens.xml',
-        [sys.executable, 'scripts/gen_design_tokens.py'], 'client',
-        inputs=NIGHTJAR_DESIGN_TOKENS_INPUTS,
-        check_command=[sys.executable, 'scripts/gen_design_tokens.py', '--check']),
-    Doc('client/protocol/desktop-ui/src/ui/design_tokens.rs',
-        [sys.executable, 'scripts/gen_design_tokens.py'], 'client',
-        inputs=NIGHTJAR_DESIGN_TOKENS_INPUTS,
-        check_command=[sys.executable, 'scripts/gen_design_tokens.py', '--check']),
-    Doc('client/protocol/desktop-ui/src/ui/design_tokens/looks.rs',
         [sys.executable, 'scripts/gen_design_tokens.py'], 'client',
         inputs=NIGHTJAR_DESIGN_TOKENS_INPUTS,
         check_command=[sys.executable, 'scripts/gen_design_tokens.py', '--check']),

@@ -1,0 +1,110 @@
+# Host settings outside the web console (`part = "outside_console"`).
+# Part of the host settings catalog loaded alongside ../settings.toml.
+
+[[setting]]
+key = "file_state"
+part = "outside_console"
+type = "string"
+default = "sunshine_state.json"
+restart = true
+
+[[setting]]
+key = "file_apps"
+part = "outside_console"
+type = "string"
+default = "apps.json"
+restart = true
+
+[[setting]]
+key = "credentials_file"
+part = "outside_console"
+type = "string"
+default = ""
+restart = true
+
+[[setting]]
+key = "cert"
+part = "outside_console"
+type = "string"
+default = "credentials/cacert.pem"
+restart = true
+
+[[setting]]
+key = "pkey"
+part = "outside_console"
+type = "string"
+default = "credentials/cakey.pem"
+restart = true
+
+[[setting]]
+key = "wgc_compute_copy"
+part = "outside_console"
+type = "bool"
+default = true
+
+[[setting]]
+key = "wgc_high_rate_capture"
+part = "outside_console"
+type = "bool"
+default = false
+
+[[setting]]
+key = "wgc_drain_to_newest"
+part = "outside_console"
+type = "bool"
+default = false
+
+[[setting]]
+key = "wgc_cursor_capture"
+part = "outside_console"
+type = "bool"
+default = true
+
+[[setting]]
+key = "wgc_helper_streaming_scope"
+part = "outside_console"
+type = "bool"
+default = false
+
+[[setting]]
+key = "wgc_helper_zero_copy"
+part = "outside_console"
+type = "bool"
+default = true
+
+[[setting]]
+key = "wgc_user_helper"
+part = "outside_console"
+type = "bool"
+default = false
+
+[[setting]]
+key = "idd_push_zero_copy"
+part = "outside_console"
+type = "bool"
+default = true
+
+[[setting]]
+key = "frame_warp_separate_analysis"
+part = "outside_console"
+type = "bool"
+default = true
+rust_accessor = { kind = "bool", method = "frame_warp_separate_analysis", doc = "Whether Frame Warp analyses the picture apart from colour conversion (`frame_warp_separate_analysis`, Windows)." }
+
+[[setting]]
+key = "frame_pacing_predictive"
+part = "outside_console"
+type = "bool"
+default = true
+
+[[setting]]
+key = "video_send_thread"
+part = "outside_console"
+type = "bool"
+default = true
+
+[[setting]]
+key = "saved_display_layouts"
+part = "outside_console"
+type = "list"
+default = "[]"

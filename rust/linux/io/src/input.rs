@@ -26,6 +26,8 @@ mod typing;
 mod uinput;
 mod usbip_pad;
 mod vgamepad;
+#[path = "../../../windows/io/src/input/vhid_pad.rs"]
+mod vhid_pad;
 mod wayland;
 
 pub use butterpollo_session::gamepad_thread::PadReport;
@@ -38,6 +40,7 @@ use display_rect::{Lookup, WindowLookup};
 pub use gamepads::GamepadThread;
 pub use gamepads::Gamepads;
 pub use usbip_pad::{UsbipDriver, invalidate_usbip_cache};
+pub use vhid_pad::driver_present as vhid_driver_present;
 
 pub(crate) use device::{hid_evdev, nudge};
 

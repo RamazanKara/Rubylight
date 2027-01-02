@@ -282,3 +282,23 @@ fn a_chosen_xbox_type_is_told_only_where_windows_cannot_show_it() {
     assert_eq!(told(&h.warnings).len(), 1, "one or the other");
     assert_eq!(said("auto", true), None);
 }
+
+#[test]
+fn controller_path_shows_active_way_without_silent_switch() {
+    // Existing usbip-win2 hosts stay on usbip-win2 even if rubylight_vhid is present and opted in.
+    assert_eq!(controller_path("auto", true, true, true), "usbip-win2");
+    assert_eq!(controller_path("auto", true, true, false), "usbip-win2");
+    assert_eq!(controller_path("auto", true, false, false), "usbip-win2");
+    // Existing VHF hosts without opt-in stay on VHF even if rubylight_vhid is staged.
+    assert_eq!(controller_path("auto", false, true, false), "vhf");
+    assert_eq!(controller_path("auto", false, false, true), "vhf");
+    // Without usbip-win2, rubylight_vhid is reported only when present AND explicitly opted in.
+    assert_eq!(controller_path("auto", false, true, true), "rubylight_vhid");
+    assert_eq!(controller_path("auto", false, false, false), "vhf");
+    // Explicit choices always show what the player selected.
+    assert_eq!(controller_path("usbip_ds5", false, true, true), "usbip-win2");
+    assert_eq!(controller_path("usbip_switch2", false, true, true), "usbip-win2");
+    assert_eq!(controller_path("vhf_ds5", false, true, true), "vhf");
+    assert_eq!(controller_path("vigem_x360", true, true, true), "vigem");
+    assert_eq!(controller_path("xinput_x360", true, true, true), "xinput");
+}

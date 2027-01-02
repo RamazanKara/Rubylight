@@ -299,6 +299,8 @@ jobs:
           python3 rust/release/beta.py ready "$TAG" "$COMMIT"
           gh release create "$TAG" --verify-tag --title "Rubylight $VERSION" --notes-file notes/body.md --prerelease --latest=false out/*
           echo "::notice::published $GITHUB_SERVER_URL/$GH_REPO/releases/tag/$TAG"
+      - name: Name the beta on the latest release's page
+        run: python3 client/scripts/newest_beta.py "$GH_REPO" "$TAG" || echo "::warning::the latest release's page doesn't name $TAG"
   # A beta that wasn't published leaves no tag, no draft and no signed files: any account could download those.
   clean:
     needs: [plan, build, reuse, mac-build, sign, test, take, publish]

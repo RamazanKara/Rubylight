@@ -719,7 +719,9 @@ class Workflow(unittest.TestCase):
         self.assertIn("needs.sign.outputs.go == 'true'", jobs['test']['if'])
         self.assertIn('!inputs.rehearse', jobs['publish']['if'])
         self.assertEqual(text.count('gh release create'), 1)
-        publish = jobs['publish']['steps'][-1]['run']
+        publish, named = (step['run'] for step in jobs['publish']['steps'][-2:])
+        # The beta is out by then: a line that didn't get there is no reason to call it failed.
+        self.assertTrue(named.startswith('python3 client/scripts/newest_beta.py "$GH_REPO" "$TAG" || echo "::warning::'))
         self.assertIn('--prerelease --latest=false', publish)
         # Also in a run whose failed jobs are run again after its tag was deleted.
         ask = 'python3 rust/release/beta.py ready "$TAG" "$COMMIT"'

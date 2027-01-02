@@ -104,7 +104,9 @@ jobs:
           if grep -F '... skipped ' tests.log; then echo "::error::a test was skipped on Linux"; exit 1; fi
       # Also checked offline on Linux alongside the release scripts.
       - name: Test the signing queue and login guards offline
-        run: python3 -m unittest discover -s client/scripts -p 'test_signing*.py'
+        run: |
+          python3 -m unittest discover -s client/scripts -p 'test_signing*.py'
+          python3 -m unittest discover -s client/scripts -p 'test_newest_beta.py'
       - name: Test the release scripts
         run: python tools/dev.py test-suite rust/release
   decky:

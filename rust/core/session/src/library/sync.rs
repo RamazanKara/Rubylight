@@ -291,6 +291,7 @@ fn source_of(app: &Value) -> Option<Source> {
         "microsoft" => Some(Source::Microsoft),
         "local" => Some(Source::Local),
         "rom" => Some(Source::Rom),
+        "emulator" => Some(Source::Emulator),
         _ => None,
     }
 }
@@ -580,6 +581,10 @@ pub fn reconcile_at(
             return true;
         }
         let id = app["launcher-id"].as_str().unwrap_or("");
+        // Protect itch: entries when the switch is off (on either OS, regardless of local_folders).
+        if source == Source::Local && id.starts_with("itch:") && !settings.reads_local(id) {
+            return true;
+        }
         // The Linux application menu can be read with no game folders configured.
         // A missing folder game then says nothing about whether it is still installed.
         #[cfg(target_os = "linux")]
@@ -939,6 +944,11 @@ impl AppIndex {
                     return;
                 }
             }
+        }
+        if game.source == Source::Emulator
+            || (game.source == Source::Local && super::is_prefixed_local(&game.id))
+        {
+            return;
         }
         if !self.by_name.is_empty() {
             let name = name_key(&game.name);

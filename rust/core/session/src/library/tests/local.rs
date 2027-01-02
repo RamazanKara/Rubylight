@@ -4,6 +4,33 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 
 #[test]
+fn emulators_and_itch_switch_respects_platform_default_and_explicit_override() {
+    let with_folder = Settings::from_config(
+        &butterpollo_config::config::Config::parse(r#"library_local_folders = ["D:\\Games"]"#)
+            .unwrap(),
+    );
+    assert_eq!(with_folder.emulators_and_itch, cfg!(target_os = "linux"));
+    assert_eq!(
+        with_folder.enabled(Source::Emulator),
+        cfg!(target_os = "linux")
+    );
+    let off = Settings::from_config(
+        &butterpollo_config::config::Config::parse(
+            "library_emulators_and_itch_enabled = false\n",
+        )
+        .unwrap(),
+    );
+    assert!(!off.emulators_and_itch);
+    assert!(!off.enabled(Source::Emulator));
+    let on = Settings::from_config(
+        &butterpollo_config::config::Config::parse("library_emulators_and_itch_enabled = true\n")
+            .unwrap(),
+    );
+    assert!(on.emulators_and_itch);
+    assert!(on.enabled(Source::Emulator));
+}
+
+#[test]
 fn library_settings_turn_launchers_on_by_default_and_read_the_game_folders() {
     let defaults = Settings::default();
     assert!(defaults.enabled(Source::Epic) && defaults.enabled(Source::Gog));

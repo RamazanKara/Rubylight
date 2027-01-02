@@ -1365,7 +1365,16 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 284);
+  assert.equal(parts.length, 285);
+});
+
+test('library_emulators_and_itch_enabled defaults off on Windows and on on Linux', async () => {
+  const base = settings.get('library_emulators_and_itch_enabled');
+  assert.ok(base);
+  assert.equal(base.default, false);
+  const { linuxSettings } = await server.ssrLoadModule('/src/lib/schema/linux.ts');
+  const linux = linuxSettings([base]);
+  assert.equal(linux[0].default, true);
 });
 
 test('D3D12 for virtual displays has four choices, keeps what was saved and never calls direct conversion a custom value', () => {

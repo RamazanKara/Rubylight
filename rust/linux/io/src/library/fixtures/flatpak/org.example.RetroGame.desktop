@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Retro Sample Game
+Comment=Sample exported Flatpak game entry
+Exec=/usr/bin/flatpak run --branch=stable --arch=x86_64 --command=retro-game org.example.RetroGame @@u %U @@
+Icon=org.example.RetroGame
+Categories=Game;ArcadeGame;
+X-Flatpak=org.example.RetroGame
+X-Flatpak-Tags=proprietary;
+
+[Desktop Action Settings]
+Name=Settings
+Exec=/usr/bin/flatpak run --command=retro-settings org.example.RetroGame

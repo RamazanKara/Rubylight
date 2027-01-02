@@ -777,9 +777,20 @@ impl RunningApp {
                 .get("launcher-source")
                 .and_then(serde_json::Value::as_str);
             let direct = folder.is_none()
-                && [Source::Local.key(), Source::Rom.key()].contains(&source.unwrap_or_default())
+                && [
+                    Source::Local.key(),
+                    Source::Rom.key(),
+                    Source::Emulator.key(),
+                ]
+                .contains(&source.unwrap_or_default())
                 && matches!(&imported, Some(Launch::Program { program, .. }) if focus::watches_program(program));
-            if direct || (folder.is_some() && source == Some(Source::Rom.key())) {
+            if direct
+                || (folder.is_some()
+                    && matches!(
+                        source,
+                        Some(s) if s == Source::Rom.key() || s == Source::Emulator.key()
+                    ))
+            {
                 Some("")
             } else {
                 folder

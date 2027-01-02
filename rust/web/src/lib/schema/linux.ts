@@ -170,6 +170,8 @@ function adapt(setting: Setting): Setting {
       return { ...setting, description: 'Send touch input directly or emulate a mouse or trackpad.' };
     case 'library_rom_profiles':
       return { ...setting, description: 'Scan ROM folders and add matching games to your library.' };
+    case 'library_emulators_and_itch_enabled':
+      return { ...setting, default: true };
     case 'library_local_folders':
       return { ...setting, description: 'Folders containing one game per subfolder. Rubylight also finds games in Lutris, Bottles and the desktop menu.', control: { kind: 'list' } };
     case 'library_epic_enabled':

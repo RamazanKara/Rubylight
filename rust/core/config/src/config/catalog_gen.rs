@@ -11,7 +11,7 @@ use anyhow::{Result, bail};
 use std::path::PathBuf;
 
 /// Total number of `[[setting]]` entries in `rust/core/config/settings.toml`.
-pub const SETTING_COUNT: usize = 301;
+pub const SETTING_COUNT: usize = 302;
 
 /// Playback programs selected when voice chat routing is first enabled.
 pub const DEFAULT_VOICE_CHAT_APPS: &[&str] = &["Discord.exe", "TeamSpeak.exe", "Mumble.exe"];

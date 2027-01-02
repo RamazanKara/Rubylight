@@ -1,0 +1,32 @@
+<?xml version="1.0"?>
+<gameList>
+  <game>
+    <path>./Chrono Sample (USA).sfc</path>
+    <name>Chrono Sample</name>
+    <image>./media/chrono-cover.png</image>
+    <playcount>7</playcount>
+    <lastplayed>20261231T203000</lastplayed>
+    <gametime>3660</gametime>
+  </game>
+  <game>
+    <path>./Pixel Runner.sfc</path>
+    <name>Pixel Runner</name>
+    <thumbnail>./media/pixel-thumb.jpg</thumbnail>
+    <playcount>2</playcount>
+    <lastplayed>20261115T091500</lastplayed>
+    <gametime>90</gametime>
+  </game>
+  <game>
+    <path>./Hidden Demo.sfc</path>
+    <name>Hidden Demo</name>
+    <hidden>true</hidden>
+  </game>
+  <game>
+    <path>../escape.sfc</path>
+    <name>Escape Attempt</name>
+  </game>
+  <game>
+    <path>./Missing Rom.sfc</path>
+    <name>Missing Rom</name>
+  </game>
+</gameList>

@@ -140,6 +140,7 @@ ubisoft = "Ubisoft Connect options"
 gog = "GOG options"
 local = "Game folders"
 rom = "ROM folders"
+emulator = "ROM folders"
 playnite = "Playnite"
 
 [[web.main_sections]]
@@ -529,6 +530,7 @@ keys = [
   "library_local_folders",
   "library_local_exclude",
   "library_rom_profiles",
+  "library_emulators_and_itch_enabled",
   "steamgriddb_api_key",
   "background_mode",
   "nucleus_path",
@@ -4854,6 +4856,19 @@ description = "Emulator profiles that scan folders for matching ROM files and ad
 details = "Each profile sets an emulator executable, arguments containing {rom}, a ROM folder, file extensions, and optional subfolder scanning. Common ROM tags are stripped for titles and SteamGridDB covers."
 control = { kind = "rom-profiles" }
 doc_default = "none"
+
+[[setting]]
+key = "library_emulators_and_itch_enabled"
+search = ["emulators", "itch", "retroarch", "emulationstation", "dolphin"]
+part = "library"
+type = "bool"
+default = false
+category = "library"
+group = "ROM folders"
+label = "Emulators and itch.io"
+description = "Scan installed emulators, RetroArch playlists, ES-DE gamelists and itch.io games read-only. Off by default on Windows so background scans do not wake sleeping drives."
+details = "Uses existing local covers and never downloads files. On Linux this is on until turned off."
+control = { kind = "toggle" }
 
 [[setting]]
 key = "steamgriddb_api_key"

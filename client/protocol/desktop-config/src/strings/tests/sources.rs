@@ -1,7 +1,7 @@
 //! Source inventories for the desktop localization table tests (`SOURCES` and `MARKED_ONLY`).
 
 /// The UI sources, up to their test modules.
-pub(super) const SOURCES: [(&str, &str); 225] = [
+pub(super) const SOURCES: [(&str, &str); 226] = [
     (
         "ui/shortcut_panel.rs",
         include_str!("../../../../desktop-ui/src/ui/shortcut_panel.rs"),

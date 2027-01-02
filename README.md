@@ -16,6 +16,10 @@
   <a href="client/README.md#download"><img src="docs/media/readme/button-nightjar.svg" width="245" height="48" alt="Get the Nightjar app"></a>
 </p>
 <p align="center">
+  <a href="https://github.com/RamazanKara/Rubylight/releases"><img src="https://img.shields.io/github/v/release/RamazanKara/Rubylight?include_prereleases&amp;filter=*beta*&amp;label=Newest%20beta&amp;color=c8193f&amp;labelColor=34303d&amp;style=flat" height="26" alt="Newest beta"></a><br>
+  <sub>New features first, for players who like to try things. You only get betas if you choose them.</sub>
+</p>
+<p align="center">
   <a href="https://rubylight.de/"><picture>
     <source media="(max-width: 600px) and (prefers-reduced-motion: reduce)" srcset="docs/media/readme/hero-phone-still.webp">
     <source media="(max-width: 600px)" srcset="docs/media/readme/hero-phone.webp">

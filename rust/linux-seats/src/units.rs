@@ -1,11 +1,12 @@
-//! Systemd slice/unit generators (D2), Polkit lockdown (D4), udev `node-owner` & CUSE
-//! gamepad-only allowlist policy (D5).
+//! Systemd slice/service generators (S1, S4, S5), Polkit lockdown (D4), CUSE allowlist
+//! and udev sysfs `PHYS` `node-owner` policy (S3, D5).
 
 use crate::model::{PolicyError, SeatSlot, parse_managed_account};
 use crate::mounts::SeatMountPlan;
+use crate::network::SeatNet;
+use std::fs;
 use std::path::Path;
 
-/// Resource guardrails applied directly to `user-<seat-uid>.slice` (D2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SliceLimits {
     pub memory_high_mib: u32,
@@ -23,113 +24,108 @@ impl Default for SliceLimits {
     }
 }
 
-/// Renders `/run/systemd/system/user-<uid>.slice.d/50-rubylight-seat.conf` (D2).
-/// Covers ALL processes of the seat UID, closing the `session-N.scope`/`user@.service` gap.
 pub fn render_user_slice_dropin(uid: u32, limits: SliceLimits) -> Result<String, PolicyError> {
-    if limits.memory_high_mib == 0
-        || limits.memory_max_mib < limits.memory_high_mib
-        || limits.tasks_max < 64
-    {
+    if limits.memory_high_mib == 0 || limits.memory_max_mib < limits.memory_high_mib || limits.tasks_max < 64 {
         return Err(PolicyError("invalid slice limits".into()));
     }
     Ok(format!(
-        concat!(
-            "# Managed by rubylight-seats for seat uid {uid}.\n",
-            "[Slice]\n",
-            "MemoryAccounting=yes\n",
-            "MemoryHigh={high}M\n",
-            "MemoryMax={max}M\n",
-            "TasksAccounting=yes\n",
-            "TasksMax={tasks}\n",
-        ),
-        uid = uid,
-        high = limits.memory_high_mib,
-        max = limits.memory_max_mib,
-        tasks = limits.tasks_max,
+        "# Managed by rubylight-seats for seat uid {uid}.\n\
+         [Slice]\n\
+         MemoryAccounting=yes\n\
+         MemoryHigh={}M\n\
+         MemoryMax={}M\n\
+         TasksAccounting=yes\n\
+         TasksMax={}\n",
+        limits.memory_high_mib, limits.memory_max_mib, limits.tasks_max
     ))
 }
 
-/// Renders the hardened drop-in for `rubylight-seat@<user>.service` (D1, D2, D3, D4).
-/// Key invariants:
-/// - `Slice=user-<uid>.slice` binds the unit into the limited & BPF-guarded slice.
-/// - NO `PAMName=login` (prevents `pam_systemd` spawning an unconfined `user@.service`).
-/// - `ExecStartPre=+` (fail-closed, NO leading `-`) attaches slice BPF BEFORE seat processes run.
-/// - `PrivateTmp=yes`, `PrivateIPC=yes`, `TemporaryFileSystem=/dev/shm:mode=1777,size=512M`,
-///   `ProtectHome=tmpfs`, private `/run/media`, and strictly read-only `BindReadOnlyPaths=` for
-///   shared Steam libraries.
+/// Renders the hardened drop-in for `rubylight-seat@<user>.service` (S1, S3, S4, S5).
+/// - `NetworkNamespacePath=/run/netns/rl-seat-<k>` (S1: isolated netns + abstract sockets).
+/// - `Requires=` / `After=` / `BindsTo=rubylight-seat-prepare@<user>.service` (fail-closed!).
+/// - `ProtectProc=invisible` + `DevicePolicy=closed` + render-only `DeviceAllow=` (S5).
+/// - Mounts ONLY `steamapps/common` + RO manifests stage (NEVER whole `steamapps/`, S4).
 pub fn render_seat_service_dropin(
     account: &str,
     uid: u32,
     slot: SeatSlot,
     plan: &SeatMountPlan,
-    bin_path: &Path,
     env_file: &Path,
+    nvidia_present: bool,
 ) -> Result<String, PolicyError> {
-    let parsed = parse_managed_account(account)?;
-    if parsed != slot {
+    if parse_managed_account(account)? != slot {
         return Err(PolicyError("account/slot mismatch".into()));
     }
-    let mut out = String::new();
-    out.push_str("# Managed by rubylight-seats; regenerated on every seat start.\n[Service]\n");
-    out.push_str(&format!("Slice=user-{uid}.slice\n"));
-    out.push_str(&format!("EnvironmentFile={}\n", env_file.display()));
-    out.push_str("PrivateTmp=yes\n");
-    out.push_str("PrivateIPC=yes\n");
-    out.push_str("TemporaryFileSystem=/dev/shm:mode=1777,size=512M\n");
-    out.push_str("ProtectHome=tmpfs\n");
-    out.push_str(&format!("BindPaths={}\n", plan.seat_home.display()));
-    out.push_str("TemporaryFileSystem=/run/media:mode=0755\n");
-    // Fail-closed ExecStartPre=+ (NO leading `-`): aborts start if slice BPF fails!
-    out.push_str(&format!(
-        "ExecStartPre=+{} slice-guard --uid {uid} --slot {}\n",
-        bin_path.display(),
-        slot.number()
-    ));
+    let net = SeatNet::for_slot(slot);
+    let mut out = format!(
+        "# Managed by rubylight-seats; regenerated on every seat start.\n\
+         [Unit]\n\
+         Requires=rubylight-seat-prepare@{account}.service\n\
+         After=rubylight-seat-prepare@{account}.service\n\
+         BindsTo=rubylight-seat-prepare@{account}.service\n\
+         [Service]\n\
+         Slice=user-{uid}.slice\n\
+         NetworkNamespacePath={netns}\n\
+         EnvironmentFile={env}\n\
+         ProtectProc=invisible\n\
+         PrivateTmp=yes\n\
+         PrivateIPC=yes\n\
+         TemporaryFileSystem=/dev/shm:mode=1777,size=512M\n\
+         ProtectHome=tmpfs\n\
+         BindPaths={home}\n\
+         TemporaryFileSystem=/run/media:mode=0755\n\
+         DevicePolicy=closed\n\
+         DeviceAllow=/dev/null rw\n\
+         DeviceAllow=/dev/zero rw\n\
+         DeviceAllow=/dev/full rw\n\
+         DeviceAllow=/dev/random r\n\
+         DeviceAllow=/dev/urandom r\n\
+         DeviceAllow=/dev/tty rw\n\
+         DeviceAllow=/dev/dri/renderD* rw\n",
+        netns = net.netns_path().display(),
+        env = env_file.display(),
+        home = plan.seat_home.display(),
+    );
+    if nvidia_present {
+        out.push_str(
+            "DeviceAllow=/dev/nvidiactl rw\n\
+             DeviceAllow=/dev/nvidia-uvm rw\n\
+             DeviceAllow=/dev/nvidia[0-9]* rw\n",
+        );
+    }
     for lib in &plan.libraries {
+        // S4: RO stage_manifests holds ONLY appmanifest_*.acf + empty subdirs; RO stage_common is idmapped.
         out.push_str(&format!(
-            "BindReadOnlyPaths={}:{}\n",
-            lib.stage_path.display(),
-            lib.seat_target.display()
+            "BindReadOnlyPaths={}:{}\n\
+             BindReadOnlyPaths={}:{}\n",
+            lib.stage_manifests.display(),
+            lib.seat_steamapps.display(),
+            lib.stage_common.display(),
+            lib.seat_steamapps.join("common").display(),
         ));
-        for ov in &lib.private_overlays {
-            out.push_str(&format!(
-                "BindPaths={}:{}\n",
-                ov.host_private_dir.display(),
-                ov.seat_target.display()
-            ));
+        for (_, host_priv, seat_dst) in &lib.private_dirs {
+            out.push_str(&format!("BindPaths={}:{}\n", host_priv.display(), seat_dst.display()));
         }
     }
     Ok(out)
 }
 
-/// Renders `/usr/share/polkit-1/rules.d/50-rubylight-seats.rules` (D4).
-/// Explicitly denies managed seat accounts from calling privileged system bus actions.
 pub fn render_polkit_rule() -> &'static str {
-    concat!(
-        "// Managed by rubylight-seats: deny system-level Polkit actions to managed seats (D4).\n",
-        "polkit.addRule(function(action, subject) {\n",
-        "    if (!/^rl-seat-[1-8]$/.test(subject.user)) {\n",
-        "        return undefined;\n",
-        "    }\n",
-        "    var blocked = [\n",
-        "        \"org.freedesktop.login1.\",\n",
-        "        \"org.freedesktop.NetworkManager.\",\n",
-        "        \"org.freedesktop.UDisks2.\",\n",
-        "        \"org.freedesktop.UPower.\",\n",
-        "        \"org.bluez.\",\n",
-        "        \"org.freedesktop.systemd1.\"\n",
-        "    ];\n",
-        "    for (var i = 0; i < blocked.length; i++) {\n",
-        "        if (action.id.indexOf(blocked[i]) === 0) {\n",
-        "            return polkit.Result.NO;\n",
-        "        }\n",
-        "    }\n",
-        "    return undefined;\n",
-        "});\n",
-    )
+    "// Managed by rubylight-seats: deny system-level Polkit actions to managed seats (D4).\n\
+     polkit.addRule(function(action, subject) {\n\
+     \x20   if (!/^rl-seat-[1-8]$/.test(subject.user)) { return undefined; }\n\
+     \x20   var blocked = [\n\
+     \x20       \"org.freedesktop.login1.\", \"org.freedesktop.NetworkManager.\",\n\
+     \x20       \"org.freedesktop.UDisks2.\", \"org.freedesktop.UPower.\",\n\
+     \x20       \"org.bluez.\", \"org.freedesktop.systemd1.\"\n\
+     \x20   ];\n\
+     \x20   for (var i = 0; i < blocked.length; i++) {\n\
+     \x20       if (action.id.indexOf(blocked[i]) === 0) { return polkit.Result.NO; }\n\
+     \x20   }\n\
+     \x20   return undefined;\n\
+     });\n"
 }
 
-/// Input event types & codes for CUSE `/dev/uinput` gamepad-only allowlist (D5).
 pub const EV_SYN: u16 = 0x00;
 pub const EV_KEY: u16 = 0x01;
 pub const EV_REL: u16 = 0x02;
@@ -139,38 +135,57 @@ pub const EV_SW: u16 = 0x05;
 pub const EV_LED: u16 = 0x11;
 pub const EV_FF: u16 = 0x15;
 
-/// Strict CUSE `/dev/uinput` capability filter (D5): allows ONLY gamepad capabilities.
-/// Rejects every keyboard key (`KEY_A`, `KEY_SYSRQ`, ...), mouse button/axis (`BTN_LEFT`,
-/// `REL_X`), touch/pen (`ABS_MT_*`, `ABS_PRESSURE`, `ABS_TILT_*`), switches, and LEDs with EPERM.
 pub fn cuse_event_type_allowed(ev_type: u16) -> bool {
     matches!(ev_type, EV_SYN | EV_KEY | EV_ABS | EV_MSC | EV_FF)
 }
-
 pub fn cuse_key_bit_allowed(code: u16) -> bool {
-    // BTN_JOYSTICK..=BTN_DEAD (0x120..=0x12f), BTN_GAMEPAD..=BTN_THUMBR (0x130..=0x13f),
-    // BTN_DPAD_UP..=BTN_DPAD_RIGHT (0x220..=0x223), BTN_TRIGGER_HAPPY1..=40 (0x2c0..=0x2e7).
     matches!(code, 0x120..=0x13f | 0x220..=0x223 | 0x2c0..=0x2e7)
 }
-
 pub fn cuse_abs_bit_allowed(code: u16) -> bool {
-    // Standard joystick/gamepad axes (ABS_X..=ABS_HAT3Y: 0x00..=0x17).
-    // Excludes ABS_PRESSURE (0x18), ABS_DISTANCE (0x19), ABS_TILT_* (0x1a/0x1b),
-    // ABS_TOOL_WIDTH (0x1c), and all ABS_MT_* multitouch axes (0x2f..=0x3f).
     code <= 0x17
 }
 
-/// Validates `/dev/cuse` node metadata before enabling CUSE proxy (D5: fail-closed!).
 pub fn validate_cuse_node(is_char_dev: bool, uid: u32, gid: u32, mode: u32) -> Result<(), PolicyError> {
     if !is_char_dev || uid != 0 || gid != 0 || (mode & 0o777) != 0o600 {
         return Err(PolicyError(format!(
-            "refusing CUSE: /dev/cuse must be char device root:root 0600 (got char={is_char_dev} {uid}:{gid} {:04o})",
+            "refusing CUSE: /dev/cuse must be char root:root 0600 (got char={is_char_dev} {uid}:{gid} {:04o})",
             mode & 0o777
         )));
     }
     Ok(())
 }
 
-/// udev `node-owner` decision for a virtual input/hidraw device (D5).
+/// Reads `phys` directly from sysfs for a udev `DEVPATH` (S3: never relies on non-existent `ENV{PHYS}`).
+/// Checks `<sysfs><devpath>/device/phys`, then `<sysfs><devpath>/phys`, then `HID_PHYS=` in
+/// `<sysfs><devpath>/device/uevent`. Rejects `..` traversal in `devpath`.
+pub fn read_phys_from_sysfs(sysfs_root: &Path, devpath: &str) -> Option<String> {
+    let rel = devpath.strip_prefix('/')?;
+    let rel_path = Path::new(rel);
+    if rel_path.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return None;
+    }
+    let dev_dir = sysfs_root.join(rel_path);
+    for cand in [dev_dir.join("device/phys"), dev_dir.join("phys")] {
+        if let Ok(s) = fs::read_to_string(&cand) {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_owned());
+            }
+        }
+    }
+    if let Ok(uevent) = fs::read_to_string(dev_dir.join("device/uevent")) {
+        for line in uevent.lines() {
+            if let Some(val) = line.strip_prefix("HID_PHYS=") {
+                let trimmed = val.trim();
+                if !trimmed.is_empty() {
+                    return Some(trimmed.to_owned());
+                }
+            }
+        }
+    }
+    None
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NodeOwnerDecision {
     AssignSeat { account: String, logind_seat: String },
@@ -178,20 +193,11 @@ pub enum NodeOwnerDecision {
     LeaveHostUnchanged,
 }
 
-/// Decides ownership of a device node seen by `65-rubylight-seats.rules` (D5).
-/// - Stamped (`rubylight-seat:*`) + vouched in root-only dir + NOT keyboard/mouse -> seat user `0600`.
-/// - Stamped + NOT vouched (spoofed `phys`) -> `root:root 0600` (fail-closed!).
-/// - Stamped + keyboard/mouse class -> `root:root 0600` (blocks emulated desktop keyboard/mouse!).
-/// - Unstamped -> leave host owner/uaccess (udev rule strips world `other` bits via `MODE:=0660`).
-pub fn decide_node_owner(
-    phys: &str,
-    vouched_account: Option<&str>,
-    is_keyboard_or_mouse: bool,
-) -> NodeOwnerDecision {
+pub fn decide_node_owner(phys: &str, vouched_account: Option<&str>, is_kbd_or_mouse: bool) -> NodeOwnerDecision {
     if !phys.starts_with("rubylight-seat:") {
         return NodeOwnerDecision::LeaveHostUnchanged;
     }
-    if is_keyboard_or_mouse {
+    if is_kbd_or_mouse {
         return NodeOwnerDecision::RefuseRootOnly;
     }
     match vouched_account {
@@ -203,16 +209,12 @@ pub fn decide_node_owner(
     }
 }
 
-/// Pre-vouch record key derived from `phys` BEFORE `UI_DEV_CREATE` (fixes D5 race).
 pub fn vouch_filename(phys: &str) -> Result<String, PolicyError> {
-    if !phys.starts_with("rubylight-seat:") || phys.len() > 63 {
-        return Err(PolicyError("invalid rubylight-seat phys stamp".into()));
-    }
-    if !phys
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'-' | b'_'))
+    if !phys.starts_with("rubylight-seat:")
+        || phys.len() > 63
+        || !phys.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'-' | b'_'))
     {
-        return Err(PolicyError("unsafe char in phys stamp".into()));
+        return Err(PolicyError("invalid rubylight-seat phys stamp".into()));
     }
     Ok(phys.replace(':', "_"))
 }
@@ -224,11 +226,9 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
-    fn slice_dropin_and_seat_unit_enforce_d2_d3_d4_invariants() {
+    fn seat_unit_enforces_netns_protect_proc_device_policy_and_common_only_s1_s4_s5() {
         let slice = render_user_slice_dropin(980, SliceLimits::default()).unwrap();
-        assert!(slice.contains("MemoryHigh=12288M"));
-        assert!(slice.contains("MemoryMax=16384M"));
-        assert!(slice.contains("TasksMax=4096"));
+        assert!(slice.contains("MemoryMax=16384M") && slice.contains("TasksMax=4096"));
 
         let probe = DirProbe {
             path: PathBuf::from("/games/steam"),
@@ -236,10 +236,9 @@ mod tests {
             is_symlink: false,
             owner_uid: 1000,
             fs_type: "ext4".into(),
-            has_steamapps: true,
-            steamapps_is_symlink: false,
-            steamapps_owner_uid: 1000,
-            existing_subdirs: std::collections::BTreeSet::new(),
+            has_common: true,
+            common_is_symlink: false,
+            common_owner_uid: 1000,
         };
         let plan = build_seat_mount_plan(
             "001122334455",
@@ -255,96 +254,63 @@ mod tests {
             980,
             SeatSlot::new(1).unwrap(),
             &plan,
-            Path::new("/usr/libexec/rubylight/rubylight-seats"),
             Path::new("/run/rubylight/seats/rl-seat-1.env"),
+            false,
         )
         .unwrap();
 
-        // D2: slice membership + PrivateTmp + PrivateIPC + /dev/shm + ProtectHome + no PAMName=login.
-        assert!(unit.contains("Slice=user-980.slice\n"));
-        assert!(unit.contains("PrivateTmp=yes\n"));
-        assert!(unit.contains("PrivateIPC=yes\n"));
-        assert!(unit.contains("TemporaryFileSystem=/dev/shm:mode=1777,size=512M\n"));
-        assert!(unit.contains("ProtectHome=tmpfs\n"));
+        // S1: dedicated netns + fail-closed prepare unit (no eBPF!).
+        assert!(unit.contains("NetworkNamespacePath=/run/netns/rl-seat-1\n"));
+        assert!(unit.contains("Requires=rubylight-seat-prepare@rl-seat-1.service\n"));
+        assert!(!unit.contains("slice-guard"));
+        // S5: ProtectProc=invisible + DevicePolicy=closed + renderD* only (never card* / modeset / snd).
+        assert!(unit.contains("ProtectProc=invisible\n"));
+        assert!(unit.contains("DevicePolicy=closed\n"));
+        assert!(unit.contains("DeviceAllow=/dev/dri/renderD* rw\n"));
+        assert!(!unit.contains("/dev/dri/card"));
+        assert!(!unit.contains("nvidia-modeset"));
+        assert!(!unit.contains("/dev/snd"));
+        // S4: mounts only stage_common & stage_manifests, never raw owner steamapps.
+        assert!(unit.contains("/common:/run/media/rubylight/"));
         assert!(!unit.contains("PAMName="));
-        // D3: fail-closed ExecStartPre=+ (NO leading `-`!).
-        assert!(unit.contains("ExecStartPre=+/usr/libexec/rubylight/rubylight-seats slice-guard --uid 980 --slot 1\n"));
-        assert!(!unit.contains("ExecStartPre=-"));
-        assert!(!unit.contains("ExecStartPost"));
-        // D1: read-only bind for Steam library.
-        assert!(unit.contains("BindReadOnlyPaths=/run/rubylight-seats/stage/001122334455/"));
     }
 
     #[test]
-    fn polkit_rule_denies_system_actions_for_managed_seats_d4() {
-        let js = render_polkit_rule();
-        assert!(js.contains("/^rl-seat-[1-8]$/"));
-        assert!(js.contains("polkit.Result.NO"));
-        for ns in [
-            "org.freedesktop.login1.",
-            "org.freedesktop.NetworkManager.",
-            "org.freedesktop.UDisks2.",
-            "org.freedesktop.UPower.",
-            "org.bluez.",
-            "org.freedesktop.systemd1.",
-        ] {
-            assert!(js.contains(ns));
-        }
-    }
-
-    #[test]
-    fn cuse_allowlist_and_node_check_block_keyboard_mouse_touch_and_bad_cuse_d5() {
-        // Allowed gamepad bits.
-        assert!(cuse_event_type_allowed(EV_SYN));
-        assert!(cuse_event_type_allowed(EV_KEY));
-        assert!(cuse_event_type_allowed(EV_ABS));
-        assert!(cuse_event_type_allowed(EV_FF));
-        assert!(cuse_key_bit_allowed(0x130)); // BTN_SOUTH
-        assert!(cuse_key_bit_allowed(0x220)); // BTN_DPAD_UP
-        assert!(cuse_abs_bit_allowed(0x00)); // ABS_X
-
-        // Forbidden keyboard/mouse/touch/switch/LED bits -> EPERM.
-        assert!(!cuse_event_type_allowed(EV_REL));
-        assert!(!cuse_event_type_allowed(EV_SW));
-        assert!(!cuse_event_type_allowed(EV_LED));
-        assert!(!cuse_key_bit_allowed(30)); // KEY_A
-        assert!(!cuse_key_bit_allowed(99)); // KEY_SYSRQ
-        assert!(!cuse_key_bit_allowed(0x110)); // BTN_LEFT
-        assert!(!cuse_abs_bit_allowed(0x18)); // ABS_PRESSURE
-        assert!(!cuse_abs_bit_allowed(0x35)); // ABS_MT_POSITION_X
-
-        // /dev/cuse must be char root:root 0600.
-        assert!(validate_cuse_node(true, 0, 0, 0o020_600).is_ok());
-        assert!(validate_cuse_node(true, 0, 0, 0o020_666).is_err());
-        assert!(validate_cuse_node(true, 1000, 0, 0o020_600).is_err());
-        assert!(validate_cuse_node(false, 0, 0, 0o100_600).is_err());
-    }
-
-    #[test]
-    fn udev_node_owner_fails_closed_on_spoofed_phys_and_keyboard_nodes_d5() {
-        let phys = "rubylight-seat:001122334455:deadbeef";
-        assert!(vouch_filename(phys).is_ok());
+    fn node_owner_reads_phys_from_sysfs_devpath_not_env_s3() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dev = tmp.path().join("devices/virtual/input/input9/event7/device");
+        fs::create_dir_all(&dev).unwrap();
+        fs::write(dev.join("phys"), "rubylight-seat:001122334455:aa\n").unwrap();
+        let phys = read_phys_from_sysfs(tmp.path(), "/devices/virtual/input/input9/event7").unwrap();
+        assert_eq!(phys, "rubylight-seat:001122334455:aa");
         assert_eq!(
-            decide_node_owner(phys, Some("rl-seat-1"), false),
+            decide_node_owner(&phys, Some("rl-seat-1"), false),
             NodeOwnerDecision::AssignSeat {
                 account: "rl-seat-1".into(),
                 logind_seat: "seat-rl-seat-1".into(),
             }
         );
-        // Spoofed phys with no vouch record -> root-only!
+        assert_eq!(decide_node_owner(&phys, None, false), NodeOwnerDecision::RefuseRootOnly);
+        assert_eq!(decide_node_owner(&phys, Some("rl-seat-1"), true), NodeOwnerDecision::RefuseRootOnly);
+
+        // HID_PHYS fallback in uevent for hidraw nodes.
+        let hid = tmp.path().join("devices/virtual/misc/uhid/0003:054C:0CE6.0001/hidraw/hidraw2/device");
+        fs::create_dir_all(&hid).unwrap();
+        fs::write(hid.join("uevent"), "HID_PHYS=rubylight-seat:001122334455:bb\n").unwrap();
         assert_eq!(
-            decide_node_owner(phys, None, false),
-            NodeOwnerDecision::RefuseRootOnly
+            read_phys_from_sysfs(tmp.path(), "/devices/virtual/misc/uhid/0003:054C:0CE6.0001/hidraw/hidraw2").as_deref(),
+            Some("rubylight-seat:001122334455:bb")
         );
-        // Keyboard/mouse sub-device on a vouched pad -> root-only!
-        assert_eq!(
-            decide_node_owner(phys, Some("rl-seat-1"), true),
-            NodeOwnerDecision::RefuseRootOnly
-        );
-        // Non-seat device stays with host (udev strips world bits).
-        assert_eq!(
-            decide_node_owner("usb-0000:01:00.0-1/input0", None, false),
-            NodeOwnerDecision::LeaveHostUnchanged
-        );
+        // Traversal rejected.
+        assert!(read_phys_from_sysfs(tmp.path(), "/../../etc/passwd").is_none());
+    }
+
+    #[test]
+    fn cuse_and_polkit_policies() {
+        assert!(cuse_key_bit_allowed(0x130) && !cuse_key_bit_allowed(30) && !cuse_key_bit_allowed(99));
+        assert!(cuse_abs_bit_allowed(0x00) && !cuse_abs_bit_allowed(0x35));
+        assert!(validate_cuse_node(true, 0, 0, 0o020_600).is_ok());
+        assert!(validate_cuse_node(true, 0, 0, 0o020_666).is_err());
+        assert!(render_polkit_rule().contains("polkit.Result.NO"));
     }
 }

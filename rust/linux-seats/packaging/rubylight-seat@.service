@@ -1,6 +1,5 @@
-# Managed seat unit: NO PAMName=login (prevents unconfined user@.service escape, D2).
-# Resource limits and cgroup v2 BPF network rules are attached to user-<uid>.slice in
-# fail-closed ExecStartPre=+ drop-ins before any seat process runs (D2, D3).
+# Managed seat unit: NO PAMName=login (D2), dedicated netns via rubylight-seat-prepare@.service (S1),
+# ProtectProc=invisible + DevicePolicy=closed (S5), and crash seat-reap (S3).
 [Unit]
 Description=Rubylight multi-seat %i
 After=local-fs.target
@@ -10,15 +9,17 @@ StartLimitBurst=5
 [Service]
 Type=simple
 User=%i
+ProtectProc=invisible
 PrivateTmp=yes
 PrivateIPC=yes
 TemporaryFileSystem=/dev/shm:mode=1777,size=512M
 ProtectHome=tmpfs
 TemporaryFileSystem=/run/media:mode=0755
+DevicePolicy=closed
 RuntimeDirectory=rubylight-seat-%i
 RuntimeDirectoryMode=0700
 Environment=XDG_SESSION_TYPE=wayland
 ExecStart=/usr/libexec/rubylight/seat-session
-Restart=on-failure
-RestartSec=3
+ExecStopPost=-+/usr/libexec/rubylight/rubylight-seats seat-reap --user %i
+Restart=no
 TimeoutStopSec=20

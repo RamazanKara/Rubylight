@@ -405,7 +405,7 @@ fn live_a_dualsense_attaches_plays_and_leaves() {
     eprintln!("LIVE two pads attached in {:?}", began.elapsed());
     assert_eq!(pads.pads.len(), 2, "both pads attached");
     until("macOS lists both", || count(2));
-    assert!(listed("RUBYDS5"));
+    assert!(listed("025942555200"));
     // Left trigger only: nothing in the session reads it as a press.
     pads.apply(&state(0, 3, 0)).unwrap();
     std::thread::sleep(Duration::from_millis(500));

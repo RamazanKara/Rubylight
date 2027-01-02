@@ -42,7 +42,7 @@ pub async fn list(State(h): State<Shared>, Extension(c): Extension<Connection>) 
 
 /// The co-op games and sessions as `client` sees them. A background session
 /// is private and never listed; who plays a co-op session is named only to a
-/// device with Join co-op or a slot in it. A device paired from an invite sees neither, as in its
+/// device still allowed to join it. A device paired from an invite sees neither, as in its
 /// app list.
 fn listing(h: &Shared, client: &Client) -> wire::Coop {
     let apps = h
@@ -93,7 +93,8 @@ fn session_of(listed: &Listed, client: &Client) -> wire::Session {
         .clone()
         .join(&client.uuid, &client.name, client.allows_coop_join())
         .err();
-    let names = client.allows_coop_join() || session.slot_of(&client.uuid).is_some();
+    let names =
+        client.allows(LAUNCH) && session.allows_join(&client.uuid, client.allows_coop_join());
     wire::Session {
         id: session.id,
         app_id: listed.app_id,

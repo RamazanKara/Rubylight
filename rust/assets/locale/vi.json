@@ -1463,7 +1463,10 @@
     "curtain_warning": "Chưa che hết. Người khác có thể thấy màn hình PC.",
     "curtain_unknown": "Chưa xác nhận che phủ",
     "curtain_dismiss": "Gỡ màn che",
-    "curtain_end": "Kết thúc phiên phát để gỡ màn che."
+    "curtain_end": "Kết thúc phiên phát để gỡ màn che.",
+    "assistant_control": "Đang điều khiển màn hình",
+    "assistant_measurements": "Đang đọc số liệu",
+    "assistant_end": "Kết thúc"
   },
   "support": {
     "bundle_desc": "Gói hỗ trợ gồm nhật ký và thông tin chẩn đoán của máy chủ để khắc phục sự cố, trong đó địa chỉ, tên người dùng và thiết bị cùng tên trò chơi được thay bằng ký hiệu.",
@@ -1534,5 +1537,10 @@
     "source": "PC này đo dựa trên những gì thiết bị báo về. Không có gì được gửi đi.",
     "promise": "Thay đổi này giới hạn tốc độ bit cho {device} từ lần stream tiếp theo. Sau vài buổi tối nữa, Rubylight kiểm tra xem nó có giúp ích không."
   },
-  "mcp_troubleshooting_enabled": "Cho phép trợ lý AI tìm sự cố stream"
+  "mcp_troubleshooting_enabled": "Cho phép trợ lý AI tìm sự cố stream",
+  "work_password": {
+    "title": "Windows cần mật khẩu của bạn",
+    "text": "Rubylight đang mở một màn hình nền thứ hai trên PC này. Windows sẽ hỏi mật khẩu trong cửa sổ riêng.",
+    "button": "Nhập mật khẩu"
+  }
 }

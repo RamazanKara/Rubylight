@@ -424,6 +424,9 @@ impl<R, L, D: Driver> State<R, L, D> {
         }
         self.feedback_waker = Some(waker);
     }
+    pub fn set_forward_rumble(&mut self, forward_rumble: bool) {
+        self.policy.forward_rumble = forward_rumble;
+    }
     pub fn feedback_allowed(&self, kind: u16) -> bool {
         // 0x5504: Steam Controller haptics, withheld like rumble; its
         // settings (0x5505) are not feedback a player feels.

@@ -12,6 +12,11 @@
     <string name="summary_checkbox_keyboard_follows_text_fields">Automatically opens the on-screen keyboard when a text box is focused on the PC and closes it afterward. Requires PC support.</string>
 
     <!-- Controller test page -->
+    <!-- Who is Player 1: the list of connected controllers in Settings and the Control Center. %1$d is a player's number from 1, %2$s a controller's name. -->
+    <string name="title_controller_players">Who is Player %1$d</string>
+    <string name="controller_players_help">Stays until Nightjar closes. The new Player %1$d rumbles briefly.</string>
+    <string name="controller_player_line">Player %1$d: %2$s</string>
+    <string name="controller_player_first">Make Player %1$d</string>
     <string name="controller_test_title">Controller test</string>
     <string name="controller_test_summary">Test live button presses, stick movement, triggers, rumble, lights, and motion sensors.</string>
     <string name="controller_test_open">Test controller</string>
@@ -76,4 +81,10 @@
     <string name="wired_xbox_rumble_note_on">Android can’t make this controller vibrate. Nightjar tries to while you play.</string>
     <string name="wired_xbox_rumble_note_off">Android can’t make this controller vibrate. Nightjar may be able to while you play.</string>
     <string name="wired_xbox_rumble_note_always">Android can’t make this controller vibrate. To let Nightjar do it, turn on “%1$s” in the settings and connect the controller again.</string>
+    <string name="bluetooth_rumble_question">Android can’t make this controller vibrate. Nightjar can do it over Bluetooth, but needs Android’s permission for nearby devices. You can change this later in %1$s.</string>
+    <string name="bluetooth_rumble_yes">Allow vibration</string>
+    <string name="bluetooth_rumble_no">Not now</string>
+    <string name="bluetooth_rumble_note">Android can’t make this controller vibrate. Nightjar can do it over Bluetooth once you allow access to nearby devices.</string>
+    <string name="bluetooth_rumble_settings_note">Android didn’t show its permission question. Open Settings › Apps › %1$s › Permissions › Nearby devices and allow it, then come back here.</string>
+    <string name="bluetooth_rumble_open_settings">Open app settings</string>
 </resources>

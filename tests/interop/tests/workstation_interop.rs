@@ -1214,12 +1214,16 @@ async fn browser_exchanges_only_the_expiring_work_code_once() -> Result<()> {
         }
     }));
     let origin = format!("https://{local}");
+    let public_key = butterpollo_crypto::pairing_seal::PairingEphemeralKey::generate()
+        .unwrap()
+        .public_key_hex()
+        .unwrap();
     let request = |code: &str, role: &str| {
         work.h.clients[0]
             .post(format!("{origin}/work/auth"))
             .header("origin", &origin)
             .header("connection", "close")
-            .json(&json!({"code":code, "device_name":"Test tab", "requested_role":role}))
+            .json(&json!({"code":code, "device_name":"Test tab", "requested_role":role, "public_key":public_key}))
     };
     let exchange = |code: &str| request(code, "viewer");
 
@@ -1298,13 +1302,21 @@ async fn browser_exchanges_only_the_expiring_work_code_once() -> Result<()> {
 
     let issued = work.client.workstation_browser(&api::BrowserRequest {
         request_id: 4,
-        ..issue
+        ..issue.clone()
     })?;
     let grant = issued.issued.unwrap();
     let control = || request(&grant.token, "controller").send();
     assert_eq!(control().await?.status(), 403);
     work.child.browser_approved.store(true, Ordering::SeqCst);
-    let response = control().await?;
+    // A No pauses just this visit. A separate invitation can still ask the PC.
+    assert_eq!(control().await?.status(), 403);
+    let next = work.client.workstation_browser(&api::BrowserRequest {
+        request_id: 5,
+        ..issue
+    })?;
+    let response = request(&next.issued.unwrap().token, "controller")
+        .send()
+        .await?;
     assert_eq!(response.status(), 200);
     let controller: Value = response.json().await?;
     assert_eq!(controller["role"], "controller");

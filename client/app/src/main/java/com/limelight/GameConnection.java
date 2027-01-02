@@ -80,6 +80,8 @@ final class GameConnection {
     private Runnable openPlaySettled;
     private GameClips.Session clips;
     volatile boolean streamFailed;
+    /** A final access notice already explains the host's graceful goodbye. */
+    volatile boolean accessEnded;
     /** The stream did not start, or ended with an error: no stream tip follows it. */
     private volatile boolean endedWithError;
     volatile String movedAwayTo;
@@ -483,6 +485,7 @@ final class GameConnection {
         game.audioRenderer = null;
         game.lifecycle.stopSpokenSound();
         game.screenHold.stop();
+        game.darkSecondScreen.dismiss();
         if (game.lowLatencyWifiLock != null && game.lowLatencyWifiLock.isHeld()) game.lowLatencyWifiLock.release();
         if (game.highPerfWifiLock != null && game.highPerfWifiLock.isHeld()) game.highPerfWifiLock.release();
         game.streamMenuAction = null;
@@ -523,6 +526,7 @@ final class GameConnection {
         if (game.audioHapticsEngine != null) { game.audioHapticsEngine.stop(); game.audioHapticsEngine = null; }
         if (game.usbWaveformCompanion != null) { game.usbWaveformCompanion.stop(); game.usbWaveformCompanion = null; }
         if (game.usbRumbleCompanion != null) { game.usbRumbleCompanion.stop(); game.usbRumbleCompanion = null; }
+        if (game.btHidRumbleCompanion != null) { game.btHidRumbleCompanion.stop(); game.btHidRumbleCompanion = null; }
         game.usb.stop();
         com.limelight.binding.usb.UsbForwarding detaching = game.usbForwarding;
         if (detaching != null) { detaching.stop(); game.usbForwarding = null; }
@@ -601,6 +605,7 @@ final class GameConnection {
     private com.limelight.binding.input.driver.SteamControllerBleManager releaseUsbDriverBinder(boolean deferAwait) {
         game.usbDriverReleased = true;
         game.xboxRumbleQuestion.stop();
+        game.bluetoothRumbleQuestion.stop();
         com.limelight.binding.input.driver.SteamControllerBleManager bleManager = game.steamControllerBleManager;
         if (bleManager != null) {
             game.steamControllerBleManager = null;
@@ -774,6 +779,7 @@ final class GameConnection {
             LimeLog.info("Stream connected");
             game.connecting = false;
             DualScreen.start(game);
+            game.darkSecondScreen.update();
             if (android.os.Build.VERSION.SDK_INT >= 34 && !game.prefConfig.dualScreen &&
                     game.conn.canSendInput() && game.app.getRole() != com.limelight.nvstream.http.NvApp.Role.INPUT_ONLY &&
                     !DualScreen.isSecond(game.getIntent()) && !SplitScreen.isSide(game.getIntent()) &&

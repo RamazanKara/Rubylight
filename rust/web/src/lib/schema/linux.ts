@@ -9,6 +9,7 @@ export const LIMITER_LAUNCH_OPTION = 'RUBYLIGHT_LIMITER=1 %command%';
 export const linuxWindowHint = 'Blank while waiting for the window or when minimized. You can show the desktop on focus loss or close.';
 
 const windowsOnly = new Set([
+  'voice_chat_exclusion', 'voice_chat_apps',
   'microphone_device', 'install_steam_audio_drivers', 'virtual_display_d3d12', 'virtual_display_sizes', 'hdr_dynamic_metadata',
   'virtual_display_hdr_calibration', 'vulkan_hdr_layer', 'nvidia_virtual_display_vsync', 'capture_window_frame',
   'rtss_install_path', 'rtss_frame_limit_type', 'capture_gpu_priority', 'quicksync_d3d12_conversion',
@@ -126,11 +127,6 @@ function adapt(setting: Setting): Setting {
       return { ...setting, description: 'Choose when to remove a remote monitor from the desktop.', details: undefined };
     case 'sunshine_name':
       return { ...setting, description: 'The name devices see. Leave blank to use the computer name.', defaultText: 'Computer name' };
-    case 'mcp_spectator_virtual_display':
-      return {
-        ...setting, label: 'Require a separate display for MCP',
-        description: 'Linux cannot isolate an MCP display. Keep this on to block control, or turn it off to allow requests on your signed-in desktop.',
-      };
     case 'system_tray':
       return { ...setting, description: 'Show Rubylight in the system tray.' };
     case 'lock_on_last_disconnect':

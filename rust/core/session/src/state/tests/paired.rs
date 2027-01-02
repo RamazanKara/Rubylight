@@ -44,11 +44,16 @@ fn a_paired_snapshot_written_late_never_replaces_a_newer_save() {
     let mut s = PairedState::load(&p).unwrap();
     s.document["root"]["last_seen"] = 1.into();
     // Taken under the lock, written after it was released...
+    let unchanged = s.watch_pairing();
+    assert!(unchanged());
     let older = s.snapshot();
+    assert!(!unchanged());
+    let unchanged = s.watch_pairing();
     // ...while a newer change was saved meanwhile, by a clone as a transaction saves.
     let mut next = s.clone();
     next.document["root"]["last_seen"] = 2.into();
     next.save(&p).unwrap();
+    assert!(!unchanged());
     older.save(&p).unwrap();
     assert_eq!(load_json(&p, Value::Null).unwrap()["root"]["last_seen"], 2);
     // A snapshot taken after that save is written.
@@ -717,4 +722,78 @@ fn cloned_paired_state_owns_independent_cert_cache() {
     assert!(cloned.client_by_certificate(&der2).is_some());
     assert_eq!(state.client_by_certificate(&der1).unwrap().uuid, "one");
     assert!(state.client_by_certificate(&der2).is_none());
+}
+
+#[test]
+fn access_ends_for_every_grant_even_with_a_damaged_deadline() {
+    for window in [
+        Value::Null,
+        json!({"start":1,"end":14401,"seen":1,"seconds":14400}),
+        json!({"end":u64::MAX}),
+    ] {
+        let c = super::client_with(
+            u32::MAX,
+            json!({
+                "access_window":window, "allow_usb":true, "pairing_approve":true, "host_control":true,
+                "allow_sleep":true,"allow_restart_shutdown":true,"shared_folders":{"games":"write"},
+                "coop_join":true
+            }),
+        );
+        assert!(!c.allows(0));
+        assert!(!c.allows(u32::MAX));
+        assert!(!c.allows_commands());
+        assert!(!c.may_approve_pairing());
+        assert!(!c.allows_sleep());
+        assert!(!c.allows_restart_shutdown());
+        assert!(!c.allows_coop_join());
+        assert!(!c.allows_usb());
+        assert!(!c.has_folders());
+        assert_eq!(c.folder_access("games"), None);
+        assert!(!c.second_screen().allows(0));
+    }
+}
+
+#[test]
+fn access_ends_survives_restart_downgrade_and_identical_names() {
+    use access::{FOUR_HOURS, WINDOW};
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("state.json");
+    let mut state = PairedState::load(&path).unwrap();
+    let mut timed = phone("Phone");
+    let der = timed.der().unwrap();
+    let mut other = phone("Other");
+    other.name.clone_from(&timed.name);
+    let other_der = other.der().unwrap();
+    timed.set_access_duration(Some(FOUR_HOURS));
+    let end = timed.access_end().unwrap();
+    state.add(&path, timed).unwrap();
+    state.add(&path, other).unwrap();
+    let disk = load_json(&path, Value::Null).unwrap();
+    assert_eq!(disk["root"]["named_devices"][0]["enabled"], false);
+    assert_eq!(disk["root"]["named_devices"][1]["enabled"], true);
+    let mut state = PairedState::load(&path).unwrap();
+    assert_eq!(
+        state.client_by_certificate(&der).unwrap().access_end(),
+        Some(end)
+    );
+    state.add(&path, phone("Phone")).unwrap();
+    assert_eq!(state.clients[0].access_end(), Some(end));
+    assert!(state.clients[0].checkpoint_access(end));
+    state.save(&path).unwrap();
+    let mut state = PairedState::load(&path).unwrap();
+    assert!(state.client_by_certificate(&der).is_none());
+    assert!(state.client_by_certificate(&other_der).is_some());
+    state.clients[0].set_access_duration(Some(FOUR_HOURS));
+    assert!(state.client_by_certificate(&der).is_some());
+    let mut damaged = disk;
+    damaged["root"]["named_devices"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove(WINDOW);
+    assert!(
+        PairedState::from_document(damaged)
+            .unwrap()
+            .client_by_certificate(&der)
+            .is_none()
+    );
 }

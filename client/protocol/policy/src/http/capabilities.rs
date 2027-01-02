@@ -192,6 +192,8 @@ impl HostCapabilities {
             && listed(rubylight_native_api::feature::WORKSTATION_WORKSPACES);
         evidence.workstation_control_offered = native.capabilities.api_version == 1
             && listed(rubylight_native_api::feature::WORKSTATION_CONTROL);
+        evidence.workstation_desktop_input_offered = evidence.workstation_control_offered
+            && listed(rubylight_native_api::feature::WORKSTATION_DESKTOP_INPUT);
         evidence.privacy_curtain_offered = listed(rubylight_native_api::feature::PRIVACY_CURTAIN)
             && (permissions.view || permissions.launch);
         evidence.monitor_switch_offered = listed(rubylight_native_api::feature::MONITOR_SWITCH)
@@ -251,6 +253,13 @@ impl HostCapabilities {
                 code: 409,
                 message: "The running game changed.".into(),
             })
+    }
+
+    /// Only version 2 and later understand the optional Steam progress request.
+    pub fn curtain_progress(&self) -> bool {
+        self.evidence
+            .as_ref()
+            .is_some_and(|e| e.launch_curtain_version >= 2)
     }
 
     pub fn native_api_version(&self) -> i32 {
@@ -430,6 +439,13 @@ impl HostCapabilities {
     /// declines to offer clipboard sync on `DESCRIBE`.
     pub fn supports_clipboard_sync_query(&self) -> bool {
         self.is_legacy_rubylight_evidence()
+    }
+
+    /// Only ask for a paired-device notice this engine understands.
+    pub fn takes_access_notice_query(&self) -> bool {
+        self.evidence().is_some_and(|e| {
+            e.access_notice_version == i32::from(rubylight_protocol::access::SERVERINFO_VERSION)
+        })
     }
 
     /// Whether to ask the host to say when it restarts for a Windows session switch

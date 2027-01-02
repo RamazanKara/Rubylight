@@ -72,6 +72,78 @@ fn a_drawing_rate_that_a_crash_left_goes_and_somebody_elses_stays() {
     system::delete_key(root, &scratch);
 }
 #[test]
+fn put_back_warns_without_running_the_host_for_a_note_that_is_a_directory() {
+    let profile = tempfile::tempdir().unwrap();
+    std::fs::create_dir(profile.path().join(WINDOWS_CHANGES)).unwrap();
+    assert!(put_windows_back(profile.path(), |_| panic!("invalid note")).is_some());
+}
+
+#[test]
+fn an_unfinished_desktop_warns_even_when_windows_settings_were_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let profile = dir.path();
+    check_work_closed(profile).unwrap();
+    let record = profile.join(WORK_RECOVERY);
+    std::fs::write(&record, r#"{"version":2,"pending":[]}"#).unwrap();
+    check_work_closed(profile).unwrap();
+    for pending in [
+        r#"{"version":2,"pending":[{"step":"desktop"}]}"#,
+        r#"{"version":3,"pending":[]}"#,
+        "{",
+    ] {
+        std::fs::write(&record, pending).unwrap();
+        assert!(check_work_closed(profile).is_err());
+        assert_eq!(put_windows_back(profile, |_| panic!("no changes")), None);
+    }
+}
+
+#[test]
+fn what_work_changed_in_windows_goes_back_while_the_host_is_still_there() {
+    use butterpollo_session::workstation::windows_changes::NOTE;
+    assert_eq!(WINDOWS_CHANGES, NOTE);
+    let profile = tempfile::tempdir().unwrap();
+    assert_eq!(
+        put_windows_back(profile.path(), |_| panic!("nothing was changed")),
+        None
+    );
+    std::fs::write(profile.path().join(NOTE), "{}").unwrap();
+    let asked = |answer: Result<(i32, String)>| {
+        put_windows_back(profile.path(), |args| {
+            let folder = profile.path().display().to_string();
+            assert_eq!(args, ["--put-windows-back", "--config-dir", &folder]);
+            answer
+        })
+    };
+    assert_eq!(asked(Ok((0, String::new()))), None);
+    let warning = "Rubylight left Remote Desktop on because it couldn’t check the firewall.";
+    assert_eq!(
+        asked(Ok((0, format!("INFO …\r\nNOTICE: {warning}\r\n")))).as_deref(),
+        Some(warning)
+    );
+    let note = asked(Ok((1, "INFO …\r\nLEFT: clipboard sync\r\n".into()))).unwrap();
+    assert!(
+        note.contains("could be put back: clipboard sync."),
+        "{note}"
+    );
+    let in_use = asked(Ok((1, "LEFT: child sessions, Remote Desktop\r\n".into()))).unwrap();
+    assert!(in_use.contains("child sessions, Remote Desktop"));
+    assert!(in_use.contains("Windows administrator"));
+    assert!(asked(Ok((5, String::new()))).unwrap().contains("code 5"));
+    assert!(
+        asked(Err(anyhow::anyhow!("no task.")))
+            .unwrap()
+            .contains("put back: no task. Check Clipboard and Remote Desktop in Windows Settings.")
+    );
+    // The host is asked once it has stopped and before its files go.
+    let code = include_str!("../uninstall.rs").replace("\r\n", "\n");
+    let place = |text: &str| code.rfind(text).unwrap();
+    assert!(place("system::stop_service(service)") < place("system::kill(&OWN_PROCESSES);"));
+    assert!(place("system::kill(&OWN_PROCESSES);") < place("let mut notes = restore_audio("));
+    assert!(place("let mut notes = restore_audio(") < place("check_work_closed(&profile()"));
+    assert!(place("check_work_closed(&profile()") < place("notes.extend(put_windows_back("));
+    assert!(place("notes.extend(put_windows_back(") < place("remove_package_with("));
+}
+#[test]
 fn side_by_side_removing_drivers_keeps_what_another_host_may_use() {
     assert!(SHARED_DRIVERS_KEPT.contains("gamepad"));
     assert!(SHARED_DRIVERS_KEPT.contains("libvirtualdisplay"));
@@ -279,4 +351,133 @@ fn the_uninstaller_goes_once_it_ended_and_a_new_installation_keeps_its_own() {
     let main = include_str!("../main.rs");
     let window = main.find("\"Rubylight was removed\",").unwrap();
     assert!(window < main.find("itself.remove();").unwrap());
+}
+
+#[test]
+fn voice_chat_uninstall_attempts_recovery_and_explains_any_remaining_pin() {
+    for pending in [false, true] {
+        let mut attempted = false;
+        let note = audio_reset_note(|| {
+            attempted = true;
+            Ok(pending)
+        });
+        assert!(attempted);
+        assert_eq!(note.is_some(), pending);
+        if let Some(text) = note {
+            assert!(text.contains("Volume mixer") && text.contains("Reset"));
+        }
+    }
+    assert!(audio_reset_note(|| anyhow::bail!("no audio service")).is_some());
+}
+
+#[test]
+fn uninstall_attempts_audio_once_before_removing_the_file_even_on_failure() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("audio-recovery.json");
+    for fails in [false, true] {
+        std::fs::write(&file, b"saved")?;
+        let mut called = false;
+        let result = put_back_audio(
+            dir.path(),
+            |_, _| Ok(()),
+            |profile| {
+                assert_eq!(profile, dir.path());
+                assert_eq!(std::fs::read(&file)?, b"saved");
+                called = true;
+                anyhow::ensure!(!fails, "device unavailable");
+                Ok(())
+            },
+        );
+        assert!(called);
+        assert_eq!(result.is_err(), fails);
+        assert!(!file.exists());
+        put_back_audio(dir.path(), |_, _| unreachable!(), |_| unreachable!())?;
+    }
+    Ok(())
+}
+
+#[test]
+fn removal_leaves_the_speaker_journal_when_trust_fails_before_or_after_recovery() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("audio-recovery.json");
+    std::fs::write(&file, b"saved")?;
+    for initially_trusted in [false, true] {
+        let called = std::cell::Cell::new(false);
+        let result = put_back_audio(
+            dir.path(),
+            |folder, journal| {
+                assert_eq!((folder, journal), (dir.path(), file.as_path()));
+                anyhow::ensure!(initially_trusted && !called.get(), "untrusted profile");
+                Ok(())
+            },
+            |_| {
+                called.set(true);
+                Ok(())
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(called.get(), initially_trusted);
+        assert_eq!(std::fs::read(&file)?, b"saved");
+    }
+    Ok(())
+}
+
+#[test]
+fn voice_chat_uninstall_restores_speakers_before_apps_even_if_recovery_fails() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("audio-recovery.json");
+    for fails in [false, true] {
+        std::fs::write(&file, b"saved")?;
+        let speakers = std::cell::Cell::new(false);
+        let mut apps = false;
+        let notes = restore_audio(
+            dir.path(),
+            |_, _| Ok(()),
+            |_| {
+                speakers.set(true);
+                anyhow::ensure!(!fails, "device unavailable");
+                Ok(())
+            },
+            |profile| {
+                assert_eq!(profile, dir.path());
+                assert!(speakers.get() && !file.exists());
+                apps = true;
+                Ok(false)
+            },
+        );
+        assert!(apps);
+        assert_eq!(notes.len(), usize::from(fails));
+    }
+    Ok(())
+}
+
+#[test]
+fn uninstall_consumes_audio_journals_once_after_host_shutdown() -> Result<()> {
+    // Setup owns neither the live host's route locks nor its watcher.
+    // Even the first recovery attempt consumes the speaker journal.
+    let code = include_str!("../uninstall.rs");
+    let (_, removal) = code.split_once("pub fn uninstall(").unwrap();
+    let (before, stopped) = removal.split_once("system::kill(&OWN_PROCESSES);").unwrap();
+    assert!(!before.contains("restore_audio("));
+    assert!(!before.contains("put_back_audio("));
+    let index = |text: &str| stopped.find(text).unwrap();
+    let speakers = index(r#"run_audio_recovery(&install, dir, "speakers")"#);
+    let apps = index(r#"run_audio_recovery(&install, dir, "apps")"#);
+    assert!(speakers < apps);
+    assert!(apps < index("remove_earlier_folder("));
+    assert!(apps < index("let drivers_trusted"));
+    assert_eq!(stopped.matches("restore_audio(").count(), 1);
+
+    let dir = tempfile::tempdir()?;
+    std::fs::write(dir.path().join("audio-recovery.json"), b"saved")?;
+    let notes = restore_audio(
+        dir.path(),
+        |_, _| Ok(()),
+        |_| anyhow::bail!("device unavailable"),
+        |_| Ok(true),
+    );
+    let message = notes.join("\n\n");
+    assert_eq!(message.matches("Windows Sound settings").count(), 1);
+    assert_eq!(message.matches("Volume mixer").count(), 1);
+    Ok(())
 }

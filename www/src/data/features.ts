@@ -1731,10 +1731,10 @@ export const features: Feature[] = [
   {
     id: 'work-resolution',
     area: 'work',
-    name: { en: 'Work at up to 4K and 120 fps', de: 'Arbeiten mit bis zu 4K und 120 fps' },
+    name: { en: 'A second desktop at up to 4K and 120 fps', de: 'Zweiter Desktop mit bis zu 4K und 120 fps' },
     text: {
-      en: 'On Windows and Linux, Work starts at 1920 × 1080 and 60 fps. Choose a size or let Work match your screen when the windows fit. Slower PCs may send fewer pictures.',
-      de: '„Arbeit“ startet auf Windows und Linux mit 1920 × 1080 und 60 fps. Wähl die Größe selbst oder lass sie an den Bildschirm anpassen. Langsamere PCs senden weniger Bilder.',
+      en: 'On Windows and Linux, the second desktop starts at 1920 × 1080 and 60 fps. Choose a size or let it match your screen when the windows fit. Slower PCs may send fewer pictures.',
+      de: 'Der zweite Desktop startet auf Windows und Linux mit 1920 × 1080 und 60 fps. Wähl die Größe selbst oder lass sie an den Bildschirm anpassen. Langsamere PCs senden weniger Bilder.',
     },
     on: both,
     guide: 'workstation-mode/',

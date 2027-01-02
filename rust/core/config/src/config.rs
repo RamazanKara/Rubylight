@@ -9,13 +9,18 @@ use std::{
 };
 
 mod catalog_gen;
+mod display_layouts;
 mod display_sizes;
 mod retired_gen;
 mod save;
 mod settings30;
 mod swap_chain;
 mod types;
-pub use catalog_gen::{HARDWARE_METRICS, RESTART_KEYS};
+pub use catalog_gen::{DEFAULT_VOICE_CHAT_APPS, HARDWARE_METRICS, RESTART_KEYS};
+pub use display_layouts::{
+    MAX_SAVED_DISPLAY_LAYOUTS, MAX_SAVED_LAYOUT_DISPLAYS, MAX_SAVED_LAYOUT_NAME_CHARS,
+    SAVED_DISPLAY_LAYOUTS_KEY, SavedDisplayLayout, SavedDisplaySlot, parse_saved_display_layouts,
+};
 pub use display_sizes::{DisplaySize, parse_display_sizes};
 pub use settings30::{DisplayAdjust, SETTINGS_30, TouchMode};
 pub use swap_chain::{DIRECT_CONVERSION, SwapChainChoice, VIRTUAL_DISPLAY_D3D12};
@@ -329,6 +334,7 @@ impl Config {
     /// until the console next saves, which writes every setting under the
     /// name it is held under here.
     fn rename_keys(&mut self, retired: &[Retired]) {
+        self.fold_assistant();
         if self.values.is_empty() {
             return;
         }
@@ -843,6 +849,22 @@ impl Config {
             }
         }
     }
+    /// `saved_display_layouts`: named monitor arrangements saved in the
+    /// console. An unreadable value is reported and ignored so older or
+    /// hand-edited files stay readable.
+    pub fn saved_display_layouts(&self) -> Vec<SavedDisplayLayout> {
+        let value = self.get(SAVED_DISPLAY_LAYOUTS_KEY, "[]");
+        if value.trim().is_empty() {
+            return Vec::new();
+        }
+        match parse_saved_display_layouts(value) {
+            Ok(layouts) => layouts,
+            Err(error) => {
+                refused(SAVED_DISPLAY_LAYOUTS_KEY, value, &error);
+                Vec::new()
+            }
+        }
+    }
     /// The DSU (cemuhook) motion server's UDP port when `enable_dsu_server`
     /// is on (off by default). `dsu_server_port` defaults to 26760, Foundation
     /// Sunshine's; a value outside 1024..=65535 is reported and that is used.
@@ -858,15 +880,61 @@ impl Config {
         }
         n as u16
     }
+    /// Only migrate the installation file. A later write of an old key cannot
+    /// override the new choice or relax the local safeguards.
+    fn fold_assistant(&mut self) {
+        let had = self.values.contains_key("mcp_allow_requests");
+        let mut take = |key: &str| self.values.remove(key).and_then(|v| parse_boolean(&v));
+        let control = take("mcp_computer_use_enabled");
+        let diagnostics = take("mcp_troubleshooting_enabled");
+        let approval = take("mcp_require_session_approval");
+        let isolated = take("mcp_spectator_virtual_display");
+        let mut changed =
+            control.is_some() || diagnostics.is_some() || approval.is_some() || isolated.is_some();
+        for (old, new) in [
+            ("mcp_panic_hotkey", "mcp_local_shortcut"),
+            ("mcp_human_takeover_cooldown_ms", "mcp_local_cooldown"),
+            ("mcp_max_actions_per_sec", "mcp_local_rate"),
+        ] {
+            if let Some(value) = self.values.remove(old)
+                && !had
+            {
+                changed = true;
+                self.values.insert(new.into(), value);
+            }
+        }
+        if !changed || had {
+            return;
+        }
+        let (control, diagnostics) = (control.unwrap_or(false), diagnostics.unwrap_or(false));
+        self.values.insert(
+            "mcp_allow_requests".into(),
+            (control && diagnostics).to_string(),
+        );
+        let notice = u8::from(control != diagnostics) + 2 * u8::from(approval == Some(false));
+        if notice != 0 {
+            self.values
+                .insert("mcp_local_notice".into(), notice.to_string());
+        }
+        let target = match isolated {
+            Some(false) if control => "desktop",
+            Some(false) => "ask",
+            Some(true) => "isolated",
+            None if control => "isolated",
+            None => "ask",
+        };
+        self.values.insert("mcp_local_target".into(), target.into());
+    }
+
     /// Host-wide MCP computer-use safety guardrail settings.
     ///
     /// Defaults are fail-closed: disabled, explicit per-session approval,
     /// `Ctrl+Alt+Esc` panic hotkey, 5000 ms human-takeover cooldown (clamped to
-    /// 500..=60000), 10 actions/s rate limit (clamped to 1..=60), and spectator
+    /// 5000..=60000), 10 actions/s rate limit (clamped to 1..=10), and spectator
     /// virtual display preferred.
     pub fn mcp_guard_settings(&self) -> McpGuardSettings {
         let defaults = McpGuardSettings::default();
-        let raw_hotkey = unquote(self.get("mcp_panic_hotkey", DEFAULT_MCP_PANIC_HOTKEY)).trim();
+        let raw_hotkey = unquote(self.get("mcp_local_shortcut", DEFAULT_MCP_PANIC_HOTKEY)).trim();
         let panic_hotkey = if raw_hotkey.is_empty() {
             defaults.panic_hotkey
         } else {
@@ -874,30 +942,21 @@ impl Config {
         };
         let cooldown = self
             .integer(
-                "mcp_human_takeover_cooldown_ms",
+                "mcp_local_cooldown",
                 defaults.human_takeover_cooldown_ms as i64,
             )
-            .clamp(500, 60_000) as u64;
+            .clamp(5000, 60_000) as u64;
         let max_actions = self
-            .integer(
-                "mcp_max_actions_per_sec",
-                i64::from(defaults.max_actions_per_sec),
-            )
-            .clamp(1, 60) as u32;
+            .integer("mcp_local_rate", i64::from(defaults.max_actions_per_sec))
+            .clamp(1, 10) as u32;
         McpGuardSettings {
-            enabled: self.boolean("mcp_computer_use_enabled", defaults.enabled),
-            require_session_approval: self.boolean(
-                "mcp_require_session_approval",
-                defaults.require_session_approval,
-            ),
+            enabled: self.boolean("mcp_allow_requests", defaults.enabled),
+            require_session_approval: true,
             panic_hotkey,
             human_takeover_cooldown_ms: cooldown,
             max_actions_per_sec: max_actions,
             stuck_key_timeout_ms: defaults.stuck_key_timeout_ms,
-            prefer_spectator_virtual_display: self.boolean(
-                "mcp_spectator_virtual_display",
-                defaults.prefer_spectator_virtual_display,
-            ),
+            prefer_spectator_virtual_display: self.get("mcp_local_target", "ask") != "desktop",
         }
     }
     pub fn path(&self, key: &str, directory: &Path, default: &str) -> PathBuf {

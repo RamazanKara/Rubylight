@@ -41,6 +41,7 @@ export const cast: readonly Group[] = [
       { role: { en: 'Physical display modes and scroll speed in Nightjar', de: 'Anzeigemodi physischer Monitore und Scrollgeschwindigkeit in Nightjar' }, by: [['Randy Kim', github('rhkim1292')]] },
       { role: { en: 'Game list limits by source and device', de: 'Spiellisten nach Quelle und Gerät begrenzen' }, by: [['Don', github('donny110')]] },
       { role: { en: 'DualSense USB haptics on Android TV', de: 'DualSense-Haptik über USB auf Android TV' }, by: [['mightymietz', github('mightymietz')]] },
+      { role: { en: 'Bluetooth controller vibration where Android offers none', de: 'Vibration für Bluetooth-Controller, wo Android keine anbietet' }, by: [['Skakrolik', github('Skakrolik')]] },
       { role: { en: 'Right Joy-Con button mapping', de: 'Tastenbelegung des rechten Joy-Con' }, by: [['eve-ai-dev', github('Heeervas')]] },
       { role: { en: 'Android game shortcuts and launcher favourites', de: 'Spielverknüpfungen und Launcher-Favoriten auf Android' }, by: [['Arshad', github('nisegami')]] },
       { role: { en: 'Right-click with the Magic Remote', de: 'Rechtsklick mit der Magic Remote' }, by: [['Schllek', github('Schllek')]] },
@@ -58,6 +59,7 @@ export const cast: readonly Group[] = [
       { role: { en: 'USB devices and quick updates on the Mac', de: 'USB-Geräte und schnelle Updates auf dem Mac' }, by: [['jtsorlinis', github('jtsorlinis')]] },
       { role: { en: 'Steady text on a quiet PyroWave desktop', de: 'Ruhiger Text auf dem Desktop mit PyroWave' }, by: [['JackRushante', github('JackRushante')]] },
       { role: { en: 'This website, told to machines', de: 'Diese Website, für Maschinen erzählt' }, by: [['stemyk8-ops', github('stemyk8-ops')]] },
+      { role: { en: 'Sharded Steam app cache lookup', de: 'Aufgeteilter Steam-App-Cache' }, by: [['AymanYac', github('AymanYac')]] },
       {
         role: { en: 'And also', de: 'Und außerdem' },
         by: ['justin-delano', 'umbertomarotta', 'griff12', 'kobimx', 'fpanizza1', 'MarcAlmirallBertran', 'chakib-belgaid', 'madesho', 'Sapd', 'karsyboy', 'bclarke123', 'JordanBourgault', 'n8jadams', 'jevonlipsey', 'buldezir', 'mayankvijay123', 'morka842', 'johonathan', 'hood', 'lennybakkalian'].map((name) => [name, github(name)] as const),

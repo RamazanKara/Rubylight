@@ -1,5 +1,7 @@
 //! Dedicated input devices for an approved MCP session. The host checks authorization, local
 //! preemption and the selected output again before each action, including after device setup.
+pub mod notice;
+mod wayland_notice;
 use super::{Record, device::Devices};
 use anyhow::{Context, Result, ensure};
 use butterpollo_session::mcp_bridge::{DesktopRect, TextKeyEvent};

@@ -15,10 +15,10 @@ const { render } = await server.ssrLoadModule('svelte/server');
 const settings = new Map(schema.settings.map((setting) => [setting.key, setting]));
 const source = (name) => readFile(new URL(`./src/${name}`, import.meta.url), 'utf8');
 
-test('All settings has seven tabs, named as people look for them', () => {
+test('All settings has eight tabs, named as people look for them', () => {
   assert.deepEqual(settingGroups.map((tab) => [tab.id, tab.label]), [
     ['pc', 'This PC'], ['picture', 'Picture'], ['sound', 'Sound & controls'],
-    ['games', 'Games'], ['network', 'Network'], ['expert', 'Expert'], ['advanced', 'Advanced'],
+    ['games', 'Games'], ['network', 'Network'], ['expert', 'Expert'], ['advanced', 'Advanced'], ['assistant', 'AI assistant'],
   ]);
   for (const tab of settingGroups) assert.doesNotMatch(`${tab.label} ${tab.description}`, /\bhost\b|Experimental/i, tab.id);
 });
@@ -66,7 +66,7 @@ test('the groups most people leave alone fold in place, open when customized', a
     'Microsoft Store and Xbox options', 'Mouse, pen and touch', 'Play together', 'Playnite',
     'Privacy', 'ROM folders', 'RTX HDR', 'RTX Video enhancement', 'Remote monitors', 'Resolution and refresh rate', 'Shared folders',
     'Sleep and wake', 'Steam Deck and back grips', 'Steam options', 'Stream DVR and clips', 'Stream tips', 'Streams', 'Tray',
-    'USB devices', 'Ubisoft Connect options', 'Updates', 'Virtual speakers', 'WebRTC',
+    'USB devices', 'Ubisoft Connect options', 'Updates', 'Virtual speakers', 'Voice chat', 'WebRTC',
   ]);
   for (const group of FOLDED_GROUPS) {
     const members = schema.settings.filter((setting) => setting.group === group);

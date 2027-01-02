@@ -610,6 +610,9 @@
         <!-- Off, One player or A player each: writes checkbox_send_controllers and checkbox_multi_controller (ControllersChoice). -->
         <Preference android:key="controllers" android:title="@string/title_controllers"
             android:dialogMessage="@string/summary_controllers" android:persistent="false" />
+        <!-- Who is Player 1 until the app closes (PlayerOrderSheet), from two controllers on. -->
+        <Preference android:key="controller_players" android:title="@string/title_controller_players"
+            android:persistent="false" />
         <Preference
             android:key="controller_button_mapping"
             android:title="@string/controller_mapping_title"
@@ -1183,6 +1186,11 @@
             android:entries="@array/resolution_screen2_names"
             android:entryValues="@array/resolution_screen2_values"
             android:defaultValue="native" />
+        <com.limelight.preferences.MaterialSwitchPreference
+            android:key="checkbox_darken_second_screen"
+            android:title="@string/title_checkbox_darken_second_screen"
+            android:dialogMessage="@string/summary_checkbox_darken_second_screen"
+            android:defaultValue="false" />
         <com.limelight.preferences.MaterialSwitchPreference
             android:key="checkbox_enable_pip"
             android:title="@string/title_checkbox_enable_pip"

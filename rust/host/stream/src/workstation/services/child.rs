@@ -88,7 +88,7 @@ fn picture(mut capture: ExactWindow<'_>, n: &Negotiated, config: &Config) -> Res
     loop {
         capture.recheck()?;
         let done = completion(&mut encoder, units);
-        let done = done.map_err(|_| anyhow::anyhow!("Work encode refused"));
+        let done = done.map_err(|_| anyhow::anyhow!("Second desktop encode refused"));
         match during(HelperStep::FirstEncoder, done)? {
             Output::Whole { independent, data } => {
                 let whole = independent && !data.is_empty();
@@ -402,7 +402,12 @@ impl WindowOffers {
                     .video
                     .as_ref()
                     .context("desktop video not configured")?;
-                let target = CapturePin::monitor(app, w)?;
+                let target = CapturePin::monitor(
+                    app,
+                    w,
+                    #[cfg(windows)]
+                    self.programs.clone(),
+                )?;
                 ensure!(allowed());
                 let n = self.local.sized(n, target.size());
                 self.encoded(c, |c| {

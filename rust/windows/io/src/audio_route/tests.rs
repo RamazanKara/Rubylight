@@ -15,10 +15,9 @@ use super::microphone::{
 };
 use super::policy::{PolicyVtbl, SpeakerLayout, full_range_mask};
 use super::steam_driver::{
-    Defaults, STEAM_ENDPOINT_WAIT, SteamInf, SteamInstall, has_disabled_virtual_sink,
-    multi_sz_utf16_bytes, needs_steam_speakers_install_with, restore_if_idle,
-    restore_install_defaults, restore_when_inactive_with, steam_install_due, steam_speakers_with,
-    wants_virtual_speakers,
+    STEAM_ENDPOINT_WAIT, SteamInf, SteamInstall, has_disabled_virtual_sink, install_settling_with,
+    multi_sz_utf16_bytes, needs_steam_speakers_install_with, steam_install_due,
+    steam_install_running, steam_speakers_with, switch_on_with, wants_virtual_speakers,
 };
 use super::*;
 use std::time::Duration;
@@ -130,6 +129,7 @@ fn steam_endpoint(id: &str) -> Endpoint {
 }
 
 struct FakeRestoreBackend {
+    outputs: Option<journal::replacement::Outputs>,
     playback: Mutex<[Option<String>; 3]>,
     capture: Mutex<[Option<String>; 3]>,
     /// Endpoints that silently ignore SetDefaultEndpoint (return Ok(()) while
@@ -138,6 +138,9 @@ struct FakeRestoreBackend {
 }
 
 impl RestoreBackend for FakeRestoreBackend {
+    fn outputs(&self) -> Result<journal::replacement::Outputs> {
+        self.outputs.clone().context("no hardware inventory")
+    }
     fn defaults_for(&self, flow: EDataFlow) -> Result<[Option<String>; 3]> {
         Ok(if flow == eRender {
             self.playback.lock().unwrap().clone()

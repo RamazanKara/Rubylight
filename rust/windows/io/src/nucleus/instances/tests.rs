@@ -43,6 +43,9 @@ pub(crate) struct Fake {
     pub obey: bool,
     /// The windows brought to the front, in order.
     pub fronted: Vec<u64>,
+    pub foreground: Option<(u64, u32)>,
+    pub focus_attempts: usize,
+    pub refuse_focus: bool,
     /// Someone uses the PC: no window is brought to the front.
     pub pc_busy: bool,
 }
@@ -113,6 +116,16 @@ impl Desktop for Fake {
         anyhow::ensure!(!self.covered, "covered");
         self.clicks.push(label);
         Ok(())
+    }
+    fn foreground(&mut self) -> Option<(u64, u32)> {
+        self.foreground
+    }
+    fn return_focus(&mut self, game: (u64, u32), previous: Option<(u64, u32)>) {
+        assert_eq!(self.foreground, Some(game));
+        self.focus_attempts += 1;
+        if !self.refuse_focus {
+            self.foreground = previous;
+        }
     }
     fn to_front(&mut self, window: u64) -> bool {
         self.fronted.push(window);
@@ -601,6 +614,46 @@ fn a_framed_window_loses_its_frame_then_takes_its_place() {
     assert_eq!(desktop.unframed.len(), TRIES as usize);
 }
 
+#[test]
+fn a_layered_movie_reframing_every_two_seconds_does_not_keep_resetting() {
+    let mut keeper = keeper(2);
+    let mut desktop = one_game();
+    desktop.obey = true;
+    desktop.processes.push(process(21, 10, 111, "Game.exe"));
+    desktop.windows.push(window(3, 21, ON_SCREEN));
+    let job = BTreeSet::from([20, 21]);
+    let parked = window::parking(SCREEN, 0, SIZES[0]).unwrap();
+    let movie = Rect {
+        width: 1926,
+        height: 1109,
+        ..parked
+    };
+    keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+    keeper.still(0);
+    keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+    desktop.placed.clear();
+    for _ in 0..5 {
+        desktop.windows[0].framed = true;
+        desktop.windows[0].rect = movie;
+        for _ in 0..8 {
+            keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+        }
+    }
+    assert_eq!(desktop.unframed, [2]);
+    assert_eq!(desktop.placed, [(2, parked)]);
+    // A window that reaches the next player, a monitor, or a new request
+    // still gets its proper size.
+    desktop.windows[0].rect.width += 200;
+    keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+    desktop.windows[0].rect = ON_SCREEN;
+    keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+    desktop.windows[0].rect = movie;
+    desktop.windows[0].framed = true;
+    keeper.pass(&mut desktop, &job, &[(1280, 720)]).unwrap();
+    assert_eq!(desktop.placed[1..3], [(2, parked), (2, parked)]);
+    assert_eq!(desktop.windows[0].rect.width, 1280);
+}
+
 /// #516: Windows doesn't draw an older game's window beside the desktop
 /// unless it is layered, so its stream stayed black.
 #[test]
@@ -759,4 +812,127 @@ fn assigning_one_restarted_instance_preserves_surviving_siblings_processes() {
         keeper.processes(),
         BTreeMap::from([(20, 110), (31, 121), (32, 122)])
     );
+}
+
+#[test]
+fn coop_a_new_player_size_retries_a_stuck_window_once_per_change() {
+    let mut keeper = keeper(1);
+    let mut desktop = one_game();
+    let job = BTreeSet::from([20]);
+    let parked = window::parking(SCREEN, 0, SIZES[0]).unwrap();
+    desktop.windows = vec![window(
+        2,
+        20,
+        Rect {
+            width: 1940,
+            ..parked
+        },
+    )];
+    for _ in 0..TRIES + 3 {
+        keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+    }
+    assert_eq!(desktop.placed.len(), TRIES as usize);
+    desktop.placed.clear();
+    desktop.obey = true;
+    let size = (1280, 800);
+    for _ in 0..3 {
+        keeper.pass(&mut desktop, &job, &[size]).unwrap();
+    }
+    assert_eq!(
+        desktop.placed,
+        [(2, window::parking(SCREEN, 0, size).unwrap())]
+    );
+}
+
+#[test]
+fn only_a_parked_game_gives_focus_back_to_the_pc() {
+    let mut keeper = keeper(2);
+    let mut desktop = one_game();
+    desktop.obey = true;
+    desktop.windows.extend([
+        window(3, 40, ON_SCREEN),
+        window(4, 41, ON_SCREEN),
+        window(5, 10, ON_SCREEN),
+    ]);
+    let job = BTreeSet::from([10, 20]);
+    desktop.foreground = Some((2, 20));
+    keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+    // A handler locking input keeps charge of the foreground.
+    keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+    assert_eq!(desktop.foreground, Some((2, 20)));
+
+    keeper.keep_pc_focus(Some((3, 40)));
+    keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+    assert_eq!(desktop.foreground, Some((3, 40)));
+    // The person switched apps. Neither that nor the helper coming to
+    // the front should be interrupted or give the helper the next key.
+    for front in [(4, 41), (5, 10)] {
+        desktop.foreground = Some(front);
+        keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+        assert_eq!(desktop.foreground, Some(front));
+    }
+    desktop.foreground = Some((2, 20));
+    keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+    assert_eq!(desktop.foreground, Some((4, 41)));
+    // The app closed. Do not activate a new window with its old handle.
+    desktop.windows[2].pid = 42;
+    desktop.foreground = Some((2, 20));
+    keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+    assert_eq!(desktop.foreground, None);
+}
+
+#[test]
+fn a_parked_game_gets_one_focus_request_per_activation_even_on_refusal() {
+    let mut keeper = keeper(2);
+    let mut desktop = one_game();
+    desktop.obey = true;
+    desktop.refuse_focus = true;
+    desktop.windows.push(window(3, 40, ON_SCREEN));
+    desktop.windows.push(window(4, 41, ON_SCREEN));
+    let game = (2, 20);
+    let app = (3, 40);
+    let job = BTreeSet::from([10, 20]);
+    keeper.keep_pc_focus(Some(app));
+    desktop.foreground = Some(game);
+    keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+    assert_eq!(
+        desktop.focus_attempts, 1,
+        "already parked on the first pass"
+    );
+    for _ in 0..50 {
+        keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+    }
+    assert_eq!(desktop.focus_attempts, 1);
+    desktop.refuse_focus = false;
+    for _ in 0..2 {
+        desktop.foreground = Some(app);
+        keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+        desktop.foreground = Some(game);
+        keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+        assert_eq!(desktop.foreground, Some(app));
+    }
+    desktop.foreground = Some(game);
+    keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+    assert_eq!(desktop.foreground, Some(game));
+    assert_eq!(desktop.focus_attempts, 3);
+    desktop.foreground = Some((4, 41));
+    keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+    desktop.foreground = Some(game);
+    keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+    assert_eq!(desktop.focus_attempts, 4);
+    assert_eq!(desktop.foreground, Some((4, 41)));
+}
+
+#[test]
+fn focus_returns_use_a_rolling_ten_seconds_then_wait_for_a_different_app() {
+    let mut pc = PcFocus::default();
+    let now = Instant::now();
+    for second in [0, 5, 10, 11] {
+        pc.on_pc((3, 40));
+        assert!(pc.try_return((2, 20), now + Duration::from_secs(second)));
+    }
+    pc.on_pc((3, 40));
+    assert!(!pc.try_return((2, 20), now + Duration::from_secs(90)));
+    pc.on_pc((4, 41));
+    assert!(pc.try_return((2, 20), now + Duration::from_secs(91)));
 }

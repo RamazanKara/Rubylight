@@ -34,8 +34,11 @@
 // SHOT_SETTLE=ms waits once more right before the shot (the stats capsule's second look).
 // SHOT_CLIPS sets the Clips page (SHOT_PAGES=/clips): full (saved clips, replay armed), empty, near-full (quota),
 // recording, off (Instant replay turned off) or pyrowave (a PyroWave stream cannot be clipped).
-// SHOT_WORK sets Workstations (SHOT_PAGES=/workstations): setup (guided setup, with a repair waiting), ready, or live
-// (a session with a controller, a viewer and measurements).
+// SHOT_ASSISTANT selects setup, phone, request, measurements, control, active, missing or off on /settings/assistant.
+// SHOT_WORK sets Workstations (SHOT_PAGES=/workstations): setup (guided setup, with a repair waiting), blocked (several
+// things in the way at once), extras (ready, without its sound and a folder), ready, or live (a session with a
+// controller, a viewer and measurements). password, password-each-time, -closed, -late, -locked, -front and -refused show what
+// the page says while Windows needs the password; asking-button, -windows, -again and -signing_in the steps of the question.
 // SHOT_DOCTOR=late (with SHOT_HOME=streaming) gives the live stage a Stream Doctor finding; SHOT_RELAY=on or off fills
 // the away wake relay panel (SHOT_PAGES=/settings/network).
 // SHOT_SET="PC name=Den;Stream audio=off" edits labelled controls first (text, a menu's words, on or off), before SHOT_CLICK.
@@ -347,17 +350,52 @@ if (home === 'streaming') {
   replies['/api/rtsp/sessions'] = { status: true, sessions: [liveStream()] };
   replies['/api/privacy-curtain'] = { status: true, mode: 'blank', active: true, emergency_dismissed: false, can_toggle: true, monitors_covered: 1 };
 }
-if (replies['/api/config'].mcp_computer_use_enabled) {
+const assistant = process.env.SHOT_ASSISTANT || 'off';
+const germanDemo = locale.startsWith('de');
+const asking = {
+  id: 'demo', client: germanDemo ? 'Mein Assistent' : 'My assistant', remaining_seconds: 265,
+  reason: germanDemo ? 'Finde heraus, warum der Stream ruckelt.' : 'Find out why the stream stutters.',
+};
+const helper = '"/opt/rubylight/rubylight-mcp" --assistant --target host';
+replies['/api/assistant'] = {
+  status: true, requests: assistant !== 'off', enabled: assistant !== 'off', notice: 0,
+  local: assistant !== 'phone', connected: ['measurements', 'request', 'control', 'active'].includes(assistant),
+  setup: assistant !== 'setup' ? null : {
+    cursor: '#fixture', vscode: '#fixture', other: helper,
+    claude_code: 'claude mcp add --transport stdio rubylight -- ' + helper, codex: 'codex mcp add rubylight -- ' + helper,
+  },
+  pending: assistant === 'request' ? asking : null, grant: assistant === 'measurements'
+    ? { ...asking, rights: { log: false, suggest: false }, remaining_seconds: 2720 } : null,
+  target: 'ask', separate_available: true, proposals: [], devices: [], activity: [],
+  agent: {
+    enabled: true, active: assistant === 'active', paused: false, killed: false, hotkey: 'Ctrl+Alt+Esc',
+    awaiting_approval: assistant === 'control', pending_request_id: assistant === 'control' ? 'demo' : null,
+    reason: germanDemo ? 'Fülle das Testformular aus.' : 'Fill in the test form.', remaining_seconds: 2720, takeover_hotkey_registered: true, recent_actions: [],
+  },
+};
+if (replies['/api/config'].mcp_allow_requests) {
   replies['/api/workstations'].agent = {
     active: false, paused: false, awaiting_approval: false, killed: false,
     hotkey: 'Ctrl+Alt+Esc', takeover_hotkey_registered: true, cooldown_remaining_ms: 0, recent_actions: [],
   };
 }
 const work = process.env.SHOT_WORK || '';
-if (work && !['setup', 'ready', 'live'].includes(work)) throw new Error(`SHOT_WORK is setup, ready or live, not ${work}`);
+// The host's sentences while the Windows password is missing (services/startup.rs).
+const passwordStates = {
+  'password': 'Windows needs your password before Work can open.',
+  'password-each-time': 'Credential Guard is running. Windows may ask for your password each time Work opens.',
+  'password-closed': 'The window for your Windows password was closed, so Work did not open.',
+  'password-late': 'The sign-in window timed out. Try again.',
+  'password-locked': 'This PC was locked. Unlock it and try again.',
+  'password-front': 'Another window came to the front, so Windows did not ask for your password.',
+  'password-refused': 'Windows did not open Work with this password. Restart the PC, then try again.',
+};
+const askingStates = ['asking-button', 'asking-windows', 'asking-again', 'asking-signing_in'];
+const workStates = ['setup', 'blocked', 'extras', 'ready', 'live', ...Object.keys(passwordStates), ...askingStates];
+if (work && !workStates.includes(work)) throw new Error(`SHOT_WORK is one of ${workStates.join(', ')}, not ${work}`);
 if (work) {
   const status = replies['/api/workstations'];
-  const done = work !== 'setup';
+  const done = work !== 'setup' && work !== 'blocked';
   const minutes = count => Date.now() - count * 60_000;
   Object.assign(status, {
     enabled: done,
@@ -374,7 +412,7 @@ if (work) {
       done ? { id: 'provider', state: 'pass', title: 'Child sessions', detail: 'Enabled.' }
         : { id: 'provider', state: 'blocked', title: 'Child sessions', detail: 'Windows child sessions are disabled.',
           repair: { id: 'enable_child_sessions', label: 'Enable child sessions', summary: 'Enables native Windows child-session support.',
-            requires_elevation: true, requires_sign_out: true, automated: true } },
+            requires_elevation: true, automated: true } },
       { id: 'rdp', state: 'pass', title: 'Loopback RDP', detail: 'Local TermService listener passed checks.' },
       { id: 'encoder', state: 'pass', title: 'Hardware encoder', detail: 'AMD AMF passed the host codec probe.' },
       { id: 'playback', state: done ? 'pass' : 'pending', title: 'Audio routes', detail: 'Dedicated virtual output ready for verification.' },
@@ -382,6 +420,7 @@ if (work) {
     ],
   });
   if (done) {
+    status.changed_in_windows = ['child_sessions', 'remote_desktop', 'clipboard_history', 'clipboard_sync'];
     const none = status.access.devices[0].grant;
     status.access.idle_policy = { mode: 'idle_timeout', timeout_minutes: 30, disconnect_on_lock: true };
     status.access.devices = [
@@ -394,6 +433,46 @@ if (work) {
       { at_ms: minutes(26), kind: 'viewer_joined', device: 'Pixel 9', path: 'wan' },
       { at_ms: minutes(90), kind: 'declined', device: 'Pixel 9', path: 'wan' },
     ];
+  }
+  if (work === 'blocked' || work === 'extras') {
+    // The host's own sentences (rust/host/web/src/web/workstations/obstacles.rs).
+    const press = (id, label, summary, more) => ({ label, repair: { id, label, summary, automated: true, ...more } });
+    const password = detail => ({ id: 'password', detail,
+      action: press('ask_for_password', 'Enter the password', 'Windows asks for your password in its own window on this PC.') });
+    const windows = (...changes) => press('change_windows', 'Let Rubylight change this',
+      'If you turn Work off, Rubylight puts all of this back.', { changes }).repair;
+    const change = (label, ...changes) => ({ label, repair: windows(...changes) });
+    const blocks = [
+      { id: 'child_sessions_off', detail: 'Windows doesn’t allow a second session beside yours yet.',
+        action: change('Rubylight allows it. Windows may ask for your password.', 'child_sessions') },
+      { id: 'remote_desktop_off', detail: 'Remote Desktop is switched off in Windows, and Work runs on it.',
+        action: change('Rubylight switches it on. The Windows firewall stays as it is, so other PCs still can’t connect.', 'remote_desktop') },
+      { id: 'clipboard',
+        detail: 'Windows keeps a history of what you copy or sends it to your other devices, and what is copied in Work could go along.',
+        action: change('Rubylight switches the clipboard history and the clipboard sync off.', 'clipboard_history', 'clipboard_sync') },
+      password('Windows needs your password before Work can open.'),
+    ].map(one => ({ ...one, blocks: true }));
+    const extras = [
+      { id: 'sound', detail: 'Windows plays through the virtual speakers that Work needs, so Work has no sound.',
+        action: press('restore_pc_speakers', 'Use the PC’s speakers again',
+          'Windows plays through Speakers (Desk) again, and Work has the virtual speakers to itself.', { speakers: 'Speakers (Desk)' }) },
+      { id: 'folders', detail: 'These shared folders are not on this PC: Projects.', action: { label: 'Review the setup', open: 'setup' } },
+    ].map(one => ({ ...one, blocks: false }));
+    status.obstacles = work === 'extras' ? extras : [...blocks, ...extras];
+    if (work === 'blocked') {
+      status.one_press = windows('child_sessions', 'remote_desktop', 'clipboard_history', 'clipboard_sync');
+      Object.assign(status, { enabled: true, setup_state: 'blocked', setup_message: blocks[0].detail });
+      Object.assign(status.provisioning, { enabled: true, playback: true });
+    }
+  }
+  if (passwordStates[work]) {
+    const detail = passwordStates[work];
+    const repair = { id: 'ask_for_password', label: 'Enter the password', summary: 'Windows asks for your password in its own window on this PC.', automated: true };
+    Object.assign(status, { setup_state: 'blocked', setup_message: detail,
+      obstacles: [{ id: 'password', blocks: true, detail, action: { label: repair.label, repair } }] });
+  }
+  if (askingStates.includes(work)) {
+    Object.assign(status, { setup_state: 'checking', setup_message: 'Work is checking this PC.', asking: work.slice('asking-'.length), obstacles: [] });
   }
   if (work === 'live') {
     status.session = {

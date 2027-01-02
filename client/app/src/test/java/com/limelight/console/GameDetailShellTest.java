@@ -85,6 +85,13 @@ public class GameDetailShellTest {
     }
 
     @Test
+    public void gameProfileWithoutAPcClosesBeforeRowsAreBound() {
+        try (ActivityController<Detail> page = Robolectric.buildActivity(Detail.class).create()) {
+            assertTrue(page.get().isFinishing());
+        }
+    }
+
+    @Test
     public void aPhonesGamePageHasTheFrameTheWayBackAndItsRowsInOneGroup() {
         ActivityController<Detail> controller = detail();
         try {
@@ -160,6 +167,90 @@ public class GameDetailShellTest {
     }
 
     /** Portal, running on Tower for this device. */
+    @Test
+    @Config(sdk = 33, shadows = PluginHomeCase.NoTable.class, instrumentedPackages = "com.limelight.ui.PluginContext$Loader")
+    public void gameProfileOnChosenPcLeavesOtherCopiesAlone() throws Exception {
+        com.limelight.ui.PluginSession.choose(context, "use", "panorama", "");
+        com.limelight.preferences.StreamProfiles.create(context, "Desk", new com.limelight.preferences.HostStreamProfile());
+        String couch = com.limelight.preferences.StreamProfiles.create(context, "Couch", new com.limelight.preferences.HostStreamProfile());
+        try (ActivityController<Detail> controller = detail()) {
+            Detail page = loaded(controller);
+            GameDetailModel model = running();
+            org.robolectric.util.ReflectionHelpers.setField(page, "model", model);
+            page.render(model, towerRunning());
+            View row = page.findViewById(R.id.detail_game_profile);
+            assertEquals(View.VISIBLE, row.getVisibility());
+            row.performClick();
+            android.app.Dialog sheet = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+            java.util.ArrayList<View> found = new java.util.ArrayList<>();
+            sheet.getWindow().getDecorView().findViewsWithText(found, "Couch", View.FIND_VIEWS_WITH_TEXT);
+            found.get(0).performClick();
+            assertEquals(couch, com.limelight.preferences.AppStreamSettings.profile(context, "tower", model.source.appUuid,
+                    model.source.stableId(), 11));
+            page.listedUuid = "different";
+            page.render(model, towerRunning());
+            assertTrue(page.findViewById(R.id.detail_profile).getContentDescription().toString().contains("Couch"));
+            assertNull(com.limelight.preferences.AppStreamSettings.profile(context, "loft", model.source.appUuid,
+                    model.source.stableId(), 11));
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            row.performClick();
+            sheet = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+            assertTrue(sheet.isShowing());
+            GameDetailView views = org.robolectric.util.ReflectionHelpers.getField(page, "views");
+            views.pcRemoved();
+            assertFalse(sheet.isShowing());
+        } finally {
+            com.limelight.ui.PluginSession.choose(context, "own", "", "");
+        }
+    }
+
+    /** A PC app list that writes the UUID in another case still shares one profile across Home, Game page and launch. */
+    @Test
+    @Config(sdk = 33, shadows = PluginHomeCase.NoTable.class, instrumentedPackages = "com.limelight.ui.PluginContext$Loader")
+    public void gameProfileMatchesHomeAndStreamWhenPcListChangesUuidCase() throws Exception {
+        com.limelight.ui.PluginSession.choose(context, "use", "panorama", "");
+        com.limelight.preferences.StreamProfiles.create(context, "Desk", new com.limelight.preferences.HostStreamProfile());
+        String couch = com.limelight.preferences.StreamProfiles.create(context, "Couch", new com.limelight.preferences.HostStreamProfile());
+        android.content.SharedPreferences prefs = context.getSharedPreferences("AppStreamSettings", Context.MODE_PRIVATE);
+        try (ActivityController<Detail> controller = detail()) {
+            Detail page = loaded(controller);
+            GameDetailModel model = running();
+            page.listedUuid = "T-PORTAL";
+            org.robolectric.util.ReflectionHelpers.setField(page, "model", model);
+            page.render(model, towerRunning());
+            View row = page.findViewById(R.id.detail_game_profile);
+            assertEquals(View.VISIBLE, row.getVisibility());
+            row.performClick();
+            android.app.Dialog sheet = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+            java.util.ArrayList<View> found = new java.util.ArrayList<>();
+            sheet.getWindow().getDecorView().findViewsWithText(found, "Couch", View.FIND_VIEWS_WITH_TEXT);
+            found.get(0).performClick();
+
+            GameProfilePicker homePicker = new GameProfilePicker(context);
+            assertTrue(homePicker.bind("tower", model.source, model.source.stableId(), 11, "Portal"));
+            assertEquals("Couch", homePicker.name);
+            assertEquals(couch, com.limelight.preferences.AppStreamSettings.profile(context, "tower", "", "t-portal", 11));
+            assertEquals(couch, com.limelight.preferences.AppStreamSettings.profile(context, "tower", "T-PORTAL", null, 11));
+            assertEquals(couch, com.limelight.preferences.PreferenceConfiguration.readPreferences(
+                    context, "tower", com.limelight.nvstream.http.HostCapabilities.UNKNOWN, "", "t-portal", 11,
+                    "Portal", com.limelight.preferences.StreamLayers.Network.OTHER, null, null).layers.profileId);
+            assertTrue(prefs.contains("profile/tower/uuid:t-portal"));
+            assertFalse(prefs.contains("profile/tower/uuid:T-PORTAL"));
+
+            // An old upper-case key saved earlier is still shown on both the Game page and Home.
+            prefs.edit().clear().putString("profile/tower/uuid:T-PORTAL", couch + "\nT-PORTAL\nCouch").commit();
+            page.render(model, towerRunning());
+            assertEquals("Couch", line(row));
+            assertTrue(page.findViewById(R.id.detail_profile).getContentDescription().toString().contains("Couch"));
+            assertTrue(homePicker.bind("tower", model.source, model.source.stableId(), 11, "Portal"));
+            assertEquals("Couch", homePicker.name);
+        } finally {
+            prefs.edit().clear().commit();
+            context.getSharedPreferences("StreamProfiles", Context.MODE_PRIVATE).edit().clear().commit();
+            com.limelight.ui.PluginSession.choose(context, "own", "", "");
+        }
+    }
+
     private GameDetailModel running() throws Exception {
         ConsoleRig rig = new ConsoleRig(temporary.newFolder());
         try {
@@ -313,7 +404,7 @@ public class GameDetailShellTest {
         List<String> lost = new ArrayList<>();
         org.json.JSONObject facts = new org.json.JSONObject().put("summary", String.join(" ", Collections.nCopies(60, "Think with portals."))).put("rating", 92)
                 .put("rating_count", 1500).put("release_year", 2007).put("publisher", "Valve").put("hastily", 3 * 3600).put("normally", 4 * 3600);
-        for (int[] dp : new int[][] {{832, 750}, {750, 832}}) for (String look : new String[] {"own", "almanac", "high-score", "ledger", "pebble", "showcase"}) for (boolean book : new boolean[] {false, true}) for (boolean keys : new boolean[] {true, false}) {
+        for (int[] dp : new int[][] {{832, 750}, {750, 832}}) for (String look : new String[] {"own", "almanac", "high-score", "ledger", "panorama", "showcase"}) for (boolean book : new boolean[] {false, true}) for (boolean keys : new boolean[] {true, false}) {
             RuntimeEnvironment.setQualifiers("w" + dp[0] + "dp-h" + dp[1] + "dp-" + (dp[0] > dp[1] ? "land" : "port") + "-320dpi");
             com.limelight.ui.PluginSession.choose(context, "own".equals(look) ? "own" : "use", "own".equals(look) ? "" : look, "");
             ActivityController<Detail> controller = detail();
@@ -371,7 +462,7 @@ public class GameDetailShellTest {
     @Config(sdk = 33, shadows = PluginHomeTest.NoTable.class, instrumentedPackages = "com.limelight.ui.PluginContext$Loader")
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     public void onATableThePageBeginsUnderAStageOfTheLargestLetters() throws Exception {
-        for (int[] dp : new int[][] {{832, 750}, {360, 780}}) for (String look : new String[] {"own", "almanac", "high-score", "ledger", "pebble", "showcase"}) for (float letters : new float[] {1, 2}) {
+        for (int[] dp : new int[][] {{832, 750}, {360, 780}}) for (String look : new String[] {"own", "almanac", "high-score", "ledger", "panorama", "showcase"}) for (float letters : new float[] {1, 2}) {
             RuntimeEnvironment.setQualifiers("w" + dp[0] + "dp-h" + dp[1] + "dp-" + (dp[0] > dp[1] ? "land" : "port") + "-320dpi");
             RuntimeEnvironment.setFontScale(letters);
             com.limelight.ui.PluginSession.choose(context, "own".equals(look) ? "own" : "use", "own".equals(look) ? "" : look, "");

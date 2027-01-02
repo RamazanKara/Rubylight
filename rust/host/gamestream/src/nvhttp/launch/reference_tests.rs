@@ -177,9 +177,11 @@ fn compare(client: &Client, query: &str) {
     assert_eq!(ext.party_audio, trimmed("rlPartyAudio"));
     assert_eq!(ext.motion_cover, on("rlMotionCover"));
     assert_eq!(ext.launch_curtain, on("rlLaunchCurtain"));
+    assert_eq!(ext.launch_curtain_progress, on("rlCurtainProgress"));
     assert_eq!(ext.running_game, on("rlRunningGame"));
     assert_eq!(ext.input_repeat, trimmed("rlInputRepeat"));
     assert_eq!(ext.clipboard_sync, on("rlClipboardSync"));
+    assert_eq!(ext.access_notice, on("rlAccessNotice"));
     assert_eq!(ext.guests_changed, on("rlGuestsChanged"));
     assert_eq!(ext.session_switch, on("rlSessionSwitch"));
     assert_eq!(ext.ltr_ack, trimmed("rlLtrAck"));
@@ -244,6 +246,13 @@ fn a_full_start_in_plain_values() {
         let Query(args) = Query::<Args>::try_from_uri(&uri).unwrap();
         request(&args)
     };
+    for (query, expected) in [
+        ("", false),
+        ("rlAccessNotice=1", true),
+        ("rlAccessNotice=2", false),
+    ] {
+        assert_eq!(read(query).extensions.access_notice, expected);
+    }
     let full = read(
         "appid=7&mode=1920x1080x59.940&gcmap=0&remoteControllersBitmap=3&psmap=2&rlGamepad=+VHF_DS5+&rlFecPercentage=auto&hostDisplay=Physical&rlDisplayScale=+125+&rlOtherScreen=1920x1080&rlHdrMinMillinits=1&rlHdrPeakNits=800&rlHdrMaxFallNits=400&rlRtxHdr=1&rlRtxVideo=0&rlRateChange=1&audioNightMode=+off+&audioHeadphoneSurround=on",
     );
@@ -295,7 +304,7 @@ fn the_typed_launch_matches_the_old_map_readers() {
     let fixture = butterpollo_stream::state::test_support::Fixture::new();
     let client = fixture.client(u32::MAX);
     compare(&client, "");
-    let keys = "appid appuuid input_only remote_monitor rlMicOnly rlSpeakersOnly rlPauseAndPlay rlConfirmReplace rlUsbStart vrr client_vrr clientVrrRequested localAudioPlayMode corever mode hostDisplay virtualDisplay rlLaunchMonitor uniqueid rlDisplayScale scaleFactor rlScreenChange rlOtherScreen rlHdrMinMillinits rlHdrPeakNits rlHdrMaxFallNits hdrMode rlHdrDynamic rlRtxHdr rlRtxVideo rlFecPercentage rlPartyAudio rlMotionCover rlRunningGame rlInputRepeat rlClipboardSync rlLaunchCurtain rlGuestsChanged rlSessionSwitch rlLtrAck sops audioNightMode audioHeadphoneSurround surroundAudioInfo surroundParams rlControllers gcmap remoteControllersBitmap psmap rlGamepad rlRateChange rlAutoRateKbps rlAutoRateLink rlAutoRatePath rlAutoRateTicket rlGuest rlGuestRoom rlGuestRoomOutput rlReturnedFor rlBrowserOnThisPc rlResumesGame rlFuture unknown clientName clientUuid";
+    let keys = "appid appuuid input_only remote_monitor rlMicOnly rlSpeakersOnly rlPauseAndPlay rlConfirmReplace rlUsbStart vrr client_vrr clientVrrRequested localAudioPlayMode corever mode hostDisplay virtualDisplay rlLaunchMonitor uniqueid rlDisplayScale scaleFactor rlScreenChange rlOtherScreen rlHdrMinMillinits rlHdrPeakNits rlHdrMaxFallNits hdrMode rlHdrDynamic rlRtxHdr rlRtxVideo rlFecPercentage rlPartyAudio rlMotionCover rlRunningGame rlInputRepeat rlClipboardSync rlLaunchCurtain rlCurtainProgress rlGuestsChanged rlSessionSwitch rlLtrAck sops audioNightMode audioHeadphoneSurround surroundAudioInfo surroundParams rlControllers gcmap remoteControllersBitmap psmap rlGamepad rlRateChange rlAutoRateKbps rlAutoRateLink rlAutoRatePath rlAutoRateTicket rlGuest rlGuestRoom rlGuestRoomOutput rlReturnedFor rlBrowserOnThisPc rlResumesGame rlFuture unknown clientName clientUuid";
     for key in keys.split_whitespace() {
         for value in [
             "",

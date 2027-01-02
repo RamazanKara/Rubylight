@@ -20,6 +20,9 @@ const CAPTION_LINE: f32 = t::TYPE_SUB_LINE;
 /// The dot of a running game, and the room between it and its word.
 const DOT: f32 = 7.0;
 const DOT_GAP: f32 = 6.0;
+/// The ground of a favourite's star, and how far it is from the picture's corner.
+const STAR_SIZE: f32 = 24.0;
+const STAR_INSET: f32 = 7.0;
 
 /// A cover's height at `width`: 2:3, the same whatever it shows, so nothing moves as art arrives.
 pub(super) fn cover_height(width: f32) -> f32 {
@@ -29,6 +32,12 @@ pub(super) fn cover_height(width: f32) -> f32 {
         Some(Covers::Square) => width,
         _ => (width / t::COVER_ASPECT).floor(),
     }
+}
+
+/// Whether a look's cards are wide: they show a game's wide art, where it has some.
+pub(super) fn wide_cards() -> bool {
+    use nightjar_policy::plugin::Covers;
+    crate::theme::plugin::active().is_some_and(|p| p.covers == Covers::Wide)
 }
 
 /// Between two covers beside each other. A look has one distance for its shelves and its grids.
@@ -377,13 +386,25 @@ pub(super) fn cover_art(
 }
 
 /// A running game's mark where no words can say it: a green dot on a dark disc at the cover's bottom
-/// start, clear of the ⋮ at the other end.
-pub(super) fn running_dot(out: &mut Vec<Shape>, cover: Rect) {
-    let center = cover.left_bottom() + vec2(16.0, -16.0);
+/// start, clear of the ⋮ at the other end. `low` is false where a tile has its name there.
+pub(super) fn running_dot(out: &mut Vec<Shape>, cover: Rect, low: bool) {
+    let center = if low {
+        cover.left_bottom() + vec2(16.0, -16.0)
+    } else {
+        cover.left_top() + vec2(16.0, 16.0)
+    };
     out.push(Shape::circle_filled(center, 9.0, SCRIM));
     // The disc is dark in every look, so by day too the dot keeps the night's light green.
     let green = if high_contrast() { *OK } else { t::COLOR_OK };
     out.push(Shape::circle_filled(center, 4.5, green));
+}
+
+/// A favourite's star on a dark disc at the cover's bottom end.
+fn star_mark(out: &mut Vec<Shape>, cover: Rect) {
+    let center = cover.right_bottom() - Vec2::splat(STAR_INSET + STAR_SIZE / 2.0);
+    out.push(Shape::circle_filled(center, STAR_SIZE / 2.0, SCRIM));
+    let glyph = Rect::from_center_size(center, Vec2::splat(14.0));
+    out.extend(icons::shapes(Icon::StarOn, glyph, Color32::WHITE));
 }
 
 /// A cover outside a grid: a line's thumbnail or a PC's running game. It takes no focus of its own.
@@ -402,7 +423,7 @@ pub(super) fn paint_cover(
     let width = image.width();
     cover_art(ui, &mut shapes, image, width, r, cover_id, name, art, named);
     if running {
-        running_dot(&mut shapes, image);
+        running_dot(&mut shapes, image, true);
     }
     ui.painter().extend(shapes);
 }
@@ -495,6 +516,20 @@ pub(super) struct Caption {
 }
 
 impl Caption {
+    /// A cover without words, square where the look's covers are not tall: the page names the game the player is at, and a game without art says its name itself.
+    pub(super) const NONE: Caption = Caption { lines: 0 };
+
+    /// The height of a cover `width` wide that has these words.
+    pub(super) fn cover(self, width: f32) -> f32 {
+        use nightjar_policy::plugin::Covers;
+        let tall = crate::theme::plugin::active().is_some_and(|p| p.covers == Covers::Poster);
+        if self.lines == 0 && !tall {
+            width
+        } else {
+            cover_height(width)
+        }
+    }
+
     /// The name alone, under covers `width` wide: a look's small ones have two lines for it.
     pub(super) fn name(width: f32) -> Caption {
         let small = crate::theme::plugin::active()
@@ -514,7 +549,7 @@ impl Caption {
 
     /// The height of the words and the air over them.
     pub(super) fn height(self) -> f32 {
-        if crate::theme::plugin::active().is_some_and(|p| p.over) {
+        if self.lines == 0 || crate::theme::plugin::active().is_some_and(|p| p.over) {
             0.
         } else {
             CAPTION_GAP + f32::from(self.lines) * CAPTION_LINE
@@ -535,21 +570,30 @@ pub(super) fn poster(
     name: &str,
     art: Option<&Art>,
     badge: Badge,
+    starred: bool,
     caption: Caption,
     width: f32,
 ) -> Response {
-    let height = cover_height(width);
+    let height = caption.cover(width);
     let size = vec2(width, height + caption.height());
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let response = ui.interact(rect, ui.scope_id().with(("slot", key)), Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, badge.said(name)));
+    response.widget_info(|| {
+        let said = badge.said(name);
+        let said = if starred {
+            format!("{said}, {}", tr("Favourite"))
+        } else {
+            said
+        };
+        egui::WidgetInfo::labeled(egui::Role::Button, true, said)
+    });
     if !ui.is_rect_visible(rect.expand(glass::focus_reach(ui.ctx()))) {
         return response;
     }
     let ctx = ui.ctx().clone();
     let feel = glass::feel(&ctx, &response, 1.0, 1.0);
     let recipe = crate::theme::plugin::active();
-    let over = recipe.is_some_and(|p| p.over);
+    let over = recipe.is_some_and(|p| p.over) && caption.lines > 0;
     let r = recipe.map_or(t::RADIUS_COVER, |p| {
         f32::from(p.shape.cover).min(height * 0.5).min(width * 0.5)
     });
@@ -569,6 +613,10 @@ pub(super) fn poster(
         // Even a pure white cover is at most #494949 under the text. Leave
         // the top of a short tile bright when the row has a two-line sibling.
         let edge = (1. - (8. + CAPTION_LINE * f32::from(lines)) / shown.height()).max(0.);
+        // Full-page artwork looks use this caption instead of the name on the poster. A title
+        // printed near the bottom of the artwork must not show through the label.
+        let opaque = crate::theme::plugin::art_page();
+        let edge = if opaque { edge.min(0.80) } else { edge };
         let start = (edge - 0.32).max(0.);
         glass::shaded(&mut shapes, &ctx, shown, r, &[start, edge], &|p| {
             let y = (p.y - shown.top()) / shown.height();
@@ -577,13 +625,22 @@ pub(super) fn poster(
             } else {
                 ((y - start) / (edge - start)).max(0.)
             };
-            Color32::from_black_alpha((182. * strength + 32. * y.clamp(0., 1.)) as u8)
+            let alpha = if opaque {
+                255. * strength
+            } else {
+                182. * strength + 32. * y.clamp(0., 1.)
+            };
+            Color32::from_black_alpha(alpha as u8)
         });
     }
     if badge == Badge::NotInstalled {
         glass::solid(&mut shapes, &ctx, shown, r, NIGHT.gamma_multiply(0.55));
     } else if badge == Badge::Running && caption.lines < 2 {
-        running_dot(&mut shapes, shown);
+        let named = caption.lines == 0 && matches!(art, None | Some(Art::Missing));
+        running_dot(&mut shapes, shown, !named);
+    }
+    if starred {
+        star_mark(&mut shapes, shown);
     }
     pointed_at(&mut shapes, &ctx, shown, r, &feel);
     ui.painter().extend(shapes);
@@ -592,13 +649,17 @@ pub(super) fn poster(
         glass::focus(&mut ring, &ctx, bounds, r, false);
         glass::defer_focused(ui, ring);
     }
+    if caption.lines == 0 {
+        return response;
+    }
+    let star = if starred { STAR_SIZE } else { 0. };
     let (at, width) = if over {
         (
             pos2(
                 shown.left() + 10.,
                 shown.bottom() - 8. - CAPTION_LINE * f32::from(lines),
             ),
-            shown.width() - 20.,
+            shown.width() - 20. - star,
         )
     } else {
         (pos2(rect.left(), rect.top() + height + CAPTION_GAP), width)

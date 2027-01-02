@@ -342,7 +342,13 @@ impl App {
         plan.lut_assets_dir = self.store.color_luts_dir();
         plan.display_id = self.launcher.current_display_id.clone();
         plan.display_name = self.launcher.current_display_name.clone();
-        let pads = split::connecting_pads(self.split.as_ref(), &self.pads);
+        let local = nightjar_desktop_media::network::controller_address(
+            &plan.record.address,
+            plan.info.connected_peer,
+        )
+        .is_some_and(nightjar_desktop_media::network::this_pc);
+        let pads = split::connecting_pads(self.split.as_mut(), &mut self.pads);
+        pads.filter_host_controllers(local);
         let mask = pads.launch_mask(&plan.settings);
         if mask != plan.gamepad_mask {
             let names = pads.connected_names();
@@ -575,6 +581,9 @@ impl App {
             };
         }
         match &host.apps {
+            _ if host.info.as_ref().is_some_and(|info| info.access_ended()) => {
+                tr(nightjar_desktop_config::failure_text::ACCESS_ENDED).to_owned()
+            }
             _ if host.info.is_some() && !host.paired() => trf("{} is not paired.", &[&name]),
             Apps::Failed(why) => trf("The app list could not be loaded. {}", &[why]),
             Apps::Loaded(_) => tr("The PC’s app list has no entry for this game.").to_owned(),
@@ -1175,6 +1184,7 @@ impl App {
             self.split.as_ref(),
             host_id,
             &self.launcher.profiles,
+            host.record.app_profile(&app.uuid, app.id, &app.name),
             self.launcher
                 .network
                 .kind(&self.launcher.profiles.home_wifi),
@@ -1203,11 +1213,7 @@ impl App {
         }
         let mut controllers_from = ControllersFrom::of_layers(
             !settings.controllers,
-            self.launcher.profiles.profile(
-                self.launcher
-                    .network
-                    .kind(&self.launcher.profiles.home_wifi),
-            ),
+            profile,
             host.record.settings.as_ref(),
             host.record.app_settings(&app.uuid, app.id),
             cli_options.is_some_and(|options| options.multi_controller.is_some()),
@@ -1215,14 +1221,7 @@ impl App {
         let hdr_auto = hdr_is_auto(
             &settings,
             [
-                self.launcher
-                    .profiles
-                    .profile(
-                        self.launcher
-                            .network
-                            .kind(&self.launcher.profiles.home_wifi),
-                    )
-                    .map(|profile| &profile.settings),
+                profile.map(|p| &p.settings),
                 host.record.settings.as_ref(),
                 host.record.app_settings(&app.uuid, app.id),
             ],
@@ -1781,7 +1780,21 @@ impl App {
             self.launcher.tearing_supported,
             packed_modes != 0,
         );
-        let pads = split::connecting_pads(self.split.as_ref(), &self.pads);
+        let local = nightjar_desktop_media::network::controller_address(
+            host.connect_address(),
+            info.connected_peer,
+        )
+        .is_some_and(nightjar_desktop_media::network::this_pc);
+        let pads = split::connecting_pads(self.split.as_mut(), &mut self.pads);
+        pads.filter_host_controllers(local);
+        let gamepad_mask = pads.launch_mask(&settings);
+        let launch_controllers = pads.launch_snapshot(&settings);
+        let controllers = controllers_line(
+            &settings,
+            &controllers_from,
+            &pads.connected_names(),
+            gamepad_mask,
+        );
         // Once for the stream: its start, automatic bitrate and the Control Center keep to it.
         let bitrate_limit_kbps = self.launcher.profiles.bitrate_limit(
             self.launcher
@@ -1846,8 +1859,8 @@ impl App {
             base_decodable,
             pacing,
             vrr,
-            gamepad_mask: pads.launch_mask(&settings),
-            launch_controllers: pads.launch_snapshot(&settings),
+            gamepad_mask,
+            launch_controllers,
             controllers_from,
             network: self.launcher.network.clone(),
             pace: host.record.pace.clone(),
@@ -1878,16 +1891,7 @@ impl App {
             client_commands,
             usb: self.usb.along(&settings, self.launcher.usb.once(host_id)),
         };
-        let names = pads.connected_names();
-        eprintln!(
-            "nightjar: {}",
-            controllers_line(
-                &plan.settings,
-                &plan.controllers_from,
-                &names,
-                plan.gamepad_mask
-            )
-        );
+        eprintln!("nightjar: {controllers}");
         // Warm the asynchronous AI-enhancement probe while connecting so Frame 1 never stalls.
         #[cfg(windows)]
         if plan.settings.upscaling == config::Upscaling::Ai {
@@ -1952,6 +1956,10 @@ pub(crate) fn join_running_target(
     if running_uuid.is_none()
         && let Some(uuid) = cli_app.filter(|candidate| {
             host.record.app_settings(candidate, app_id).is_some()
+                || host
+                    .record
+                    .app_profile(candidate, app_id, &app.name)
+                    .is_some()
                 || host.record.game_maps(candidate, app_id).is_some()
         })
     {

@@ -26,6 +26,32 @@ const PANES: &[(&str, f32, f32)] = &[
     ("flip", 379.0, 390.0),
 ];
 
+/// A custom recipe covering rounded typography, glow backdrop, grid library, square covers and panel.
+fn custom_soft_look(form: Form) -> Look {
+    const RECIPE: &[u8] = br##"{ "format": 1, "id": "soft-grid", "version": 1, "name": "Soft Grid", "author": "Test",
+      "license": "CC0-1.0", "best": ["phone", "tablet"],
+      "summary": "Soft colors, square covers in a grid.",
+      "description": "Custom look covering rounded font, glow backdrop, grid library, square covers and panel.",
+      "palettes": [{ "id": "lilac", "name": "Lilac",
+        "night": { "canvas": "#17142B", "surface": "#231F3E", "control": "#332D57", "selected": "#433B70", "text": "#F8F6FF", "quiet": "#D2CBEC", "accent": "#A996FF" },
+        "day":   { "canvas": "#F4F0FF", "surface": "#FFFFFF", "control": "#E7E0FB", "selected": "#DAD0F7", "text": "#231B45", "quiet": "#554B7D", "accent": "#6243E0" } }],
+      "shape": { "control": "round", "surface": 32, "cover": 26, "line": 0 },
+      "space": "roomy", "type": { "titles": "rounded", "text": "rounded" },
+      "background": { "kind": "glow", "to": "#FFE3EC", "toNight": "#3A2350" }, "focus": { "ring": "accent", "grow": 1.04 }, "motion": "calm", "sounds": "wood",
+      "home": { "stage": "beside", "picture": "square", "at": "start", "panel": true, "facts": "none", "rows": ["favourites", "library"], "library": "grid", "covers": "square", "names": "under" },
+      "game": { "stage": "beside", "picture": "square", "at": "start", "panel": true, "facts": "chips", "blocks": ["about", "stream"] } }"##;
+    read(RECIPE)
+        .unwrap()
+        .resolve(
+            "",
+            &Options {
+                form,
+                ..Options::default()
+            },
+        )
+        .unwrap()
+}
+
 fn looks(form: Form) -> Vec<Look> {
     BUNDLED
         .iter()
@@ -41,6 +67,7 @@ fn looks(form: Form) -> Vec<Look> {
                 )
                 .unwrap()
         })
+        .chain(std::iter::once(custom_soft_look(form)))
         .collect()
 }
 
@@ -67,16 +94,20 @@ fn each(mut f: impl FnMut(&str, &Look, &Page, Room, Place)) {
                 for (&(name, width, height), alone) in rooms.chain(PANES.iter().map(|r| (r, true)))
                 {
                     let part = if alone { Part::Stage } else { Part::Whole };
-                    let room = Room {
-                        width,
-                        height,
-                        text,
-                        game,
-                        part,
-                        ..Room::default()
-                    };
-                    let at = format!("{} {name} {text} game={game}", look.choice.id);
-                    f(&at, &look, page, room, place(page, look.spacing, &room));
+                    for beside in [false, true] {
+                        let room = Room {
+                            width,
+                            height,
+                            text,
+                            game,
+                            part,
+                            beside,
+                            ..Room::default()
+                        };
+                        let id = &look.choice.id;
+                        let at = format!("{id} {name} {text} game={game} beside={beside}");
+                        f(&at, &look, page, room, place(page, look.spacing, &room));
+                    }
                 }
             }
         }
@@ -89,7 +120,8 @@ fn a_whole_row_of_games_stands_under_every_stage_that_has_the_height_for_it() {
         if room.game || room.part != Part::Whole || room.height < 560.0 || room.text > 1.3 {
             return;
         }
-        assert!(p.most + p.cells.row <= room.height + 0.5, "{at}: {p:?}");
+        let row = p.strip.map_or(p.cells.row, |s| s.line + s.height);
+        assert!(p.most + row <= room.height + 0.5, "{at}: {p:?}");
     });
 }
 
@@ -195,22 +227,63 @@ fn a_picture_takes_less_than_half_of_a_low_page() {
 fn a_tvs_first_row_stands_whole_under_a_stage_in_the_middle() {
     for look in looks(Form::Tv) {
         let page = &look.parts.home;
-        if page.stage != Stage::Center {
-            continue;
-        }
         let room = Room {
             width: 864.0,
             height: 476.0,
             tv: true,
             ..Room::default()
         };
-        let p = place(page, look.spacing, &room);
+        if page.stage != Stage::Foot {
+            continue;
+        }
+        let p = place(
+            page,
+            look.spacing,
+            &Room {
+                height: room.height - 48.0,
+                ..room
+            },
+        );
+        let strip = p.strip.unwrap();
+        assert_eq!(strip.line, 0.0);
+        assert_eq!(p.fill + strip.height, room.height - 48.0);
+        let center = Page {
+            covers: Covers::Wide,
+            stage: Stage::Center,
+            ..page.clone()
+        };
+        let p = place(&center, look.spacing, &room);
         assert!(
             p.fill + p.cells.row <= room.height - 48.0,
             "{}: {p:?}",
             look.choice.id
         );
     }
+}
+
+/// Only an app that puts buttons on both sides of Play on Home gets the sizes that go with them.
+#[test]
+fn a_stage_in_the_middle_is_as_before_without_buttons_beside_play() {
+    let looks = looks(Form::Phone);
+    let look = looks
+        .iter()
+        .find(|look| look.parts.home.stage == Stage::Center)
+        .unwrap();
+    let home = |width, height, beside| {
+        let room = Room {
+            width,
+            height,
+            beside,
+            ..Room::default()
+        };
+        place(&look.parts.home, look.spacing, &room)
+    };
+    let [phone, window] = [[370.0, 740.0], [1200.0, 720.0]].map(|[w, h]| home(w, h, false));
+    assert!(phone.below && window.below, "{phone:?}, {window:?}");
+    assert_eq!((phone.play, window.cells.columns), (96.0, 5));
+    let [phone, window] = [[370.0, 740.0], [1200.0, 720.0]].map(|[w, h]| home(w, h, true));
+    assert!(!phone.below && !window.below, "{phone:?}, {window:?}");
+    assert_eq!((phone.play, window.cells.columns), (88.0, 4));
 }
 
 #[test]
@@ -427,7 +500,14 @@ fn a_wide_picture_stands_beside_the_words_where_it_would_be_a_strip_over_them() 
 fn a_picture_is_never_a_strip() {
     each(|what, _, _, _, place| {
         let [width, height] = place.picture;
-        if place.order != Order::Center {
+        if place.order == Order::Foot {
+            assert_eq!(place.picture, [0.0; 2], "{what}: artwork fills the page");
+            let strip = place.strip.unwrap();
+            assert!(
+                (strip.cover * 1.5 - strip.high).abs() < 1.0,
+                "{what}: {strip:?}"
+            );
+        } else if place.order != Order::Center {
             assert!(width >= 40.0 && height >= 40.0, "{what}: {width}x{height}");
         }
     });
@@ -435,10 +515,12 @@ fn a_picture_is_never_a_strip() {
 
 #[test]
 fn in_a_low_half_large_letters_get_the_room_of_a_smaller_play() {
-    let looks = looks(Form::Phone);
-    let showcase = looks
-        .iter()
-        .find(|look| look.parts.home.stage == Stage::Center);
+    // A player's existing center recipe still gets the original round button.
+    let center = Page {
+        covers: Covers::Wide,
+        stage: Stage::Center,
+        ..Page::default()
+    };
     let play = |text| {
         let room = Room {
             width: 752.0,
@@ -447,7 +529,7 @@ fn in_a_low_half_large_letters_get_the_room_of_a_smaller_play() {
             part: Part::Stage,
             ..Room::default()
         };
-        place(&showcase.unwrap().parts.home, 1.0, &room).play
+        place(&center, 1.0, &room).play
     };
     assert_eq!([1.0, 1.3, 2.0].map(play), [80.0, 80.0, 60.0]);
 }
@@ -517,6 +599,8 @@ fn every_room_has_an_answer() {
                         game,
                         part,
                         tv: form == Form::Tv,
+                        over: if form == Form::Tv { 60.0 } else { 0.0 },
+                        beside: true,
                         ..Room::default()
                     };
                     let p = place(page, look.spacing, &room);
@@ -555,6 +639,37 @@ fn every_room_has_an_answer() {
                     assert!(!stands || p.fill <= high, "{at}");
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn foot_keeps_the_switch_with_the_games_and_handles_small_cover_sizes() {
+    let page = Page {
+        stage: Stage::Foot,
+        ..Page::default()
+    };
+    for cover in [0.25, 0.8, 1.0, 1.25] {
+        for &(_, width, height) in HALVES {
+            let room = Room {
+                width,
+                height,
+                cover,
+                part: Part::Games,
+                ..Room::default()
+            };
+            let strip = place(&page, 1.0, &room).strip.unwrap();
+            assert!(strip.line + strip.height <= height);
+            assert!(strip.lines >= 1 && strip.cover >= 48.0);
+            let stage = place(
+                &page,
+                1.0,
+                &Room {
+                    part: Part::Stage,
+                    ..room
+                },
+            );
+            assert_eq!(stage.fill, height);
         }
     }
 }

@@ -121,7 +121,7 @@ pub struct WorkAgentAction {
 }
 
 /// Shown instead of a picture, and on the Work page, while Work has no window.
-pub const NO_WINDOW_OPEN: &str = en("No window open in Work");
+pub const NO_WINDOW_OPEN: &str = en("No window open on the second desktop");
 
 /// A short message on an opaque surface of its own.
 fn show_note(
@@ -663,7 +663,7 @@ impl WorkToolbar {
             (
                 tr("Hand off control"),
                 tr(
-                    "Give up control of Work? Another approved device can take over while your apps keep running on the PC.",
+                    "Give up control of the second desktop? Another approved device can take over while your apps keep running on the PC.",
                 ),
                 tr("Hand off control"),
             )
@@ -671,7 +671,7 @@ impl WorkToolbar {
             (
                 tr("Continue here"),
                 tr(
-                    "Take control of Work on this device? The other device will stop sending input.",
+                    "Take control of the second desktop on this device? The other device will stop sending input.",
                 ),
                 tr("Continue here"),
             )
@@ -697,7 +697,7 @@ impl WorkToolbar {
     /// The toolbar over a single window until it is used: a small tab on the upper edge. It opens with a
     /// press, never by itself.
     fn show_arrow(&mut self, ui: &mut Ui, state: &WorkToolbarState, now: f64) {
-        let mut says = tr("Work toolbar").to_owned();
+        let mut says = tr("Second desktop toolbar").to_owned();
         let dot = running_now(state);
         if let Some((_, words)) = dot {
             says = format!("{says}\n{words}");
@@ -781,7 +781,7 @@ impl WorkToolbar {
                     Do::Reveal,
                     TOOLBAR_REVEAL_ID,
                     Mark::Icon(Icon::Down),
-                    tr("Work toolbar"),
+                    tr("Second desktop toolbar"),
                 )
             }),
             Part::Button(release_button(&release)),
@@ -896,7 +896,7 @@ impl WorkToolbar {
                 )
             }),
             Part::Button(Button {
-                hint: Some(tr("Leaves Work running on the PC.")),
+                hint: Some(tr("Leaves the second desktop running on the PC.")),
                 words_to: step::LEAVE,
                 ..Button::new(
                     Do::Disconnect,
@@ -908,7 +908,7 @@ impl WorkToolbar {
         ];
         if state.can_control {
             leave.push(Part::Button(Button {
-                hint: Some(tr("Ends Work and discards unsaved changes.")),
+                hint: Some(tr("Ends the second desktop and discards unsaved changes.")),
                 tone: Tone::Danger,
                 words_to: step::LEAVE,
                 stays_to: step::END,
@@ -916,7 +916,7 @@ impl WorkToolbar {
                     Do::End,
                     TOOLBAR_END_ID,
                     Mark::Icon(Icon::Power),
-                    tr("End Work"),
+                    tr("End second desktop"),
                 )
             }));
         }
@@ -1057,7 +1057,7 @@ impl WorkToolbar {
                 Do::Restart,
                 TOOLBAR_RESTART_ID,
                 Icon::Refresh,
-                tr("Restart Work"),
+                tr("Restart second desktop"),
             );
         }
         if self.pinned {
@@ -1066,7 +1066,7 @@ impl WorkToolbar {
             plain(Do::Pin, TOOLBAR_PIN_ID, Icon::Lock, tr("Pin"));
         }
         if missing(Do::End) {
-            plain(Do::End, TOOLBAR_END_ID, Icon::Power, tr("End Work"));
+            plain(Do::End, TOOLBAR_END_ID, Icon::Power, tr("End second desktop"));
         }
         entries
     }
@@ -1914,7 +1914,7 @@ mod agent_hud_tests {
             theme::apply(&ctx);
             theme::set_over_video(&ctx, true);
 
-            let make_active = |origin: WorkAgentOrigin, summary: &str| WorkToolbarState {
+            let make_active = |origin: WorkAgentOrigin, tool: &str| WorkToolbarState {
                 agent_hud: Some(WorkAgentHud {
                     origin,
                     snapshot: AgentHudSnapshot {
@@ -1926,8 +1926,8 @@ mod agent_hud_tests {
                         cooldown_remaining_ms: 0,
                         recent_actions: vec![AgentActionEntry {
                             timestamp_ms: 2000,
-                            tool: "mouse_click".to_owned(),
-                            summary: summary.to_owned(),
+                            tool: tool.to_owned(),
+                            summary: "private details".to_owned(),
                             outcome: AgentActionOutcome::Allowed,
                         }],
                     },
@@ -1935,8 +1935,8 @@ mod agent_hud_tests {
                 ..WorkToolbarState::default()
             };
 
-            let local_state = make_active(WorkAgentOrigin::Local, "local-only-feed-entry");
-            let remote_state = make_active(WorkAgentOrigin::Remote, "remote-only-feed-entry");
+            let local_state = make_active(WorkAgentOrigin::Local, "keyboard_type");
+            let remote_state = make_active(WorkAgentOrigin::Remote, "screen_capture");
             let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1280.0, 720.0));
             let mut toolbar = WorkToolbar::default();
 
@@ -2014,7 +2014,7 @@ mod agent_hud_tests {
             assert!(toolbar.agent_feed_open());
             assert!(toolbar.agent_feed_open_for(WorkAgentOrigin::Local));
             assert!(!toolbar.agent_feed_open_for(WorkAgentOrigin::Remote));
-            assert!(shapes_contain_text(&local_shapes, "local-only-feed-entry"));
+            assert!(shapes_contain_text(&local_shapes, "Typed text"));
 
             // Switch projected origin to Remote: Local's open feed MUST NOT carry over!
             let remote_shapes = pump(&mut toolbar, &remote_state, 0.20, Vec::new());
@@ -2025,13 +2025,10 @@ mod agent_hud_tests {
             assert!(toolbar.agent_feed_open_for(WorkAgentOrigin::Local));
             assert!(!toolbar.agent_feed_open_for(WorkAgentOrigin::Remote));
             assert!(
-                !shapes_contain_text(&remote_shapes, "remote-only-feed-entry"),
+                !shapes_contain_text(&remote_shapes, "Looked at the screen"),
                 "Remote feed entries must NOT render while Remote feed is closed"
             );
-            assert!(!shapes_contain_text(
-                &remote_shapes,
-                "local-only-feed-entry"
-            ));
+            assert!(!shapes_contain_text(&remote_shapes, "Typed text"));
 
             // Opening Remote's feed toggles only Remote and renders Remote entries.
             let remote_toggle_pos = ctx
@@ -2075,8 +2072,12 @@ mod agent_hud_tests {
             assert!(toolbar.agent_feed_open_for(WorkAgentOrigin::Remote));
             assert!(shapes_contain_text(
                 &remote_open_shapes,
-                "remote-only-feed-entry"
+                "Looked at the screen"
             ));
+
+            assert!(!shapes_contain_text(&remote_open_shapes, "Typed text"));
+            assert!(!shapes_contain_text(&remote_open_shapes, "private details"));
+            assert!(!shapes_contain_text(&local_shapes, "private details"));
 
             // reset_for_attachment clears both origins cleanly.
             toolbar.reset_for_attachment();

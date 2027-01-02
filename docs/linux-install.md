@@ -67,7 +67,7 @@ with `passwd` first.
 ~/.local/bin/rubylight-home remove  # remove Rubylight; settings and pairings stay
 ```
 
-A private Work desktop needs `openbox` and `Xvfb`, which SteamOS doesn't have.
+A private second desktop needs `openbox` and `Xvfb`, which SteamOS doesn't have.
 
 ## Decky Loader plugin
 
@@ -112,7 +112,7 @@ installation, check `loginctl session-status` from the local desktop. With an ac
 and the system package installed, reload just these devices without signing out:
 
 ```sh
-sudo modprobe -a uinput uhid && sudo udevadm control --reload && sudo udevadm trigger --settle --action=add --name-match=uinput --name-match=uhid
+sudo modprobe -a uinput uhid && sudo udevadm control --reload && sudo udevadm trigger --action=add --name-match=uinput --name-match=uhid && sudo udevadm settle --timeout=10
 ```
 
 ### If the first connection fails
@@ -201,9 +201,7 @@ also run `loginctl disable-linger`.
 - For the optional pairing PIN prompt, install SDL 3.2 or newer
   (`libSDL3.so.0`, package `libsdl3-0` on Debian 13 or `sdl3` on Arch).
   The web console also handles pairing without SDL.
-- Use `rubylight-mcp --version` to check the packaged command. Configure a
-  local assistant to run `rubylight-mcp --troubleshoot --target host` for
-  troubleshooting, or see [computer use](linux-mcp.md) for desktop access.
+- Use `rubylight-mcp --version` to check the packaged command. See [AI assistant](ai-troubleshooting.md) for setup and [Linux desktop requirements](linux-mcp.md) for screen control.
   The package does not start an MCP server automatically.
 - Native X11 capture requires a local TrueColor desktop with RandR, Damage
   and MIT-SHM 1.2. Cursor capture uses XFixes and XInput 2. Window capture
@@ -213,12 +211,12 @@ also run `loginctl disable-linger`.
   `/usr/share/rubylight/gnome/README.md`. The package leaves the optional
   extension outside GNOME Shell's search path until you install it yourself.
 - Install `rtkit` to let media threads request real-time scheduling.
-- For a private Work desktop, install `bubblewrap` and `openbox`, plus
+- For a private second desktop, install `bubblewrap` and `openbox`, plus
   `xvfb` and `dbus-daemon` on Debian or Ubuntu, or `xorg-server-xvfb` and
   `dbus` on Arch. With Xwayland 23.1 or later (`xwayland`, or `xorg-xwayland` on Arch)
-  the graphics card draws the desktop. Work needs unprivileged user namespaces and a current
+  the graphics card draws the desktop. The second desktop needs unprivileged user namespaces and a current
   distro package of Bubblewrap with `--bind-fd` and `--ro-bind-fd`.
-  Install `xterm` for the terminal. Work audio needs PipeWire,
+  Install `xterm` for the terminal. Second desktop audio needs PipeWire,
   `pipewire-pulse` and WirePlumber.
 - For private game sessions install Gamescope, libei and Xwayland where
   available (`gamescope`, `libei` and `xorg-xwayland` on Arch).

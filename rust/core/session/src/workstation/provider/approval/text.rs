@@ -6,17 +6,22 @@
 
 use crate::workstation::{AccessPath, access::Grant};
 
+pub(super) fn safe_label(name: &str) -> bool {
+    butterpollo_crypto::pairing::validate_device_name(name).is_ok()
+        && name.trim() == name
+        && !name.chars().any(is_invisible)
+}
+
 /// Keep the question and network path outside the untrusted plain-text
 /// device label. A viewer can see only the presenter's current selection.
 pub(super) fn describe(prompt: &super::super::LocalPrompt<'_>) -> Option<(String, String)> {
     let name = prompt.device_name;
-    butterpollo_crypto::pairing::validate_device_name(name).ok()?;
-    if name.trim() != name || name.chars().any(is_invisible) {
+    if !safe_label(name) {
         return None;
     }
     let question = match (prompt.resuming, prompt.handoff, prompt.viewer) {
-        (false, false, false) => "Start a new Work session?",
-        (true, false, false) => "Resume this Work session?",
+        (false, false, false) => "Start a new second desktop session?",
+        (true, false, false) => "Resume this second desktop session?",
         (false, true, false) => "Switch control to this device?",
         (false, false, true) => "Share the current view with this device?",
         _ => return None,
@@ -36,12 +41,14 @@ pub(super) fn describe(prompt: &super::super::LocalPrompt<'_>) -> Option<(String
         if *prompt.grant != expected {
             return None;
         }
-        body.push_str("This device can see the shared view only and cannot control Work.");
+        body.push_str(
+            "This device can see the shared view only and cannot control the second desktop.",
+        );
     } else {
         if prompt.handoff {
             body.push_str("The other device will lose control. ");
         }
-        body.push_str("This device can view and control Work.");
+        body.push_str("This device can view and control the second desktop.");
         let rights = additional_rights(*prompt.grant)?;
         if !rights.is_empty() {
             body.push_str("\n\nOther saved permissions include ");
@@ -59,6 +66,7 @@ fn additional_rights(grant: Grant) -> Option<Vec<&'static str>> {
         control: true,
         require_approval: true,
         wan,
+        whole_desktop,
         terminal,
         clipboard_read,
         clipboard_write,
@@ -79,6 +87,7 @@ fn additional_rights(grant: Grant) -> Option<Vec<&'static str>> {
     Some(
         [
             (wan, "Internet access"),
+            (whole_desktop, "whole desktop"),
             (terminal, "terminal"),
             (clipboard_read, "reading the clipboard"),
             (clipboard_write, "writing to the clipboard"),
@@ -192,8 +201,8 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(laptop.0, "Start a new Work session?");
-        assert_eq!(resume.0, "Resume this Work session?");
+        assert_eq!(laptop.0, "Start a new second desktop session?");
+        assert_eq!(resume.0, "Resume this second desktop session?");
         assert!(handoff.0.starts_with("Switch control"));
         assert!(viewer.0.starts_with("Share"));
         assert!(handoff.1.contains("The other device will lose control."));
@@ -213,6 +222,7 @@ mod tests {
     #[test]
     fn all_additional_rights_are_listed_as_permissions() {
         let all = Grant {
+            whole_desktop: true,
             wan: true,
             terminal: true,
             clipboard_read: true,
@@ -232,6 +242,7 @@ mod tests {
         let long = "é".repeat(MAX_LABEL_CHARS);
         let (_, body) = shown(&long, false, true, false, AccessPath::Wan, &all).unwrap();
         for term in [
+            "whole desktop",
             "Internet access",
             "terminal",
             "reading the clipboard",
@@ -251,7 +262,7 @@ mod tests {
         }
         assert!(body.contains("saved permissions"));
         assert!(!body.contains("active"));
-        assert!(body.chars().count() <= 500);
+        assert!(body.chars().count() <= 520);
         let minimal = shown("Laptop", false, false, false, AccessPath::Lan, &grant()).unwrap();
         assert!(!minimal.1.contains("saved permissions"));
     }

@@ -36,7 +36,7 @@ pub use audience::AudienceMember;
 use super::{
     AccessPath, ActionId, ActionKind, Attachment, Effects, IsolationEvidence, IsolationLoss,
     LockPolicy, LockResult, Permissions, Phase, PresentationId, Refusal, Role, SessionIdentity,
-    Workstation,
+    VerifiedIsolation, Workstation,
     access::{ControllerAccess, Outcome},
     child::{ChildProvider, ChildWorker},
     presentation::{
@@ -319,6 +319,13 @@ pub struct Coordinator<P: WorkstationProvider> {
     last_sequence: u64,
     pending_cleanup: Option<PendingCleanup>,
     start_access: Option<(super::AttachmentId, ControllerAccess)>,
+    // Browser takeover uses the issuer's grant, never its right to control the shell.
+    browser_owner: Option<super::AttachmentId>,
+    desktop_press_refused: Option<super::AttachmentId>,
+    pub(super) video_limits: Option<(
+        super::AttachmentId,
+        rubylight_native_api::workstation::VideoLimits,
+    )>,
     controller: Option<(super::AttachmentId, std::sync::Weak<()>)>,
     // Bounded full-verification fence for the Work playback fast path. Every
     // mutation that can revoke, detach, stop media or lose isolation
@@ -468,6 +475,47 @@ impl<P: WorkstationProvider> Coordinator<P> {
         (*id == publisher.id && access.current()).then(|| access.device_key())
     }
 
+    /// Only the controller admitted with this exact live device grant. A desktop
+    /// image or a browser invitation alone conveys no right to control the shell.
+    pub(super) fn whole_desktop_input(&self, owner: &Attachment) -> bool {
+        self.desktop_presentation_verified
+            && self.presentation_target() == Some(super::PresentationTarget::Desktop)
+            && owner.role == Role::Control
+            && self.browser_owner != Some(owner.id)
+            && self.start_access.as_ref().is_some_and(|(id, access)| {
+                *id == owner.id && access.grant.whole_desktop && access.current()
+            })
+            && self
+                .workstation()
+                .is_some_and(|ws| ws.validate_attachment(owner).is_ok())
+    }
+
+    pub(super) fn note_desktop_refusal(&mut self, owner: &Attachment) {
+        if self.presentation_target() == Some(super::PresentationTarget::Desktop)
+            && !self.whole_desktop_input(owner)
+        {
+            self.desktop_press_refused = Some(owner.id);
+        }
+    }
+
+    /// The notice belongs only to the same active visit, even after a handoff.
+    pub fn desktop_press_refused(&self, owner: &Attachment) -> bool {
+        self.desktop_press_refused == Some(owner.id)
+            && self.presentation_target() == Some(super::PresentationTarget::Desktop)
+            && self.controller_key(owner).is_some()
+            && self
+                .workstation()
+                .is_some_and(|ws| ws.validate_attachment(owner).is_ok())
+    }
+
+    pub fn video_limits(
+        &self,
+        owner: &Attachment,
+    ) -> Option<rubylight_native_api::workstation::VideoLimits> {
+        let (id, limits) = self.video_limits?;
+        (owner.id == id && self.controller_key(owner).is_some()).then_some(limits)
+    }
+
     /// The window ends with the grant this controller came in with, and has its profile.
     fn follow_grant<S: WindowSource>(&self, publisher: &Attachment, feed: &mut Feed<S>) {
         if let Some((id, access)) = &self.start_access
@@ -502,6 +550,9 @@ impl<P: WorkstationProvider> Coordinator<P> {
             last_sequence: 0,
             pending_cleanup: None,
             start_access: None,
+            browser_owner: None,
+            desktop_press_refused: None,
+            video_limits: None,
             controller: None,
             playback_gate: butterpollo_media_policy::workstation::playback::PlaybackGate::new(
                 std::time::Instant::now(),
@@ -598,6 +649,10 @@ impl<P: WorkstationProvider> Coordinator<P> {
             .switch_presentation(controller, target, viewer_decision)
             .map_err(CoordinatorError::Policy)?;
         self.sync_phase_from_policy();
+        if prior_target != Some(target) {
+            self.desktop_press_refused = None;
+            self.video_limits = None;
+        }
         // Cancel any in-progress viewer approval started under the previous presentation
         // only on an actual transition into Desktop (never on a Desktop -> Desktop no-op).
         if prior_target != Some(super::PresentationTarget::Desktop)
@@ -689,6 +744,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
             self.revoke(&device_id)?;
             return Err(CoordinatorError::NotAuthenticated);
         }
+        self.browser_owner = Some(live.attachment.id);
         self.start_access = Some((live.attachment.id, access));
         Ok(live)
     }
@@ -1062,6 +1118,33 @@ impl<P: WorkstationProvider> Coordinator<P> {
         )
     }
 
+    /// The host has matched this exact holder to an offline browser visit.
+    /// Its issuer is also the destination, unlike an ordinary paired handoff.
+    /// Reserve the same approval, fencing and fresh-attachment path.
+    pub fn begin_reclaim_from_browser(
+        &mut self,
+        current: &Attachment,
+        device: DeviceSession,
+        access: ControllerAccess,
+    ) -> Result<StartAttempt, CoordinatorError> {
+        if current.device != device.device
+            || !self
+                .start_access
+                .as_ref()
+                .is_some_and(|(id, original)| *id == current.id && original.same_grant(&access))
+        {
+            return Err(CoordinatorError::NotAuthenticated);
+        }
+        self.reserve_member(
+            Some(current),
+            device,
+            access,
+            current.presentation,
+            Role::Control,
+            true,
+        )
+    }
+
     fn reserve_member(
         &mut self,
         current: Option<&Attachment>,
@@ -1094,7 +1177,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
                 .validate_attachment(owner)
                 .map_err(CoordinatorError::Policy)?;
             if owner.role != Role::Control
-                || owner.device == device.device
+                || (owner.device == device.device) != browser
                 || self.start_access.as_ref().map(|(id, _)| *id) != Some(owner.id)
             {
                 return Err(CoordinatorError::Policy(Refusal::NotPermitted));
@@ -1415,6 +1498,9 @@ impl<P: WorkstationProvider> Coordinator<P> {
                     }
                 }
             };
+            if matches!(pending.admission, Admission::Resume { browser: true, .. }) {
+                self.browser_owner = Some(live.attachment.id);
+            }
             self.start_access = Some((live.attachment.id, expected));
             return Ok(live);
         }
@@ -1449,6 +1535,74 @@ impl<P: WorkstationProvider> Coordinator<P> {
         self.initialize_checked(attempt, || true)
     }
 
+    /// The session that the local check has just opened and left open becomes this one, with
+    /// nobody connected. A device continues it with its own grant, as after everybody has left.
+    /// A failure ends the session, as with every start.
+    pub fn take_over(
+        &mut self,
+        generation: u64,
+        lock_policy: LockPolicy,
+    ) -> Result<(), CoordinatorError> {
+        self.ensure_clean()?;
+        if self.phase != CoordinatorPhase::Idle || generation < self.next_generation {
+            return Err(CoordinatorError::Busy);
+        }
+        self.next_generation = generation.checked_add(1).ok_or(CoordinatorError::Busy)?;
+        let (session, evidence, verified) = self.open_proven(&ProviderStart {
+            generation,
+            device: String::new(),
+            role: Role::Control,
+            presentation: PresentationId::new(),
+        })?;
+        let mut policy = Workstation::start(verified, lock_policy);
+        policy.generation = generation;
+        // This generation has never admitted a device. If the empty desktop
+        // can't detach, close it before publishing any authority over it.
+        let effects = policy.detach();
+        let detached = self.provider.get().apply_effects(generation, effects);
+        if let Err(error) = detached {
+            return Err(self.close_start(generation, CoordinatorError::CleanupFailed(error)));
+        }
+        self.provider_session = Some(session);
+        self.policy = Some(policy);
+        self.last_evidence = Some(evidence);
+        self.phase = CoordinatorPhase::Detached;
+        Ok(())
+    }
+
+    /// The provider's session, once it has proven itself and its isolation.
+    fn open_proven(
+        &mut self,
+        start: &ProviderStart,
+    ) -> Result<(ProviderSession, IsolationEvidence, VerifiedIsolation), CoordinatorError> {
+        let generation = start.generation;
+        let session = self.provider.get().initialize(start);
+        let session = match session {
+            Ok(session) => session,
+            Err(error) => {
+                return Err(self.unwind_start(generation, CoordinatorError::Provider(error)));
+            }
+        };
+        if session.generation != generation {
+            return Err(self.unwind_start(generation, CoordinatorError::InvalidProviderSession));
+        }
+
+        let evidence = self.provider.get().observe(&session);
+        let evidence = match evidence {
+            Ok(evidence) => evidence,
+            Err(error) => {
+                return Err(self.unwind_start(generation, CoordinatorError::Provider(error)));
+            }
+        };
+        if evidence.session.target != session.identity {
+            return Err(self.unwind_start(generation, CoordinatorError::InvalidProviderIdentity));
+        }
+        match evidence.verify() {
+            Ok(verified) => Ok((session, evidence, verified)),
+            Err(loss) => Err(self.unwind_start(generation, CoordinatorError::Isolation(loss))),
+        }
+    }
+
     fn initialize_checked(
         &mut self,
         attempt: StartAttempt,
@@ -1473,40 +1627,12 @@ impl<P: WorkstationProvider> Coordinator<P> {
         }
         let generation = starting.attempt.generation;
         let request = starting.request;
-        let provider_start = ProviderStart {
+        let (session, _, verified) = self.open_proven(&ProviderStart {
             generation,
             device: request.device.device.clone(),
             role: request.role,
             presentation: request.presentation,
-        };
-
-        let session = self.provider.get().initialize(&provider_start);
-        let session = match session {
-            Ok(session) => session,
-            Err(error) => {
-                return Err(self.unwind_start(generation, CoordinatorError::Provider(error)));
-            }
-        };
-        if session.generation != generation {
-            return Err(self.unwind_start(generation, CoordinatorError::InvalidProviderSession));
-        }
-
-        let evidence = self.provider.get().observe(&session);
-        let evidence = match evidence {
-            Ok(evidence) => evidence,
-            Err(error) => {
-                return Err(self.unwind_start(generation, CoordinatorError::Provider(error)));
-            }
-        };
-        if evidence.session.target != session.identity {
-            return Err(self.unwind_start(generation, CoordinatorError::InvalidProviderIdentity));
-        }
-        let verified = match evidence.verify() {
-            Ok(verified) => verified,
-            Err(loss) => {
-                return Err(self.unwind_start(generation, CoordinatorError::Isolation(loss)));
-            }
-        };
+        })?;
 
         if !current() {
             return Err(self.unwind_start(generation, CoordinatorError::NotAuthenticated));
@@ -2619,6 +2745,10 @@ impl<P: WorkstationProvider> Coordinator<P> {
             self.phase = CoordinatorPhase::Blocked;
             return CoordinatorError::CleanupFailed(cleanup_error);
         }
+        self.close_start(generation, error)
+    }
+
+    fn close_start(&mut self, generation: u64, error: CoordinatorError) -> CoordinatorError {
         let ended = self.provider.get().shutdown(generation);
         match ended {
             Ok(()) => {
@@ -3045,6 +3175,79 @@ mod tests {
         assert!(!current());
         assert!(device.access().current());
         assert!(!current());
+    }
+
+    #[test]
+    fn desktop_permission_notice_is_scoped_to_the_current_controller_and_view() {
+        use crate::workstation::PresentationTarget;
+        let device = Paired::new(false);
+        let mut host = Coordinator::new(FakeProvider::new());
+        let pending = device.reserve(&mut host);
+        let owner = host
+            .complete_paired_start(pending, None, || {
+                Some((signed_in("laptop"), device.access()))
+            })
+            .unwrap()
+            .attachment;
+        host.set_desktop_presentation_verified(true);
+        host.switch_presentation(&owner, PresentationTarget::Desktop, None)
+            .unwrap();
+        assert!(!host.whole_desktop_input(&owner));
+        assert!(!host.desktop_press_refused(&owner));
+        host.note_desktop_refusal(&owner);
+        assert!(host.desktop_press_refused(&owner));
+        host.switch_presentation(&owner, PresentationTarget::Apps, None)
+            .unwrap();
+        host.switch_presentation(&owner, PresentationTarget::Desktop, None)
+            .unwrap();
+        assert!(!host.desktop_press_refused(&owner));
+    }
+
+    #[test]
+    fn whole_desktop_needs_the_live_paired_controller_and_desktop_presentation() {
+        use crate::workstation::{PresentationTarget, access::Update};
+        let device = Paired::new(false);
+        let clients = std::slice::from_ref(&device.client);
+        let snapshot = device.access.snapshot(clients).unwrap();
+        let mut grant = snapshot.devices[0].grant;
+        grant.whole_desktop = true;
+        device
+            .access
+            .update(
+                clients,
+                Update::Grant {
+                    expected_revision: snapshot.revision,
+                    id: snapshot.devices[0].id.clone(),
+                    grant,
+                },
+            )
+            .unwrap();
+        let mut host = Coordinator::new(FakeProvider::new());
+        let pending = device.reserve(&mut host);
+        let owner = host
+            .complete_paired_start(pending, None, || {
+                Some((signed_in("laptop"), device.access()))
+            })
+            .unwrap()
+            .attachment;
+        assert!(!host.whole_desktop_input(&owner));
+        host.set_desktop_presentation_verified(true);
+        host.switch_presentation(&owner, PresentationTarget::Desktop, None)
+            .unwrap();
+        assert!(host.whole_desktop_input(&owner));
+        host.note_desktop_refusal(&owner);
+        assert!(!host.desktop_press_refused(&owner));
+        host.browser_owner = Some(owner.id);
+        assert!(!host.whole_desktop_input(&owner));
+        host.browser_owner = None;
+        let mut viewer = owner.clone();
+        viewer.role = Role::Viewer;
+        assert!(!host.whole_desktop_input(&viewer));
+        let queued = host.queue(&owner, ActionKind::Input).unwrap();
+        device.save(false);
+        assert!(!host.whole_desktop_input(&owner));
+        assert!(host.dispatch(queued).is_err());
+        assert!(host.provider().applied.last().unwrap().1.release_input);
     }
 
     #[test]
@@ -4344,6 +4547,54 @@ mod tests {
                 .is_err()
         );
         assert!(c.workstation().unwrap().validate_attachment(&owner).is_ok());
+    }
+
+    #[test]
+    fn browser_reclaim_rotates_only_the_exact_holder_and_keeps_normal_self_handoff_closed() {
+        let device = Paired::new(false);
+        let mut host = Coordinator::new(FakeProvider::new());
+        let attempt = device.reserve(&mut host);
+        let owner = host
+            .complete_paired_start(attempt, None, || {
+                Some((signed_in("laptop"), device.access()))
+            })
+            .unwrap()
+            .attachment;
+        let browser = host
+            .replace_with_browser_controller(
+                &owner,
+                signed_in("laptop"),
+                device.access(),
+                presentation(),
+            )
+            .unwrap()
+            .attachment;
+        assert!(
+            host.begin_paired_handoff(
+                &browser,
+                signed_in("laptop"),
+                device.access(),
+                presentation()
+            )
+            .is_err()
+        );
+        assert!(
+            host.begin_reclaim_from_browser(&owner, signed_in("laptop"), device.access())
+                .is_err()
+        );
+        let attempt = host
+            .begin_reclaim_from_browser(&browser, signed_in("laptop"), device.access())
+            .unwrap();
+        let recovered = host
+            .complete_paired_start(attempt, None, || {
+                Some((signed_in("laptop"), device.access()))
+            })
+            .unwrap()
+            .attachment;
+        assert_ne!(browser.id, recovered.id);
+        assert_ne!(browser.input_generation, recovered.input_generation);
+        assert!(host.queue(&browser, ActionKind::Input).is_err());
+        assert!(host.queue(&recovered, ActionKind::Input).is_ok());
     }
 
     #[test]

@@ -1463,7 +1463,10 @@
     "curtain_warning": "Tüm monitörler örtülmedi. Bilgisayar ekranı görünebilir.",
     "curtain_unknown": "Örtü doğrulanamadı",
     "curtain_dismiss": "Perdeyi kaldır",
-    "curtain_end": "Perdeyi kaldırmak için yayını sonlandırın."
+    "curtain_end": "Perdeyi kaldırmak için yayını sonlandırın.",
+    "assistant_control": "Ekranı denetliyor",
+    "assistant_measurements": "Ölçümleri okuyor",
+    "assistant_end": "Bitir"
   },
   "support": {
     "bundle_desc": "Destek paketi, sorun giderme için ana bilgisayarın günlüklerini ve tanılama bilgilerini içerir; adresler, kullanıcı ve cihaz adları ve oyun adları işaretlerle değiştirilir.",
@@ -1534,5 +1537,10 @@
     "source": "Bu bilgisayar, cihazın bildirdiklerine göre ölçtü. Hiçbir yere bir şey gönderilmedi.",
     "promise": "Değişiklik, bir sonraki yayından itibaren {device} için bit hızını sınırlar. Birkaç akşam daha oynandıktan sonra Rubylight işe yarayıp yaramadığını denetler."
   },
-  "mcp_troubleshooting_enabled": "Bir yapay zekâ asistanının yayın sorunlarını bulmasına izin ver"
+  "mcp_troubleshooting_enabled": "Bir yapay zekâ asistanının yayın sorunlarını bulmasına izin ver",
+  "work_password": {
+    "title": "Windows parolanıza ihtiyaç duyuyor",
+    "text": "Rubylight bu bilgisayarda ikinci bir masaüstü açıyor. Windows parolanızı kendi penceresinde sorar.",
+    "button": "Parolayı gir"
+  }
 }

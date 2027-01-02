@@ -286,7 +286,8 @@ The Cargo slot count caps the Cargo stages at once: CPU threads per `-j 4`
 stage and memory above a 16 GB reserve per stage peak (7 GB of commit charge
 measured for a host stage on 2026-11-18), whichever is fewer (for example, 4 on
 a 16-thread / 64 GB desktop and 2 on a 16-thread / 32 GB laptop);
-`RUBYLIGHT_CARGO_SLOTS` overrides it. Cargo scales `-j` up to 16 as stages finish.
+`RUBYLIGHT_CARGO_SLOTS` overrides it. `RUBYLIGHT_FIRST_IN_LINE=1` puts a
+release's own check at the front of the line. Cargo scales `-j` up to 16 as stages finish.
 Set `RUBYLIGHT_CARGO_JOBS` to override it. Rust tests share the available CPU
 threads across active Cargo stages. Explicit `NEXTEST_TEST_THREADS` and
 `RUST_TEST_THREADS` settings take precedence.
@@ -379,17 +380,9 @@ For a snapshot run `python3 tools/ci.py wip/my-topic --json --no-wait`. Check `s
 
 #### What a pull request runs
 
-GitHub gives the whole account a fixed number of runners, few of them Macs, and serves whoever asks first. So a push to a pull request starts only Linux jobs, picked by the changed paths: the host's Linux build and tests, the check of its Windows code, the console, Nightjar's tests for Android and of all its Rust crates, its Linux and webOS builds, the tools and the website. A new push stops the run before it. The long jobs of all pull requests take turns on a few runners (`concurrency` groups named `pull-request-…`), which a release or a beta never shares.
+Pull requests start no automatic checks or builds on GitHub, so runners stay free for working branches, betas and releases. Contributors run local checks where they can and share what they tried (and skipped) in the pull request.
 
-The Windows and Mac jobs and Nightjar's Android build start with the label `full checks`, which only people with triage rights can set:
-
-```sh
-gh pr edit <number> --add-label "full checks"
-```
-
-The label counts once, for the commit the pull request has then. A later push stops those jobs and starts only the Linux ones. To check the new commit, remove the label and add it again. Read the diff first. Such a run has a read-only token and no secrets, like every run of a pull request.
-
-Local checks before a merge stay as they are ([validate a fixed commit](#validate-a-fixed-commit)), and `main` still runs everything.
+The maintainer reviews the diff and tests accepted changes together with the branch they are merged into. Local checks before a merge stay as they are ([validate a fixed commit](#validate-a-fixed-commit)), and `main` still runs everything.
 
 #### Wait for changes
 

@@ -154,3 +154,240 @@ impl BasicCache {
         self.entries.retain(|_, (_, of)| *of != owner);
     }
 }
+
+/// Why a console sign-in attempt failed (never carries user-entered text).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FailureReason {
+    InvalidCredentials,
+    LockedOut,
+    NotConfigured,
+    Flood,
+}
+
+impl FailureReason {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::InvalidCredentials => "invalid_credentials",
+            Self::LockedOut => "locked_out",
+            Self::NotConfigured => "not_configured",
+            Self::Flood => "flood",
+        }
+    }
+}
+
+/// A rate-limited log emission returned by [`FailedSignIns::record`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FailedLogEvent {
+    pub(crate) source: String,
+    pub(crate) reason: FailureReason,
+    pub(crate) count: u32,
+    pub(crate) suppressed: u32,
+    pub(crate) grouped: bool,
+}
+
+#[derive(Clone, Debug)]
+struct FailedEntry {
+    id: String,
+    key: std::net::IpAddr,
+    source: String,
+    reason: FailureReason,
+    count: u32,
+    first_at: u64,
+    last_at: u64,
+    last_logged_at: u64,
+    suppressed_logs: u32,
+}
+
+#[derive(Clone, Debug)]
+struct GroupedFailures {
+    count: u32,
+    first_at: u64,
+    last_at: u64,
+    last_logged_at: u64,
+    suppressed_logs: u32,
+}
+
+/// Minimized source label for failed sign-in rows and logs. Never returns a full IP address.
+pub(crate) fn mask_peer(peer: std::net::IpAddr) -> String {
+    match peer.to_canonical() {
+        ip if ip.is_loopback() => "loopback".into(),
+        std::net::IpAddr::V4(v4) => {
+            let [a, b, c, _] = v4.octets();
+            format!("{a}.{b}.{c}.x")
+        }
+        std::net::IpAddr::V6(v6) => {
+            let [s0, s1, s2, s3, ..] = v6.segments();
+            format!("{s0:x}:{s1:x}:{s2:x}:{s3:x}::/64")
+        }
+    }
+}
+
+fn failure_id(source: &str, reason: FailureReason) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(source.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(reason.as_str().as_bytes());
+    let digest = hasher.finalize();
+    format!("f-{}", hex::encode(&digest[..6]))
+}
+
+/// Bounded in-memory log of recent failed console sign-in attempts. Groups
+/// repeated failures from the same minimized source, folds overflow sources
+/// into one grouped flood row, rate-limits log emissions, and never stores
+/// usernames, passwords, User-Agents or full IP addresses.
+#[derive(Default)]
+pub(crate) struct FailedSignIns {
+    entries: Vec<FailedEntry>,
+    grouped: Option<GroupedFailures>,
+}
+
+pub(super) static FAILED_SIGN_INS: std::sync::LazyLock<std::sync::Mutex<FailedSignIns>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(FailedSignIns::default()));
+
+impl FailedSignIns {
+    pub(crate) const MAX_ENTRIES: usize = 20;
+    pub(crate) const RETENTION_SECS: u64 = 24 * 60 * 60;
+    pub(crate) const LOG_INTERVAL_SECS: u64 = 60;
+    const GROUPED_ID: &'static str = "f-grouped";
+    const GROUPED_SOURCE: &'static str = "Multiple addresses";
+
+    fn prune(&mut self, now: u64) {
+        self.entries
+            .retain(|entry| now.saturating_sub(entry.last_at) < Self::RETENTION_SECS);
+        if self
+            .grouped
+            .as_ref()
+            .is_some_and(|g| now.saturating_sub(g.last_at) >= Self::RETENTION_SECS)
+        {
+            self.grouped = None;
+        }
+    }
+
+    /// Record one failed sign-in attempt, returning a log event when one is due.
+    pub(crate) fn record(
+        &mut self,
+        peer: std::net::IpAddr,
+        reason: FailureReason,
+        now: u64,
+    ) -> Option<FailedLogEvent> {
+        self.prune(now);
+        let key = SignIns::key(peer);
+        if let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|entry| entry.key == key && entry.reason == reason)
+        {
+            entry.count = entry.count.saturating_add(1);
+            entry.last_at = now.max(entry.last_at);
+            if now.saturating_sub(entry.last_logged_at) >= Self::LOG_INTERVAL_SECS {
+                let suppressed = std::mem::take(&mut entry.suppressed_logs);
+                entry.last_logged_at = now;
+                return Some(FailedLogEvent {
+                    source: entry.source.clone(),
+                    reason: entry.reason,
+                    count: entry.count,
+                    suppressed,
+                    grouped: false,
+                });
+            }
+            entry.suppressed_logs = entry.suppressed_logs.saturating_add(1);
+            return None;
+        }
+        if self.entries.len() < Self::MAX_ENTRIES {
+            let source = mask_peer(key);
+            let id = failure_id(&source, reason);
+            self.entries.push(FailedEntry {
+                id,
+                key,
+                source: source.clone(),
+                reason,
+                count: 1,
+                first_at: now,
+                last_at: now,
+                last_logged_at: now,
+                suppressed_logs: 0,
+            });
+            return Some(FailedLogEvent {
+                source,
+                reason,
+                count: 1,
+                suppressed: 0,
+                grouped: false,
+            });
+        }
+        match &mut self.grouped {
+            Some(grouped) => {
+                grouped.count = grouped.count.saturating_add(1);
+                grouped.last_at = now.max(grouped.last_at);
+                if now.saturating_sub(grouped.last_logged_at) >= Self::LOG_INTERVAL_SECS {
+                    let suppressed = std::mem::take(&mut grouped.suppressed_logs);
+                    grouped.last_logged_at = now;
+                    return Some(FailedLogEvent {
+                        source: Self::GROUPED_SOURCE.into(),
+                        reason: FailureReason::Flood,
+                        count: grouped.count,
+                        suppressed,
+                        grouped: true,
+                    });
+                }
+                grouped.suppressed_logs = grouped.suppressed_logs.saturating_add(1);
+                None
+            }
+            None => {
+                self.grouped = Some(GroupedFailures {
+                    count: 1,
+                    first_at: now,
+                    last_at: now,
+                    last_logged_at: now,
+                    suppressed_logs: 0,
+                });
+                Some(FailedLogEvent {
+                    source: Self::GROUPED_SOURCE.into(),
+                    reason: FailureReason::Flood,
+                    count: 1,
+                    suppressed: 0,
+                    grouped: true,
+                })
+            }
+        }
+    }
+
+    /// Bounded, newest-first snapshot for `GET /api/auth/sessions`.
+    pub(crate) fn snapshot(&mut self, now: u64) -> Vec<serde_json::Value> {
+        self.prune(now);
+        let mut rows: Vec<(u64, serde_json::Value)> = self
+            .entries
+            .iter()
+            .map(|entry| {
+                (
+                    entry.last_at,
+                    serde_json::json!({
+                        "id": entry.id,
+                        "source": entry.source,
+                        "count": entry.count,
+                        "first_at": entry.first_at,
+                        "last_at": entry.last_at,
+                        "reason": entry.reason.as_str(),
+                        "grouped": false,
+                    }),
+                )
+            })
+            .collect();
+        if let Some(grouped) = &self.grouped {
+            rows.push((
+                grouped.last_at,
+                serde_json::json!({
+                    "id": Self::GROUPED_ID,
+                    "source": Self::GROUPED_SOURCE,
+                    "count": grouped.count,
+                    "first_at": grouped.first_at,
+                    "last_at": grouped.last_at,
+                    "reason": FailureReason::Flood.as_str(),
+                    "grouped": true,
+                }),
+            ));
+        }
+        rows.sort_by_key(|(last_at, _)| std::cmp::Reverse(*last_at));
+        rows.into_iter().map(|(_, row)| row).collect()
+    }
+}

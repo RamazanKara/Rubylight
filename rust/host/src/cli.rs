@@ -50,6 +50,10 @@ pub struct Args {
     pub quick_suspend_watch: Option<u32>,
     #[arg(long, hide = true)]
     pub crash_reporter: bool,
+    /// One notification-area popup, with the signed-in user's rights.
+    #[cfg(windows)]
+    #[arg(long, hide = true, exclusive = true)]
+    tray_menu: bool,
     /// Two windowed games in the signed-in user's app job. No profile or server.
     #[cfg(windows)]
     #[arg(long, hide = true, exclusive = true)]
@@ -133,6 +137,14 @@ pub struct Args {
     pub restore_nucleus_at_console: bool,
     #[arg(long, hide = true)]
     pub virtual_display_installed: bool,
+    /// The uninstaller's task: put back what Work changed in Windows (service_tasks.rs).
+    #[cfg(windows)]
+    #[arg(long, hide = true, requires = "config_dir")]
+    pub put_windows_back: bool,
+    /// Replay one recovery journal without starting the streaming host.
+    #[cfg(windows)]
+    #[arg(long, hide = true, requires = "config_dir", value_enum)]
+    pub restore_audio_on_removal: Option<service_tasks::AudioRecovery>,
     /// Directory for host-side timing records (overrides `BUTTERPOLLO_TIMING_RECORD`
     /// when started through an elevation wrapper that drops caller env vars).
     #[arg(long, hide = true)]
@@ -144,7 +156,7 @@ pub struct Args {
     /// Enable the local MCP bridge (disabled by default).
     #[arg(long)]
     pub enable_mcp_bridge: bool,
-    /// Allow MCP computer-use control actions without requiring `mcp_computer_use_enabled = true`.
+    /// Allow MCP computer-use control actions without requiring `mcp_allow_requests = true`.
     #[arg(long)]
     pub mcp_allow_control: bool,
     /// Enable the MCP developer diagnostics profile (`dev_*` operations; off by default).
@@ -174,6 +186,15 @@ pub fn run() -> Result<()> {
         return result;
     }
     let args = Args::parse();
+    #[cfg(windows)]
+    if let (Some(kind), Some(profile)) = (args.restore_audio_on_removal, &args.config_dir) {
+        butterpollo_win_io::service::restrict_recovery_dll_search()?;
+        std::process::exit(kind.restore(profile));
+    }
+    #[cfg(windows)]
+    if args.tray_menu {
+        std::process::exit(butterpollo_win_io::tray::run_menu()? as i32);
+    }
     if args.check_private_networks {
         return butterpollo_stream::internet_play::check_libraries()
             .map_err(|provider| anyhow::anyhow!("Could not load {provider}"));
@@ -232,6 +253,10 @@ pub fn run() -> Result<()> {
     }
     if let (true, Some(profile)) = (args.restore_nucleus_at_console, &args.config_dir) {
         std::process::exit(service_tasks::restore_nucleus_exit_code(profile));
+    }
+    #[cfg(windows)]
+    if let (true, Some(profile)) = (args.put_windows_back, &args.config_dir) {
+        std::process::exit(service_tasks::put_windows_back_exit_code(profile));
     }
     if args.virtual_display_installed {
         std::process::exit(service_tasks::virtual_display_installed_exit_code());
@@ -439,6 +464,18 @@ fn smoke(args: &Args) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn tray_menu_is_a_standalone_helper() {
+        use clap::Parser;
+        assert!(
+            super::Args::try_parse_from(["host", "--tray-menu"])
+                .unwrap()
+                .tray_menu
+        );
+        assert!(super::Args::try_parse_from(["host", "--tray-menu", "--diagnostics"]).is_err());
+    }
+
     #[test]
     fn cli_creds_reset_revokes_both_browser_sessions_and_api_tokens() {
         let fixture = butterpollo_stream::state::test_support::Fixture::new();

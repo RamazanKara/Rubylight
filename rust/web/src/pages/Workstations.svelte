@@ -117,11 +117,7 @@
   let repairing = $state(false);
   let liveAgent = $state<WorkstationAgentState | null | undefined>(undefined);
   let pendingRepair = $state<WorkstationRepairAction | null>(null);
-  let repairNotice = $state<{
-    message: string;
-    requiresSignOut: boolean;
-    requiresRestart: boolean;
-  } | null>(null);
+  let repairNotice = $state<string | null>(null);
 
   let pendingGrant = $state<{
     device: WorkstationDevice;
@@ -248,13 +244,13 @@
     const count = devices.length;
     if (stale) return 'These are the last known permissions. Check again before editing.';
     if (!count) return suggestAccess
-      ? 'Pair a device, then return to Work and choose Edit access. Pairing alone gives no Work access.'
-      : 'No paired devices. Pairing alone gives no Work access.';
+      ? 'Pair a device, then return to Second desktop and choose Edit access. Pairing alone gives no access to the second desktop.'
+      : 'No paired devices. Pairing alone gives no second desktop access.';
     if (!devices.some((device) => device.enabled)) return 'All paired devices are switched off. In Devices, turn on Allow this device to connect for one you trust.';
-    if (!suggestAccess) return 'Saving permissions won’t enable Work or change game access.';
+    if (!suggestAccess) return 'Saving permissions won’t enable the second desktop or change game access.';
     if (!grantedDevices.length) return 'Choose Edit access to allow viewing or control. Game permissions are separate.';
-    if (count === 1) return 'This device has saved Work access. Game permissions are separate.';
-    return `${grantedDevices.length} of ${count} devices with saved Work access. Game permissions are separate.`;
+    if (count === 1) return 'This device has saved second desktop access. Game permissions are separate.';
+    return `${grantedDevices.length} of ${count} devices with saved second desktop access. Game permissions are separate.`;
   });
 
   function pruneDeviceMaps(nextDevices: WorkstationDevice[]) {
@@ -312,7 +308,7 @@
       devices: Object.keys(deviceDrafts),
     })) {
       next = { ...next, access: { ...base, emergency: next.access.emergency, activity: next.access.activity } };
-      conflict = 'Work access settings changed in another session.';
+      conflict = 'Second desktop access settings changed in another session.';
     }
     loadedStatus = next;
     liveAgent = next.agent ?? next.session?.agent ?? null;
@@ -370,7 +366,7 @@
     pendingRepair = null;
     revokeDialogOpen = false;
     if (error instanceof ApiError && error.status === 409) {
-      conflict = errorMessage(error) || 'Work access settings changed in another session.';
+      conflict = errorMessage(error) || 'Second desktop access settings changed in another session.';
     } else if (error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408) {
       failed(operation, error, 'danger');
     } else {
@@ -386,7 +382,7 @@
     if (manual && !options.preserveDirty && hasUnsavedChanges && !conflict) {
       const ok = await confirm({
         title: 'Discard unsaved changes?',
-        message: 'Refreshing loads the latest saved Work settings from this PC and discards unsaved edits.',
+        message: 'Refreshing loads the latest saved second desktop settings from this PC and discards unsaved edits.',
         confirm: 'Discard and refresh',
       });
       if (!ok) return;
@@ -505,8 +501,8 @@
     window.addEventListener('beforeunload', warn);
     const unguard = guardNavigation(() =>
       confirm({
-        title: 'Discard unsaved Work changes?',
-        message: 'Leaving will discard your edits to Work setup, device access or resource preference.',
+        title: 'Discard unsaved second desktop changes?',
+        message: 'Leaving will discard your edits to second desktop setup, device access or resource preference.',
         confirm: 'Discard',
       }),
     );
@@ -547,7 +543,7 @@
     try {
       const updated = await api.workstations.saveProfile(status.access.revision, nextProfile, custom);
       applyUpdatedAccess(updated, { syncProfile: true });
-      notify('Saved Work resource preference.', 'ok');
+      notify('Saved second desktop resource preference.', 'ok');
     } catch (error) {
       saveFailed('Saving resource preference failed', error);
     } finally {
@@ -561,7 +557,7 @@
     try {
       const updated = await api.workstations.saveIdlePolicy(status.access.revision, nextPolicy);
       applyUpdatedAccess(updated, { syncIdlePolicy: true });
-      notify('Saved Work idle policy.', 'ok');
+      notify('Saved second desktop idle policy.', 'ok');
     } catch (error) {
       saveFailed('Saving idle policy failed', error);
     } finally {
@@ -592,7 +588,7 @@
     await runSessionAction(
       'disconnect_controller',
       'Removing the device in control',
-      'The device left Work and your apps are still open.',
+      'The device left the second desktop and your apps are still open.',
       (rev, gen) => api.workstations.disconnectController(rev, gen),
     );
   }
@@ -621,7 +617,7 @@
     try {
       const reply = await api.workstations.emergencyDisconnect(status.access.revision);
       await applyActionReply(reply);
-      notify('Disconnected everyone from Work. New attachments require local approval.', 'ok');
+      notify('Disconnected everyone from the second desktop. New attachments require local approval.', 'ok');
     } catch (error) {
       saveFailed('Emergency disconnect failed', error);
     } finally {
@@ -661,8 +657,8 @@
   async function handleRestartSession() {
     await runSessionAction(
       'restart_session',
-      'Restarting Work',
-      'Work session restart requested. This PC was not rebooted.',
+      'Restarting second desktop',
+      'Second desktop session restart requested. This PC was not rebooted.',
       (rev, gen) => api.workstations.restartSession(rev, gen),
     );
   }
@@ -773,8 +769,8 @@
   async function handleEndSession() {
     await runSessionAction(
       'end_session',
-      'Ending Work',
-      'Work session ended.',
+      'Ending second desktop',
+      'Second desktop session ended.',
       (rev, gen) => api.workstations.endSession(rev, gen),
     );
   }
@@ -859,26 +855,25 @@
       notify(
         reply.message ||
           (isTransitionalSetupState(nextState)
-            ? 'Saved Work setup — verifying isolation on this PC…'
+            ? 'Saved second desktop setup — verifying isolation on this PC…'
             : nextProvisioning.enabled
-              ? 'Saved Work setup.'
-              : 'Saved Work setup changes.'),
+              ? 'Saved second desktop setup.'
+              : 'Saved second desktop setup changes.'),
         'ok',
       );
     } catch (error) {
       if (error instanceof ApiError && error.status === 400) {
         setupError = errorMessage(error);
       } else {
-        saveFailed('Saving Work setup failed', error);
+        saveFailed('Saving second desktop setup failed', error);
       }
     } finally {
       savingSetup = false;
     }
   }
 
-  async function confirmRepair() {
-    if (!status || !pendingRepair || actionsLocked) return;
-    const action = pendingRepair;
+  async function confirmRepair(action = pendingRepair) {
+    if (!status || !action || actionsLocked) return;
     if (action.automated === false) {
       const guidance = manualRepairGuidance(action);
       pendingRepair = null;
@@ -891,30 +886,30 @@
     }
     repairing = true;
     try {
-      const reply = await api.workstations.runRepair(action.id);
+      const reply = await api.workstations.runRepair(action);
       pendingRepair = null;
       await applyActionReply(reply);
-      if (reply.requires_sign_out || reply.requires_restart) {
-        repairNotice = {
-          message:
-            reply.message ||
-            (reply.requires_sign_out
-              ? 'Save open work, sign out of Windows, and sign in again with your password to finish activating this change.'
-              : 'Restart Windows before this change takes effect.'),
-          requiresSignOut: Boolean(reply.requires_sign_out),
-          requiresRestart: Boolean(reply.requires_restart),
-        };
+      if (reply.requires_restart) {
+        repairNotice = reply.message || 'Restart Windows before this change takes effect.';
       }
+      // The page itself follows the question from here on.
+      if (action.id === 'ask_for_password') return;
       const nextState = reply.status?.setup_state ?? status?.setup_state;
       notify(
         reply.message ||
-          (isTransitionalSetupState(nextState)
-            ? `Repair "${action.label}" started — re-checking PC readiness…`
-            : `Completed repair: ${action.label}.`),
+          (action.id === 'change_windows'
+            ? 'Windows is changed for the second desktop. Turning it off puts it back.'
+            : isTransitionalSetupState(nextState)
+              ? `Repair "${action.label}" started — re-checking PC readiness…`
+              : `Completed repair: ${action.label}.`),
         'ok',
       );
     } catch (error) {
-      saveFailed(`Repair "${action.label}" failed`, error);
+      if (action.id === 'change_windows') {
+        saveFailed('Rubylight could not change all of it', error);
+        // Some of it can have worked.
+        void load(true, { preserveDirty: true });
+      } else saveFailed(`Repair "${action.label}" failed`, error);
     } finally {
       repairing = false;
     }
@@ -941,9 +936,9 @@
       applyUpdatedAccess(updated, { resetDeviceId: device.id });
       pendingGrant = null;
       // Global notices can outlive a pairing, even after a refresh or navigation.
-      notify('Saved Work access.', 'ok');
+      notify('Saved second desktop access.', 'ok');
     } catch (error) {
-      saveFailed('Saving Work access failed', error);
+      saveFailed('Saving second desktop access failed', error);
     } finally {
       savingDeviceId = null;
     }
@@ -956,9 +951,9 @@
       const updated = await api.workstations.revokeAll(status.access.revision);
       applyUpdatedAccess(updated, { resetAllDrafts: true });
       revokeDialogOpen = false;
-      notify('Revoked Work access for all devices.', 'ok');
+      notify('Revoked second desktop access for all devices.', 'ok');
     } catch (error) {
-      saveFailed('Revoking Work access failed', error);
+      saveFailed('Revoking second desktop access failed', error);
     } finally {
       revokingAll = false;
     }
@@ -967,23 +962,23 @@
 
 {#if macHost}
 <div class="page">
-  <PageHeader title="Work" />
+  <PageHeader title="Second desktop" />
   <Unavailable text={MAC_UNAVAILABLE.work} />
 </div>
 {:else}
 <div class="page">
   {#snippet openWork()}
-    {#if workUrl}<Button icon="external" href={workUrl}>Open Work</Button>{/if}
+    {#if workUrl}<Button icon="external" href={workUrl}>Open Second desktop</Button>{/if}
   {/snippet}
   <PageHeader
-    title="Work"
+    title="Second desktop"
     subtitle={linuxHost ? 'A private, offline desktop that runs under your Linux account.' : 'A second Windows desktop on this PC, for work from your other devices.'}
     actions={workUrl ? openWork : undefined}
   />
 
   {#if conflict}
     <div class="conflict" tabindex="-1" use:revealConflict>
-      <Banner tone="danger" live title="Review saved Work access">
+      <Banner tone="danger" live title="Review saved second desktop access">
         {conflict}
         {#if loadError}<details><summary>Details</summary>{loadError}</details>{/if}
         {#snippet actions()}
@@ -997,26 +992,26 @@
 
   {#if status === null}
     {#if loadError}
-      <LoadState error={loadError} what="Work setup" onretry={() => load(false)} />
+      <LoadState error={loadError} what="Second desktop setup" onretry={() => load(false)} />
       <a class="home" href="/" use:link>Back to Home</a>
     {:else}
       <div class="loading-stack">
         <p class="visually-hidden">{linuxHost ? 'Review device access for a private desktop.' : 'Check this PC and prepare device access for a separate Windows desktop.'}</p>
-        <Skeleton shape="block" height="148px" label="Loading Work setup" />
+        <Skeleton shape="block" height="148px" label="Loading second desktop setup" />
         <Skeleton shape="block" height="164px" />
         <Skeleton shape="block" height="200px" />
       </div>
     {/if}
   {:else}
     {#if loadError && !conflict}
-      <LoadState error={loadError} what="Work setup" stale onretry={() => load(true)} />
+      <LoadState error={loadError} what="Second desktop setup" stale onretry={() => load(true)} />
     {/if}
 
     {#if pollError && !stale}
       <Banner
         tone="warn"
         live
-        title="Work could not update."
+        title="The second desktop could not update."
       >
         <details><summary>Details</summary>{pollError}</details>
         {#snippet actions()}
@@ -1042,12 +1037,10 @@
       <Banner
         tone="warn"
         live
-        title={repairNotice.requiresSignOut
-          ? 'Sign out and back in to finish'
-          : 'Windows restart required'}
+        title="Windows restart required"
         ondismiss={() => (repairNotice = null)}
       >
-        {repairNotice.message}
+        {repairNotice}
       </Banner>
     {/if}
 
@@ -1070,10 +1063,10 @@
 
     {#if linuxHost && !status.provisioning && !status.provisionable && !activeSession}
       {#if !activeAgent}<p class="muted">No pending request or active agent.</p>{/if}
-      <Button href="/settings/advanced?setting=mcp_computer_use_enabled" icon="settings">MCP settings</Button>
+      <Button href="/settings/assistant" icon="settings">AI assistant</Button>
     {:else}
     {#if status.access.emergency && !stale}
-      <Banner tone="warn" title={status.access.emergency === 'disconnecting' ? 'Disconnecting everyone from Work' : 'Work disconnected at this PC'}>
+      <Banner tone="warn" title={status.access.emergency === 'disconnecting' ? 'Disconnecting everyone from the second desktop' : 'Second desktop disconnected at this PC'}>
         All new connections need approval at this PC until Rubylight restarts. Saved permissions still apply after restart.
       </Banner>
     {/if}
@@ -1107,12 +1100,21 @@
         capabilities={workstationCapabilities}
         setupState={status.setup_state}
         setupMessage={status.setup_message}
+        asking={status.asking}
         {stale}
         repair={status.repair ?? null}
         {repairing}
         disabled={actionsLocked}
         listed={!setupOpen}
-        onrepair={(action) => (pendingRepair = action)}
+        obstacles={status.obstacles}
+        onePress={status.one_press}
+        onrepair={(action) => {
+          // A new look changes nothing, the list itself asked about the changes in Windows, and the
+          // password is confirmed at the PC itself.
+          if (['revalidate_policy', 'change_windows', 'ask_for_password'].includes(action.id)) void confirmRepair(action);
+          else pendingRepair = action;
+        }}
+        onsetup={() => void openAndScrollToSetup()}
       />
       <SetupPanel
         saved={savedProvisioning}
@@ -1125,6 +1127,8 @@
         setupMessage={status.setup_message}
         leftOut={status.left_out}
         repair={status.repair ?? null}
+        obstacles={status.obstacles}
+        changedInWindows={status.changed_in_windows}
         activeSessionRunning={Boolean(activeSession)}
         endingSession={sessionBusyAction === 'end_session'}
         bind:open={setupOpen}
@@ -1171,6 +1175,7 @@
           {#each devices as device (device.id)}
             <DeviceGrantCard
               {device}
+              duplicate={devices.some(d => d.id !== device.id && d.name.toLowerCase() === device.name.toLowerCase())}
               {provisionable}
               primary={suggestAccess && devices.length === 1 && grantedDevices.length === 0}
               temporaryApproval={Boolean(status.access.emergency)}
@@ -1262,7 +1267,7 @@
 <Dialog
   open={pendingGrant !== null}
   title={pendingGrant ? `Confirm sensitive access for ${deviceDisplayName(pendingGrant.device.name)}?` : ''}
-  description={linuxHost ? 'Work runs under your Linux account. Review the access this device will have.' : 'Work sessions run under your signed-in Windows account. Review the access this device will have.'}
+  description={linuxHost ? 'The second desktop runs under your Linux account. Review the access this device will have.' : 'Second desktop sessions run under your signed-in Windows account. Review the access this device will have.'}
   dismissible={savingDeviceId === null}
   onclose={() => {
     if (savingDeviceId === null) pendingGrant = null;
@@ -1274,7 +1279,7 @@
         {#if pendingGrant.diff.approval === 'unattended'}
           <li>
             <div class="sensitive-title"><strong>Connect without local approval</strong></div>
-            <p class="sensitive-reason">{status?.access.emergency ? 'After Rubylight restarts, anyone using this device can connect to Work when it’s available, even while you’re away.' : 'When Work is available, anyone using this device can connect while you’re away from the PC.'}</p>
+            <p class="sensitive-reason">{status?.access.emergency ? 'After Rubylight restarts, anyone using this device can connect to the second desktop when it’s available, even while you’re away.' : 'When the second desktop is available, anyone using this device can connect while you’re away from the PC.'}</p>
           </li>
         {/if}
         {#each pendingGrant.diff.sensitiveAdded as key (key)}
@@ -1321,8 +1326,8 @@
 
 <Dialog
   bind:open={revokeDialogOpen}
-  title="Revoke all Work access?"
-  description="This clears every saved Work grant across all devices. Paired devices stay paired for normal streaming."
+  title="Revoke all second desktop access?"
+  description="This clears every saved second desktop grant across all devices. Paired devices stay paired for normal streaming."
   dismissible={!revokingAll}
 >
   <div class="confirm-body">
@@ -1363,13 +1368,10 @@
 >
   {#if pendingRepair}
     <div class="confirm-body">
-      {#if pendingRepair.requires_elevation || pendingRepair.requires_sign_out || pendingRepair.requires_restart}
+      {#if pendingRepair.requires_elevation || pendingRepair.requires_restart}
         <div class="repair-impact-badges">
           {#if pendingRepair.requires_elevation}
             <Badge tone="warn">Administrator confirmation</Badge>
-          {/if}
-          {#if pendingRepair.requires_sign_out}
-            <Badge tone="warn">Windows sign-out required</Badge>
           {/if}
           {#if pendingRepair.requires_restart}
             <Badge tone="warn">Windows restart required</Badge>
@@ -1378,9 +1380,6 @@
       {/if}
       {#if pendingRepair.requires_elevation}
         <p class="confirm-note">Windows may show an administrator confirmation prompt before applying this change.</p>
-      {/if}
-      {#if pendingRepair.requires_sign_out}
-        <p class="confirm-note">After applying, save open work on this PC, sign out of Windows, and sign in again with your password, not a PIN, face or fingerprint.</p>
       {/if}
       {#if pendingRepair.requires_restart}
         <p class="confirm-note">A Windows restart is required after applying this change before it takes effect.</p>
@@ -1394,7 +1393,7 @@
     <Button variant="secondary" disabled={repairing} onclick={() => (pendingRepair = null)}>
       Cancel
     </Button>
-    <Button variant="primary" busy={repairing} onclick={confirmRepair}>
+    <Button variant="primary" busy={repairing} onclick={() => void confirmRepair()}>
       {pendingRepairGuidance ? pendingRepairGuidance.actionLabel : 'Apply repair'}
     </Button>
   {/snippet}

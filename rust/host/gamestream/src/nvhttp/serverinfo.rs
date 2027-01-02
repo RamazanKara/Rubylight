@@ -148,6 +148,13 @@ pub fn serverinfo_response(
     driver_ready: bool,
 ) -> Response {
     let ports = config.ports().unwrap();
+    // The device may have expired while we probed the route and audio.
+    let expired = client.is_some_and(Client::access_ended);
+    let (client, offered_config, mac, pyrowave_link) = if expired {
+        (None, Some(config), "00:00:00:00:00:00".to_owned(), 0)
+    } else {
+        (client, offered_config, mac, pyrowave_link)
+    };
     let paired = client.is_some();
     let (limiter, virtual_limiter, limit) = butterpollo_media_policy::framegen::advertised(
         config,
@@ -177,8 +184,23 @@ pub fn serverinfo_response(
     let game = remote_game(h);
     // GameStream's public state is scoped to the requesting client. Local
     // maintenance needs the actual session counts, including queued launches.
-    let local =
-        butterpollo_stream::network::browser_on_this_pc(connection.peer, connection.local, headers);
+    // Only the same TLS certificate gets the renewal reason. Never give it
+    // maintenance details, even when the caller reaches us over loopback.
+    let access_ended = !paired
+        && connection.tls
+        && connection.certificate.as_deref().is_some_and(|der| {
+            h.paired
+                .read()
+                .unwrap()
+                .refused_by_certificate(der)
+                .is_some_and(Client::access_ended)
+        });
+    let local = !access_ended
+        && butterpollo_stream::network::browser_on_this_pc(
+            connection.peer,
+            connection.local,
+            headers,
+        );
     let (session_count, pending_count) = if local {
         let mut sessions = h.sessions.lock().unwrap();
         let expired = sessions.expire();
@@ -325,6 +347,7 @@ pub fn serverinfo_response(
             "RustHostLastFailure",
             client
                 .and_then(|client| h.last_failure(&client.uuid))
+                .or_else(|| access_ended.then(|| CLIENT_ACCESS_ENDED.to_owned()))
                 .unwrap_or_default(),
         ),
         ("RustHostSessionCount", session_count),

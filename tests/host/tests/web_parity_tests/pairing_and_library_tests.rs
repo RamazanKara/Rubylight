@@ -61,10 +61,27 @@ async fn pending_pairing_requests_expire_and_pin_submission_selects_one_device()
     .await;
     assert_eq!(
         receivers[0].try_recv().unwrap(),
-        ("1234".into(), "Living room".into(), None, None)
+        ("1234".into(), "Living room".into(), None, None, None)
     );
     assert!(receivers[1].try_recv().is_err());
     assert!(!f.host.pins.lock().unwrap().contains_key("first"));
+    let approve = |duration| {
+        request(
+            &f,
+            "POST",
+            "/api/pin/timed",
+            json!({"pin":"1234","uniqueid":"second","access_duration":duration}),
+        )
+    };
+    value(approve("2h").await, StatusCode::BAD_REQUEST).await;
+    assert!(f.host.pins.lock().unwrap().contains_key("second"));
+    value(approve("4h").await, StatusCode::OK).await;
+    let (_, name, _, _, offer) = receivers[1].try_recv().unwrap();
+    assert_eq!(name, "second");
+    assert_eq!(
+        offer.unwrap().seconds,
+        Some(butterpollo_session::state::access::FOUR_HOURS)
+    );
 }
 
 #[tokio::test]
@@ -648,4 +665,107 @@ async fn the_session_history_route_lists_ended_streams_newest_first_and_requires
         .await
         .unwrap();
     assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn voice_chat_needs_no_reconnect_for_game_only_or_muted_streams() {
+    for game_only in [true, false] {
+        let f = Fixture::new();
+        let mut client = f.client(0x071f1f00);
+        if game_only {
+            f.host.apps.write().unwrap()[0].extra.insert(
+                "config-overrides".into(),
+                json!({"audio_capture_mode":"game"}),
+            );
+        } else {
+            client
+                .extra
+                .insert("config_overrides".into(), json!({"stream_audio":false}));
+        }
+        let _stream = f.session(client, Role::Stream);
+        let result = value(
+            request(
+                &f,
+                "PATCH",
+                "/api/config",
+                json!({"voice_chat_exclusion":true}),
+            )
+            .await,
+            StatusCode::OK,
+        )
+        .await;
+        assert!(
+            !result["warning"]
+                .as_str()
+                .unwrap_or("")
+                .contains("voice chat"),
+            "{result}"
+        );
+    }
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn voice_chat_selection_is_optional_and_only_the_console_lists_playback_apps() {
+    let f = Fixture::new();
+    let anonymous = router(f.host.clone())
+        .layer(Extension(f.connection(true)))
+        .oneshot(
+            Request::builder()
+                .uri("/api/config/audio-apps")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+    let read = || async {
+        value(
+            request(&f, "GET", "/api/config", Value::Null).await,
+            StatusCode::OK,
+        )
+        .await
+    };
+    assert_ne!(read().await["voice_chat_exclusion"], true);
+    // Saving can also return machine-specific warnings, e.g. for the Vulkan layer.
+    let reconnects = |response: &Value| {
+        response["warning"]
+            .as_str()
+            .unwrap_or("")
+            .matches("Reconnect the current stream to apply the voice chat changes.")
+            .count()
+    };
+    for on in [true, false] {
+        let changes = json!({"voice_chat_exclusion": on, "voice_chat_apps": ["call.exe|key"]});
+        let response = value(
+            request(&f, "PATCH", "/api/config", changes).await,
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(reconnects(&response), 0);
+        let saved = read().await;
+        assert_eq!(saved["voice_chat_exclusion"], on);
+        assert_eq!(saved["voice_chat_apps"], json!(["call.exe|key"]));
+    }
+    let _stream = f.session(f.client(0x071f1f00), Role::Stream);
+    for (changes, reconnect) in [
+        (json!({"voice_chat_apps": []}), false),
+        (json!({"voice_chat_exclusion": true}), true),
+        (
+            json!({"voice_chat_exclusion": true, "voice_chat_apps": []}),
+            false,
+        ),
+        (json!({"voice_chat_apps": ["call.exe|key"]}), true),
+    ] {
+        let result = value(
+            request(&f, "PATCH", "/api/config", changes.clone()).await,
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(reconnects(&result), usize::from(reconnect), "{result}");
+        if let Some(apps) = changes.get("voice_chat_apps") {
+            assert_eq!(read().await["voice_chat_apps"], *apps);
+        }
+    }
 }

@@ -1,7 +1,7 @@
 // Workstations setup, isolation readiness checks, resource profile preference and per-device grants.
 // Uses the console's authenticated same-origin JSON + CSRF protocol; never auto-replays 409 conflicts.
 import { readBackgroundStart, type BackgroundStart } from './background-start';
-import { sourceText } from './i18n';
+import { joinNames, sourceText } from './i18n';
 import { neutral } from './neutral';
 import { linuxHost } from './platform';
 
@@ -13,8 +13,40 @@ export interface WorkstationRepairAction {
   summary: string;
   requires_elevation?: boolean;
   requires_restart?: boolean;
-  requires_sign_out?: boolean;
   automated?: boolean;
+  /** The speakers this repair switches to. The host refuses it for any others. */
+  speakers?: string;
+  /** What a yes changes in Windows. The host changes only these. */
+  changes?: WindowsSwitch[];
+}
+
+export type WindowsSwitch = 'child_sessions' | 'remote_desktop' | 'clipboard_history' | 'clipboard_sync';
+const WINDOWS_SWITCHES: Record<WindowsSwitch, string> = {
+  child_sessions: 'the second session',
+  remote_desktop: 'Remote Desktop',
+  clipboard_history: 'the clipboard history',
+  clipboard_sync: 'the clipboard sync',
+};
+
+function windowsSwitches(value: unknown): WindowsSwitch[] {
+  return Array.isArray(value) ? value.filter((one): one is WindowsSwitch => typeof one === 'string' && Object.hasOwn(WINDOWS_SWITCHES, one)) : [];
+}
+
+/** What turning Work off puts back in Windows; empty when nothing was changed. */
+export function putBackNote(changed: readonly WindowsSwitch[]): string {
+  return changed.length ? `If you turn the second desktop off, Rubylight puts back what it changed in Windows: ${joinNames(changed.map((one) => WINDOWS_SWITCHES[one]))}.` : '';
+}
+
+/** One thing that keeps Work from opening (`blocks`), or that Work opens without. */
+export interface WorkstationObstacle {
+  id: string;
+  blocks: boolean;
+  detail: string;
+  action: {
+    label: string;
+    repair?: WorkstationRepairAction;
+    open?: 'setup' | 'encoder';
+  };
 }
 
 export interface WorkstationCheck {
@@ -70,6 +102,7 @@ export type WorkstationSessionPhase =
 export type WorkstationPresentationMode = 'desktop' | 'apps' | 'single_app';
 
 export interface WorkstationSessionMember {
+  away?: boolean;
   id: string;
   device_id?: string;
   name: string;
@@ -107,6 +140,9 @@ export interface WorkstationAgentAction {
 }
 
 export interface WorkstationAgentState {
+  reason?: string;
+  signed_in?: boolean;
+  remaining_seconds?: number;
   active: boolean;
   paused: boolean;
   awaiting_approval?: boolean;
@@ -201,6 +237,7 @@ export interface WorkstationOverviewSummary {
 export interface WorkstationGrant {
   view: boolean;
   control: boolean;
+  whole_desktop: boolean;
   wan: boolean;
   terminal: boolean;
   clipboard_read: boolean;
@@ -267,8 +304,10 @@ export type WorkstationSetupState =
   | 'repairing'
   | 'ready'
   | 'blocked'
-  | 'needs_restart'
-  | 'needs_sign_out';
+  | 'needs_restart';
+
+/** Where the question for the Windows password stands, as `Asking::code` in `refusal.rs` names it. */
+export type WorkstationAsking = 'button' | 'windows' | 'again' | 'signing_in';
 
 export type WorkstationPresentationDefault = 'apps' | 'desktop';
 
@@ -408,6 +447,8 @@ export interface WorkstationStatus {
   port_reservations?: HostPortReservations;
   setup_state?: WorkstationSetupState;
   setup_message?: string;
+  /** Only while a check asks for the Windows password. */
+  asking?: WorkstationAsking;
   /** Approved apps from the Microsoft Store that the last start could not open, by application ID. */
   left_out?: Record<number, StoreAppReason>;
   profile_capabilities?: WorkstationProfileCapabilities;
@@ -417,13 +458,18 @@ export interface WorkstationStatus {
   displays?: WorkstationDisplay[];
   peripherals?: WorkstationPeripheral[];
   repair?: WorkstationRepairAction | null;
+  /** In the order to settle them. Hosts before 8.3.2 send none. */
+  obstacles?: WorkstationObstacle[];
+  /** The one yes to everything in the list that Rubylight changes by itself. */
+  one_press?: WorkstationRepairAction;
+  /** What Rubylight changed in Windows for Work, and puts back with it. */
+  changed_in_windows?: WindowsSwitch[];
 }
 
 export interface WorkstationActionReply {
   status?: WorkstationStatus;
   access?: WorkstationAccess;
   message?: string;
-  requires_sign_out?: boolean;
   requires_restart?: boolean;
 }
 
@@ -452,6 +498,7 @@ export type WorkstationsCall = <T>(
 export const GRANT_KEYS: readonly GrantKey[] = [
   'view',
   'control',
+  'whole_desktop',
   'wan',
   'terminal',
   'clipboard_read',
@@ -471,6 +518,7 @@ export const GRANT_KEYS: readonly GrantKey[] = [
 
 /** Optional data, peripheral and terminal rights that require `control` (and therefore `view`). */
 export const CONTROL_DEPENDENT_KEYS: readonly GrantKey[] = [
+  'whole_desktop',
   'terminal',
   'clipboard_read',
   'clipboard_write',
@@ -491,6 +539,7 @@ export const VIEW_ONLY_OPTION_KEYS: readonly GrantKey[] = ['wan', 'require_appro
 
 /** Newly granting any of these requires explicit confirmation before saving. */
 export const SENSITIVE_GRANT_KEYS: readonly GrantKey[] = [
+  'whole_desktop',
   'wan',
   'terminal',
   'clipboard_read',
@@ -509,6 +558,7 @@ const SENSITIVE_SET = new Set<GrantKey>(SENSITIVE_GRANT_KEYS);
 export const EMPTY_GRANT: Readonly<WorkstationGrant> = Object.freeze({
   view: false,
   control: false,
+  whole_desktop: false,
   wan: false,
   terminal: false,
   clipboard_read: false,
@@ -547,9 +597,18 @@ export const GRANT_META: Readonly<Record<GrantKey, GrantMeta>> = {
   control: {
     key: 'control',
     label: 'Control desktop',
-    hint: linuxHost ? 'Use the keyboard and mouse in Desktop view.' : 'Use keyboard, mouse and applications in the private desktop. Requires View.',
+    hint: linuxHost ? 'Use the keyboard and mouse in Desktop view.' : 'Use the keyboard and mouse in approved apps. Requires View.',
     group: 'access',
     requires: 'view',
+  },
+  whole_desktop: {
+    key: 'whole_desktop',
+    label: 'Control the whole desktop',
+    hint: 'This device can use Start and the taskbar and start any program under your Windows account. Confirm at this PC.',
+    group: 'access',
+    requires: 'control',
+    sensitive: 'sensitive',
+    confirmReason: 'Lets this device start any program under your Windows account.',
   },
   wan: {
     key: 'wan',
@@ -606,14 +665,14 @@ export const GRANT_META: Readonly<Record<GrantKey, GrantMeta>> = {
   notifications: {
     key: 'notifications',
     label: 'Forward notifications',
-    hint: 'Show Work application notifications on this device.',
+    hint: 'Show second desktop application notifications on this device.',
     group: 'data',
     requires: 'control',
   },
   playback: {
     key: 'playback',
     label: 'Audio playback',
-    hint: 'Receive audio from Work on this device.',
+    hint: 'Receive audio from the second desktop on this device.',
     group: 'peripherals',
     requires: 'control',
   },
@@ -638,7 +697,7 @@ export const GRANT_META: Readonly<Record<GrantKey, GrantMeta>> = {
   printer: {
     key: 'printer',
     label: 'Printer',
-    hint: 'Forward Work print jobs to this device’s printers.',
+    hint: 'Forward the second desktop print jobs to this device’s printers.',
     group: 'peripherals',
     requires: 'control',
   },
@@ -665,12 +724,12 @@ export const GRANT_META: Readonly<Record<GrantKey, GrantMeta>> = {
     group: 'peripherals',
     requires: 'control',
     sensitive: 'sensitive',
-    confirmReason: 'Allows this device to answer security key and passkey requests from Work apps.',
+    confirmReason: 'Allows this device to answer security key and passkey requests from second desktop apps.',
   },
   terminal: {
     key: 'terminal',
     label: 'Integrated terminal',
-    hint: linuxHost ? 'Run shell commands inside the private desktop.' : 'Open a shell in Work under your signed-in Windows account.',
+    hint: linuxHost ? 'Run shell commands inside the private desktop.' : 'Open a shell on the second desktop under your signed-in Windows account.',
     group: 'system',
     requires: 'control',
     sensitive: 'sensitive',
@@ -723,7 +782,7 @@ export const PROFILE_OPTIONS: readonly ProfileOption[] = [
   {
     id: 'balanced',
     label: 'Balanced',
-    hint: 'Balances Work responsiveness with local gaming and scales back Work capture under contention.',
+    hint: 'Balances second desktop responsiveness with local gaming and scales back its capture under contention.',
     recommended: true,
   },
   {
@@ -733,13 +792,13 @@ export const PROFILE_OPTIONS: readonly ProfileOption[] = [
   },
   {
     id: 'workstation_priority',
-    label: 'Work priority',
-    hint: 'Prioritizes crisp desktop text, input responsiveness and Work capture consistency.',
+    label: 'Second desktop priority',
+    hint: 'Prioritizes crisp desktop text, input responsiveness and second desktop capture consistency.',
   },
   {
     id: 'custom',
     label: 'Custom',
-    hint: 'Set explicit Work CPU, bandwidth, frame rate and supported GPU limits without affecting local games.',
+    hint: 'Set explicit the second desktop CPU, bandwidth, frame rate and supported GPU limits without affecting local games.',
   },
 ] as const;
 
@@ -784,7 +843,7 @@ export const IDLE_MODE_OPTIONS: readonly {
   },
   {
     id: 'idle_timeout',
-    label: 'End Work after idle timeout',
+    label: 'End second desktop after idle timeout',
     hint: linuxHost
       ? 'End the private desktop after the last device disconnects and the timer runs out. Reconnecting stops the timer.'
       : 'Sign out after the last device disconnects and the timer runs out. Reconnecting stops the timer. Unsaved work may be lost.',
@@ -849,8 +908,8 @@ const VALID_SETUP_STATES = new Set<string>([
   'ready',
   'blocked',
   'needs_restart',
-  'needs_sign_out',
 ]);
+const VALID_ASKING = new Set<string>(['button', 'windows', 'again', 'signing_in']);
 const VALID_PRESENTATION_DEFAULTS = new Set<string>(['apps', 'desktop']);
 
 const VALID_PROFILES = new Set<string>(PROFILE_OPTIONS.map((option) => option.id));
@@ -875,29 +934,29 @@ interface ActivityEventMeta {
 
 const UNKNOWN_EVENT_META: ActivityEventMeta = {
   label: 'Other activity',
-  detail: 'Recorded Work event.',
+  detail: 'Recorded second desktop event.',
   tone: 'neutral',
 };
 
 const ACTIVITY_EVENT_META: Readonly<Record<WorkstationEventKind, ActivityEventMeta>> = {
   started: {
     label: 'Started',
-    detail: 'Started a new Work session.',
+    detail: 'Started a new second desktop session.',
     tone: 'ok',
   },
   resumed: {
     label: 'Resumed',
-    detail: 'Reconnected to the running Work session.',
+    detail: 'Reconnected to the running second desktop session.',
     tone: 'ok',
   },
   handoff: {
     label: 'Control transferred',
-    detail: 'Took control of the running Work session.',
+    detail: 'Took control of the running second desktop session.',
     tone: 'accent',
   },
   viewer_joined: {
     label: 'Viewer joined',
-    detail: 'Joined the Work session in view-only mode.',
+    detail: 'Joined the second desktop session in view-only mode.',
     tone: 'accent',
   },
   declined: {
@@ -922,29 +981,29 @@ const ACTIVITY_EVENT_META: Readonly<Record<WorkstationEventKind, ActivityEventMe
   },
   access_saved: {
     label: 'Access saved',
-    detail: 'Saved Work permissions for this device.',
+    detail: 'Saved second desktop permissions for this device.',
     tone: 'neutral',
   },
   revoked: {
     label: 'Access revoked',
-    detail: 'Removed saved Work permissions for this device.',
+    detail: 'Removed saved second desktop permissions for this device.',
     tone: 'warn',
   },
   emergency_disconnect: {
-    label: 'Work disconnected at PC',
+    label: 'Second desktop disconnected at PC',
     detail: 'Everyone was disconnected. Saved permissions stayed the same.',
     tone: 'warn',
   },
   revoked_all: {
     label: 'All access revoked',
-    detail: 'Removed saved Work permissions for all devices.',
+    detail: 'Removed saved second desktop permissions for all devices.',
     tone: 'danger',
   },
 };
 
 const VALID_EVENT_KINDS = new Set(Object.keys(ACTIVITY_EVENT_META));
 
-/** Return a complete WorkstationGrant with all 17 booleans and dependency invariants enforced. */
+/** Return a complete WorkstationGrant with all booleans and dependency invariants enforced. */
 export function normalizeGrant(raw?: Partial<Record<GrantKey, unknown>> | null): WorkstationGrant {
   const view = raw?.view === true;
   if (!view) return { ...EMPTY_GRANT };
@@ -965,6 +1024,7 @@ export function normalizeGrant(raw?: Partial<Record<GrantKey, unknown>> | null):
   return {
     view: true,
     control: true,
+    whole_desktop: raw?.whole_desktop === true,
     wan,
     require_approval,
     terminal: raw?.terminal === true,
@@ -1097,14 +1157,14 @@ export type AccessPreset = (typeof ACCESS_PRESETS)[number]['id'];
 export function presetGrant(preset: AccessPreset, available: (key: GrantKey) => boolean, keepApproval = false): WorkstationGrant {
   const grant = { ...EMPTY_GRANT, view: true, control: preset !== 'view', require_approval: keepApproval || available('require_approval') };
   if (preset === 'full') {
-    for (const key of CONTROL_DEPENDENT_KEYS) grant[key] = available(key);
+    for (const key of CONTROL_DEPENDENT_KEYS) grant[key] = key !== 'whole_desktop' && available(key);
   }
   return grant;
 }
 
 /** Whether saving this grant diff requires an explicit confirmation dialog. */
 export function requiresGrantConfirmation(diff: GrantDiff): boolean {
-  return diff.approval === 'unattended' || diff.sensitiveAdded.length > 0;
+  return diff.approval === 'unattended' || diff.sensitiveAdded.some(key => key !== 'whole_desktop');
 }
 
 /** Human-friendly display name for a device, never exposing its raw id. */
@@ -1120,8 +1180,6 @@ export function grantAccessLevel(grant: WorkstationGrant): 'none' | 'view' | 'co
   return normalized.control ? 'control' : 'view';
 }
 
-const listFormat = new Intl.ListFormat('en', { style: 'long', type: 'conjunction' });
-
 /** Concise plain-language summary of additional granted rights beyond base view/control. */
 export function extraGrantSummary(grant: WorkstationGrant): string {
   const normalized = normalizeGrant(grant);
@@ -1131,7 +1189,7 @@ export function extraGrantSummary(grant: WorkstationGrant): string {
     if (normalized[key]) labels.push(GRANT_META[key].label);
   }
   if (labels.length === 0) return '';
-  return listFormat.format(labels);
+  return joinNames(labels);
 }
 
 /** What decides how a check reads that has no answer yet. */
@@ -1148,7 +1206,7 @@ function pendingLabel(check: WorkstationCheck, { setupState, capabilities }: Che
   if (check.id === 'controllers') return 'Checked when a background game starts';
   if (setupState !== undefined && isOptionalWorkstationCheck(check, { capabilities })) return 'Optional';
   if (isTransitionalSetupState(setupState)) return 'Being checked';
-  return setupState === 'unconfigured' ? 'Checked when you turn on Work' : 'Not confirmed yet';
+  return setupState === 'unconfigured' ? 'Checked when you turn on the second desktop' : 'Not confirmed yet';
 }
 
 /** Whether a check asks for nothing yet: Work is still off and answers it, or it runs without it. */
@@ -1441,10 +1499,33 @@ function normalizeRepairAction(entry: unknown): WorkstationRepairAction | undefi
     summary: hostText(entry.summary) ?? '',
     requires_elevation: entry.requires_elevation === true,
     requires_restart: entry.requires_restart === true,
-    ...(entry.requires_sign_out === true ? { requires_sign_out: true } : {}),
     ...(typeof entry.automated === 'boolean' ? { automated: entry.automated } : {}),
+    ...(typeof entry.speakers === 'string' ? { speakers: entry.speakers } : {}),
+    ...(Array.isArray(entry.changes) ? { changes: windowsSwitches(entry.changes) } : {}),
   };
   return repair;
+}
+
+function normalizeObstacles(value: unknown): WorkstationObstacle[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.flatMap((entry): WorkstationObstacle[] => {
+    if (!isRecord(entry) || typeof entry.id !== 'string' || !isRecord(entry.action)) return [];
+    const detail = hostText(entry.detail);
+    const label = hostText(entry.action.label);
+    if (!detail || !label) return [];
+    const repair = normalizeRepairAction(entry.action.repair);
+    const open = entry.action.open;
+    return [{
+      id: entry.id,
+      blocks: entry.blocks === true,
+      detail,
+      action: {
+        label,
+        ...(repair ? { repair } : {}),
+        ...(open === 'setup' || open === 'encoder' ? { open } : {}),
+      },
+    }];
+  });
 }
 
 const utf8Encoder = new TextEncoder();
@@ -1787,15 +1868,15 @@ export function validateWindowsDrivePath(
 /** What is said about an app from the Microsoft Store that can't open in Work, alone or for several. */
 export const STORE_APP_REASONS: Readonly<Record<StoreAppReason, string>> = {
   shared_window:
-    'Windows shows this kind of app in a window that belongs to another program, so Work can’t tell it from apps you didn’t approve.',
-  sandboxed: 'Windows runs this kind of app in a sandbox that Work can’t check.',
+    'Windows shows this kind of app in a window that belongs to another program, so the second desktop can’t tell it from apps you didn’t approve.',
+  sandboxed: 'Windows runs this kind of app in a sandbox that the second desktop can’t check.',
   no_program: 'This kind of app runs inside another program, such as a browser.',
-  unsigned: 'This app’s package has no signature that Windows trusts, so Work can’t be sure what is in it.',
+  unsigned: 'This app’s package has no signature that Windows trusts, so the second desktop can’t be sure what is in it.',
   ordinary_folder: 'This app is in an ordinary folder. Add its .exe file by path instead.',
   shared_drafts:
-    'This app keeps unsaved work in files that all its copies share. Open at the PC and in Work at the same time, one copy could overwrite the other’s work.',
+    'This app keeps unsaved work in files that all its copies share. Open at the PC and on the second desktop at the same time, one copy could overwrite the other’s work.',
   missing: 'The app isn’t installed for the person signed in at the PC, or an update moved its program. Choose it from the list again.',
-  not_started: 'Windows doesn’t let Work start this app, or not while it is open at the PC.',
+  not_started: 'Windows doesn’t let the second desktop start this app, or not while it is open at the PC.',
 };
 
 const isStoreAppReason = (value: unknown): value is StoreAppReason =>
@@ -2107,7 +2188,7 @@ export function validateProvisioning(
     draft.shared_folders.some((folder) => Boolean(folder.unsafe_id));
   if (hasUnsafeIds) {
     unsafeIdsError =
-      'Saved Work provisioning contains an ID outside JavaScript’s safe integer range. Update the host configuration directly before saving from the browser.';
+      'Saved second desktop provisioning contains an ID outside JavaScript’s safe integer range. Update the host configuration directly before saving from the browser.';
     summary.push(unsafeIdsError);
   }
 
@@ -2121,7 +2202,7 @@ export function validateProvisioning(
     summary.push(portError);
   } else if (portValue === 0) {
     if (enabled) {
-      portError = `Enter a TCP port between 1 and 65535 before enabling Work (recommended: ${DEFAULT_WORK_PORT}).`;
+      portError = `Enter a TCP port between 1 and 65535 before enabling the second desktop (recommended: ${DEFAULT_WORK_PORT}).`;
       summary.push(portError);
     }
   } else if (isHostReservedPort(portValue, reservations)) {
@@ -2219,14 +2300,14 @@ export function validateProvisioning(
       summary.push(presentationError);
     }
     if (draft.presentation_default === 'apps' && draft.applications.length === 0) {
-      applicationsBanner = 'Add at least one approved application before enabling Work.';
+      applicationsBanner = 'Add at least one approved application before enabling the second desktop.';
       summary.push(applicationsBanner);
     }
   }
 
   const serializedBytes = serializedProvisioningBytes(draft);
   if (serializedBytes > MAX_WORKSTATION_POLICY_BYTES) {
-    policySizeError = `Work configuration is ${serializedBytes} bytes, exceeding the ${MAX_WORKSTATION_POLICY_BYTES}-byte (64 KiB) host policy limit. Shorten names/paths or remove unused entries.`;
+    policySizeError = `Second desktop configuration is ${serializedBytes} bytes, exceeding the ${MAX_WORKSTATION_POLICY_BYTES}-byte (64 KiB) host policy limit. Shorten names/paths or remove unused entries.`;
     summary.push(policySizeError);
   }
 
@@ -2321,10 +2402,9 @@ export function isOptionalWorkstationCheck(
 export function repairNeeds(repair: WorkstationRepairAction): string {
   const needs = [
     repair.requires_elevation && 'administrator confirmation',
-    repair.requires_sign_out && 'signing out of Windows',
     repair.requires_restart && 'a Windows restart',
   ].filter((need): need is string => Boolean(need));
-  const listed = needs.length ? `Needs ${needs.join(needs.length > 2 ? ', ' : ' and ').replace(/, (?=[^,]*$)/, ' and ')}.` : '';
+  const listed = needs.length ? `Needs ${joinNames(needs)}.` : '';
   return repair.automated === false ? `A manual step. ${listed}`.trim() : listed;
 }
 
@@ -2344,7 +2424,7 @@ export function manualRepairGuidance(repair: WorkstationRepairAction): ManualRep
       };
     case 'configure_virtual_audio':
       return {
-        note: 'Work plays its sound through Steam Streaming Speakers. Rubylight adds it from Steam the first time a stream needs it. Make sure Windows Sound settings list it as enabled and not as a default device, or turn off isolated playback, then re-check PC readiness.',
+        note: 'The second desktop plays its sound through Steam Streaming Speakers. Rubylight adds it from Steam the first time a stream needs it. Make sure Windows Sound settings list it as enabled and not as a default device, or turn off isolated playback, then re-check PC readiness.',
         actionLabel: 'Re-check PC',
         opensSetup: false,
       };
@@ -2377,11 +2457,9 @@ export function setupStateLabel(state?: WorkstationSetupState): string {
     case 'checking':
       return 'Checking isolation';
     case 'starting':
-      return 'Starting Work';
+      return 'Starting second desktop';
     case 'repairing':
       return 'Applying repair';
-    case 'needs_sign_out':
-      return 'Sign out required';
     case 'needs_restart':
       return 'Restart required';
     case 'blocked':
@@ -2400,7 +2478,6 @@ export function setupStatePill(state?: WorkstationSetupState): 'ready' | 'warnin
     case 'checking':
     case 'starting':
     case 'repairing':
-    case 'needs_sign_out':
     case 'needs_restart':
       return 'warning';
     case 'blocked':
@@ -2420,6 +2497,7 @@ function normalizeSessionMember(entry: unknown, fallbackRole: 'controller' | 'vi
   const path: WorkstationEventPath = entry.path === 'lan' || entry.path === 'wan' ? entry.path : null;
   const name = hostText(entry.name) ?? 'Unnamed device';
   const member: WorkstationSessionMember = { id, name, role, path };
+  if (entry.away === true) member.away = true;
   if (typeof entry.device_id === 'string' && entry.device_id.trim()) member.device_id = entry.device_id.trim();
   if (typeof entry.connected_at_ms === 'number' && Number.isFinite(entry.connected_at_ms) && entry.connected_at_ms > 0) {
     member.connected_at_ms = Math.trunc(entry.connected_at_ms);
@@ -2482,6 +2560,9 @@ export function normalizeAgentState(entry: unknown): WorkstationAgentState | und
         }))
     : [];
   const state: WorkstationAgentState = { active, paused, hotkey, recent_actions };
+  if (typeof entry.reason === 'string') state.reason = entry.reason;
+  if (typeof entry.signed_in === 'boolean') state.signed_in = entry.signed_in;
+  if (typeof entry.remaining_seconds === 'number') state.remaining_seconds = entry.remaining_seconds;
   if (typeof entry.takeover_hotkey_registered === 'boolean') {
     state.takeover_hotkey_registered = entry.takeover_hotkey_registered;
   }
@@ -2792,7 +2873,7 @@ export function normalizeAccess(raw: unknown): WorkstationAccess {
   // for editing grants. Never synthesize a revision or omit devices.
   if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0 ||
       !profile || !VALID_PROFILES.has(profile) || !Array.isArray(devices) || devices.length > 256) {
-    throw new Error('The host returned invalid Work settings. Refresh to try again.');
+    throw new Error('The host returned invalid second desktop settings. Refresh to try again.');
   }
   const seen = new Set<string>();
   const normalizedDevices: WorkstationDevice[] = [];
@@ -2801,7 +2882,7 @@ export function normalizeAccess(raw: unknown): WorkstationAccess {
     const grantValid = Boolean(device?.grant) && GRANT_KEYS.every((key) => {
       const value = device.grant[key];
       // `security_key` is additive; older hosts omit it (defaulting to false).
-      if (key === 'security_key' && value === undefined) return normalized[key] === false;
+      if ((key === 'security_key' || key === 'whole_desktop') && value === undefined) return normalized[key] === false;
       return typeof value === 'boolean' && value === normalized[key];
     });
     if (!device || typeof device.id !== 'string' || !/^[a-f0-9]{64}$/.test(device.id) || seen.has(device.id) ||
@@ -2870,6 +2951,9 @@ export function normalizeStatus(raw: unknown): WorkstationStatus {
   const displays = normalizeDisplays(data.displays);
   const peripherals = normalizePeripherals(data.peripherals);
   const repair = normalizeRepairAction(data.repair);
+  const obstacles = normalizeObstacles(data.obstacles);
+  const onePress = normalizeRepairAction(data.one_press);
+  const changed = windowsSwitches(data.changed_in_windows);
   const isolatedGame = normalizeIsolatedGame(data.background_game);
   const backgroundStart = readBackgroundStart(data.background_start);
   return {
@@ -2898,6 +2982,9 @@ export function normalizeStatus(raw: unknown): WorkstationStatus {
     ...(port_reservations !== undefined ? { port_reservations } : {}),
     ...(setup_state !== undefined ? { setup_state } : {}),
     ...(setup_message !== undefined ? { setup_message } : {}),
+    ...(typeof data.asking === 'string' && VALID_ASKING.has(data.asking)
+      ? { asking: data.asking as WorkstationAsking }
+      : {}),
     ...(leftOut !== undefined ? { left_out: leftOut } : {}),
     ...(profileCapabilities !== undefined ? { profile_capabilities: profileCapabilities } : {}),
     ...(session !== undefined ? { session } : {}),
@@ -2906,6 +2993,9 @@ export function normalizeStatus(raw: unknown): WorkstationStatus {
     ...(displays !== undefined ? { displays } : {}),
     ...(peripherals !== undefined ? { peripherals } : {}),
     ...(repair !== undefined ? { repair } : {}),
+    ...(obstacles !== undefined ? { obstacles } : {}),
+    ...(onePress !== undefined ? { one_press: onePress } : {}),
+    ...(changed.length ? { changed_in_windows: changed } : {}),
   };
 }
 
@@ -2926,9 +3016,8 @@ function normalizeIsolatedGame(raw: unknown): IsolatedGame | undefined {
 
 function normalizeActionReply(record: unknown): WorkstationActionReply {
   if (!isRecord(record)) return {};
-  const extras: Pick<WorkstationActionReply, 'message' | 'requires_sign_out' | 'requires_restart'> = {
+  const extras: Pick<WorkstationActionReply, 'message' | 'requires_restart'> = {
     ...(typeof record.message === 'string' && record.message.trim() ? { message: neutral(record.message.trim()) } : {}),
-    ...(record.requires_sign_out === true ? { requires_sign_out: true } : {}),
     ...(record.requires_restart === true ? { requires_restart: true } : {}),
   };
   if ('status' in record && isRecord(record.status)) {
@@ -3028,7 +3117,13 @@ export function workstationsEndpoints(call: WorkstationsCall) {
           ? { expected_revision: expectedRevision }
           : {}),
       }),
-    runRepair: (repairId: string) => postAction({ action: 'repair', repair_id: repairId }),
+    runRepair: (repair: Pick<WorkstationRepairAction, 'id' | 'speakers' | 'changes'>) =>
+      postAction({
+        action: 'repair',
+        repair_id: repair.id,
+        ...(repair.speakers !== undefined ? { speakers: repair.speakers } : {}),
+        ...(repair.changes !== undefined ? { changes: repair.changes } : {}),
+      }),
     /** With `launch`, the host refuses with 409 when another game runs by now. */
     stopBackgroundGame: async (launch?: string): Promise<void> => {
       await post({ action: 'stop_background_game', launch: launch ?? '' });

@@ -540,7 +540,7 @@ mod tests {
                 let native = butterpollo_stream::file_transfers::NativeFile::default();
                 let mut ext = axum::http::Extensions::new();
                 ext.insert(native.clone());
-                let recheck = Recheck::with(|| Ok(())).for_body(&ext);
+                let recheck = Recheck::with(|| Ok(None)).for_body(&ext);
                 let mut headers = HeaderMap::new();
                 headers.insert(header::CONTENT_LENGTH, HeaderValue::from_static("8"));
                 let (reader, mut writer) = tokio::io::duplex(64);

@@ -235,6 +235,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     final ControllerButtonRouter buttons = new ControllerButtonRouter(this);
     final ControllerUsbRouter usb = new ControllerUsbRouter(this);
     final ControllerPadShortcuts padShortcuts = new ControllerPadShortcuts(this);
+    final ControllerPlayers players = new ControllerPlayers(this);
     final JoyConControllerSupport joyCon = new JoyConControllerSupport(inputDeviceContexts::getInt);
 
     /** With the main button mapping alone. */
@@ -268,8 +269,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         this.throttleInputRumble = InputRumbleThrottle.throttlesTvRumble(
                 Build.VERSION.SDK_INT,
                 packageManager.hasSystemFeature(PackageManager.FEATURE_TELEVISION)
-                        || packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK),
-                Build.MANUFACTURER, Build.BRAND);
+                        || packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK));
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             this.deviceVibratorManager = (VibratorManager) activityContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
@@ -524,13 +524,32 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         for (UsbDeviceContext context : usbDeviceContexts.values()) classifier.loadMaps(context);
     }
 
+    /** Who is Player 1, and the other players, for the Control Center. */
+    public PlayerSource players() { return players; }
+
     /** Whether rumble is enabled by the session's vibration preference. */
     public boolean isRumbleAllowed() {
         return rumbleAllowed;
     }
 
+    // A swap moves the registration immediately. The USB worker may still be closing the old binding.
+    private static <S> short companionSlot(java.util.Map<Short, S> sinks, S sink) {
+        for (java.util.Map.Entry<Short, S> entry : sinks.entrySet()) {
+            if (entry.getValue() == sink) return entry.getKey();
+        }
+        return -1;
+    }
+
+    public short companionWaveformSlot(WaveformHapticsSink sink) {
+        return companionSlot(companionWaveformSinks, sink);
+    }
+
+    public boolean hasRumbleCompanion(short slot, UsbRumbleSink sink) {
+        return companionRumbleSinks.get(slot) == sink;
+    }
+
     /** Registers an output-only USB rumble companion (e.g. GameSir Android mode) for a player slot. */
-    public void registerCompanionRumbleSink(short controllerNumber, UsbRumbleSink sink) {
+    public synchronized void registerCompanionRumbleSink(short controllerNumber, UsbRumbleSink sink) {
         if (controllerNumber < 0 || sink == null || stopped) {
             return;
         }
@@ -538,18 +557,87 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         resendControllerArrivals();
     }
 
+    /**
+     * Registers a Bluetooth HID fallback sink for a player slot without displacing an existing
+     * USB/GameSir companion sink. Returns false if another non-Bluetooth companion already owns the slot.
+     */
+    public synchronized boolean registerBluetoothRumbleSink(short controllerNumber, UsbRumbleSink sink) {
+        if (controllerNumber < 0 || sink == null || stopped) {
+            return false;
+        }
+        UsbRumbleSink existing = companionRumbleSinks.get(controllerNumber);
+        if (existing != null
+                && existing != sink
+                && !com.limelight.binding.input.haptics.BluetoothHidRumbleCompanion.isBluetoothHidSink(existing)) {
+            return false;
+        }
+        if (!usb.usbPadsOf(controllerNumber).isEmpty()) {
+            return false;
+        }
+        companionRumbleSinks.put(controllerNumber, sink);
+        resendControllerArrivals();
+        return true;
+    }
+
+    /** Whether a connected Bluetooth controller lacks only Android's permission for nearby devices to vibrate. */
+    public boolean rumbleNeedsBluetoothPermission() {
+        if (stopped) {
+            return false;
+        }
+        for (InputDeviceContext ctx : inputDeviceContexts.valuesSnapshot()) {
+            if (ctx.btNeedsPermission) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Android allows nearby devices now: update waiting controllers' diagnostics and refresh the BT HID companion. */
+    public void bluetoothPermissionGranted() {
+        if (stopped) {
+            return;
+        }
+        com.limelight.LimeLog.info("Controller rumble: nearby devices are allowed");
+        for (InputDeviceContext ctx : inputDeviceContexts.valuesSnapshot()) {
+            if (ctx.btNeedsPermission && ctx.inputDevice != null) {
+                ctx.btNeedsPermission = false;
+                if (PadRumbleRoute.of(activityContext, ctx.inputDevice) == PadRumbleRoute.Way.BLUETOOTH) {
+                    ControllerDeviceClassifier.reportRumbleRoute(ctx, ctx.inputDevice, "bt-hid-waiting");
+                }
+            }
+        }
+        notifySlotTopologyChanged();
+    }
+
+    /** Updates the problem-report and log rumble route for an active controller after BT HID attaches or drops. */
+    public void reportBluetoothRumbleRoute(int deviceId, String route) {
+        if (stopped) {
+            return;
+        }
+        InputDeviceContext ctx = inputDeviceContexts.getInt(deviceId);
+        if (ctx != null && ctx.inputDevice != null) {
+            ControllerDeviceClassifier.reportRumbleRoute(ctx, ctx.inputDevice, route);
+        }
+    }
+
+    /** Records privacy-safe controller vibrator diagnostics and rumble route from outside a stream (e.g. Controller test). */
+    public static void recordRumbleRoute(InputDevice device, String route) {
+        ControllerDeviceClassifier.recordRumbleRoute(device, route);
+    }
+
     /** Unregisters an output-only USB rumble companion for a player slot. */
-    public void unregisterCompanionRumbleSink(short controllerNumber, UsbRumbleSink sink) {
+    public synchronized void unregisterCompanionRumbleSink(short controllerNumber, UsbRumbleSink sink) {
         if (controllerNumber < 0 || sink == null) {
             return;
         }
-        if (companionRumbleSinks.remove(controllerNumber, sink) && !stopped) {
+        controllerNumber = companionSlot(companionRumbleSinks, sink);
+        if (controllerNumber >= 0 && companionRumbleSinks.remove(controllerNumber, sink) && !stopped) {
             resendControllerArrivals();
         }
     }
 
     /** Registers an output-only USB waveform companion (e.g. Razer Kishi) for a player slot. */
-    public void registerCompanionWaveformSink(short controllerNumber, WaveformHapticsSink sink) {
+    public synchronized void registerCompanionWaveformSink(short controllerNumber, WaveformHapticsSink sink) {
         if (controllerNumber < 0 || sink == null || stopped) {
             return;
         }
@@ -558,15 +646,87 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     }
 
     /** Unregisters an output-only USB waveform companion for a player slot. */
-    public void unregisterCompanionWaveformSink(short controllerNumber, WaveformHapticsSink sink) {
+    public synchronized void unregisterCompanionWaveformSink(short controllerNumber, WaveformHapticsSink sink) {
         if (controllerNumber < 0 || sink == null) {
             return;
         }
-        if (companionWaveformSinks.remove(controllerNumber, sink)) {
+        controllerNumber = companionWaveformSlot(sink);
+        if (controllerNumber >= 0 && companionWaveformSinks.remove(controllerNumber, sink)) {
             setHardwareWaveformActive(controllerNumber, false);
             if (!stopped) {
                 resendControllerArrivals();
             }
+        }
+    }
+
+    /** Snapshot of an assigned external InputDevice lacking Android kernel vibrators. */
+    public static final class BtHidSlotCandidate {
+        public final short controllerNumber;
+        public final int deviceId;
+        public final int vendorId;
+        public final int productId;
+        public final String name;
+        public final String descriptor;
+        public final String deviceDetails;
+        public final String bluetoothAddress;
+
+        public BtHidSlotCandidate(short controllerNumber, int vendorId, int productId,
+                           String name, String descriptor, String deviceDetails) {
+            this(controllerNumber, -1, vendorId, productId, name, descriptor, deviceDetails, null);
+        }
+
+        public BtHidSlotCandidate(short controllerNumber, int deviceId, int vendorId, int productId,
+                           String name, String descriptor, String deviceDetails, String bluetoothAddress) {
+            this.controllerNumber = controllerNumber;
+            this.deviceId = deviceId;
+            this.vendorId = vendorId;
+            this.productId = productId;
+            this.name = name;
+            this.descriptor = descriptor;
+            this.deviceDetails = deviceDetails;
+            this.bluetoothAddress = bluetoothAddress;
+        }
+    }
+
+    /** Collects assigned external non-USB InputDevices with zero Android vibrators for Bluetooth HID rumble fallback. */
+    public synchronized void collectVibrationlessBtHidSlots(java.util.List<BtHidSlotCandidate> out) {
+        if (out == null || stopped) {
+            return;
+        }
+        for (InputDeviceContext ctx : inputDeviceContexts.values()) {
+            if (!ctx.assignedControllerNumber || ctx.inputDevice == null) {
+                continue;
+            }
+            if (ctx.vibratorManager != null || ctx.vibrator != null
+                    || sceManager.isRecognizedDevice(ctx.inputDevice)
+                    || PadRumbleRoute.androidVibrates(ctx.inputDevice)) {
+                continue;
+            }
+            if (!PadRumbleRoute.isBluetoothFallbackCandidate(activityContext, ctx.inputDevice)) {
+                continue;
+            }
+            if (!usb.usbPadsOf(ctx.controllerNumber).isEmpty()) {
+                continue;
+            }
+            UsbRumbleSink existing = companionRumbleSinks.get(ctx.controllerNumber);
+            if (existing != null
+                    && !com.limelight.binding.input.haptics.BluetoothHidRumbleCompanion.isBluetoothHidSink(existing)) {
+                continue;
+            }
+            String details = "";
+            try {
+                details = ctx.inputDevice.toString();
+            } catch (RuntimeException ignored) {
+            }
+            out.add(new BtHidSlotCandidate(
+                    ctx.controllerNumber,
+                    ctx.inputDevice.getId(),
+                    ctx.vendorId,
+                    ctx.productId,
+                    ctx.inputDevice.getName(),
+                    ctx.inputDevice.getDescriptor(),
+                    details,
+                    com.limelight.binding.input.haptics.BluetoothHidMethodLookup.getBluetoothAddress(ctx.inputDevice)));
         }
     }
 
@@ -697,7 +857,13 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     boolean checksGyroLiveness(short controllerNumber, SensorManager controllerSensors) { return motion.checksGyroLiveness(controllerNumber, controllerSensors); }
     void fallBackToDeviceSensors(InputDeviceContext context) { motion.fallBackToDeviceSensors(context); }
     public void handleSetMotionEventState(final short controllerNumber, final byte motionType, short reportRateHz) { motion.handleSetMotionEventState(controllerNumber, motionType, reportRateHz); }
-    public synchronized void handleSetControllerLED(short controllerNumber, byte r, byte g, byte b) { usb.handleSetControllerLED(controllerNumber, r, g, b); }
+    public synchronized void handleSetControllerLED(short controllerNumber, byte r, byte g, byte b) {
+        usb.handleSetControllerLED(controllerNumber, r, g, b);
+        UsbRumbleSink companion = companionRumbleSinks.get(controllerNumber);
+        if (companion != null) {
+            companion.setLed(r, g, b);
+        }
+    }
     public boolean handleButtonUp(KeyEvent event) { return buttons.handleButtonUp(event); }
     public boolean handleButtonDown(KeyEvent event) { return buttons.handleButtonDown(event); }
 
@@ -1164,13 +1330,14 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         final AdaptiveTriggerPlayback adaptiveTriggers = new AdaptiveTriggerPlayback();
         final InputRumbleThrottle vibratorThrottle = new InputRumbleThrottle();
         boolean vibratorFlushArmed;
+        volatile boolean btNeedsPermission;
         public SensorManager sensorManager;
         public SensorManager gyroSensorManager;
         SensorManager gyroListenerManager;
         public ControllerMotionBridge.MotionListener gyroListener, accelListener;
         public InputDevice inputDevice;
         public LightsManager.LightsSession lightsSession;
-        public int ledArgbValue;
+        public volatile int ledArgbValue;
         public int leftStickXAxis = -1, leftStickYAxis = -1, rightStickXAxis = -1, rightStickYAxis = -1;
         public int leftTriggerAxis = -1, rightTriggerAxis = -1, hatXAxis = -1, hatYAxis = -1;
         InputDevice.MotionRange touchpadXRange, touchpadYRange, touchpadPressureRange;
@@ -1219,6 +1386,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     }
 
     class UsbDeviceContext extends GenericControllerContext {
+        volatile boolean changingPlayer;
         public AbstractController device;
         public ControllerButtonMap buttonMap = new ControllerButtonMap();
         GyroAxisTransformer gyroMapping = GyroAxisTransformer.identity();

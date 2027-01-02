@@ -9,7 +9,7 @@ on:
     # wip/** branches are a CI lane for work not yet on main (tools\dev.ps1 ci).
     branches: [main, 'wip/**']
     # The TV app, the crates it is made of and what packs it.
-    paths: &paths
+    paths:
       - 'client/protocol/webos/**'
       - 'client/plugins/**'
       - 'client/app/src/main/res/font/plugin_*'
@@ -38,9 +38,6 @@ on:
       - 'client/.github/actions/webos-package/**'
       - '.github/actions/network-inputs/**'
       - '.github/workflows/nightjar-webos.yml'
-  # Same paths as push, so a pull request is gated before it lands.
-  pull_request:
-    paths: *paths
   # Weekly, so that main's caches stay fresh when its pushes were tested before (already-green).
   schedule:
     - cron: '27 2 * * 1'

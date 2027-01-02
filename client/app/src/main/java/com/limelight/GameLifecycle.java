@@ -275,6 +275,7 @@ final class GameLifecycle {
             // Entering or leaving PiP changes whether the stream is in front for audio.
             followFocusForAudioForWindowState();
             if (inPictureInPicture) {
+                game.darkSecondScreen.dismiss();
                 game.isHidingOverlays = true;
                 if (game.gameTouchControls != null) game.gameTouchControls.hideForPip(true);
 
@@ -427,6 +428,9 @@ final class GameLifecycle {
         }
 
         if (!hasFocus) {
+            if (game.btRumblePermissionInFlight) {
+                game.btRumbleLeftForeground = true;
+            }
             // Android's own words about its full screen stand over the first game: the line waits until they are read.
             game.overlays.dismissStreamMenuHint(false);
             game.radialWheel.dismiss(true);
@@ -810,6 +814,7 @@ final class GameLifecycle {
     void onDestroy() {
         com.limelight.binding.video.DecoderBenchmark.setStreamActive(game, false);
         DualScreen.end(game);
+        game.darkSecondScreen.release();
         game.safeArea.detach();
         if (game.nativeMenuThread != null) game.nativeMenuThread.shutdownNow();
         if (game.streamHealthThread != null) game.streamHealthThread.shutdownNow();
@@ -876,6 +881,10 @@ final class GameLifecycle {
         if (game.usbRumbleCompanion != null) {
             game.usbRumbleCompanion.stop();
             game.usbRumbleCompanion = null;
+        }
+        if (game.btHidRumbleCompanion != null) {
+            game.btHidRumbleCompanion.stop();
+            game.btHidRumbleCompanion = null;
         }
         if (game.controllerHandler != null) {
             game.controllerHandler.destroy();
@@ -949,6 +958,7 @@ final class GameLifecycle {
     void onResume() {
         game.foreground = true;
         game.screenHold.noteInput();
+        if (game.connected) game.darkSecondScreen.update();
         if (game.streamGuests != null) game.streamGuests.resumed();
         if (game.keyboardInput != null && game.desktopWindowFocused) {
             game.keyboardInput.setAccessibilityKeyTargetActive(true);
@@ -957,6 +967,17 @@ final class GameLifecycle {
         game.callNotice.refresh();
         if (game.audioHapticsEngine != null) {
             game.audioHapticsEngine.setPaused(false);
+        }
+        if (game.controllerHandler != null
+                && !game.usbDriverReleased
+                && com.limelight.binding.input.haptics.BluetoothHidRumbleCompanion.hasPermission(game)) {
+            if (game.controllerHandler.rumbleNeedsBluetoothPermission()) {
+                com.limelight.binding.input.BluetoothRumblePermission.granted(game);
+                game.controllerHandler.bluetoothPermissionGranted();
+            }
+            if (game.btHidRumbleCompanion != null) {
+                game.btHidRumbleCompanion.start();
+            }
         }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) applyAudioFrontState(true);
         game.videoOutput.updatePlaybackState();
@@ -1009,6 +1030,10 @@ final class GameLifecycle {
         if (game.timingReport != null) {
             game.timingReport.onBackground();
         }
+        game.darkSecondScreen.dismiss();
+        if (game.btRumblePermissionInFlight) {
+            game.btRumbleLeftForeground = true;
+        }
         if (game.keyboardInput != null) {
             game.keyboardInput.setAccessibilityKeyTargetActive(false);
         }
@@ -1051,6 +1076,7 @@ final class GameLifecycle {
     }
 
     void onStopAfterLinkGate() {
+        game.darkSecondScreen.dismiss();
         if (game.keyboardInput != null) {
             game.keyboardInput.setAccessibilityKeyTargetActive(false);
         }

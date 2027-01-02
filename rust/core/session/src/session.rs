@@ -236,6 +236,8 @@ pub struct Session<P = (), A = ()> {
     pub launch: Launch<P, A>,
     pub config: Negotiated,
     pub stop: AtomicBool,
+    /// Zero means no deadline. The console can change it during a stream.
+    access_end: AtomicU64,
     /// Reopening a window must never reset the encrypted game packet counter.
     pub(crate) game_video_claimed: AtomicBool,
     /// Set before `stop` when the stream ends on an error, so the client is
@@ -505,7 +507,11 @@ fn unpack_stream_mode(packed: u64) -> Option<butterpollo_media_policy::reconfigu
     })
 }
 impl<P, A> Session<P, A> {
-    pub fn new(launch: Launch<P, A>, config: Negotiated) -> Arc<Self> {
+    pub fn new(mut launch: Launch<P, A>, config: Negotiated) -> Arc<Self> {
+        // A live stream has one editable deadline. Do not retain a stale
+        // second deadline in its immutable copy of the permission bits.
+        let access_end = launch.client.access_end().map_or(0, |end| end.max(1));
+        launch.client.set_access_duration(None);
         let launch_peer = launch.peer.to_canonical();
         let bitrate = config.bitrate_kbps;
         let launch_share = launch_fec_share(&config);
@@ -535,6 +541,7 @@ impl<P, A> Session<P, A> {
         Arc::new(Self {
             encoder: Default::default(),
             capture_warnings: Default::default(),
+            access_end: AtomicU64::new(access_end),
             launch,
             config,
             stop: AtomicBool::new(false),
@@ -848,8 +855,24 @@ impl<P, A> Session<P, A> {
             .at
             .map_or(start, |at| at.max(start))
     }
+    /// Renewal permits a new connection. A stream whose time ran out stays ended.
+    pub fn set_access_end(&self, end: Option<u64>) {
+        if self.access_ended() {
+            return;
+        }
+        self.access_end
+            .store(end.map_or(0, |e| e.max(1)), Ordering::Release);
+    }
+    pub fn access_end(&self) -> Option<u64> {
+        let end = self.access_end.load(Ordering::Acquire);
+        (end != 0).then_some(end)
+    }
+    pub fn access_ended(&self) -> bool {
+        self.access_end()
+            .is_some_and(|end| crate::state::access::now() >= end)
+    }
     pub fn stopping(&self) -> bool {
-        self.stop.load(Ordering::Acquire)
+        self.stop.load(Ordering::Acquire) || self.access_ended()
     }
     /// The size and rate the stream runs at now: the negotiated ones until the
     /// client asks for others (0x5532), coded no larger than the host's cap.

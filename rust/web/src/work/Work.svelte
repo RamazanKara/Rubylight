@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Standalone Browser Workstation (/work/): isolated from the admin console, /play/ and /guest/.
+  // Standalone Second desktop in the browserstation (/work/): isolated from the admin console, /play/ and /guest/.
   // Uses explicit expiring authorization via /work/auth and signalling via /work/signal.
   import { linuxHost } from '../lib/platform';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
@@ -19,6 +19,7 @@
   import { CachedRect, exitPointerLock } from '../lib/webrtc/input';
   import { readStats, type Look, type StreamStats } from '../lib/webrtc/stats';
   import { createSurfaceInput } from '../lib/webrtc/surface-input';
+  import { WorkVisit, VISIT } from '../lib/webrtc/work-visit';
   import { SignallingError } from '../lib/webrtc/signalling';
   import {
     INPUT_RELEASE_SHORTCUT_LABEL,
@@ -34,6 +35,7 @@
     remainingGrantSeconds,
     resolveWorkUploadDestination,
     workSignalUrl,
+    WorkApprovalPause,
     WorkStream,
     type WorkAudienceMember,
     type WorkAuthGrant,
@@ -73,6 +75,13 @@
   let offerControl = $state(!linuxHost);
   let authError = $state('');
   let authBusy = $state(false);
+  const visit = new WorkVisit();
+  const pauses = [500, 1500, 3500, 8000, 16000, 32000, 64000];
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let stableTimer: ReturnType<typeof setTimeout> | undefined;
+  let failures = 0;
+  let retryBlocked = $state(false);
+  let returning = $state<'waiting' | 'retry' | 'replaced' | null>(null);
   let theme = $state<WorkTheme>(loadTheme());
 
   let grant = $state.raw<WorkAuthGrant | null>(null);
@@ -470,7 +479,7 @@
   const cursor = new CursorController(syncCursor);
 
   function defaultBrowserDeviceName(): string {
-    if (typeof navigator === 'undefined') return 'Browser Work';
+    if (typeof navigator === 'undefined') return 'Second desktop in the browser';
     const ua = navigator.userAgent;
     const browser = /Edg\//.test(ua)
       ? 'Edge'
@@ -488,7 +497,7 @@
         : /Linux/.test(ua)
           ? 'Linux'
           : '';
-    return os ? `${browser} on ${os}` : `${browser} Work`;
+    return os ? `${browser} on ${os}` : `Second desktop in ${browser}`;
   }
 
   function loadTheme(): WorkTheme {
@@ -831,6 +840,69 @@
     return () => { current = false; };
   });
 
+  function stopRetries() {
+    clearTimeout(retryTimer);
+    clearTimeout(stableTimer);
+    retryBlocked = false;
+    returning = null;
+  }
+
+  function forgetVisit() {
+    stopRetries();
+    failures = 0;
+    return visit.forget();
+  }
+
+  function replaced() {
+    stopRetries();
+    stream?.teardown();
+    stream = null;
+    teardownSession();
+    grant = null;
+    ending = null;
+    phase = 'disconnected';
+    returning = 'replaced';
+  }
+
+  function reconnect() {
+    if (!grant || !returning || returning === 'replaced') return;
+    if (!visit.current()) return replaced();
+    if (Date.now() >= grant.expiresAtMs) return enforceGrantExpiry();
+    clearTimeout(retryTimer);
+    if (!navigator.onLine) {
+      interrupted('connection-lost');
+      return;
+    }
+    returning = 'waiting';
+    void attachWorkstation(grant);
+  }
+
+  function interrupted(reason: string, pause?: WorkApprovalPause): boolean {
+    clearTimeout(stableTimer);
+    if (reason === 'work-replaced' || !visit.current()) {
+      replaced();
+      return true;
+    }
+    if (!grant || (!pause && reason && reason !== 'connection-lost' && reason !== 'network-unreachable' && reason !== 'approval-declined')) {
+      return false;
+    }
+    phase = 'disconnected';
+    connectionState = 'disconnected';
+    const delay = pauses[failures++];
+    if (pause || delay === undefined || reason === 'approval-declined') {
+      if (pause) {
+        retryBlocked = true;
+        retryTimer = setTimeout(() => { retryBlocked = false; }, pause.remainingMs);
+      }
+      ending = describeWorkEnding(reason || 'connection-lost');
+      returning = 'retry';
+    } else {
+      returning = 'waiting';
+      retryTimer = setTimeout(reconnect, delay);
+    }
+    return true;
+  }
+
   async function handleAuthorize(request: WorkAuthRequest) {
     authError = '';
     authBusy = true;
@@ -842,6 +914,7 @@
         throw new Error('Control is unavailable. You can still watch.');
       }
       issued = await authorizeWorkSession(request);
+      await visit.save(issued);
     } catch (error) {
       authError = error instanceof Error ? error.message : String(error);
       phase = 'auth';
@@ -1145,14 +1218,16 @@
             if (request || policyChanged) {
               if (activeDrawer !== 'files') say('Could not load shared folders.', true, 'files', message);
             } else {
-              say('Work couldn’t finish the request.', true, null, message);
+              say('The second desktop couldn’t finish the request.', true, null, message);
             }
           },
-          onEnded: (why) => {
+          onEnded: async (why) => {
             if (myId !== activeAttachmentId) return;
             stream = null;
             teardownSession({ clearNotice: true, invalidateToken: true });
+            if (interrupted(why.code)) return;
             grant = null;
+            await forgetVisit();
             ending = why;
             connectionState = 'disconnected';
             phase = why.workstationPreserved ? 'disconnected' : 'ended';
@@ -1176,6 +1251,8 @@
       controlReady = live.isControlReady();
       connectionState = 'connected';
       phase = 'streaming';
+      returning = null;
+      stableTimer = setTimeout(() => { failures = 0; }, 30_000);
       syncAudioElements();
       wakeToolbar();
       startStatsPolling(myId, mySignal);
@@ -1193,9 +1270,11 @@
       teardownSession({ clearNotice: true, invalidateToken: true });
       stream = null;
       const errCode = error instanceof SignallingError ? error.code : 'connection-lost';
+      if (interrupted(errCode, error instanceof WorkApprovalPause ? error : undefined)) return;
       const errMsg = error instanceof Error ? error.message : String(error);
       const resolvedEnding = describeWorkEnding(errCode, errMsg);
       grant = null;
+      await forgetVisit();
       if (wasApproving && (errCode === 'approval-expired' || errCode === 'expired-grant')) {
         ending = null;
         authError = `${resolvedEnding.message} ${resolvedEnding.recoveryStep}`;
@@ -1211,7 +1290,8 @@
     }
   }
 
-  function handleCancelConnect() {
+  async function handleCancelConnect() {
+    const forgotten = forgetVisit();
     invalidateAttachment('cancelled');
     connectController?.abort('cancelled');
     connectController = null;
@@ -1219,27 +1299,48 @@
     stream = null;
     teardownSession({ clearNotice: true, invalidateToken: false });
     grant = null;
+    await forgotten;
     ending = null;
     authError = '';
     phase = 'auth';
     connectionState = 'disconnected';
   }
 
-  function handleDisconnect() {
+  async function handleDisconnect() {
+    const forgotten = forgetVisit();
     invalidateAttachment('disconnected');
     const activeStream = stream;
     stream = null;
     activeStream?.disconnect();
     teardownSession({ clearNotice: true, invalidateToken: false });
     grant = null;
+    await forgotten;
     connectionState = 'disconnected';
     ending = describeWorkEnding('disconnected');
     phase = 'disconnected';
   }
 
+  async function retryVisit() {
+    if (retryBlocked) return;
+    const reclaim = returning === 'replaced';
+    failures = 0;
+    returning = 'waiting';
+    if (reclaim) {
+      // Only a deliberate click can take the visit back from the other tab.
+      const saved = await visit.restore();
+      if (returning !== 'waiting') return;
+      if (!saved) {
+        returning = null;
+        phase = 'auth';
+        return;
+      }
+      grant = saved;
+    }
+    reconnect();
+  }
+
   function handleRetryStream() {
-    // Work WebRTC uses a single-use grant token: when the WebSocket is live, request a fresh
-    // keyframe and refresh video playback softly instead of tearing down and replaying the grant.
+    // Keep a live stream open while asking for a fresh picture.
     if (stream?.isSignallingLive()) {
       const requested = stream.requestKeyframe();
       if (video && activeVideoStream) {
@@ -1260,18 +1361,10 @@
       }
       say(requested
         ? 'Asked the PC for a fresh picture.'
-        : 'Still reconnecting. If the picture does not come back, use a new code.');
+        : 'Reconnecting…');
       return;
     }
-    // Re-authorize: a used code never opens a second connection.
-    invalidateAttachment('reauthorize-required');
-    stream?.teardown();
-    stream = null;
-    teardownSession({ clearNotice: true, invalidateToken: false });
-    grant = null;
-    connectionState = 'disconnected';
-    ending = describeWorkEnding('connection-lost');
-    phase = 'disconnected';
+    retryVisit();
   }
 
   function handleResetDisplay() {
@@ -1292,9 +1385,11 @@
     }
     const activeStream = stream;
     invalidateAttachment('restart-requested');
+    const forgotten = forgetVisit();
     stream = null;
     teardownSession({ clearNotice: true, invalidateToken: false });
     grant = null;
+    await forgotten;
     connectionState = 'disconnected';
     ending = describeWorkEnding('restart-unconfirmed');
     phase = 'disconnected';
@@ -1323,9 +1418,11 @@
     }
     const activeStream = stream;
     invalidateAttachment('end-requested');
+    const forgotten = forgetVisit();
     stream = null;
     teardownSession({ clearNotice: true, invalidateToken: false });
     grant = null;
+    await forgotten;
     connectionState = 'disconnected';
     ending = describeWorkEnding('end-unconfirmed');
     phase = 'disconnected';
@@ -1338,7 +1435,7 @@
     } else if (result.rejected) {
       ending = describeWorkEnding(
         'disconnected',
-        result.message || 'The PC refused to end Work. This browser is disconnected.',
+        result.message || 'The PC refused to end the second desktop. This browser is disconnected.',
       );
       phase = 'disconnected';
     } else {
@@ -1362,7 +1459,7 @@
       say(`Now showing ${label}.`);
     } catch (error) {
       if (!isAttachmentCurrent(myId, mySignal)) return;
-      say('Work couldn’t switch displays.', true, null, errorMessage(error));
+      say('The second desktop couldn’t switch displays.', true, null, errorMessage(error));
     }
   }
 
@@ -1392,7 +1489,7 @@
       if (!isAttachmentCurrent(myId, mySignal)) return;
       displayError = error instanceof Error ? error.message : String(error);
       // The panel shows it; without the panel (Reset display) it is a notice.
-      tell('display', 'Work couldn’t change the display.', true, displayError);
+      tell('display', 'The second desktop couldn’t change the display.', true, displayError);
     } finally {
       if (isAttachmentCurrent(myId, mySignal)) {
         applyingDisplay = false;
@@ -1443,7 +1540,7 @@
       say(`Now showing ${label}.`);
     } catch (error) {
       if (!isAttachmentCurrent(myId, mySignal)) return;
-      say('Work couldn’t change the view.', true, null, errorMessage(error));
+      say('The second desktop couldn’t change the view.', true, null, errorMessage(error));
     } finally {
       if (isAttachmentCurrent(myId, mySignal)) {
         switchingPresentation = false;
@@ -1483,7 +1580,7 @@
     const mySignal = activeAttachmentSignal;
     const activeStream = stream;
     if (!effectiveCaps?.clipboardWrite || !activeStream || !isAttachmentCurrent(myId, mySignal)) {
-      throw new SignallingError('Clipboard writes are not available in this Work session.', 'clipboard-write-denied');
+      throw new SignallingError('Clipboard writes are not available in this second desktop session.', 'clipboard-write-denied');
     }
     await activeStream.sendClipboardText(text, { signal: mySignal ?? undefined });
     if (!isAttachmentCurrent(myId, mySignal)) return;
@@ -1496,7 +1593,7 @@
     const mySignal = activeAttachmentSignal;
     const activeStream = stream;
     if (!effectiveCaps?.clipboardWrite || !effectiveCaps.clipboardImage || !activeStream || !isAttachmentCurrent(myId, mySignal)) {
-      throw new SignallingError('Clipboard image writes are not available in this Work session.', 'clipboard-write-denied');
+      throw new SignallingError('Clipboard image writes are not available in this second desktop session.', 'clipboard-write-denied');
     }
     await activeStream.sendClipboardImage(mime, bytes, { signal: mySignal ?? undefined });
     if (!isAttachmentCurrent(myId, mySignal)) return;
@@ -1509,7 +1606,7 @@
     const mySignal = activeAttachmentSignal;
     const activeStream = stream;
     if (!effectiveCaps?.clipboardRead || !activeStream || !isAttachmentCurrent(myId, mySignal)) {
-      throw new SignallingError('Clipboard reads are not available in this Work session.', 'clipboard-read-denied');
+      throw new SignallingError('Clipboard reads are not available in this second desktop session.', 'clipboard-read-denied');
     }
     clipboardStatus = 'Asking for the text…';
     try {
@@ -1524,7 +1621,7 @@
     const mySignal = activeAttachmentSignal;
     const activeStream = stream;
     if (!effectiveCaps?.clipboardRead || !effectiveCaps.clipboardImage || !activeStream || !isAttachmentCurrent(myId, mySignal)) {
-      throw new SignallingError('Clipboard image reads are not available in this Work session.', 'clipboard-read-denied');
+      throw new SignallingError('Clipboard image reads are not available in this second desktop session.', 'clipboard-read-denied');
     }
     clipboardStatus = 'Asking for the picture…';
     try {
@@ -1577,7 +1674,7 @@
       });
       tell('files', `Downloading "${entry.name}"…`);
     } catch (error) {
-      say('Work couldn’t download the file.', true, null, errorMessage(error));
+      say('The second desktop couldn’t download the file.', true, null, errorMessage(error));
     }
   }
 
@@ -1599,7 +1696,7 @@
       stream.acceptFileOffer(offer.transferId);
     } catch (error) {
       requestedDownloadIds.delete(offer.transferId);
-      say('Work couldn’t download the file.', true, null, errorMessage(error));
+      say('The second desktop couldn’t download the file.', true, null, errorMessage(error));
       return;
     }
     fileOffers = fileOffers.filter((item) => item.transferId !== offer.transferId);
@@ -1774,9 +1871,11 @@
     const role = grant.role;
     if (role === 'controller') {
       invalidateAttachment('handoff-requested');
+      const forgotten = forgetVisit();
       stream = null;
       teardownSession({ clearNotice: true, invalidateToken: false });
       grant = null;
+      await forgotten;
       connectionState = 'disconnected';
       ending = describeWorkEnding('handoff-unconfirmed');
       phase = 'disconnected';
@@ -1879,11 +1978,13 @@
     }
   }
 
-  function enforceGrantExpiry(currentTime = Date.now()) {
-    const expiryCode = checkWorkGrantExpiry(phase, grant, currentTime);
+  async function enforceGrantExpiry(currentTime = Date.now()) {
+    const expiryCode = checkWorkGrantExpiry(phase, grant, currentTime)
+      ?? (returning && grant && currentTime >= grant.expiresAtMs ? 'expired-grant' : null);
     if (!expiryCode) return;
     const wasApproving = phase === 'approving';
     invalidateAttachment(expiryCode);
+    const forgotten = forgetVisit();
     connectController?.abort(expiryCode);
     connectController = null;
     if (stream) {
@@ -1892,6 +1993,7 @@
     }
     teardownSession({ clearNotice: true, invalidateToken: false });
     grant = null;
+    await forgotten;
     connectionState = 'disconnected';
     const expiryEnding = describeWorkEnding(expiryCode);
     if (wasApproving) {
@@ -1908,7 +2010,7 @@
   $effect(() => {
     clearTimeout(expiryTimer);
     expiryTimer = undefined;
-    if (!grant || (phase !== 'approving' && phase !== 'connecting' && phase !== 'streaming')) {
+    if (!grant || (!returning && phase !== 'approving' && phase !== 'connecting' && phase !== 'streaming')) {
       return;
     }
     const deadline =
@@ -1937,6 +2039,32 @@
 
   onMount(() => {
     applyTheme(theme);
+    let mounted = true;
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== VISIT && event.key !== null) return;
+      if (!event.newValue) void visit.clearOrphans();
+      if (grant && !visit.current()) replaced();
+    };
+    const offline = () => {
+      if (!grant || phase !== 'streaming') return;
+      stream?.teardown();
+      stream = null;
+      teardownSession({ clearNotice: true, invalidateToken: true });
+      interrupted('connection-lost');
+    };
+    const online = () => {
+      if (returning === 'waiting' && phase === 'disconnected') reconnect();
+    };
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('online', online);
+    window.addEventListener('offline', offline);
+    void visit.restore().then(saved => {
+      if (!mounted || authBusy || phase !== 'auth') return;
+      if (saved && visit.current()) {
+        returning = 'waiting';
+        void attachWorkstation(saved);
+      }
+    });
     browserCaps = detectBrowserCapabilities();
     const onFsChange = () => {
       fullscreen = Boolean(document.fullscreenElement);
@@ -1970,6 +2098,10 @@
     clockTimer = setInterval(() => (now = Date.now()), 1000);
 
     return () => {
+      mounted = false;
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('online', online);
+      window.removeEventListener('offline', offline);
       document.removeEventListener('fullscreenchange', onFsChange);
       document.removeEventListener('pointerlockchange', onPointerLockChange);
       document.removeEventListener('visibilitychange', onVisibilityChange);
@@ -1981,6 +2113,7 @@
   });
 
   onDestroy(() => {
+    stopRetries();
     invalidateAttachment('unmount');
     clearTimeout(barTimer);
     clearTimeout(statsTimer);
@@ -1999,6 +2132,9 @@
     <div class="entry">
       <WorkAuthCard
         {phase}
+        {returning}
+        {retryBlocked}
+        onreconnect={retryVisit}
         bind:code
         bind:deviceName
         bind:requestedRole
@@ -2011,7 +2147,9 @@
         busy={authBusy}
         onsubmit={handleAuthorize}
         oncancel={handleCancelConnect}
-        onretry={() => {
+        onretry={async () => {
+          grant = null;
+          await forgetVisit();
           ending = null;
           authError = '';
           phase = 'auth';
@@ -2031,7 +2169,7 @@
     <section
       class="stream-stage"
       bind:this={stage}
-      aria-label="Work"
+      aria-label="Second desktop"
       style:--work-bar-space={`${barSpace}px`}
       style:--work-drawer-h={`${activeDrawer ? drawerHeight : 0}px`}
       onpointermove={onStagePointerMove}
@@ -2108,8 +2246,8 @@
         </div>
       {:else if controlLost && !activeDrawer}
         <div class="live-notice" role="status">
-          <span>Work lost the control connection. Leave and enter a new code to reconnect.</span>
-          <WorkButton onclick={handleDisconnect}>Leave</WorkButton>
+          <span>Connection lost</span>
+          <WorkButton onclick={retryVisit}>Reconnect</WorkButton>
         </div>
       {/if}
       <div class="visually-hidden" role="status">{spoken}</div>
@@ -2124,8 +2262,8 @@
         bind:this={surface}
         role="application"
         aria-label={canControl
-          ? `Work. ${INPUT_RELEASE_SHORTCUT_LABEL} gives the keyboard back to this page`
-          : 'Work, view only'}
+          ? `Second desktop. ${INPUT_RELEASE_SHORTCUT_LABEL} gives the keyboard back to this page`
+          : 'Second desktop, view only'}
         tabindex="0"
         style:cursor={cursorCss || undefined}
         onfocus={onSurfaceFocus}
@@ -2282,28 +2420,28 @@
 <Dialog
   instant
   open={confirmDialog === 'restart'}
-  title="Restart Work?"
+  title="Restart the second desktop?"
   description={linuxHost ? 'Only files in ~/Documents are kept. The PC itself keeps running.' : 'Its apps close, and what is not saved is lost. The PC itself and games on it keep running.'}
   onclose={closeConfirmDialog}
 >
   {@render closingApps()}
   {#snippet actions()}
     <WorkButton onclick={closeConfirmDialog}>Cancel</WorkButton>
-    <WorkButton variant="danger" onclick={() => void handleConfirmRestart()}>Restart Work</WorkButton>
+    <WorkButton variant="danger" onclick={() => void handleConfirmRestart()}>Restart second desktop</WorkButton>
   {/snippet}
 </Dialog>
 
 <Dialog
   instant
   open={confirmDialog === 'end'}
-  title="End Work?"
+  title="End the second desktop?"
   description={linuxHost ? 'Only files in ~/Documents are kept. Choose Leave to keep apps running.' : 'Its apps close, and what is not saved is lost. To keep them running, choose Disconnect instead.'}
   onclose={closeConfirmDialog}
 >
   {@render closingApps()}
   {#snippet actions()}
     <WorkButton onclick={closeConfirmDialog}>Cancel</WorkButton>
-    <WorkButton variant="danger" onclick={() => void handleConfirmEnd()}>End Work</WorkButton>
+    <WorkButton variant="danger" onclick={() => void handleConfirmEnd()}>End second desktop</WorkButton>
   {/snippet}
 </Dialog>
 

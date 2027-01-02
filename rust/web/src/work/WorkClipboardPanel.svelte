@@ -130,7 +130,7 @@
       localFeedback = `Sent ${text.length} characters.`;
     } catch (error) {
       if (!isTokenActive(token, signal)) return;
-      fail('Work couldn’t send the text.', 'Edit text', editText, error);
+      fail('The second desktop couldn’t send the text.', 'Edit text', editText, error);
     } finally {
       if (isTokenActive(token, signal)) busy = false;
     }
@@ -163,7 +163,7 @@
       localFeedback = 'Sent.';
     } catch (error) {
       if (!isTokenActive(token, signal)) return;
-      fail('Work couldn’t send the text.', 'Edit text', editText, error);
+      fail('The second desktop couldn’t send the text.', 'Edit text', editText, error);
     } finally {
       if (isTokenActive(token, signal)) busy = false;
     }
@@ -182,7 +182,7 @@
       localFeedback = `Sent the picture (${formatTransferBytes(bytes.byteLength)}).`;
     } catch (error) {
       if (!isTokenActive(token, signal)) return;
-      fail('Work couldn’t send the picture.', 'Choose picture…', choosePicture, error);
+      fail('The second desktop couldn’t send the picture.', 'Choose picture…', choosePicture, error);
     } finally {
       if (isTokenActive(token, signal)) busy = false;
     }
@@ -258,7 +258,7 @@
       await onrequesttext();
     } catch (error) {
       if (!isTokenActive(token, signal)) return;
-      fail('Work couldn’t get the text.', 'Try again', handleRequestText, error);
+      fail('The second desktop couldn’t get the text.', 'Try again', handleRequestText, error);
     } finally {
       if (isTokenActive(token, signal)) busy = false;
     }
@@ -275,7 +275,7 @@
       await onrequestimage();
     } catch (error) {
       if (!isTokenActive(token, signal)) return;
-      fail('Work couldn’t get the picture.', 'Try again', handleRequestImage, error);
+      fail('The second desktop couldn’t get the picture.', 'Try again', handleRequestImage, error);
     } finally {
       if (isTokenActive(token, signal)) busy = false;
     }
@@ -344,7 +344,7 @@
 <WorkPanel title="Clipboard" closeLabel="Close clipboard" lead="Nothing is read or sent until you press a button." {onclose}>
   {#if controlFailure !== null}
     <div class="notice danger" role="alert" {@attach revealFailure}>
-      <FailureText title="Reconnect to Work to use the clipboard again." detail={controlFailure} />
+      <FailureText title="Reconnect to the second desktop to use the clipboard again." detail={controlFailure} />
       <WorkButton onclick={onclose}>Close clipboard</WorkButton>
     </div>
   {/if}

@@ -4,12 +4,14 @@
 use std::path::{Path, PathBuf};
 
 /// The settings, paired devices and the console's sign-in, the sign-in when it is kept apart, and
-/// the console's sessions and API tokens.
-const FILES: [&str; 4] = [
+/// the console's sessions and API tokens, and Work's accounts and Windows changes.
+const FILES: [&str; 6] = [
     "sunshine.conf",
     "sunshine_state.json",
     "sunshine_credentials.json",
     "vibeshine_state.json",
+    "work-windows-changes.json",
+    "workstation-accounts.json",
 ];
 /// Keys, the keys of private networks, backups of the profile, and crash dumps.
 const FOLDERS: [&str; 4] = ["credentials", "networks", "backups", "crashes"];
@@ -207,6 +209,9 @@ mod tests {
             "vibeshine_state.json",
             "sunshine_state.json.bad.1766361600000",
             ".sunshine_state.json.2f1c.tmp",
+            "work-windows-changes.json",
+            ".work-windows-changes.json.2f1c.tmp",
+            "workstation-accounts.json",
         ] {
             assert!(is_private(&Path::new("config").join(name)), "{name}");
         }

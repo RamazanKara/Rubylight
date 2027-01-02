@@ -33,7 +33,7 @@ impl Client {
     /// Whether this device may use USB devices on the PC.
     pub fn allows_usb(&self) -> bool {
         let keyboard_mouse = self.allows(KEYBOARD_MOUSE);
-        self.enabled
+        self.active()
             && match self.usb_answer() {
                 Some(true) => self.is_own_device() || keyboard_mouse,
                 Some(false) => false,

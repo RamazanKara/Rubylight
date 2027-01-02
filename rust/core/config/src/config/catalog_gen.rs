@@ -10,6 +10,9 @@ use super::{
 use anyhow::{Result, bail};
 use std::path::PathBuf;
 
+/// Playback programs selected when voice chat routing is first enabled.
+pub const DEFAULT_VOICE_CHAT_APPS: &[&str] = &["Discord.exe", "TeamSpeak.exe", "Mumble.exe"];
+
 /// Hardware metrics the host may report (`hardware_metrics_selection`).
 pub const HARDWARE_METRICS: &[&str] = &[
     "cpu_usage_percent",
@@ -64,6 +67,7 @@ pub const OVERRIDE_ALLOWED: &[&str] = &[
     "couch_menu_corner_hold_ms",
     "couch_menu_keyboard_chord",
     "couch_menu_text_scale",
+    "dualsense_rumble",
     "audio_haptics",
     "audio_haptics_strength",
     "audio_sink",
@@ -414,40 +418,17 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
     {
         bail!("wan_encryption_mode must be between 0 and 2");
     }
-    if changed("mcp_troubleshooting_enabled")
-        && parse_boolean(&next.values["mcp_troubleshooting_enabled"]).is_none()
+    if changed("mcp_allow_requests") && parse_boolean(&next.values["mcp_allow_requests"]).is_none()
     {
-        bail!("mcp_troubleshooting_enabled must be true or false");
-    }
-    if changed("mcp_computer_use_enabled")
-        && parse_boolean(&next.values["mcp_computer_use_enabled"]).is_none()
-    {
-        bail!("mcp_computer_use_enabled must be true or false");
-    }
-    if changed("mcp_require_session_approval")
-        && parse_boolean(&next.values["mcp_require_session_approval"]).is_none()
-    {
-        bail!("mcp_require_session_approval must be true or false");
-    }
-    if changed("mcp_human_takeover_cooldown_ms")
-        && !parse_integer(&next.values["mcp_human_takeover_cooldown_ms"])
-            .is_some_and(|n| (500..=60000).contains(&n))
-    {
-        bail!("mcp_human_takeover_cooldown_ms must be between 500 and 60000");
-    }
-    if changed("mcp_max_actions_per_sec")
-        && !parse_integer(&next.values["mcp_max_actions_per_sec"])
-            .is_some_and(|n| (1..=60).contains(&n))
-    {
-        bail!("mcp_max_actions_per_sec must be between 1 and 60");
-    }
-    if changed("mcp_spectator_virtual_display")
-        && parse_boolean(&next.values["mcp_spectator_virtual_display"]).is_none()
-    {
-        bail!("mcp_spectator_virtual_display must be true or false");
+        bail!("mcp_allow_requests must be true or false");
     }
     if changed("play_audio_on_pc") && parse_boolean(&next.values["play_audio_on_pc"]).is_none() {
         bail!("play_audio_on_pc must be true or false");
+    }
+    if changed("voice_chat_exclusion")
+        && parse_boolean(&next.values["voice_chat_exclusion"]).is_none()
+    {
+        bail!("voice_chat_exclusion must be true or false");
     }
     if changed("audio_night_mode") && parse_boolean(&next.values["audio_night_mode"]).is_none() {
         bail!("audio_night_mode must be true or false");

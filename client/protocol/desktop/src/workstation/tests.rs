@@ -527,7 +527,7 @@ fn coordinator_handles_refusal_error_ticket_and_disconnect_truthfully() {
         .as_deref()
         .expect("truthful TLS dial error notice");
     assert!(notice.starts_with(
-        "Nightjar couldn’t connect securely to Work.\n\nWork TLS 1.3 connection failed"
+        "Nightjar couldn’t connect securely to the second desktop.\n\nSecond desktop TLS 1.3 connection failed"
     ));
     assert!(!notice.contains("unreachable_work_token"));
 
@@ -1025,6 +1025,7 @@ fn a_lost_connection_keeps_the_copies_until_resuming_is_no_longer_offered() {
         // Two visits of one device: the name alone doesn't tell them apart.
         let visit = |since_unix_ms| {
             Some(MemberSummary {
+                away: false,
                 role: WireRole::Control,
                 device: "Laptop".into(),
                 since_unix_ms,
@@ -1903,7 +1904,7 @@ fn clipboard_file_upload_refuses_without_both_grants_or_attachment() {
             .unwrap()
             .status_notice
             .as_deref()
-            .is_some_and(|notice| notice.contains("Connect to Work"))
+            .is_some_and(|notice| notice.contains("Connect to the second desktop"))
     );
 }
 
@@ -2208,6 +2209,7 @@ fn b5_overlapping_switches_empty_or_unresolved_drift_and_authoritative_runtime_v
         revision: 3,
         generation: 7,
         viewers: vec![ViewerEntry {
+            away: false,
             visit: 42,
             device: "Retroid".into(),
             role: WireRole::Viewer,
@@ -3895,7 +3897,7 @@ fn lists_that_arrive_before_the_pcs_video_answer_do_not_cancel_the_request() {
     assert_eq!(host.join().unwrap(), [1], "one request is enough");
 }
 
-/// A PC always has a desktop, so its no is never "No window open in Work".
+/// A PC always has a desktop, so its no is never "No window open on the second desktop".
 #[test]
 fn a_pc_that_refuses_its_desktop_is_named_until_it_agrees() {
     let mut pc = Pc::new();
@@ -4528,6 +4530,7 @@ fn b5_empty_status_clears_cached_viewers_and_rejects_older_viewer_reply() {
     status_rev3.generation = 7;
     status_rev3.revision = 3;
     status_rev3.viewers = vec![MemberSummary {
+        away: false,
         role: WireRole::Viewer,
         device: "Tablet".into(),
         since_unix_ms: 1_700_000_000_000,
@@ -4539,6 +4542,7 @@ fn b5_empty_status_clears_cached_viewers_and_rejects_older_viewer_reply() {
         generation: 7,
         request_id: 1,
         viewers: vec![ViewerEntry {
+            away: false,
             visit: 42,
             role: WireRole::Viewer,
             device: "Tablet".into(),
@@ -4594,6 +4598,7 @@ fn b5_empty_status_clears_cached_viewers_and_rejects_older_viewer_reply() {
         generation: 6,
         request_id: 3,
         viewers: vec![ViewerEntry {
+            away: false,
             visit: 77,
             role: WireRole::Viewer,
             device: "OldGen".into(),
@@ -4621,6 +4626,7 @@ fn b5_empty_status_clears_cached_viewers_and_rejects_older_viewer_reply() {
         generation: 7,
         request_id: 4,
         viewers: vec![ViewerEntry {
+            away: false,
             visit: 88,
             role: WireRole::Viewer,
             device: "GhostViewer".into(),
@@ -4633,6 +4639,7 @@ fn b5_empty_status_clears_cached_viewers_and_rejects_older_viewer_reply() {
         generation: 0,
         request_id: 5,
         viewers: vec![ViewerEntry {
+            away: false,
             visit: 89,
             role: WireRole::Viewer,
             device: "OlderZeroGen".into(),
@@ -5303,6 +5310,7 @@ fn non_session_reply_revisions_advance_monotonically_and_authorize_next_session_
     status.generation = 7;
     status.revision = 3;
     status.viewers = vec![MemberSummary {
+        away: false,
         role: WireRole::Viewer,
         device: "Tablet".into(),
         since_unix_ms: 1_700_000_000_000,
@@ -5317,6 +5325,7 @@ fn non_session_reply_revisions_advance_monotonically_and_authorize_next_session_
         generation: 7,
         request_id: 1,
         viewers: vec![ViewerEntry {
+            away: false,
             visit: 42,
             role: WireRole::Viewer,
             device: "Tablet".into(),
@@ -5379,6 +5388,7 @@ fn non_session_reply_revisions_advance_monotonically_and_authorize_next_session_
         generation: 7,
         request_id: 5,
         viewers: vec![ViewerEntry {
+            away: false,
             visit: 99,
             role: WireRole::Viewer,
             device: "StaleViewer".into(),
@@ -5658,12 +5668,14 @@ fn viewer_list_updates_use_local_ticket_role_not_device_labels() {
         invitees: None,
         viewers: vec![
             ViewerEntry {
+                away: false,
                 visit: 41,
                 role: WireRole::Viewer,
                 device: "Shared label".into(),
                 since_unix_ms: 1_700_000_000_000,
             },
             ViewerEntry {
+                away: false,
                 visit: 42,
                 role: WireRole::Viewer,
                 device: "Shared label".into(),
@@ -7658,4 +7670,93 @@ fn after_a_graphics_reset_work_asks_the_pc_for_the_pictures_it_lost() {
         form.draw();
         form.coord.shutdown();
     });
+}
+
+#[test]
+fn workstation_describe_translates_timeouts_and_legacy_grant_errors() {
+    use crate::hosts::workstation_describe;
+    use nightjar_core::http::Error;
+    use nightjar_core::http::native_api::error::{ApiError, ErrorCode};
+    use nightjar_desktop_config::strings::{Lang, translate};
+
+    for kind in [std::io::ErrorKind::WouldBlock, std::io::ErrorKind::TimedOut] {
+        let described = workstation_describe(&Error::Io(std::io::Error::new(
+            kind,
+            "Try again (os error 11)",
+        )));
+        assert_eq!(described, "The PC did not answer in time.");
+        assert_ne!(translate(Lang::De, &described), described);
+        assert!(!described.contains("os error"));
+    }
+    for msg in [
+        "An active Work Grant is required.",
+        "An active Work grant is required.",
+        "An active second desktop grant is required.",
+    ] {
+        let described = workstation_describe(&Error::Api {
+            status: 403,
+            error: Box::new(ApiError::new(ErrorCode::PermissionRequired, msg)),
+        });
+        assert_eq!(
+            described,
+            "This device's second desktop grant does not allow that action."
+        );
+        assert_ne!(translate(Lang::De, &described), described);
+    }
+    assert_eq!(workstation_describe(&Error::Cancelled), "");
+}
+
+#[test]
+fn start_enters_starting_and_cancel_restores_phase_without_blocking() {
+    let mut pc = Pc::new();
+    pc.status(WorkPhase::Ended, true);
+    let initial_phase = pc.work().unwrap().phase;
+
+    pc.intent(WorkIntent::Start);
+    assert_eq!(pc.work().unwrap().phase, WorkSessionPhase::Starting);
+    assert_eq!(pc.coord.hosts[&pc.id].pending_session_requests.len(), 1);
+
+    // A background status poll still showing Ended must not drop the Starting indicator.
+    pc.status(WorkPhase::Ended, true);
+    assert_eq!(pc.work().unwrap().phase, WorkSessionPhase::Starting);
+
+    // Cancel clears immediately without waiting for the network and restores the prior phase.
+    pc.intent(WorkIntent::CancelStart);
+    assert_eq!(pc.work().unwrap().phase, initial_phase);
+    assert!(pc.coord.hosts[&pc.id].pending_session_requests.is_empty());
+
+    // A resume shows the same and still knows the session was only paused: its answer goes on
+    // with that session, its clipboard and its queued files, and does not start afresh.
+    pc.status(WorkPhase::Detached, true);
+    pc.intent(WorkIntent::Resume);
+    pc.status(WorkPhase::Detached, true);
+    assert_eq!(pc.work().unwrap().phase, WorkSessionPhase::Starting);
+    let pending = &pc.coord.hosts[&pc.id].pending_session_requests;
+    assert_eq!(pending.len(), 1);
+    assert!(
+        pending
+            .values()
+            .all(|request| request.previous_phase == Some(WorkSessionPhase::Detached))
+    );
+    pc.intent(WorkIntent::CancelStart);
+    assert_eq!(pc.work().unwrap().phase, WorkSessionPhase::Detached);
+
+    // A known refusal code uses Nightjar's own wording for both status notice and toast.
+    pc.coord
+        .register_pending_session_request_for_test(pc.id, 7, SessionAction::Start {});
+    pc.event(WorkstationEvent::Session {
+        request_id: 7,
+        action: SessionAction::Start {},
+        result: Ok(SessionReply::Refused {
+            request_id: 7,
+            reason: RefusalReason::NotPermitted,
+            message: "An active Work Grant is required.".into(),
+            code: Some("not_allowed".into()),
+        }),
+    });
+    assert_eq!(
+        pc.work().unwrap().status_notice.as_deref(),
+        Some("This device's second desktop grant does not allow that action.")
+    );
+    pc.coord.shutdown();
 }

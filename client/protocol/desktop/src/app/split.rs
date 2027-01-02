@@ -245,6 +245,10 @@ impl SplitScreen {
         (self.both_play() && self.panel == Some(self.current.other())).then_some(&self.other_pads)
     }
 
+    pub(super) fn other_controllers(&self) -> &Gamepads {
+        &self.other_pads
+    }
+
     /// Whether the other side's player holds a controller as it is.
     pub(crate) fn others_in_hand(&self) -> bool {
         self.other_pads.in_hand()
@@ -326,25 +330,43 @@ pub(crate) fn launch_profile<'a>(
     split: Option<&SplitScreen>,
     host_id: u64,
     profiles: &'a config::Profiles,
+    game: Option<&config::GameProfile>,
     network: crate::network::Kind,
 ) -> Option<&'a config::Profile> {
     let own = split
         .and_then(|split| split.starting.map(|side| split.side(side)))
         .filter(|side| side.host == host_id)
         .and_then(|side| side.profile);
-    let id = own.or_else(|| profiles.selected(network))?;
-    profiles.entries.iter().find(|p| p.id == id)
+    profiles.for_game(game, own, network)
+}
+
+/// Keep the split preview and the stream on the same profile, underneath PC and game settings.
+fn side_settings(
+    main: &config::Settings,
+    profiles: &config::Profiles,
+    pc: &config::HostRecord,
+    app: Option<(&str, i32, &str)>,
+    own: Option<u64>,
+    network: crate::network::Kind,
+) -> config::Settings {
+    let game = app.and_then(|(uuid, id, title)| pc.app_profile(uuid, id, title));
+    let base = profiles.for_game(game, own, network).map(|p| p.apply(main));
+    let settings = pc.settings(base.as_ref().unwrap_or(main));
+    match app.and_then(|(uuid, id, _)| pc.app_settings(uuid, id)) {
+        Some(overrides) => overrides.apply(&settings),
+        None => settings,
+    }
 }
 
 /// The controllers a reconnect tells its PC of: `pads`, or the other side's set where that is the
 /// side that connects.
 pub(crate) fn connecting_pads<'a>(
-    split: Option<&'a SplitScreen>,
-    pads: &'a Gamepads,
-) -> &'a Gamepads {
+    split: Option<&'a mut SplitScreen>,
+    pads: &'a mut Gamepads,
+) -> &'a mut Gamepads {
     split
         .filter(|s| s.introduced && s.starting == Some(s.current.other()))
-        .map_or(pads, |s| &s.other_pads)
+        .map_or(pads, |s| &mut s.other_pads)
 }
 
 /// A gamepad event's controller, for the events that name one.
@@ -684,15 +706,6 @@ impl App {
         Ok(())
     }
 
-    /// A profile's settings: the main settings with it applied.
-    fn split_profile_settings(&self, profile: Option<u64>) -> config::Settings {
-        let profiles = &self.launcher.profiles;
-        match profile.and_then(|id| profiles.entries.iter().find(|p| p.id == id)) {
-            Some(p) => p.apply(&self.launcher.settings),
-            None => self.launcher.settings.clone(),
-        }
-    }
-
     fn start_split_side(&mut self, side: Side) {
         let Some(split) = self.split.as_mut() else {
             return;
@@ -964,25 +977,19 @@ impl App {
         let split = self.split.as_ref()?;
         let setup = split.side(side);
         let host = self.hosts.get(setup.host)?;
-        let base = if setup.profile.is_some() {
-            self.split_profile_settings(setup.profile)
-        } else {
-            self.launcher.profiles.settings(
-                &self.launcher.settings,
-                self.launcher
-                    .network
-                    .kind(&self.launcher.profiles.home_wifi),
-            )
-        };
-        let mut settings = host.record.settings(&base);
         let app = match &host.apps {
             Apps::Loaded(apps) => apps.iter().find(|a| a.id == setup.app),
             _ => None,
         };
-        if let Some(overrides) = app.and_then(|a| host.record.app_settings(&a.uuid, a.id)) {
-            settings = overrides.apply(&settings);
-        }
-        Some(settings)
+        let profiles = &self.launcher.profiles;
+        Some(side_settings(
+            &self.launcher.settings,
+            profiles,
+            &host.record,
+            app.map(|a| (a.uuid.as_str(), a.id, a.name.as_str())),
+            setup.profile,
+            self.launcher.network.kind(&profiles.home_wifi),
+        ))
     }
 
     /// The settings the renderer is made for at a split screen side's start: the first side's,
@@ -1670,6 +1677,7 @@ impl App {
                 self.trigger_nav.remove_pad(pad.0);
                 self.nav_repeat.remove_pad(pad.0);
                 self.overlay.menu_gate = Default::default();
+                self.overlay.menu_hold = Default::default();
             }
             return false;
         }
@@ -1750,6 +1758,7 @@ impl App {
             return;
         };
         self.split_finish_wheel();
+        self.overlay.menu_hold = Default::default();
         let split = self.split.as_mut().expect("swapping two sides");
         let Some(current) = self.streaming.replace(other) else {
             return;
@@ -2818,6 +2827,53 @@ mod tests {
     }
 
     #[test]
+    fn launch_profile_uses_game_unless_the_side_explicitly_selects_another() {
+        use crate::network::Kind;
+        let profiles = config::Profiles {
+            active: Some(11),
+            entries: [11, 22, 33]
+                .map(|id| {
+                    let settings =
+                        serde_json::from_value(serde_json::json!({"fps": id * 3})).unwrap();
+                    config::Profile::new(id, "Test", settings)
+                })
+                .to_vec(),
+            ..Default::default()
+        };
+        let mut pc = config::HostRecord::default();
+        pc.save_app_profile("game", 7, "Game", Some(&profiles.entries[1]));
+        let choose = |side: Option<&SplitScreen>| {
+            launch_profile(
+                side,
+                2,
+                &profiles,
+                pc.app_profile("game", 7, "Game"),
+                Kind::Other,
+            )
+            .map(|p| p.id)
+        };
+        let preview = |split: &SplitScreen| {
+            side_settings(
+                &alone(),
+                &profiles,
+                &pc,
+                Some(("game", 7, "Game")),
+                split.side(Side::Second).profile,
+                Kind::Other,
+            )
+            .fps
+        };
+        assert_eq!(choose(None), Some(22));
+        let mut split = split(false, true);
+        split.starting = Some(Side::Second);
+        assert_eq!(choose(Some(&split)), Some(22));
+        assert_eq!(preview(&split), 66);
+        split.setup.sides[1].profile = Some(33);
+        assert_eq!(choose(Some(&split)), Some(33));
+        assert_eq!(preview(&split), 99);
+    }
+
+    #[test]
     fn turn_off_after_a_full_screen_reconnect_keeps_the_split_sides_profile() {
         use crate::network::Kind;
         use config::NativeDecoding::{Automatic, Off, On};
@@ -2845,7 +2901,16 @@ mod tests {
         let mut split = split(false, true);
         split.starting = Some(Side::Second);
         split.setup.sides[1].profile = Some(22);
-        let selected = launch_profile(Some(&split), 2, &profiles, Kind::Other).unwrap();
+        let mut pc = config::HostRecord::default();
+        pc.save_app_profile("game", 7, "Game", Some(&profiles.entries[0]));
+        let selected = launch_profile(
+            Some(&split),
+            2,
+            &profiles,
+            pc.app_profile("game", 7, "Game"),
+            Kind::Other,
+        )
+        .unwrap();
         assert_eq!(selected.id, 22);
         let mut plan = launch_plan(selected.apply(&main));
         plan.host_id = 2;
@@ -2868,9 +2933,26 @@ mod tests {
 
         // A missing side profile must never redirect Turn off to the active one.
         profiles.entries.truncate(1);
-        assert!(launch_profile(Some(&split), 2, &profiles, Kind::Other).is_none());
+        assert!(
+            launch_profile(
+                Some(&split),
+                2,
+                &profiles,
+                pc.app_profile("game", 7, "Game"),
+                Kind::Other
+            )
+            .is_none()
+        );
         assert_eq!(
-            launch_profile(None, 2, &profiles, Kind::Other).unwrap().id,
+            launch_profile(
+                None,
+                2,
+                &profiles,
+                pc.app_profile("game", 7, "Game"),
+                Kind::Other
+            )
+            .unwrap()
+            .id,
             11
         );
         assert_eq!(
@@ -3018,8 +3100,11 @@ mod tests {
     /// those of the side that has just begun.
     #[test]
     fn a_reconnect_tells_its_pc_of_the_controllers_of_its_own_side() {
-        let pads = Gamepads::default();
-        let own = |split: &SplitScreen| std::ptr::eq(connecting_pads(Some(split), &pads), &pads);
+        let mut pads = Gamepads::default();
+        let mut own = |split: Option<&mut SplitScreen>| {
+            let addr = std::ptr::from_ref(&pads);
+            std::ptr::eq(connecting_pads(split, &mut pads), addr)
+        };
         let mut split = split(false, true);
         split.current = Side::Second;
         for (starting, presenting_side_connects) in [
@@ -3028,13 +3113,17 @@ mod tests {
             (None, true),
         ] {
             split.starting = starting;
-            assert_eq!(own(&split), presenting_side_connects, "{starting:?}");
+            assert_eq!(
+                own(Some(&mut split)),
+                presenting_side_connects,
+                "{starting:?}"
+            );
         }
-        assert!(std::ptr::eq(connecting_pads(None, &pads), &pads));
+        assert!(own(None));
         // Before both have played, every controller is in the one set.
         split.introduced = false;
         split.starting = Some(Side::First);
-        assert!(own(&split));
+        assert!(own(Some(&mut split)));
     }
 
     /// Whoever takes split screen down elsewhere forgets the other side's controllers, which then

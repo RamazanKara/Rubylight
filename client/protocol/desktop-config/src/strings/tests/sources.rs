@@ -1,7 +1,27 @@
 //! Source inventories for the desktop localization table tests (`SOURCES` and `MARKED_ONLY`).
 
 /// The UI sources, up to their test modules.
-pub(super) const SOURCES: [(&str, &str); 219] = [
+pub(super) const SOURCES: [(&str, &str); 225] = [
+    (
+        "ui/shortcut_panel.rs",
+        include_str!("../../../../desktop-ui/src/ui/shortcut_panel.rs"),
+    ),
+    (
+        "ui/shortcut_panel/keys.rs",
+        include_str!("../../../../desktop-ui/src/ui/shortcut_panel/keys.rs"),
+    ),
+    (
+        "ui/settings/shortcut_panel.rs",
+        include_str!("../../../../desktop-ui/src/ui/settings/shortcut_panel.rs"),
+    ),
+    (
+        "ui/settings/shortcut_panel/button.rs",
+        include_str!("../../../../desktop-ui/src/ui/settings/shortcut_panel/button.rs"),
+    ),
+    (
+        "ui/widgets/settings_page.rs",
+        include_str!("../../../../desktop-ui/src/ui/widgets/settings_page.rs"),
+    ),
     (
         "ui/settings/private_networks.rs",
         include_str!("../../../../desktop-ui/src/ui/settings/private_networks.rs"),
@@ -87,6 +107,10 @@ pub(super) const SOURCES: [(&str, &str); 219] = [
     (
         "ui/files.rs",
         include_str!("../../../../desktop-ui/src/ui/files.rs"),
+    ),
+    (
+        "ui/files/drops.rs",
+        include_str!("../../../../desktop-ui/src/ui/files/drops.rs"),
     ),
     (
         "ui/widgets.rs",
@@ -842,7 +866,11 @@ pub(super) const SOURCES: [(&str, &str); 219] = [
 ];
 
 /// Read for its marked texts and its toasts only. The desktop HUD belongs in SOURCES.
-pub(super) const MARKED_ONLY: [(&str, &str); 88] = [
+pub(super) const MARKED_ONLY: [(&str, &str); 91] = [
+    (
+        "policy/shortcut_panel.rs",
+        include_str!("../../../../policy/src/shortcut_panel.rs"),
+    ),
     (
         "stream/text_field.rs",
         include_str!("../../../../desktop-media/src/stream/text_field.rs"),
@@ -856,6 +884,7 @@ pub(super) const MARKED_ONLY: [(&str, &str); 88] = [
         include_str!("../../../../desktop-media/src/stream/remote_keys.rs"),
     ),
     ("plugin_text.rs", include_str!("../../plugin_text.rs")),
+    ("pads_view.rs", include_str!("../../pads_view.rs")),
     (
         "sdl.rs",
         include_str!("../../../../desktop-media/src/sdl.rs"),
@@ -905,6 +934,10 @@ pub(super) const MARKED_ONLY: [(&str, &str); 88] = [
         include_str!("../../../../desktop-media/src/stream/packed444/tone.rs"),
     ),
     ("assist.rs", include_str!("../../assist.rs")),
+    (
+        "desktop/assist.rs",
+        include_str!("../../../../desktop/src/assist.rs"),
+    ),
     (
         "app/launch_probe.rs",
         include_str!("../../../../desktop/src/app/launch_probe.rs"),

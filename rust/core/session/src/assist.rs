@@ -123,12 +123,67 @@ pub fn names(host: &dyn AssistHost) -> Names {
     Facts::collect(host).names
 }
 
+/// A visible supervision window owns the pulse. The bridge owns the lease.
+/// Neither a window that went away nor one that hung can renew access.
+#[derive(Clone, Debug)]
+pub struct AccessSign(Arc<Mutex<Option<Instant>>>);
+
+#[derive(Debug)]
+pub struct SignPulse(std::sync::Weak<Mutex<Option<Instant>>>);
+
+impl AccessSign {
+    pub fn shown() -> (Self, SignPulse) {
+        let clock = Arc::new(Mutex::new(Some(Instant::now())));
+        let pulse = SignPulse(Arc::downgrade(&clock));
+        (Self(clock), pulse)
+    }
+
+    /// Stop the window even when a pending OS operation still has a guard.
+    pub(crate) fn end(&self) {
+        *lock(&self.0) = None;
+    }
+
+    pub fn visible(&self) -> bool {
+        let mut stamp = lock(&self.0);
+        if stamp.is_some_and(|at| at.elapsed() > std::time::Duration::from_secs(1)) {
+            *stamp = None;
+        }
+        stamp.is_some()
+    }
+}
+
+impl SignPulse {
+    /// Called only after confirming the notice is still on the owner's screen.
+    pub fn beat(&self) -> bool {
+        let Some(clock) = self.0.upgrade() else {
+            return false;
+        };
+        let mut stamp = lock(&clock);
+        if stamp.is_none_or(|at| at.elapsed() > std::time::Duration::from_secs(1)) {
+            *stamp = None;
+            return false;
+        }
+        *stamp = Some(Instant::now());
+        true
+    }
+}
+
+impl Drop for SignPulse {
+    fn drop(&mut self) {
+        if let Some(clock) = self.0.upgrade() {
+            *lock(&clock) = None;
+        }
+    }
+}
+
 /// The answers to an assistant, and the owner's side of it.
 pub struct Service {
     host: Arc<dyn AssistHost>,
     guard: Mutex<AssistGuard>,
+    show: Option<Box<dyn Fn() -> Option<AccessSign> + Send + Sync>>,
+    sign: Mutex<Option<AccessSign>>,
     proposals: Mutex<Proposals>,
-    started: Instant,
+    started: rubylight_native_api::mcp_ipc::clock::Clock,
 }
 
 fn invalid(message: impl Into<String>) -> McpIpcError {
@@ -229,13 +284,39 @@ impl Service {
         Self {
             host,
             guard: Mutex::new(AssistGuard::new(enabled)),
+            show: None,
+            sign: Mutex::new(None),
             proposals: Mutex::new(Proposals::default()),
-            started: Instant::now(),
+            started: rubylight_native_api::mcp_ipc::clock::Clock::start(),
+        }
+    }
+
+    pub fn require_sign(&mut self, show: impl Fn() -> Option<AccessSign> + Send + Sync + 'static) {
+        self.show = Some(Box::new(show));
+    }
+
+    /// The watchdog also checks when the assistant is idle. Always lock consent first.
+    pub fn supervise(&self) {
+        let mut guard = lock(&self.guard);
+        self.check_sign(&mut guard);
+    }
+
+    fn check_sign(&self, guard: &mut AssistGuard) {
+        if self.show.is_none() {
+            return;
+        }
+        let now = self.now();
+        let mut sign = lock(&self.sign);
+        if guard.since(now).is_none() {
+            sign.take();
+        } else if !sign.as_ref().is_some_and(AccessSign::visible) {
+            guard.end(now);
+            sign.take();
         }
     }
 
     fn now(&self) -> u64 {
-        u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
+        self.started.elapsed_ms()
     }
 
     /// The owner's switch.
@@ -259,6 +340,16 @@ impl Service {
         lock(&self.guard).enabled()
     }
 
+    pub fn disconnect(&self, connection: u64) {
+        lock(&self.guard).disconnect(connection);
+        self.supervise();
+        self.close_stale(self.now());
+    }
+
+    pub fn in_use(&self) -> bool {
+        lock(&self.guard).in_use(self.now())
+    }
+
     /// Answers one call: a JSON object as text.
     pub fn call(&self, token: &AssistToken, call: AssistCall) -> Result<String, McpIpcError> {
         self.call_at(token, call, self.now())
@@ -270,6 +361,7 @@ impl Service {
         call: AssistCall,
         now: u64,
     ) -> Result<String, McpIpcError> {
+        self.supervise();
         let (name, right) = (call.name(), call.right());
         let status = match &call {
             AssistCall::Request { client, reason } => {
@@ -286,6 +378,7 @@ impl Service {
         }
         let answer = self.answer(call, now);
         let mut guard = lock(&self.guard);
+        self.check_sign(&mut guard);
         guard.note(name, answer.is_ok(), now);
         // Ended while the host was collecting: the answer goes nowhere.
         if !guard.holds_now(token, right, self.now().max(now)) {
@@ -631,7 +724,27 @@ impl Service {
 
     /// The owner allows request `id` for an hour, to read measurements and settings.
     pub fn allow(&self, id: &str) -> bool {
-        lock(&self.guard).allow(id, self.now())
+        let sign = if let Some(show) = &self.show {
+            if !lock(&self.guard)
+                .snapshot(self.now())
+                .pending
+                .is_some_and(|p| p.id == id)
+            {
+                return false;
+            }
+            // The desktop may take seconds to reply. Let the owner refuse and the
+            // bridge disconnect meanwhile. allow() rechecks the exact request.
+            let Some(sign) = show() else { return false };
+            Some(sign)
+        } else {
+            None
+        };
+        let mut guard = lock(&self.guard);
+        if sign.as_ref().is_some_and(|s| !s.visible()) || !guard.allow(id, self.now()) {
+            return false;
+        }
+        *lock(&self.sign) = sign;
+        true
     }
 
     /// The owner turns one more right on or off for access `id`.
@@ -647,6 +760,7 @@ impl Service {
     /// The owner ends the access; what still waits goes with it.
     pub fn end(&self) -> bool {
         let ended = lock(&self.guard).end(self.now());
+        self.supervise();
         self.close_stale(self.now());
         ended
     }

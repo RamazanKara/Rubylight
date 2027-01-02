@@ -8,6 +8,7 @@
   import { backgroundSwitchLocked } from '../../lib/background-start';
   import BackgroundGameHint from '../BackgroundGameHint.svelte';
   import Toggle from '../Toggle.svelte';
+  import AccessEnds from './AccessEnds.svelte';
   import AccessChoice from './AccessChoice.svelte';
   import CommandList from './CommandList.svelte';
   import DeviceCouchOverrides from './DeviceCouchOverrides.svelte';
@@ -34,6 +35,7 @@
     type Draft,
   } from './device';
   import { readFolders, type SharedFolder } from '../../lib/shared-folders';
+  import { readSavedLayouts, SAVED_DISPLAY_LAYOUTS_KEY, type SavedDisplayLayout } from './saved-layouts';
   import { session } from '../../lib/session.svelte';
   import { presets } from '../../lib/stream-presets';
   import { cardFor } from '../settings/values';
@@ -127,6 +129,8 @@
   let profilesError = $state('');
   let sharedFolders = $state<SharedFolder[] | null>(null);
   let foldersError = $state('');
+  let savedLayouts = $state<SavedDisplayLayout[]>([]);
+  let savedLayoutsError = $state('');
   /** The host's virtual display layout; empty until the configuration is read. */
   let hostLayout = $state('');
   /** The host's settings, the layer under this device's on the cascade cards; null until they are read. */
@@ -148,12 +152,31 @@
         const read = readFolders(config.shared_folders);
         sharedFolders = read.folders;
         if (read.problem) foldersError = `The Shared folders setting can’t be read, so the PC shares no folder: ${read.problem}.`;
+        const layoutsRead = readSavedLayouts(config[SAVED_DISPLAY_LAYOUTS_KEY]);
+        savedLayouts = layoutsRead.layouts;
+        savedLayoutsError = layoutsRead.problem;
       })
       .catch((error: unknown) => {
         hostConfigError = reason(error);
         sharedFolders = [];
         foldersError = `Could not read the shared folders: ${reason(error)}`;
       });
+  }
+
+  async function saveDisplayLayouts(next: SavedDisplayLayout[]) {
+    try {
+      await api.config.patch({
+        [SAVED_DISPLAY_LAYOUTS_KEY]: next.length ? JSON.stringify(next) : null,
+      });
+      savedLayouts = next;
+      savedLayoutsError = '';
+      if (hostConfig) {
+        hostConfig = { ...hostConfig, [SAVED_DISPLAY_LAYOUTS_KEY]: next };
+      }
+    } catch (error) {
+      failed('Saving the display layouts failed', error, 'danger');
+      throw error;
+    }
   }
 
   async function applyDisplayArrangement(arranged: ArrangeDisplayItem[]) {
@@ -348,6 +371,9 @@
 
   <section>
     <h3>Permissions</h3>
+    {#if client.access_editable !== false}
+      <AccessEnds bind:value={draft.access_duration} end={client.access_end} ended={client.access_ended} />
+    {/if}
     <AccessChoice legend="This device can" custom value={access} onchange={chooseAccess} />
     {#if windowsHost}
       <Toggle
@@ -377,7 +403,18 @@
 
   <details class="override" bind:open={displayOpen}><summary>Display for this device {#if modeInvalid}<Badge tone="danger">Needs fixing</Badge>{/if}</summary>
   <section>
-    <DeviceDisplayOverrides {uid} bind:draft {displays} {displaysError} {hostLayout} {modeInvalid} onarrange={applyDisplayArrangement} />
+    <DeviceDisplayOverrides
+      {uid}
+      bind:draft
+      {displays}
+      {displaysError}
+      {hostLayout}
+      {modeInvalid}
+      onarrange={applyDisplayArrangement}
+      {savedLayouts}
+      {savedLayoutsError}
+      onsavelayouts={saveDisplayLayouts}
+    />
   </section>
   </details>
 
@@ -547,7 +584,7 @@
   <section>
     <Toggle
       label="Stream in the background"
-      hint="Play a game while someone uses the PC. This permission never grants access to the Work desktop."
+      hint="Play a game while someone uses the PC. This permission never grants access to the second desktop."
       bind:checked={draft.background_stream}
       disabled={backgroundSwitchLocked(hostConfig, saved.background_stream, draft.background_stream)}
     />

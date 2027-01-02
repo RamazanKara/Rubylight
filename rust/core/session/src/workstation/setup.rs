@@ -380,12 +380,21 @@ impl WorkstationProvisioning {
 pub enum SetupRepairKind {
     /// Retry cleanup after a blocked or uncertain worker release.
     RetryCleanup,
+    /// Let Windows ask for the password, in its own window on the PC's screen.
+    AskForPassword,
     /// Enable Windows child sessions / RDP loopback prerequisites.
     EnableChildSessions,
     /// Verify or start the Windows Remote Desktop Services listener.
     VerifyRdpListener,
     /// Configure the isolated virtual playback/microphone audio endpoint.
     ConfigureVirtualAudio,
+    /// Let Windows play through the PC's own speakers again instead of the virtual ones.
+    RestorePcSpeakers,
+    /// Switch Steam's virtual speakers on, or install the ones Steam has on this PC.
+    AddVirtualSpeakers,
+    /// Set Windows' own switches as the press named them: a second session, Remote Desktop, the
+    /// clipboard history and sync.
+    ChangeWindows,
     /// Disable Windows clipboard history or cloud sync for strict isolation.
     DisableClipboardSync,
     /// Approve an application, or change what a refused setup names.
@@ -412,8 +421,6 @@ pub struct SetupRepairAction {
     #[serde(default)]
     pub requires_elevation: bool,
     #[serde(default)]
-    pub requires_sign_out: bool,
-    #[serde(default)]
     pub automated: bool,
 }
 
@@ -423,18 +430,23 @@ impl SetupRepairAction {
         match kind {
             SetupRepairKind::RetryCleanup => Self {
                 kind,
-                title: "Retry Work cleanup".into(),
+                title: "Retry second desktop cleanup".into(),
                 detail: "Close any remaining isolated helper session and verify cleanup before admitting new attachments.".into(),
                 requires_elevation: false,
-                requires_sign_out: false,
+                automated: true,
+            },
+            SetupRepairKind::AskForPassword => Self {
+                kind,
+                title: "Enter the password".into(),
+                detail: "Windows asks for your password in its own window on this PC.".into(),
+                requires_elevation: false,
                 automated: true,
             },
             SetupRepairKind::EnableChildSessions => Self {
                 kind,
                 title: "Enable Windows child sessions".into(),
-                detail: "Enable native Windows child-session support so Work runs in an isolated session beside the local desktop.".into(),
+                detail: "Enable native Windows child-session support so the second desktop runs in an isolated session beside the local desktop.".into(),
                 requires_elevation: true,
-                requires_sign_out: false,
                 automated: true,
             },
             SetupRepairKind::VerifyRdpListener => Self {
@@ -442,15 +454,35 @@ impl SetupRepairAction {
                 title: "Verify Remote Desktop Services".into(),
                 detail: "Ensure the local Remote Desktop Services (TermService) dependency required by child sessions is running.".into(),
                 requires_elevation: true,
-                requires_sign_out: false,
                 automated: true,
             },
             SetupRepairKind::ConfigureVirtualAudio => Self {
                 kind,
                 title: "Configure isolated virtual audio".into(),
-                detail: "Use separate virtual speakers and a microphone to keep Work audio off the PC’s speakers.".into(),
+                detail: "Use separate virtual speakers and a microphone to keep second desktop audio off the PC’s speakers.".into(),
                 requires_elevation: true,
-                requires_sign_out: false,
+                automated: true,
+            },
+            SetupRepairKind::RestorePcSpeakers => Self {
+                kind,
+                title: "Use the PC’s speakers again".into(),
+                // The page names the speakers.
+                detail: "Use the PC’s speakers again".into(),
+                requires_elevation: false,
+                automated: true,
+            },
+            SetupRepairKind::AddVirtualSpeakers => Self {
+                kind,
+                title: "Add the virtual speakers".into(),
+                detail: "Rubylight adds the virtual speakers that come with Steam. Windows keeps playing through the speakers it uses now.".into(),
+                requires_elevation: false,
+                automated: true,
+            },
+            SetupRepairKind::ChangeWindows => Self {
+                kind,
+                title: "Let Rubylight change this".into(),
+                detail: "If you turn the second desktop off, Rubylight puts all of this back.".into(),
+                requires_elevation: false,
                 automated: true,
             },
             SetupRepairKind::DisableClipboardSync => Self {
@@ -458,15 +490,13 @@ impl SetupRepairAction {
                 title: "Disable Windows clipboard sync".into(),
                 detail: "Turn off Windows clipboard history and cloud sync to keep copied content inside the private desktop.".into(),
                 requires_elevation: false,
-                requires_sign_out: false,
                 automated: false,
             },
             SetupRepairKind::ConfigureApplications => Self {
                 kind,
                 title: "Approve an application".into(),
-                detail: "Choose at least one application that Work may open, then save the setup.".into(),
+                detail: "Choose at least one application that the second desktop may open, then save the setup.".into(),
                 requires_elevation: false,
-                requires_sign_out: false,
                 automated: false,
             },
             SetupRepairKind::RevalidatePolicy => Self {
@@ -474,7 +504,6 @@ impl SetupRepairAction {
                 title: "Re-run isolation verification".into(),
                 detail: "Re-check session, display, input, audio, and clipboard boundaries against the saved provisioning policy.".into(),
                 requires_elevation: false,
-                requires_sign_out: false,
                 automated: true,
             },
         }
@@ -1228,9 +1257,11 @@ mod tests {
     fn repair_actions_provide_canonical_guidance() {
         for kind in [
             SetupRepairKind::RetryCleanup,
+            SetupRepairKind::AskForPassword,
             SetupRepairKind::EnableChildSessions,
             SetupRepairKind::VerifyRdpListener,
             SetupRepairKind::ConfigureVirtualAudio,
+            SetupRepairKind::ChangeWindows,
             SetupRepairKind::DisableClipboardSync,
             SetupRepairKind::ConfigureApplications,
             SetupRepairKind::RevalidatePolicy,
@@ -1243,7 +1274,11 @@ mod tests {
         // The whole desktop can't be chosen before Work has started once.
         let action = SetupRepairAction::for_kind(SetupRepairKind::ConfigureApplications);
         assert_eq!(action.title, "Approve an application");
-        assert!(!action.detail.contains("desktop"), "{}", action.detail);
+        assert!(
+            !action.detail.contains("full desktop") && !action.detail.contains("whole desktop"),
+            "{}",
+            action.detail
+        );
     }
 
     #[test]

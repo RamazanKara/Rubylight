@@ -286,7 +286,7 @@
       return {
         href: '/workstations',
         mode: workOverview.emergency === 'disconnecting' ? 'Disconnecting' : 'Disconnected at PC',
-        detail: 'New Work connections need local approval until Rubylight restarts.',
+        detail: 'New the second desktop connections need local approval until Rubylight restarts.',
         tone: 'warn' as const,
       };
     }
@@ -311,7 +311,7 @@
       return {
         href,
         mode,
-        detail: parts.join(' · ') || 'Manage the active Work session and viewers.',
+        detail: parts.join(' · ') || 'Manage the active second desktop session and viewers.',
         tone: (workOverview.phase === 'blocked' ? 'danger' : workOverview.phase === 'active' ? 'ok' : 'warn') as 'ok' | 'warn' | 'danger',
       };
     }
@@ -329,7 +329,7 @@
       return {
         href,
         mode: 'Repair needed',
-        detail: workOverview.next_action?.label || 'Review the changes Work can restore.',
+        detail: workOverview.next_action?.label || 'Review the changes the second desktop can restore.',
         tone: 'warn' as const,
       };
     }
@@ -702,7 +702,7 @@
 {/if}
 {#if coopEnded?.end && coopEnded.id !== coopDismissed}
   <Banner tone={endedTone(coopEnded.end)} title={endedTitle(coopEnded)} live ondismiss={() => (coopDismissed = coopEnded.id)}>
-    {endText(coopEnded.end)}
+    {endText(coopEnded.end, coopEnded.started_on_pc)}
   </Banner>
 {/if}
 {#each coopGames as coopGame (coopGame.id)}
@@ -718,7 +718,7 @@
     <a class="work-link" href={card.href} use:link>
       <span class="work-icon"><Icon name="monitor" size={22} /></span>
       <span class="work-copy">
-        <strong>Work</strong>
+        <strong>Second desktop</strong>
         <span>{card.detail}</span>
       </span>
       <span class="mode {card.tone}">{card.mode}</span>
@@ -730,11 +730,11 @@
           <span class="agent-pill" class:paused={workAgent.paused || workAgent.awaiting_approval} role="status">
             {workAgent.awaiting_approval ? 'AI Agent Awaiting Approval' : workAgent.paused ? 'AI Agent Paused' : 'AI Agent Active'}
           </span>
-          <Button size="sm" href="/workstations">{workAgent.awaiting_approval ? 'Approve / Deny' : 'Pause / Take over'}</Button>
+          <Button size="sm" href={workAgent.awaiting_approval ? '/settings/assistant' : '/workstations'}>{workAgent.awaiting_approval ? 'Approve / Deny' : 'Pause / Take over'}</Button>
         {/if}
         {#if workUrl}
           <!-- Work is a page of its own, outside the console's router. -->
-          <a class="open-work" href={workUrl}><Icon name="external" size={16} /> Open Work</a>
+          <a class="open-work" href={workUrl}><Icon name="external" size={16} /> Open Second desktop</a>
         {/if}
       </div>
     {/if}

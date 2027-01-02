@@ -20,6 +20,8 @@ mod gateway;
 mod hlg;
 pub mod host_abr;
 pub mod late_input;
+#[cfg(any(target_os = "macos", test))]
+mod mac_window;
 mod menu_turn;
 mod mic_dsp;
 mod microphone;
@@ -46,6 +48,7 @@ pub mod mobile_runtime;
 pub mod orientation;
 pub mod party_audio;
 pub mod quick_suspend;
+pub mod shortcut_panel;
 mod touch;
 /// Touchpad passthrough: Raw Input on Windows, evdev on Linux, trackpad touches on macOS.
 mod touchpad;
@@ -633,6 +636,7 @@ pub struct Streaming {
     /// What the sound settled on is in the PC's record, but not on disk yet.
     pub sound_unsaved: bool,
     pub toast: Option<(String, Instant)>,
+    pub toast_is_drop: bool,
     /// The route toward the PC is gone: the lost-network notice stays until one returns.
     pub network_lost: bool,
     /// The network moved under this stream (a roam, or a route its connection cannot follow): a
@@ -683,10 +687,11 @@ pub struct Streaming {
     pub host_audio: menu_extras::HostAudio,
     /// The output this device plays on now, for Spatial sound.
     spatial_sound: spatial_sound::Live,
+    /// The launcher shows the final notice once the stream window goes away.
+    pub access_ended: bool,
     /// Join requests and guests of this device's game, on a PC that offers them.
     pub guests: guests::Guests,
-    /// The number in Steam's store of the game that runs, None while none does. No answer at all
-    /// from a PC that doesn't say it.
+    /// Steam store ID from the launch until the PC reports a game or explicitly clears it.
     running_game: Option<Option<u32>>,
     /// Suspend game and Resume game, on a PC that announced Quick Suspend (0x554B).
     pub quick_suspend: quick_suspend::QuickSuspend,
@@ -784,6 +789,8 @@ pub struct Streaming {
     in_game: bool,
     /// Whether the window was full screen at the last pass (`follow_fullscreen`).
     fullscreen: bool,
+    #[cfg(target_os = "macos")]
+    mac_window: mac_window::Watch,
     /// Where the system keys go since the hotkey or Control Center row was used; None follows
     /// "Send system keys".
     system_keys_toggled: Option<bool>,
@@ -1471,6 +1478,7 @@ impl Streaming {
     }
 
     pub fn show_toast(&mut self, text: impl Into<String>) {
+        self.toast_is_drop = false;
         self.toast = Some((text.into(), Instant::now()));
         self.needs_redraw = true;
     }

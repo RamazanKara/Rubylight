@@ -2,7 +2,8 @@
 //! (`docs/native-api.md`, "Updates of games").
 //!
 //! Only Steam's manifests say so ([`steam::updates`]). They are read when a device reads the
-//! library, when it asks for an update and when a game starts, never on a timer.
+//! library, when it asks for an update and when a game starts. A launch curtain that asked
+//! for Steam status samples the launched game's update once a second on its own worker.
 use crate::{library, power_action, session_actions::Failure, state::Shared};
 use butterpollo_session::{
     native::{self, Scan},
@@ -95,7 +96,7 @@ pub fn add(h: &Shared, library: &mut Library) {
 }
 
 /// The Steam app behind an app of the library, while it is installed or not known to be gone.
-fn steam_app(app: &App, scan: Option<&Scan>) -> Option<u32> {
+pub(crate) fn steam_app(app: &App, scan: Option<&Scan>) -> Option<u32> {
     let game_id = native::game_id(app, scan)?;
     if scan.and_then(|scan| scan.installed_for(app, &game_id)) == Some(false) {
         return None;
@@ -142,6 +143,38 @@ pub fn ask(h: &Shared, install_id: &str) -> Result<UpdateReply, Failure> {
     })
 }
 
+/// Steam saves bytes downloaded at checkpoints, not throughout a running download.
+pub(crate) fn download(
+    _h: &Shared,
+    appid: u32,
+) -> Result<Option<rubylight_protocol::launch_curtain::Download>, steam::ManifestUnavailable> {
+    use rubylight_protocol::launch_curtain::{Download, DownloadState};
+    #[cfg(any(test, feature = "test-support"))]
+    let update = read(_h, &BTreeSet::from([appid])).remove(&appid);
+    #[cfg(not(any(test, feature = "test-support")))]
+    let update = steam::launch_update(
+        &butterpollo_win_io::steam::roots(),
+        appid,
+        butterpollo_win_io::steam::is_running,
+    )?;
+    let Some(update) = update else {
+        return Ok(None);
+    };
+    let state = match update.state {
+        UpdateState::Updating => DownloadState::Updating,
+        UpdateState::Waiting => DownloadState::Waiting,
+        UpdateState::Paused => DownloadState::Paused,
+        UpdateState::Unknown => return Ok(None),
+    };
+    let total = update.bytes_total.unwrap_or_default();
+    let done = if state == DownloadState::Paused {
+        update.bytes_done.unwrap_or_default().min(total)
+    } else {
+        0
+    };
+    Ok(Some(Download { state, total, done }))
+}
+
 /// Notes in the log that a game that starts now has an update to finish first: what the player
 /// then waits for is Steam's download. On its own thread, so the start does not wait.
 pub fn note_at_start(h: &Shared, app: &App) {
@@ -165,5 +198,34 @@ pub fn note_at_start(h: &Shared, app: &App) {
         });
     if let Err(error) = spawned {
         tracing::debug!(%error, "the starting game's update was not read");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn launch_curtain_sends_a_byte_count_only_at_a_pause() {
+        let f = crate::state::test_support::Fixture::new();
+        for (state, done) in [
+            (UpdateState::Updating, 0),
+            (UpdateState::Waiting, 0),
+            (UpdateState::Paused, 123),
+        ] {
+            fake::seed(
+                &f.host,
+                [(
+                    42,
+                    GameUpdate {
+                        state,
+                        bytes_total: Some(456),
+                        bytes_done: Some(123),
+                    },
+                )]
+                .into(),
+            );
+            let sample = download(&f.host, 42).unwrap().unwrap();
+            assert_eq!((sample.done, sample.total), (done, 456));
+        }
     }
 }

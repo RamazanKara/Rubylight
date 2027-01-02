@@ -19,6 +19,7 @@ import com.limelight.preferences.PreferenceConfiguration;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -211,7 +212,7 @@ final class ControllerRumbleRouter {
                     deviceContext.vibratorThrottle.reset();
                 }
                 for (UsbRumbleSink sink : handler.companionRumbleSinks.values()) {
-                    sink.rumble((short) 0, (short) 0);
+                    sink.rumble((short) 0, (short) 0, (short) 0, (short) 0);
                 }
                 handler.backgroundThreadHandler.removeCallbacks(expireSteamHapticsRunnable);
                 Set<Short> stoppedUsbSlots = new HashSet<>();
@@ -455,6 +456,86 @@ final class ControllerRumbleRouter {
         synchronized (handler.rumbleLock) {
             rumble(controllerNumber, lowFreqMotor, highFreqMotor);
         }
+    }
+
+    /** Stops every motor of this number before another pad gets it; answers what they played, for {@link #play}. */
+    short[] still(short controllerNumber) {
+        synchronized (handler.rumbleLock) {
+            short[] levels = handler.rumbleLevels.get(controllerNumber);
+            short[] before = levels == null ? new short[4] : levels.clone();
+            rumble(controllerNumber, (short) 0, (short) 0);
+            rumbleTriggers(controllerNumber, (short) 0, (short) 0);
+            for (ControllerHandler.InputDeviceContext pad : handler.inputDeviceContexts.values()) {
+                if (pad.assignedControllerNumber && pad.controllerNumber == controllerNumber) pad.adaptiveTriggers.clear();
+            }
+            for (ControllerHandler.UsbDeviceContext pad : handler.usbDeviceContexts.values()) {
+                if (pad.assignedControllerNumber && pad.controllerNumber == controllerNumber) pad.adaptiveTriggers.clear();
+            }
+            resetSlot(controllerNumber);
+            return before;
+        }
+    }
+
+    /** What {@link #still} found goes on, in the pad that has the number now. */
+    void play(short controllerNumber, short[] levels) {
+        synchronized (handler.rumbleLock) {
+            if (levels[0] != 0 || levels[1] != 0) rumble(controllerNumber, levels[0], levels[1]);
+            if (levels[2] != 0 || levels[3] != 0) rumbleTriggers(controllerNumber, levels[2], levels[3]);
+        }
+    }
+
+    // The pads that say which one they are just now; under handler.rumbleLock.
+    private List<ControllerHandler.GenericControllerContext> greeting = Collections.emptyList();
+    private int greetings;
+
+    /**
+     * These pads, one player's, vibrate for a moment, also while the menu holds the game's vibration back. Never
+     * another pad, and never this device in a pad's place.
+     */
+    void sayHello(List<ControllerHandler.GenericControllerContext> pads, short strength, long durationMs) {
+        if (!handler.rumbleAllowed) return;
+        handler.hostOutputs.postDelayed(() -> {
+            int mine;
+            synchronized (handler.rumbleLock) {
+                if (handler.stopped) return;
+                endGreeting();
+                greeting = pads;
+                mine = ++greetings;
+                for (ControllerHandler.GenericControllerContext pad : pads) greet(pad, strength);
+            }
+            handler.hostOutputs.postDelayed(() -> {
+                synchronized (handler.rumbleLock) {
+                    if (mine == greetings) endGreeting();
+                }
+            }, durationMs);
+        }, 0);
+    }
+
+    private void endGreeting() {
+        for (ControllerHandler.GenericControllerContext pad : greeting) {
+            greet(pad, (short) 0);
+            // The game's own vibration, unless the menu holds it back: then it comes with the rest.
+            short[] levels = rumblePaused ? null : handler.rumbleLevels.get(pad.controllerNumber);
+            if (levels != null) play(pad.controllerNumber, levels.clone());
+        }
+        greeting = Collections.emptyList();
+    }
+
+    private void greet(ControllerHandler.GenericControllerContext pad, short level) {
+        if (pad instanceof ControllerHandler.UsbDeviceContext) {
+            ControllerHandler.UsbDeviceContext usb = (ControllerHandler.UsbDeviceContext) pad;
+            synchronized (handler.usbRumbleLock) {
+                if (!usb.destroyed && usb.device != null) usb.device.rumble(feel(level), feel(level));
+            }
+            return;
+        }
+        ControllerHandler.InputDeviceContext input = (ControllerHandler.InputDeviceContext) pad;
+        if (input.destroyed) return;
+        UsbRumbleSink companion = handler.companionRumbleSinks.get(input.controllerNumber);
+        if (companion != null) companion.rumble(feel(level), feel(level));
+        else if (handler.throttleInputRumble && hasInputVibrator(input)) {
+            requestInputDeviceVibrator(input, level, level, (short) 0, (short) 0, false);
+        } else driveInputDeviceVibrator(input, level, level, (short) 0, (short) 0);
     }
 
     private void rumble(short controllerNumber, short lowFreqMotor, short highFreqMotor) {
@@ -1120,14 +1201,25 @@ final class ControllerRumbleRouter {
         return (first & 0xFFFF) >= (second & 0xFFFF) ? first : second;
     }
 
-    private static short effectiveLeftTrigger(ControllerHandler.InputDeviceContext deviceContext) {
-        return deviceContext.quadVibrators
+    private boolean hasTriggerMotors(ControllerHandler.InputDeviceContext deviceContext) {
+        if (deviceContext.quadVibrators) {
+            return true;
+        }
+        if (!deviceContext.assignedControllerNumber) {
+            return false;
+        }
+        UsbRumbleSink companion = handler.companionRumbleSinks.get(deviceContext.controllerNumber);
+        return companion != null && companion.hasTriggerMotors();
+    }
+
+    private short effectiveLeftTrigger(ControllerHandler.InputDeviceContext deviceContext) {
+        return hasTriggerMotors(deviceContext)
                 ? strongerMotor(deviceContext.leftTriggerMotor, deviceContext.adaptiveTriggers.leftMotor())
                 : deviceContext.leftTriggerMotor;
     }
 
-    private static short effectiveRightTrigger(ControllerHandler.InputDeviceContext deviceContext) {
-        return deviceContext.quadVibrators
+    private short effectiveRightTrigger(ControllerHandler.InputDeviceContext deviceContext) {
+        return hasTriggerMotors(deviceContext)
                 ? strongerMotor(deviceContext.rightTriggerMotor, deviceContext.adaptiveTriggers.rightMotor())
                 : deviceContext.rightTriggerMotor;
     }
@@ -1232,9 +1324,17 @@ final class ControllerRumbleRouter {
                 ? handler.companionRumbleSinks.get(deviceContext.controllerNumber)
                 : null;
         if (companion != null) {
-            companion.rumble(feel(low), feel(high));
-            if (handler.stopped) {
-                companion.rumble((short) 0, (short) 0);
+            if (companion.hasTriggerMotors()) {
+                companion.rumble(feel(low), feel(high),
+                        feel(effectiveLeftTrigger(deviceContext)), feel(effectiveRightTrigger(deviceContext)));
+                if (handler.stopped) {
+                    companion.rumble((short) 0, (short) 0, (short) 0, (short) 0);
+                }
+            } else {
+                companion.rumble(feel(low), feel(high));
+                if (handler.stopped) {
+                    companion.rumble((short) 0, (short) 0);
+                }
             }
             return;
         }
@@ -1256,9 +1356,17 @@ final class ControllerRumbleRouter {
                 ? handler.companionRumbleSinks.get(deviceContext.controllerNumber)
                 : null;
         if (companion != null) {
-            companion.rumble(feel(deviceContext.lowFreqMotor), feel(deviceContext.highFreqMotor));
-            if (handler.stopped) {
-                companion.rumble((short) 0, (short) 0);
+            if (companion.hasTriggerMotors()) {
+                companion.rumble(feel(deviceContext.lowFreqMotor), feel(deviceContext.highFreqMotor),
+                        feel(effectiveLeftTrigger(deviceContext)), feel(effectiveRightTrigger(deviceContext)));
+                if (handler.stopped) {
+                    companion.rumble((short) 0, (short) 0, (short) 0, (short) 0);
+                }
+            } else {
+                companion.rumble(feel(deviceContext.lowFreqMotor), feel(deviceContext.highFreqMotor));
+                if (handler.stopped) {
+                    companion.rumble((short) 0, (short) 0);
+                }
             }
             return true;
         }
@@ -1282,7 +1390,7 @@ final class ControllerRumbleRouter {
         synchronized (handler.rumbleLock) {
             if (rumblePaused || handler.stopped) return;
             if (deviceContext.lowFreqMotor != 0 || deviceContext.highFreqMotor != 0
-                    || (deviceContext.quadVibrators && (deviceContext.leftTriggerMotor != 0 || deviceContext.rightTriggerMotor != 0
+                    || (hasTriggerMotors(deviceContext) && (deviceContext.leftTriggerMotor != 0 || deviceContext.rightTriggerMotor != 0
                     || deviceContext.adaptiveTriggers.hasMotorLevels()))) {
                 applyInputDeviceRumble(deviceContext);
             }
@@ -1302,7 +1410,7 @@ final class ControllerRumbleRouter {
         AdaptiveTriggerEffect rightEffect = (eventFlags & AdaptiveTriggerEffect.RIGHT_TRIGGER) != 0
                 ? AdaptiveTriggerEffect.parse(typeRight, right) : null;
         for (ControllerHandler.InputDeviceContext ctx : handler.inputDeviceContexts.valuesSnapshot()) {
-            if (!ctx.assignedControllerNumber || ctx.controllerNumber != controllerNumber || !ctx.quadVibrators) {
+            if (!ctx.assignedControllerNumber || ctx.controllerNumber != controllerNumber || !hasTriggerMotors(ctx)) {
                 continue;
             }
             boolean updated = false;
@@ -1340,7 +1448,7 @@ final class ControllerRumbleRouter {
 
     /** Main thread: a trigger of {@code ctx} moved. No effect set means no lock and no allocation. */
     void onInputTriggersMoved(ControllerHandler.InputDeviceContext ctx, int leftTrigger, int rightTrigger) {
-        if (handler.stopped || ctx == null || !ctx.quadVibrators) {
+        if (handler.stopped || ctx == null || !hasTriggerMotors(ctx)) {
             return;
         }
         if (ctx.adaptiveTriggers.offerTrigger(leftTrigger, rightTrigger)) {
@@ -1446,11 +1554,21 @@ final class ControllerRumbleRouter {
     }
 
     private void driveAdaptiveInputTriggersLocked(ControllerHandler.InputDeviceContext ctx) {
-        if (!ctx.quadVibrators) {
+        if (!hasTriggerMotors(ctx)) {
             return;
         }
         short left = effectiveLeftTrigger(ctx);
         short right = effectiveRightTrigger(ctx);
+        UsbRumbleSink companion = ctx.assignedControllerNumber
+                ? handler.companionRumbleSinks.get(ctx.controllerNumber)
+                : null;
+        if (companion != null && companion.hasTriggerMotors()) {
+            companion.rumble(feel(ctx.lowFreqMotor), feel(ctx.highFreqMotor), feel(left), feel(right));
+            if (handler.stopped) {
+                companion.rumble((short) 0, (short) 0, (short) 0, (short) 0);
+            }
+            return;
+        }
         if (handler.throttleInputRumble && hasInputVibrator(ctx)) {
             requestInputDeviceVibrator(ctx, ctx.lowFreqMotor, ctx.highFreqMotor, left, right, true);
         } else {
@@ -1500,7 +1618,7 @@ final class ControllerRumbleRouter {
                 return;
             }
             for (ControllerHandler.InputDeviceContext ctx : handler.inputDeviceContexts.valuesSnapshot()) {
-                if (!ctx.assignedControllerNumber || !ctx.quadVibrators
+                if (!ctx.assignedControllerNumber || !hasTriggerMotors(ctx)
                         || !ctx.adaptiveTriggers.hasMotorLevels()) {
                     continue;
                 }
@@ -1562,10 +1680,18 @@ final class ControllerRumbleRouter {
                     deviceContext.rightTriggerMotor = rightTrigger;
                     if (!active) continue;
 
-                    if (deviceContext.quadVibrators) {
+                    if (hasTriggerMotors(deviceContext)) {
                         short effectiveLeft = effectiveLeftTrigger(deviceContext);
                         short effectiveRight = effectiveRightTrigger(deviceContext);
-                        if (handler.throttleInputRumble && hasInputVibrator(deviceContext)) {
+                        UsbRumbleSink companion = handler.companionRumbleSinks.get(controllerNumber);
+                        if (companion != null && companion.hasTriggerMotors()) {
+                            companion.rumble(
+                                    feel(deviceContext.lowFreqMotor), feel(deviceContext.highFreqMotor),
+                                    feel(effectiveLeft), feel(effectiveRight));
+                            if (handler.stopped) {
+                                companion.rumble((short) 0, (short) 0, (short) 0, (short) 0);
+                            }
+                        } else if (handler.throttleInputRumble && hasInputVibrator(deviceContext)) {
                             requestInputDeviceVibrator(deviceContext,
                                     deviceContext.lowFreqMotor, deviceContext.highFreqMotor,
                                     effectiveLeft, effectiveRight, true);

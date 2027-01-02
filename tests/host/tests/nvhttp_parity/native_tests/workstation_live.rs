@@ -89,6 +89,9 @@ struct Stub {
     peers: Peers,
     desktop_enabled: bool,
     allow_browser_control: bool,
+    approvals: AtomicU64,
+    refuse_browser: std::sync::atomic::AtomicBool,
+    during_question: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
     fail_next_prepare: Arc<std::sync::atomic::AtomicBool>,
     scope: std::sync::Mutex<String>,
     admitted: std::sync::Mutex<Vec<(u64, u64, host::Role)>>,
@@ -110,6 +113,9 @@ impl Stub {
             peers: Peers::new("127.0.0.1".parse().unwrap()),
             desktop_enabled,
             allow_browser_control,
+            approvals: AtomicU64::default(),
+            refuse_browser: Default::default(),
+            during_question: Default::default(),
             fail_next_prepare,
             scope: std::sync::Mutex::new("apps".into()),
             admitted: Default::default(),
@@ -127,7 +133,12 @@ impl Recovery for Stub {
 impl worker::Services for Stub {
     fn interrupt(&self) {}
     fn approve_browser(&self, owner: &host::Attachment, visit: u64) -> bool {
-        if !self.allow_browser_control {
+        self.approvals.fetch_add(1, Ordering::Relaxed);
+        if let Some(action) = self.during_question.lock().unwrap().take() {
+            action();
+            return false;
+        }
+        if !self.allow_browser_control || self.refuse_browser.load(Ordering::Relaxed) {
             return false;
         }
         let mut slot = self.decision.lock().unwrap();
@@ -243,6 +254,14 @@ impl worker::Services for Stub {
         }
         Ok(response)
     }
+    fn pause_browser(&self, visit: u64, next: u64) {
+        self.peers.close(visit);
+        if let Some((_, id)) = self.decision.lock().unwrap().as_mut()
+            && *id == visit
+        {
+            *id = next;
+        }
+    }
     fn close_browser(&self, visit: u64) {
         self.peers.close(visit);
         let mut slot = self.decision.lock().unwrap();
@@ -303,6 +322,9 @@ impl worker::Services for Stub {
     }
     fn browser_waiting(&self, member: &host::Attachment, app: u64) -> bool {
         self.browser_video_app() == Some(app) && self.peers.waiting(member)
+    }
+    fn browser_ready(&self, visit: u64) -> bool {
+        self.peers.ready(visit)
     }
     fn browser_alive(&self, visit: u64) -> bool {
         self.peers.alive(visit)
@@ -565,11 +587,48 @@ async fn issue_browser_code(s: &Setup, ticket: &wire::AttachmentTicket, id: u64)
     .json()["issued"]["token"]
         .clone()
 }
+fn browser_signer() -> &'static ring::signature::EcdsaKeyPair {
+    use ring::{
+        rand::SystemRandom,
+        signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair},
+    };
+    static KEY: std::sync::OnceLock<EcdsaKeyPair> = std::sync::OnceLock::new();
+    KEY.get_or_init(|| {
+        let rng = SystemRandom::new();
+        let alg = &ECDSA_P256_SHA256_FIXED_SIGNING;
+        let bytes = EcdsaKeyPair::generate_pkcs8(alg, &rng).unwrap();
+        EcdsaKeyPair::from_pkcs8(alg, bytes.as_ref(), &rng).unwrap()
+    })
+}
+
+fn browser_key() -> String {
+    use ring::signature::KeyPair;
+    hex::encode(browser_signer().public_key().as_ref())
+}
+
+async fn sign_in_browser(ws: &mut butterpollo_webrtc::test_support::Ws, mut body: Value) -> Value {
+    let challenge = ws.expect("work-challenge").await;
+    let message = format!(
+        "rubylight/work/v1\n{}\n{}\nhttps://localhost\n{}\n{}\n{}",
+        challenge["nonce"].as_str().unwrap(),
+        challenge["certificate"].as_str().unwrap(),
+        body["grant_token"].as_str().unwrap(),
+        body["role"].as_str().unwrap(),
+        body["generation"]
+    );
+    let signature = browser_signer()
+        .sign(&ring::rand::SystemRandom::new(), message.as_bytes())
+        .unwrap();
+    body["signature"] = hex::encode(signature.as_ref()).into();
+    ws.send(body.clone()).await;
+    body
+}
+
 async fn exchange_browser(s: &Setup, code: &Value, device_name: &str, role: &str) -> Reply {
     web(
         s,
         "/work/auth",
-        Some(json!({"code":code,"device_name":device_name,"requested_role":role})),
+        Some(json!({"code":code,"device_name":device_name,"public_key":browser_key(),"requested_role":role})),
         None,
     )
     .await
@@ -596,6 +655,27 @@ async fn wait_setup_idle(s: &Setup) {
     .await
     .unwrap();
 }
+#[tokio::test]
+async fn registered_idle_work_waits_for_the_password_without_starting_again() {
+    let s = Setup::with(VIEW_BIT);
+    grant_work(&s, true, false, false);
+    services::pretend_password(s.host(), true);
+    for id in 1..=2 {
+        let status = status_json(&s, &s.connection).await;
+        assert_eq!(status["ready"], false);
+        let reply = post_json(
+            &s,
+            &s.connection,
+            wire::SESSION_PATH,
+            session_body("", id, 0, 0, json!({"action":"start"})),
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::OK);
+        assert_eq!(reply.json()["code"], "password_needed");
+    }
+    assert!(!s.host().work_runtime.get().unwrap().is_busy());
+}
+
 #[tokio::test]
 async fn paired_tls_binds_microphone_refusal_and_detaches_on_close() {
     let s = Setup::with(VIEW_BIT);
@@ -797,44 +877,16 @@ async fn console_setup_has_a_stable_contract_before_and_after_registration() {
             for field in ["id", "label", "summary"] {
                 assert!(!repair[field].as_str().unwrap().is_empty());
             }
-            for field in [
-                "requires_elevation",
-                "requires_restart",
-                "requires_sign_out",
-                "automated",
-            ] {
+            for field in ["requires_elevation", "requires_restart", "automated"] {
                 assert!(repair[field].is_boolean());
             }
         };
-        // Work is off and nothing is approved, so only what Windows itself has to change can be
-        // repaired from here. What passed or waits for a start never offers anything.
-        // Away from the console session, Windows may not say whether a child session is free.
-        let at_console = checks
-            .iter()
-            .any(|row| row["id"] == "console" && row["state"] == "pass");
+        // A test executable is a portable copy, even with a provider registered.
+        // Its setup page must offer no Windows repair or one-press changes.
+        assert!(status["repair"].is_null());
+        assert!(status["one_press"].is_null());
         for row in checks {
-            let id = row["id"].as_str().unwrap();
-            let offered = row.get("repair");
-            if let Some(repair) = offered {
-                complete(repair);
-                let kind = repair["id"].as_str().unwrap();
-                let unanswered =
-                    !at_console && kind == "verify_rdp_listener" && row["state"] == "unknown";
-                assert!(row["state"] == "blocked" || unanswered, "{row}");
-                assert!(
-                    matches!(
-                        (id, kind),
-                        ("provider", "enable_child_sessions" | "verify_rdp_listener")
-                            | ("clipboard", "disable_clipboard_sync")
-                    ),
-                    "{row}"
-                );
-            } else {
-                assert!(id != "clipboard" || row["state"] != "blocked", "{row}");
-            }
-        }
-        if !status["repair"].is_null() {
-            complete(&status["repair"]);
+            assert!(row.get("repair").is_none(), "{row}");
         }
         let post = |body| web(&s, "/api/workstations", Some(body), Some(&auth));
         for id in [
@@ -1005,6 +1057,142 @@ async fn console_reverification_retires_only_an_idle_registration_and_can_reinst
     let current = s.host().work_runtime.get().unwrap();
     assert!(!Arc::ptr_eq(&old, &current));
     assert!(current.management(s.host(), Management::Status).is_ok());
+}
+
+#[tokio::test]
+async fn whole_desktop_consent_with_a_live_provider() {
+    check_desktop_consent(true).await;
+}
+
+#[tokio::test]
+async fn whole_desktop_consent_without_a_provider() {
+    check_desktop_consent(false).await;
+}
+
+#[tokio::test]
+async fn whole_desktop_cooldown_does_not_prevent_restricting_access() {
+    use host::{access::Grant, provider::approval::confirm_desktop};
+    for live in [true, false] {
+        let s = Setup::with(VIEW_BIT);
+        let auth = login(&s);
+        if live {
+            register(&s);
+        }
+        let grant = Grant {
+            view: true,
+            control: true,
+            whole_desktop: true,
+            wan: true,
+            files_write: true,
+            ..Default::default()
+        };
+        let id = grant_device(&s, &s.client.name, grant);
+        let deny = |request: host::provider::approval::ApprovalRequest| {
+            request.decline();
+            true
+        };
+        assert!(!confirm_desktop("Tablet", &id, false, || true, deny));
+        let get = || web(&s, "/api/workstations", None, Some(&auth));
+        let save = |revision: u64, next: Grant| {
+            web(
+                &s,
+                "/api/workstations",
+                Some(json!({
+                    "op":"grant", "expected_revision":revision, "id":id, "grant":next
+                })),
+                Some(&auth),
+            )
+        };
+        let rev = get().await.json()["access"]["revision"].as_u64().unwrap();
+        let local = Grant {
+            wan: false,
+            ..grant
+        };
+        assert_eq!(save(rev, local).await.status, StatusCode::OK);
+        let ask = Grant {
+            require_approval: true,
+            ..local
+        };
+        assert_eq!(save(rev, ask).await.status, StatusCode::CONFLICT);
+        assert_eq!(save(rev + 1, ask).await.status, StatusCode::OK);
+        let reduced = Grant {
+            files_write: false,
+            ..ask
+        };
+        for edit in [
+            Grant {
+                wan: true,
+                ..reduced
+            },
+            Grant {
+                require_approval: false,
+                ..reduced
+            },
+            Grant {
+                terminal: true,
+                ..reduced
+            },
+            ask,
+        ] {
+            let denied = save(rev + 2, edit).await;
+            assert_eq!(denied.status, StatusCode::TOO_MANY_REQUESTS);
+            assert_eq!(
+                denied.json()["error"],
+                rubylight_native_api::workstation_refusals::APPROVAL_COOLDOWN
+            );
+        }
+        assert_eq!(save(rev + 2, reduced).await.status, StatusCode::OK);
+        assert_eq!(
+            get().await.json()["access"]["devices"][0]["grant"],
+            json!(reduced)
+        );
+    }
+}
+
+async fn check_desktop_consent(live: bool) {
+    let s = Setup::with(VIEW_BIT);
+    let auth = login(&s);
+    if live {
+        register(&s);
+    }
+    let get = || web(&s, "/api/workstations", None, Some(&auth));
+    let change = |access: &Value, whole| {
+        let device = &access["devices"][0];
+        let mut grant = device["grant"].clone();
+        grant["view"] = json!(true);
+        grant["control"] = json!(true);
+        grant["whole_desktop"] = json!(whole);
+        web(
+            &s,
+            "/api/workstations",
+            Some(json!({
+                "op": "grant", "expected_revision": access["revision"],
+                "id": device["id"], "grant": grant
+            })),
+            Some(&auth),
+        )
+    };
+    let before = get().await.json()["access"].clone();
+    assert_ne!(change(&before, true).await.status, StatusCode::OK);
+    assert_eq!(get().await.json()["access"], before);
+    grant_device(
+        &s,
+        &s.client.name,
+        host::access::Grant {
+            view: true,
+            control: true,
+            whole_desktop: true,
+            ..Default::default()
+        },
+    );
+    let saved = get().await.json()["access"].clone();
+    assert_eq!(saved["devices"][0]["grant"]["whole_desktop"], true);
+    assert_eq!(change(&before, true).await.status, StatusCode::CONFLICT);
+    assert_eq!(change(&saved, false).await.status, StatusCode::OK);
+    assert_ne!(
+        get().await.json()["access"]["devices"][0]["grant"]["whole_desktop"],
+        true
+    );
 }
 
 #[tokio::test]
@@ -1226,8 +1414,7 @@ async fn browser_ignores_console_cookies_rejects_guest_tokens_and_replay_then_re
         web(&s, "/work/?token=guest", None, None).await.status,
         StatusCode::FORBIDDEN
     );
-    let exchange =
-        |code: Value| json!({"code":code,"device_name":"Test tab","requested_role":"viewer"});
+    let exchange = |code: Value| json!({"code":code,"device_name":"Test tab","public_key":browser_key(),"requested_role":"viewer"});
     let attempt = |body| web(&s, "/work/auth", Some(body), None);
     assert_eq!(
         attempt(exchange(json!("guest"))).await.status,
@@ -1259,7 +1446,7 @@ async fn browser_ignores_console_cookies_rejects_guest_tokens_and_replay_then_re
     assert!(replay["issued"].is_null());
     assert_eq!(replay["grants"].as_array().unwrap().len(), 1);
     assert_eq!(
-        attempt(json!({"code":code,"device_name":"Test tab","requested_role":"controller"}))
+        attempt(json!({"code":code,"device_name":"Test tab","public_key":browser_key(),"requested_role":"controller"}))
             .await
             .status,
         StatusCode::FORBIDDEN
@@ -1286,10 +1473,10 @@ async fn browser_ignores_console_cookies_rejects_guest_tokens_and_replay_then_re
     let (addr, server) = spawn_guest_ws_server(&s).await;
     let headers = format!("{GUEST_WS_HEADERS}Cookie: {}\r\n", auth.0);
     let mut unauthorized = Ws::connect_with(addr, "/work/signal", &headers).await;
-    unauthorized.send(json!({"version":2,"type":"work-authenticate","grant_token":auth.0,"role":"viewer","generation":t.generation})).await;
+    sign_in_browser(&mut unauthorized, json!({"version":2,"type":"work-authenticate","grant_token":auth.0,"role":"viewer","generation":t.generation})).await;
     unauthorized.closed().await;
     let mut ws = Ws::connect_with(addr, "/work/signal", &headers).await;
-    ws.send(json!({"version":2,"type":"work-authenticate","grant_token":grant["grant_token"],"role":"viewer","generation":t.generation})).await;
+    sign_in_browser(&mut ws, json!({"version":2,"type":"work-authenticate","grant_token":grant["grant_token"],"role":"viewer","generation":t.generation})).await;
     ws.expect("work-authenticated").await;
     ws.send(json!({"version":2,"type":"work-attach","generation":t.generation,"presentation_id":"apps"})).await;
     loop {
@@ -1699,6 +1886,49 @@ async fn workstation_windows_policy_rejects_claimed_isolation_before_registratio
 }
 
 #[tokio::test]
+async fn switch_presentation_without_a_catalog_at_discovery_keeps_the_controller() {
+    let s = Setup::with(VIEW_BIT);
+    register_stub_with(&s, true, false);
+    grant_owner_control(&s);
+    // Nightjar discovers the PC before starting Work. Saved workspaces require an
+    // active controller, whereas desktop capture is a property of the worker.
+    let caps = api(&s.f, &s.connection, "GET", "/capabilities").await;
+    let capabilities: Capabilities = serde_json::from_slice(&caps.body).unwrap();
+    let offers = |name| capabilities.features.iter().any(|k| k == name);
+    assert!(offers(feature::WORKSTATION_CONTROL));
+    assert!(!offers(feature::WORKSTATION_WORKSPACES));
+    let mut previous = start_ticket(&s).await;
+    assert_eq!(previous.scope, "apps");
+    for (id, target) in (2..).zip(["desktop", "apps", "desktop", "apps"]) {
+        let status = status_json(&s, &s.connection).await;
+        assert_eq!(status["capabilities"]["desktop_presentation"], true);
+        let reply = post_json(
+            &s,
+            &s.connection,
+            wire::SESSION_PATH,
+            session_body(
+                &previous.attachment_token,
+                id,
+                previous.generation,
+                status["revision"].as_u64().unwrap(),
+                json!({"action":"switch_presentation","target":target}),
+            ),
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+        let next: wire::AttachmentTicket =
+            serde_json::from_value(reply.json()["ticket"].clone()).unwrap();
+        assert_eq!(next.scope, target);
+        assert_eq!(next.attachment_token, previous.attachment_token);
+        assert_eq!(next.generation, previous.generation);
+        assert_eq!(next.work_port, previous.work_port);
+        assert!(next.resume_binding.is_some());
+        assert_ne!(next.resume_binding, previous.resume_binding);
+        previous = next;
+    }
+}
+
+#[tokio::test]
 async fn switch_presentation_enforces_capability_viewer_consent_and_atomic_disconnect() {
     use butterpollo_webrtc::test_support::Ws;
     butterpollo_webrtc::sdp::testing::install_crypto();
@@ -1826,7 +2056,7 @@ async fn switch_presentation_enforces_capability_viewer_consent_and_atomic_disco
         .clone();
     let (addr, server) = spawn_guest_ws_server(&s).await;
     let mut ws = Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
-    ws.send(json!({"version":2,"type":"work-authenticate","grant_token":browser_grant_token,"role":"viewer","generation":owner.generation})).await;
+    sign_in_browser(&mut ws, json!({"version":2,"type":"work-authenticate","grant_token":browser_grant_token,"role":"viewer","generation":owner.generation})).await;
     ws.expect("work-authenticated").await;
 
     // Both GET /workstation/status and POST /workstation/viewers expose the complete
@@ -2204,7 +2434,7 @@ async fn browser_desktop_switch_clears_pending_native_invitations() {
         exchange_browser_ok(&s, &code, "Browser ctrl", "controller").await["grant_token"].clone();
     let (addr, server) = spawn_guest_ws_server(&s).await;
     let mut ws = Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
-    ws.send(json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"controller","generation":owner.generation})).await;
+    sign_in_browser(&mut ws, json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"controller","generation":owner.generation})).await;
     ws.expect("work-authenticated").await;
     ws.send(json!({"version":2,"type":"work-switch-presentation","generation":owner.generation,"presentation_id":"desktop","disconnect_viewers":true})).await;
     let changed = loop {
@@ -2247,7 +2477,7 @@ async fn browser_invitations_and_exchanged_viewers_cannot_inherit_a_replacement_
             assert_eq!(reply.status, StatusCode::OK);
             codes.push(reply.json()["issued"]["token"].as_str().unwrap().to_owned());
         }
-        let viewer = |code: &str| json!({"code":code,"device_name":"Pending viewer","requested_role":"viewer"});
+        let viewer = |code: &str| json!({"code":code,"device_name":"Pending viewer","public_key":browser_key(),"requested_role":"viewer"});
         let exchange = web(&s, "/work/auth", Some(viewer(&codes[0])), None).await;
         assert_eq!(exchange.status, StatusCode::OK);
         let token = exchange.json()["grant_token"].clone();
@@ -2289,7 +2519,8 @@ async fn browser_invitations_and_exchanged_viewers_cannot_inherit_a_replacement_
 
         let (addr, server) = spawn_guest_ws_server(&s).await;
         let mut ws = Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
-        ws.send(
+        sign_in_browser(
+            &mut ws,
             json!({"version":2,"type":"work-authenticate","grant_token":token,
             "role":"viewer","generation":owner.generation}),
         )
@@ -2315,7 +2546,7 @@ async fn browser_viewer_continues_after_paired_publisher_disconnects_without_con
         exchange_browser_ok(&s, &code, "Browser viewer", "viewer").await["grant_token"].clone();
     let (addr, server) = spawn_guest_ws_server(&s).await;
     let mut ws = Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
-    ws.send(json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"viewer","generation":owner.generation})).await;
+    sign_in_browser(&mut ws, json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"viewer","generation":owner.generation})).await;
     ws.expect("work-authenticated").await;
 
     // The paired publisher disconnects normally. The invited browser viewer
@@ -2437,7 +2668,7 @@ async fn browser_viewer_incomplete_join_times_out_without_affecting_owner_or_att
 
     let (addr, server) = spawn_guest_ws_server(&s).await;
     let mut stale = Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
-    stale.send(json!({"version":2,"type":"work-authenticate","grant_token":expired_token,"role":"viewer","generation":owner.generation})).await;
+    sign_in_browser(&mut stale, json!({"version":2,"type":"work-authenticate","grant_token":expired_token,"role":"viewer","generation":owner.generation})).await;
     tokio::time::timeout(Duration::from_secs(5), stale.closed())
         .await
         .expect("an expired exchange cannot authenticate");
@@ -2463,7 +2694,7 @@ async fn browser_viewer_incomplete_join_times_out_without_affecting_owner_or_att
     let auth_token =
         exchange_browser_ok(&s, &auth_code, "Auth only", "viewer").await["grant_token"].clone();
     let mut auth_ws = Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
-    auth_ws.send(json!({"version":2,"type":"work-authenticate","grant_token":auth_token,"role":"viewer","generation":owner.generation})).await;
+    sign_in_browser(&mut auth_ws, json!({"version":2,"type":"work-authenticate","grant_token":auth_token,"role":"viewer","generation":owner.generation})).await;
     auth_ws.expect("work-authenticated").await;
     expire_joins();
     assert!(stub.browser_viewer.lock().unwrap().is_none());
@@ -2486,7 +2717,7 @@ async fn browser_viewer_incomplete_join_times_out_without_affecting_owner_or_att
         exchange_browser_ok(&s, &fresh_code, "Fresh viewer", "viewer").await["grant_token"].clone();
     assert!(stub.browser_viewer.lock().unwrap().is_some());
     let mut ws = Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
-    ws.send(json!({"version":2,"type":"work-authenticate","grant_token":fresh_token,"role":"viewer","generation":owner.generation})).await;
+    sign_in_browser(&mut ws, json!({"version":2,"type":"work-authenticate","grant_token":fresh_token,"role":"viewer","generation":owner.generation})).await;
     ws.expect("work-authenticated").await;
     ws.send(json!({"version":2,"type":"work-attach","generation":owner.generation,"presentation_id":"apps"})).await;
     let offer = loop {
@@ -2544,7 +2775,7 @@ async fn a_week_long_browser_visit_goes_on_after_unused_codes_lapse_and_stays_en
     assert_eq!(visit["expires_at_ms"].as_u64(), Some(ends));
     let (addr, server) = spawn_guest_ws_server(&s).await;
     let mut ws = Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
-    ws.send(json!({"version":2,"type":"work-authenticate","grant_token":visit["grant_token"],"role":"viewer","generation":owner.generation})).await;
+    sign_in_browser(&mut ws, json!({"version":2,"type":"work-authenticate","grant_token":visit["grant_token"],"role":"viewer","generation":owner.generation})).await;
     ws.expect("work-authenticated").await;
     ws.send(json!({"version":2,"type":"work-attach","generation":owner.generation,"presentation_id":"apps"})).await;
     while ws.next().await.unwrap()["type"] != "offer" {}
@@ -2590,7 +2821,7 @@ async fn a_week_long_browser_visit_goes_on_after_unused_codes_lapse_and_stays_en
     let again = exchange_browser(&s, &code, "Again", "viewer").await;
     assert_eq!(again.status, StatusCode::FORBIDDEN);
     let mut stale = Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
-    stale.send(json!({"version":2,"type":"work-authenticate","grant_token":visit["grant_token"],"role":"viewer","generation":owner.generation})).await;
+    sign_in_browser(&mut stale, json!({"version":2,"type":"work-authenticate","grant_token":visit["grant_token"],"role":"viewer","generation":owner.generation})).await;
     tokio::time::timeout(Duration::from_secs(5), stale.closed())
         .await
         .expect("an ended visit cannot come back");
@@ -2627,7 +2858,7 @@ async fn a_controller_that_never_signs_in_gives_control_free_after_its_minute_or
         let (addr, server) = spawn_guest_ws_server(&s).await;
         let sign_in = async |grant: &Value| {
             let mut ws = Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
-            ws.send(json!({"version":2,"type":"work-authenticate","grant_token":grant["grant_token"],"role":"controller","generation":grant["generation"]})).await;
+            sign_in_browser(&mut ws, json!({"version":2,"type":"work-authenticate","grant_token":grant["grant_token"],"role":"controller","generation":grant["generation"]})).await;
             ws
         };
         tokio::time::timeout(Duration::from_secs(5), sign_in(&gone).await.closed())
@@ -2693,7 +2924,7 @@ async fn browser_controller_requires_approval_fences_holder_and_hands_off_truthf
     let (addr, server) = spawn_guest_ws_server(&s).await;
     let before = stub.admitted.lock().unwrap().len();
     let mut ws = Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
-    ws.send(json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"controller","generation":owner.generation})).await;
+    sign_in_browser(&mut ws, json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"controller","generation":owner.generation})).await;
     ws.expect("work-authenticated").await;
     let admitted = stub.admitted.lock().unwrap().clone();
     assert_eq!(admitted.len(), before + 1);
@@ -2783,7 +3014,7 @@ async fn browser_controller_requires_approval_fences_holder_and_hands_off_truthf
         .clone();
     let before = stub.admitted.lock().unwrap().len();
     let mut ws = Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
-    ws.send(json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"controller","generation":owner.generation})).await;
+    sign_in_browser(&mut ws, json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"controller","generation":owner.generation})).await;
     ws.expect("work-authenticated").await;
     assert_eq!(stub.admitted.lock().unwrap().len(), before + 1);
     // Stale generations are rejected and fence the browser socket.
@@ -2852,7 +3083,7 @@ async fn browser_controller_readmits_after_paired_disconnect_and_releases_on_han
     let grant_token = exchanged_json["grant_token"].clone();
     let (addr, server) = spawn_guest_ws_server(&s).await;
     let mut ws = Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
-    ws.send(json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"controller","generation":generation})).await;
+    sign_in_browser(&mut ws, json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"controller","generation":generation})).await;
     ws.expect("work-authenticated").await;
     let admitted = stub.admitted.lock().unwrap().clone();
     assert!(admitted.iter().any(|(_, member_generation, role)| {
@@ -2917,7 +3148,7 @@ async fn paired_revocation_retires_active_browser_controller_and_returns_to_fres
             .clone();
     let (addr, server) = spawn_guest_ws_server(&s).await;
     let mut ws = Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
-    ws.send(json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"controller","generation":owner.generation})).await;
+    sign_in_browser(&mut ws, json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"controller","generation":owner.generation})).await;
     let authenticated = loop {
         let message = ws.next().await.unwrap();
         if message["type"] == "work-authenticated" {
@@ -3000,7 +3231,7 @@ async fn browser_controller_approval_survives_paired_disconnect_before_authentic
 
     let (addr, server) = spawn_guest_ws_server(&s).await;
     let mut ws = Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
-    ws.send(json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"controller","generation":owner.generation})).await;
+    sign_in_browser(&mut ws, json!({"version":2,"type":"work-authenticate","grant_token":grant_token,"role":"controller","generation":owner.generation})).await;
     let authenticated = loop {
         let message = ws.next().await.unwrap();
         if message["type"] == "work-authenticated" {
@@ -3027,3 +3258,111 @@ async fn browser_controller_approval_survives_paired_disconnect_before_authentic
     assert_eq!(status["phase"], "detached");
     server.abort();
 }
+
+#[tokio::test]
+async fn browser_return_fences_the_first_socket_and_needs_new_consent_after_the_grace() {
+    use butterpollo_stream::workstation::runtime::BrowserCommand::TestLapseControl;
+    use butterpollo_webrtc::test_support::Ws;
+    butterpollo_webrtc::sdp::testing::install_crypto();
+    let mut s = Setup::with(VIEW_BIT);
+    let (_failed, stub) = register_stub_with_tracked(&s, true, true);
+    grant_owner_control(&s);
+    let owner = start_ticket(&s).await;
+    let code = issue_browser_code(&s, &owner, 2).await;
+    let grant = exchange_browser_ok(&s, &code, "Laptop", "controller").await;
+    let auth = json!({"version":2,"type":"work-authenticate","grant_token":grant["grant_token"],
+        "role":"controller","generation":grant["generation"]});
+    let (addr, first_server) = spawn_guest_ws_server(&s).await;
+    let mut first = Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
+    let signed = sign_in_browser(&mut first, auth.clone()).await;
+    let admitted = first.expect("work-authenticated").await;
+    // The address changed but the origin, role and generation are the same.
+    s.connection.peer = "127.0.0.2:9876".parse().unwrap();
+    let (addr, server) = spawn_guest_ws_server(&s).await;
+    let open = async || Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
+    let mut replay = open().await;
+    replay.expect("work-challenge").await;
+    replay.send(signed).await;
+    replay.closed().await;
+    let mut second = open().await;
+    sign_in_browser(&mut second, auth.clone()).await;
+    let resumed = second.expect("work-authenticated").await;
+    assert_eq!(resumed["visit"], admitted["visit"]);
+    assert_ne!(resumed["connection"], admitted["connection"]);
+    assert_eq!(stub.approvals.load(Ordering::Relaxed), 1);
+    while let Some(message) = first.next().await {
+        assert_eq!(message["type"], "audience-updated");
+    }
+    assert_eq!(first.close_reason.as_deref(), Some("work-replaced"));
+    drop(second);
+    let runtime = s.host().work_runtime.get().unwrap();
+    runtime.browser(s.host(), TestLapseControl).unwrap();
+    let mut third = open().await;
+    sign_in_browser(&mut third, auth.clone()).await;
+    assert_eq!(
+        third.expect("work-authenticated").await["visit"],
+        admitted["visit"]
+    );
+    assert_eq!(stub.approvals.load(Ordering::Relaxed), 2);
+    drop(third);
+    runtime.browser(s.host(), TestLapseControl).unwrap();
+    stub.refuse_browser.store(true, Ordering::Relaxed);
+    for _ in 0..2 {
+        let mut retry = open().await;
+        sign_in_browser(&mut retry, auth.clone()).await;
+        let refusal = retry.expect("approval-declined").await;
+        assert_eq!(refusal["code"], "approval-declined");
+        assert!((1..=60_000).contains(&refusal["retry_after_ms"].as_u64().unwrap()));
+        stub.refuse_browser.store(false, Ordering::Relaxed);
+        assert_eq!(stub.approvals.load(Ordering::Relaxed), 3);
+    }
+    runtime.lock_by_person(s.host());
+    let mut locked = open().await;
+    sign_in_browser(&mut locked, auth).await;
+    locked.closed().await;
+    assert_eq!(stub.approvals.load(Ordering::Relaxed), 3);
+    server.abort();
+    first_server.abort();
+}
+
+#[tokio::test]
+async fn browser_return_reopens_only_the_invited_view_and_never_survives_emergency() {
+    use butterpollo_webrtc::test_support::Ws;
+    butterpollo_webrtc::sdp::testing::install_crypto();
+    let s = Setup::with(VIEW_BIT);
+    let (_failed, _stub) = register_stub_with_tracked(&s, false, false);
+    grant_owner_control(&s);
+    let owner = start_granted(&s).await;
+    let code = issue_browser_code(&s, &owner, 2).await;
+    let grant = exchange_browser_ok(&s, &code, "Viewer", "viewer").await;
+    let auth = json!({"version":2,"type":"work-authenticate","grant_token":grant["grant_token"],
+        "role":"viewer","generation":grant["generation"]});
+    let (addr, server) = spawn_guest_ws_server(&s).await;
+    let open = async || Ws::connect_with(addr, "/work/signal", GUEST_WS_HEADERS).await;
+    let mut visit = Value::Null;
+    for _ in 0..2 {
+        let mut ws = open().await;
+        sign_in_browser(&mut ws, auth.clone()).await;
+        let reply = ws.expect("work-authenticated").await;
+        if !visit.is_null() {
+            assert_eq!(reply["visit"], visit);
+        }
+        visit = reply["visit"].clone();
+        ws.send(json!({"version":2,"type":"work-attach","generation":owner.generation,"presentation_id":"apps"})).await;
+        while ws.next().await.unwrap()["type"] != "offer" {}
+        drop(ws);
+    }
+    let mut wrong_role = open().await;
+    let mut controller = auth.clone();
+    controller["role"] = "controller".into();
+    sign_in_browser(&mut wrong_role, controller).await;
+    wrong_role.closed().await;
+    let _stop = s.host().work_access.interrupt().unwrap();
+    let mut ended = open().await;
+    sign_in_browser(&mut ended, auth).await;
+    ended.closed().await;
+    server.abort();
+}
+
+#[path = "workstation_live/browser_return.rs"]
+mod browser_return;

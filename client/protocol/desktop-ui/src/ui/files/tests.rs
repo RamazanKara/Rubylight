@@ -230,7 +230,7 @@ impl Folder {
         Self(path)
     }
 
-    fn file(&self, name: &str, data: &[u8]) -> PathBuf {
+    pub(crate) fn file(&self, name: &str, data: &[u8]) -> PathBuf {
         let path = self.0.join(name);
         std::fs::write(&path, data).unwrap();
         path
@@ -256,8 +256,11 @@ pub(crate) fn page(api: Arc<Fake>, folder: &Folder) -> Page {
     Page::new(
         7,
         api,
-        native_answer().capabilities,
-        Ok(folder.0.clone()),
+        Some(&native_answer()),
+        {
+            let dir = folder.0.clone();
+            move || Ok(dir)
+        },
         Arc::new(|| {}),
     )
 }
@@ -268,8 +271,11 @@ pub(crate) fn sending(host: u64, downloads: &Folder, here: &Folder) -> Page {
     let mut p = Page::new(
         host,
         api.clone(),
-        native_answer().capabilities,
-        Ok(downloads.0.clone()),
+        Some(&native_answer()),
+        {
+            let dir = downloads.0.clone();
+            move || Ok(dir)
+        },
         Arc::new(|| {}),
     );
     until(&mut p, "the list", |p| p.list.is_some());
@@ -292,7 +298,7 @@ fn wait(page: &mut Page) -> bool {
 }
 
 /// Takes in reports until `done` holds.
-fn until(page: &mut Page, what: &str, done: impl Fn(&Page) -> bool) {
+pub(crate) fn until(page: &mut Page, what: &str, done: impl Fn(&Page) -> bool) {
     while !done(page) {
         assert!(wait(page), "nothing more came while waiting for {what}");
     }
@@ -713,6 +719,7 @@ fn leaving_the_page_keeps_what_runs_until_it_is_done() {
     let api = fake(true, true);
     let mut files = Files {
         page: Some(page(api.clone(), &downloads)),
+        ..Default::default()
     };
     let p = files.page.as_mut().unwrap();
     until(p, "the list", |p| p.list.is_some());
@@ -761,6 +768,7 @@ fn a_transfer_that_fails_after_the_page_was_left_keeps_it_until_it_is_shown() {
     let api = fake(true, true);
     let mut files = Files {
         page: Some(page(api.clone(), &downloads)),
+        ..Default::default()
     };
     let p = files.page.as_mut().unwrap();
     until(p, "the list", |p| p.list.is_some());
@@ -810,6 +818,7 @@ fn a_failure_wins_the_button_over_transfers_still_running() {
     let api = fake(true, true);
     let mut files = Files {
         page: Some(page(api.clone(), &downloads)),
+        ..Default::default()
     };
     let p = files.page.as_mut().unwrap();
     until(p, "the list", |p| p.list.is_some());
@@ -845,6 +854,7 @@ fn the_file_dialog_queues_what_was_chosen_and_says_when_it_failed() {
     let here = Folder::new("dialog-here");
     let mut files = Files {
         page: Some(page(fake(true, true), &downloads)),
+        ..Default::default()
     };
     let a = here.file("a.txt", b"a");
     let mut opened = 0;
@@ -936,6 +946,7 @@ fn an_upload_that_grows_while_queued_sends_all_bytes_and_updates_total() {
     *api.hold.lock().unwrap() = true;
     let mut files = Files {
         page: Some(page(api.clone(), &downloads)),
+        ..Default::default()
     };
     let p = files.page.as_mut().unwrap();
     until(p, "the list", |p| p.list.is_some());

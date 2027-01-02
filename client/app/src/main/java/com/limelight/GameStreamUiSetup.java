@@ -97,7 +97,7 @@ final class GameStreamUiSetup {
         PreferenceConfiguration config = PreferenceConfiguration.readPreferences(
                 game, game.getIntent().getStringExtra(Game.EXTRA_PC_UUID), cachedCaps,
                 AppStreamSettings.profileUuid(game.app), AppStreamSettings.profileStableId(game.app),
-                AppStreamSettings.profileId(game.app), startNetwork,
+                AppStreamSettings.profileId(game.app), game.app.getAppName(), startNetwork,
                 startNetwork == null ? null : StreamScreen.from(game.getIntent()),
                 startNetwork == null ? null : game.getIntent().getStringExtra(Game.EXTRA_STREAM_PROFILE));
         game.getIntent().putExtra(Game.EXTRA_STREAM_NETWORK, config.layers.network.name());
@@ -672,6 +672,13 @@ final class GameStreamUiSetup {
                         game.prefConfig.audioHapticsNoiseGate));
             }
             if (game.prefConfig.sendControllers) {
+                if (com.limelight.binding.input.haptics.BluetoothHidRumbleCompanion.isBuildSupported()) {
+                    game.btHidRumbleCompanion = new com.limelight.binding.input.haptics.BluetoothHidRumbleCompanion(
+                            game, game.controllerHandler);
+                    if (com.limelight.binding.input.haptics.BluetoothHidRumbleCompanion.hasPermission(game)) {
+                        game.btHidRumbleCompanion.start();
+                    }
+                }
                 game.steamControllerBleManager = new SteamControllerBleManager(
                         game, game.controllerHandler, game.prefConfig.gamepadMotionSensors);
                 if (SteamControllerBleManager.hasPermission(game)) {

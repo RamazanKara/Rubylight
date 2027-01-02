@@ -192,14 +192,14 @@ bit_set! {
 
 bit_set! {
     /// What a display offers the compositor, and so what its consumer has to handle. With
-    /// none set every frame is the finished picture at the size of the mode.
+    /// a separate cursor plane, request cursor delivery before reading frames.
     Properties: u32 {
         /// HDR metadata and wide colorspaces: read [`FrameInfo::hdr`] and `colorspace`.
         HDR = uapi::DISPLAY_HDR;
         /// Variable refresh rate.
         VRR = uapi::DISPLAY_VRR;
-        /// The cursor is not in the frames: draw what [`Display::cursor`] returns. Without
-        /// it the compositor draws the cursor into the picture.
+        /// Read the cursor plane with [`Display::cursor`] and draw it when visible.
+        /// Driver 1.0.1 retains a cursor set before capture enables this flag.
         CURSOR = uapi::DISPLAY_CURSOR;
         /// Apply [`FrameInfo::source`], `destination` and `rotation`.
         TRANSFORM = uapi::DISPLAY_TRANSFORM;

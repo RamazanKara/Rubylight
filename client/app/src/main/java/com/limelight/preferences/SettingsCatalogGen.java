@@ -168,6 +168,7 @@ public class SettingsCatalogGen {
     static final String MUTE_ON_FOCUS_LOSS_PREF_STRING = "checkbox_mute_on_focus_loss";
     static final String DURING_CALLS_PREF_STRING = "list_during_calls";
     static final String DUAL_SCREEN_PREF_STRING = "checkbox_dual_screen";
+    static final String DARKEN_SECOND_SCREEN_PREF_STRING = "checkbox_darken_second_screen";
     static final String SECOND_SCREEN_RESOLUTION_PREF_STRING = "list_resolution_screen2";
     public static final String SECOND_SCREEN_NATIVE = "native";
     static final String REDUCE_REFRESH_RATE_PREF_STRING = "checkbox_reduce_refresh_rate";
@@ -423,6 +424,7 @@ public class SettingsCatalogGen {
             {"touch_mode", "touchscreen", "direct touch", "trackpad"},
             {"checkbox_absolute_mouse_mode", "relative mouse", "captured mouse", "mouse stuck", "camera spins", "remote desktop"},
             {"controllers", "gamepad", "multiplayer", "second player", "local coop"},
+            {"controller_players", "player 1", "player order", "swap controllers", "which controller", "player two"},
             {"controller_button_mapping", "remap", "rebind", "back buttons", "paddles", "swap buttons"},
             {"cover_controls", "rear triggers", "foldable", "back buttons"},
             {"controller_test", "controller not working", "button test"},
@@ -479,6 +481,7 @@ public class SettingsCatalogGen {
             {"checkbox_wake_relay", "relay", "wake from away"},
             {"checkbox_wake_on_lan", "wake up pc", "turn on pc", "magic packet", "start computer", "sleeping pc"},
             {"checkbox_dual_screen", "second monitor", "multi monitor", "two displays", "extended desktop"},
+            {"checkbox_darken_second_screen", "black screen", "second screen", "oled", "unused screen", "darken"},
             {"checkbox_enable_pip", "small window", "pip", "multitasking"},
             {"checkbox_input_only_any_host", "controller only", "no video", "remote control"},
             {"theme", "dark mode", "light mode", "oled black", "colors"},

@@ -8,13 +8,6 @@ on:
     branches: [main, 'wip/**']
     # Docs, store listing and artwork sources don't change the APK.
     paths: ['client/**', '!client/**/*.md', '!client/docs/**', '!client/fastlane/**', '!client/store-assets/**', '!client/LICENSE.txt', '!client/.github/**', '.config/nextest.toml', '.github/workflows/nightjar-android.yml']
-  # Same paths as push, so a pull request is gated before it lands. Nothing here
-  # publishes: pre-releases are workflow_dispatch-only in the client original.
-  # The app itself is built only when the maintainer asks with the label `full checks` (docs/building.md, "What a pull
-  # request runs").
-  pull_request:
-    types: [opened, reopened, synchronize, labeled]
-    paths: ['client/**', '!client/**/*.md', '!client/docs/**', '!client/fastlane/**', '!client/store-assets/**', '!client/LICENSE.txt', '!client/.github/**', '.config/nextest.toml', '.github/workflows/nightjar-android.yml']
   # Weekly, so that main's caches stay fresh when its pushes were tested before (already-green).
   schedule:
     - cron: '7 2 * * 1'
@@ -22,7 +15,7 @@ on:
 
 # A newer push to the same branch (including main and wip/**) supersedes any in-flight run.
 concurrency:
-  group: nightjar-android-${{ github.ref }}${{ github.event_name == 'schedule' && '-weekly' || '' }}${{ github.event.action == 'labeled' && github.event.label.name != 'full checks' && github.run_id || '' }}
+  group: nightjar-android-${{ github.ref }}${{ github.event_name == 'schedule' && '-weekly' || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -47,7 +40,6 @@ defaults:
 jobs:
   # Seconds: whether this commit already passed here (.github/actions/already-green).
   gate:
-    if: github.event.action != 'labeled' || github.event.label.name == 'full checks'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -107,10 +99,6 @@ jobs:
     # The Windows/Linux client: Linux build and unit tests (SDL3 is built from source).
     # 24.04 for its glslang-tools 15.1.0, which rebuilds the PQ pass's SPIR-V byte for byte.
     runs-on: ubuntu-24.04
-    # One runner per job across pull requests. Tests and lint can start together.
-    concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'pull-request-desktop-test' || format('{0}-desktop', github.run_id) }}
-      queue: max
     timeout-minutes: 45
     env:
       # The dev profile aborts on a panic as the release does, but tests always unwind: with a program in the same
@@ -162,8 +150,8 @@ jobs:
           NIGHTJAR_REQUIRE_GLSLANG: '1'
         run: |
           cd protocol
-          # Linux skips the CPU screenshot suite. Level 1 speeds up the large UI test build.
-          cargo nextest run --config profile.dev.package.nightjar-desktop-ui.opt-level=1 --config-file ../../.config/nextest.toml --profile ci -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-ui -p nightjar-desktop-media -p nightjar-desktop-usb -p nightjar-webos --locked
+          # The screens are built optimized, as Cargo.toml says: at level 1 their tests took twice as long.
+          cargo nextest run --config-file ../../.config/nextest.toml --profile ci -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-ui -p nightjar-desktop-media -p nightjar-desktop-usb -p nightjar-webos --locked
       # The non-ignored glslang 15 check runs in the step above with NIGHTJAR_REQUIRE_GLSLANG=1.
       # Keep the exact same -p package set so Cargo reuses the feature-unified test binary without
       # recompiling nightjar-desktop-media for the ignored GPU tests on Mesa's lavapipe.
@@ -172,7 +160,7 @@ jobs:
           NIGHTJAR_REQUIRE_GLSLANG: '1'
         run: |
           cd protocol
-          cargo nextest run --config profile.dev.package.nightjar-desktop-ui.opt-level=1 --config-file ../../.config/nextest.toml --profile ci -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-ui -p nightjar-desktop-media -p nightjar-desktop-usb -p nightjar-webos --locked --run-ignored ignored-only -E 'package(nightjar-desktop-media) & test(pq_present)'
+          cargo nextest run --config-file ../../.config/nextest.toml --profile ci -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-ui -p nightjar-desktop-media -p nightjar-desktop-usb -p nightjar-webos --locked --run-ignored ignored-only -E 'package(nightjar-desktop-media) & test(pq_present)'
       # Saved by main only, as rust-cache: a branch run must not use up the repository cache.
       - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
         if: github.ref == 'refs/heads/main' && steps.apt-cache.outputs.cache-hit != 'true'
@@ -184,10 +172,6 @@ jobs:
     needs: gate
     if: needs.gate.outputs.green != 'true'
     runs-on: ubuntu-24.04
-    # As desktop.
-    concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'pull-request-desktop-lint' || format('{0}-desktop-lint', github.run_id) }}
-      queue: max
     timeout-minutes: 45
     env:
       # The dev profile aborts on a panic as the release does, but tests always unwind: with a program in the same
@@ -225,12 +209,8 @@ jobs:
   # by side; together they took 26-32 minutes as one job.
   build:
     needs: gate
-    if: needs.gate.outputs.green != 'true' && (github.event_name != 'pull_request' || github.event.label.name == 'full checks')
+    if: needs.gate.outputs.green != 'true'
     runs-on: ubuntu-latest
-    # One build across pull requests, independent of lint.
-    concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'pull-request-app-build' || format('{0}-build', github.run_id) }}
-      queue: max
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -241,8 +221,7 @@ jobs:
       # headers were generated with the NDK shader-tools glslc (the shaderc
       # version that generated the committed headers; no version is stamped in
       # them), so a different glslc may legitimately produce different SPIR-V.
-      # A missing glslc fails closed on push/workflow_dispatch/schedule runs and
-      # only warns and skips on pull requests, where runner variance is allowed.
+      # A missing glslc fails closed on push/workflow_dispatch/schedule runs.
       - name: Check SPIR-V headers are regenerated
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -254,16 +233,8 @@ jobs:
             done
           fi
           if [ -z "$glslc_bin" ]; then
-            case "$EVENT_NAME" in
-              pull_request)
-                echo "::warning::glslc not found (PATH or NDK shader-tools); skipping SPIR-V header regeneration check"
-                exit 0
-                ;;
-              *)
-                echo "::error::glslc not found (PATH or NDK shader-tools); SPIR-V header regeneration check is required on $EVENT_NAME runs"
-                exit 1
-                ;;
-            esac
+            echo "::error::glslc not found (PATH or NDK shader-tools); SPIR-V header regeneration check is required on $EVENT_NAME runs"
+            exit 1
           fi
           export GLSLC="$glslc_bin"
           bash app/src/main/jni/vulkan/shaders/compile_shaders.sh
@@ -305,16 +276,8 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@2b545d4fd42fdd72ed2a44eab8fedd1850e8f731 # nextest
       - name: Test and rebuild the shipped Rust protocol
-        env:
-          # A branch builds everything too: main takes its result over (already-green).
-          FULL_ANDROID_BUILD: ${{ github.event_name != 'pull_request' }}
         run: |
-          if [ "$FULL_ANDROID_BUILD" = "true" ]; then
-            rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
-          else
-            rustup target add aarch64-linux-android
-            export ANDROID_ABIS=arm64-v8a
-          fi
+          rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
           # The NDK's llvm-ar and llvm-strip, so the step needs no apt mirror.
           ndk_llvm="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
           if [ -x "$ndk_llvm/llvm-ar" ]; then
@@ -325,7 +288,6 @@ jobs:
           fi
           bash protocol/build-android.sh
       - name: Configure a disposable signing key for minified build validation
-        if: github.event_name != 'pull_request'
         run: |
           keytool -genkeypair -keystore "$RUNNER_TEMP/validation.p12" -storetype PKCS12 \
             -alias validation -keyalg RSA -keysize 3072 -validity 2 \
@@ -335,17 +297,10 @@ jobs:
           echo 'BP_KEY_ALIAS=validation' >> "$GITHUB_ENV"
           echo 'BP_KEY_PASSWORD=validation' >> "$GITHUB_ENV"
       - name: Build debug and release APKs
-        if: github.event_name != 'pull_request'
         run: >-
           bash scripts/ci-gradle.sh --no-daemon --build-cache --max-workers=4
           -PrustProfile=android-ci :app:assembleDebug :app:assembleRelease
           -x lintVitalRelease -x lintVitalAnalyzeRelease
-      - name: Build single-ABI debug APK
-        if: github.event_name == 'pull_request'
-        run: >-
-          bash scripts/ci-gradle.sh --no-daemon --build-cache --max-workers=4
-          -PabiFilters=arm64-v8a -PrustProfile=android-dev
-          :app:assembleDebug
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: nightjar-debug
@@ -363,10 +318,6 @@ jobs:
     needs: gate
     if: needs.gate.outputs.green != 'true'
     runs-on: ubuntu-latest
-    # As build.
-    concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'pull-request-app-lint' || format('{0}-lint', github.run_id) }}
-      queue: max
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -379,7 +330,6 @@ jobs:
       - *restore-gradle-dependencies
       - *restore-gradle-buildcache
       - name: Configure a disposable signing key for the release variants
-        if: github.event_name != 'pull_request'
         run: |
           keytool -genkeypair -keystore "$RUNNER_TEMP/validation.p12" -storetype PKCS12 \
             -alias validation -keyalg RSA -keysize 3072 -validity 2 \
@@ -390,15 +340,9 @@ jobs:
           echo 'BP_KEY_PASSWORD=validation' >> "$GITHUB_ENV"
       # The release variant lints as the release scripts build it; debug is the dev build.
       - name: Lint debug and release
-        if: github.event_name != 'pull_request'
         run: >-
           bash scripts/ci-gradle.sh --no-daemon --build-cache --max-workers=4
           :app:lintDebug :app:lintRelease
-      - name: Lint debug
-        if: github.event_name == 'pull_request'
-        run: >-
-          bash scripts/ci-gradle.sh --no-daemon --build-cache --max-workers=4
-          :app:lintDebug
       # Lint resolved its own; add what the build and the tests need, so that they download nothing.
       - name: Download the other jobs' dependencies for the cache
         if: success() && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'
@@ -416,10 +360,6 @@ jobs:
     if: needs.gate.outputs.green != 'true'
     name: unit-tests (${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
-    # All pull requests together get two runners for these four shards.
-    concurrency:
-      group: ${{ github.event_name == 'pull_request' && (matrix.shard < 3 && 'pull-request-tests-1' || 'pull-request-tests-2') || format('{0}-unit-tests-{1}', github.run_id, matrix.shard) }}
-      queue: max
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -537,12 +477,6 @@ jobs:
           workspaces: 'client/protocol -> target'
           key: ${{ env.DEPENDENCY_CACHE }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # Otherwise the build job tests the shared crates, which a pull request gets only with the label `full checks`.
-      - uses: taiki-e/install-action@2b545d4fd42fdd72ed2a44eab8fedd1850e8f731 # nextest
-        if: github.event_name == 'pull_request' && github.event.label.name != 'full checks'
-      - name: Test the shared Rust crates
-        if: github.event_name == 'pull_request' && github.event.label.name != 'full checks'
-        run: bash protocol/build-android.sh --tests-only
       - name: Check all native regressions with sanitizers
         env:
           TEST_NATIVE_SKIP_WORKSPACE_TESTS: '1'

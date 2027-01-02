@@ -21,6 +21,7 @@ use super::rows::{self, Act, Item};
 pub const ACTION_START_ID: &str = "work-action-start";
 pub const ACTION_RESUME_ID: &str = "work-action-resume";
 pub const ACTION_WATCH_ID: &str = "work-action-watch";
+pub const ACTION_CANCEL_ID: &str = "work-action-cancel";
 pub const ACTION_HANDOFF_ID: &str = "work-action-handoff";
 pub const ACTION_DISCONNECT_ID: &str = "work-action-disconnect";
 pub const ACTION_RESTART_ID: &str = "work-action-restart";
@@ -138,6 +139,7 @@ pub(super) fn online(pc: &Host) -> Line {
 enum Do {
     Start,
     Resume,
+    Cancel,
     Handoff,
     Watch,
     Disconnect,
@@ -189,13 +191,13 @@ fn is_idle(phase: WorkSessionPhase) -> bool {
 
 fn phase_words(phase: WorkSessionPhase) -> &'static str {
     match phase {
-        WorkSessionPhase::Idle => en("Ready to start Work"),
-        WorkSessionPhase::Checking => en("Checking whether Work is ready"),
-        WorkSessionPhase::Starting => en("Starting Work"),
-        WorkSessionPhase::Active => en("Work is active"),
-        WorkSessionPhase::Detached => en("Work is running in the background"),
-        WorkSessionPhase::Blocked => en("Work paused for safety"),
-        WorkSessionPhase::Ended => en("Work ended · Ready to start again"),
+        WorkSessionPhase::Idle => en("Ready to start the second desktop"),
+        WorkSessionPhase::Checking => en("Checking whether the second desktop is ready"),
+        WorkSessionPhase::Starting => en("Starting second desktop"),
+        WorkSessionPhase::Active => en("Second desktop is active"),
+        WorkSessionPhase::Detached => en("Second desktop is running in the background"),
+        WorkSessionPhase::Blocked => en("Second desktop paused for safety"),
+        WorkSessionPhase::Ended => en("Second desktop ended · Ready to start again"),
     }
 }
 
@@ -235,7 +237,7 @@ fn facts(work: &WorkHostState) -> Option<Line> {
     let words = match work.phase {
         WorkSessionPhase::Idle | WorkSessionPhase::Ended => summary(work).to_owned(),
         WorkSessionPhase::Checking | WorkSessionPhase::Starting => {
-            tr("Checking that Work is separate from the rest of the PC…").to_owned()
+            tr("Checking that the second desktop is separate from the rest of the PC…").to_owned()
         }
         WorkSessionPhase::Blocked => return None,
         WorkSessionPhase::Active | WorkSessionPhase::Detached => {
@@ -263,7 +265,7 @@ fn notes(work: &WorkHostState) -> Vec<Line> {
     let mut add = |words: &str, ink| notes.push(Line::new(words, ink).rows(NOTE_ROWS));
     if work.phase == WorkSessionPhase::Blocked {
         add(
-            tr("Work paused because the PC’s safety checks or your permissions changed."),
+            tr("The second desktop paused because the PC’s safety checks or your permissions changed."),
             *ERROR,
         );
     }
@@ -274,21 +276,24 @@ fn notes(work: &WorkHostState) -> Vec<Line> {
     let quiet = *ON_SURFACE_VARIANT;
     let control = work.grants.can_control();
     if !control && !work.grants.can_watch() {
-        add(tr("This device can’t view Work on this PC."), quiet);
+        add(tr("This device can’t view the second desktop on this PC."), quiet);
     } else if !control && is_idle(work.phase) {
         add(
-            tr("Waiting for a device with Control access to start Work."),
+            tr("Waiting for a device with Control access to start the second desktop."),
             quiet,
         );
     } else if !control && work.phase == WorkSessionPhase::Detached {
         add(
-            tr("Waiting for a device with Control access to resume Work."),
+            tr("Waiting for a device with Control access to resume the second desktop."),
             quiet,
         );
     }
     // Who is in already has been let in.
     let inside = work.phase == WorkSessionPhase::Active
         && (work.self_is_controller() || work.self_is_viewer());
+    if !inside && is_waiting(work.phase) && work.grants.approval_required {
+        add(tr("Approve this device on the PC to connect."), *WARN);
+    }
     if !inside && !is_waiting(work.phase) {
         if work.grants.local_auth_required {
             add(
@@ -311,7 +316,7 @@ fn notes(work: &WorkHostState) -> Vec<Line> {
         || (work.phase == WorkSessionPhase::Active && !work.readiness.ready);
     let next = work.readiness.next_step.as_deref();
     let next = next.filter(|s| !s.is_empty()).map(tr).or_else(|| {
-        lost.then(|| tr("Open Work on the PC to check this device’s access and the safety checks."))
+        lost.then(|| tr("Open Second desktop on the PC to check this device’s access and the safety checks."))
     });
     if let Some(next) = next {
         add(&trf("Next step: {}", &[&next]), quiet);
@@ -326,6 +331,7 @@ fn offers(work: &WorkHostState) -> Vec<Do> {
     match work.phase {
         WorkSessionPhase::Idle | WorkSessionPhase::Ended if control => offers.push(Do::Start),
         WorkSessionPhase::Detached if control => offers.push(Do::Resume),
+        WorkSessionPhase::Starting => offers.push(Do::Cancel),
         WorkSessionPhase::Active if work.self_is_controller() => {
             return vec![Do::Disconnect, Do::End, Do::More];
         }
@@ -365,6 +371,7 @@ fn show_actions(
         .map(|offer| match offer {
             Do::Start => main(ACTION_START_ID, tr("Start")).icon(Icon::Play),
             Do::Resume => main(ACTION_RESUME_ID, tr("Resume")).icon(Icon::Play),
+            Do::Cancel => other(ACTION_CANCEL_ID, tr("Cancel")),
             Do::Handoff => main(ACTION_HANDOFF_ID, tr("Continue here")).enabled(ready),
             Do::Watch if work.grants.can_control() => other(ACTION_WATCH_ID, tr("Watch"))
                 .icon(Icon::Eye)
@@ -374,8 +381,8 @@ fn show_actions(
                 .enabled(ready),
             Do::Disconnect => other(ACTION_DISCONNECT_ID, tr("Leave"))
                 .icon(Icon::Exit)
-                .hint(tr("Keeps Work running on the PC.")),
-            Do::End => other(ACTION_END_ID, tr("End Work"))
+                .hint(tr("Keeps the second desktop running on the PC.")),
+            Do::End => other(ACTION_END_ID, tr("End second desktop"))
                 .icon(Icon::Power)
                 .tone(Tone::Danger),
             Do::Refresh if offers.len() == 1 => {
@@ -394,6 +401,7 @@ fn show_actions(
     match used {
         Some(Do::Start) => intents.push(WorkIntent::Start),
         Some(Do::Resume) => intents.push(WorkIntent::Resume),
+        Some(Do::Cancel) => intents.push(WorkIntent::CancelStart),
         Some(Do::Handoff) => intents.push(WorkIntent::Handoff),
         Some(Do::Watch) => intents.push(WorkIntent::Watch),
         Some(Do::Disconnect) => intents.push(WorkIntent::Disconnect),
@@ -410,7 +418,7 @@ fn show_actions(
             Item {
                 key: ACTION_RESTART_ID,
                 icon: Icon::Refresh,
-                words: tr("Restart Work"),
+                words: tr("Restart second desktop"),
             },
             Item {
                 key: ACTION_REFRESH_ID,

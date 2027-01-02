@@ -3,24 +3,34 @@
 //! Every Windows capture and input operation runs in the limited child.
 #[cfg(target_os = "linux")]
 pub(super) mod card;
+mod changes;
 pub(super) mod child;
 mod displays;
 mod files;
 pub use files::browser::{BrowserAccess, BrowserChannel};
 mod startup;
 use butterpollo_session::workstation::setup::WorkstationProvisioning;
-pub(super) use startup::for_game;
+#[cfg(windows)]
+pub use changes::put_back_for_good;
+pub use changes::{
+    NOTE_ERROR, WindowsRequirement, changed_in_windows, windows_requirement, work_encoder,
+};
+#[cfg(windows)]
+pub(super) use startup::password_for_a_device;
 #[cfg(all(test, not(target_os = "macos")))]
 pub(crate) use startup::set_cleanup_pending_for_test;
 pub(super) use startup::settle_pause;
 pub use startup::{
-    STALE_SETUP, StartupBlocker, blocker, check_opens_child, checking, cleanup_pending, configure,
-    host_reserved_ports, left_out, provisioning, provisioning_revision, readiness, setup_state,
-    start,
+    STALE_SETUP, StartupBlocker, asking, blocker, change_windows, check_opens_child, checking,
+    cleanup_pending, configure, host_reserved_ports, left_out, missing_folders, named,
+    needs_password, provisioning, provisioning_revision, readiness, setup_state, start, without,
 };
 pub(crate) use startup::{Setup, cleanup_pending_at, still_closing};
+pub(super) use startup::{end_checked, for_game};
+#[cfg(windows)]
+pub use startup::{listener_starting, repair_sound};
 #[cfg(any(test, feature = "test-support"))]
-pub use startup::{pretend_checked, pretend_refused, pretend_sign_out};
+pub use startup::{pretend_checked, pretend_password, pretend_refused};
 
 use super::{
     recovery::{Mutation, Outcome, Recovery, Step},
@@ -77,6 +87,9 @@ pub trait BrowserPeers: Send + Sync {
         false
     }
     fn pending(&self, member: &Attachment) -> bool;
+    fn ready(&self, _visit: u64) -> bool {
+        false
+    }
     fn alive(&self, _visit: u64) -> bool {
         false
     }
@@ -645,6 +658,13 @@ impl DesktopServices {
             })
             .map_err(|_| Unavailable)
     }
+    /// Whether the newest session has sound: the setup wants it, and this PC could keep it apart.
+    pub(super) fn playback_on(&self) -> bool {
+        self.playback && self.worker.without().get().playback.is_none()
+    }
+    fn microphone_on(&self) -> bool {
+        self.microphone && self.worker.without().get().microphone.is_none()
+    }
     fn rpc_playback(
         &self,
         s: &ProviderSession,
@@ -784,7 +804,7 @@ impl Recovery for DesktopServices {
             self.private_desktop_closed()
         }
         #[cfg(target_os = "macos")]
-        anyhow::bail!("Work desktop recovery isn't available on macOS yet.")
+        anyhow::bail!("Second desktop recovery isn't available on macOS yet.")
     }
 }
 
@@ -794,7 +814,7 @@ impl DesktopServices {
         let host = self
             .host
             .upgrade()
-            .ok_or_else(|| anyhow::anyhow!("Work host unavailable"))?;
+            .ok_or_else(|| anyhow::anyhow!("Second desktop host unavailable"))?;
         workstation::supervisor::setup::confirm_closed(&host.directory)?;
         Ok(Outcome::AlreadyReleased)
     }
@@ -811,7 +831,7 @@ impl DesktopServices {
 fn child_gone(now: &workstation::Inventory, controllers: impl FnOnce()) -> anyhow::Result<Outcome> {
     ensure!(
         now.child_session_id_known && now.child_session_id.is_none(),
-        "Work child cleanup needs local confirmation"
+        "Second desktop child cleanup needs local confirmation"
     );
     controllers();
     Ok(Outcome::AlreadyReleased)
@@ -841,7 +861,7 @@ impl Services for DesktopServices {
     fn capabilities(&self) -> wire::WorkstationCapabilities {
         worker_capabilities(
             self.desktop_verified.load(Ordering::Acquire),
-            self.microphone,
+            self.microphone_on(),
             self.policy.lock().is_ok_and(|p| {
                 p.1.picture
                     .is_some_and(butterpollo_media_policy::workstation::Picture::matches_device)
@@ -849,7 +869,7 @@ impl Services for DesktopServices {
         )
     }
     fn playback_available(&self) -> bool {
-        self.playback
+        self.playback_on()
     }
     fn provisioned(&self) -> Option<(u64, WorkstationProvisioning)> {
         self.policy.lock().ok().map(|p| p.clone())
@@ -1316,7 +1336,7 @@ impl Services for DesktopServices {
         drop(transfers);
         let observed = self.observed.lock().map_err(|_| Unavailable)?;
         let o = observed.as_ref().ok_or(Unavailable)?;
-        if self.playback {
+        if self.playback_on() {
             inv.peripherals.push(wire::PeripheralSummary {
                 id: o.audio.1,
                 class: wire::PeripheralClass::Playback,
@@ -1402,7 +1422,7 @@ impl Services for DesktopServices {
             ) => {
                 let route = self.playback_route.load(Ordering::Acquire);
                 require(
-                    self.playback
+                    self.playback_on()
                         && route != 0
                         && self
                             .observed
@@ -1566,8 +1586,8 @@ impl Services for DesktopServices {
     }
     fn audio(&self, route: &audio::Route) -> Result<Option<Box<dyn audio::AudioPort>>> {
         let direction = route.direction();
-        if (direction == audio::Direction::Playback && !self.playback)
-            || (direction == audio::Direction::Microphone && !self.microphone)
+        if (direction == audio::Direction::Playback && !self.playback_on())
+            || (direction == audio::Direction::Microphone && !self.microphone_on())
         {
             return Ok(None);
         }
@@ -1881,17 +1901,11 @@ impl Services for DesktopServices {
         let Some(h) = self.host.upgrade() else {
             return false;
         };
-        let idle = h.sessions.try_lock().ok().and_then(|mut s| s.watch_idle());
-        let Some(idle) = idle else { return false };
         let mark = self.epoch.load(Ordering::Acquire);
         let epoch = self.epoch.clone();
+        let local = super::approval::local_turn(&h);
         let allowed = butterpollo_session::workstation::provider::approval::confirm_browser(
-            move || {
-                idle.current()
-                    && live(&h)
-                    && super::approval::local_only(&h)
-                    && epoch.load(Ordering::Acquire) == mark
-            },
+            move || live(&h) && local(&h) && epoch.load(Ordering::Acquire) == mark,
             |request| workstation::approval::show(request).is_ok(),
         );
         if !allowed || !self.valid(m) {
@@ -2226,6 +2240,9 @@ impl Services for DesktopServices {
     fn browser_waiting(&self, m: &Attachment, app: u64) -> bool {
         self.browser.waiting(m) && self.browser_target() == Some(app) && self.can_stream(m, app)
     }
+    fn browser_ready(&self, visit: u64) -> bool {
+        self.browser.ready(visit)
+    }
     fn browser_alive(&self, visit: u64) -> bool {
         self.browser.alive(visit)
     }
@@ -2235,7 +2252,16 @@ impl Services for DesktopServices {
     fn browser_pending_visits(&self, m: &Attachment) -> Vec<u64> {
         self.browser.pending_visits(m)
     }
+    fn pause_browser(&self, visit: u64, next: u64) {
+        self.release_browser(visit, Some(next));
+    }
     fn close_browser(&self, visit: u64) {
+        self.release_browser(visit, None);
+    }
+}
+
+impl DesktopServices {
+    fn release_browser(&self, visit: u64, next: Option<u64>) {
         if let Ok(mut visits) = self.browser_live.lock() {
             visits.remove(&visit);
         }
@@ -2247,16 +2273,22 @@ impl Services for DesktopServices {
                 .as_ref()
                 .is_some_and(|decision| decision.visit == visit)
             {
-                slot.take()
+                let owner = slot.as_ref().map(|d| d.owner.clone());
+                if let (Some(next), Some(d)) = (next, slot.as_mut()) {
+                    d.visit = next;
+                } else {
+                    *slot = None;
+                }
+                owner
             } else {
                 None
             }
         } else {
             None
         };
-        if let Some(decision) = decision
+        if let Some(owner) = decision
             && let Some(s) = self
-                .controller_session(&decision.owner)
+                .controller_session(&owner)
                 .ok()
                 .or_else(|| self.observed_session())
         {

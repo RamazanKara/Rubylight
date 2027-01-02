@@ -346,7 +346,15 @@ impl Streaming {
             connecting.plan.display_name.clone(),
         );
         let guests_changed = facts.guests_changed;
-        let running_game = facts.running_game.then_some(None);
+        // Negotiation alone says nothing about which game runs. The first report, even
+        // "no game", supersedes the launch's ID.
+        let running_game = nightjar_policy::steam_layout::library_game(&connecting.plan.app.uuid);
+        if settings.steam_game_layout {
+            eprintln!(
+                "nightjar: Steam layout: PC offers 0x555D={}, library app ID={running_game:?}",
+                facts.running_game
+            );
+        }
         let mut streaming = Self {
             remote_pointer,
             remote_keys,
@@ -359,6 +367,16 @@ impl Streaming {
             session,
             mobile: {
                 let mut m = super::mobile_runtime::MobileRuntime::new();
+                if cfg!(target_os = "ios")
+                    && let Some(panel) = settings.shortcut_panel.as_deref()
+                    && panel.needs_runtime()
+                {
+                    m.shortcuts = Some(Box::new(super::shortcut_panel::Shortcuts::new(
+                        panel.clone(),
+                        settings.touch_mode,
+                    )));
+                    crate::ios_bridge::track_shortcut_contacts(panel.enabled());
+                }
                 m.pcm_ring = Arc::clone(&connecting.shared.audio_haptics_ring);
                 connecting
                     .shared
@@ -491,6 +509,7 @@ impl Streaming {
             exit: mic_refused.then(|| Exit::Ended(Some(trf(MSG_MIC_NOT_ACCEPTED, &[&facts_host])))),
             render_device_lost: false,
             toast: None,
+            toast_is_drop: false,
             network_lost: false,
             network_moved: false,
             retry_now: false,
@@ -519,8 +538,9 @@ impl Streaming {
             lateness: late_input::Lateness::default(),
             host_audio: Default::default(),
             spatial_sound,
+            access_ended: false,
             guests: guests::Guests::new(guests_changed),
-            running_game,
+            running_game: running_game.map(Some),
             quick_suspend,
             curtain,
             pending_command: None,
@@ -588,6 +608,8 @@ impl Streaming {
             captured: false,
             in_game: false,
             fullscreen: false,
+            #[cfg(target_os = "macos")]
+            mac_window: Default::default(),
             system_keys_toggled,
             lone_modifier: None,
             focus_gained_at: 0,
@@ -685,6 +707,7 @@ impl Streaming {
         });
         self.microphone = None;
         watch.next("letting go of keys, controllers and the pointer");
+        crate::ios_bridge::track_shortcut_contacts(false);
         self.stop_host_abr();
         if let Some(client) = &*lock(&self.shared.host_client) {
             client.cancel_pending_requests();
@@ -893,12 +916,9 @@ impl Streaming {
                 mic.note_audio_devices_changed();
             }
         }
-        let pencil_taps = crate::ios_bridge::take_pencil_taps();
-        for _ in 0..pencil_taps {
-            self.mobile
-                .pending_gestures
-                .push(nightjar_policy::touch_modes::FingerTapAction::RightClick);
-        }
+        // SAFETY: `window` is the live stream window on the main thread.
+        let renderer = unsafe { SDL_GetRenderer(window) };
+        self.tick_shortcuts(now_ms, window, renderer);
         let (mut win_w, mut win_h) = (0, 0);
         // SAFETY: `window` is the live stream window on the main thread.
         unsafe { SDL_GetWindowSize(window, &mut win_w, &mut win_h) };

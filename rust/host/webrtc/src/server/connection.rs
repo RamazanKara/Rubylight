@@ -480,6 +480,9 @@ impl Connection {
                     let apps = tokio::task::spawn_blocking(move || app_list(&h, client.as_ref()))
                         .await
                         .unwrap_or_default();
+                    if self.recheck(out) == Flow::Close {
+                        return Flow::Close;
+                    }
                     out.push(ServerMessage::Apps { apps });
                 }
             }
@@ -497,6 +500,9 @@ impl Connection {
                         .await
                         .ok()
                         .flatten();
+                    if self.recheck(out) == Flow::Close {
+                        return Flow::Close;
+                    }
                     out.push(match artwork {
                         Some((mime_type, data)) => ServerMessage::AppArtwork {
                             app_id,

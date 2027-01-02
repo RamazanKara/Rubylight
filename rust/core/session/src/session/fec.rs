@@ -887,6 +887,7 @@ mod whole_payload_fec_tests {
             limiter_policy: Default::default(),
             vrr_requested: false,
             host_audio: false,
+            requested_size: None,
             requested_rate: 0,
             options: Default::default(),
             curtain: Default::default(),

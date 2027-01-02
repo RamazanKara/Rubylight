@@ -3,11 +3,13 @@
 // Strictly isolated from the admin console, /play/ and /guest/:
 // * Authorizes only via POST /work/auth with `credentials: 'omit'` (never reads or sends
 //   admin-console cookies, CSRF tokens, or /guest invite hashes).
-// * Holds an expiring grant token in memory only and refuses stale or expired grants.
+// * Requires a visit key and an unexpired grant, including on every reconnect.
 // * Signals over `/work/signal` using the dedicated `rubylight.work.v1` subprotocol.
 // * Exposes clipboard, file transfer, playback and microphone controls only when BOTH
 //   browser-supported AND explicitly host-granted (and never for view-only sessions).
 
+import { browserKey } from './browser-key';
+import { signVisit } from './work-visit';
 import { hostWords, sourceText } from '../i18n';
 import { neutral } from '../neutral';
 import { Held, INPUT_LABEL, INPUT_OPTIONS, MoveQueue, type InputMessage } from './input';
@@ -208,6 +210,8 @@ export interface WorkTerminalCommandResult {
 
 export interface WorkAuthGrant {
   grantToken: string;
+  privateKey?: CryptoKey;
+  certificate?: string;
   expiresAtMs: number;
   hostName: string;
   generation: number;
@@ -365,7 +369,7 @@ export function resolveWorkUploadDestination(params: {
     return {
       allowed: false,
       code: 'files-write-denied',
-      reason: 'File uploads are not granted for this Work session.',
+      reason: 'File uploads are not granted for this second desktop session.',
     };
   }
   if (params.activeShare) {
@@ -400,7 +404,7 @@ export function resolveWorkUploadDestination(params: {
     allowed: false,
     code: 'clipboard-write-denied',
     reason:
-      'No writable shared folder is available, and clipboard file uploads require Write clipboard permission. Add a writable shared folder or grant Write clipboard access in Work.',
+      'No writable shared folder is available, and clipboard file uploads require Write clipboard permission. Add a writable shared folder or grant Write clipboard access in Second desktop.',
   };
 }
 
@@ -757,7 +761,7 @@ export function normalizeAudience(
 
 export function normalizeWorkAuthGrant(raw: unknown, now = Date.now()): WorkAuthGrant {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new SignallingError('The host returned an invalid Work authorization.', 'invalid-grant');
+    throw new SignallingError('The host returned an invalid second desktop authorization.', 'invalid-grant');
   }
   const data = raw as Record<string, unknown>;
   const grantToken =
@@ -775,10 +779,10 @@ export function normalizeWorkAuthGrant(raw: unknown, now = Date.now()): WorkAuth
           ? now + Math.round(data.expires_in_seconds * 1000)
           : 0;
   if (!grantToken || !Number.isFinite(expiresAtMs) || expiresAtMs <= now) {
-    throw new SignallingError('The Work authorization grant is missing or already expired.', 'expired-grant');
+    throw new SignallingError('The second desktop authorization grant is missing or already expired.', 'expired-grant');
   }
   if (typeof data.generation !== 'number' || !Number.isSafeInteger(data.generation) || data.generation <= 0) {
-    throw new SignallingError('The Work authorization grant has an invalid generation.', 'invalid-generation');
+    throw new SignallingError('The second desktop authorization grant has an invalid generation.', 'invalid-generation');
   }
   const generation = data.generation;
   const approvalPending = data.approval_pending === true || data.approvalPending === true;
@@ -793,7 +797,7 @@ export function normalizeWorkAuthGrant(raw: unknown, now = Date.now()): WorkAuth
           ? now + Math.round(data.approval_expires_in_seconds * 1000)
           : null;
   if (approvalPending && approvalExpiresAtMs !== null && approvalExpiresAtMs <= now) {
-    throw new SignallingError('The Work approval window has already expired.', 'approval-expired');
+    throw new SignallingError('The second desktop approval window has already expired.', 'approval-expired');
   }
   const role: WorkRole = data.role === 'controller' ? 'controller' : 'viewer';
   const displays = normalizeDisplays(data.displays);
@@ -881,7 +885,7 @@ export function validateWorkAuthInput(code: string, deviceName: string): WorkAut
 
   let codeError = '';
   if (!trimmedCode) {
-    codeError = 'Enter a Work authorization code from the PC owner.';
+    codeError = 'Enter a second desktop authorization code from the PC owner.';
   } else if (hasControlChar(trimmedCode)) {
     codeError = 'Authorization code cannot contain control characters.';
   } else if (codeBytes !== WORK_AUTH_CODE_BYTES) {
@@ -1133,7 +1137,7 @@ export function validatePngBytes(
     return { ok: false, reason: 'Clipboard image is not a valid PNG.' };
   }
   if (bytes.byteLength > WORK_CLIPBOARD_IMAGE_MAX_BYTES) {
-    return { ok: false, reason: 'Clipboard image exceeds the 8 MB Work limit.' };
+    return { ok: false, reason: 'Clipboard image exceeds the 8 MB second desktop limit.' };
   }
   const parsed = parseClipboardImageHeaderDimensions('image/png', bytes);
   if (!parsed.ok) return parsed;
@@ -1276,6 +1280,7 @@ export async function authorizeWorkSession(
     throw new SignallingError(validation.deviceNameError, deviceName ? 'invalid-name' : 'missing-name');
   }
 
+  const key = await browserKey(crypto.subtle, 'ECDSA');
   let response: Response;
   try {
     response = await fetcher(endpoint, {
@@ -1290,6 +1295,7 @@ export async function authorizeWorkSession(
         code,
         device_name: deviceName,
         requested_role: request.requestedRole,
+        public_key: key.publicKeyHex,
       }),
     });
   } catch (error) {
@@ -1315,12 +1321,16 @@ export async function authorizeWorkSession(
         : typeof parsed?.message === 'string'
           ? parsed.message
           : response.status === 401 || response.status === 403
-            ? 'Work authorization was denied. Admin-console cookies and guest links are never accepted for Work.'
-            : `Work authorization failed (HTTP ${response.status}).`;
+            ? 'Second desktop authorization was denied. Admin-console cookies and guest links are never accepted for the second desktop.'
+            : `Second desktop authorization failed (HTTP ${response.status}).`;
     throw new SignallingError(neutral(rawMsg), codeStr);
   }
 
-  return normalizeWorkAuthGrant(parsed);
+  const grant = normalizeWorkAuthGrant(parsed);
+  if (typeof parsed?.certificate !== 'string' || !/^[0-9a-f]{64}$/.test(parsed.certificate)) {
+    throw new SignallingError('', 'invalid-grant');
+  }
+  return { ...grant, privateKey: key.privateKey, certificate: parsed.certificate };
 }
 
 /** Map a workstation refusal or ending code to actionable recovery copy. */
@@ -1332,30 +1342,30 @@ export function describeWorkEnding(code: string, rawMessage?: string): WorkEndin
         code,
         message: cleaned || 'You disconnected from the private desktop. Your apps and documents stay running on the PC.',
         recoverable: true,
-        recoveryStep: 'Reconnect with a valid Work authorization when you are ready to resume.',
+        recoveryStep: 'Reconnect with a valid second desktop authorization when you are ready to resume.',
         workstationPreserved: true,
       };
     case 'workstation-ended':
       return {
         code,
-        message: cleaned || 'The Work session was signed out and ended.',
+        message: cleaned || 'The second desktop session was signed out and ended.',
         recoverable: false,
-        recoveryStep: 'Request a new Work authorization on the PC to start a fresh session.',
+        recoveryStep: 'Request a new second desktop authorization on the PC to start a fresh session.',
         workstationPreserved: false,
       };
     case 'workstation-restarting':
       return {
         code,
-        message: cleaned || 'The Work session is restarting. The PC itself was not rebooted.',
+        message: cleaned || 'The second desktop session is restarting. The PC itself was not rebooted.',
         recoverable: true,
-        recoveryStep: 'Wait a moment, then re-authorize to attach to the new Work generation.',
+        recoveryStep: 'Wait a moment, then re-authorize to attach to the new second desktop generation.',
         workstationPreserved: false,
       };
     case 'expired-grant':
     case 'grant-expired':
       return {
         code: 'expired-grant',
-        message: cleaned || 'Your Work authorization grant expired.',
+        message: cleaned || 'Your second desktop authorization grant expired.',
         recoverable: true,
         recoveryStep: 'Request a fresh authorization code and sign in again to resume.',
         workstationPreserved: true,
@@ -1363,7 +1373,7 @@ export function describeWorkEnding(code: string, rawMessage?: string): WorkEndin
     case 'approval-declined':
       return {
         code,
-        message: cleaned || 'The PC owner declined this Work attachment.',
+        message: cleaned || 'The PC owner declined this second desktop attachment.',
         recoverable: false,
         recoveryStep: 'Confirm access with the PC owner before requesting authorization again.',
         workstationPreserved: true,
@@ -1373,32 +1383,32 @@ export function describeWorkEnding(code: string, rawMessage?: string): WorkEndin
         code,
         message: cleaned || 'The approval request timed out before the PC owner responded.',
         recoverable: true,
-        recoveryStep: 'Confirm the PC owner is ready, then request a fresh Work authorization code.',
+        recoveryStep: 'Confirm the PC owner is ready, then request a fresh second desktop authorization code.',
         workstationPreserved: true,
       };
     case 'invalid-generation':
     case 'stale-generation':
       return {
         code,
-        message: cleaned || 'This authorization does not match the active Work generation.',
+        message: cleaned || 'This authorization does not match the active second desktop generation.',
         recoverable: true,
-        recoveryStep: 'Ask the PC owner for a new code to join this Work session.',
+        recoveryStep: 'Ask the PC owner for a new code to join this second desktop session.',
         workstationPreserved: true,
       };
     case 'wan-denied':
       return {
         code,
-        message: cleaned || 'Internet access is not granted for this Work authorization.',
+        message: cleaned || 'Internet access is not granted for this second desktop authorization.',
         recoverable: false,
-        recoveryStep: 'Connect on the local network, or ask the PC owner to grant internet Work access.',
+        recoveryStep: 'Connect on the local network, or ask the PC owner to grant internet second desktop access.',
         workstationPreserved: true,
       };
     case 'isolation-lost':
       return {
         code,
-        message: cleaned || 'Work isolation checks failed. Media and input were stopped immediately.',
+        message: cleaned || 'Second desktop isolation checks failed. Media and input were stopped immediately.',
         recoverable: false,
-        recoveryStep: 'Check Work readiness on the PC before reconnecting.',
+        recoveryStep: 'Check Second desktop readiness on the PC before reconnecting.',
         workstationPreserved: false,
       };
     case 'handoff-replaced':
@@ -1417,16 +1427,16 @@ export function describeWorkEnding(code: string, rawMessage?: string): WorkEndin
         code,
         message: cleaned || 'Requested — disconnected locally (awaiting host confirmation).',
         recoverable: true,
-        recoveryStep: 'Check Rubylight Work on the PC to confirm the current session state before reconnecting.',
+        recoveryStep: 'Check Second desktop in Rubylight on the PC to confirm the current session state before reconnecting.',
         workstationPreserved: true,
         unconfirmed: true,
       };
     case 'revoked':
       return {
         code,
-        message: cleaned || 'Work access was revoked by the PC owner.',
+        message: cleaned || 'Second desktop access was revoked by the PC owner.',
         recoverable: false,
-        recoveryStep: 'Ask the PC owner to grant Work access again in Rubylight Work.',
+        recoveryStep: 'Ask the PC owner to grant access again in Rubylight Second desktop.',
         workstationPreserved: true,
       };
     default:
@@ -1463,7 +1473,7 @@ export function buildWorkDiagnostics(
     const remaining = remainingGrantSeconds(grant, now);
     items.push({
       id: 'grant',
-      label: 'Work authorization grant',
+      label: 'Second desktop authorization grant',
       state: remaining <= 0 ? 'blocked' : remaining < 120 ? 'warn' : 'ok',
       detail:
         remaining <= 0
@@ -1474,7 +1484,7 @@ export function buildWorkDiagnostics(
   } else {
     items.push({
       id: 'grant',
-      label: 'Work authorization grant',
+      label: 'Second desktop authorization grant',
       state: 'info',
       detail: 'Not authorized yet. Admin-console cookies and guest links are never reused.',
     });
@@ -1487,7 +1497,7 @@ export function buildWorkDiagnostics(
     detail: `WebRTC state: ${connectionState}.`,
     recovery:
       connectionState === 'failed'
-        ? 'Check LAN/VPN reachability, UDP firewall rules, or verify that internet Work access is granted.'
+        ? 'Check LAN/VPN reachability, UDP firewall rules, or verify that internet second desktop access is granted.'
         : undefined,
   });
 
@@ -1506,7 +1516,7 @@ export function buildWorkDiagnostics(
         return { id, label, state: 'info', detail: 'Unavailable in view-only mode.' };
       }
       if (!hostGranted) {
-        return { id, label, state: 'info', detail: 'Not granted by the PC owner for this Work authorization.' };
+        return { id, label, state: 'info', detail: 'Not granted by the PC owner for this second desktop authorization.' };
       }
       if (!browserSupported) {
         return {
@@ -1531,7 +1541,7 @@ export function buildWorkDiagnostics(
             ? 'Unavailable in view-only mode. Browser /work/ sessions are playback-only.'
             : grant.permissions.microphone
               ? 'Microphone forwarding is currently available on Nightjar Desktop and Android only. Browser /work/ sessions are playback-only.'
-              : 'Not granted by the PC owner for this Work authorization. Browser /work/ sessions are playback-only.',
+              : 'Not granted by the PC owner for this second desktop authorization. Browser /work/ sessions are playback-only.',
       },
       featureReport(
         'clipboard',
@@ -1596,6 +1606,12 @@ const TERMINAL_SIGNAL_TYPES = new Set([
   'workstation-blocked',
 ]);
 
+export class WorkApprovalPause extends SignallingError {
+  constructor(code: string, readonly remainingMs: number) {
+    super(describeWorkEnding(code).message, code);
+  }
+}
+
 function terminalSignalError(message: Message): SignallingError {
   const code =
     typeof message.code === 'string' && message.code
@@ -1603,6 +1619,9 @@ function terminalSignalError(message: Message): SignallingError {
       : message.type === 'workstation-blocked'
         ? 'isolation-lost'
         : message.type;
+  if (message.type === 'approval-declined' && typeof message.retry_after_ms === 'number') {
+    return new WorkApprovalPause(code, Math.min(60_000, Math.max(0, message.retry_after_ms)));
+  }
   const reason = typeof message.message === 'string' && message.message.trim() ? message.message : undefined;
   return new SignallingError(reason ? neutral(reason.trim()) : describeWorkEnding(code).message, code);
 }
@@ -1612,7 +1631,7 @@ function abortSignalError(reason: unknown): SignallingError {
   if (code === 'approval-expired' || code === 'expired-grant') {
     return new SignallingError(describeWorkEnding(code).message, code);
   }
-  return new SignallingError('Work connection was cancelled.', code);
+  return new SignallingError('Second desktop connection was cancelled.', code);
 }
 
 const utf8Encoder = new TextEncoder();
@@ -2029,13 +2048,13 @@ export class WorkStream implements SurfaceInputStream {
     const nowFn = options?.now ?? Date.now;
     const signal = options?.signal;
     if (!Number.isSafeInteger(grant.generation) || grant.generation <= 0) {
-      throw new SignallingError('Work generation must be nonzero.', 'invalid-generation');
+      throw new SignallingError('Second desktop generation must be nonzero.', 'invalid-generation');
     }
     if (isApprovalExpired(grant, nowFn())) {
       throw new SignallingError(describeWorkEnding('approval-expired').message, 'approval-expired');
     }
     if (isGrantExpired(grant, nowFn())) {
-      throw new SignallingError('Work authorization grant has expired.', 'expired-grant');
+      throw new SignallingError('Second desktop authorization grant has expired.', 'expired-grant');
     }
     if (signal?.aborted) {
       throw abortSignalError(signal.reason);
@@ -2088,16 +2107,19 @@ export class WorkStream implements SurfaceInputStream {
           // Terminal command caller is awaiting ack/close and will report honest status.
           return;
         }
-        const reason = sig.closeReason || undefined;
+        if (stream.pendingTermination) return;
+        const code = sig.closeReason === 'visit-ended' ? 'revoked'
+          : sig.closeReason === 'work-replaced' ? 'work-replaced' : 'connection-lost';
+        const reason = code === 'connection-lost' ? sig.closeReason || undefined : undefined;
         if (stream.connecting) {
           stream.pendingTermination = new SignallingError(
-            describeWorkEnding('connection-lost', reason).message,
-            'connection-lost',
+            describeWorkEnding(code, reason).message,
+            code,
           );
           return;
         }
         stream.teardown();
-        callbacks.onEnded?.(describeWorkEnding('connection-lost', reason));
+        callbacks.onEnded?.(describeWorkEnding(code, reason));
       };
 
       sig.on((message) => stream.handleMessage(message));
@@ -2108,16 +2130,20 @@ export class WorkStream implements SurfaceInputStream {
         throw new SignallingError(describeWorkEnding(code).message, code);
       }
 
+      const challenge = await raceAbort(sig.expect('work-challenge', Math.min(8000, authTimeoutMs)));
+      const signature = await raceAbort(signVisit(stream.grant, challenge));
+      if (stream.closed || signal?.aborted) throw abortSignalError(signal?.reason);
       const authReply = await raceAbort(
         sig.request(
           'work-authenticate',
           {
+            signature,
             grant_token: stream.grant.grantToken,
             generation: stream.grant.generation,
             role: stream.grant.role,
           },
           ['work-authenticated', 'offer', 'revoked', 'approval-declined', 'workstation-ended', 'workstation-blocked'],
-          authTimeoutMs,
+          Math.min(stream.grant.expiresAtMs - nowFn(), Math.max(authTimeoutMs, 30_000)),
           (m) => !('generation' in m) || stream.matchesActiveGeneration(m.generation),
         ),
       );
@@ -2125,10 +2151,16 @@ export class WorkStream implements SurfaceInputStream {
         throw terminalSignalError(authReply);
       }
       if (authReply.type === 'work-authenticated' && !stream.matchesActiveGeneration(authReply.generation)) {
-        throw new SignallingError('Work generation mismatch.', 'stale-generation');
+        throw new SignallingError('Second desktop generation mismatch.', 'stale-generation');
       }
       if (authReply.type === 'offer' && 'generation' in authReply && !stream.matchesActiveGeneration(authReply.generation)) {
-        throw new SignallingError('Work generation mismatch.', 'stale-generation');
+        throw new SignallingError('Second desktop generation mismatch.', 'stale-generation');
+      }
+      if (typeof authReply.active_presentation_id === 'string') {
+        const patch: Partial<WorkAuthGrant> = { activePresentationId: authReply.active_presentation_id };
+        if (authReply.path === 'lan' || authReply.path === 'wan') patch.path = authReply.path;
+        stream.grant = { ...stream.grant, ...patch };
+        callbacks.onGrantUpdated?.(patch);
       }
       if (Array.isArray(authReply.audience)) {
         const audience = normalizeAudience(authReply.audience, stream.grant.presentations);
@@ -2285,13 +2317,13 @@ export class WorkStream implements SurfaceInputStream {
       if (this.control !== channel || this.closed) return;
       this.controlReady = false;
       this.callbacks.onControlReady?.(false);
-      this.terminateFromTransport('Work control channel closed.');
+      this.terminateFromTransport('Second desktop control channel closed.');
     };
     channel.onerror = () => {
       if (this.control !== channel || this.closed) return;
       this.controlReady = false;
       this.callbacks.onControlReady?.(false);
-      this.terminateFromTransport('Work control channel encountered a transport error.');
+      this.terminateFromTransport('Second desktop control channel encountered a transport error.');
     };
   }
 
@@ -2299,18 +2331,18 @@ export class WorkStream implements SurfaceInputStream {
     this.assertNotExpired();
     if (this.controlDesynced) {
       throw new SignallingError(
-        'Work control channel lost synchronization after an unanswered request. Reconnect to continue.',
+        'Second desktop control channel lost synchronization after an unanswered request. Reconnect to continue.',
         'control-channel-desynced',
       );
     }
     if (this.closed || this.transportSuspended) {
-      throw new SignallingError('Work session is not connected.', 'control-channel-closed');
+      throw new SignallingError('Second desktop session is not connected.', 'control-channel-closed');
     }
     if (!this.control || this.control.readyState !== 'open') {
-      throw new SignallingError('Work control channel is not open.', 'control-channel-closed');
+      throw new SignallingError('Second desktop control channel is not open.', 'control-channel-closed');
     }
     if (!this.controlReady) {
-      throw new SignallingError('Work control channel is still initializing.', 'control-channel-not-ready');
+      throw new SignallingError('Second desktop control channel is still initializing.', 'control-channel-not-ready');
     }
     return this.control;
   }
@@ -2355,7 +2387,7 @@ export class WorkStream implements SurfaceInputStream {
       return Promise.reject(abortSignalError(options.signal.reason));
     }
     if (this.queuedControlRpcs.length >= MAX_QUEUED_CONTROL_RPCS) {
-      return Promise.reject(new SignallingError('Too many pending Work control requests.', 'control-queue-full'));
+      return Promise.reject(new SignallingError('Too many pending second desktop control requests.', 'control-queue-full'));
     }
     return new Promise<T>((resolve, reject) => {
       const entry: PendingControlRpc = {
@@ -2406,7 +2438,7 @@ export class WorkStream implements SurfaceInputStream {
       active.reject(activeError);
     }
     const desyncErr = new SignallingError(
-      'Work control channel lost synchronization after an unanswered request. Reconnect to continue.',
+      'Second desktop control channel lost synchronization after an unanswered request. Reconnect to continue.',
       'control-channel-desynced',
     );
     const queued = this.queuedControlRpcs.splice(0);
@@ -2424,7 +2456,7 @@ export class WorkStream implements SurfaceInputStream {
       this.cleanupRpcListeners(entry);
       entry.reject(
         new SignallingError(
-          'Work control channel lost synchronization after an unanswered request. Reconnect to continue.',
+          'Second desktop control channel lost synchronization after an unanswered request. Reconnect to continue.',
           'control-channel-desynced',
         ),
       );
@@ -2453,7 +2485,7 @@ export class WorkStream implements SurfaceInputStream {
         new SignallingError('The private desktop did not answer the request in time.', 'control-timeout'),
       );
       this.callbacks.onWorkError?.({
-        message: 'Work control request timed out and lost synchronization. Reconnect to continue.',
+        message: 'Second desktop control request timed out and lost synchronization. Reconnect to continue.',
         request: entry.kind,
       });
     }, entry.timeoutMs);
@@ -2721,7 +2753,7 @@ export class WorkStream implements SurfaceInputStream {
       const message =
         typeof msg.message === 'string' && msg.message.trim()
           ? neutral(msg.message.trim())
-          : 'The requested Work action was refused.';
+          : 'The requested second desktop action was refused.';
       const policyChanged = !transferId && isPolicyRefreshError(message);
 
       if (transferId) {
@@ -3422,7 +3454,7 @@ export class WorkStream implements SurfaceInputStream {
       ) {
         clearTimeout(this.iceDisconnectTimer);
         this.iceDisconnectTimer = undefined;
-        this.terminateFromTransport('Work media transport closed.');
+        this.terminateFromTransport('Second desktop media transport closed.');
         return;
       }
       if (connState === 'disconnected' || iceState === 'disconnected') {
@@ -3434,7 +3466,7 @@ export class WorkStream implements SurfaceInputStream {
             const c: string = this.pc?.connectionState ?? '';
             const i: string = this.pc?.iceConnectionState ?? '';
             if (c === 'disconnected' || i === 'disconnected' || c === 'failed' || i === 'failed' || c === 'closed' || i === 'closed') {
-              this.terminateFromTransport('Work media connection was lost.');
+              this.terminateFromTransport('Second desktop media connection was lost.');
             }
           }, ICE_DISCONNECTED_GRACE_MS);
         }
@@ -3495,13 +3527,13 @@ export class WorkStream implements SurfaceInputStream {
         if (this.input !== inputChannel || this.closed) return;
         this.controlReady = false;
         this.callbacks.onControlReady?.(false);
-        this.terminateFromTransport('Work input channel closed.');
+        this.terminateFromTransport('Second desktop input channel closed.');
       };
       inputChannel.onerror = () => {
         if (this.input !== inputChannel || this.closed) return;
         this.controlReady = false;
         this.callbacks.onControlReady?.(false);
-        this.terminateFromTransport('Work input channel encountered a transport error.');
+        this.terminateFromTransport('Second desktop input channel encountered a transport error.');
       };
     }
 
@@ -3510,7 +3542,7 @@ export class WorkStream implements SurfaceInputStream {
         throw this.pendingTermination;
       }
       if (this.closed || this.pc !== pc || !this.sig || this.sig.closed) {
-        throw new SignallingError('Work session closed.', 'session-closed');
+        throw new SignallingError('Second desktop session closed.', 'session-closed');
       }
     };
     let offerMsg = preOffer;
@@ -3722,7 +3754,7 @@ export class WorkStream implements SurfaceInputStream {
       throw new SignallingError('Display switching is not granted for this session.', 'control-denied');
     }
     if (this.closed || !this.sig || this.sig.closed) {
-      throw new SignallingError('Work signalling connection is closed.', 'connection-lost');
+      throw new SignallingError('Second desktop signalling connection is closed.', 'connection-lost');
     }
     const targetDisplayId = displayId.trim();
     this.trackPendingDisplay(targetDisplayId);
@@ -3765,7 +3797,7 @@ export class WorkStream implements SurfaceInputStream {
       throw new SignallingError(validation.summary, 'invalid-display-config');
     }
     if (this.closed || !this.sig || this.sig.closed) {
-      throw new SignallingError('Work signalling connection is closed.', 'connection-lost');
+      throw new SignallingError('Second desktop signalling connection is closed.', 'connection-lost');
     }
     const targetDisplayId = config.displayId.trim();
     this.trackPendingDisplay(targetDisplayId);
@@ -3811,7 +3843,7 @@ export class WorkStream implements SurfaceInputStream {
       throw new SignallingError('Presentation switching is not granted for this session.', 'control-denied');
     }
     if (this.closed || !this.sig || this.sig.closed) {
-      throw new SignallingError('Work signalling connection is closed.', 'connection-lost');
+      throw new SignallingError('Second desktop signalling connection is closed.', 'connection-lost');
     }
     const fields: Record<string, unknown> = {
       generation: this.grant.generation,
@@ -3844,7 +3876,7 @@ export class WorkStream implements SurfaceInputStream {
   }
 
   async requestHandoff(timeoutMs = DEFAULT_TERMINAL_ACK_TIMEOUT_MS): Promise<WorkTerminalCommandResult> {
-    if (this.closed) return { confirmed: false, message: 'Work session is already closed.' };
+    if (this.closed) return { confirmed: false, message: 'Second desktop session is already closed.' };
     const isController = this.grant.role === 'controller';
     if (isController) {
       this.suspendMediaAndInput();
@@ -3904,7 +3936,7 @@ export class WorkStream implements SurfaceInputStream {
   sendClipboardText(text: string, options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<boolean> {
     if (this.grant.role !== 'controller' || !this.grant.permissions.clipboardWrite) {
       return Promise.reject(
-        new SignallingError('Clipboard writes are not granted for this Work session.', 'clipboard-write-denied'),
+        new SignallingError('Clipboard writes are not granted for this second desktop session.', 'clipboard-write-denied'),
       );
     }
     return this.enqueueControlRpc<boolean>('clipboard_write', { type: 'clipboard_write', text }, options);
@@ -3913,7 +3945,7 @@ export class WorkStream implements SurfaceInputStream {
   requestClipboardText(options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<string> {
     if (this.grant.role !== 'controller' || !this.grant.permissions.clipboardRead) {
       return Promise.reject(
-        new SignallingError('Clipboard reads are not granted for this Work session.', 'clipboard-read-denied'),
+        new SignallingError('Clipboard reads are not granted for this second desktop session.', 'clipboard-read-denied'),
       );
     }
     return this.enqueueControlRpc<string>('clipboard_read', { type: 'clipboard_read' }, options);
@@ -3930,14 +3962,14 @@ export class WorkStream implements SurfaceInputStream {
       this.grant.permissions.clipboardImage !== true
     ) {
       return Promise.reject(
-        new SignallingError('Clipboard image writes are not granted for this Work session.', 'clipboard-write-denied'),
+        new SignallingError('Clipboard image writes are not granted for this second desktop session.', 'clipboard-write-denied'),
       );
     }
     const normalizedMime = mime.trim().toLowerCase();
     if (normalizedMime !== 'image/png') {
       return Promise.reject(
         new SignallingError(
-          'Work clipboard images must be transcoded to PNG before sending.',
+          'Second desktop clipboard images must be transcoded to PNG before sending.',
           'unsupported-image-mime',
         ),
       );
@@ -3975,7 +4007,7 @@ export class WorkStream implements SurfaceInputStream {
       this.grant.permissions.clipboardImage !== true
     ) {
       return Promise.reject(
-        new SignallingError('Clipboard image reads are not granted for this Work session.', 'clipboard-read-denied'),
+        new SignallingError('Clipboard image reads are not granted for this second desktop session.', 'clipboard-read-denied'),
       );
     }
     return this.enqueueControlRpc<WorkClipboardImage>(
@@ -3988,7 +4020,7 @@ export class WorkStream implements SurfaceInputStream {
   listSharedFolders(options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<WorkSharedFoldersResult> {
     if (this.grant.role !== 'controller' || (!this.grant.permissions.filesRead && !this.grant.permissions.filesWrite)) {
       return Promise.reject(
-        new SignallingError('Shared folders are not granted for this Work session.', 'files-denied'),
+        new SignallingError('Shared folders are not granted for this second desktop session.', 'files-denied'),
       );
     }
     return this.enqueueControlRpc<WorkSharedFoldersResult>(
@@ -4006,7 +4038,7 @@ export class WorkStream implements SurfaceInputStream {
   ): Promise<WorkFolderListing> {
     if (this.grant.role !== 'controller' || !this.grant.permissions.filesRead) {
       return Promise.reject(
-        new SignallingError('Folder browsing is not granted for this Work session.', 'files-read-denied'),
+        new SignallingError('Folder browsing is not granted for this second desktop session.', 'files-read-denied'),
       );
     }
     if (!Number.isSafeInteger(shareId) || shareId <= 0 || !isSafeWorkRelativePath(relativePath)) {
@@ -4033,7 +4065,7 @@ export class WorkStream implements SurfaceInputStream {
 
   requestFileDownload(shareId: number, relativePath: string, name?: string): string {
     if (this.grant.role !== 'controller' || !this.grant.permissions.filesRead) {
-      throw new SignallingError('File downloads are not granted for this Work session.', 'files-read-denied');
+      throw new SignallingError('File downloads are not granted for this second desktop session.', 'files-read-denied');
     }
     if (!Number.isSafeInteger(shareId) || shareId <= 0 || !relativePath || !isSafeWorkRelativePath(relativePath)) {
       throw new SignallingError('Invalid shared folder file path.', 'invalid-file-path');
@@ -4244,7 +4276,7 @@ export class WorkStream implements SurfaceInputStream {
     options?: WorkFileSendOptions,
   ): Promise<WorkFileSendResult> {
     if (this.grant.role !== 'controller' || !this.grant.permissions.filesWrite) {
-      throw new SignallingError('File uploads are not granted for this Work session.', 'files-write-denied');
+      throw new SignallingError('File uploads are not granted for this second desktop session.', 'files-write-denied');
     }
     const hasShareId =
       options?.shareId !== undefined && Number.isSafeInteger(options.shareId) && options.shareId > 0;
@@ -4290,7 +4322,7 @@ export class WorkStream implements SurfaceInputStream {
     }
     this.assertNotExpired();
     if (this.closed || this.transportSuspended || this.control !== channel || channel.readyState !== 'open' || !this.controlReady) {
-      throw new SignallingError('Work control channel closed before transfer started.', 'control-channel-closed');
+      throw new SignallingError('Second desktop control channel closed before transfer started.', 'control-channel-closed');
     }
 
     const totalChunks = bytes.byteLength === 0 ? 0 : Math.ceil(bytes.byteLength / effectiveChunkBytes);
@@ -4323,7 +4355,7 @@ export class WorkStream implements SurfaceInputStream {
       }
       this.assertNotExpired();
       if (this.closed || this.transportSuspended || channel.readyState !== 'open') {
-        throw new SignallingError('Work control channel closed during file transfer.', 'control-channel-closed');
+        throw new SignallingError('Second desktop control channel closed during file transfer.', 'control-channel-closed');
       }
       while ((channel.bufferedAmount ?? 0) > WORK_FILE_HIGH_WATER_BYTES) {
         await this.waitForControlDrain(channel, options?.signal);
@@ -4334,7 +4366,7 @@ export class WorkStream implements SurfaceInputStream {
         }
         this.assertNotExpired();
         if (this.closed || this.transportSuspended || channel.readyState !== 'open') {
-          throw new SignallingError('Work control channel closed during file transfer.', 'control-channel-closed');
+          throw new SignallingError('Second desktop control channel closed during file transfer.', 'control-channel-closed');
         }
       }
       const offset = seq * effectiveChunkBytes;
@@ -4372,7 +4404,7 @@ export class WorkStream implements SurfaceInputStream {
     }
     this.assertNotExpired();
     if (this.closed || this.transportSuspended || channel.readyState !== 'open') {
-      throw new SignallingError('Work control channel closed before transfer completed.', 'control-channel-closed');
+      throw new SignallingError('Second desktop control channel closed before transfer completed.', 'control-channel-closed');
     }
 
     onProgress?.({
@@ -4578,7 +4610,7 @@ export class WorkStream implements SurfaceInputStream {
     this.iceDisconnectTimer = undefined;
     clearTimeout(this.fragmentPruneTimer);
     this.fragmentPruneTimer = undefined;
-    this.rejectAllPendingControlOps(new SignallingError('Work session closed.', 'session-closed'));
+    this.rejectAllPendingControlOps(new SignallingError('Second desktop session closed.', 'session-closed'));
     if (this.input) {
       this.input.onclose = null;
       this.input.onerror = null;

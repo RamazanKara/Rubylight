@@ -114,6 +114,9 @@ pub struct Host {
     /// The web console's TLS certificate, separate from the pairing identity.
     pub console: butterpollo_crypto::crypto::ConsoleCertificate,
     pub paired: RwLock<PairedState>,
+    /// Serializes timed renewal with resource cleanup, which can wait for
+    /// a launch and must never do so holding the paired roster lock.
+    pub access_cleanup: Mutex<()>,
     /// Serializes route-memory writes with resets; epochs fence old sessions.
     keyframe_loss_epochs: Mutex<HashMap<String, u64>>,
     /// Each client's last live audio choice per app, for its next session.
@@ -341,6 +344,8 @@ pub struct Host {
     pub assets: PathBuf,
     /// Persistent Host Hub Sync store (`hub-sync.json`) and lazy SHA-256 cover cache.
     pub hub: Arc<crate::hub_store::HubStore>,
+    /// A complete bridge lifetime between two approval checks still ends the local turn.
+    pub(crate) mcp_installations: std::sync::atomic::AtomicU64,
     /// Separate, explicitly configured Work permissions. Pairing alone grants none.
     pub work_access: butterpollo_session::workstation::access::AccessStore,
     /// Installed only by an isolated provider. Normal game sessions never set this.

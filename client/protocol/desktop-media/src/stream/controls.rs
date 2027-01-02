@@ -11,8 +11,9 @@ pub(super) fn no_input_hint(role: AppRole, controllers_only: bool) -> Option<&'s
             "Remote Monitor is view-only. Use Desktop for mouse and keyboard.",
         ));
     }
-    controllers_only
-        .then(|| tr("Co-op streams take controllers only: keyboard and mouse stay on the PC."))
+    controllers_only.then(|| {
+        tr("Use the first controller on this device. Keyboard and mouse stay on the PC.")
+    })
 }
 
 /// Whether the player is in the game, as opposed to Nightjar's own controls: where the stream has
@@ -307,14 +308,20 @@ impl Streaming {
         sends_controllers_to_host(self.audio_only(), &self.settings, self.facts.role)
     }
 
-    /// The streamed game's number in Steam's store, where its controllers reach the PC: as the PC
-    /// says, or else that of the library entry the stream was started from.
-    pub fn steam_game(&self) -> Option<u32> {
-        if !self.sends_controllers() {
-            return None;
-        }
+    /// Shared by the stream menu, Settings, and a delayed press in either.
+    pub fn can_change_players(&self) -> bool {
+        nightjar_policy::controller::player_order::can_change(
+            self.sends_controllers(),
+            self.settings.multi_controller,
+            self.plan.join || self.joined(),
+            self.facts.controllers_only,
+        )
+    }
+
+    /// The PC's answer, or the library ID until it answers. None means neither is known,
+    /// Some(None) means the PC explicitly reported no Steam game.
+    pub fn steam_game(&self) -> Option<Option<u32>> {
         self.running_game
-            .unwrap_or_else(|| nightjar_policy::steam_layout::library_game(&self.plan.app.uuid))
     }
 
     /// The notice that Controllers is Off while `connected` controllers are on this device: once a
@@ -513,6 +520,7 @@ impl Streaming {
     /// arrives (including while the Launch Curtain defers `set_capture`).
     pub fn set_focused(&mut self, focused: bool) {
         if !focused {
+            self.reset_shortcuts();
             self.release_shortcut();
         }
         self.focused = focused;
@@ -607,6 +615,8 @@ impl Streaming {
                 self.reapply_capture(window);
             }
         }
+        #[cfg(target_os = "macos")]
+        let _ = self.follow_mac_window(window, None);
     }
 
     /// Whether this stream captures the mouse and keyboard: not a view-only remote monitor, and
@@ -793,6 +803,11 @@ impl Streaming {
 
     /// Mouse capture: relative motion with a hidden, confined pointer.
     pub fn set_capture(&mut self, window: *mut SDL_Window, on: bool) {
+        self.capture(window, on, true);
+    }
+
+    /// After moving the Mac window, the caller sends a fresh position from AppKit.
+    pub(super) fn capture(&mut self, window: *mut SDL_Window, on: bool, send_pointer: bool) {
         self.focused = unsafe { SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS != 0 };
         let wanted = on && !self.agent_approval_holds_cursor;
         let on = wanted && self.takes_input();
@@ -886,7 +901,7 @@ impl Streaming {
         self.sync_confinement(window);
         self.sync_automatic_cursor();
         self.sync_ime(window);
-        if on {
+        if on && send_pointer {
             // Taken back in desktop pointer: the PC's cursor comes to the pointer.
             self.pointer_to_pc(window);
         }
@@ -898,6 +913,7 @@ impl Streaming {
     }
 
     pub(super) fn raise_all_keys_with_pad_mask(&mut self, active_pads_mask: u16) {
+        self.reset_shortcuts();
         self.close_remote_pointer();
         // Its arrows go up with the other keys.
         self.remote_keys.forget();
@@ -2165,7 +2181,7 @@ fn non_empty_clipboard_text(read: Result<String, ()>) -> Result<String, &'static
     }
 }
 
-fn modifier_bit_for_vk(vk: u16) -> u8 {
+pub(super) fn modifier_bit_for_vk(vk: u16) -> u8 {
     match vk {
         0xA0 | 0xA1 => modifier::SHIFT,
         0xA2 | 0xA3 => modifier::CTRL,
@@ -2776,6 +2792,141 @@ mod direct_motion_raise_keys_tests {
                 }
             })
             .collect()
+    }
+
+    /// Exercise the same hit rectangles, controller and transport as a stream.
+    /// Both suspend_for_background and finish drain through reset_shortcuts.
+    #[test]
+    fn shortcut_panel_fingers_hold_across_drawing_and_release_at_the_transport() {
+        use super::super::shortcut_panel::Shortcuts;
+        use nightjar_policy::{
+            panel_follow::Rect,
+            shortcut_panel::{Contact, Layout, Panel, Placement, Target},
+            touch_modes::TouchMode,
+        };
+
+        let size = [1194., 834.];
+        let viewport = Rect {
+            x: 0.,
+            y: 24.,
+            w: 1194.,
+            h: 790.,
+        };
+        let keys = HashSet::new();
+        let mouse = HashSet::new();
+        let touch = |panel: &mut Shortcuts, target: Target, id, phase, now| {
+            panel.grid.refresh(&panel.state);
+            let r = panel
+                .grid
+                .targets
+                .iter()
+                .find(|(_, t)| *t == target)
+                .unwrap()
+                .0;
+            let position = [r.x + r.w / 2., r.y + r.h / 2.];
+            let hit = panel.grid.hit(position);
+            assert!(
+                panel
+                    .state
+                    .finger(id, phase, hit, (position, size), 9., now)
+            );
+        };
+        for exit in ["lift", "fold", "switch", "cancel", "suspend and finish"] {
+            let mut queue = InputQueue::new(&HostCapabilities::default());
+            let mut panel = Shortcuts::new(
+                Panel {
+                    placement: Placement::Left,
+                    layouts: Layout::examples(|s| s),
+                    ..Panel::default()
+                },
+                TouchMode::Direct,
+            );
+            panel.grid.arrange(&panel.state, size, viewport);
+            touch(&mut panel, Target::Button(6), 1, Contact::Down, 10);
+            panel.flush(&keys, &mouse, &mut queue);
+            assert_eq!(keyboard_events(&mut queue), [(0x20, true)], "{exit}");
+            panel.state.pen(Some(true), 25);
+            panel.state.tick(12_000, size);
+            panel.flush(&keys, &mouse, &mut queue);
+            assert!(keyboard_events(&mut queue).is_empty());
+            assert!(panel.holds_key(0x20));
+            match exit {
+                "lift" => touch(&mut panel, Target::Button(6), 1, Contact::Up, 12_020),
+                "fold" => touch(&mut panel, Target::Close, 2, Contact::Down, 12_020),
+                "switch" => {
+                    touch(&mut panel, Target::Layouts, 2, Contact::Down, 12_020);
+                    touch(&mut panel, Target::Layout(1), 3, Contact::Down, 12_060);
+                    assert_eq!(panel.state.panel.selected, 1);
+                    assert_eq!(panel.state.touch, TouchMode::Direct);
+                }
+                "cancel" => touch(&mut panel, Target::Button(6), 1, Contact::Cancel, 12_020),
+                _ => panel.cancel(),
+            }
+            panel.flush(&keys, &mouse, &mut queue);
+            assert_eq!(keyboard_events(&mut queue), [(0x20, false)], "{exit}");
+            assert!(!panel.holds_key(0x20));
+            panel.cancel();
+            panel.state.tick(20_000, size);
+            panel.flush(&keys, &mouse, &mut queue);
+            assert!(keyboard_events(&mut queue).is_empty(), "{exit}");
+        }
+    }
+
+    #[test]
+    fn shortcut_panel_cancel_releases_a_toggle_and_held_mouse_together() {
+        use nightjar_policy::shortcut_panel::{Binding, Button, Panel, Press};
+        let mut panel =
+            super::super::shortcut_panel::Shortcuts::new(Panel::default(), Default::default());
+        let keys = HashSet::new();
+        let mouse = HashSet::new();
+        let mut queue = InputQueue::new(&HostCapabilities::default());
+        let key = Button::new(0, "Line", "SHIFT", Press::Toggle);
+        let mut button = Button::new(1, "Drag", "SPACE", Press::Hold);
+        button.binding = Binding::Mouse(1);
+        panel.state.engine.down(1, &key, 10);
+        panel.state.engine.up(1);
+        panel.flush(&keys, &mouse, &mut queue);
+        assert_eq!(keyboard_events(&mut queue), [(0xa0, true)]);
+        panel.state.engine.down(2, &button, 15);
+        panel.flush(&keys, &mouse, &mut queue);
+        assert_eq!(mouse_button_events(&mut queue), [(1, true)]);
+        panel.cancel();
+        panel.flush(&keys, &mouse, &mut queue);
+        assert!(!panel.holds_button(1) && !panel.holds_key(0xa0));
+        let mut packets = Vec::new();
+        queue.drain(Instant::now(), false, &mut packets);
+        let kinds: Vec<_> = packets
+            .iter()
+            .map(|packet| u32::from_le_bytes(packet.data[4..8].try_into().unwrap()))
+            .collect();
+        assert_eq!(kinds, [magic::MOUSE_BUTTON_UP, magic::KEY_UP]);
+    }
+
+    #[test]
+    fn shortcut_panel_retries_a_release_and_respects_the_physical_keyboard() {
+        use nightjar_policy::shortcut_panel::{Button, Panel, Press};
+        let mut panel =
+            super::super::shortcut_panel::Shortcuts::new(Panel::default(), Default::default());
+        let mut queue = InputQueue::new(&HostCapabilities::default());
+        let keyboard = HashSet::from([0xa2]);
+        let mouse = HashSet::new();
+        let key = Button::new(0, "Undo", "CTRL+SHIFT+Z", Press::Hold);
+        panel.state.engine.down(1, &key, 1);
+        panel.flush(&keyboard, &mouse, &mut queue);
+        assert_eq!(keyboard_events(&mut queue), [(0xa0, true), (90, true)]);
+        assert!(panel.holds_key(0xa2));
+        assert_eq!(panel.modifiers(), modifier::CTRL | modifier::SHIFT);
+        let limit = nightjar_core::input::queue::MAX_QUEUED;
+        fill_queue_reliable(&mut queue, limit);
+        // The transport reserves extra slots specifically for releases.
+        assert!((0..limit).any(|_| queue.send_keyboard(0x8041, false, 0, 0).is_err()));
+        panel.state.cancel();
+        panel.flush(&keyboard, &mouse, &mut queue);
+        assert!(panel.state.engine.has_pending());
+        keyboard_events(&mut queue);
+        panel.flush(&keyboard, &mouse, &mut queue);
+        assert_eq!(keyboard_events(&mut queue), [(90, false), (0xa0, false)]);
+        assert!(!panel.state.engine.has_pending());
     }
 
     #[test]

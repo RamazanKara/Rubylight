@@ -5,8 +5,8 @@
 use self::test_support::ensure_streaming_session as ensure_windows_streaming_session;
 use crate::{
     device_access::{
-        CLIENT_DISABLED, CLIENT_NOT_PAIRED, CLIENT_NOT_PERMITTED, VIEW, authenticated,
-        authenticated_viewer, remote_owner, same_device,
+        CLIENT_ACCESS_ENDED, CLIENT_DISABLED, CLIENT_NOT_PAIRED, CLIENT_NOT_PERMITTED, VIEW,
+        authenticated, authenticated_viewer, remote_owner, same_device,
     },
     quit::{QuitTarget, release_parked_pads, wait_for_teardown},
     state::{AppStop, Launch, Shared},
@@ -238,6 +238,17 @@ pub fn start_stream<P: DeviceProtocol>(
     let plain = matches!(control, None | Some(Control::Resume | Control::RunningGame))
         && !request.input_only
         && !request.remote_monitor;
+    // A seat beside another person's desktop is not a request to join
+    // their desktop. Bind it before the launch waits for the transition.
+    let returning =
+        if plain && (resume || matches!(control, Some(Control::Resume | Control::RunningGame))) {
+            match resume_seat(&h, &client, active.as_ref(), requested, control) {
+                Ok(seat) => seat,
+                Err(error) => return failed(error),
+            }
+        } else {
+            None
+        };
     let mut gate_attempts = 0u8;
     let (guest, transition) = loop {
         let active_now = remote_game(&h);
@@ -245,10 +256,11 @@ pub fn start_stream<P: DeviceProtocol>(
             || matches!(control, Some(Control::Resume | Control::RunningGame))
             || names_running(active_now.as_ref());
         // These two tiles only disconnect the caller's own peripheral session.
-        let guest = if matches!(
-            control,
-            Some(Control::DisconnectMonitor | Control::DisconnectInput)
-        ) {
+        let guest = if returning.is_some()
+            || matches!(
+                control,
+                Some(Control::DisconnectMonitor | Control::DisconnectInput)
+            ) {
             None
         } else {
             match h.device_guests.gate(
@@ -273,7 +285,11 @@ pub fn start_stream<P: DeviceProtocol>(
         let joins_now = resume
             || matches!(control, Some(Control::Resume | Control::RunningGame))
             || names_running(remote_game(&h).as_ref());
-        if guest.is_none() && plain && joins_now && h.device_guests.requires_guest_gate(&h, &client)
+        if returning.is_none()
+            && guest.is_none()
+            && plain
+            && joins_now
+            && h.device_guests.requires_guest_gate(&h, &client)
         {
             drop(transition);
             gate_attempts += 1;
@@ -355,6 +371,8 @@ pub fn start_stream<P: DeviceProtocol>(
     // A guest streams the running game, also when it named the game in a `/launch`.
     let required_permission = Some(if request.speakers_only {
         SPEAKERS_PERMISSION
+    } else if returning.is_some() {
+        butterpollo_session::state::LAUNCH_APPS
     } else if resume
         || invited_view
         || guest.is_some()
@@ -398,9 +416,17 @@ pub fn start_stream<P: DeviceProtocol>(
         let (role, app, app_id, coop) = timed("app lookup", || {
             resolve_launch_app(&h, &request, &client, requested, control, owner, resume)
         })?;
+        if returning.is_some() {
+            // Access or Join may have changed while waiting for the launch lock.
+            let live = validate_launch_client(&h, &connection, control, resume)?;
+            if returning != held_coop_for(&h, &live, remote_game(&h).as_ref()) {
+                bail!(NOTHING_TO_RESUME);
+            }
+        }
         // A library reload inside resolve_launch_app can change the target
         // after admission. Never turn that change into an unapproved join.
-        if guest.is_none()
+        if returning.is_none()
+            && guest.is_none()
             && plain
             && role == Role::Stream
             && names_game(&h, app_id, remote_game(&h).as_ref())
@@ -450,6 +476,7 @@ pub fn start_stream<P: DeviceProtocol>(
         // Beside another device's game a Moonlight stream never ends what that device streams,
         // whether it joins by `/resume` or by a `/launch` of the Resume or Running Game tile.
         if resume
+            && coop.is_none()
             && launch.plain_stream()
             && !plays_game(&h, &launch.client.uuid)
             && h.sessions
@@ -563,6 +590,67 @@ impl std::fmt::Display for LaunchRefusal {
     }
 }
 impl std::error::Error for LaunchRefusal {}
+/// Bind a named Resume before guest admission, including when a tick
+/// already removed the player's seat. Never prompt a different game.
+fn resume_seat(
+    h: &Shared,
+    client: &Client,
+    game: Option<&remote::Game>,
+    requested: u32,
+    control: Option<Control>,
+) -> Result<Option<(u32, u32)>> {
+    let seat = held_coop_for(h, client, game);
+    let previous = h.nucleus.last_coop(&client.uuid);
+    // Resume and Running Game tiles carry a control id, not an app id.
+    // Like /resume without an id, they still belong to the last player.
+    if requested == 0 || control.is_some() {
+        if seat.is_none()
+            && previous.is_some()
+            && game.is_none_or(|g| !same_device(&g.owner, &client.uuid))
+        {
+            bail!(NOTHING_TO_RESUME);
+        }
+    } else if let Some((_, app_id)) = seat {
+        ensure!(app_id == requested, NOTHING_TO_RESUME);
+    } else if previous == Some(requested)
+        || (!names_game(h, requested, game)
+            && h.apps
+                .read()
+                .unwrap()
+                .iter()
+                .any(|app| crate::nucleus::entry_app(&app.name).id() == requested))
+    {
+        bail!(NOTHING_TO_RESUME);
+    }
+    Ok(seat)
+}
+
+/// The game this device can resume when its usual game is absent. Never
+/// replace its desktop, a guest's return path, or a remote monitor. The
+/// slot and the launcher use the same permission and lifetime checks.
+pub(crate) fn held_coop_for(
+    h: &Shared,
+    client: &Client,
+    game: Option<&remote::Game>,
+) -> Option<(u32, u32)> {
+    let seat = h.nucleus.held_coop(client)?;
+    if remote_owner(h, &client.uuid) != remote::Owner::None
+        || crate::invites::invited(client).is_some()
+        || game.is_some_and(|game| {
+            same_device(&game.owner, &client.uuid)
+                || crate::device_access::comes_back(h, client, &game.generation)
+                || h.confirmations.lock().unwrap().active(
+                    &client.uuid,
+                    remote::Confirmation::Replace,
+                    &game.generation,
+                )
+        })
+    {
+        return None;
+    }
+    Some(seat)
+}
+
 pub fn remote_game(h: &Shared) -> Option<butterpollo_session::remote::Game> {
     let (id, name, owner, generation, desktop) =
         h.current_app.lock().unwrap().as_ref().map(|app| {
@@ -774,11 +862,12 @@ pub fn launch_back_half(
             required_permission.ok_or(LaunchRefusal::Forbidden(CLIENT_NOT_PERMITTED))?;
         recheck_launch_client(
             &h.paired.read().unwrap().clients,
-            &launch.client,
+            &mut launch.client,
             permission,
         )?;
         return provider
             .start(h, launch, game, size, &mut || drop(turn.take()))
+            .inspect(|launch| h.nucleus.playing_elsewhere(&launch.client.uuid))
             .map_err(|error| {
                 match error
                     .downcast_ref::<butterpollo_session::workstation::game::refusal::Refusal>()
@@ -936,11 +1025,15 @@ pub fn launch_back_half(
         None
     };
     let canceled = {
-        let paired = required_permission.map(|_| h.paired.read().unwrap());
+        let paired = h.paired.read().unwrap();
         let mut sessions = h.sessions.lock().unwrap();
-        if let (Some(permission), Some(paired)) = (required_permission, paired.as_ref()) {
-            recheck_launch_client(&paired.clients, &launch.client, permission)?;
-        }
+        // Browser launches check their own permissions. The same live pairing
+        // and its current deadline are required for every hand-off.
+        recheck_launch_client(
+            &paired.clients,
+            &mut launch.client,
+            required_permission.unwrap_or(0),
+        )?;
         sessions.queue(launch.clone())?
     };
     drop(canceled);
@@ -1178,7 +1271,7 @@ pub fn launch_back_half(
         crate::quick_suspend::switch::superseded(h, &launch);
     }
     if !launch.is_guest_room() {
-        crate::launch_curtain::begin_for(h, &launch, resume);
+        crate::launch_curtain::begin_for(h, &launch, resume, app.as_ref());
     }
     if let Some(vsync) = vsync {
         vsync.keep();
@@ -1200,6 +1293,12 @@ pub fn launch_back_half(
     }
     // Without a turn the device's next launch, or an End, may have come since: the profile is theirs.
     let wanted = !stopped() && h.sessions.lock().unwrap().pending.contains_key(&id);
+    if wanted
+        && role == Role::Stream
+        && (launch.nucleus.is_none() || launch.background == Some(true))
+    {
+        h.nucleus.playing_elsewhere(&launch.client.uuid);
+    }
     if wanted && role == Role::Stream && launch.guest().is_none() {
         // Off the launch path: the profile's settings are written on a thread of their own.
         crate::radeon_profile::launched(
@@ -1224,11 +1323,16 @@ pub fn launch_back_half(
 }
 /// The width and height a launch asks for (`mode`, else `fallback_mode`),
 /// even like the stream's and validated against the same bounds as `prepare_launch_display`.
-fn launch_size(args: &LaunchRequest, config: &Config) -> Result<(u32, u32)> {
+pub(crate) fn launch_size(args: &LaunchRequest, config: &Config) -> Result<(u32, u32)> {
     let mode = args
         .mode
         .as_deref()
         .unwrap_or(config.get("fallback_mode", "1920x1080x60"));
+    let (width, height, _) = parse_launch_mode(mode)?;
+    Ok((width, height))
+}
+
+fn parse_launch_mode(mode: &str) -> Result<(u32, u32, butterpollo_media_policy::framegen::Rate)> {
     let mut dimensions = mode.split('x');
     let (Some(width), Some(height), Some(fps), None) = (
         dimensions.next(),
@@ -1240,11 +1344,11 @@ fn launch_size(args: &LaunchRequest, config: &Config) -> Result<(u32, u32)> {
     };
     let width = width.parse::<u32>().context("invalid launch width")? & !1;
     let height = height.parse::<u32>().context("invalid launch height")? & !1;
-    let _rate = parse_launch_mode_rate(fps)?;
+    let rate = parse_launch_mode_rate(fps)?;
     if !(64..=16384).contains(&width) || !(64..=16384).contains(&height) {
         bail!("invalid stream dimensions");
     }
-    Ok((width, height))
+    Ok((width, height, rate))
 }
 /// What a WebRTC start-session asks the launch for. The settings are the validated ones.
 pub struct WebRtcLaunch {
@@ -1542,20 +1646,25 @@ pub(crate) fn effective_resume(
 
 /// Check the live roster at the last hand-off to either launch path. The
 /// provider must also check again when it publishes a prepared game.
-fn recheck_launch_client(clients: &[Client], device: &Client, permission: u32) -> Result<()> {
+fn recheck_launch_client(clients: &[Client], device: &mut Client, permission: u32) -> Result<()> {
     let uuid = device_uuid(&device.uuid);
     let mut current = None;
     for c in clients
         .iter()
         .filter(|c| c.uuid == uuid && crypto::equal(c.cert.as_bytes(), device.cert.as_bytes()))
     {
+        if c.access_ended() || device.access_ended() {
+            return Err(LaunchRefusal::Forbidden(CLIENT_ACCESS_ENDED).into());
+        }
         let permitted = if permission == butterpollo_session::state::VIEW_STREAMS {
             c.perm & VIEW != 0
         } else {
             c.allows(permission)
         };
-        current = Some((c.enabled, permitted));
-        if c.enabled && permitted {
+        let enabled = c.active();
+        current = Some((enabled, permitted));
+        if enabled && permitted {
+            device.refresh_access(c);
             break;
         }
     }
@@ -1801,6 +1910,19 @@ mod tests {
             joined_display(&guest_ask, Some(running_desktop)).as_deref(),
             Some("device-1")
         );
+    }
+
+    #[test]
+    fn access_ends_mid_launch_reports_the_proven_devices_deadline() {
+        let f = crate::state::test_support::Fixture::new();
+        let mut launch = f.client(u32::MAX);
+        let mut ended = launch.clone();
+        ended.extra.insert(
+            butterpollo_session::state::access::WINDOW.into(),
+            serde_json::Value::Null,
+        );
+        let error = recheck_launch_client(&[ended], &mut launch, VIEW).unwrap_err();
+        assert_eq!(error.to_string(), CLIENT_ACCESS_ENDED);
     }
 
     #[test]

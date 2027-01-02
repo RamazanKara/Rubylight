@@ -50,6 +50,8 @@ const ALL_ON: Offered = Offered {
     screen_change_stream: true,
     guests_changed: true,
     guests_changed_stream: true,
+    access_notice: true,
+    access_notice_stream: true,
     running_game_stream: true,
 };
 
@@ -94,7 +96,7 @@ fn everything_offered_gives_the_exact_fields_and_lines() {
             ("ControllerIdentityVersion", "1"),
             ("QuickSuspendVersion", "1"),
             ("StreamDvrVersion", "1"),
-            ("LaunchCurtainVersion", "1"),
+            ("LaunchCurtainVersion", "2"),
             ("NvidiaEnhancements", "3"),
             ("HdrDynamicControl", "1"),
             ("AwayWakeRelayVersion", "1"),
@@ -109,6 +111,7 @@ fn everything_offered_gives_the_exact_fields_and_lines() {
             ("GamepadOverrideVersion", "1"),
             ("WifiKeepAwakeVersion", "1"),
             ("ScreenChangeVersion", "1"),
+            ("AccessNoticeVersion", "1"),
             ("GuestsChangedVersion", "1"),
         ]
     );
@@ -128,14 +131,14 @@ fn everything_offered_gives_the_exact_fields_and_lines() {
              a=x-rl-audio.pcmFormats:176400,24\r\n\
              a=x-rl-cipher:7\r\n\
              a=x-rl-control:0x5508,0x5539,0x553a,0x553b,0x553c,0x553d,0x553e,0x5540,0x5542,0x5543,\
-             0x5544,0x5545,0x5546,0x5547,0x5548,0x5549,0x554a,0x554b,0x554c,0x5554,0x5559,0x555d,0x555e,0x555f\r\n"
+             0x5544,0x5545,0x5546,0x5547,0x5548,0x5549,0x554a,0x554b,0x554c,0x5554,0x5556,0x5559,0x555d,0x555e,0x555f\r\n"
     );
     assert_eq!(
         ALL_ON.control_ids(),
         [
             0x5508, 0x5539, 0x553A, 0x553B, 0x553C, 0x553D, 0x553E, 0x5540, 0x5542, 0x5543, 0x5544,
-            0x5545, 0x5546, 0x5547, 0x5548, 0x5549, 0x554A, 0x554B, 0x554C, 0x5554, 0x5559, 0x555D,
-            0x555E, 0x555F
+            0x5545, 0x5546, 0x5547, 0x5548, 0x5549, 0x554A, 0x554B, 0x554C, 0x5554, 0x5556, 0x5559,
+            0x555D, 0x555E, 0x555F
         ]
     );
 }
@@ -179,7 +182,7 @@ fn launch_curtain_is_a_serverinfo_element_and_a_describe_id_per_launch() {
     };
     assert_eq!(
         host.serverinfo_fields(),
-        [("LaunchCurtainVersion", "1".to_string())]
+        [("LaunchCurtainVersion", "2".to_string())]
     );
     assert_eq!(host.describe_lines(), "");
     let stream = Offered {

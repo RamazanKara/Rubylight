@@ -58,13 +58,13 @@ public class SettingsKeysTest {
             "checkbox_usb_dualsense_haptics", "checkbox_usb_bind_all",
             "checkbox_disable_warnings", "export_latency_csv", "checkbox_quick_resume", "checkbox_ui_sounds",
             com.limelight.console.HomeSettings.PREF_KEY,
-            "list_virtual_display_dpi", "checkbox_mute_audio", "checkbox_mute_on_focus_loss", "checkbox_dual_screen", "list_resolution_screen2",
+            "list_virtual_display_dpi", "checkbox_mute_audio", "checkbox_mute_on_focus_loss", "checkbox_dual_screen", "list_resolution_screen2", "checkbox_darken_second_screen",
             "automatic_bitrate", "checkbox_system_keys_fullscreen_only",
     };
     // Rows that open a screen or a dialog and store nothing under their key.
     private static final Set<String> ACTIONS = new HashSet<>(Arrays.asList(
             "gpu_driver", "color_lut", "reset_vendor_key_hangs", "keyboard_shortcuts_editor", "stream_hotkeys", "radial_wheel_places", "controller_button_mapping",
-            "controller_test", "cover_controls", "controller_stick_calibration", "gyro_mapping_profiles", "stream_profiles", "performance_overlay_customize", "reset_osc", "check_updates_now", "help", "latency_benchmark", "report_problem", "about_app", "reset_all", "export_latency_csv",
+            "controller_players", "controller_test", "cover_controls", "controller_stick_calibration", "gyro_mapping_profiles", "stream_profiles", "performance_overlay_customize", "reset_osc", "check_updates_now", "help", "latency_benchmark", "report_problem", "about_app", "reset_all", "export_latency_csv",
             "pin_lock",
             "backup_and_sync", "plugins",
             "game_info_steamgriddb", "game_info_igdb_client_id", "game_info_igdb_client_secret",
@@ -444,6 +444,7 @@ public class SettingsKeysTest {
         reads.put("checkbox_mute_on_focus_loss", new Read(false, true, c -> c.muteOnFocusLoss));
         reads.put("list_during_calls", new Read("pause", "keep", c -> c.keepPlayingDuringCalls));
         reads.put("checkbox_dual_screen", new Read(false, true, c -> c.dualScreen));
+        reads.put("checkbox_darken_second_screen", new Read(false, true, c -> c.darkenSecondScreen));
         reads.put("list_resolution_screen2", new Read("native", "1920x1080", c -> c.secondScreenResolution));
         reads.put("checkbox_enable_perf_overlay", new Read(false, true, c -> c.enablePerfOverlay));
         reads.put("performance_overlay_position", new Read("top_left", "bottom_right", c -> c.overlayPosition));

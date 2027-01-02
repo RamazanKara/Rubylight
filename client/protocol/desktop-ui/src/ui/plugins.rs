@@ -106,6 +106,7 @@ fn notice(n: &p::Notice) -> String {
         Reason::TooLarge => words::TOO_LARGE,
         Reason::Invalid => words::INVALID,
         Reason::Format | Reason::Needs => words::NEEDS,
+        Reason::Missing if STORE_BUILD => words::MISSING_LOOKS,
         Reason::Missing => words::MISSING,
         Reason::Crashes if STORE_BUILD => words::CRASHES_LOOKS,
         Reason::Crashes => words::CRASHES,
@@ -386,7 +387,13 @@ impl Launcher {
                 Ok(look) => look.map(Box::new),
                 Err(reason) => {
                     let name = plugins.author.as_ref().map_or_else(
-                        || plugins.state.saved.name.clone(),
+                        || {
+                            if plugins.state.saved.name.is_empty() {
+                                plugins.state.saved.id.clone()
+                            } else {
+                                plugins.state.saved.name.clone()
+                            }
+                        },
                         |a| a.path.display().to_string(),
                     );
                     plugins.pending = Some(p::Notice { reason, name });
@@ -453,8 +460,14 @@ impl Launcher {
 
 impl Launcher {
     pub(super) fn home_view(&self) -> crate::config::PluginView {
-        use crate::config::PluginView;
+        use crate::config::{HomeSort, PluginView};
         if let Some(look) = &self.plugins.look {
+            // The one row under a page of artwork starts with the game that page shows.
+            let (sort, order) = if look.parts.art_is_page() {
+                (HomeSort::LastPlayed, HomeOrder::Descending)
+            } else {
+                Default::default()
+            };
             return self.plugins.view.unwrap_or_else(|| PluginView {
                 layout: match look.parts.home.library {
                     p::Library::Rows => HomeLayout::Rows,
@@ -466,6 +479,8 @@ impl Launcher {
                 } else {
                     HomeGroup::None
                 },
+                sort,
+                order,
                 ..PluginView::default()
             });
         }

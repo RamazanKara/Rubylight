@@ -11,10 +11,25 @@ use butterpollo_crypto::{auth, crypto};
 use butterpollo_session::state::{Credentials, CredentialsChanged};
 use butterpollo_stream::web_sessions::Grant;
 use butterpollo_stream::{network, state::Shared, tls::Connection, web_sessions};
-use cache::SIGN_INS;
-#[cfg(test)]
-pub(super) use cache::SignIns;
 pub(super) use cache::{BASIC_CACHE, BasicCache};
+use cache::{FAILED_SIGN_INS, FailureReason, SIGN_INS};
+#[cfg(test)]
+pub(super) use cache::{FailedSignIns, SignIns, mask_peer};
+
+fn record_failed_sign_in(peer: std::net::IpAddr, reason: FailureReason) {
+    let wall = web_sessions::now();
+    if let Some(event) = FAILED_SIGN_INS.lock().unwrap().record(peer, reason, wall) {
+        tracing::warn!(
+            target: "butterpollo_web::auth",
+            source = %event.source,
+            reason = event.reason.as_str(),
+            attempts = event.count,
+            suppressed = event.suppressed,
+            grouped = event.grouped,
+            "console sign-in failed"
+        );
+    }
+}
 use serde_json::{Value, json};
 use std::hash::Hasher;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -75,11 +90,13 @@ async fn sign_in(
     pass: &str,
 ) -> Option<Credentials> {
     if !SIGN_INS.lock().unwrap().allowed(peer, Instant::now()) {
+        record_failed_sign_in(peer, FailureReason::LockedOut);
         return None;
     }
     let _verify = SIGN_IN_VERIFY.lock().await;
     let now = Instant::now();
     if !SIGN_INS.lock().unwrap().allowed(peer, now) {
+        record_failed_sign_in(peer, FailureReason::LockedOut);
         return None;
     }
     let initial = h.credentials.read().unwrap().clone();
@@ -91,6 +108,7 @@ async fn sign_in(
             let reloaded = h.credentials.read().unwrap().clone();
             let Some(stored) = reloaded else {
                 SIGN_INS.lock().unwrap().failed(peer, now);
+                record_failed_sign_in(peer, FailureReason::NotConfigured);
                 return None;
             };
             stored
@@ -136,6 +154,7 @@ async fn sign_in(
     }
     if !verified {
         SIGN_INS.lock().unwrap().failed(peer, Instant::now());
+        record_failed_sign_in(peer, FailureReason::InvalidCredentials);
         return None;
     }
     SIGN_INS.lock().unwrap().succeeded(peer);
@@ -244,6 +263,8 @@ pub(crate) async fn authenticated(
         {
             let mut sign_ins = SIGN_INS.lock().unwrap();
             if !sign_ins.allowed(peer, now) {
+                drop(sign_ins);
+                record_failed_sign_in(peer, FailureReason::LockedOut);
                 return false;
             }
             sign_ins.succeeded(peer);
@@ -753,6 +774,7 @@ pub(super) async fn login(
         .unwrap()
         .allowed(connection.peer.ip(), Instant::now())
     {
+        record_failed_sign_in(connection.peer.ip(), FailureReason::LockedOut);
         return error(StatusCode::TOO_MANY_REQUESTS, "try again in one minute");
     }
     let text = |k: &str| data.get(k).and_then(Value::as_str).unwrap_or("");
@@ -932,7 +954,11 @@ pub(super) fn list_sessions(h: &Shared, headers: &HeaderMap) -> Value {
             row
         })
         .collect();
-    json!({"status":true,"sessions":sessions})
+    let failed_sign_ins = FAILED_SIGN_INS
+        .lock()
+        .unwrap()
+        .snapshot(web_sessions::now());
+    json!({"status":true,"sessions":sessions,"failed_sign_ins":failed_sign_ins})
 }
 
 pub(super) fn delete_session(h: &Shared, hash: &str) -> anyhow::Result<Value> {
@@ -976,10 +1002,12 @@ pub(super) async fn change_password_http(
     if let Some(stored) = previous.clone() {
         let peer = connection.peer.ip();
         if !SIGN_INS.lock().unwrap().allowed(peer, Instant::now()) {
+            record_failed_sign_in(peer, FailureReason::LockedOut);
             return error(StatusCode::TOO_MANY_REQUESTS, "try again in one minute");
         }
         let _verify = SIGN_IN_VERIFY.lock().await;
         if !SIGN_INS.lock().unwrap().allowed(peer, Instant::now()) {
+            record_failed_sign_in(peer, FailureReason::LockedOut);
             return error(StatusCode::TOO_MANY_REQUESTS, "try again in one minute");
         }
         let current_user = text("currentUsername").to_owned();
@@ -990,6 +1018,7 @@ pub(super) async fn change_password_http(
                 .unwrap_or(false);
         if !verified {
             SIGN_INS.lock().unwrap().failed(peer, Instant::now());
+            record_failed_sign_in(peer, FailureReason::InvalidCredentials);
             return error(StatusCode::BAD_REQUEST, "current credentials do not match");
         }
         SIGN_INS.lock().unwrap().succeeded(peer);
@@ -1570,5 +1599,124 @@ mod tests {
             "/api/apps",
             "GET"
         ));
+    }
+
+    #[test]
+    fn failed_sign_ins_mask_addresses_group_floods_and_expire() {
+        assert_eq!(mask_peer("127.0.0.1".parse().unwrap()), "loopback");
+        assert_eq!(mask_peer("::1".parse().unwrap()), "loopback");
+        assert_eq!(mask_peer("192.168.1.42".parse().unwrap()), "192.168.1.x");
+        assert_eq!(
+            mask_peer("2001:db8:85a3:42:1:2:3:4".parse().unwrap()),
+            "2001:db8:85a3:42::/64"
+        );
+
+        let mut log = FailedSignIns::default();
+        let t0 = 1_700_000_000u64;
+        let peer_a: std::net::IpAddr = "192.168.1.42".parse().unwrap();
+        let peer_b: std::net::IpAddr = "192.168.1.99".parse().unwrap();
+        let first = log.record(peer_a, FailureReason::InvalidCredentials, t0);
+        assert!(first.is_some());
+        // Repeated attempt within the log window is grouped and log-suppressed.
+        assert!(
+            log.record(peer_b, FailureReason::InvalidCredentials, t0 + 10)
+                .is_some()
+        );
+        assert!(
+            log.record(peer_a, FailureReason::InvalidCredentials, t0 + 20)
+                .is_none()
+        );
+        // After the rate-limit interval a summary log emits with suppressed count.
+        let summary = log
+            .record(peer_a, FailureReason::InvalidCredentials, t0 + 61)
+            .expect("summary log due");
+        assert_eq!(summary.count, 3);
+        assert_eq!(summary.suppressed, 1);
+        assert_eq!(summary.source, "192.168.1.x");
+
+        // Flood beyond MAX_ENTRIES collapses into one grouped row without unbounded growth.
+        for idx in 0..(FailedSignIns::MAX_ENTRIES + 15) {
+            let ip: std::net::IpAddr = format!("10.0.{}.5", idx + 1).parse().unwrap();
+            log.record(ip, FailureReason::InvalidCredentials, t0 + 70);
+        }
+        let rows = log.snapshot(t0 + 70);
+        assert_eq!(rows.len(), FailedSignIns::MAX_ENTRIES + 1);
+        let serialized = serde_json::to_string(&rows).unwrap();
+        assert!(!serialized.contains("192.168.1.42"));
+        let grouped = rows
+            .iter()
+            .find(|r| r["grouped"] == true)
+            .expect("grouped flood row");
+        assert_eq!(grouped["source"], "Multiple addresses");
+        assert_eq!(grouped["reason"], "flood");
+        assert_eq!(grouped["count"], 17);
+
+        // Entries expire after RETENTION_SECS.
+        assert!(
+            log.snapshot(t0 + 70 + FailedSignIns::RETENTION_SECS)
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn login_records_failed_disabled_and_locked_out_without_typed_data() {
+        let f = Fixture::new();
+        let peer: std::net::IpAddr = "198.51.100.24".parse().unwrap();
+        let mut conn = f.connection(true);
+        conn.peer = std::net::SocketAddr::new(peer, 54321);
+        let body = json!({
+            "username": "secret-typed-user",
+            "password": "secret-typed-password",
+        });
+
+        // Disabled (no credentials configured): records not_configured, keeps 401.
+        let unconfigured = login(&f.host, &Method::POST, &HeaderMap::new(), &conn, &body).await;
+        assert_eq!(unconfigured.status(), StatusCode::UNAUTHORIZED);
+
+        // Configure credentials: wrong password records invalid_credentials, keeps 401.
+        let stored = Credentials::new("real-owner".into(), "right-secret").unwrap();
+        f.host.save_credentials(&stored).unwrap();
+        *f.host.credentials.write().unwrap() = Some(stored);
+        let failed = login(&f.host, &Method::POST, &HeaderMap::new(), &conn, &body).await;
+        assert_eq!(failed.status(), StatusCode::UNAUTHORIZED);
+
+        // Right password still succeeds and keeps the prior failure visible for review.
+        let good = json!({"username": "real-owner", "password": "right-secret"});
+        let ok = login(&f.host, &Method::POST, &HeaderMap::new(), &conn, &good).await;
+        assert_eq!(ok.status(), StatusCode::OK);
+
+        // Locked-out peer stays 429 and records locked_out.
+        let locked_peer: std::net::IpAddr = "198.51.100.77".parse().unwrap();
+        conn.peer = std::net::SocketAddr::new(locked_peer, 54322);
+        {
+            let mut sign_ins = SIGN_INS.lock().unwrap();
+            let now = Instant::now();
+            for _ in 0..10 {
+                sign_ins.failed(locked_peer, now);
+            }
+        }
+        let locked = login(&f.host, &Method::POST, &HeaderMap::new(), &conn, &body).await;
+        assert_eq!(locked.status(), StatusCode::TOO_MANY_REQUESTS);
+        SIGN_INS.lock().unwrap().succeeded(locked_peer);
+
+        let listed = list_sessions(&f.host, &HeaderMap::new());
+        let rows = listed["failed_sign_ins"].as_array().unwrap();
+        let text = serde_json::to_string(rows).unwrap();
+        for secret in [
+            "secret-typed-user",
+            "secret-typed-password",
+            "real-owner",
+            "right-secret",
+            "198.51.100.24",
+            "198.51.100.77",
+        ] {
+            assert!(!text.contains(secret), "{secret} leaked in {text}");
+        }
+        for reason in ["not_configured", "invalid_credentials", "locked_out"] {
+            assert!(
+                rows.iter().any(|r| r["reason"] == reason),
+                "missing {reason} in {text}"
+            );
+        }
     }
 }

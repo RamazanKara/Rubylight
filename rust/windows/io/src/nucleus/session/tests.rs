@@ -187,6 +187,12 @@ impl Desktop for Screen {
     fn click(&mut self, label: u64) -> Result<()> {
         self.0.lock().unwrap().click(label)
     }
+    fn foreground(&mut self) -> Option<(u64, u32)> {
+        self.0.lock().unwrap().foreground()
+    }
+    fn return_focus(&mut self, game: (u64, u32), previous: Option<(u64, u32)>) {
+        self.0.lock().unwrap().return_focus(game, previous);
+    }
     fn to_front(&mut self, window: u64) -> bool {
         self.0.lock().unwrap().to_front(window)
     }
@@ -296,6 +302,7 @@ fn handler() -> Handler {
         executable: "Game.exe".into(),
         max_players: 4,
         supports_keyboard: false,
+        locks_input: false,
         hides_taskbar: false,
         has_steps: false,
         own: false,
@@ -507,7 +514,7 @@ fn start_steam(
         steam_app,
         title: "Game",
         players,
-        owner: ("phone", "Phone"),
+        owner: Some(("phone", "Phone")),
         size: (1280, 720),
         instances: None,
     };

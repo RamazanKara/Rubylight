@@ -12,7 +12,7 @@ use butterpollo_media_policy::hdr::Metadata;
 use rubylight_linux_vdisplay::{self as vdisplay, Properties, Reconfigure};
 use std::{
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::Instant,
@@ -21,14 +21,9 @@ use std::{
 /// CTA-861 transfer functions.
 const PQ: u8 = 2;
 
-#[derive(Default)]
-struct Wanted {
-    hardware_cursor: AtomicBool,
-    pointer: Mutex<Option<Cursor>>,
-}
 pub struct Session {
     runner: Runner,
-    wanted: Arc<Wanted>,
+    wanted: Arc<AtomicBool>,
     display: vdisplay::Display,
     /// Of the newest picture with new desktop pixels.
     origin: u64,
@@ -45,7 +40,9 @@ impl Session {
             config.get("adapter_pnp_id", ""),
         )?;
         let software = for_cpu(config);
-        let wanted = Arc::new(Wanted::default());
+        // Keep the plane armed across the first frame and capture restarts.
+        let cursor_requested = display.state()?.properties.contains(Properties::CURSOR);
+        let wanted = Arc::new(AtomicBool::new(cursor_requested));
         let (source, shared) = (display.clone(), wanted.clone());
         let open = move |slot: &Slot| {
             let mut state = State {
@@ -53,8 +50,9 @@ impl Session {
                 device,
                 software,
                 wanted: shared,
-                hardware_cursor: false,
+                cursor_requested,
                 cursor: None,
+                cursor_visible: false,
                 cursor_serial: 0,
                 image_serial: 0,
             };
@@ -80,26 +78,14 @@ impl Session {
         self.runner.signal()
     }
     pub fn set_hardware_cursor(&self, enabled: bool) {
-        if self.wanted.hardware_cursor.swap(enabled, Ordering::AcqRel) != enabled {
+        if self.wanted.swap(enabled, Ordering::AcqRel) != enabled {
             self.runner.wake();
         }
     }
     /// Nothing here asks the grid when a picture is due: the desktop hands its pictures over.
     pub fn set_claim_grid(&self, _grid: Arc<Mutex<ClaimGrid>>) {}
-    pub fn pointer(&self) -> Option<Cursor> {
-        self.wanted
-            .pointer
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-    pub fn resume_pointer(&self, pointer: Cursor) {
-        // The driver knows the pointer itself; this only bridges until it is asked.
-        *self
-            .wanted
-            .pointer
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(pointer);
+    pub fn hardware_cursor(&self) -> bool {
+        self.wanted.load(Ordering::Acquire)
     }
 }
 impl Drop for Session {
@@ -121,16 +107,16 @@ struct State {
     display: vdisplay::Display,
     device: Device,
     software: bool,
-    wanted: Arc<Wanted>,
-    hardware_cursor: bool,
+    wanted: Arc<AtomicBool>,
+    cursor_requested: bool,
     cursor: Option<Cursor>,
+    cursor_visible: bool,
     cursor_serial: u64,
     /// The newest shape that was fetched.
     image_serial: u64,
 }
 impl State {
     fn start(&mut self, slot: &Slot) -> Result<()> {
-        self.follow_cursor_mode(true)?;
         self.follow_state()?;
         // What is on the display now, so that a still desktop shows at once.
         if let Some(frame) = self.display.acquire_latest()? {
@@ -140,7 +126,7 @@ impl State {
     }
     fn run(&mut self, slot: &Slot) -> Result<()> {
         while !slot.stopped() {
-            self.follow_cursor_mode(false)?;
+            self.follow_cursor_mode()?;
             slot.wait(self.display.poll_fd());
             if slot.stopped() {
                 break;
@@ -155,7 +141,7 @@ impl State {
             {
                 self.publish(frame, slot)?;
             } else if moved
-                && self.hardware_cursor
+                && self.cursor_requested
                 && let Some(frame) = self.display.acquire_latest()?
             {
                 // The same frame again under the moved pointer.
@@ -165,9 +151,9 @@ impl State {
         Ok(())
     }
     /// Tells the display whether its pointer is wanted apart from the picture.
-    fn follow_cursor_mode(&mut self, force: bool) -> Result<()> {
-        let wanted = self.wanted.hardware_cursor.load(Ordering::Acquire);
-        if wanted == self.hardware_cursor && !force {
+    fn follow_cursor_mode(&mut self) -> Result<()> {
+        let wanted = self.wanted.load(Ordering::Acquire);
+        if wanted == self.cursor_requested {
             return Ok(());
         }
         let now = self.display.state()?.properties;
@@ -182,15 +168,15 @@ impl State {
                 ..Reconfigure::default()
             })?;
         }
-        self.hardware_cursor = wanted;
+        self.cursor_requested = wanted;
+        Ok(())
+    }
+    fn clear_cursor(&mut self) {
         self.device.update(|shown| shown.cursor = None);
         self.cursor = None;
+        self.cursor_visible = false;
         self.cursor_serial = 0;
         self.image_serial = 0;
-        if wanted {
-            self.follow_state()?;
-        }
-        Ok(())
     }
     /// Reads mode, colour and pointer. Whether the pointer changed.
     fn follow_state(&mut self) -> Result<bool> {
@@ -213,11 +199,21 @@ impl State {
                 full_frame_nits: 0,
             });
         });
-        if !self.hardware_cursor || state.cursor_serial == self.cursor_serial {
+        if !self.cursor_requested || !state.properties.contains(Properties::CURSOR) {
+            let changed = self.cursor.is_some();
+            self.clear_cursor();
+            return Ok(changed);
+        }
+        if state.cursor_serial == self.cursor_serial {
             return Ok(false);
         }
         let now = self.display.cursor(self.image_serial)?;
         self.cursor_serial = state.cursor_serial.max(now.serial);
+        if now.image_serial == 0 {
+            self.clear_cursor();
+            self.cursor_serial = now.serial;
+            return Ok(true);
+        }
         if let Some(image) = &now.image {
             let hotspot = now.hotspot.unwrap_or_default();
             self.cursor = Some(Cursor::from_premultiplied(
@@ -230,7 +226,7 @@ impl State {
         } else if let Some(cursor) = &mut self.cursor {
             cursor.position = [now.x, now.y];
         }
-        let shown = now.visible.then(|| self.cursor.clone()).flatten();
+        self.cursor_visible = now.visible && self.cursor.is_some();
         let hotspot = now.hotspot.unwrap_or_else(|| {
             self.cursor
                 .as_ref()
@@ -240,18 +236,13 @@ impl State {
         self.device.update(|published| {
             published.cursor = state.mode.map(|mode| {
                 self.device.screen_cursor(
-                    shown.is_some(),
+                    self.cursor_visible,
                     [now.x, now.y],
                     [hotspot.0, hotspot.1],
                     (mode.width, mode.height),
                 )
             });
         });
-        *self
-            .wanted
-            .pointer
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = shown;
         Ok(true)
     }
     fn publish(&mut self, frame: vdisplay::Frame, slot: &Slot) -> Result<()> {
@@ -276,14 +267,11 @@ impl State {
         image.captured = stamp.unwrap_or(detected);
         image.wgc_stamp = stamp;
         image.desktop_updated = !repeated;
-        image.separated_cursor = self.hardware_cursor;
-        if self.hardware_cursor {
-            image.cursor = self
-                .wanted
-                .pointer
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone();
+        // A compositor can draw the pointer itself despite an available plane.
+        // Only a shape from this display establishes separate cursor delivery.
+        image.separated_cursor = self.cursor.is_some();
+        if self.cursor_visible {
+            image.cursor.clone_from(&self.cursor);
         }
         slot.put(image);
         Ok(())

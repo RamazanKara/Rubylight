@@ -104,6 +104,7 @@ pub static ROUTES: &[Route] = &[
     change("POST", "/api/native/v1/workstation/viewers"),
     change("POST", "/api/native/v1/workstation/displays"),
     change("POST", "/api/native/v1/workstation/apps"),
+    change("POST", "/api/native/v1/workstation/files"),
     change("POST", "/api/native/v1/workstation/manage"),
     change("POST", "/api/native/v1/workstation/browser"),
     get("/api/native/v1/workstation/agent", 1 << 20),

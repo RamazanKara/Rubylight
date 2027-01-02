@@ -62,12 +62,15 @@ HOST_SLOTS = 8
 CLIENT_SLOTS = 6
 MIN_FREE_GB_ENV = 'RUBYLIGHT_POOL_MIN_FREE_GB'
 DEFAULT_MIN_FREE_GB = 40.0
+PRUNE_COOLDOWN_SECONDS = 600
+PRUNE_STAMP_NAME = '.last-prune'
 # Gradle runs outside the dev check take this lane through
 # `build_lock.py --lock-directory <it> -- gradlew ...`; the app stage takes the same.
 GRADLE_ENV = 'RUBYLIGHT_GRADLE_LANE'
 DEFAULT_GRADLE_LANE = pathlib.Path(r'D:\CodexArtifacts\locks\gradle-lane')
 CARGO_SLOTS_ENV = 'RUBYLIGHT_CARGO_SLOTS'
 CARGO_JOBS_ENV = 'RUBYLIGHT_CARGO_JOBS'
+FIRST_ENV = 'RUBYLIGHT_FIRST_IN_LINE'  # '1': a release's own check waits for a free slot, not for the others in line
 RESERVED_THREADS_ENV = 'RUBYLIGHT_RESERVED_THREADS'
 # Measured 2026-11-18 (docs/building.md, "Build locks and lanes"): a dev-check
 # Cargo stage (a cold host check) runs at -j 4 and peaked at 7.0 GB of commit charge,
@@ -667,13 +670,51 @@ def client_slots(directory=None, pool=None):
     return [HandleSlot(pool / f'client-{n}.lock') for n in range(1, CLIENT_SLOTS + 1)]
 
 
+def _env_d_min_free_gb():
+    """Read RUBYLIGHT_POOL_MIN_FREE_GB from systemd environment.d on Linux, if present.
+
+    Long-lived parent processes keep older environment.d values (e.g. 250) after the
+    file is lowered on disk; reading the live file prevents a stale parent value from
+    triggering constant pool pruning.
+    """
+    if not sys.platform.startswith('linux'):
+        return None
+    conf = pathlib.Path.home() / '.config' / 'environment.d' / '60-dev-perf.conf'
+    try:
+        text = conf.read_text(encoding='utf-8')
+    except OSError:
+        return None
+    found = None
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith('#') or '=' not in line:
+            continue
+        key, val_text = line.split('=', 1)
+        if key.strip() != MIN_FREE_GB_ENV:
+            continue
+        cleaned = val_text.strip().strip('"').strip("'")
+        try:
+            parsed = float(cleaned)
+        except ValueError:
+            continue
+        if math.isfinite(parsed) and parsed >= 0:
+            found = parsed
+    return found
+
+
 def _min_free_gb(value=None):
     raw = os.environ.get(MIN_FREE_GB_ENV, '').strip() if value is None else value
     try:
         val = DEFAULT_MIN_FREE_GB if raw == '' else float(raw)
-        return val if math.isfinite(val) else DEFAULT_MIN_FREE_GB
+        if not math.isfinite(val):
+            return DEFAULT_MIN_FREE_GB
     except ValueError:
         return DEFAULT_MIN_FREE_GB
+    if value is None and raw != '':
+        configured = _env_d_min_free_gb()
+        if configured is not None and val > configured:
+            return configured
+    return val
 
 
 def _slot_mtime(pool, name, target):
@@ -701,8 +742,13 @@ def _rmtree_reported(target, notify, errors):
     return False
 
 
-def prune_pool(pool=None, min_free_gb=None, all_idle=False, directory=None, keep=None, say=None, errors=None):
-    """Reclaim spare slots before the last warm slot for each workload. Never take a busy slot."""
+def prune_pool(pool=None, min_free_gb=None, all_idle=False, directory=None, keep=None, say=None, errors=None,
+               cooldown=0):
+    """Reclaim spare slots before the last warm slot for each workload. Never take a busy slot.
+
+    When cooldown > 0 (auto-prune from StageLease/claim_slot), skip pruning if the pool was
+    already checked within cooldown seconds unless free space has dropped below half the floor.
+    """
     notify = say or (lambda msg: print(msg, file=sys.stderr))
     if directory is not None:
         build = lock_directory(directory) / 'BUILD-LOCK'
@@ -715,8 +761,24 @@ def prune_pool(pool=None, min_free_gb=None, all_idle=False, directory=None, keep
             return []
     pool = pathlib.Path(pool).resolve() if pool else pool_directory(directory)
     floor = 0 if all_idle else int(_min_free_gb(min_free_gb) * (2 ** 30))
-    if not pool.is_dir() or (not all_idle and (floor <= 0 or shutil.disk_usage(pool).free >= floor)):
+    if not pool.is_dir():
         return []
+    if not all_idle:
+        free = shutil.disk_usage(pool).free
+        if floor <= 0 or free >= floor:
+            return []
+        if cooldown > 0 and free >= floor / 2:
+            stamp = pool / PRUNE_STAMP_NAME
+            try:
+                if time.time() - stamp.stat().st_mtime < cooldown:
+                    return []
+            except OSError:
+                pass
+        if cooldown > 0:
+            try:
+                (pool / PRUNE_STAMP_NAME).write_text(f'{now()} pid={os.getpid()}\n', encoding='utf-8')
+            except OSError:
+                pass
     keep_raw = () if keep is None else ([keep] if isinstance(keep, (str, os.PathLike)) else keep)
     keep_paths = {pathlib.Path(k).resolve() for k in keep_raw}
     names = ({str(n) for n in range(1, HOST_SLOTS + 1)} | {f'client-{n}' for n in range(1, CLIENT_SLOTS + 1)}
@@ -933,7 +995,7 @@ class StageLease:
         deadline, last = start + self.timeout, None
         shared_lanes = [name for name, _ in self.groups if name in _SHARED_QUEUE_LANES]
         queue_dir = self.build.parent / 'lanes' / '.queue'
-        ticket = _WaitTicket(queue_dir, shared_lanes)
+        ticket = _WaitTicket(queue_dir, shared_lanes, 1 if os.environ.get(FIRST_ENV, '').strip() == '1' else None)
         try:
             while True:
                 if self.cancel and self.cancel():
@@ -1000,7 +1062,8 @@ class StageLease:
                       if k in ('host target', 'client target', 'gradle target') or s.path.parent.resolve() == default_pool]
         if pool_slots or 'cargo' in self.taken:
             try:
-                prune_pool(pool_slots[0].parent if pool_slots else default_pool, directory=self.build.parent, keep=pool_slots, say=self.say)
+                prune_pool(pool_slots[0].parent if pool_slots else default_pool, directory=self.build.parent,
+                           keep=pool_slots, say=self.say, cooldown=PRUNE_COOLDOWN_SECONDS)
             except OSError:
                 pass
         return self

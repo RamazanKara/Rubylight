@@ -6,7 +6,9 @@ use nightjar_policy::launch::Leaving;
 mod loop_times;
 pub(crate) use loop_times::LoopTimes;
 mod runtime;
-pub(crate) use runtime::{PendingEnd, StreamDiskIo, StreamEnd, TimerResolution};
+pub(crate) use runtime::{
+    MenuHold, PendingEnd, StreamDiskIo, StreamEnd, TimerResolution,
+};
 use runtime::{REASON_WAIT, StreamAgain, save_stream_settings};
 
 fn numbered_macro(saved: &shortcuts::Shortcuts, digit: usize) -> Option<&shortcuts::Shortcut> {
@@ -401,6 +403,7 @@ impl App {
             && streaming.facts.role != nightjar_core::http::AppRole::RemoteMonitor
         {
             self.pads.set_limit(streaming.facts.controller_limit);
+            self.pads.check_host_controllers();
             self.pads.prepare_sc26_announce();
             streaming.session.input(|q| self.pads.announce_all(q));
         }
@@ -491,9 +494,16 @@ impl App {
         let notices = notices.join("\n");
         let network = &self.launcher.network;
         let profiles = &self.launcher.profiles;
-        let selected = profiles.selected(network.kind(&profiles.home_wifi));
+        let game_profile = profiles.game_choice(streaming.plan.record.app_profile(
+            &streaming.app().uuid,
+            streaming.app().id,
+            &streaming.app().name,
+        ));
+        let selected = game_profile
+            .map(|p| p.id)
+            .or_else(|| profiles.selected(network.kind(&profiles.home_wifi)));
         let warning = if network.error.is_some()
-            && (profiles.automatic || profiles.mobile_limit_kbps > 0)
+            && (profiles.automatic && game_profile.is_none() || profiles.mobile_limit_kbps > 0)
         {
             Some(tr(
                 "Network details unavailable; automatic profiles and the mobile data limit could not be applied.",
@@ -503,6 +513,7 @@ impl App {
                 "This profile is missing, so Nightjar uses your defaults and custom PC and game settings.",
             ))
         } else if profiles.automatic
+            && game_profile.is_none()
             && profiles.home.is_some()
             && !profiles.home_wifi.is_empty()
             && network.wifi
@@ -650,6 +661,10 @@ impl App {
         self.gui.set_over_video(true);
         self.launcher.finish_plugins();
         nightjar_core::host_page::hide();
+        if let Some(bridge) = self.mcp_bridge.as_mut() {
+            let _ = bridge.set_stream_active(true);
+        }
+        self.steam_layout.begin_stream();
         self.streaming = Some((streaming, TimerResolution::begin()));
         self.start_second_screen(&settings);
         self.split_began();
@@ -840,6 +855,10 @@ impl App {
         let Some((mut streaming, _timer)) = self.streaming.take() else {
             return;
         };
+        if let Some(bridge) = self.mcp_bridge.as_mut() {
+            let held = bridge.on_stream_end();
+            streaming.release_agent_held(&held);
+        }
         self.overlay.clear_editor_keypad();
         // A second Mac process can send a page link during play without an SDL event.
         // Leave the return page alone, just as for links delivered by Launch Services.
@@ -884,7 +903,9 @@ impl App {
         let renderer_lost = self.note_stream_end_device(&exit, &mut streaming);
         // Microphone only has no video; it is going once connected.
         let local_video = matches!(exit, Exit::DecoderFailed(_));
-        let reconnect = if local_video
+        let reconnect = if streaming.access_ended {
+            None
+        } else if local_video
             || matches!(exit, Exit::Reconnect)
             || exit.retryable(streaming.video_started() || streaming.audio_only())
         {
@@ -1004,11 +1025,8 @@ impl App {
         let mut released_pc_mods = Vec::new();
         self.overlay.pc_keyboard.close(&mut released_pc_mods);
         Self::send_pc_keyboard_events(&mut streaming, &released_pc_mods);
-        if let Some(bridge) = self.mcp_bridge.as_mut() {
-            let held = bridge.on_stream_end();
-            streaming.release_agent_held(&held);
-        }
         self.overlay.agent_hud = None;
+        self.overlay.measurement_grant = None;
         self.overlay.agent_banner_rect = None;
         let _ = self.overlay.reset_agent_banner_all();
         self.overlay.forget_pc();
@@ -1025,6 +1043,10 @@ impl App {
         self.cancel_sc26_stream_pointer_buttons();
         streaming.clear_pending_warps();
         let client_commands = streaming.plan.client_commands.clone();
+        let access_ended = streaming.access_ended;
+        if reconnect.is_some() {
+            self.pads.keep_players_for_reconnect();
+        }
         let (stop, teardown) = streaming.finish(self.window, &mut self.pads);
         if reconnect.is_none() {
             client_commands.end();
@@ -1069,7 +1091,7 @@ impl App {
             self.hosts.install_update(host);
         }
         // A reconnect asks the PC itself before it launches.
-        if reconnect.is_none() && self.running {
+        if reconnect.is_none() && self.running && !access_ended {
             self.hosts.read_stream_move(
                 host,
                 streaming_app,
@@ -1129,6 +1151,7 @@ impl App {
                 self.refresh_tip();
             }
             match reason_poll {
+                _ if access_ended => self.launcher.access_ended(),
                 Some(seq) if self.running => {
                     self.pending_end = Some(PendingEnd {
                         host,
@@ -1539,6 +1562,7 @@ impl App {
         let pad_active = handheld::overlay::has_controllers()
             || super::controllers_allowed_for(streaming, self.window);
         self.poll_mcp_bridge_streaming();
+        self.follow_dropped();
         let Some((streaming, _)) = self.streaming.as_mut() else {
             return;
         };
@@ -1638,6 +1662,12 @@ impl App {
                 if let Some(rem) = tap_wait {
                     d = d.min(rem.max(Duration::from_millis(1)));
                 }
+                let hold = split::menu_pads(self.split.as_ref(), &self.pads).guide_hold();
+                if streaming.menu_visible
+                    && let Some(rem) = self.overlay.menu_hold.left(hold, Instant::now())
+                {
+                    d = d.min(rem.max(Duration::from_millis(1)));
+                }
                 match self.overlay.radial_wheel.phase() {
                     nightjar_policy::radial_wheel::Phase::HoldPending => {
                         let rem = self.overlay.radial_wheel.hold_remaining_ms(radial_now);
@@ -1702,8 +1732,13 @@ impl App {
             streaming.tick_controller_mouse(&mut self.pads);
             streaming.follow_stick(self.window);
         }
+        // Closed some other way (by touch), the menu does not see the button let go.
+        if self.streaming.as_ref().is_none_or(|(s, _)| !s.menu_visible) {
+            self.overlay.menu_hold = MenuHold::default();
+        }
         // A held D-pad or stick steps the stream menu or PC keyboard again, as in the launcher.
         if self.streaming.as_ref().is_some_and(|(s, _)| s.menu_visible) {
+            self.close_menu_by_hold(after_events);
             if self.repeat_navigation()
                 && let Some((s, _)) = self.streaming.as_mut()
             {
@@ -1846,10 +1881,13 @@ impl App {
             }
         }
         if let Some(kbps) = streaming.take_start_bitrate() {
-            let network = self
-                .launcher
-                .network
-                .kind(&self.launcher.profiles.home_wifi);
+            let profile = streaming.plan.profile_id.and_then(|id| {
+                self.launcher
+                    .profiles
+                    .entries
+                    .iter_mut()
+                    .find(|p| p.id == id)
+            });
             let app = streaming.app();
             let saved = match config::keep_start_bitrate(
                 kbps,
@@ -1857,7 +1895,7 @@ impl App {
                 self.hosts
                     .get_mut(streaming.host_id)
                     .map(|host| &mut host.record),
-                self.launcher.profiles.profile_mut(network),
+                profile,
                 &mut self.launcher.settings,
             ) {
                 config::StartBitrateLayer::Game | config::StartBitrateLayer::Pc => {
@@ -2263,6 +2301,9 @@ impl App {
         let Some(bridge) = self.mcp_bridge.as_mut() else {
             return;
         };
+        // Work and a Moonlight stream are distinct consent targets.
+        bridge.set_work_active(self.work.has_active_session());
+        let _ = bridge.set_stream_active(false);
         let _ = bridge.sweep_watchdog();
         let commands = bridge.drain_commands();
         for queued in commands {
@@ -2283,11 +2324,17 @@ impl App {
             }
         }
         self.overlay.agent_hud = None;
+        self.overlay.measurement_grant = None;
         self.overlay.agent_banner_rect = None;
         let _ = self.overlay.reset_agent_banner_all();
     }
 
     fn poll_mcp_bridge_streaming(&mut self) {
+        if std::mem::take(&mut self.overlay.end_measurements) {
+            self.assist_click(&ui::AssistClick::End);
+        }
+        // Visibility events can raise the PIN screen between step() and the first restored frame.
+        self.sync_assist();
         let Some(bridge) = self.mcp_bridge.as_mut() else {
             return;
         };
@@ -2295,10 +2342,43 @@ impl App {
         let Some((streaming, _)) = self.streaming.as_mut() else {
             return;
         };
+        // The PC can announce the end of access before transport teardown.
+        // Revoke and drain as idle before dispatching any queued stream work.
+        if streaming.access_ended {
+            let held = bridge.on_stream_end();
+            streaming.release_agent_held(&held);
+            self.overlay.pending_agent_action = None;
+            self.poll_mcp_bridge_idle();
+            return;
+        }
+        // The listener may also have been started during this stream.
+        let _ = bridge.set_stream_active(true);
         let window = self.window;
 
         let panic_kill = streaming.take_panic_kill_triggered();
-        let pending_action = self.overlay.pending_agent_action.take();
+        let mut pending_action = self.overlay.pending_agent_action.take();
+        // Keyboard takeover and the visible overlay belong to this window only.
+        // SAFETY: the live streaming window is queried only by the UI thread.
+        let supervised = !window.is_null()
+            && unsafe {
+                let flags = SDL_GetWindowFlags(window);
+                flags & SDL_WINDOW_INPUT_FOCUS != 0
+                    && flags & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN | SDL_WINDOW_OCCLUDED) == 0
+            }
+            && !self.launcher.pin.as_ref().is_some_and(pin_ui::PinLock::up)
+            && !streaming.curtain_down();
+        if !supervised {
+            if matches!(
+                pending_action,
+                Some(ui::stream_hud::AgentBannerAction::Approve)
+            ) {
+                pending_action = None;
+            }
+            if let Some(held) = bridge.end_unattended_control() {
+                streaming.release_agent_held(&held);
+                streaming.needs_redraw = true;
+            }
+        }
         let human_epoch = streaming.human_input_epoch();
         bridge.skip_settling_motion(human_epoch, streaming.human_press_epoch());
         let outcome = apply_mcp_bridge_controls(bridge, panic_kill, pending_action, human_epoch);
@@ -2494,7 +2574,28 @@ impl App {
             }
         }
 
-        let snap = bridge.hud_snapshot();
+        let (snap, consent) = bridge.stream_hud();
+        let grant = self
+            .launcher
+            .assist
+            .access
+            .as_ref()
+            .and_then(|s| s.grant.as_ref());
+        if self.overlay.stream_consent != consent
+            || self.overlay.measurement_grant.as_ref() != grant
+        {
+            self.overlay.stream_consent = consent;
+            self.overlay.measurement_grant = grant.cloned();
+            self.overlay.measurement_activity = self
+                .launcher
+                .assist
+                .access
+                .as_ref()
+                .map(|a| a.activity.clone())
+                .unwrap_or_default();
+            self.overlay.overlay_revision = self.overlay.overlay_revision.wrapping_add(1);
+            streaming.needs_redraw = true;
+        }
         let prev = self.overlay.agent_hud.as_ref();
         let hud_changed = prev.is_none_or(|p| {
             p.active != snap.active
@@ -2539,10 +2640,37 @@ impl App {
         if self.take_pairing_url(event) {
             return;
         }
+        if self.take_dropped(event) {
+            return;
+        }
         self.follow_steam_overlay();
         if self.streaming.as_mut().is_some_and(|(streaming, _)| {
             streaming.handle_remote_pointer_event(event, self.window, self.renderer)
         }) {
+            return;
+        }
+        // SAFETY: the keyboard member is active for a key press.
+        let key_action = (kind == SDL_EVENT_KEY_DOWN)
+            .then(|| unsafe {
+                shortcuts_runtime::key_action(Scope::Stream, event.key.scancode, event.key.r#mod)
+            })
+            .flatten();
+        // SAFETY: a key event's members.
+        let repeat = kind == SDL_EVENT_KEY_DOWN && unsafe { event.key.repeat };
+        // A Mac's way out of full screen must also work over the Control Center, the
+        // keyboard or the split selector. Keep the stream's normal release and ordering.
+        if cfg!(target_os = "macos")
+            && key_action == Some(Action::Fullscreen)
+            && !repeat
+            // SAFETY: this is the live stream window, on the main thread.
+            && unsafe { SDL_GetWindowFlags(self.window) & SDL_WINDOW_FULLSCREEN != 0 }
+            && let Some((streaming, _)) = self.streaming.as_mut()
+        {
+            let mut released = Vec::new();
+            self.overlay.pc_keyboard.release_modifiers(&mut released);
+            Self::send_pc_keyboard_events(streaming, &released);
+            streaming.handle(event, self.window, self.renderer, &mut self.pads);
+            streaming.direct_motion.dispatched(event);
             return;
         }
         // Split screen: the selector takes what moves the inputs, and the other side's
@@ -2555,14 +2683,19 @@ impl App {
             self.split_release(event);
             return;
         }
-        self.dispatch_stream_event_inner(event);
+        self.dispatch_stream_event_inner(event, key_action, repeat);
         // A click or wheel turn has gone out (or the menu took it): later motion may pass it.
         if let Some((s, _)) = self.streaming.as_ref() {
             s.direct_motion.dispatched(event);
         }
     }
 
-    fn dispatch_stream_event_inner(&mut self, event: &SDL_Event) {
+    fn dispatch_stream_event_inner(
+        &mut self,
+        event: &SDL_Event,
+        key_action: Option<Action>,
+        repeat: bool,
+    ) {
         // SAFETY: reading the event type.
         let kind = SDL_EventType(unsafe { event.r#type });
         // SAFETY: a live window, read on the main thread.
@@ -2603,13 +2736,14 @@ impl App {
             return;
         }
         // SAFETY: a key event's members.
-        let key_action = (kind == SDL_EVENT_KEY_DOWN)
-            .then(|| unsafe {
-                shortcuts_runtime::key_action(Scope::Stream, event.key.scancode, event.key.r#mod)
-            })
-            .flatten();
-        // SAFETY: a key event's members.
-        let repeat = kind == SDL_EVENT_KEY_DOWN && unsafe { event.key.repeat };
+        if kind == SDL_EVENT_KEY_DOWN
+            && self.overlay.agent_banner_requires_local_pointer()
+            // SAFETY: SDL_EVENT_KEY_DOWN selects the keyboard event.
+            && unsafe {event.key.scancode} == SDL_SCANCODE_ESCAPE
+        {
+            self.overlay.pending_agent_action = Some(ui::stream_hud::AgentBannerAction::Deny);
+            return;
+        }
         if key_action == Some(Action::Screenshot) && !repeat {
             self.screenshot_requested = true;
             if let Some((s, _)) = self.streaming.as_mut() {
@@ -2624,6 +2758,8 @@ impl App {
             SDL_EVENT_WINDOW_RESIZED
                 | SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED
                 | SDL_EVENT_WINDOW_EXPOSED
+                | SDL_EVENT_WINDOW_RESTORED
+                | SDL_EVENT_WINDOW_SHOWN
                 | SDL_EVENT_WINDOW_HDR_STATE_CHANGED
                 | SDL_EVENT_WINDOW_DISPLAY_CHANGED
         ) && let Some((s, _)) = self.streaming.as_mut()
@@ -2745,6 +2881,22 @@ impl App {
             self.overlay.finger = finger;
             // The round button may come or go with it.
             if let Some((streaming, _)) = self.streaming.as_mut() {
+                streaming.needs_redraw = true;
+            }
+        }
+        if matches!(
+            kind,
+            SDL_EVENT_WINDOW_FOCUS_LOST
+                | SDL_EVENT_WINDOW_MINIMIZED
+                | SDL_EVENT_WINDOW_HIDDEN
+                | SDL_EVENT_WINDOW_OCCLUDED
+        ) {
+            self.overlay.pending_agent_action = None;
+            if let (Some(bridge), Some((streaming, _))) =
+                (&self.mcp_bridge, self.streaming.as_mut())
+                && let Some(held) = bridge.end_unattended_control()
+            {
+                streaming.release_agent_held(&held);
                 streaming.needs_redraw = true;
             }
         }
@@ -4011,6 +4163,7 @@ impl App {
         self.stick_nav.clear();
         self.trigger_nav.clear();
         self.nav_repeat.clear();
+        self.overlay.menu_hold = MenuHold::default();
         self.cancel_sc26_stream_pointer_buttons();
         self.flush_pending_radial_start_tap();
         if self.overlay.radial_wheel.dismiss(true) {
@@ -5387,6 +5540,25 @@ mod pc_keyboard_routing_tests {
                 navigation: false,
             }
         );
+    }
+
+    #[test]
+    fn mac_window_exit_reaches_the_stream_before_the_overlays() {
+        shortcuts::isolate_thread_hotkeys_for_test();
+        let held = SDL_Keymod(SDL_KMOD_LCTRL.0 | SDL_KMOD_LALT.0 | SDL_KMOD_LSHIFT.0);
+        assert_eq!(
+            shortcuts_runtime::key_action(Scope::Stream, SDL_SCANCODE_X, held),
+            Some(Action::Fullscreen)
+        );
+        let source = include_str!("session.rs");
+        let dispatch = &source[source.find("pub(super) fn dispatch_stream_event(").unwrap()..];
+        let before_overlays = &dispatch[..dispatch.find("self.split_selector_event(").unwrap()];
+        let exit = &before_overlays[before_overlays
+            .find("key_action == Some(Action::Fullscreen)")
+            .unwrap()..];
+        assert!(exit.contains("!repeat") && exit.contains("SDL_WINDOW_FULLSCREEN"));
+        assert!(exit.contains("pc_keyboard.release_modifiers("));
+        assert!(exit.contains("streaming.handle(") && exit.contains("direct_motion.dispatched("));
     }
 
     #[test]

@@ -332,6 +332,9 @@ impl Gamepads {
                     tracing::info!(
                         controller = id,
                         port = deck.port(),
+                        waveform = self.arrivals.get(&id).is_some_and(|(_, caps)| caps
+                            & butterpollo_input_policy::haptics::CAPABILITY
+                            != 0),
                         "Steam Deck controller attached through {USB_DRIVER}"
                     );
                     self.retire_vhf_for_usbip(id);
@@ -353,6 +356,9 @@ impl Gamepads {
                     tracing::info!(
                         controller = id,
                         port = pad.port(),
+                        waveform = self.arrivals.get(&id).is_some_and(|(_, caps)| caps
+                            & butterpollo_input_policy::haptics::CAPABILITY
+                            != 0),
                         "Switch 2 Pro Controller attached through {USB_DRIVER}"
                     );
                     self.retire_vhf_for_usbip(id);
@@ -394,13 +400,17 @@ impl Gamepads {
                         pad.apply(&state);
                     }
                     if let Some(old) = self.dualsenses.insert(id, pad) {
-                        self.detach_usb_pad(id, old);
+                        self.detach_dualsense(id, old);
                     }
                     self.restore_battery(id);
                     self.queue_motion_request(id);
                     self.warnings.clear("input_dualsense");
                     tracing::info!(
                         controller = id,
+                        profile = "usbip_ds5",
+                        waveform = self.arrivals.get(&id).is_some_and(|(_, caps)| caps
+                            & butterpollo_input_policy::haptics::CAPABILITY
+                            != 0),
                         "Composite DualSense HID and audio attached through {USB_DRIVER}"
                     );
                 }
@@ -640,7 +650,7 @@ impl Gamepads {
             self.detach_usb_pad(id, pad);
         }
         if let Some(pad) = self.dualsenses.remove(&id) {
-            self.detach_usb_pad(id, pad);
+            self.detach_dualsense(id, pad);
         }
         self.wait_detach_before_plug(id);
         #[cfg(test)]
@@ -1018,6 +1028,7 @@ impl Gamepads {
             controller = id,
             client_type = kind,
             capabilities = format!("{capabilities:#x}"),
+            waveform = capabilities & butterpollo_input_policy::haptics::CAPABILITY != 0,
             backend = self.backend.name(),
             profile = profile_name(profile),
             "virtual controller connected"

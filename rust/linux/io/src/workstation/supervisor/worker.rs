@@ -60,6 +60,22 @@ struct Routes {
     leases: [u64; 5],
 }
 
+/// Which extra to go on without. The microphone names itself, and everything else of the sound
+/// server belongs to the sound first.
+fn audio_refusal(error: anyhow::Error, playback: bool, microphone: bool) -> anyhow::Error {
+    use butterpollo_session::workstation::supervisor::RefusalReason::{self, *};
+    if error.downcast_ref::<RefusalReason>().is_some() {
+        return error;
+    }
+    error.context(if playback {
+        ChildAudio
+    } else if microphone {
+        ChildMicrophone
+    } else {
+        WorkerCheck
+    })
+}
+
 impl Routes {
     fn open(platform: &Platform) -> Result<Self> {
         use butterpollo_session::workstation::supervisor::RefusalReason;
@@ -73,14 +89,8 @@ impl Routes {
         let identity = WorkerIdentity::new(display, retired.clone()).managed_by(manager);
         let display = ChildDisplayPin::desktop(&identity)?;
         let input = identity.desktop_input()?;
-        let audio =
-            Audio::open(platform.playback, platform.microphone).context(if platform.playback {
-                RefusalReason::ChildAudio
-            } else if platform.microphone {
-                RefusalReason::ChildMicrophone
-            } else {
-                RefusalReason::WorkerCheck
-            })?;
+        let audio = Audio::open(platform.playback, platform.microphone)
+            .map_err(|error| audio_refusal(error, platform.playback, platform.microphone))?;
         let clipboard = Bridge::new(&identity, platform.clipboard_fence.clone())
             .context(RefusalReason::ClipboardPrivacy)?;
         // The device boundary is the new mount namespace. There are no
@@ -247,4 +257,26 @@ pub(super) fn run<F: WindowFactory>(mut factory: F, display: u32, manager: u32) 
     video.release(true, true)?;
     video.factory.clear();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::audio_refusal;
+    use butterpollo_session::workstation::supervisor::RefusalReason::{self, *};
+
+    #[test]
+    fn a_microphone_that_fails_takes_no_sound_with_it() {
+        let why = |error: anyhow::Error, playback, microphone| {
+            *audio_refusal(error, playback, microphone)
+                .downcast_ref::<RefusalReason>()
+                .unwrap()
+        };
+        let failed = || anyhow::anyhow!("no node");
+        let mic = || failed().context(ChildMicrophone);
+        assert_eq!(why(mic(), true, true), ChildMicrophone);
+        assert_eq!(why(failed(), true, true), ChildAudio);
+        assert_eq!(why(failed(), true, false), ChildAudio);
+        assert_eq!(why(failed(), false, true), ChildMicrophone);
+        assert_eq!(why(failed(), false, false), WorkerCheck);
+    }
 }

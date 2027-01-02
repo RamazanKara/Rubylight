@@ -85,6 +85,7 @@ impl HostStatus {
             https_port: port("HttpsPort", DEFAULT_HTTPS_PORT),
             external_port: port("ExternalPort", http_port),
             mac_address: text("mac"),
+            connected_peer: None,
             local_ip: text("LocalIP"),
             external_ip: text("ExternalIP"),
             paired,
@@ -138,6 +139,13 @@ impl HostStatus {
                 i64::MAX as u64,
             ),
         })
+    }
+
+    /// A known certificate whose grant ended can be renewed without a new PIN.
+    /// This is a reason to keep the pin, never a permission.
+    pub fn access_ended(&self) -> bool {
+        !self.paired
+            && self.last_failure.as_deref() == Some(rubylight_protocol::access::ENDED_REASON)
     }
 
     /// The `appversion` quad, strict as NvHTTP.getServerAppVersionQuad: four integers, only
@@ -217,6 +225,7 @@ impl HostStatus {
             https_port: DEFAULT_HTTPS_PORT,
             external_port: DEFAULT_HTTP_PORT,
             mac_address: None,
+            connected_peer: None,
             local_ip: None,
             external_ip: None,
             paired,

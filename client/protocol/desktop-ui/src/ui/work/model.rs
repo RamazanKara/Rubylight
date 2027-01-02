@@ -751,7 +751,7 @@ impl WorkResourceProfile {
         match self {
             Self::Balanced => en("Balanced"),
             Self::ProtectLocalGaming => en("Protect local gaming"),
-            Self::WorkstationPriority => en("Prioritize Work"),
+            Self::WorkstationPriority => en("Prioritize second desktop"),
             Self::Custom => en("Custom"),
         }
     }
@@ -762,12 +762,12 @@ impl WorkResourceProfile {
                 en("Automatically protects local gaming under GPU or encoder contention.")
             }
             Self::ProtectLocalGaming => {
-                en("Limits how much processing power Work uses so your game stays smooth.")
+                en("Limits how much processing power the second desktop uses so your game stays smooth.")
             }
             Self::WorkstationPriority => {
-                en("Gives Work priority for faster responses and smoother video.")
+                en("Gives the second desktop priority for faster responses and smoother video.")
             }
-            Self::Custom => en("Set your own limits for Work on the PC."),
+            Self::Custom => en("Set your own limits for the second desktop on the PC."),
         }
     }
 }
@@ -878,6 +878,8 @@ pub struct WorkHostState {
     pub lossless_compat: LosslessCompatibility,
     pub battery_saver: bool,
     pub resource_profile: WorkResourceProfile,
+    /// PC-reported profile and targets in frames per second and kbit/s.
+    pub video_limits: Option<(WorkResourceProfile, u32, u32)>,
     pub custom_caps: CustomResourceCaps,
     pub telemetry: Option<WorkTelemetry>,
     pub diagnostics: ConnectionDiagnostic,
@@ -919,6 +921,7 @@ impl Default for WorkHostState {
             lossless_compat: LosslessCompatibility::Compatible,
             battery_saver: false,
             resource_profile: WorkResourceProfile::Balanced,
+            video_limits: None,
             custom_caps: CustomResourceCaps::default(),
             telemetry: None,
             diagnostics: ConnectionDiagnostic::default(),
@@ -1044,6 +1047,7 @@ pub enum WorkIntent {
     Start,
     Resume,
     Watch,
+    CancelStart,
     Handoff,
     Disconnect,
     RestartConfirmed {

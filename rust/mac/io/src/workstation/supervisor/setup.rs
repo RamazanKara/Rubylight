@@ -56,12 +56,6 @@ pub fn pin_policy(path: &Path, directory: bool) -> Result<File> {
     }
     Ok(file)
 }
-pub fn enable_children() -> Result<()> {
-    Err(unsupported())
-}
-pub fn disable_clipboard_sync() -> Result<()> {
-    Err(unsupported())
-}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClipboardPreflight {
     Clear,
@@ -74,7 +68,7 @@ pub fn clipboard_privacy_preflight() -> ClipboardPreflight {
     ClipboardPreflight::Unknown
 }
 
-pub const UNAVAILABLE: &str = "Work isn't available on macOS yet.";
+pub const UNAVAILABLE: &str = "The second desktop isn't available on macOS yet.";
 pub fn installed(_audio: bool) -> bool {
     false
 }

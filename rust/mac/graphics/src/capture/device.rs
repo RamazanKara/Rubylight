@@ -6,6 +6,7 @@ use butterpollo_media_policy::hdr::Metadata;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering},
+    mpsc,
 };
 
 /// Eight capture surfaces must also serve the latest picture, the callback
@@ -232,4 +233,76 @@ fn hdr_needs_a_display_that_shows_it() {
     // The menu bar app may still tell of it as it was before.
     assert!(shows(5, Some(true)), "a virtual display with HDR");
     assert!(shows(9, None), "nobody told of it");
+}
+
+/// One CoreGraphics read on a system worker. Dropping a capture never waits for the read.
+pub(super) struct Pending<T>(Option<mpsc::Receiver<T>>);
+
+impl<T> Default for Pending<T> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<T: Send + 'static> Pending<T> {
+    pub(super) fn busy(&self) -> bool {
+        self.0.is_some()
+    }
+
+    pub(super) fn start(&mut self, read: impl FnOnce() -> T + Send + 'static) {
+        use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
+        let (send, receive) = mpsc::channel();
+        self.0 = Some(receive);
+        DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(
+            DispatchQoS::Utility,
+        ))
+        .exec_async(move || {
+            let _ = send.send(read());
+        });
+    }
+
+    pub(super) fn take(&mut self) -> Option<T> {
+        let reply = self.0.as_ref()?.try_recv();
+        if matches!(reply, Err(mpsc::TryRecvError::Empty)) {
+            return None;
+        }
+        self.0 = None;
+        reply.ok()
+    }
+}
+
+#[test]
+fn a_slow_mode_read_never_holds_a_frame_or_capture_shutdown() {
+    use std::time::{Duration, Instant};
+    let (release, wait) = mpsc::channel();
+    let (started, ready) = mpsc::channel();
+    let mut pending: Pending<Result<()>> = Pending::default();
+    let limit = Duration::from_secs(3);
+    pending.start(move || {
+        started.send(()).unwrap();
+        let _ = wait.recv_timeout(limit);
+        anyhow::bail!("mode changed")
+    });
+    ready.recv_timeout(limit).unwrap();
+    let now = Instant::now();
+    for _ in 0..1000 {
+        assert!(pending.take().is_none() && pending.busy());
+    }
+    assert!(now.elapsed() < Duration::from_millis(100));
+    release.send(()).unwrap();
+    loop {
+        if let Some(result) = pending.take() {
+            assert!(result.is_err() && !pending.busy());
+            break;
+        }
+        assert!(now.elapsed() < limit);
+        std::thread::yield_now();
+    }
+    let (release, wait) = mpsc::channel::<()>();
+    pending.start(move || {
+        let _ = wait.recv_timeout(limit);
+        Ok(())
+    });
+    drop(pending);
+    release.send(()).unwrap();
 }

@@ -247,7 +247,7 @@ pub fn decide_session(
     if needs_control && !caller.can_control() {
         return refuse(
             wire::RefusalReason::NotPermitted,
-            "This device's Work grant does not allow that action.",
+            "This device's second desktop grant does not allow that action.",
         );
     }
     // Confirmation flags come before any state check: a stray tap must be
@@ -256,13 +256,13 @@ pub fn decide_session(
         Restart { confirm_restart } if !confirm_restart => {
             return refuse(
                 wire::RefusalReason::ConfirmRequired,
-                "Restart Work and reopen its apps?",
+                "Restart the second desktop and reopen its apps?",
             );
         }
         End { confirm_end } if !confirm_end => {
             return refuse(
                 wire::RefusalReason::ConfirmRequired,
-                "End Work and risk losing unsaved changes?",
+                "End the second desktop and risk losing unsaved changes?",
             );
         }
         _ => {}
@@ -274,7 +274,7 @@ pub fn decide_session(
     {
         return refuse(
             wire::RefusalReason::RevisionConflict,
-            "Work changed on the PC since the last refresh.",
+            "The second desktop changed on the PC since the last refresh.",
         );
     }
     match &request.action {
@@ -282,12 +282,12 @@ pub fn decide_session(
             if facts.phase == Phase::Blocked {
                 refuse(
                     wire::RefusalReason::NotActive,
-                    "Work is waiting for the PC to repeat its safety checks.",
+                    "The second desktop is waiting for the PC to repeat its safety checks.",
                 )
             } else if facts.attached {
                 refuse(
                     wire::RefusalReason::AlreadyAttached,
-                    "This device is already connected to Work.",
+                    "This device is already connected to the second desktop.",
                 )
             } else {
                 SessionVerdict::Approved {
@@ -303,25 +303,25 @@ pub fn decide_session(
             }
             Phase::Active if !facts.attached => refuse(
                 wire::RefusalReason::NotPermitted,
-                "Another device controls Work.",
+                "Another device controls the second desktop.",
             ),
             Phase::Active => refuse(
                 wire::RefusalReason::AlreadyAttached,
-                "This device is already connected to Work.",
+                "This device is already connected to the second desktop.",
             ),
             _ => refuse(
                 wire::RefusalReason::NotActive,
-                "Work isn’t running on this PC.",
+                "The second desktop isn’t running on this PC.",
             ),
         },
         Watch {} => match facts.phase {
             _ if !facts.running() => refuse(
                 wire::RefusalReason::NotActive,
-                "Work isn’t running on this PC.",
+                "The second desktop isn’t running on this PC.",
             ),
             _ if facts.attached => refuse(
                 wire::RefusalReason::AlreadyAttached,
-                "This device is already connected to Work.",
+                "This device is already connected to the second desktop.",
             ),
             _ => SessionVerdict::Approved {
                 role: wire::WorkRole::Viewer,
@@ -336,14 +336,14 @@ pub fn decide_session(
             } else if facts.attached {
                 refuse(
                     wire::RefusalReason::NotPermitted,
-                    "Only the device in control can hand over Work.",
+                    "Only the device in control can hand over the second desktop.",
                 )
             } else if facts.phase != Phase::Active {
                 // Continue here is a takeover from another live controller;
                 // a detached or ended workstation is resumed or started instead.
                 refuse(
                     wire::RefusalReason::NotActive,
-                    "No other device controls Work.",
+                    "No other device controls the second desktop.",
                 )
             } else {
                 // A different paired controller with a live control grant may
@@ -362,7 +362,7 @@ pub fn decide_session(
             } else {
                 refuse(
                     wire::RefusalReason::NotActive,
-                    "This device isn’t connected to Work.",
+                    "This device isn’t connected to the second desktop.",
                 )
             }
         }
@@ -374,12 +374,12 @@ pub fn decide_session(
             } else if facts.attached {
                 refuse(
                     wire::RefusalReason::NotPermitted,
-                    "Only the device in control can end or restart Work.",
+                    "Only the device in control can end or restart the second desktop.",
                 )
             } else {
                 refuse(
                     wire::RefusalReason::NotActive,
-                    "This device isn’t connected to Work.",
+                    "This device isn’t connected to the second desktop.",
                 )
             }
         }
@@ -387,7 +387,7 @@ pub fn decide_session(
             if facts.phase != Phase::Active {
                 refuse(
                     wire::RefusalReason::NotActive,
-                    "No Work session is active on this PC.",
+                    "No second desktop session is active on this PC.",
                 )
             } else if facts.attached && facts.caller_is_controller {
                 SessionVerdict::Approved {
@@ -396,12 +396,12 @@ pub fn decide_session(
             } else if facts.attached {
                 refuse(
                     wire::RefusalReason::NotPermitted,
-                    "Only the device in control can change how Work is displayed.",
+                    "Only the device in control can change how the second desktop is displayed.",
                 )
             } else {
                 refuse(
                     wire::RefusalReason::NotActive,
-                    "This device isn’t connected to Work.",
+                    "This device isn’t connected to the second desktop.",
                 )
             }
         }
@@ -414,13 +414,13 @@ fn require_running_and(caller: &CallerGrant, facts: &Facts, control: bool) -> Re
     if control && !caller.can_control() {
         return Err(Refusal::new(
             wire::RefusalReason::NotPermitted,
-            "This device's Work grant does not allow that action.",
+            "This device's second desktop grant does not allow that action.",
         ));
     }
     if !facts.running() {
         return Err(Refusal::new(
             wire::RefusalReason::NotActive,
-            "Work isn’t running on this PC.",
+            "The second desktop isn’t running on this PC.",
         ));
     }
     Ok(())
@@ -468,7 +468,7 @@ pub fn decide_displays(
         if *expected_revision != facts.revision {
             return OpVerdict::Refused(Refusal::new(
                 wire::RefusalReason::RevisionConflict,
-                "Work changed on the PC since the last refresh.",
+                "The second desktop changed on the PC since the last refresh.",
             ));
         }
     }
@@ -525,7 +525,7 @@ pub fn decide_peripheral_class(caller: &CallerGrant, class: PeripheralClass) -> 
     if !caller.can_control() || !caller.has_peripheral(class) {
         return OpVerdict::Refused(Refusal::new(
             wire::RefusalReason::NotPermitted,
-            "This device's Work grant does not allow that peripheral class.",
+            "This device's second desktop grant does not allow that peripheral class.",
         ));
     }
     OpVerdict::Approved
@@ -564,25 +564,25 @@ pub fn decide_files(
     if facts.phase != Phase::Active {
         return OpVerdict::Refused(Refusal::new(
             wire::RefusalReason::NotActive,
-            "No Work session is active on this PC.",
+            "No second desktop session is active on this PC.",
         ));
     }
     if !facts.attached {
         return OpVerdict::Refused(Refusal::new(
             wire::RefusalReason::NotActive,
-            "This device isn’t connected to Work.",
+            "This device isn’t connected to the second desktop.",
         ));
     }
     if !facts.caller_is_controller || !caller.can_control() {
         return OpVerdict::Refused(Refusal::new(
             wire::RefusalReason::NotPermitted,
-            "Only the device in control can access Work files.",
+            "Only the device in control can access second desktop files.",
         ));
     }
     if request.generation != facts.generation {
         return OpVerdict::Refused(Refusal::new(
             wire::RefusalReason::StaleAttachment,
-            "This connection belongs to an earlier Work session.",
+            "This connection belongs to an earlier second desktop session.",
         ));
     }
     let allowed = match &request.operation {
@@ -595,7 +595,7 @@ pub fn decide_files(
     if !allowed {
         return OpVerdict::Refused(Refusal::new(
             wire::RefusalReason::NotPermitted,
-            "This device's Work file transfer grant does not allow that operation.",
+            "This device's second desktop file transfer grant does not allow that operation.",
         ));
     }
     OpVerdict::Approved
@@ -604,6 +604,7 @@ pub fn decide_files(
 /// One attached member, for the status projection.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MemberFacts {
+    pub away: bool,
     pub role: wire::WorkRole,
     pub device: String,
     pub since_unix_ms: u64,
@@ -635,6 +636,7 @@ pub fn status_with_capabilities(
         .iter()
         .find(|member| member.role == wire::WorkRole::Control)
         .map(|member| wire::MemberSummary {
+            away: member.away,
             role: member.role,
             device: member.device.clone(),
             since_unix_ms: member.since_unix_ms,
@@ -643,6 +645,7 @@ pub fn status_with_capabilities(
         .iter()
         .filter(|member| member.role != wire::WorkRole::Control)
         .map(|member| wire::MemberSummary {
+            away: member.away,
             role: member.role,
             device: member.device.clone(),
             since_unix_ms: member.since_unix_ms,
@@ -958,11 +961,13 @@ mod tests {
     fn status_projection_splits_controller_from_viewers() {
         let members = [
             MemberFacts {
+                away: false,
                 role: wire::WorkRole::Control,
                 device: "Laptop".into(),
                 since_unix_ms: 1,
             },
             MemberFacts {
+                away: false,
                 role: wire::WorkRole::Viewer,
                 device: "Tablet".into(),
                 since_unix_ms: 2,
@@ -997,7 +1002,7 @@ mod tests {
             decide_session(&attached_start, &controller, &active()),
             SessionVerdict::Refused(Refusal::new(
                 wire::RefusalReason::AlreadyAttached,
-                "This device is already connected to Work.",
+                "This device is already connected to the second desktop.",
             ))
         );
         // A viewer may watch, but not start: the role check comes first.
@@ -1434,6 +1439,7 @@ mod tests {
             window_end: true,
             match_screen: true,
             browser_code_expiry: true,
+            ..Default::default()
         };
         let projected = status_with_capabilities(&controller, &active(), &[], caps);
         assert_eq!(projected.capabilities, caps);

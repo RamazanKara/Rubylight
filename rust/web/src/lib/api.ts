@@ -4,6 +4,7 @@ import type { BeforeSignIn } from './before-sign-in';
 import { polled } from './format';
 import { hostWords, t } from './i18n';
 import type {
+  AccessDuration,
   ApiToken,
   App,
   AppsDocument,
@@ -30,6 +31,7 @@ import type {
   UsbList,
   UsbipDiagnosis,
   UsbipRepairOutcome,
+  FailedSignIn,
   WebSession,
 } from './api/types-core';
 import type {
@@ -387,6 +389,10 @@ export type TimingReport = {
 const timingPath = '/api/stream-timing';
 const timingCommand = ({stream, attachment, handle}: TimingReport, action: string) => ({stream, attachment, handle, action});
 
+function timeLimit(period?: AccessDuration) {
+  return period && period !== 'never' ? { access_duration: period } : {};
+}
+
 export const api = {
   timing: {
     list: () => get<TimingReport[]>(timingPath),
@@ -427,7 +433,7 @@ export const api = {
     async resume() {
       await refreshCsrf();
     },
-    sessions: () => get<{ status: true; sessions: WebSession[] }>('/api/auth/sessions'),
+    sessions: () => get<{ status: true; sessions: WebSession[]; failed_sign_ins?: FailedSignIn[] }>('/api/auth/sessions'),
     revokeSession: (id: string) => json<Ok>('DELETE', `/api/auth/sessions/${encodeURIComponent(id)}`),
     setPassword: (body: {
       currentUsername?: string;
@@ -447,6 +453,7 @@ export const api = {
     get<BrowseListing>(`/api/browse?path=${encodeURIComponent(path)}&type=${type}`, ACTION_TIMEOUT_MS),
   config: {
     get: () => get<Config>('/api/config'),
+    audioApps: () => get<{ apps: { id: string; name: string; file: string }[] }>('/api/config/audio-apps'),
     testMicrophone: () => post<{
       endpoint: string | null; format: string | null; peak_db: number | null;
       clipped: boolean; delay_ms: number | null; error: string | null;
@@ -540,21 +547,21 @@ export const api = {
       post<Ok>('/api/clients/pending/deny', { uniqueid, request_id }),
     update: (client: Partial<Client> & { uuid: string }) => {
       const { connected: _connected, ...rest } = client;
-      return post<Ok>('/api/clients/update', rest, ACTION_TIMEOUT_MS);
+      return post<Ok>(rest.access_duration ? '/api/clients/update/timed' : '/api/clients/update', rest, ACTION_TIMEOUT_MS);
     },
     unpair: (uuid: string) => post<Ok>('/api/clients/unpair', { uuid }, ACTION_TIMEOUT_MS),
     unpairAll: () => post<Ok>('/api/clients/unpair-all', {}, ACTION_TIMEOUT_MS),
     disconnect: (uuid: string) => post<Ok>('/api/clients/disconnect', { uuid }, ACTION_TIMEOUT_MS),
     resetNetworkHistory: (uuid: string) => post<Ok>('/api/clients/reset-network-history', { uuid }, ACTION_TIMEOUT_MS),
     /** `access` is what a Moonlight device may do once paired; WebRTC requests take none. */
-    pin: (pin: string, uniqueid?: string, name?: string, access?: PairingAccess, request_id?: string) =>
-      post<Ok>('/api/pin', { pin, uniqueid, name, access, request_id }),
-    otp: (passphrase: string, deviceName: string, access?: PairingAccess) =>
-      post<{ status: true; otp: string; ip: string; name: string }>('/api/otp', { passphrase, deviceName, access }),
+    pin: (pin: string, uniqueid?: string, name?: string, access?: PairingAccess, request_id?: string, period?: AccessDuration) =>
+      post<Ok>(period && period !== 'never' ? '/api/pin/timed' : '/api/pin', { pin, uniqueid, name, access, request_id, ...timeLimit(period) }),
+    otp: (passphrase: string, deviceName: string, access?: PairingAccess, period?: AccessDuration) =>
+      post<{ status: true; otp: string; ip: string; name: string }>(period && period !== 'never' ? '/api/otp/timed' : '/api/otp', { passphrase, deviceName, access, ...timeLimit(period) }),
     hdrProfiles: () => get<{ status: true; profiles: { filename: string }[] }>('/api/clients/hdr-profiles'),
     /** The live code with this `access` while it has a minute left, else a new one: a code keeps what it was made with. */
-    pairingQr: (address = '', access?: PairingAccess) =>
-      post<{ status: true; codes: PairingCode[]; name: string; expires_in_seconds: number }>('/api/pairing/qr', { address, access }),
+    pairingQr: (address = '', access?: PairingAccess, period?: AccessDuration) =>
+      post<{ status: true; codes: PairingCode[]; name: string; expires_in_seconds: number }>(period && period !== 'never' ? '/api/pairing/qr/timed' : '/api/pairing/qr', { address, access, ...timeLimit(period) }),
   },
   webhooks: {
     list: () => get<WebhookList>('/api/webhooks'),
@@ -654,6 +661,8 @@ export const api = {
     sessions: () => get<CoopSessions>('/api/coop/sessions'),
     /** Checks the folder Nucleus Co-op was unpacked into and keeps it; refused with the reason. Empty forgets it. */
     folder: (path: string) => post<CoopInstall>('/api/coop/folder', { path }),
+    /** Start the copies on the host. Players join separately from their devices. */
+    start: (app: string) => post<{ session: number }>('/api/coop/start', { app }, ACTION_TIMEOUT_MS),
     /** Opens Nucleus Co-op's window on the PC's screen, for adding a handler. */
     open: () => post<Record<string, never>>('/api/coop/open', {}, ACTION_TIMEOUT_MS),
     /** Closes the window `open` opened; `closed` is false when it was already gone. Never another Nucleus Co-op. */

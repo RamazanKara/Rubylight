@@ -241,6 +241,25 @@ impl App {
                     self.save_hosts();
                 }
             }
+            Command::RenameGameProfile { id, old, name } => {
+                for h in &mut self.hosts.list {
+                    h.record.rename_app_profile(id, &old, &name);
+                }
+                self.save_hosts();
+            }
+            Command::SetGameProfile { host, app, profile } => {
+                if let Some(h) = self.hosts.get_mut(host) {
+                    let chosen = self
+                        .launcher
+                        .profiles
+                        .entries
+                        .iter()
+                        .find(|p| Some(p.id) == profile);
+                    h.record
+                        .save_app_profile(&app.uuid, app.id, &app.name, chosen);
+                    self.save_hosts();
+                }
+            }
             Command::SetQuitOnLeave {
                 host,
                 uuid,
@@ -317,6 +336,10 @@ impl App {
                 let Some(pc) = self.hosts.get(host) else {
                     return;
                 };
+                if pc.info.as_ref().is_some_and(|info| info.access_ended()) {
+                    self.launcher.access_ended();
+                    return;
+                }
                 if pc.paired() && !self.hosts.renewed(host) {
                     // A start was refused as not paired before the next poll could notice: the PC is
                     // asked again, and its answer opens the pairing (`pair_added_step`).
@@ -692,6 +715,44 @@ impl App {
                         .message(tr("Could not save shortcuts"), e.to_string());
                 }
             }
+            #[cfg(target_os = "ios")]
+            Command::ImportShortcutLayout(done) => {
+                let wake = self.waker.clone();
+                crate::ios_bridge::pick_files(
+                    Some(c"json"),
+                    false,
+                    Box::new(move |picked| {
+                        use std::io::Read;
+                        let result = picked.map_err(|_| ()).and_then(|files| {
+                            let Some(path) = files.first() else {
+                                return Ok(None);
+                            };
+                            let mut text = String::new();
+                            std::fs::File::open(path)
+                                .map_err(|_| ())?
+                                .take((nightjar_policy::shortcuts::MAX_BYTES + 1) as u64)
+                                .read_to_string(&mut text)
+                                .map_err(|_| ())?;
+                            let name = path
+                                .file_stem()
+                                .and_then(|v| v.to_str())
+                                .unwrap_or_default();
+                            nightjar_policy::shortcut_panel::Layout::parse(&text, name)
+                                .map(Some)
+                                .ok_or(())
+                        });
+                        let _ = done.send(result);
+                        wake();
+                    }),
+                );
+            }
+            #[cfg(target_os = "ios")]
+            Command::ExportShortcutLayout(text) => match sdl::share_shortcut_layout(&text) {
+                Ok(()) => self.launcher.toast(tr("Shortcuts exported")),
+                Err(e) => self
+                    .launcher
+                    .message(tr("Could not export shortcuts"), e.to_string()),
+            },
             Command::ImportShortcuts | Command::ExportShortcuts => {
                 if self.shortcut_file.is_none() {
                     let export = matches!(command, Command::ExportShortcuts);
@@ -890,6 +951,39 @@ Redacted logs, oldest line first; addresses, PC names, user folders, PINs and cr
                 let ok = self.pads.test_rumble_pad(pad_key.as_deref(), feel);
                 if !ok && let Some(key) = pad_key {
                     self.launcher.pad_rumble_support.insert(key, false);
+                }
+            }
+            Command::ConnectAssistant(editor) => {
+                if self.launcher.settings.mcp_allow_requests
+                    && !editor
+                        .install_link()
+                        .is_some_and(|link| sdl::open_url(&link).is_ok())
+                {
+                    self.launcher.toast(tr(
+                        "Could not open the assistant. Check that it is installed and try again.",
+                    ));
+                }
+            }
+            Command::Player(action) => {
+                let allowed = self.streaming.as_ref().map_or_else(
+                    || {
+                        self.launcher.settings.controllers
+                            && self.launcher.settings.multi_controller
+                    },
+                    |(stream, _)| stream.can_change_players(),
+                );
+                if !allowed {
+                    return;
+                }
+                match action {
+                    ui::players::PlayerAction::Hello(id) => self.pads.say_hello(id),
+                    ui::players::PlayerAction::Change(id) => {
+                        let input = self
+                            .streaming
+                            .as_ref()
+                            .map(|(s, _)| s.session.input_handle());
+                        self.pads.change_player(id, input.as_ref());
+                    }
                 }
             }
             Command::OpenSource => {
@@ -1166,6 +1260,10 @@ Redacted logs, oldest line first; addresses, PC names, user folders, PINs and cr
             Command::RequestHeroArt { host, app, version } => {
                 self.hosts
                     .request_hero_art(host, app, &version, &self.store)
+            }
+            Command::RequestCardArt { host, app, version } => {
+                self.hosts
+                    .request_card_art(host, app, &version, &self.store)
             }
             Command::RequestAutomaticArt { host, app, version } => self
                 .hosts

@@ -120,17 +120,17 @@ These choices are assumptions, not NVIDIA measurements:
 - AV1 never gets the quarter-resolution pass: on an NVIDIA L4 (data center card, driver 621.40) it sent 35 to 46 Mbps for 20 asked on a picture with a grainy band, and did not come down over 360 pictures. One pass sent 20.0 and the full-resolution pass 20.7. FFmpeg’s `av1_nvenc` does the same without Rubylight, and the Linux host gives AV1 one pass too. On the same card, six test pictures at 1080p60 (10, 20, 50 and 80 Mbps) and 4K60 (10, 20 and 50 Mbps) compared both: the quarter-resolution pass went more than 10% over the chosen bitrate in 13 of 42 cases, up to 380% on grain, and one pass in 7, namely dark pictures at 4K (19 to 33%) and at 1080p with 10 Mbps (19%), 4K grain at 10 Mbps (44%) and fast text at 4K with 10 and 20 Mbps (277% and 109%). One pass was faster in every case, usually by 0.3 to 1.0 ms a picture. Over ten seconds of the dark picture at 4K60 and 20 Mbps, one pass did not settle (24 to 28 Mbps, one second at 50), while the quarter- and full-resolution passes stayed at 20. Fast text at 1080p60 and 10 Mbps looked worse with one pass (14.9 dB against 25.3), at 20 Mbps better (45.5 against 35.9). The full-resolution pass kept dark pictures within the bitrate at 4K and took about 6 ms a picture instead of 4, but two rows looked far worse with it (desktop at 20 Mbps, fast text at 50), so it is a choice and not the default.
 - By default, spatial AQ and quarter-res two-pass are kept for H.264 and HEVC in `balanced` and `reference` because NVIDIA recommends them for CBR and low-latency streaming, and disabled in `lowest_latency` to avoid SM/CUDA contention; their exact NVIDIA encode-time cost is not measured here.
 
-On an NVIDIA card, Linux Work on the graphics card assumes:
+On an NVIDIA card, Linux second desktop on the graphics card assumes:
 
-- EGL, GBM and Xwayland draw in Work's sandbox with the render node, `nvidiactl`, `nvidia-uvm` and the card's own node. `nvidia-modeset` stays outside; NVIDIA's container library leaves it out too, unless a container is to use a display.
+- EGL, GBM and Xwayland draw in the second desktop's sandbox with the render node, `nvidiactl`, `nvidia-uvm` and the card's own node. `nvidia-modeset` stays outside; NVIDIA's container library leaves it out too, unless a container is to use a display.
 - GBM picks a layout that NVIDIA's Vulkan and CUDA import, once the compressed ones are left out.
 - Xwayland without `linux-drm-syncobj` finishes a picture before it presents it, and a finished `GetImage` means that the whole copy before it can be read.
-- `/dev/nvidia-uvm` exists before Work starts, as nothing in the sandbox can create it.
+- `/dev/nvidia-uvm` exists before the second desktop starts, as nothing in the sandbox can create it.
 - The driver needs no more of `/sys` than the card's own folder and the processor's layout.
 - CUDA and NVENC start within the seven seconds the whole rehearsal has.
 - GLX and Vulkan programs find their driver with these nodes. The rehearsal doesn't try them.
 
-Where one of the others is wrong, the rehearsal before each start fails, and Work uses the processor for that part and says why.
+Where one of the others is wrong, the rehearsal before each start fails, and the second desktop uses the processor for that part and says why.
 
 ## Idle desktop GPU activity
 

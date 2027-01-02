@@ -508,6 +508,80 @@ async fn numbered_input_0x5554_reaches_the_game_once_and_in_order() -> Result<()
     h.finish().await
 }
 
+/// Two controllers change places as Nightjar does it ("Who is Player 1"): the host hears that nothing
+/// is held on either number before a number has its new controller, never misses both, and takes what
+/// follows under the new numbers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_controllers_change_places_without_a_held_button_or_a_gap() -> Result<()> {
+    const A: u32 = 0x1000;
+    const B: u32 = 0x2000;
+    const BOTH: u16 = 0b11;
+    const XBOX: u8 = 1;
+    const PLAYSTATION: u8 = 2;
+    let h = Harness::configured(10_000, 1, "").await?;
+    h.fixture.record_inputs.store(true, Ordering::Release);
+    let client = device(&h, u32::MAX, &[])?;
+    let (_launch, _session, stream, _recorder) = stream(&h, &client).await?;
+    let pads = || -> Vec<Input> {
+        let inputs = h.fixture.forwarded_inputs.lock().unwrap();
+        (inputs.iter())
+            .filter(|input| matches!(input, Input::Controller { .. } | Input::Arrival { .. }))
+            .cloned()
+            .collect()
+    };
+    let holds = |input: &Input, number: u16, held: u32| matches!(input, Input::Controller { id, buttons, .. } if (*id, *buttons) == (number, held));
+
+    stream.input(|q| {
+        q.send_controller_arrival(0, BOTH, XBOX, 0xFFFF, 0)?;
+        q.send_controller_arrival(1, BOTH, PLAYSTATION, 0xFFFF, 0)?;
+        q.send_controller(0, BOTH, A, 0, 0, (0, 0), (0, 0))?;
+        q.send_controller(1, BOTH, B, 0, 0, (0, 0), (0, 0))
+    })?;
+    until("both controllers hold a button", LOADED, || {
+        pads().iter().any(|input| holds(input, 1, B))
+    })
+    .await;
+    let before = pads().len();
+    stream.input(|q| {
+        for number in [1, 0] {
+            q.send_controller(number, BOTH, 0, 0, 0, (0, 0), (0, 0))?;
+        }
+        q.send_controller_arrival(1, BOTH, XBOX, 0xFFFF, 0)?;
+        q.send_controller_arrival(0, BOTH, PLAYSTATION, 0xFFFF, 0)?;
+        q.send_controller(0, BOTH, B, 0, 0, (0, 0), (0, 0))
+    })?;
+    until("the press under the new number", LOADED, || {
+        pads()[before..].iter().any(|input| holds(input, 0, B))
+    })
+    .await;
+
+    let after = pads().split_off(before);
+    let arrivals: Vec<_> = (after.iter().enumerate())
+        .filter_map(|(at, input)| match input {
+            Input::Arrival { id, kind, .. } => Some((at, (*id, *kind))),
+            _ => None,
+        })
+        .collect();
+    let kinds: Vec<_> = arrivals.iter().map(|(_, arrival)| *arrival).collect();
+    assert_eq!(kinds, [(1, XBOX), (0, PLAYSTATION)], "{after:?}");
+    for number in [0, 1] {
+        let let_go = after[..arrivals[0].0]
+            .iter()
+            .any(|input| holds(input, number, 0));
+        assert!(let_go, "{number} let go first: {after:?}");
+    }
+    let stays =
+        |input: &Input| !matches!(input, Input::Controller { active, .. } if *active != BOTH);
+    assert!(after.iter().all(stays), "{after:?}");
+
+    stream.stop();
+    until("sessions released", LOADED, || {
+        h.h.sessions.lock().unwrap().idle()
+    })
+    .await;
+    h.finish().await
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn capture_timing_headers_and_0x5510_0x5511_share_host_clock() -> Result<()> {
     let h = Harness::configured(10_000, 1, "").await?;
@@ -800,4 +874,54 @@ async fn control_messages_0x5548_0x554a_0x554b_0x554c_round_trip_over_live_enet(
     })
     .await;
     h.finish().await
+}
+
+#[test]
+fn launch_curtain_steam_progress_requires_both_peers() {
+    use nightjar_policy::http::HostCapabilities;
+    use rubylight_protocol::launch_curtain::{
+        CurtainState, Download, DownloadState, Phase, PromptKind,
+    };
+
+    let request = LaunchRequest {
+        launch_curtain: true,
+        ..Default::default()
+    };
+    let query = |version| {
+        let xml = format!("<root><LaunchCurtainVersion>{version}</LaunchCurtainVersion></root>");
+        request.query(
+            &HostCapabilities::from_server_info_xml(&xml).unwrap(),
+            false,
+        )
+    };
+    let old = query(1);
+    assert!(old.contains("&rlLaunchCurtain=1") && !old.contains("rlCurtainProgress"));
+    let new = query(2);
+    assert!(new.contains("&rlLaunchCurtain=1&rlCurtainProgress=1"));
+
+    let frame = CurtainState {
+        phase: Phase::AttentionNeeded,
+        prompt: PromptKind::Update,
+        launcher: "steam".into(),
+        download: Some(Download {
+            state: DownloadState::Paused,
+            done: 123,
+            total: 456,
+        }),
+        ..Default::default()
+    };
+    // A v1 client never opts in. A v1 host sends exactly these same bytes to the new client.
+    let v1 = frame.encode_for(false).unwrap();
+    assert_eq!(
+        &v1,
+        b"\x01\x04\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x05\x00\x00\x00\x00steam"
+    );
+    let now = Instant::now();
+    let mut curtain = nightjar_policy::launch_curtain::Curtain::new(now);
+    curtain.heard(now, CurtainState::decode(&v1).unwrap());
+    assert_eq!(curtain.view().attention.unwrap().words.en, "{} is updating");
+
+    let v2 = frame.encode_for(true).unwrap();
+    assert!(v2.starts_with(&v1));
+    assert_eq!(CurtainState::decode(&v2), Some(frame));
 }

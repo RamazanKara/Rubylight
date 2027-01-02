@@ -96,6 +96,9 @@ pub struct Wgc {
     pub(super) gpu: Device,
     pool: Direct3D11CaptureFramePool,
     pub(super) session: GraphicsCaptureSession,
+    // Only the exact Work monitor requests a count. Keep the same counter
+    // when an idle capture renews its pool.
+    work_updates: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
     pub(super) notifications: Option<(std::sync::Arc<crate::timing::Signal>, i64)>,
     staging: Option<ID3D11Texture2D>,
     pub(super) owned: GpuPool,
@@ -635,6 +638,7 @@ impl Wgc {
                 pool,
                 session,
                 notifications: None,
+                work_updates: None,
                 staging: None,
                 owned: GpuPool::default(),
                 held: None,
@@ -676,10 +680,14 @@ impl Wgc {
     }
     fn notify(&mut self, arrived: std::sync::Arc<crate::timing::Signal>) -> Result<()> {
         let wake = arrived.clone();
+        let updates = self.work_updates.clone();
         // The callback never takes the D3D11 lock or touches capture frames.
         let token = self
             .pool
             .FrameArrived(&windows::Foundation::TypedEventHandler::new(move |_, _| {
+                if let Some(count) = &updates {
+                    count.fetch_add(1, Ordering::Relaxed);
+                }
                 let _ = wake.set();
                 Ok(())
             }))?;

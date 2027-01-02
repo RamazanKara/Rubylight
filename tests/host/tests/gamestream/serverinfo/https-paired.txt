@@ -87,5 +87,6 @@ content-length: [body bytes]
 <HdrCalibrationVersion>1</HdrCalibrationVersion>
 <GamepadOverrideVersion>1</GamepadOverrideVersion>
 <WifiKeepAwakeVersion>1</WifiKeepAwakeVersion>
+<AccessNoticeVersion>1</AccessNoticeVersion>
 <GuestsChangedVersion>1</GuestsChangedVersion>
 </root>

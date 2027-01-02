@@ -43,10 +43,10 @@ impl Hold {
     pub fn message(self) -> &'static str {
         match self {
             Self::Updated => {
-                "This app was updated on the PC. End Work once, then it opens in the new version."
+                "This app was updated on the PC. End the second desktop once, then it opens in the new version."
             }
             Self::Missing => {
-                "This app is no longer installed on the PC, or an update changed it so that Work can't open it."
+                "This app is no longer installed on the PC, or an update changed it so that the second desktop can't open it."
             }
             Self::OpenAtPc => {
                 "This app is also open at the PC, and both copies use the same data. Open it again to start it here anyway."
@@ -55,7 +55,7 @@ impl Hold {
                 "This app closed again at once. It is also open at the PC, and some apps allow only one copy. Close it there, then open it here."
             }
             Self::OnlyStartsAnother => {
-                "This app closed again without showing a window. It probably only starts another program, which Work can't show. End Work to try it again."
+                "This app closed again without showing a window. It probably only starts another program, which the second desktop can't show. End the second desktop to try it again."
             }
         }
     }

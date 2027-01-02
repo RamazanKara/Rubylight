@@ -813,6 +813,9 @@ fn poll_peer(
         tell_client_stopping(h, host, peer_id, p, &s);
         return false;
     }
+    if poll_feedback {
+        super::access::send(host, peer_id, p, &s, false);
+    }
     // Tag control UDP traffic for voice priority (DSCP 56 / WMM VO) when the client
     // requested QoS, matching audio so input ACKs and pings stay ahead of video bursts.
     // Translate through `roaming.wire_of` so post-roam addresses get tagged too.

@@ -182,7 +182,7 @@ impl Injector {
             absolute_at: None,
             enumerate,
         };
-        injector.resolve_rect(true);
+        injector.resolve_rect();
         Ok(injector)
     }
 
@@ -205,6 +205,7 @@ impl Injector {
     }
 
     pub fn flush_suspended(&mut self) -> Result<()> {
+        self.discard_positions();
         Dispatch(self).flush_suspended()
     }
 
@@ -224,6 +225,10 @@ impl Injector {
         self.input.set_feedback_waker(waker)
     }
 
+    pub fn set_forward_rumble(&mut self, forward_rumble: bool) {
+        self.input.set_forward_rumble(forward_rumble)
+    }
+
     pub fn feedback_allowed(&self, kind: u16) -> bool {
         self.input.feedback_allowed(kind)
     }
@@ -237,14 +242,17 @@ impl Injector {
     }
 
     pub fn release_mouse(&mut self) {
+        self.finish_unmapped();
         Dispatch(self).release_mouse()
     }
 
     pub fn release_keyboard_mouse(&mut self) {
+        self.discard_positions();
         Dispatch(self).release_keyboard_mouse()
     }
 
     pub fn release_all(&mut self) {
+        self.discard_positions();
         Dispatch(self).release_all()
     }
     /// Nothing waits here: input is injected as it comes.
@@ -253,13 +261,13 @@ impl Injector {
     }
 
     pub fn apply(&mut self, e: &Event) -> Result<()> {
-        self.settle_lookup();
-        Dispatch(self).apply(e)
+        self.apply_all(std::slice::from_ref(e))
+            .pop()
+            .map_or(Ok(()), Err)
     }
 
     pub fn apply_all(&mut self, events: &[Event]) -> Vec<anyhow::Error> {
-        self.settle_lookup();
-        Dispatch(self).apply_all(events)
+        self.apply_positions(events)
     }
 
     pub fn next_due(&self) -> Option<Instant> {
@@ -267,6 +275,7 @@ impl Injector {
     }
 
     pub fn due(&mut self) -> Result<()> {
+        self.settle_lookup();
         Dispatch(self).due()
     }
 

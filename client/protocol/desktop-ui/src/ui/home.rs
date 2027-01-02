@@ -9,15 +9,18 @@ use egui::TextureHandle;
 
 mod hero;
 mod shelves;
+mod strip;
 pub mod tip;
 pub mod tip_flow;
 mod walk;
+mod yours;
 #[cfg(test)]
 pub(super) use hero::placed;
 pub(super) use hero::{Follow, Known, MainAction, game_lines, live_running, unix_now};
 use shelves::Heading;
 pub(super) use shelves::cover_width;
-pub(super) use walk::Walk;
+use strip::items::Items;
+pub(super) use walk::{HeroActions, Walk};
 
 /// How many games Recently played holds.
 const RECENTS: usize = 12;
@@ -80,11 +83,14 @@ impl HomeData {
             RECENTS,
         );
         // A stage may turn to the game the player is at.
-        let followed = launcher
-            .follow
-            .shown
-            .clone()
-            .filter(|game| library.shown_entry_for(game.host, game.app).is_some());
+        let followed = launcher.follow.shown.clone().filter(|game| {
+            library.shown_entry_for(game.host, game.app).is_some()
+                || launcher.art_is_page()
+                    && slices
+                        .playing
+                        .iter()
+                        .any(|p| p.host == game.host && p.app_id == game.app)
+        });
         let hero = followed.or_else(|| Self::to_continue(&slices, entries));
         Self {
             library,
@@ -126,6 +132,9 @@ impl HomeData {
             })
     }
 }
+
+/// The favourites that have their star in all games, by the key of the game.
+type Stars<'a> = std::collections::HashMap<&'a str, &'a crate::config::Favourite>;
 
 /// Memoized Home shelf projection keyed on library generation, view settings, and recents.
 struct CachedHomeRow {
@@ -369,6 +378,13 @@ impl Launcher {
         }
         let more_below = self.tip_card(ui, view, commands);
         let cards = cards..=ui.cursor().top();
+        let taken = cards.end() - cards.start();
+        if self.art_is_page() && (taken - self.walk.cards).abs() > 0.5 {
+            // The stage leaves them their place from its next picture on.
+            ui.ctx()
+                .request_discard("the cards under the stage changed their height");
+        }
+        self.walk.cards = taken;
         let on_card = ["pairing-banner", "setup-card-dismiss"]
             .into_iter()
             .chain(tip::KEYS)
@@ -388,10 +404,7 @@ impl Launcher {
     fn below_stage(&mut self, ui: &Ui, next: Option<String>) {
         // Under a line at the foot are the destinations.
         let docked = frame::dock(ui.ctx()) > 0.0;
-        let on_stage = !docked
-            && ["hero-play", "hero-retry", "hero-options"]
-                .iter()
-                .any(|id| ui.memory(|m| m.has_focus(Id::unique(id))));
+        let on_stage = !docked && HeroActions::focused(ui.ctx()).is_some();
         if (on_stage || std::mem::take(&mut self.leaves_card))
             && next.is_some()
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::ArrowDown))
@@ -434,10 +447,35 @@ impl Launcher {
             group,
         );
         let combine = recipe.contains(&Row::Yours);
+        // A shelf has one focus key. Keep its first occurrence, in the file's order.
+        let original = [Row::Recent, Row::Favourites, Row::Stores];
+        let mut order = [Row::Stores; 6];
+        let mut len = 0;
+        for &kind in recipe {
+            if !order[..len].contains(&kind) {
+                order[len] = kind;
+                len += 1;
+            }
+        }
+        let order = if len == 0 {
+            &original[..]
+        } else {
+            &order[..len]
+        };
         let rows = &home_rows.rows;
         let loading = library_loading(self, view);
         // Keep the original PC for each recent, even if another PC has the same game.
         let entry_for = |host: u64, app: u32| library.shown_entry_for(host, app);
+        self.walk.over = self.over_row(&ctx, data);
+        if self.art_is_page() {
+            self.art_page_rows(ui, view, sources, data, &home_rows, first, commands);
+            return;
+        }
+        let mut starred: Vec<_> = slices
+            .starred
+            .iter()
+            .map(|item| CoverItem::starred(item, library))
+            .collect();
         let mut recent: Vec<CoverItem<'_>> = slices
             .playing
             .iter()
@@ -470,51 +508,25 @@ impl Launcher {
                 }
             })
             .collect();
-        let mut starred: Vec<CoverItem<'_>> = slices
-            .starred
-            .iter()
-            .map(|item| {
-                let key = favourite_key(item);
-                let entry = entry_for(item.host, item.app_id);
-                CoverItem {
-                    host: item.host,
-                    app: item.app_id,
-                    title: &item.title,
-                    entry,
-                    this_copy: true,
-                    badge: entry.map_or(Badge::None, badge_of),
-                    game: entry.map_or_else(|| key.clone(), |e| e.key.clone()),
-                    key,
-                    star: Some(&item.favourite),
-                }
-            })
-            .collect();
-        if combine && !recipe.contains(&Row::Favourites) {
-            for item in starred.drain(..) {
-                if !recent.iter().any(|r| r.game == item.game) {
-                    recent.push(item);
-                }
-            }
+        let mut stars = Stars::new();
+        if combine {
+            // They have no row of their own: their stars say which they are.
+            stars.extend(
+                starred
+                    .iter()
+                    .filter_map(|item| Some((item.entry?.key.as_str(), item.star?))),
+            );
+            let played = |item: &CoverItem<'_>| {
+                let entry = item.entry?;
+                console::last_played(entry, sources, &self.recents)
+            };
+            recent = yours::one_row(recent, std::mem::take(&mut starred), played);
+            self.keep_row_focus(ui, &mut recent);
         }
         let first_library = || {
             let row = rows.first()?;
             let entry = &entries[*row.game_indices.first()?];
             Some(format!("{}:game:{}", row.key, entry.key))
-        };
-        // A shelf has one focus key. Keep its first occurrence, in the file's order.
-        let original = [Row::Recent, Row::Favourites, Row::Stores];
-        let mut order = [Row::Stores; 6];
-        let mut len = 0;
-        for &kind in recipe {
-            if !order[..len].contains(&kind) {
-                order[len] = kind;
-                len += 1;
-            }
-        }
-        let order = if len == 0 {
-            &original[..]
-        } else {
-            &order[..len]
         };
         let next = order.iter().find_map(|kind| match kind {
             Row::Recent | Row::Yours => recent.first().map(|item| item.key.clone()),
@@ -565,6 +577,7 @@ impl Launcher {
                             sources,
                             entries,
                             row,
+                            &stars,
                             !view_placed,
                             gap,
                             first,
@@ -588,7 +601,16 @@ impl Launcher {
                 view: self.plugins.look.is_some() && !view_placed,
             };
             view_placed |= heading.view;
-            self.shelf(ui, view, sources, heading, items, gap, first, commands);
+            self.shelf(
+                ui,
+                view,
+                sources,
+                heading,
+                Items::Shelf(items),
+                gap,
+                first,
+                commands,
+            );
             gap = below;
         }
         if entries.is_empty() && loading {
@@ -644,7 +666,7 @@ impl Launcher {
         view: &View<'_>,
         sources: &[Source<'_>],
         heading: Heading<'_>,
-        items: &[CoverItem<'_>],
+        items: Items<'_>,
         gap: f32,
         first: &mut bool,
         commands: &mut Vec<Command>,
@@ -652,11 +674,19 @@ impl Launcher {
         let before = self.focused_key.clone();
         let id = Id::unique(("shelf", heading.key));
         let (name, leads) = (heading.key, self.leads());
+        let under_stage = leads && self.walk.staged;
         self.walk_heading(ui, name, heading.view, leads);
-        self.shelf_heading(ui, heading, gap);
+        let named = !heading.name.is_empty();
+        let (strip, ordinary) = match &items {
+            Items::Shelf(games) => (None, *games),
+            Items::Strip(..) => (self.strip(ui.ctx()), &[][..]),
+        };
+        if named {
+            self.shelf_heading(ui, heading, gap);
+        }
         let list = self.plugins.look.is_some()
             && self.home_layout() == HomeLayout::List
-            && items.first().is_some_and(|item| item.star.is_some());
+            && name == "favourites";
         let line = walk::Line {
             heading: name,
             leads,
@@ -667,18 +697,33 @@ impl Launcher {
                 items.len()
             },
         };
-        self.walk_games(ui, &line, |n| items[n].key.clone());
-        let top = ui.cursor().top() - shelves::HEAD_H;
-        let width = self.shelf_cover(ui.ctx());
-        let caption = Caption::for_row(items.iter().map(|item| item.badge), width);
-        let size = vec2(width, cover_height(width) + caption.height());
+        let lines = match strip {
+            Some(strip) if !named => usize::from(strip.lines.max(1)),
+            _ => 1,
+        };
+        self.walk_games(
+            ui,
+            &line,
+            lines,
+            |key| items.position(key),
+            |n| items.key(n).to_owned(),
+        );
+        let top = ui.cursor().top() - if named { shelves::HEAD_H } else { 0.0 };
+        let (width, caption) = match strip.filter(|_| !list) {
+            Some(strip) => (strip.cover, Caption::NONE),
+            None => {
+                let width = self.shelf_cover(ui.ctx());
+                let caption = Caption::for_row(ordinary.iter().map(|item| item.badge), width);
+                (width, caption)
+            }
+        };
         let wants_first = std::mem::take(first);
         let mut pinned = Vec::new();
         for key in [&self.restore_key, &self.walk.sent, &self.focused_key]
             .into_iter()
             .flatten()
         {
-            push_pinned_row(&mut pinned, items.iter().position(|item| item.key == *key));
+            push_pinned_row(&mut pinned, items.position(key));
         }
         let mut unstarred = None;
         if list {
@@ -697,7 +742,7 @@ impl Launcher {
                     |ui, line| {
                         let was = self.focused_key.clone();
                         list_pair(ui, grid, grid.row(line, items.len()), |ui, n| {
-                            let line = items[n]
+                            let line = ordinary[n]
                                 .entry
                                 .map(|e| {
                                     let played = console::last_played(e, sources, &self.recents);
@@ -707,7 +752,7 @@ impl Launcher {
                             if self.game_card(
                                 ui,
                                 view,
-                                &items[n],
+                                &ordinary[n],
                                 caption,
                                 grid.width,
                                 Some(&line),
@@ -722,30 +767,43 @@ impl Launcher {
                 );
             });
         } else {
-            let gap = self.shelf_gap(ui, width);
-            let (row, whole) =
-                shelves::row_of_covers(ui, id, items.len(), size, gap, &pinned, |ui, n| {
+            let gap = if strip.is_some() {
+                shelves::gap()
+            } else {
+                self.shelf_gap(ui, width)
+            };
+            let (row, whole) = shelves::row_of_covers(
+                ui,
+                id,
+                (items.len(), lines),
+                (width, caption),
+                gap,
+                &pinned,
+                |ui, n| {
                     let takes = wants_first && n == 0;
-                    if self.game_cover(ui, view, &items[n], caption, width, takes, commands) {
+                    if items.draw(n, |item| {
+                        self.game_cover(ui, view, item, caption, width, takes, commands)
+                    }) {
                         unstarred = Some(n);
                     }
-                });
+                },
+            );
             // A finger moves a shelf, not the focus: the game it brings to the start of the row is the one it is at.
             let swiped = id.with("whole");
             let last = ui.data_mut(|d| std::mem::replace(d.get_temp_mut_or(swiped, whole), whole));
             if last != whole && self.stage_follows() && safe_area::is_touch_device(ui.ctx()) {
-                self.follow.swiped = items.get(whole).map(|item| item.key.clone());
+                self.follow.swiped = (whole < items.len()).then(|| items.key(whole).to_owned());
                 ui.ctx().request_repaint();
             }
-            self.follow_shelf(ui, before.as_deref(), row.with_min_y(top));
+            self.follow_shelf(ui, before.as_deref(), row.with_min_y(top), under_stage);
         }
-        // The focus moves to the next favourite (else the one before), not back to the top.
-        if let Some(n) = unstarred {
+        // The focus moves to the next favourite (else the one before), not back to the top. In Your games the card may stay.
+        if let Some(n) = unstarred.filter(|_| name == "favourites") {
             self.restore_key =
-                console::neighbour(items.len(), n).map(|near| items[near].key.clone());
+                console::neighbour(items.len(), n).map(|near| items.key(near).to_owned());
             self.focus_screen = true;
         }
-        frame::ends_in_names(ui.ctx(), !list);
+        frame::ends_in_names(ui.ctx(), !list && strip.is_none());
     }
 
     /// A part of the library: a shelf, or with the player's own layout a grid or a list of all of it.
@@ -757,6 +815,7 @@ impl Launcher {
         sources: &[Source<'_>],
         entries: &[console::Entry],
         row: &CachedHomeRow,
+        stars: &Stars<'_>,
         leads: bool,
         gap: f32,
         first: &mut bool,
@@ -791,9 +850,21 @@ impl Launcher {
         let games = || row.game_indices.iter().map(move |&idx| &entries[idx]);
         if self.home_layout() == HomeLayout::Rows {
             let items: Vec<CoverItem<'_>> = games()
-                .map(|entry| CoverItem::of(entry, format!("{}:game:{}", row.key, entry.key)))
+                .map(|entry| CoverItem {
+                    star: stars.get(entry.key.as_str()).copied(),
+                    ..CoverItem::of(entry, format!("{}:game:{}", row.key, entry.key))
+                })
                 .collect();
-            self.shelf(ui, view, sources, heading, &items, gap, first, commands);
+            self.shelf(
+                ui,
+                view,
+                sources,
+                heading,
+                Items::Shelf(&items),
+                gap,
+                first,
+                commands,
+            );
             return;
         }
         let before = self.focused_key.clone();
@@ -813,7 +884,11 @@ impl Launcher {
             count,
             columns: grid.columns,
         };
-        self.walk_games(ui, &line, |n| {
+        let position = |key: &str| {
+            let game = key.strip_prefix(row.key.as_str())?.strip_prefix(":game:")?;
+            games().position(|entry| entry.key == game)
+        };
+        self.walk_games(ui, &line, 1, position, |n| {
             format!("{}:game:{}", row.key, entries[row.game_indices[n]].key)
         });
         let caption = |line: usize| {
@@ -837,13 +912,7 @@ impl Launcher {
             .into_iter()
             .flatten()
         {
-            if let Some(key) = wanted
-                .strip_prefix(row.key.as_str())
-                .and_then(|rest| rest.strip_prefix(":game:"))
-            {
-                let at = games().position(|entry| entry.key == key);
-                push_pinned_row(&mut pinned, at.map(|at| at / grid.columns));
-            }
+            push_pinned_row(&mut pinned, position(wanted).map(|at| at / grid.columns));
         }
         let now = hero::unix_now();
         ui.push_id(&row.key, |ui| {
@@ -875,7 +944,10 @@ impl Launcher {
                     for (n, &idx) in shown.iter().enumerate() {
                         let entry = &entries[idx];
                         let key = format!("{}:game:{}", row.key, entry.key);
-                        let item = CoverItem::of(entry, key);
+                        let item = CoverItem {
+                            star: stars.get(entry.key.as_str()).copied(),
+                            ..CoverItem::of(entry, key)
+                        };
                         let takes = wants_first && line == 0 && n == 0;
                         let width = grid.width;
                         self.game_cover(ui, view, &item, caption, width, takes, commands);
@@ -915,26 +987,56 @@ impl Launcher {
         first: bool,
         commands: &mut Vec<Command>,
     ) -> bool {
-        // Every tile, including a wide one, always uses its own small cover.
+        // Every tile uses a small picture of its own: its cover, a wide one its wide art where the game has some.
         // Focusing a game only loads a large picture for the stage.
-        let cover = item.cover(view.hosts);
-        let art = cover.and_then(|c| shown_cover_art(view, c.host, c.app, true));
-        let (host, app) = cover.map_or((item.host, item.app), |c| (c.host, c.app));
-        let id = Id::unique(("cover-in", host, app));
-        let (key, badge) = (&item.key, item.badge);
         let list = words.is_some();
+        let offered = view.hosts.art_offered();
+        let pc = view.hosts.get(item.host).filter(|_| !list && wide_cards());
+        let (wide, request) = pc
+            .map(|pc| pc.card_picture(item.app as i32, offered))
+            .unwrap_or_default();
+        let cover = item.cover(view.hosts).filter(|_| wide.is_none());
+        let art = wide.or_else(|| shown_cover_art(view, cover?.host, cover?.app, true));
+        let (host, app) = cover.map_or((item.host, item.app), |c| (c.host, c.app));
+        let kind = if wide.is_some() {
+            "card-in"
+        } else {
+            "cover-in"
+        };
+        let id = Id::unique((kind, host, app));
+        let (key, badge) = (&item.key, item.badge);
         let response = if let Some(line) = words {
             list_row(ui, key, id, item.title, line, art, badge)
         } else {
-            poster(ui, key, id, item.title, art, badge, caption, width)
+            let starred = item.star.is_some() && !item.key.starts_with("favourite:");
+            poster(ui, key, id, item.title, art, badge, starred, caption, width)
         };
         if ui.is_rect_visible(response.rect) {
-            let own = cover.is_some_and(|c| c.own);
-            request_listed_cover(ui, view, host, app, own, commands);
+            if pc.is_some() {
+                crate::hosts_model::card_shown(ui.ctx(), width);
+            }
+            if wide.is_none() {
+                let own = cover.is_some_and(|c| c.own);
+                request_listed_cover(ui, view, host, app, own, commands);
+            }
+            if let Some(version) = request {
+                commands.push(Command::RequestCardArt {
+                    host: item.host,
+                    app: item.app as i32,
+                    version: version.to_owned(),
+                });
+            }
         }
         self.focus_card(&response, &item.key, &item.game, first);
         self.follow(&response, &item.key, item.host, item.app, item.title);
-        let image = Rect::from_min_size(response.rect.min, vec2(width, cover_height(width)));
+        let image = Rect::from_min_size(response.rect.min, vec2(width, caption.cover(width)));
+        if caption.lines == 0 && !list && !response.has_focus() && self.is_named(item) {
+            let r = f32::from(crate::theme::plugin::active().map_or(0, |look| look.shape.cover));
+            let mut ring = Vec::new();
+            let ink = *ON_SURFACE;
+            glass::rim(&mut ring, ui.ctx(), image, r, 2.0, &|_| ink);
+            ui.painter().extend(ring);
+        }
         let dots = if list {
             None
         } else {
@@ -1022,11 +1124,27 @@ pub(super) struct CoverItem<'a> {
     pub key: String,
     /// The game it is, on every shelf the same: the focus moves on when Hide takes it.
     pub game: String,
-    /// The favourite it stands for on the favourites' shelf, where Delete takes the star off.
+    /// The favourite it stands for on the favourites' shelf and in Your games, where Delete takes the star off.
     pub star: Option<&'a crate::config::Favourite>,
 }
 
 impl<'a> CoverItem<'a> {
+    fn starred(item: &'a console::Starred, library: &'a console::Merged) -> Self {
+        let key = favourite_key(item);
+        let entry = library.shown_entry_for(item.host, item.app_id);
+        CoverItem {
+            host: item.host,
+            app: item.app_id,
+            title: &item.title,
+            entry,
+            this_copy: true,
+            badge: entry.map_or(Badge::None, badge_of),
+            game: entry.map_or_else(|| key.clone(), |e| e.key.clone()),
+            key,
+            star: Some(&item.favourite),
+        }
+    }
+
     pub(super) fn of(entry: &'a console::Entry, key: String) -> Self {
         let best = entry.best();
         Self {

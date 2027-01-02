@@ -32,7 +32,7 @@ const TITLES: Record<string, string> = {
   '/': 'Home',
   '/library': 'Games',
   '/library/import': 'Add games',
-  '/workstations': 'Work',
+  '/workstations': 'Second desktop',
   '/devices': 'Devices',
   '/settings': 'Settings',
   '/logs': 'Logs',

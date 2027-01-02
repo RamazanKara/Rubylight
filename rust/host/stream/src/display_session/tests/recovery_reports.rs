@@ -429,6 +429,10 @@ fn a_monitor_left_on_after_repeated_returns_says_so_on_the_card() {
     let second = Arc::new(Warnings::default());
     report.attach(second.clone());
     assert_eq!(codes(&second), ["display_kept_on"]);
+    #[cfg(target_os = "macos")]
+    assert!(!second.snapshot()[0].message.contains("Windows"));
+    report.set_kept_on(false);
+    assert!(codes(&second).is_empty());
 }
 
 #[test]

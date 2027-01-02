@@ -205,8 +205,16 @@ impl InputDesk<'_> {
             dispatch::release_input(self.h, p, true);
         }
         let sends = super::haptics::collect(self.h, p, s, true, suspended, true);
-        for (kind, data) in sends.messages.into_iter().chain(sends.waveforms) {
-            emit(kind, &data)
+        for (kind, data) in sends.messages {
+            emit(kind, &data);
+        }
+        for (kind, data) in sends.waveforms {
+            emit(kind, &data);
+            if kind == rubylight_wire::haptics::PACKET_TYPE
+                && let Some((id, _, samples)) = rubylight_wire::haptics::parse_pcm(&data)
+            {
+                p.rumble.note_waveform(id, samples, "waveform sent");
+            }
         }
         #[cfg(any(test, feature = "test-support"))]
         if let Some(f) = self.h.reconnect_fixture() {

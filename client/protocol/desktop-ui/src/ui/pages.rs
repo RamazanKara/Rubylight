@@ -34,7 +34,7 @@ impl Launcher {
         let selected = if self.controller_key.is_empty() {
             tr("Choose a controller")
         } else {
-            &self.controller_mapping.name
+            nightjar_policy::controller::player_order::short_name(&self.controller_mapping.name)
         };
         let players = nightjar_policy::controllers::Controllers::from_saved(
             self.settings.controllers,
@@ -739,6 +739,17 @@ impl Launcher {
                     .color(ERROR),
                 );
             }
+            if coop.available {
+                ui.label(
+                    RichText::new(format!(
+                        "{} {}",
+                        tr("The first device to join is Player 1."),
+                        tr("Use the first controller on this device. Keyboard and mouse stay on the PC."),
+                    ))
+                    .font(regular(text::CAPTION))
+                    .color(ON_SURFACE_VARIANT),
+                );
+            }
             if coop.available && coop.sessions.is_empty() {
                 ui.label(RichText::new(tr("No co-op session is running. Start one with “<game> (Co-op)” in the library.")).color(ON_SURFACE_VARIANT));
             }
@@ -794,13 +805,6 @@ impl Launcher {
                     );
                 }
             }
-            ui.label(
-                RichText::new(tr(
-                    "Co-op streams take controllers only: keyboard and mouse stay on the PC.",
-                ))
-                .font(regular(text::CAPTION))
-                .color(ON_SURFACE_VARIANT),
-            );
         }
         self.focus_instead(
             &refresh_button,

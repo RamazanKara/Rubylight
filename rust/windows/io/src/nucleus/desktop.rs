@@ -796,6 +796,55 @@ impl Desktop for Win32 {
         }
         bail!("UI Automation is unavailable, so the co-op helper's buttons can't be found")
     }
+    fn foreground(&mut self) -> Option<(u64, u32)> {
+        // SAFETY: a plain handle, checked for closure by owner.
+        let id = unsafe { GetForegroundWindow().0 as usize as u64 };
+        self.owner(id).ok().map(|pid| (id, pid))
+    }
+    fn parked(&mut self, game: (u64, u32), monitors: &[Rect]) -> bool {
+        let handle = hwnd(game.0);
+        let mut rect = RECT::default();
+        // SAFETY: the handle is rechecked at activation. A window that
+        // closed during the move cannot supply a rectangle.
+        unsafe {
+            IsWindowVisible(handle).as_bool()
+                && GetWindowRect(handle, &mut rect).is_ok()
+                && !butterpollo_session::nucleus::window::on_monitor(rect_of(rect), monitors)
+        }
+    }
+    fn return_focus(&mut self, game: (u64, u32), previous: Option<(u64, u32)>) {
+        // SAFETY: the foreground, owner and visibility can change since
+        // enumeration. Never restore a minimised app or raise a replacement.
+        unsafe {
+            let app = previous
+                .filter(|&(id, pid)| self.owner(id).ok() == Some(pid))
+                .filter(|&(id, _)| pressable(hwnd(id)) && !IsIconic(hwnd(id)).as_bool());
+            let target = app
+                .map(|(id, _)| hwnd(id))
+                .unwrap_or_else(|| GetShellWindow());
+            if !target.is_invalid() && self.foreground() == Some(game) {
+                let mut restored = SetForegroundWindow(target).as_bool();
+                // A background worker may lack foreground rights. Use the
+                // same quiet raise as the foreground fallback, once, only
+                // while this parked game still owns the keyboard.
+                if !restored
+                    && let Some((id, pid)) = app
+                    && pressable(target)
+                    && !IsHungAppWindow(target).as_bool()
+                    && self.owner(id).ok() == Some(pid)
+                    && !IsIconic(target).as_bool()
+                    && self.foreground() == Some(game)
+                {
+                    restored = self.to_front(id);
+                }
+                tracing::debug!(
+                    window = game.0,
+                    restored,
+                    "Co-op game took the foreground beside the desktop"
+                );
+            }
+        }
+    }
     fn to_front(&mut self, window: u64) -> bool {
         crate::lossless::to_front_quietly(hwnd(window))
     }

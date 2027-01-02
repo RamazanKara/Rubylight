@@ -89,8 +89,8 @@
   {#if (can.handoff && controller) || can.restartWorkstation || can.endWorkstation}
     <div class="group">
       {#if can.handoff && controller}{@render row('devices', 'Hand off control', bar.onhandoff, { fact: 'Another device continues' })}{/if}
-      {#if can.restartWorkstation}{@render row('refresh', 'Restart Work', bar.onrestart)}{/if}
-      {#if can.endWorkstation}{@render row('power', 'End Work', bar.onend, { danger: true })}{/if}
+      {#if can.restartWorkstation}{@render row('refresh', 'Restart second desktop', bar.onrestart)}{/if}
+      {#if can.endWorkstation}{@render row('power', 'End second desktop', bar.onend, { danger: true })}{/if}
     </div>
   {/if}
 </div>

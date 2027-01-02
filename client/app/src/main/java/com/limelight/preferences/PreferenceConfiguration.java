@@ -308,6 +308,7 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     /** During calls: a call in another app leaves the sound and the microphone on. A phone call always pauses them. */
     public boolean keepPlayingDuringCalls;
     public boolean dualScreen;
+    public boolean darkenSecondScreen;
     public String secondScreenResolution = SECOND_SCREEN_NATIVE;
     public boolean audioPassthrough;
     /** One Dolby codec bit, or zero for Automatic. */
@@ -685,7 +686,14 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
                                                           String appUuid, String stableId, int appId,
                                                           StreamLayers.Network network, StreamScreen screen,
                                                           String startProfile) {
-        return PreferenceReader.readLayered(context, hostUuid, caps, appUuid, stableId, appId, network, screen, startProfile);
+        return readPreferences(context, hostUuid, caps, appUuid, stableId, appId, null, network, screen, startProfile);
+    }
+
+    public static PreferenceConfiguration readPreferences(Context context, String hostUuid, HostCapabilities caps,
+                                                          String appUuid, String stableId, int appId, String title,
+                                                          StreamLayers.Network network, StreamScreen screen,
+                                                          String startProfile) {
+        return PreferenceReader.readLayered(context, hostUuid, caps, appUuid, stableId, appId, title, network, screen, startProfile);
     }
 
     /** The codec for all PCs, or the device's own choice when that is PyroWave too. */

@@ -92,11 +92,11 @@ export const settings: Setting[] = [
   {
     key: 'background_mode',
     label: 'Background game mode',
-    description: 'How a game plays for a device while someone else uses this PC. Work runs it in a Windows session of its own once set up; Co-op helper plays the games it supports.',
-    details: 'Applies to the next background launch. Work needs Games in the background in its setup. Co-op games always use the helper. Background gaming grants no access to the Work desktop.',
+    description: 'How a game plays for a device while someone else uses this PC. Second desktop runs it in a Windows session of its own once set up; Co-op helper plays the games it supports.',
+    details: 'Applies to the next background launch. Second desktop needs Games in the background in its setup. Co-op games always use the helper. Background gaming grants no access to the second desktop.',
     category: 'library',
     group: 'Play together',
-    control: { kind: 'select', options: [{ value: 'workstation', label: 'Work' }, { value: 'coop_helper', label: 'Co-op helper' }] },
+    control: { kind: 'select', options: [{ value: 'workstation', label: 'Second desktop' }, { value: 'coop_helper', label: 'Co-op helper' }] },
     default: 'workstation',
   },
   {

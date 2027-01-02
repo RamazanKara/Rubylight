@@ -2,6 +2,7 @@
   import { linuxHost } from '../../lib/platform';
   import Button from '../Button.svelte';
   import StatusPill from '../StatusPill.svelte';
+  import ObstacleList from './ObstacleList.svelte';
   import WorkCheck from './WorkCheck.svelte';
   import {
     isOptionalWorkstationCheck,
@@ -11,8 +12,10 @@
     setupStateLabel,
     setupStatePill,
     summarizeChecks,
+    type WorkstationAsking,
     type WorkstationCapabilities,
     type WorkstationCheck,
+    type WorkstationObstacle,
     type WorkstationRepairAction,
     type WorkstationSetupState,
   } from '../../lib/workstations';
@@ -23,26 +26,43 @@
     enabled = false,
     setupState,
     setupMessage,
+    asking,
     stale = false,
     repair = null,
     repairing = false,
     disabled = false,
     listed = true,
+    obstacles,
+    onePress,
     onrepair,
+    onsetup,
   }: {
     checks: WorkstationCheck[];
     capabilities?: WorkstationCapabilities;
     enabled?: boolean;
     setupState?: WorkstationSetupState;
     setupMessage?: string;
+    /** Where the question for the Windows password stands. */
+    asking?: WorkstationAsking;
     stale?: boolean;
     repair?: WorkstationRepairAction | null;
     repairing?: boolean;
     disabled?: boolean;
     /** List the checks here; the open setup lists them itself. */
     listed?: boolean;
+    /** Everything in the way at once. An earlier host sends none and has only its checks. */
+    obstacles?: WorkstationObstacle[];
+    /** One yes to everything in that list that Rubylight changes by itself. */
+    onePress?: WorkstationRepairAction;
     onrepair?: (action: WorkstationRepairAction) => void;
+    onsetup?: () => void;
   } = $props();
+
+  const inTheWay = $derived(obstacles?.filter((one) => one.blocks).length ?? 0);
+  // Nothing is broken then: Windows only wants to hear the password.
+  const onlyPassword = $derived(
+    setupState === 'blocked' && inTheWay === 1 && Boolean(obstacles?.some((one) => one.id === 'password')),
+  );
 
   // Keep the host's explanation intact. Platform and sign-in restrictions
   // come first, then a failed encoder with a direct route to its settings.
@@ -57,7 +77,7 @@
   const waits = (check: WorkstationCheck) =>
     check.state === 'pending' && setupState !== undefined && (setupState !== 'ready' || isOptionalCheck(check));
   const first = $derived(
-    stale
+    stale || obstacles
       ? undefined
       : blocked.find((check) => check.id === 'windows' || check.id === 'console') ??
           blocked.find((check) => check.id === 'encoder') ??
@@ -73,7 +93,7 @@
   );
   const requiredPendingCount = $derived(Math.max(0, summary.pending - optionalPendingCount - gameCheckCount));
   const pendingCount = $derived.by(() => {
-    if (setupState === 'unconfigured') return `${requiredPendingCount} checked when you turn on Work`;
+    if (setupState === 'unconfigured') return `${requiredPendingCount} checked when you turn on the second desktop`;
     if (isTransitionalSetupState(setupState)) return `${requiredPendingCount} being checked`;
     return `${requiredPendingCount} not confirmed yet`;
   });
@@ -95,40 +115,52 @@
   );
 
   const heading = $derived.by(() => {
-    if (stale) return 'Work status is out of date';
-    if (setupState === 'checking') return 'Checking Work isolation…';
-    if (setupState === 'starting') return 'Starting Work…';
-    if (setupState === 'repairing') return 'Applying Work repair…';
-    if (setupState === 'needs_sign_out') return 'Sign out and back in to finish setup';
+    if (stale) return 'Second desktop status is out of date';
+    if (asking === 'button') return 'Press the button on the PC’s screen';
+    if (asking === 'windows') return 'Type your password into the window from Windows';
+    if (asking === 'again') return 'Windows did not accept that password';
+    if (asking === 'signing_in') return 'Second desktop is opening…';
+    if (onlyPassword) return 'Windows needs your password';
+    if (setupState === 'checking') return 'Checking second desktop isolation…';
+    if (setupState === 'starting') return 'Starting second desktop…';
+    if (setupState === 'repairing') return 'Applying second desktop repair…';
     if (setupState === 'needs_restart') return 'Restart Windows to finish setup';
-    if (setupState === 'blocked') return 'Work setup needs attention';
+    if (setupState === 'blocked') return 'Second desktop setup needs attention';
     if (setupState === 'ready' || (!linuxHost && enabled)) {
-      if (!checks.length || first) return 'Review this PC’s checks';
-      return 'Work is ready';
+      if (!checks.length || first || inTheWay) return 'Review this PC’s checks';
+      return 'Second desktop is ready';
     }
-    return 'Set up Work';
+    return 'Set up the second desktop';
   });
 
   const leadBody = $derived.by(() => {
     if (stale) return 'Check again to confirm this PC’s status and saved permissions.';
+    if (asking === 'button') return 'A small Rubylight window is on top there. Press its button, and Windows asks for your password.';
+    if (asking === 'windows') return 'If Windows offers to remember your password, you decide. Rubylight does not save it.';
+    if (asking === 'again') return 'Its window asks once more. Type the password of your Windows account, not a PIN.';
+    if (asking === 'signing_in') return 'Windows is signing in.';
+    if (onlyPassword && obstacles?.some((one) => one.id === 'password' && one.action.repair)) {
+      return 'A small window opens on the PC’s screen, and from there Windows asks for your password.';
+    }
+    // The list says it in full.
+    if ((setupState === 'blocked' || setupState === 'ready') && inTheWay) {
+      return inTheWay === 1 ? 'One thing is in the way.' : 'Go through this list from top to bottom.';
+    }
     if (setupMessage) return setupMessage;
     if (setupState === 'checking') {
       return 'Rubylight is verifying session, display, input, audio and clipboard isolation on this PC.';
     }
     if (setupState === 'starting') {
-      return 'Rubylight is starting the Work listener and preparing isolated sessions on this PC.';
+      return 'Rubylight is starting the second desktop listener and preparing isolated sessions on this PC.';
     }
     if (setupState === 'repairing') {
-      return 'Rubylight is applying the requested Work repair and re-verifying PC readiness.';
-    }
-    if (setupState === 'needs_sign_out') {
-      return 'Save your open work, sign out of Windows and sign in again with your password, not a PIN, face or fingerprint. Then come back here.';
+      return 'Rubylight is applying the requested second desktop repair and re-verifying PC readiness.';
     }
     if (setupState === 'needs_restart') {
-      return 'Applied Work changes require a Windows restart before isolated sessions can start.';
+      return 'Applied second desktop changes require a Windows restart before isolated sessions can start.';
     }
     if (setupState === 'blocked') {
-      return 'Resolve the blocked PC checks below, then save your approved apps and enable Work.';
+      return 'Resolve the blocked PC checks below, then save your approved apps and enable the second desktop.';
     }
     if (setupState === 'ready' || (!linuxHost && enabled)) {
       if (!checks.length) return 'PC checks will appear when Rubylight finishes starting.';
@@ -144,8 +176,8 @@
 <section class="readiness" aria-labelledby="work-availability">
   <div class="title-row">
     <h2 id="work-availability" aria-live="polite">{heading}</h2>
-    <!-- The heading already says that it is ready or not set up. -->
-    {#if !stale && effectiveSetupState !== 'ready' && effectiveSetupState !== 'unconfigured'}
+    <!-- The heading already says that it is ready, not set up or waits for the password. -->
+    {#if !stale && !asking && !onlyPassword && effectiveSetupState !== 'ready' && effectiveSetupState !== 'unconfigured'}
       <StatusPill status={setupStatePill(effectiveSetupState)} label={setupStateLabel(effectiveSetupState)} />
     {/if}
   </div>
@@ -166,7 +198,9 @@
     </div>
   {/if}
 
-  {#if repair && !stale && onrepair}
+  {#if obstacles?.length && !stale}
+    <ObstacleList {obstacles} {onePress} {disabled} {repairing} {onrepair} {onsetup} />
+  {:else if repair && !stale && onrepair}
     {@const needs = repairNeeds(repair)}
     <div class="repair">
       <div>

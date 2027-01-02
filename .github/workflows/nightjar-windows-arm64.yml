@@ -7,7 +7,7 @@ name: Nightjar Windows ARM64
 on:
   push:
     branches: [main, 'wip/**']
-    paths: &paths
+    paths:
       - 'client/protocol/**'
       - 'client/design/sounds/**'
       - 'client/plugins/**'
@@ -16,15 +16,10 @@ on:
       - 'client/app/build.gradle'
       - 'client/.github/actions/windows-libraries/**'
       - '.github/workflows/nightjar-windows-arm64.yml'
-  # Only when the maintainer asks with the label `full checks`, for the commit the pull request is at then
-  # (docs/building.md, "What a pull request runs"). A later push runs nothing here and stops what still runs.
-  pull_request:
-    types: [labeled, synchronize]
-    paths: *paths
   workflow_dispatch:
 
 concurrency:
-  group: nightjar-windows-arm64-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'full checks' && github.run_id || '' }}
+  group: nightjar-windows-arm64-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -44,7 +39,6 @@ jobs:
   # Seconds: whether this commit already passed here (.github/actions/already-green), so main takes a
   # working branch's result over.
   gate:
-    if: github.event_name != 'pull_request' || github.event.label.name == 'full checks'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

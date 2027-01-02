@@ -1463,7 +1463,10 @@
     "curtain_warning": "Cobertura incompleta. A tela do PC pode estar visível.",
     "curtain_unknown": "Cobertura não confirmada",
     "curtain_dismiss": "Remover cortina",
-    "curtain_end": "Encerre a transmissão para remover a cortina."
+    "curtain_end": "Encerre a transmissão para remover a cortina.",
+    "assistant_control": "Controla o ecrã",
+    "assistant_measurements": "Lê as medições",
+    "assistant_end": "Terminar"
   },
   "support": {
     "bundle_desc": "O pacote de suporte inclui os registos e diagnósticos do anfitrião para resolução de problemas, com endereços, nomes de utilizadores e dispositivos e títulos de jogos substituídos por marcas.",
@@ -1534,5 +1537,10 @@
     "source": "Medido por este PC com base no que o dispositivo comunicou. Nada foi enviado.",
     "promise": "A alteração limita a taxa de bits de {device} a partir da próxima transmissão. Após mais algumas noites, o Rubylight verifica se ajudou."
   },
-  "mcp_troubleshooting_enabled": "Permitir que um assistente de IA procure problemas de transmissão"
+  "mcp_troubleshooting_enabled": "Permitir que um assistente de IA procure problemas de transmissão",
+  "work_password": {
+    "title": "O Windows precisa da sua palavra-passe",
+    "text": "O Rubylight está a abrir um segundo ambiente de trabalho neste PC. O Windows pede a sua palavra-passe numa janela própria.",
+    "button": "Introduzir a palavra-passe"
+  }
 }

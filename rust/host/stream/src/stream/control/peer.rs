@@ -88,6 +88,8 @@ pub(in crate::stream) struct ControlPeer {
     pub(super) quick_suspend: super::quick_suspend::PeerSuspend,
     /// The launch curtain's state (0x5548), for a stream whose launch asked.
     pub(super) launch_curtain: super::launch_curtain::PeerCurtain,
+    /// None unless negotiated. The last deadline this peer was warned about.
+    pub(super) access_warning: Option<u64>,
     pub(super) guest_revision: Option<((u64, u64), u64)>,
     /// The Steam game the stream shows (0x555D), for a stream whose launch asked.
     pub(super) running_game: super::running_game::PeerGame,
@@ -177,6 +179,7 @@ impl ControlPeer {
             clipboard_sync: Default::default(),
             quick_suspend: Default::default(),
             launch_curtain: Default::default(),
+            access_warning: crate::extensions::access_notice_stream(launch).then_some(0),
             guest_revision: crate::extensions::guests_changed_stream(launch)
                 .then(|| super::guests::revision(h)),
             running_game: Default::default(),
@@ -365,13 +368,15 @@ impl ControlPeer {
         s: &Session,
         kind: u16,
         payload: &[u8],
-    ) {
-        if let Ok(message) = self.encrypt(s, kind, payload) {
-            let _ = host.peer_mut(peer).send(
-                haptics::CHANNEL,
-                &Packet::new(message, PacketKind::AlwaysUnreliable { sequenced: true }),
-            );
-        }
+    ) -> bool {
+        self.encrypt(s, kind, payload).is_ok_and(|message| {
+            host.peer_mut(peer)
+                .send(
+                    haptics::CHANNEL,
+                    &Packet::new(message, PacketKind::AlwaysUnreliable { sequenced: true }),
+                )
+                .is_ok()
+        })
     }
 
     pub(in crate::stream) fn encrypt(
@@ -441,7 +446,7 @@ type ScaleSlot = Arc<std::sync::Mutex<Option<Result<u32>>>>;
 
 impl ScaleLookup {
     /// `output`'s scale once a lookup for it finished; None while it runs, after
-    /// starting it with `lookup`, which runs here only if no thread can start.
+    /// starting it with `lookup`. A failed start must not block control either.
     pub(in crate::stream) fn poll(
         &mut self,
         output: &str,
@@ -474,9 +479,8 @@ impl ScaleLookup {
                 None
             }
             Err(error) => {
-                tracing::warn!(%error, "display scale lookup thread did not start; looked up inline");
                 self.running = None;
-                Some(lookup(output))
+                Some(Err(error.into()))
             }
         }
     }

@@ -72,6 +72,15 @@ export interface WebSession {
   remote_address: string;
   device_label: string;
 }
+export interface FailedSignIn {
+  id: string;
+  source: string;
+  count: number;
+  first_at: number;
+  last_at: number;
+  reason: 'invalid_credentials' | 'locked_out' | 'not_configured' | 'flood';
+  grouped: boolean;
+}
 export interface TokenScope {
   path: string;
   methods: string[];
@@ -278,7 +287,12 @@ export const PERM_ALL = 0x071f1f00;
 export const FULL_CONTROL = PERM_ALL & ~(PERM.FILE_UPLOAD | PERM.FILE_DOWNLOAD);
 
 // Per-device settings: null clears one, so the host setting applies.
+export type AccessDuration = 'never' | '4h' | '1d' | '7d';
 export interface Client {
+  access_editable?: boolean;
+  access_duration?: AccessDuration;
+  access_end?: number;
+  access_ended?: boolean;
   uuid: string;
   name: string;
   perm: number;

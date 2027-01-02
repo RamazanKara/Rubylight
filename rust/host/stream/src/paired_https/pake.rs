@@ -80,7 +80,7 @@ fn proven(connection: &Connection) -> Result<&[u8], &'static str> {
 fn refused(error: PakeError) -> Response {
     let status = match &error {
         PakeError::PairingOff
-        | PakeError::SwitchedOff
+        | PakeError::Refused(_)
         | PakeError::OneTimePin(_)
         | PakeError::WrongOneTimePin
         | PakeError::OtherDevice
@@ -288,6 +288,38 @@ mod tests {
         }
 
         // The 5th attempt with the right PIN must succeed instead of hitting 429 on /finish.
+        let finish_resp = complete_valid_pairing(&f, false).await;
+        assert_eq!(finish_resp.status(), StatusCode::OK);
+        let finish_body = axum::body::to_bytes(finish_resp.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let finished: serde_json::Value = serde_json::from_slice(&finish_body).unwrap();
+        assert_eq!(finished["paired"], serde_json::json!(true));
+        assert!(!f.host.pake_sessions.lock().unwrap().locked_out(peer.ip()).0);
+    }
+
+    #[tokio::test]
+    async fn access_ends_while_a_pake_approval_is_in_flight() {
+        let f = crate::state::test_support::Fixture::new();
+        let reply = complete_valid_pairing(&f, true).await;
+        assert_eq!(reply.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            f.host.paired.read().unwrap().clients[0].name,
+            "Parity device"
+        );
+    }
+
+    async fn complete_valid_pairing(
+        f: &crate::state::test_support::Fixture,
+        end_before_finish: bool,
+    ) -> Response {
+        let client_id = test_client_identity();
+        let client_fp = cert_fingerprint_der(&client_id.der);
+        let host_fp = identity_fingerprint(&f.host.identity);
+        let peer: SocketAddr = "192.168.1.50:54321".parse().unwrap();
+        let conn = test_connection(peer, client_id.der.clone());
+        let salt_hex = "0102030405060708090a0b0c0d0e0f10";
+
         set_otp(&f.host, "4321", "pass");
         let (client_pake, client_msg) = ClientPairing::begin("4321", &client_fp, &host_fp).unwrap();
         let start_resp = pake_start(
@@ -316,22 +348,24 @@ mod tests {
             .unwrap();
         let client_confirm = client_pake.finish(&host_msg, &host_confirm).unwrap();
 
-        let finish_resp = pake_finish(
+        if end_before_finish {
+            f.client(u32::MAX);
+            let mut paired = f.host.paired.write().unwrap();
+            paired.clients[0].cert = client_id.certificate;
+            paired.clients[0].extra.insert(
+                butterpollo_session::state::access::WINDOW.into(),
+                serde_json::Value::Null,
+            );
+        }
+        pake_finish(
             State(f.host.clone()),
-            Extension(conn.clone()),
+            Extension(conn),
             Json(FinishRequest {
                 session_id,
                 client_confirm_hex: hex::encode(client_confirm),
             }),
         )
-        .await;
-        assert_eq!(finish_resp.status(), StatusCode::OK);
-        let finish_body = axum::body::to_bytes(finish_resp.into_body(), 64 * 1024)
-            .await
-            .unwrap();
-        let finished: serde_json::Value = serde_json::from_slice(&finish_body).unwrap();
-        assert_eq!(finished["paired"], serde_json::json!(true));
-        assert!(!f.host.pake_sessions.lock().unwrap().locked_out(peer.ip()).0);
+        .await
     }
 
     #[tokio::test]

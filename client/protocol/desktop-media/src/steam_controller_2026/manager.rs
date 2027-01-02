@@ -7,6 +7,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use nightjar_core::input::InputQueue;
+use nightjar_policy::controller::player_order::PlayerOrder;
 use nightjar_policy::sc26_hid::{self, AttributesBuilder, InputReport, TrackpadTracker};
 use sdl3_sys::everything::*;
 
@@ -58,6 +59,8 @@ pub struct Sc26Manager {
     pub(super) one_player: bool,
     pub(super) limit: u8,
     pub(super) forced_ctype: u8,
+    /// Who is Player 1, as the player chose it: one that links again gets its number back.
+    pub(super) order: PlayerOrder,
     /// How long a linked controller may send no state report before it is released.
     pub(super) state_silence: Duration,
 }
@@ -65,9 +68,9 @@ pub struct Sc26Manager {
 impl Default for Sc26Manager {
     fn default() -> Self {
         #[cfg(target_os = "linux")]
-        let backend: Arc<dyn HidBackend> = Arc::new(LinuxHidrawBackend);
+        let backend: Arc<dyn HidBackend> = Arc::new(LinuxHidrawBackend::default());
         #[cfg(not(target_os = "linux"))]
-        let backend: Arc<dyn HidBackend> = Arc::new(SdlHidBackend);
+        let backend: Arc<dyn HidBackend> = Arc::new(SdlHidBackend::default());
         Self::with_worker_backend(backend)
     }
 }
@@ -79,6 +82,14 @@ impl Drop for Sc26Manager {
 }
 
 impl Sc26Manager {
+    pub(crate) fn filter_host_controllers(&mut self, local: bool) {
+        let backend = match &self.driver {
+            Sc26Driver::Sync(backend) | Sc26Driver::Async { backend, .. } => backend,
+        };
+        backend.filter_host_controllers(local);
+        self.last_scan = None;
+    }
+
     /// Creates a synchronous `Sc26Manager` backed by `backend` (used by deterministic unit tests).
     pub fn with_backend(backend: Arc<dyn HidBackend>) -> Self {
         Self {
@@ -94,6 +105,7 @@ impl Sc26Manager {
             one_player: false,
             limit: MAX_PADS as u8,
             forced_ctype: CTYPE_UNKNOWN,
+            order: PlayerOrder::new(),
             state_silence: STATE_SILENCE,
         }
     }
@@ -142,6 +154,7 @@ impl Sc26Manager {
             one_player: false,
             limit: MAX_PADS as u8,
             forced_ctype: CTYPE_UNKNOWN,
+            order: PlayerOrder::new(),
             state_silence: STATE_SILENCE,
         }
     }
@@ -314,7 +327,15 @@ impl Sc26Manager {
                 .map_or(UNASSIGNED_SLOT, |slot| slot as u8);
             return (index, 0, false);
         }
-        if let Some(slot) = (0..limit).find(|&slot| !taken[slot]) {
+        let back = (exclude_pos.and_then(|pos| self.controllers.get(pos)))
+            .and_then(|c| {
+                let used = (0..MAX_PADS)
+                    .filter(|&slot| slot >= limit || taken[slot])
+                    .fold(0, |mask, slot| mask | (1 << slot));
+                self.order.seat(&c.who(), used)
+            })
+            .map(usize::from);
+        if let Some(slot) = back.or_else(|| (0..limit).find(|&slot| !taken[slot])) {
             let slot = slot as u8;
             return (slot, slot, false);
         }
@@ -341,6 +362,12 @@ impl Sc26Manager {
             }
             return;
         }
+        // First, as its serial number tells which one came back.
+        if let Some(attrs) = attributes
+            && attrs.build().valid_mask != 0
+        {
+            self.controllers[pos].attributes = attrs;
+        }
         let (index, sent_as, refused) = self.allocate_slot_for(Some(pos));
         let c = &mut self.controllers[pos];
         c.linked = true;
@@ -349,11 +376,6 @@ impl Sc26Manager {
         c.refused = refused;
         c.announced = false;
         c.needs_probe = false;
-        if let Some(attrs) = attributes
-            && attrs.build().valid_mask != 0
-        {
-            c.attributes = attrs;
-        }
         c.trackpads = TrackpadTracker::default();
         c.last_input = InputReport::default();
         c.last_battery = None;
@@ -968,6 +990,7 @@ impl Sc26Manager {
             .map(|c| {
                 let raw = c.preview_raw();
                 PadEntry {
+                    id: c.pad_id(),
                     index: c.index,
                     key: c.key(),
                     name: c.name(),

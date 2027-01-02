@@ -38,7 +38,7 @@ pub(crate) fn disconnect(host: &Shared) {
                 if control.disconnect(&ticket).is_ok() {
                     host.maintain_wake().notify_one();
                     tray::notify(
-                        "Work disconnected",
+                        "Second desktop disconnected",
                         "New connections need approval at this PC until Rubylight restarts.",
                     );
                     break;
@@ -48,7 +48,7 @@ pub(crate) fn disconnect(host: &Shared) {
                 }
                 if !warned {
                     tray::notify(
-                        "Work access blocked",
+                        "Second desktop access blocked",
                         "Rubylight is still trying to finish disconnecting.",
                     );
                     warned = true;
@@ -61,8 +61,8 @@ pub(crate) fn disconnect(host: &Shared) {
     {
         // A lost ticket deliberately leaves the profile closed.
         tray::notify(
-            "Work access blocked",
-            "Rubylight couldn’t disconnect everyone, so check Work on this PC.",
+            "Second desktop access blocked",
+            "Rubylight couldn’t disconnect everyone, so check the second desktop on this PC.",
         );
     }
 }
@@ -98,8 +98,8 @@ impl Owner {
             .ok();
             if self.shortcut.is_none() {
                 tray::notify(
-                    "Work shortcut unavailable",
-                    "Use Disconnect Work in the tray menu.",
+                    "Second desktop shortcut unavailable",
+                    "Use Disconnect second desktop in the tray menu.",
                 );
             }
         }
@@ -108,8 +108,8 @@ impl Owner {
         if let Some(state) = control.try_state() {
             if !stopping && state.joined_since(&self.audience) {
                 tray::notify(
-                    "Work connected",
-                    "A device joined Work. Use the tray menu to disconnect everyone.",
+                    "Second desktop connected",
+                    "A device joined the second desktop. Use the tray menu to disconnect everyone.",
                 );
             }
             self.audience = state;

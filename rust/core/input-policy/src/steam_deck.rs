@@ -336,6 +336,7 @@ impl Device for SteamDeck {
                 (3, 0) => vec![4, 3, 0x09, 0x04],
                 (3, 1) => string_descriptor("Valve Software"),
                 (3, 2) => string_descriptor("Steam Deck Controller"),
+                (3, 3) => string_descriptor(&self.serial),
                 // No other strings, no device qualifier (a full-speed
                 // device), no BOS (USB 2.0).
                 _ => return None,
@@ -383,9 +384,9 @@ fn device_descriptor() -> [u8; 18] {
     let [vl, vh] = VENDOR.to_le_bytes();
     let [pl, ph] = PRODUCT.to_le_bytes();
     // USB 2.0, class per interface, 64-byte EP0, release 1.00, strings
-    // 1 and 2, no serial, one configuration.
+    // 1 and 2, the same serial Steam sees, one configuration.
     [
-        18, 1, 0x00, 0x02, 0, 0, 0, 64, vl, vh, pl, ph, 0x00, 0x01, 1, 2, 0, 1,
+        18, 1, 0x00, 0x02, 0, 0, 0, 64, vl, vh, pl, ph, 0x00, 0x01, 1, 2, 3, 1,
     ]
 }
 /// Each interface: endpoint, subclass, protocol, HID country, report
@@ -554,6 +555,11 @@ mod tests {
         let mut deck = SteamDeck::new("BUTTERPOLLO1");
         let device = deck.control(&setup(0x80, 6, 0x100, 0, 18), &[]).unwrap();
         assert_eq!(&device[8..12], &[0xde, 0x28, 0x05, 0x12]);
+        assert_eq!(device[16], 3);
+        assert_eq!(
+            deck.control(&setup(0x80, 6, 0x303, 0, 255), &[]).unwrap(),
+            string_descriptor("BUTTERPOLLO1")
+        );
         let config = deck.control(&setup(0x80, 6, 0x200, 0, 255), &[]).unwrap();
         assert_eq!(config.len(), 9 + 3 * 25);
         assert_eq!(

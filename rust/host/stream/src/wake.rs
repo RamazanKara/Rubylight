@@ -386,7 +386,8 @@ fn holding(h: &Host) -> (bool, bool) {
     let streaming = streaming
         || !h.webrtc_links.is_empty()
         || h.controller_sessions.in_use()
-        || h.workstation_busy();
+        || h.workstation_busy()
+        || crate::power_action::open_coop(h).is_some();
     let suspended = locked(&h.current_app).is_some() || !locked(&h.monitors).is_empty();
     (streaming, suspended)
 }

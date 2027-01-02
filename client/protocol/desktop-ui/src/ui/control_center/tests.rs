@@ -106,6 +106,8 @@ struct Demo {
     toast: Option<String>,
     controller_settings_note: bool,
     guests: nightjar_policy::http::SessionGuests,
+    /// The list that says who is Player 1.
+    players: Vec<crate::pads_view::PlayerRow>,
     lang: Option<crate::strings::Lang>,
     chosen: Option<Chosen>,
     /// More's grid has the tile that leaves for the settings.
@@ -168,6 +170,7 @@ impl Demo {
             vitals: Vitals {
                 health: Health::Good,
                 battery: None,
+                pad_battery: None,
                 can_ease: false,
             },
             muted: false,
@@ -189,6 +192,7 @@ impl Demo {
             toast: None,
             controller_settings_note: false,
             guests: Default::default(),
+            players: Vec::new(),
             lang: None,
             chosen: None,
             settings_tile: false,
@@ -654,6 +658,9 @@ impl Demo {
             nightjar_policy::http::HostPlatform::Windows,
             &app,
         );
+        if tab == Module::Controller {
+            crate::ui::players::list(ui, &self.players);
+        }
         if tab == Module::Picture {
             if self.desktop_demo {
                 menu_style::caption(ui, tr("Active monitor"));

@@ -346,3 +346,230 @@ fn speakers_only_respects_the_pcs_audio_source_and_mute() {
         assert!(crate::stream::check_speakers(&Config::parse(line).unwrap()).is_err());
     }
 }
+
+fn coop_fixture() -> (
+    crate::state::test_support::Fixture,
+    butterpollo_session::state::Client,
+    crate::nucleus::CoopApp,
+) {
+    use crate::{nucleus, state::test_support::Fixture};
+    let f = Fixture::new();
+    let h = &f.host;
+    let client = f.client(u32::MAX);
+    h.nucleus
+        .use_pc(std::sync::Arc::new(nucleus::fake::Pc::installed()));
+    let mut app = h.apps.read().unwrap()[0].clone();
+    app.name = "Portal 2".into();
+    app.cmd = format!("\"{}\"", nucleus::fake::EXE);
+    app.computed_id = None;
+    // running_app uses the first entry as the desktop. On Windows
+    // its executable must exist, unlike the fake co-op game's.
+    h.apps.write().unwrap().push(app.clone());
+    let coop = h.nucleus.entries(&[app], "").remove(0);
+
+    (f, client, coop)
+}
+
+fn admit_coop(
+    h: &crate::state::Shared,
+    client: &butterpollo_session::state::Client,
+    launch: &str,
+    coop: &crate::nucleus::CoopApp,
+) -> Result<butterpollo_session::session::Seat, crate::nucleus::Refusal> {
+    use crate::nucleus::{Admission, Game};
+    h.nucleus.admit(Admission {
+        client,
+        launch,
+        game: Game::Coop(coop),
+        size: (1920, 1080),
+        config: &h.config_snapshot(),
+        warnings: Default::default(),
+        release_parked: &|| Ok(()),
+        instances: None,
+    })
+}
+
+enum Expiry {
+    BeforeTick,
+    AnotherPlayer,
+    Ended(u64),
+}
+
+fn expired_player(expiry: Expiry, guarded: bool) {
+    use butterpollo_session::{
+        nucleus::coop::GRACE,
+        remote::{Control, Owner},
+        session::Role,
+    };
+    use std::time::{Duration, Instant};
+
+    for streaming in [false, true] {
+        let (f, client, coop) = coop_fixture();
+        let h = &f.host;
+        let seat = admit_coop(h, &client, "first", &coop).unwrap();
+        h.nucleus.leave(seat, "first");
+        let mut other = client.clone();
+        other.uuid = "other".into();
+        running_app(&f, &other.uuid);
+        let stream = streaming.then(|| f.session(other, Role::Stream));
+        let age = match expiry {
+            Expiry::BeforeTick => 0,
+            Expiry::AnotherPlayer => {
+                let mut player = client.clone();
+                player.uuid = "seated".into();
+                admit_coop(h, &player, "second", &coop).unwrap();
+                0
+            }
+            Expiry::Ended(age) => age,
+        };
+        let when = Instant::now() - Duration::from_secs(age);
+        let session = h.nucleus.instance(seat.session).unwrap();
+        session.session(|s| {
+            s.slots[seat.slot].seat.as_mut().unwrap().away_since = Some(when - GRACE);
+            if !matches!(expiry, Expiry::BeforeTick) {
+                s.tick(when);
+                assert!(s.slot_of(&client.uuid).is_none());
+                assert_eq!(s.ended(), matches!(expiry, Expiry::Ended(_)));
+            }
+        });
+        let result = |id, control| {
+            resolve_launch_app(
+                h,
+                &Default::default(),
+                &client,
+                id,
+                control,
+                Owner::None,
+                true,
+            )
+        };
+        let resumed = result(2147483501, Some(Control::Resume));
+        if guarded {
+            assert!(
+                resumed.is_err() && super::remote_game(h).is_some(),
+                "reached the other desktop: resumed={}",
+                resumed.is_ok()
+            );
+            assert!(stream.as_ref().is_none_or(|s| !s.stopping()));
+            for (id, tile) in [
+                (0, None),
+                (coop.id(), None),
+                (2147483501, Some(Control::Resume)),
+                (2147483507, Some(Control::RunningGame)),
+            ] {
+                let game = super::remote_game(h);
+                assert_eq!(
+                    super::resume_seat(h, &client, game.as_ref(), id, tile)
+                        .unwrap_err()
+                        .to_string(),
+                    super::NOTHING_TO_RESUME
+                );
+                assert!(result(id, tile).is_err());
+            }
+            if matches!(expiry, Expiry::AnotherPlayer) {
+                assert!(session.session(|s| s.slot_of("seated")).is_some());
+                h.nucleus.end(seat.session);
+                assert_eq!(super::remote_game(h).unwrap().owner, "other");
+                assert!(stream.as_ref().is_none_or(|s| !s.stopping()));
+                assert!(result(0, None).is_err());
+            }
+        } else {
+            assert!(resumed.unwrap().3.is_none());
+            assert!(result(0, None).unwrap().3.is_none());
+        }
+    }
+}
+
+#[test]
+fn coop_resume_last_away_before_the_cleanup_tick() {
+    expired_player(Expiry::BeforeTick, true);
+}
+
+#[test]
+fn coop_resume_last_away_after_the_cleanup_tick() {
+    expired_player(Expiry::Ended(0), true);
+}
+
+#[test]
+fn coop_resume_last_away_29_seconds_after_end() {
+    expired_player(Expiry::Ended(29), true);
+}
+
+#[test]
+fn coop_resume_last_away_31_seconds_after_end() {
+    expired_player(Expiry::Ended(31), false);
+}
+
+#[test]
+fn coop_resume_while_another_player_still_has_a_seat() {
+    expired_player(Expiry::AnotherPlayer, true);
+}
+
+/// A retained co-op seat has the ordinary Resume control, never taking over
+/// another device's desktop or surviving a freed seat.
+#[test]
+fn coop_resume_can_only_reach_the_devices_held_seat() {
+    use butterpollo_session::remote::Owner;
+    let (f, client, coop) = coop_fixture();
+    let h = &f.host;
+    let mut other = client.clone();
+    other.uuid = "another".into();
+    let launch = "fedcba98-7654-4321-8123-678901abcdef";
+    let admit = |client, launch, coop| admit_coop(h, client, launch, coop);
+    let seat = admit(&client, launch, &coop).unwrap();
+    let other_seat = admit(&other, "other", &coop).unwrap();
+    let resume =
+        |client| resolve_launch_app(h, &Default::default(), client, 0, None, Owner::None, true);
+    h.nucleus.leave(seat, launch);
+    let named_resume =
+        |who, id| resolve_launch_app(h, &Default::default(), who, id, None, Owner::None, true);
+    h.nucleus.leave(other_seat, "other");
+    let mut revoked = other.clone();
+    revoked.extra.insert("coop_join".into(), false.into());
+    running_app(&f, &client.uuid);
+    assert!(named_resume(&revoked, coop.id()).is_err());
+    assert!(
+        super::resume_seat(h, &revoked, super::remote_game(h).as_ref(), coop.id(), None).is_err()
+    );
+    h.current_app.lock().unwrap().take();
+    assert_eq!(admit(&other, "again", &coop).unwrap().slot, other_seat.slot);
+    assert!(named_resume(&client, coop.id()).is_ok());
+    assert!(named_resume(&client, coop.id() + 1).is_err());
+    assert_eq!(
+        super::held_coop_for(h, &client, None),
+        Some((seat.session, coop.id()))
+    );
+    assert!(resume(&other).is_err());
+    let (_, _, id, returned) = resume(&client).unwrap();
+    assert_eq!(id, coop.id());
+    let returned = returned.unwrap();
+    assert_eq!(returned.joined_session, Some(seat.session));
+    assert_eq!(admit(&client, "new", &returned).unwrap().slot, seat.slot);
+    assert!(
+        h.nucleus
+            .player_launches()
+            .iter()
+            .any(|p| p.id == "new" && p.held)
+    );
+    h.nucleus.leave(seat, "new");
+    running_app(&f, &client.uuid);
+    assert!(super::held_coop_for(h, &client, super::remote_game(h).as_ref()).is_none());
+    assert!(resume(&client).unwrap().3.is_none());
+    h.current_app.lock().unwrap().take();
+    assert_eq!(
+        super::held_coop_for(h, &client, None),
+        Some((seat.session, coop.id()))
+    );
+    h.nucleus.kick(seat.session, seat.slot).unwrap();
+    assert!(h.nucleus.last_coop(&client.uuid).is_none());
+    assert!(resume(&client).is_err());
+    assert!(admit(&client, "stale", &returned).is_err());
+    assert_eq!(
+        h.nucleus
+            .instance(other_seat.session)
+            .unwrap()
+            .session(|s| s.slot_of(&other.uuid)),
+        Some(other_seat.slot)
+    );
+    assert_eq!(h.nucleus.player_launches().len(), 1);
+}

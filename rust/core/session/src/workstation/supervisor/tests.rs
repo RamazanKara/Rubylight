@@ -290,6 +290,7 @@ fn envelopes_are_strict_and_bounded() {
 
 #[derive(Default)]
 struct State {
+    prompts: RefCell<Vec<bool>>,
     apps: RefCell<Vec<u64>>,
     left_out: RefCell<Vec<u64>>,
     events: RefCell<Vec<&'static str>>,
@@ -314,6 +315,28 @@ struct State {
     queue: RefCell<LaunchQueue<()>>,
     /// The launcher holds every start back.
     held: Cell<bool>,
+    /// What the session may go without, and what this PC says to each extra that is on.
+    extras: std::cell::OnceCell<extras::Extras>,
+    trouble: RefCell<Vec<Refusal>>,
+    /// Sound and microphone of every session that was asked for.
+    asked: RefCell<Vec<(bool, bool)>>,
+}
+impl State {
+    /// The first trouble this step meets with what the newest session asked for.
+    fn trouble_at(&self, step: &str) -> Option<Refusal> {
+        use RefusalReason::*;
+        let (playback, microphone) = self.asked.borrow().last().copied()?;
+        self.trouble.borrow().iter().copied().find(|why| {
+            let (on, at) = match why.reason {
+                OwnerPlayback => (playback, "open"),
+                OwnerMicrophone => (microphone, "open"),
+                ChildMicrophone => (microphone, "enter"),
+                ChildAudio => (playback || microphone, "enter"),
+                _ => (true, "enter"),
+            };
+            on && at == step
+        })
+    }
 }
 struct Programs;
 impl LaunchBackend<()> for Programs {
@@ -352,10 +375,10 @@ impl Channel for Handle {
         let mut reply = self.1.answer(request, |generation, command| {
             assert_eq!(generation, state.generation.get());
             let (step, status) = match command {
-                Command::Open {
-                    parent: 1,
-                    prompt: true,
-                } => ("open", Status::Connected { child: 7 }),
+                Command::Open { parent: 1, prompt } => {
+                    state.prompts.borrow_mut().push(prompt);
+                    ("open", Status::Connected { child: 7 })
+                }
                 Command::Enter {
                     parent: 1,
                     child: 7,
@@ -422,6 +445,9 @@ impl Channel for Handle {
                     .get()
                     .map_or(ProviderError::Unavailable, Refusal::into_error));
             }
+            if let Some(why) = state.trouble_at(step) {
+                return Err(why.into_error());
+            }
             if step == "open"
                 && let Some(error) = state.open_error.take()
             {
@@ -470,6 +496,10 @@ impl Launcher for Fake {
         Some(Box::new(Opening(self.0.clone())))
     }
     fn owner(&mut self) -> Result<(Handle, u32)> {
+        if let Some(extras) = self.0.extras.get() {
+            let on = (extras.playback(), extras.microphone());
+            self.0.asked.borrow_mut().push(on);
+        }
         self.0.event("owner")?;
         Ok((
             Handle(Role::Owner, Responder::new(Role::Owner), self.0.clone()),
@@ -520,6 +550,9 @@ impl Launcher for Fake {
         self.0.event("duplicate")?;
         Ok(Some(fixture_provision(id)))
     }
+    fn extras(&self) -> Option<&extras::Extras> {
+        self.0.extras.get()
+    }
     fn left_out(&mut self, ids: &[u64]) {
         *self.0.left_out.borrow_mut() = ids.to_vec();
     }
@@ -560,6 +593,12 @@ impl VideoLauncher for Fake {
     }
 }
 fn fixture() -> (SupervisedDesktop<Fake>, Rc<State>) {
+    let s = Rc::new(State::default());
+    s.generation.set(4);
+    (SupervisedDesktop::new(Fake(s.clone()), false), s)
+}
+
+fn prompted_fixture() -> (SupervisedDesktop<Fake>, Rc<State>) {
     let s = Rc::new(State::default());
     s.generation.set(4);
     (SupervisedDesktop::new(Fake(s.clone()), true), s)
@@ -703,6 +742,108 @@ fn startup_checks_both_helpers_and_survives_repeated_observations() {
     );
 }
 
+/// Windows asked for the password to open this session, and a new one would ask again.
+#[test]
+fn a_kept_session_is_handed_over_once_and_later_ones_open_without_a_question() {
+    let (mut d, s) = prompted_fixture();
+    d.connect(4).unwrap();
+    assert!(d.prompted());
+    let evidence = d.session_evidence(4).unwrap();
+    d.keep(&[]);
+    s.events.borrow_mut().clear();
+    assert_eq!(d.connect(4).unwrap(), PAIR);
+    assert!(!s.events.borrow().contains(&"open"), "no second session");
+    assert_eq!(d.session_evidence(4).unwrap(), evidence);
+    assert!(d.connect(4).is_err() && d.connect(5).is_err(), "only once");
+    d.end(4).unwrap();
+    assert!(!d.prompt);
+    // A later automatic session opens without prompting and is no longer marked prompted.
+    s.generation.set(5);
+    d.connect(5).unwrap();
+    assert!(!d.prompted());
+    assert_eq!(s.prompts.borrow().as_slice(), [true, false]);
+    d.end(5).unwrap();
+}
+
+#[test]
+fn a_kept_session_that_was_lost_since_is_ended_like_any_other() {
+    let (mut d, s) = fixture();
+    d.connect(4).unwrap();
+    d.keep(&[]);
+    s.fail.set("parent_check");
+    assert!(d.connect(4).is_err());
+    s.fail.set("");
+    d.end(4).unwrap();
+    assert!(d.connect(4).is_err(), "nothing is kept any more");
+}
+
+#[test]
+fn only_a_sign_in_that_windows_could_not_pass_on_needs_the_password() {
+    use RefusalStep::*;
+    let at = |step, status| Refusal {
+        status,
+        ..RefusalReason::OwnerSignIn.at(step)
+    };
+    for needs in [
+        at(Disconnected, Some(2055)),
+        at(Disconnected2055, Some(5)),
+        at(Disconnected2055Credentials, Some(-2_146_893_042)),
+    ] {
+        assert!(needs.needs_password(), "{needs}");
+        assert_eq!(needs.unanswered(), None);
+    }
+    for other in [
+        // A limit of ours is no answer of Windows: a slow sign-in is not asked about.
+        at(ConnectTimeout, Some(2)),
+        at(Disconnected, Some(516)),
+        at(Disconnected, None),
+        at(ExtendedDisconnect, Some(2055)),
+        RefusalReason::OwnerControl.at(Disconnected2055),
+        at(PasswordClosed, None),
+    ] {
+        assert!(!other.needs_password(), "{other}");
+    }
+}
+
+#[test]
+fn every_question_without_a_password_says_how_it_ended() {
+    use RefusalStep::*;
+    for step in [PasswordClosed, PasswordLate, PasswordLocked, PasswordFront] {
+        assert_eq!(RefusalReason::OwnerSignIn.at(step).unanswered(), Some(step));
+    }
+    let ended = |status| Refusal {
+        status: Some(status),
+        ..RefusalReason::OwnerSignIn.at(Disconnected)
+    };
+    // Closed at once, and closed after a wrong password.
+    for closed in [7943, 1] {
+        assert_eq!(ended(closed).unanswered(), Some(PasswordClosed));
+    }
+    for other in [2055, 516] {
+        assert_eq!(ended(other).unanswered(), None);
+    }
+    let locked = RefusalReason::OwnerConsole.at(InputDesktop);
+    assert_eq!(locked.unanswered(), Some(PasswordLocked));
+    assert_eq!(RefusalReason::OwnerSignIn.at(Connect).unanswered(), None);
+}
+
+/// Nothing but where the question stands: no name, no text, no password.
+#[test]
+fn a_progress_word_has_room_for_nothing_else() {
+    for &asking in Asking::ALL {
+        let bytes = serde_json::to_vec(&Progress { asking }).unwrap();
+        assert!(serde_json::from_slice::<Reply>(&bytes).is_err());
+        let back: Progress = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(back.asking, asking);
+    }
+    for raw in [
+        r#"{"asking":"windows","user":"x"}"#,
+        r#"{"asking":"somebody"}"#,
+    ] {
+        assert!(serde_json::from_str::<Progress>(raw).is_err());
+    }
+}
+
 #[test]
 fn what_an_opening_needs_stays_until_the_first_program_has_the_desktop() {
     let (mut d, s) = fixture();
@@ -843,6 +984,227 @@ fn another_device_or_reason_ends_the_check_at_the_first_try() {
     assert!(!d.opens_once_more(&ChildAudio.into_error()));
 }
 
+fn with_extras(trouble: &[Refusal]) -> (SupervisedDesktop<Fake>, Rc<State>, extras::Without) {
+    let (d, s) = fixture();
+    let without = extras::Without::default();
+    let extras = extras::Extras::new(true, true, without.clone());
+    assert!(s.extras.set(extras).is_ok());
+    *s.trouble.borrow_mut() = trouble.to_vec();
+    (d, s, without)
+}
+
+fn with_extras_prompted(
+    trouble: &[Refusal],
+) -> (SupervisedDesktop<Fake>, Rc<State>, extras::Without) {
+    let (d, s) = prompted_fixture();
+    let without = extras::Without::default();
+    let extras = extras::Extras::new(true, true, without.clone());
+    assert!(s.extras.set(extras).is_ok());
+    *s.trouble.borrow_mut() = trouble.to_vec();
+    (d, s, without)
+}
+
+#[test]
+fn one_press_never_retries_silently_without_a_password_after_an_audio_failure() {
+    let (mut d, s, without) = with_extras_prompted(&[RefusalReason::ChildMicrophone.into()]);
+    assert_eq!(
+        d.connect(4),
+        Err(RefusalReason::ChildMicrophone.into_error())
+    );
+    assert_eq!(s.prompts.borrow().as_slice(), [true]);
+    assert!(d.prompted());
+    d.end(4).unwrap();
+    assert!(!d.opens_once_more(&RefusalReason::ChildMicrophone.into_error()));
+    assert_eq!(without.get(), extras::Missing::default());
+}
+
+/// Fault 2 replay: password opens the child session, first-sound speakers stir
+/// during recheck and report `owner_playback/playback_setting/1030624854` on End.
+/// The supervisor must not start a silent generation 2 without a password and must
+/// surface the owner's sound-changed refusal instead of losing it behind Unavailable.
+#[test]
+fn a_prompted_check_whose_speakers_stir_stops_honestly_without_a_silent_retry() {
+    let stirred = Refusal {
+        status: Some(1_030_624_854),
+        ..RefusalReason::OwnerPlayback.at(RefusalStep::PlaybackSetting)
+    };
+    let (mut d, s, _) = with_extras_prompted(&[]);
+    assert_eq!(d.connect(4), Ok(PAIR));
+    assert!(d.prompted());
+    assert_eq!(s.prompts.borrow().as_slice(), [true]);
+    // Recorded order: owner Check fails (unspecified), End reports PlaybackSetting.
+    s.stirs.set(1);
+    s.stirred.set(Some(stirred));
+    s.named.set(false);
+    let err = d.recheck(4).unwrap_err();
+    assert_eq!(err, ProviderError::Unavailable);
+    d.end(4).unwrap();
+    assert!(!d.opens_once_more(&err));
+    assert_eq!(d.refusal(&err), Some(stirred));
+    assert!(sound_changed(stirred));
+    assert_eq!(opens(&s), 1);
+    assert_eq!(s.prompts.borrow().as_slice(), [true]);
+}
+
+/// RL#332: one setting of the PC's own speakers kept everything shut.
+#[test]
+fn a_session_opens_without_the_extras_this_pc_cant_keep_private() {
+    use RefusalReason::*;
+    let default = OwnerPlayback.at(RefusalStep::PlaybackDefault);
+    for (trouble, asked, missing) in [
+        (vec![], vec![(true, true)], (None, None)),
+        (
+            vec![default],
+            vec![(true, true), (false, true)],
+            (Some(default), None),
+        ),
+        (
+            vec![ChildMicrophone.into()],
+            vec![(true, true), (true, false)],
+            (None, Some(ChildMicrophone.into())),
+        ),
+        (
+            vec![default, OwnerMicrophone.into()],
+            vec![(true, true), (false, true), (false, false)],
+            (Some(default), Some(OwnerMicrophone.into())),
+        ),
+        // The sound device inside belongs to both, and the sound goes first.
+        (
+            vec![ChildAudio.into()],
+            vec![(true, true), (false, true), (false, false)],
+            (Some(ChildAudio.into()), Some(ChildAudio.into())),
+        ),
+    ] {
+        let (mut d, s, without) = with_extras(&trouble);
+        assert_eq!(d.connect(4), Ok(PAIR), "{trouble:?}");
+        assert_eq!(*s.asked.borrow(), asked);
+        let now = without.get();
+        assert_eq!((now.playback, now.microphone), missing);
+        // Each session before the one that stays was proven closed before the next one opened.
+        let events = s.events.borrow();
+        let order: Vec<_> = events
+            .iter()
+            .filter(|e| ["owner", "closed"].contains(e))
+            .collect();
+        assert_eq!(order.len(), asked.len() * 2 - 1);
+        assert!(order.chunks(2).all(|pair| *pair[0] == "owner"));
+    }
+}
+
+/// Somebody put the PC's speakers right between two sessions: nobody has to press anything.
+#[test]
+fn the_next_session_tries_the_speakers_of_the_pc_again_but_not_what_failed_inside() {
+    use RefusalReason::*;
+    let (mut d, s, without) = with_extras(&[OwnerPlayback.into(), ChildMicrophone.into()]);
+    d.connect(4).unwrap();
+    d.end(4).unwrap();
+    s.trouble.borrow_mut().clear();
+    s.asked.borrow_mut().clear();
+    s.generation.set(5);
+    d.connect(5).unwrap();
+    assert_eq!(*s.asked.borrow(), [(true, false)]);
+    assert_eq!(without.get().playback, None);
+    assert_eq!(without.get().microphone, Some(ChildMicrophone.into()));
+}
+
+/// Own session, mouse and keyboard stay hard checks, and so does a sound device that is still
+/// there although the session was asked for without any.
+#[test]
+fn nothing_but_an_extra_is_gone_without() {
+    use RefusalReason::*;
+    for why in [
+        OwnerConsole,
+        OwnerSignIn,
+        OwnerIdentity,
+        OwnerRedirection,
+        OwnerSecurityKey,
+        ChildDesktop,
+        ClipboardHistory,
+        ClipboardPrivacy,
+        WorkerCheck,
+    ] {
+        let (mut d, s, without) = with_extras(&[why.into()]);
+        assert_eq!(d.connect(4), Err(why.into_error()), "{why}");
+        assert_eq!(s.asked.borrow().len(), 1);
+        assert_eq!(without.get(), extras::Missing::default());
+        assert!(!d.opens_once_more(&why.into_error()));
+    }
+    let extras = extras::Extras::new(false, false, extras::Without::default());
+    for why in [OwnerPlayback, ChildAudio, OwnerMicrophone, ChildMicrophone] {
+        assert!(!extras.go_without(why.into()), "{why}");
+    }
+    // Nothing opens beside a session that Windows still shows.
+    let (mut d, s, _) = with_extras(&[ChildAudio.into()]);
+    s.open.set(true);
+    assert_eq!(d.connect(4), Err(ChildAudio.into_error()));
+    assert_eq!(opens(&s), 1);
+}
+
+#[test]
+fn speakers_that_only_stirred_get_one_more_try_with_sound() {
+    let stirred = speakers(RefusalStep::PlaybackLate);
+    let (mut d, s, without) = with_extras(&[stirred]);
+    d.connect(4).unwrap();
+    assert_eq!(
+        *s.asked.borrow(),
+        [(true, true), (true, true), (false, true)]
+    );
+    assert_eq!(without.get().playback, Some(stirred));
+}
+
+/// Windows stirs its virtual speakers now and then. That one try belongs to each session, or the
+/// second time on a PC that stays on would cost the sound.
+#[test]
+fn every_later_session_has_that_one_more_try_too() {
+    let (mut d, s, without) = with_extras(&[]);
+    for generation in 4..7 {
+        s.trouble.borrow_mut().clear();
+        s.asked.borrow_mut().clear();
+        s.stirs.set(1);
+        s.stirred.set(Some(speakers(RefusalStep::PlaybackSetting)));
+        s.generation.set(generation);
+        d.connect(generation).unwrap();
+        assert_eq!(*s.asked.borrow(), [(true, true), (true, true)]);
+        assert_eq!(without.get(), extras::Missing::default());
+        d.end(generation).unwrap();
+    }
+}
+
+/// The check loses its speakers while it looks at the open session: what it gives up then stays
+/// given up for its next try, however often the speakers stirred before.
+#[test]
+fn a_check_goes_on_without_an_extra_that_fails_while_the_session_is_open() {
+    use RefusalReason::*;
+    let (mut d, s, without) = with_extras(&[]);
+    s.stirs.set(1);
+    s.stirred.set(Some(speakers(RefusalStep::PlaybackSetting)));
+    d.connect(4).unwrap();
+    d.end(4).unwrap();
+    let default = OwnerPlayback.at(RefusalStep::PlaybackDefault);
+    assert!(d.opens_once_more(&speakers(RefusalStep::PlaybackLate).into_error()));
+    for (generation, why, asked) in [
+        (5, default, (true, true)),
+        (6, ChildMicrophone.into(), (false, true)),
+    ] {
+        s.asked.borrow_mut().clear();
+        s.generation.set(generation);
+        d.connect(generation).unwrap();
+        assert_eq!(*s.asked.borrow(), [asked]);
+        d.end(generation).unwrap();
+        assert!(d.opens_once_more(&why.into_error()), "{why}");
+    }
+    s.asked.borrow_mut().clear();
+    s.generation.set(7);
+    d.connect(7).unwrap();
+    assert_eq!(*s.asked.borrow(), [(false, false)]);
+    assert_eq!(without.get().playback, Some(default));
+    d.end(7).unwrap();
+    // Nothing is left to go without, and nothing was noted for a session that won't come.
+    let noted = without.get();
+    assert!(!d.opens_once_more(&default.into_error()));
+    assert_eq!(without.get(), noted);
+}
+
 /// The check looks at an open session too. A session that is in use only ends.
 #[test]
 fn speakers_that_stir_in_an_open_session_end_it_and_only_the_check_opens_another() {
@@ -925,20 +1287,23 @@ fn only_explicit_cleanup_sends_end_and_lost_acknowledgement_is_never_replayed() 
 #[test]
 fn a_sign_out_that_windows_finishes_late_still_ends_work() {
     for fail in ["end", "lost_end", "reap_owner"] {
+        // An explicit refusal leaves the helper available to continue. Only
+        // a lost reply or failed reap needs a wait here.
+        let first = if fail == "end" { "look" } else { "closed" };
         // Closed by the time the host looks itself.
         let (mut d, s) = fixture();
         d.connect(4).unwrap();
         s.fail.set(fail);
         d.end(4).unwrap();
-        assert_eq!(s.events.borrow().last(), Some(&"closed"), "{fail}");
+        assert_eq!(s.events.borrow().last(), Some(&first), "{fail}");
         assert!(d.owner.is_none() && d.recheck(4).is_err());
-        // Closed only at a later try. Only the first one waits for it.
+        // Closed only at a later try. Later checks never wait.
         let (mut d, s) = fixture();
         d.connect(4).unwrap();
         s.fail.set(fail);
         s.open.set(true);
         assert!(d.end(4).is_err());
-        assert_eq!(s.events.borrow().last(), Some(&"closed"), "{fail}");
+        assert_eq!(s.events.borrow().last(), Some(&first), "{fail}");
         assert!(d.end(4).is_err());
         assert_eq!(s.events.borrow().last(), Some(&"look"), "{fail}");
         s.open.set(false);
@@ -1654,4 +2019,87 @@ fn a_refusal_reads_back_only_the_exact_text_it_writes() {
             "{text}"
         );
     }
+}
+
+#[test]
+fn sound_settle_waits_for_three_still_seconds_after_install_and_caps_at_twenty() {
+    use std::cell::Cell;
+    use std::time::{Duration, Instant};
+
+    fn run(
+        initial_elapsed: Duration,
+        live_until: Duration,
+        mut sample: impl FnMut(Duration) -> Option<u32>,
+    ) -> (SoundSettle, Duration) {
+        let origin = Instant::now();
+        let clock = Cell::new(origin + initial_elapsed);
+        let outcome = wait_until_sound_still(
+            origin,
+            SOUND_STILL,
+            SOUND_SETTLE_MAX,
+            SOUND_SETTLE_POLL,
+            || clock.get(),
+            |step| clock.set(clock.get() + step),
+            || clock.get().saturating_duration_since(origin) < live_until,
+            || sample(clock.get().saturating_duration_since(origin)),
+        );
+        (outcome, clock.get().saturating_duration_since(origin))
+    }
+
+    // Already quiet from t=0: settles at exactly 3 s.
+    assert_eq!(
+        run(Duration::ZERO, Duration::from_secs(60), |_| Some(1)),
+        (SoundSettle::Still, SOUND_STILL)
+    );
+
+    // Driver installing (None) until t=4 s, then a default switch at t=5 s,
+    // then still: finishes at t=8 s (3 s after the last change).
+    assert_eq!(
+        run(Duration::ZERO, Duration::from_secs(60), |t| {
+            if t < Duration::from_secs(4) {
+                None
+            } else if t < Duration::from_secs(5) {
+                Some(1)
+            } else {
+                Some(2)
+            }
+        }),
+        (SoundSettle::Still, Duration::from_secs(8))
+    );
+
+    // A PC whose sound never rests hits the 20 s cap and proceeds as today.
+    let mut seq = 0u32;
+    assert_eq!(
+        run(Duration::ZERO, Duration::from_secs(60), |_| {
+            seq += 1;
+            Some(seq)
+        }),
+        (SoundSettle::TimedOut, SOUND_SETTLE_MAX)
+    );
+
+    // A late change at t=18.5 s (after earlier churn) cannot extend past the 20 s total cap.
+    assert_eq!(
+        run(Duration::ZERO, Duration::from_secs(60), |t| {
+            if t < Duration::from_millis(18_500) {
+                Some((t.as_millis() / 500) as u32)
+            } else {
+                Some(999)
+            }
+        }),
+        (SoundSettle::TimedOut, SOUND_SETTLE_MAX)
+    );
+
+    // Time already spent installing the driver counts toward the 20 s total cap.
+    assert_eq!(
+        run(Duration::from_secs(19), Duration::from_secs(60), |_| Some(
+            7
+        )),
+        (SoundSettle::TimedOut, SOUND_SETTLE_MAX)
+    );
+
+    // Stopping the host cancels the wait immediately.
+    assert_eq!(
+        run(Duration::ZERO, Duration::from_secs(1), |_| None),
+        (SoundSettle::Stopped, Duration::from_secs(1))
+    );
 }

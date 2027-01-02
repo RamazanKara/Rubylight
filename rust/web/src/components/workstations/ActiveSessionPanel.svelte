@@ -112,7 +112,7 @@
 <section class="session-panel" aria-labelledby="active-session-title">
   <header class="session-head">
     <div>
-      <h2 id="active-session-title">Active Work session</h2>
+      <h2 id="active-session-title">Active second desktop session</h2>
       <p class="meta">
         <strong>{presentation}</strong>{#if started?.iso}{' · Started '}<time datetime={started.iso}>{started.label}</time>{/if}
       </p>
@@ -121,7 +121,7 @@
   </header>
 
   {#if session.phase === 'blocked' && session.block_reason}
-    <Banner tone="danger" title="Work delivery blocked">
+    <Banner tone="danger" title="Second desktop delivery blocked">
       {session.block_reason}
     </Banner>
   {/if}
@@ -146,7 +146,7 @@
       {#if session.controller}
         <div class="who">
           <h3><bdi>{session.controller.name}</bdi></h3>
-          <p>{@render path('In control', session.controller.path)}{#if session.controller.connected_at_ms}{` · Attached ${formatActivityTime(session.controller.connected_at_ms).label}`}{/if}</p>
+          <p>{@render path('In control', session.controller.path)}{#if session.controller.away}{' · '}<span>Offline</span>{:else if session.controller.connected_at_ms}{` · Attached ${formatActivityTime(session.controller.connected_at_ms).label}`}{/if}</p>
           <p class="hint">Your apps stay open when this device leaves.</p>
         </div>
         <div class="acts">
@@ -156,7 +156,7 @@
         </div>
       {:else}
         <p class="hint">
-          No device is in control. Your apps stay open until you end Work.
+          No device is in control. Your apps stay open until you end the second desktop.
         </p>
       {/if}
     </li>
@@ -164,7 +164,7 @@
       <li>
         <div class="who">
           <h3><bdi>{viewer.name}</bdi></h3>
-          <p>{@render path('Viewer', viewer.path)}{#if viewer.presentation_label || viewer.presentation}{` · ${presentationLabel(viewer.presentation ?? session.presentation, viewer.presentation_label)}`}{/if}</p>
+          <p>{@render path('Viewer', viewer.path)}{#if viewer.away}{' · '}<span>Offline</span>{/if}{#if viewer.presentation_label || viewer.presentation}{` · ${presentationLabel(viewer.presentation ?? session.presentation, viewer.presentation_label)}`}{/if}</p>
         </div>
         <div class="acts">
           <Button size="sm" disabled={locked} busy={busyAction === `remove_viewer:${viewer.id}`} onclick={() => void onremoveviewer(viewer)}>
@@ -181,7 +181,7 @@
   {#if telemetryRows.length > 0}
     <details class="telemetry">
       <summary>
-        <span class="summary-label">Work telemetry</span>
+        <span class="summary-label">Second desktop telemetry</span>
         <span class="summary-meta">
           {#if session.telemetry?.throttled}
             Throttled · {session.telemetry.throttle_reason || 'Contention detected'}
@@ -193,7 +193,7 @@
       <div class="telemetry-body">
         {#if session.telemetry?.throttled}
           <p class="throttle-note">
-            Adaptive scaling active: {session.telemetry.throttle_reason || 'Scaling back Work capture to protect local responsiveness.'}
+            Adaptive scaling active: {session.telemetry.throttle_reason || 'Scaling back second desktop capture to protect local responsiveness.'}
           </p>
         {/if}
         <dl class="metric-grid">
@@ -229,7 +229,7 @@
       busy={busyAction === 'restart_session'}
       onclick={() => (confirmKind = 'restart')}
     >
-      Restart Work
+      Restart second desktop
     </Button>
     <Button
       size="sm"
@@ -238,15 +238,15 @@
       busy={busyAction === 'end_session'}
       onclick={() => (confirmKind = 'end')}
     >
-      End Work
+      End second desktop
     </Button>
   </footer>
 </section>
 
 <Dialog
   open={confirmKind === 'emergency'}
-  title="Emergency disconnect everyone from Work?"
-  description="Removes all devices, viewers and forwarded peripherals immediately. Running Work apps stay open and saved permissions remain on disk, but new attachments will require local approval until Rubylight restarts."
+  title="Emergency disconnect everyone from the second desktop?"
+  description="Removes all devices, viewers and forwarded peripherals immediately. Running second desktop apps stay open and saved permissions remain on disk, but new attachments will require local approval until Rubylight restarts."
   dismissible={!busy}
   onclose={() => { if (!busy) confirmKind = null; }}
 >
@@ -260,8 +260,8 @@
 
 <Dialog
   open={confirmKind === 'restart'}
-  title="Restart Work session?"
-  description={linuxHost ? 'Only files in ~/Documents are kept. The PC itself keeps running.' : 'Restarts only the Work session and its worker. This never reboots this PC or interrupts local games on the physical desktop.'}
+  title="Restart second desktop session?"
+  description={linuxHost ? 'Only files in ~/Documents are kept. The PC itself keeps running.' : 'Restarts only the second desktop session and its worker. This never reboots this PC or interrupts local games on the physical desktop.'}
   dismissible={!busy}
   onclose={() => { if (!busy) confirmKind = null; }}
 >
@@ -280,15 +280,15 @@
   {#snippet actions()}
     <Button variant="secondary" disabled={busy} onclick={() => (confirmKind = null)}>Cancel</Button>
     <Button variant="primary" busy={busyAction === 'restart_session'} onclick={() => void runConfirmed()}>
-      Restart Work
+      Restart second desktop
     </Button>
   {/snippet}
 </Dialog>
 
 <Dialog
   open={confirmKind === 'end'}
-  title="End Work session?"
-  description={linuxHost ? 'Only files in ~/Documents are kept. Choose Leave to keep apps running.' : 'Signs out the Work session and closes every application running inside it. Any unsaved documents in the private desktop will be lost.'}
+  title="End second desktop session?"
+  description={linuxHost ? 'Only files in ~/Documents are kept. Choose Leave to keep apps running.' : 'Signs out the second desktop session and closes every application running inside it. Any unsaved documents will be lost.'}
   dismissible={!busy}
   onclose={() => { if (!busy) confirmKind = null; }}
 >
@@ -306,7 +306,7 @@
   {#snippet actions()}
     <Button variant="secondary" disabled={busy} onclick={() => (confirmKind = null)}>Cancel</Button>
     <Button variant="danger" busy={busyAction === 'end_session'} onclick={() => void runConfirmed()}>
-      End Work
+      End second desktop
     </Button>
   {/snippet}
 </Dialog>
@@ -314,7 +314,7 @@
 <Dialog
   open={pendingRevokeViewer !== null}
   title={pendingRevokeViewer ? `Revoke viewer access for ${pendingRevokeViewer.name}?` : ''}
-  description="Immediately disconnects this viewer and removes its saved Work viewing permission."
+  description="Immediately disconnects this viewer and removes its saved the second desktop viewing permission."
   dismissible={!busy}
   onclose={() => { if (!busy) pendingRevokeViewer = null; }}
 >

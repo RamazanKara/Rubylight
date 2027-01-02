@@ -4,9 +4,9 @@
 use std::ops::RangeInclusive;
 
 /// Total Android settings rows documented in `settings.toml`.
-pub const ANDROID_SETTING_COUNT: usize = 242;
+pub const ANDROID_SETTING_COUNT: usize = 244;
 /// Total Desktop `Settings` fields declared in `settings.toml`.
-pub const DESKTOP_SETTING_COUNT: usize = 220;
+pub const DESKTOP_SETTING_COUNT: usize = 217;
 
 /// Default Hold Guide to open the Control Center duration in milliseconds.
 pub const DEFAULT_GUIDE_MENU_HOLD_MS: u32 = 1000;
@@ -143,6 +143,11 @@ pub const ANDROID_RETIRED_KEYS: &[RetiredKey] = &[
 pub const DESKTOP_RETIRED_KEYS: &[RetiredKey] = &[
     RetiredKey { key: "disable_rumble", replacement: "rumble_feel" },
     RetiredKey { key: "siri_remote_pointer", replacement: "siri_remote_use" },
+    RetiredKey { key: "mcp_computer_use_enabled", replacement: "mcp_allow_requests" },
+    RetiredKey { key: "mcp_troubleshooting_enabled", replacement: "mcp_allow_requests" },
+    RetiredKey { key: "mcp_require_session_approval", replacement: "" },
+    RetiredKey { key: "mcp_human_takeover_cooldown_ms", replacement: "" },
+    RetiredKey { key: "mcp_max_actions_per_sec", replacement: "" },
     RetiredKey { key: "mcp_spectator_virtual_display", replacement: "" },
     RetiredKey { key: "cursor_shapes", replacement: "" },
     RetiredKey { key: "adaptive_bitrate", replacement: "lower_bitrate" },
@@ -1114,6 +1119,10 @@ pub const ANDROID_SEARCH_WORDS: &[(&str, &[&str])] = &[
         &["relative mouse", "captured mouse", "mouse stuck", "camera spins", "remote desktop"],
     ),
     ("controllers", &["gamepad", "multiplayer", "second player", "local coop"]),
+    (
+        "controller_players",
+        &["player 1", "player order", "swap controllers", "which controller", "player two"],
+    ),
     ("controller_button_mapping", &["remap", "rebind", "back buttons", "paddles", "swap buttons"]),
     ("cover_controls", &["rear triggers", "foldable", "back buttons"]),
     ("controller_test", &["controller not working", "button test"]),
@@ -1202,6 +1211,10 @@ pub const ANDROID_SEARCH_WORDS: &[(&str, &[&str])] = &[
     (
         "checkbox_dual_screen",
         &["second monitor", "multi monitor", "two displays", "extended desktop"],
+    ),
+    (
+        "checkbox_darken_second_screen",
+        &["black screen", "second screen", "oled", "unused screen", "darken"],
     ),
     ("checkbox_enable_pip", &["small window", "pip", "multitasking"]),
     ("checkbox_input_only_any_host", &["controller only", "no video", "remote control"]),
@@ -1373,6 +1386,7 @@ pub const DESKTOP_SEARCH_WORDS: &[(&str, &[&str])] = &[
     ("minimize_to_tray", &["background", "close to tray"]),
     ("pointer_region_lock", &["mouse leaves window", "second monitor", "confine cursor"]),
     ("floating_stream_button", &["floating button", "overlay button"]),
+    ("shortcut_panel", &["pencil", "shortcuts", "drawing"]),
     ("touch_mode", &["touchscreen", "direct touch", "trackpad"]),
     ("pinch_to_zoom", &["magnify", "small text", "zoom in"]),
     (
@@ -1385,7 +1399,10 @@ pub const DESKTOP_SEARCH_WORDS: &[(&str, &[&str])] = &[
     ("hdr_white_nits", &["hdr too dark", "paper white"]),
     ("gamepad_motion_fallback", &["phone gyro", "tilt", "motion aim", "gyroscope"]),
     ("work_shortcut_mode", &["alt tab", "ctrl c"]),
-    ("mcp_computer_use_enabled", &["ai agent", "claude"]),
+    (
+        "mcp_allow_requests",
+        &["ai agent", "claude", "mcp", "troubleshooting", "computer use", "find stream problems"],
+    ),
     ("sign_in", &["start with windows", "autostart", "startup", "run at boot"]),
 ];
 

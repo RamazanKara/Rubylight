@@ -5,7 +5,7 @@
  */
 import { settingLink } from './quick-switch';
 
-export const WORKSTATION_GAME_LIMITS = 'One device at a time, with one controller and stereo sound, and not while Work is in use. The game stays closed while a controller is connected to this PC or used in another stream. Connecting one later ends the game. So does a change of this PC’s speakers, which an ordinary stream to another device usually makes when it starts and ends. Progress the game has not saved is lost.';
+export const WORKSTATION_GAME_LIMITS = 'One device at a time, with one controller and stereo sound, and not while the second desktop is in use. The game stays closed while a controller is connected to this PC or used in another stream. Connecting one later ends the game. So does a change of this PC’s speakers, which an ordinary stream to another device usually makes when it starts and ends. Progress the game has not saved is lost.';
 
 const CLOSED = ['invalid_mode', 'helper_cant_run', 'no_helper', 'windows_home', 'no_workstation', 'games_off', 'no_driver', 'checking', 'not_ready'] as const;
 

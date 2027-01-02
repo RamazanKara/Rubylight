@@ -50,6 +50,16 @@ test('Linux keeps shared encoder IDs and window matching, with a private close d
   assert.equal(linux.has('capture_window_frame'), false);
 });
 
+test('only Windows offers per-app voice chat routing', async () => {
+  const { linuxSettings } = await server.ssrLoadModule('/src/lib/schema/linux.ts');
+  const { macSettings } = await server.ssrLoadModule('/src/lib/schema/macos.ts');
+  for (const key of ['voice_chat_exclusion', 'voice_chat_apps']) {
+    assert.ok(settings.has(key), key);
+    assert.ok(!linuxSettings(parts).some(setting => setting.key === key), key);
+    assert.ok(!macSettings(parts).some(setting => setting.key === key), key);
+  }
+});
+
 test('Linux alone offers its Gamescope and its GPU priority', async () => {
   const { linuxSettings, linuxOnly } = await server.ssrLoadModule('/src/lib/schema/linux.ts');
   const { macSettings } = await server.ssrLoadModule('/src/lib/schema/macos.ts');
@@ -868,6 +878,17 @@ test('pending keys are unique, and Foundation ports are neither credited in the 
   }
 });
 
+test('DualSense conversion follows controller vibration and can be turned off separately', () => {
+  const toggle = settings.get('dualsense_rumble');
+  assert.equal(toggle.default, true);
+  assert.equal(toggle.group, 'Controllers');
+  assert.equal(toggle.visibleWhen({}), true);
+  assert.equal(toggle.visibleWhen({ forward_rumble: false }), false);
+  assert.equal(toggle.visibleWhen({ controller: 'disabled' }), false);
+  const draft = { dualsense_rumble: false };
+  assert.deepEqual(computeChanges(settings, draft, {}), draft);
+});
+
 test('haptics from game audio are off by default, unlabelled, and their options follow the toggle', () => {
   const toggle = settings.get('audio_haptics');
   assert.equal(toggle.default, false);
@@ -1345,7 +1366,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 288);
+  assert.equal(parts.length, 285);
 });
 
 test('D3D12 for virtual displays has four choices, keeps what was saved and never calls direct conversion a custom value', () => {
@@ -1468,7 +1489,7 @@ test('background games default to Workstation and keep the helper an explicit ho
   assert.equal(mode.default, 'workstation');
   assert.deepEqual(mode.control.options.map(option => option.value), ['workstation', 'coop_helper']);
   assert.ok(!mode.overrideAllowed);
-  assert.match(mode.description, /Work runs it in a Windows session of its own once set up/);
+  assert.match(mode.description, /Second desktop runs it in a Windows session of its own once set up/);
 });
 
 test('Steam Controller stick touch is an overridable percentage', async () => {

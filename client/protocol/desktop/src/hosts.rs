@@ -17,9 +17,9 @@ use nightjar_core::http::App;
 use nightjar_core::http::native_api::feature;
 #[cfg(test)]
 use nightjar_core::http::native_api::library::Library;
+use nightjar_core::http::native_api::session::ActionId;
 #[cfg(test)]
 use nightjar_core::http::native_api::session::Session;
-use nightjar_core::http::native_api::session::ActionId;
 use nightjar_core::http::{
     AppControl, Availability, ClientIdentity, DEFAULT_HTTP_PORT, Feature, HostClient, HostUpdate,
     InfoPath, LateRefusal, NativeCapabilities, NativeLibrary, PcPower, ServerInfo,
@@ -57,6 +57,8 @@ pub(crate) mod wake_relay_worker;
 
 use chosen::AutomaticArt;
 pub use covers::*;
+#[cfg(test)]
+pub(crate) use native::workstation_describe;
 use events::move_to;
 pub use host::{Host, NativeRead};
 pub use native::*;
@@ -169,6 +171,9 @@ pub struct Hosts {
     hero_width: usize,
     /// The wide art made smaller for that than its file is, by PC and app.
     hero_cut: std::collections::HashSet<(u64, i32)>,
+    /// As `hero_width` and `hero_cut`, for the small copies in wide cards.
+    card_width: usize,
+    card_cut: std::collections::HashSet<(u64, i32)>,
     /// The frame each cover texture was last drawn or asked for in, counted in `art_frame`.
     art_used: HashMap<egui::TextureId, u64>,
     art_frame: u64,
@@ -212,6 +217,10 @@ pub struct Hosts {
     /// mutations so rapid control actions (e.g. Reset/Approve followed by panic TakeOver) cannot
     /// race or reorder across parallel TLS threads and never block behind slow library lanes.
     workstation_agent_action_tx: Mutex<Option<Sender<WorkstationAgentJob>>>,
+    /// In-flight `POST /workstation/session` cancellers keyed by `(host_id, request_id)` so
+    /// Cancel or leaving the page aborts the socket immediately without waiting for the host.
+    workstation_session_cancels:
+        Arc<Mutex<HashMap<(u64, u64), nightjar_core::http::HostClientCanceller>>>,
     /// Artwork and facts from SteamGridDB and IGDB with the player's keys; None in tests and the
     /// demo, which stay offline.
     game_info: Option<crate::game_info::Shared>,
@@ -308,6 +317,33 @@ fn client_at_ports(
     .map_err(|e| e.to_string())
 }
 
+fn unpooled_client_for(
+    identity: &Arc<ClientIdentity>,
+    record: &HostRecord,
+    address: &str,
+) -> Result<nightjar_core::http::HostClient, String> {
+    let der = record
+        .server_certificate
+        .as_deref()
+        .map(pem_decode_certificate)
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    let client = nightjar_core::http::HostClient::new(
+        address,
+        http_port(record.http_port),
+        Arc::clone(identity),
+    )
+    .map_err(|e| e.to_string())?
+    .with_https_port(record.https_port)
+    .with_device_name(device_name());
+    client.pin_server_certificate_der(der);
+    Ok(if crate::second_screen::this_process() {
+        client.with_second_screen()
+    } else {
+        client
+    })
+}
+
 /// A poll's failure at one address. Another certificate there, or a bare 401 (a web console with
 /// the PC's certificate, `HostClient::server_info_polled`), is another PC or program answering in this one's place (a new DHCP lease, a second streaming app on the same ports):
 /// the pairing is kept, and the PC reads as away until it answers again.
@@ -346,7 +382,12 @@ impl PollFailure {
 pub(crate) fn describe(error: &nightjar_core::http::Error) -> String {
     use nightjar_core::http::Error;
     match error {
-        Error::Io(e) if e.kind() == std::io::ErrorKind::TimedOut => {
+        Error::Io(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+            ) =>
+        {
             en("The PC did not answer.").into()
         }
         Error::Io(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
@@ -372,6 +413,12 @@ pub(crate) fn describe(error: &nightjar_core::http::Error) -> String {
                 None => text,
             }
         }
+    }
+}
+
+impl Drop for Hosts {
+    fn drop(&mut self) {
+        self.cancel_all_workstation_sessions();
     }
 }
 
@@ -407,6 +454,8 @@ impl Hosts {
             art_scale: 1.0,
             hero_width: covers::HERO_WIDTHS.0,
             hero_cut: Default::default(),
+            card_width: covers::CARD_MOST,
+            card_cut: Default::default(),
             art_used: HashMap::new(),
             art_frame: 0,
             art_landed: false,
@@ -426,6 +475,7 @@ impl Hosts {
             discovering: false,
             pc_workers: HashMap::new(),
             workstation_agent_action_tx: Mutex::new(None),
+            workstation_session_cancels: Arc::default(),
             game_info: None,
             facts: Arc::new(HashMap::new()),
             facts_asked: Arc::new(std::collections::HashSet::new()),
@@ -498,6 +548,7 @@ impl Hosts {
             apps: Apps::NotLoaded,
             art: Arc::new(HashMap::new()),
             hero_art: Arc::new(HashMap::new()),
+            card_art: Default::default(),
             art_versions: Arc::new(HashMap::new()),
             hero_art_versions: Arc::new(HashMap::new()),
             art_sized: Arc::new(HashMap::new()),
@@ -1008,6 +1059,9 @@ impl Hosts {
             now.app_settings.entry(key).or_insert(settings);
         }
         now.merge_controller_maps(before.controller_maps);
+        for (key, profile) in before.app_profiles {
+            now.app_profiles.entry(key).or_insert(profile);
+        }
         now.quit_on_leave.extend(before.quit_on_leave);
         if now.own_wake_macs.is_empty() {
             now.own_wake_macs = before.own_wake_macs;
@@ -1131,6 +1185,7 @@ impl Hosts {
                 host.apps = model.apps;
                 host.art = model.art;
                 host.hero_art = model.hero_art;
+                host.card_art = model.card_art;
                 host.art_versions = model.art_versions;
                 host.hero_art_versions = model.hero_art_versions;
                 host.art_sized = model.art_sized;

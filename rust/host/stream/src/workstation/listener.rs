@@ -2639,6 +2639,11 @@ fn serve_loop_inner<
                         }
                         return Err(error);
                     }
+                    if m.role == Role::Control
+                        && let Some(feed) = workers[i].feed_mut()
+                    {
+                        feed.controller_picture_sent();
+                    }
                     video_work = true;
                     next_feed = (i + 1) % len;
                 }
@@ -2993,10 +2998,10 @@ fn try_binding(
         .unwrap();
     client
         .send(&body)
-        .map_err(|_| anyhow::anyhow!("Work binding send failed"))?;
+        .map_err(|_| anyhow::anyhow!("Second desktop binding send failed"))?;
     let reply = client
         .receive()
-        .map_err(|_| anyhow::anyhow!("Work binding reply failed"))?;
+        .map_err(|_| anyhow::anyhow!("Second desktop binding reply failed"))?;
     anyhow::ensure!(matches!(
         client.binding().unwrap().finish(pending, &reply),
         Err(Error::Denied)

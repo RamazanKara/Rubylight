@@ -24,7 +24,7 @@ The [quick start](quick-start.md) walks you through adding a PC, pairing and sta
 | I want to | Read |
 | --- | --- |
 | Find my way around Home, a game's page and the PC's options | [Home and the session menu](console.md) |
-| Stream isolated Windows apps in Work mode | [Games and Work](console.md#games-and-work) |
+| Stream isolated Windows apps in Second desktop | [Games and Second desktop](console.md#games-and-work) |
 | Take my settings, PCs and profiles to another device | Save a backup: [Android](settings.md#app) · [Windows, Linux and Mac](settings.md#app-1) |
 | Use the Control Center during a stream, or leave a game | [The Control Center](controls.md#the-control-center) · [Leaving a game](controls.md#leaving-a-game) |
 | Wake or put the PC to sleep, or install a host update with one tap | [Wake a sleeping PC](pairing.md#wake-a-sleeping-pc) · [The PC's power and host updates](console.md#the-pcs-power-and-host-updates) |
@@ -89,7 +89,7 @@ The [quick start](quick-start.md) walks you through adding a PC, pairing and sta
 | Page | Contents |
 | --- | --- |
 | [Troubleshooting](TROUBLESHOOTING.md) | Symptoms, causes and fixes, and how to share a problem report |
-| [AI troubleshooting](https://github.com/RamazanKara/Rubylight/blob/main/docs/ai-troubleshooting.md) | Let your AI assistant read a stream's measurements and suggest a setting, on a computer |
+| [AI assistant](https://github.com/RamazanKara/Rubylight/blob/main/docs/ai-troubleshooting.md) | Check measurements or control the current stream, with your permission |
 | [Stream health](stream-health.md) | Reading the Stream Doctor (**Why did my stream stutter?**): the cause, one-tap fixes with undo and upscaler advice |
 | [FAQ](faq.md) | Short answers to common questions |
 

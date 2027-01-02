@@ -1463,7 +1463,10 @@
     "curtain_warning": "一部の画面が保護されていません。PC の画面が見える可能性があります。",
     "curtain_unknown": "保護を確認できません",
     "curtain_dismiss": "カーテンを解除",
-    "curtain_end": "配信を終了するとカーテンが解除されます。"
+    "curtain_end": "配信を終了するとカーテンが解除されます。",
+    "assistant_control": "画面を操作中",
+    "assistant_measurements": "測定値を読み取り中",
+    "assistant_end": "終了"
   },
   "support": {
     "bundle_desc": "サポートバンドルには、トラブルシューティング用のホストのログと診断情報が含まれます。アドレス、ユーザー名とデバイス名、ゲームタイトルは記号に置き換えられます。",
@@ -1534,5 +1537,10 @@
     "source": "デバイスからの報告をもとに、この PC が測定しました。どこにも送信されていません。",
     "promise": "次回のストリームから {device} のビットレートに上限を設定します。さらに数日プレイした後、効果があったかを Rubylight が確認します。"
   },
-  "mcp_troubleshooting_enabled": "AI アシスタントに配信の問題を調べさせる"
+  "mcp_troubleshooting_enabled": "AI アシスタントに配信の問題を調べさせる",
+  "work_password": {
+    "title": "Windows のパスワードが必要です",
+    "text": "Rubylight はこの PC で 2 つ目のデスクトップを開いています。Windows が専用のウィンドウでパスワードを尋ねます。",
+    "button": "パスワードを入力"
+  }
 }

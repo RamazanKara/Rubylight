@@ -80,6 +80,7 @@ pub(super) fn draw_controls_sections(
                     .response
             },
         );
+        super::shortcut_panel::draw(ui, s, rows, ctx.saved_shortcuts, commands);
     }
     super::finger_tap_rows::draw(ui, s, rows, ctx.taps_kept);
     if rows.ios {
@@ -413,7 +414,7 @@ pub(super) fn draw_controls_sections(
         s,
         rows,
         &["work_shortcut_mode"],
-        en("Work shortcut routing"),
+        en("Second desktop shortcut routing"),
         en(
             "Smart routes shortcuts like Ctrl+C and Alt+Tab to the remote PC while keeping window and Nightjar shortcuts local. Pick Remote to send almost everything to the PC, or Local to keep desktop shortcuts on this device.",
         ),

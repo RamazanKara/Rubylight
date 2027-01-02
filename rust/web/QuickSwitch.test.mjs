@@ -31,7 +31,7 @@ const labels = (groups, id) => groups.find((group) => group.id === id)?.entries.
 test('with nothing typed it offers the everyday pages and the actions', () => {
   const groups = results('  ', found);
   assert.deepEqual(titles(groups), ['Pages', 'Actions']);
-  assert.deepEqual(labels(groups, 'pages'), ['Home', 'Games', 'Work', 'Devices', 'Settings', 'Help']);
+  assert.deepEqual(labels(groups, 'pages'), ['Home', 'Games', 'Second desktop', 'Devices', 'Settings', 'Help']);
   assert.deepEqual(labels(groups, 'actions'), ['Pair a device', 'Sync games now', 'Restart Rubylight', 'Download support bundle']);
   assert.equal(ACTIONS.find((entry) => entry.label === 'Pair a device').href, '/devices?pair=qr');
 });

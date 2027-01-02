@@ -102,7 +102,7 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
             toml_restarts.insert(key);
         }
     }
-    assert_eq!(toml_keys.len(), 304);
+    assert_eq!(toml_keys.len(), 302);
 
     let generated_overrides: BTreeSet<&str> = super::super::catalog_gen::OVERRIDE_ALLOWED
         .iter()
@@ -113,7 +113,7 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
         super::super::catalog_gen::OVERRIDE_ALLOWED.len()
     );
     assert_eq!(generated_overrides, toml_overrides);
-    assert_eq!(generated_overrides.len(), 140);
+    assert_eq!(generated_overrides.len(), 141);
     for key in &generated_overrides {
         assert!(override_allowed(key), "{key}");
         assert!(!retired_name(key), "{key} is retired yet overridable");
@@ -130,7 +130,7 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
     assert_eq!(RENAMED_KEYS.len(), 4);
     assert_eq!(REMOVED_KEYS.len(), 87);
     assert_eq!(REMOVED_PREFIXES.len(), 2);
-    assert_eq!(FOLDED_KEYS.len(), 18);
+    assert_eq!(FOLDED_KEYS.len(), 25);
     assert_eq!(REMOVED_APP_KEYS.len(), 3);
     assert_eq!(RENAMED_APP_SWITCHES.len(), 1);
 }
@@ -176,11 +176,11 @@ fn mcp_guard_settings_default_fail_closed_and_clamp_custom_values() {
     )
     .unwrap()
     .mcp_guard_settings();
-    assert!(custom.enabled);
-    assert!(!custom.require_session_approval);
+    assert!(!custom.enabled);
+    assert!(custom.require_session_approval);
     assert_eq!(custom.panic_hotkey, "Ctrl+Shift+Esc");
-    assert_eq!(custom.human_takeover_cooldown_ms, 500);
-    assert_eq!(custom.max_actions_per_sec, 60);
+    assert_eq!(custom.human_takeover_cooldown_ms, 5000);
+    assert_eq!(custom.max_actions_per_sec, 10);
     assert!(!custom.prefer_spectator_virtual_display);
 
     let blank_hotkey = Config::parse("mcp_panic_hotkey = \"   \"\n")
@@ -210,4 +210,43 @@ fn playnite_fullscreen_accepts_automatic_and_saved_booleans() {
             Config::parse(&format!("playnite_fullscreen_entry_enabled = {value}")).unwrap();
         assert_eq!(config.validate_catalog_values().is_ok(), value != "invalid");
     }
+}
+
+#[test]
+fn assistant_upgrade_never_widens_access_or_relaxes_limits() {
+    for control in [false, true] {
+        for diagnostics in [false, true] {
+            for approval in [false, true] {
+                let cfg = Config::parse(&format!("mcp_computer_use_enabled = {control}\nmcp_troubleshooting_enabled = {diagnostics}\nmcp_require_session_approval = {approval}\nmcp_max_actions_per_sec = 2\nmcp_human_takeover_cooldown_ms = 17500\n")).unwrap();
+                let guard = cfg.mcp_guard_settings();
+                assert_eq!(guard.enabled, control && diagnostics);
+                assert!(guard.require_session_approval);
+                assert_eq!(guard.human_takeover_cooldown_ms, 17500);
+                assert_eq!(guard.max_actions_per_sec, 2);
+                assert_eq!(
+                    cfg.integer("mcp_local_notice", 0),
+                    i64::from(control != diagnostics) + 2 * i64::from(!approval)
+                );
+                let reloaded = Config::parse(&format!("{}\nmcp_require_session_approval = false\nmcp_max_actions_per_sec = 40\nmcp_spectator_virtual_display = false", cfg.text())).unwrap();
+                assert_eq!(reloaded.values, cfg.values);
+            }
+        }
+    }
+}
+
+#[test]
+fn an_unused_display_setting_does_not_opt_in_to_the_signed_in_desktop() {
+    for old in [
+        "",
+        "mcp_computer_use_enabled = false",
+        "mcp_troubleshooting_enabled = true",
+    ] {
+        let c = Config::parse(&format!("{old}\nmcp_spectator_virtual_display = false")).unwrap();
+        assert_eq!(c.get("mcp_local_target", ""), "ask");
+        assert!(!c.mcp_guard_settings().enabled);
+    }
+    let desktop =
+        Config::parse("mcp_computer_use_enabled = true\nmcp_spectator_virtual_display = false")
+            .unwrap();
+    assert_eq!(desktop.get("mcp_local_target", ""), "desktop");
 }

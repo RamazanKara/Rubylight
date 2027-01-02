@@ -125,9 +125,10 @@ pub(super) fn summarize_parts(
         .and_then(|text| Config::parse(text).ok())
         .unwrap_or_default();
     let on = |config: &Config| {
-        ASSISTANT_KEYS[..2]
-            .iter()
-            .any(|key| config.values.get(*key).is_some_and(|value| value == "true"))
+        config.integer("mcp_local_notice", 0) & 1 != 0
+            || ASSISTANT_KEYS[..3]
+                .iter()
+                .any(|key| config.values.get(*key).is_some_and(|value| value == "true"))
     };
     let assistants = on(&archive_config) || on(&current);
     let restored = merged_config_from(archive_config, secrets, &current);
@@ -143,7 +144,7 @@ pub(super) fn summarize_parts(
     if assistants {
         changes.push(Change {
             item: "assistants",
-            detail: "AI troubleshooting and MCP computer use are off after the restore. Turn them on again in the settings if you want them.".into(),
+            detail: "Allow requests is off after the restore. Turn it on again in Settings, AI assistant when you are ready.".into(),
         });
     }
     let keys: BTreeSet<&String> = restored
@@ -237,7 +238,7 @@ pub(super) fn summarize_parts(
             "This PC's pairing certificate is replaced. Devices paired since the backup must pair again.",
         );
         if devices > 0 && crate::workstation::access::path(directory).exists() {
-            detail.push_str(" Restored devices need new approval for Work access.");
+            detail.push_str(" Restored devices need new approval for second desktop access.");
         }
         changes.push(Change {
             item: "pairing",
@@ -303,7 +304,8 @@ pub(super) fn summarize_parts(
 
 /// The switches for AI assistants, and the question before each control: a restore leaves them at
 /// their defaults, off and asking.
-const ASSISTANT_KEYS: [&str; 3] = [
+const ASSISTANT_KEYS: [&str; 4] = [
+    "mcp_allow_requests",
     "mcp_troubleshooting_enabled",
     "mcp_computer_use_enabled",
     "mcp_require_session_approval",
@@ -321,8 +323,11 @@ fn merged_config_from(mut config: Config, secrets: bool, current: &Config) -> Co
         };
     }
     // What an assistant may do is allowed at this PC, never by a file.
-    for key in ASSISTANT_KEYS {
-        config.values.remove(key);
+    config.values.retain(|key, _| !key.starts_with("mcp_"));
+    for (key, value) in &current.values {
+        if key.starts_with("mcp_local_") {
+            config.values.insert(key.clone(), value.clone());
+        }
     }
     if !secrets {
         // Strip every secret key in the archive first so a non-secret restore cannot inject

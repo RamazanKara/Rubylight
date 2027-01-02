@@ -4,21 +4,92 @@
 use super::*;
 use crate::ui::chrome::Place;
 
+/// The actual action rows. The title, the strip and the covers can be laid out before
+/// the buttons, in which case egui has their last completed layout.
+pub(in crate::ui) struct HeroActions([Option<bool>; 5]);
+
+impl HeroActions {
+    const KEYS: [&'static str; 5] = [
+        "hero-play",
+        "hero-profile",
+        "hero-retry",
+        "hero-options",
+        "hero-star",
+    ];
+
+    pub(in crate::ui) fn read(ctx: &egui::Context) -> Self {
+        let rects = Self::KEYS.map(|key| ctx.read_response(Id::unique(key)).map(|r| r.rect));
+        Self(rects.map(|r| r.zip(rects[0]).map(|(r, play)| r.top() >= play.bottom())))
+    }
+
+    pub(in crate::ui) fn focused(ctx: &egui::Context) -> Option<&'static str> {
+        let id = ctx.memory(|m| m.focused())?;
+        Self::KEYS.into_iter().find(|key| Id::unique(*key) == id)
+    }
+
+    pub(in crate::ui) fn below(&self, key: &str) -> Option<bool> {
+        self.0[Self::KEYS.iter().position(|k| *k == key)?]
+    }
+
+    pub(super) fn entry(&self) -> &'static str {
+        if self.below("hero-profile") == Some(true) {
+            "hero-profile"
+        } else {
+            "hero-play"
+        }
+    }
+
+    pub(super) fn beside(&self, key: &str, right: bool) -> Option<String> {
+        let at = Self::KEYS.iter().position(|k| *k == key)?;
+        let same = |i: &usize| self.0[*i] == self.0[at];
+        let index = if right {
+            (at + 1..Self::KEYS.len()).find(same)
+        } else {
+            (0..at).rev().find(same)
+        }?;
+        Some(Self::KEYS[index].into())
+    }
+}
+
 /// What Home keeps for the moves between its stage and its games.
 #[derive(Debug, Default)]
 pub(in crate::ui) struct Walk {
+    pub(super) strip: Option<std::rc::Rc<strip::items::Index>>,
     /// The stage stands over the first row, with nothing else between them.
     pub(super) staged: bool,
+    /// How high what stands between them is: a PC to pair, the first steps, a tip.
+    pub(super) cards: f32,
+    /// What stands right over the first row instead of Play, by its focus key.
+    pub(super) over: Option<String>,
     /// A row was drawn in this frame, so the next is not the one under the stage.
     pub(super) led: bool,
     /// The game the player left for the stage, by its focus key.
     pub(super) came: Option<String>,
+    /// The cards of Your games as they were drawn last, each with its game.
+    pub(in crate::ui) yours: Vec<(String, String)>,
+    pub(super) stars: usize,
     /// What the focus was sent to in the last frame, by its key: it has the focus, but was not drawn with it yet. It must be in
     /// the next frame too, however far off, and the next arrow counts from there.
     pub(in crate::ui) sent: Option<String>,
+    /// When Up was pressed last, in the time of the context.
+    up: Option<f64>,
+    /// A TV's hidden bar was drawn over the page.
+    pub(in crate::ui) bar: bool,
 }
 
+/// Presses of Up closer than this are one swipe or a held button.
+const ONE_SWIPE: f64 = 0.25;
+
 impl Walk {
+    /// Whether Up is pressed in this frame as part of the swipe or the hold before it.
+    pub(in crate::ui) fn up_goes_on(&mut self, ctx: &egui::Context) -> bool {
+        let (up, now) = ctx.input(|i| (i.key_pressed(Key::ArrowUp), i.time));
+        up && self
+            .up
+            .replace(now)
+            .is_some_and(|last| now - last < ONE_SWIPE)
+    }
+
     /// The key of what has the focus, also in the frame after it was sent there.
     pub(in crate::ui) fn at<'a>(&'a self, focused: &'a Option<String>) -> Option<&'a str> {
         self.sent.as_deref().or(focused.as_deref())
@@ -58,6 +129,7 @@ impl Launcher {
                 "game-monitor",
                 "game-star",
                 "game-options",
+                crate::ui::game::QUIT,
             ];
             let over = rect(focused).zip(rect(Id::unique("game-play")));
             if self.plugins.look.is_none()
@@ -84,7 +156,12 @@ impl Launcher {
 
     /// The arrow pressed while something on the page has the focus.
     fn arrow(&self, ui: &Ui) -> Option<Key> {
-        let keys = [Key::ArrowUp, Key::ArrowLeft, Key::ArrowRight];
+        let keys = [
+            Key::ArrowUp,
+            Key::ArrowLeft,
+            Key::ArrowRight,
+            Key::ArrowDown,
+        ];
         let key = ui.input(|i| {
             keys.into_iter()
                 .find(|key| i.modifiers.is_none() && i.key_pressed(*key))
@@ -93,7 +170,7 @@ impl Launcher {
     }
 
     /// Takes the arrow: the focus goes to `next`, or stays.
-    fn walk(&mut self, ui: &Ui, arrow: Key, next: Option<String>) {
+    pub(super) fn walk(&mut self, ui: &Ui, arrow: Key, next: Option<String>) {
         ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, arrow));
         ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
         if next.is_some() {
@@ -103,17 +180,32 @@ impl Launcher {
 
     /// From a game: beside it its neighbour, over the first row Play. What stands on the way there, the row's heading or its View
     /// button, comes first. `key` tells a game's focus key.
-    pub(super) fn walk_games(&mut self, ui: &Ui, line: &Line<'_>, key: impl Fn(usize) -> String) {
+    pub(super) fn walk_games(
+        &mut self,
+        ui: &Ui,
+        line: &Line<'_>,
+        lines: usize,
+        position: impl Fn(&str) -> Option<usize>,
+        key: impl Fn(usize) -> String,
+    ) {
         let Some(arrow) = self.arrow(ui) else {
             return;
         };
         let focused = self.walk.at(&self.focused_key);
-        let Some(at) = focused.and_then(|focused| (0..line.count).find(|n| key(*n) == focused))
-        else {
+        let Some(at) = focused.and_then(position) else {
             return;
         };
         let shelf = line.columns >= line.count;
         let next = match arrow {
+            // A shelf on the lower half of a fold fills each column from top to bottom.
+            Key::ArrowDown
+                if lines > 1 && at + 1 < line.count && !(at + 1).is_multiple_of(lines) =>
+            {
+                Some(key(at + 1))
+            }
+            Key::ArrowUp if !at.is_multiple_of(lines) => Some(key(at - 1)),
+            Key::ArrowLeft if lines > 1 => at.checked_sub(lines).map(key),
+            Key::ArrowRight if lines > 1 => (at + lines < line.count).then(|| key(at + lines)),
             Key::ArrowLeft if at.is_multiple_of(line.columns) => None,
             Key::ArrowLeft if shelf => Some(key(at - 1)),
             Key::ArrowRight if at + 1 == line.count || (at + 1).is_multiple_of(line.columns) => {
@@ -122,6 +214,10 @@ impl Launcher {
             Key::ArrowRight if shelf => Some(key(at + 1)),
             Key::ArrowUp if line.leads && self.walk.staged && at < line.columns => {
                 self.walk.came = Some(key(at));
+                if let Some(over) = self.walk.over.clone() {
+                    self.walk(ui, arrow, Some(over));
+                    return;
+                }
                 let from = ui
                     .memory(|m| m.focused())
                     .and_then(|id| ui.ctx().read_response(id))
@@ -135,7 +231,7 @@ impl Launcher {
                                 && (ui.cursor().top() - button.rect.bottom()).abs() < 1.0
                         })
                     });
-                Some(over.unwrap_or_else(|| "hero-play".to_owned()))
+                Some(over.unwrap_or_else(|| HeroActions::read(ui.ctx()).entry().to_owned()))
             }
             _ => return,
         };
@@ -154,7 +250,9 @@ impl Launcher {
             return;
         }
         let next = match arrow {
-            Key::ArrowUp if leads && self.walk.staged => Some("hero-play".to_owned()),
+            Key::ArrowUp if leads && self.walk.staged => {
+                Some(HeroActions::read(ui.ctx()).entry().to_owned())
+            }
             Key::ArrowRight if at_name && view => Some("home-view".to_owned()),
             Key::ArrowLeft if at_view => Some(format!("heading:{heading}")),
             Key::ArrowLeft | Key::ArrowRight => None,
@@ -162,4 +260,43 @@ impl Launcher {
         };
         self.walk(ui, arrow, next);
     }
+}
+
+#[test]
+fn panorama_down_from_the_last_row_is_left_for_the_bar() {
+    let mut launcher = Launcher::new(
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        Display {
+            width: 750,
+            height: 1000,
+            refresh_hz: 60.,
+            refresh_reported: true,
+        },
+    );
+    launcher.focused_key = Some("last".into());
+    let ctx = egui::Context::default();
+    let input = egui::RawInput {
+        events: vec![egui::Event::Key {
+            key: Key::ArrowDown,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        }],
+        ..Default::default()
+    };
+    let mut frame = ctx.run_ui(input, |ui| {
+        ui.memory_mut(|m| m.request_focus(Id::unique("last")));
+        let line = Line {
+            heading: "",
+            leads: true,
+            columns: 4,
+            count: 4,
+        };
+        launcher.walk_games(ui, &line, 2, |_| Some(1), |i| i.to_string());
+        assert!(ui.input(|i| i.key_pressed(Key::ArrowDown)));
+    });
+    frame.textures_delta.clear();
 }

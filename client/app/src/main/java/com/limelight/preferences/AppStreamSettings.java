@@ -7,6 +7,7 @@ import com.limelight.nvstream.http.NvApp;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -51,6 +52,119 @@ public final class AppStreamSettings {
         return context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE);
     }
 
+    /** Kept beside a game's overrides, never inside the values sent to another device. */
+    private static final String PROFILE = "profile/";
+
+    public static boolean localChoice(String key) {
+        return key.startsWith(PROFILE);
+    }
+
+    public static String profile(Context context, String pcUuid, String appUuid, String stableId, int appId) {
+        return profile(context, pcUuid, appUuid, stableId, appId, null, StreamProfiles.saved(context));
+    }
+
+    /** The PC can reassign a number. Only a shortcut with the same game title can use it. */
+    private static String numbered(String pc, int id, String title) {
+        return id > 0 && !android.text.TextUtils.isEmpty(title) ? pc + "/id:" + id + ":" + title : null;
+    }
+
+    private static String profileOwner(String uuid) {
+        return uuid == null ? "" : uuid.toLowerCase(Locale.ROOT);
+    }
+
+    private static String profileKey(String pc, String owner) {
+        return pc + "/uuid:" + owner;
+    }
+
+    private static String profileValue(SharedPreferences store, String pc, String uuid) {
+        String owner = profileOwner(uuid);
+        String saved = store.getString(profileKey(pc, owner), null);
+        if (saved != null) return saved;
+        if (!uuid.equals(owner)) {
+            saved = store.getString(profileKey(pc, uuid), null);
+            if (saved != null) return saved;
+        }
+        String prefix = pc + "/uuid:";
+        for (Map.Entry<String, ?> entry : store.getAll().entrySet()) {
+            String key = entry.getKey();
+            if (!key.startsWith(prefix)) continue;
+            if (owner.equals(profileOwner(key.substring(prefix.length()))) && entry.getValue() instanceof String) {
+                return (String) entry.getValue();
+            }
+        }
+        return null;
+    }
+
+    public static String profile(Context context, String pcUuid, String appUuid, String stableId, int appId,
+                                 String title, StreamProfiles.Snapshot profiles) {
+        if (pcUuid == null) return null;
+        String uuid = android.text.TextUtils.isEmpty(appUuid) ? stableId : appUuid;
+        String pc = PROFILE + pcUuid;
+        SharedPreferences store = prefs(context);
+        String raw;
+        if (android.text.TextUtils.isEmpty(uuid)) {
+            String key = numbered(pc, appId, title);
+            raw = key == null ? null : store.getString(key, null);
+        } else {
+            raw = profileValue(store, pc, uuid);
+        }
+        String[] parts = choice(raw);
+        return parts != null && parts[2].equals(profiles.names.get(parts[0])) ? parts[0] : null;
+    }
+
+    // Numeric profile ID and game UUID are single lines. The rest is the saved name,
+    // so even a name containing a newline stays intact. A bare ID cannot prove identity.
+    private static String[] choice(Object value) {
+        if (!(value instanceof String)) return null;
+        String[] parts = ((String) value).split("\n", 3);
+        return parts.length == 3 ? parts : null;
+    }
+
+    public static void chooseProfile(Context context, String pcUuid, String uuid, int id, String title, String profile) {
+        String name = profile == null ? null : StreamProfiles.saved(context).names.get(profile);
+        SharedPreferences store = prefs(context);
+        SharedPreferences.Editor editor = store.edit();
+        String pc = PROFILE + pcUuid;
+        String number = numbered(pc, id, title);
+        String[] previous = number == null ? null : choice(store.getString(number, null));
+        String owner = profileOwner(uuid);
+        if (owner.isEmpty() && previous != null) owner = profileOwner(previous[1]);
+        // Remove all the owner's earlier numbers and older-case UUID keys, plus a matching
+        // number-only choice made before the game had a UUID.
+        if (!owner.isEmpty()) {
+            String uuidPrefix = pc + "/uuid:";
+            for (Map.Entry<String, ?> entry : store.getAll().entrySet()) {
+                String key = entry.getKey();
+                if (key.startsWith(pc + "/id:")) {
+                    String[] old = choice(entry.getValue());
+                    if (old != null && owner.equals(profileOwner(old[1]))) editor.remove(key);
+                } else if (key.startsWith(uuidPrefix) && owner.equals(profileOwner(key.substring(uuidPrefix.length())))) {
+                    editor.remove(key);
+                }
+            }
+        }
+        if (previous != null && previous[1].isEmpty()) editor.remove(number);
+        if (name != null) {
+            String saved = profile + "\n" + owner + "\n" + name;
+            if (!owner.isEmpty()) editor.putString(profileKey(pc, owner), saved);
+            if (number != null) editor.putString(number, saved);
+        }
+        editor.apply();
+    }
+
+    static void renameProfile(Context context, String id, String before, String after) {
+        SharedPreferences store = prefs(context);
+        SharedPreferences.Editor editor = store.edit();
+        for (Map.Entry<String, ?> entry : store.getAll().entrySet()) {
+            if (!localChoice(entry.getKey())) continue;
+            String[] old = choice(entry.getValue());
+            if (old != null && id.equals(old[0]) && before.equals(old[2])) {
+                editor.putString(entry.getKey(), id + "\n" + old[1] + "\n" + after);
+            }
+        }
+        editor.apply();
+    }
+
     /** The stored values, unread, or null when the game has none. */
     public static String raw(Context context, String pcUuid, String appUuid, int appId) {
         return raw(context, pcUuid, appUuid, null, appId);
@@ -93,7 +207,7 @@ public final class AppStreamSettings {
         for (Map.Entry<String, ?> entry : prefs.getAll().entrySet()) {
             String key = entry.getKey();
             Object val = entry.getValue();
-            if (!(val instanceof String)) continue;
+            if (localChoice(key) || !(val instanceof String)) continue;
             if (prefix != null && !key.startsWith(prefix)) continue;
             HostStreamProfile profile = HostStreamProfile.deserializeLenient((String) val);
             if (!profile.clearVideoCrashFields()) continue;
@@ -151,7 +265,7 @@ public final class AppStreamSettings {
         SharedPreferences prefs = prefs(context);
         SharedPreferences.Editor editor = prefs.edit();
         for (String key : prefs.getAll().keySet()) {
-            if (key.startsWith(pcUuid + "/")) editor.remove(key);
+            if (key.startsWith(pcUuid + "/") || key.startsWith(PROFILE + pcUuid + "/")) editor.remove(key);
         }
         editor.apply();
     }

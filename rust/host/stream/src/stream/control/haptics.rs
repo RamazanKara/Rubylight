@@ -57,7 +57,20 @@ pub(super) fn send_pad_feedback(
         haptics_negotiated(&s.config, host.peer(peer_id).channel_count()),
     );
     for (kind, payload) in sends.waveforms {
-        p.send_waveform(host, peer_id, s, kind, &payload);
+        let sent = p.send_waveform(host, peer_id, s, kind, &payload);
+        if kind == haptics::PACKET_TYPE
+            && let Some((id, _, samples)) = rubylight_wire::haptics::parse_pcm(&payload)
+        {
+            p.rumble.note_waveform(
+                id,
+                samples,
+                if sent {
+                    "waveform sent"
+                } else {
+                    "dropped (control send failed)"
+                },
+            );
+        }
     }
     for (kind, payload) in sends.messages {
         if let Ok(message) = p.encrypt(s, kind, &payload) {
@@ -199,10 +212,18 @@ pub(in crate::stream) fn pad_reports(
                 }
             }
             PadReport::Haptics(mut frame) => {
-                if feedback_allowed(haptics::PACKET_TYPE)
-                    && negotiated
-                    && frame.created.elapsed() <= haptics::MAX_AGE
-                    && arbiter.game_frame(&mut frame, Instant::now())
+                let dropped = if !feedback_allowed(haptics::PACKET_TYPE) {
+                    Some("dropped (vibration off or suspended)")
+                } else if !negotiated {
+                    Some("dropped (waveform channel unavailable)")
+                } else if frame.created.elapsed() > haptics::MAX_AGE {
+                    Some("dropped (stale waveform)")
+                } else {
+                    None
+                };
+                if let Some(reason) = dropped {
+                    rumble.note_waveform(frame.id, &frame.samples, reason);
+                } else if arbiter.game_frame(&mut frame, Instant::now())
                     && let Some(payload) = frame.payload()
                 {
                     pcm.observe(frame.id, haptics::PACKET_TYPE, Instant::now());
@@ -275,6 +296,7 @@ pub(in crate::stream) fn haptics_negotiated(
 #[derive(Default)]
 pub(in crate::stream) struct RumbleForwarded {
     running: [[bool; 2]; 16],
+    waveform_noted: [Option<&'static str>; 16],
     /// Until when a tick (a short low rumble burst the couch menu asked
     /// for) still holds each controller's main motor, if it is ticking.
     tick_until: [Option<Instant>; 16],
@@ -287,6 +309,20 @@ const TICK_HOLD: std::time::Duration = std::time::Duration::from_millis(70);
 const TICK_STRENGTH: u8 = 28;
 
 impl RumbleForwarded {
+    pub(super) fn note_waveform(&mut self, id: u16, samples: &[u8], action: &'static str) {
+        if let Some(slot) = self.waveform_noted.get_mut(usize::from(id))
+            && *slot != Some(action)
+            && samples
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .any(|s| i16::from_le_bytes(*s).unsigned_abs() > 64)
+        {
+            *slot = Some(action);
+            tracing::info!(controller = id, action, "DualSense actuator audio");
+        }
+    }
+
     /// Whether a feedback packet goes out, given whether the injector allows
     /// its kind. With rumble off, a stop still goes out once for motors the
     /// client was last told to run, so they don't keep buzzing; other stops

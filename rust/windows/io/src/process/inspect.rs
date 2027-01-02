@@ -54,6 +54,22 @@ impl AudioProcess {
             Ok(target)
         }
     }
+    /// The account that opened this playback session, including for a process
+    /// started as another user on the same desktop.
+    pub(crate) fn owner_sid(&self) -> Result<String> {
+        let mut token = HANDLE::default();
+        // SAFETY: the live read-only process handle stays open through the
+        // call. On success we take ownership of the new token handle once.
+        unsafe {
+            OpenProcessToken(
+                raw(&self.handle),
+                windows::Win32::Security::TOKEN_QUERY,
+                &mut token,
+            )?;
+            super::token_user_sid(&owned(token))
+        }
+    }
+
     pub fn alive(&self) -> bool {
         // SAFETY: the read-only process handle stays open; zero timeout never blocks.
         unsafe { WaitForSingleObject(raw(&self.handle), 0) == WAIT_TIMEOUT }

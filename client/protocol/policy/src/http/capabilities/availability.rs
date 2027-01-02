@@ -533,6 +533,10 @@ impl Evidence {
                 self.workstation_workspaces_offered,
                 (!self.view_permission).then_some(Reason::ViewPermission),
             ),
+            Feature::WorkstationDesktopInput => self.native_feature(
+                self.workstation_desktop_input_offered,
+                (!self.view_permission).then_some(Reason::ViewPermission),
+            ),
             Feature::WorkstationControl => self.native_feature(
                 self.workstation_control_offered,
                 (!self.view_permission).then_some(Reason::ViewPermission),

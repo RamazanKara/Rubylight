@@ -4,10 +4,11 @@ use super::retired;
 use super::{
     BITRATE_ADAPTATION, Config, DD_RESTORE_HOTKEY, HDR_OPTION, HDR_REQUEST, LIBRARY_SYNC_OPTIONS,
     NVENC_TWOPASS, PACKET_PACING, REMOTE_TAKEOVER_CONFIRM, REMOVE_REMOTE_MONITOR, RENAMED_KEYS,
-    UPDATES, VIRTUAL_DISPLAY_MODE, current_name, fold_activate_virtual_display,
-    fold_auto_dualsense, fold_bitrate_adaptation, fold_disconnect_behavior, fold_nvenc_twopass,
-    fold_packet_pacing, fold_remote_takeover_confirm, fold_remove_remote_monitor,
-    fold_restore_hotkey, fold_updates, folded_hdr, folded_in_layer, removed, replacement, unquote,
+    SAVED_DISPLAY_LAYOUTS_KEY, UPDATES, VIRTUAL_DISPLAY_MODE, current_name,
+    fold_activate_virtual_display, fold_auto_dualsense, fold_bitrate_adaptation,
+    fold_disconnect_behavior, fold_nvenc_twopass, fold_packet_pacing, fold_remote_takeover_confirm,
+    fold_remove_remote_monitor, fold_restore_hotkey, fold_updates, folded_hdr, folded_in_layer,
+    parse_saved_display_layouts, removed, replacement, unquote,
 };
 use anyhow::{Result, bail};
 use std::path::Path;
@@ -151,6 +152,9 @@ impl Config {
         let object = &object;
         let mut next = self.clone();
         for (key, value) in object {
+            if key.starts_with("mcp_") && key != "mcp_allow_requests" {
+                bail!("assistant safeguards cannot be changed here");
+            }
             if !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') || key.is_empty() {
                 bail!("invalid configuration key");
             }
@@ -201,6 +205,19 @@ impl Config {
             }
             for prefix in prefixes {
                 next.values.remove(&format!("{prefix}_{option}"));
+            }
+        }
+        if object.contains_key(SAVED_DISPLAY_LAYOUTS_KEY)
+            && let Some(raw) = next.values.get(SAVED_DISPLAY_LAYOUTS_KEY)
+        {
+            let parsed = parse_saved_display_layouts(raw).map_err(anyhow::Error::msg)?;
+            if parsed.is_empty() {
+                next.values.remove(SAVED_DISPLAY_LAYOUTS_KEY);
+            } else {
+                next.values.insert(
+                    SAVED_DISPLAY_LAYOUTS_KEY.to_owned(),
+                    serde_json::to_string(&parsed)?,
+                );
             }
         }
         // Only what changes is checked: a value the file already had (the

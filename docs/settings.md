@@ -155,6 +155,8 @@ Every setting in the console, with its key and the default an unset key uses, in
 | **Sound: Stream audio** | `stream_audio` | `true` | Send this PC's audio to the client device. Turn off for video-only remote monitor streams. |
 | Sound: Keep PC audio playing | `play_audio_on_pc` | `false` | Keep audio playing on this PC's speakers while streaming instead of muting them with virtual speakers. |
 | Sound: Audio source | `audio_capture_mode` | `system` (System audio) | Stream all PC sound, the launched game, or the frontmost app on each streamed display. |
+| Voice chat: Leave voice chat out | `voice_chat_exclusion` | `false` | Play the selected apps on the PC while the stream keeps game and desktop sound. Chat needs a separate playback device. |
+| Voice chat: Voice chat apps | `voice_chat_apps` | `["Discord.exe", "TeamSpeak.exe", "Mumble.exe"]` | These apps play on the PC only. Others appear here while they play sound. |
 | Audio devices: Audio output device | `audio_sink` | empty | Windows playback device to capture when PC audio stays active or no virtual speakers are used. System default follows Windows. |
 | Audio devices: Virtual audio device | `virtual_sink` | empty | Virtual speakers set as the Windows default during a stream so your PC stays silent. Automatic uses Steam Streaming Speakers. |
 | Audio devices: Capture without switching default | `audio_sink_capture_only` | `false` | Capture the chosen Audio output device without making it the Windows default. Only apps routed to that device will be heard. |
@@ -190,6 +192,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Controllers: Xbox compatibility in SDL games | `sdl_gamepad_compatibility` | `auto` (Automatic) | Disable SDL Raw Input for games Rubylight starts with 1–4 virtual Xbox One or Xbox Series controllers. On also covers later connections. Off keeps the game's defaults. |
 | Controllers: Emulator motion server (DSU) | `enable_dsu_server` | `false` | Expose controller gyro, buttons, and touch to emulators via DSU/Cemuhook on this PC only. Turn off unless you use emulators. |
 | Controllers: Controller vibration | `forward_rumble` | `true` | Send game rumble and vibration effects back to the client controller. |
+| Controllers: DualSense vibration on other controllers | `dualsense_rumble` | `true` | Some games send their vibration only to a DualSense. Turns it into ordinary vibration for controllers that can't play it. |
 | Controllers: Host audio-to-haptics | `audio_haptics` | `false` | Convert game bass and impacts into DualSense haptics when a game sends no rumble of its own; this host setting is separate from the client's audio-to-haptics. Applies immediately. |
 | Controllers: Audio haptics strength | `audio_haptics_strength` | `100` % | Intensity of audio-driven haptics (0 disables). Values above 100% boost quiet effects but may clip loud hits. |
 | Controllers: Use DualSense for gyro and touchpads | `auto_dualsense_features` | `true` | When Virtual controller type is Automatic, emulate a DualSense if the controller has motion sensors or a touchpad so games can use them. Turn off for Xbox-only games. |
@@ -254,7 +257,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Game folders: Excluded folders | `library_local_exclude` | none | Subfolders inside your Game folders to skip during scanning, by name or full path. |
 | ROM folders: ROM folder profiles | `library_rom_profiles` | none | Emulator profiles that scan folders for matching ROM files and add them to your library. Playnite sync remains separate. |
 | Covers: SteamGridDB API key | `steamgriddb_api_key` | none | Automatically fetch cover art from SteamGridDB for apps without covers. Sends app names or Steam IDs to SteamGridDB. |
-| Play together: Background game mode | `background_mode` | `workstation` (Work) | How a game plays for a device while someone else uses this PC. Work runs it in a Windows session of its own once set up; Co-op helper plays the games it supports. |
+| Play together: Background game mode | `background_mode` | `workstation` (Second desktop) | How a game plays for a device while someone else uses this PC. Second desktop runs it in a Windows session of its own once set up; Co-op helper plays the games it supports. |
 | Play together: Co-op helper folder | `nucleus_path` | empty | Folder containing the unpacked co-op helper 2.4.2 (under C:\Program Files) required for multi-instance co-op and for background games when you select Co-op helper. |
 | Play together: Max co-op players | `nucleus_coop_players` | `4` | Maximum players in a co-op session (1 to 4). The PC starts one copy of the game per player, even if fewer devices join, so choose as many as play. |
 | Play together: When another device joins the running game | `guest_join` | `off` (Off (join normally)) | Controls whether another paired device joining an active game becomes a guest (`off`, `ask`, or `allow`). |
@@ -328,11 +331,10 @@ The Games tab lists these as one row, Game sources, with a link to the Games pag
 | Console: Remembered sign-in duration | `remember_me_refresh_token_ttl_seconds` | `604800` s | How long Keep me signed in stays active in a browser (up to 366 days). Lower on shared PCs. |
 | Logging: Log level | `min_log_level` | `info` (Information) | Detail level written to the Rubylight log. Applies immediately; use Debug when reporting issues. |
 | Logging: Log file path | `log_path` | `logs/butterpollo.log` | File path for the Rubylight log. Relative paths are stored inside the configuration folder. |
-| AI troubleshooting: Let an AI assistant find stream problems | `mcp_troubleshooting_enabled` | `false` | An assistant on this PC may ask to read stream measurements and suggest settings. You allow each request here for one hour and apply every change yourself. |
-| MCP computer use: Allow MCP Computer Use | `mcp_computer_use_enabled` | `false` | Let an AI assistant on this PC ask to see the screen and use the keyboard and mouse (MCP). Leave off unless you use one. |
-| MCP computer use: Require approval per MCP session | `mcp_require_session_approval` | `true` | Require explicit human approval before an MCP client can send input. Leave on unless running trusted unattended local automation. |
-| MCP computer use: MCP panic takeover hotkey | `mcp_panic_hotkey` | `Ctrl+Alt+Esc` | Global shortcut that immediately kills MCP control and releases all held keys and buttons. Leave blank to restore Ctrl+Alt+Esc. |
-| MCP computer use: MCP human takeover cooldown | `mcp_human_takeover_cooldown_ms` | `5000` ms | Milliseconds to pause MCP control after local mouse or keyboard input preempts it (500 to 60000 ms). |
-| MCP computer use: MCP max actions per second | `mcp_max_actions_per_sec` | `10` | Maximum input actions per second an MCP client may execute (1 to 60). Lower values make agent actions easier to monitor and stop. |
-| MCP computer use: Prefer isolated Spectator virtual display for MCP | `mcp_spectator_virtual_display` | `true` | Prefer an isolated Spectator virtual display for MCP sessions so agents do not disturb your primary desktop monitor. |
+
+### AI assistant
+
+| Setting | Key | Default | What it does |
+| --- | --- | --- | --- |
+| AI assistant: Allow requests | `mcp_allow_requests` | `false` | You decide each time an assistant asks to check a stream or use the PC. |
 <!-- END GENERATED SETTINGS -->

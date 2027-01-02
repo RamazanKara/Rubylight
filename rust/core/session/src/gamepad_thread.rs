@@ -131,6 +131,8 @@ pub trait Pads<Source = ()> {
     fn set_policy(&mut self, _policy: Policy) -> Result<()> {
         Ok(())
     }
+    fn set_haptics(&mut self, _enabled: bool) {}
+    fn reset_feedback_state(&mut self) {}
     fn apply(&mut self, event: &Event) -> Result<()>;
     fn refresh(&mut self) -> Result<()>;
     /// Looks whether games can see the pads. Called after [`Self::feedback`], which makes pads
@@ -669,6 +671,7 @@ impl<D: Driver> GamepadThread<D> {
         self.shared.refused.store(false, Ordering::Release);
         self.shared.fresh.store(true, Ordering::Release);
         self.shared.parked.store(false, Ordering::Release);
+        self.shared.wake();
     }
     /// Only the blocking HTTPS launch worker waits here, never the control loop. It ends early
     /// when one of them [won't come](Self::may_come).

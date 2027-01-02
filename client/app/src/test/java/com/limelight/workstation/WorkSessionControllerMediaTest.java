@@ -7,9 +7,12 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.robolectric.Shadows.shadowOf;
 
+import android.app.Activity;
 import android.app.Application;
 import android.graphics.SurfaceTexture;
+import android.os.Looper;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -28,6 +31,7 @@ import com.limelight.nativeapi.NativeApiException;
 import com.limelight.nativeapi.NativeApiFixtures;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.jni.Json;
+import com.limelight.ui.ScreenShots;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -35,6 +39,7 @@ import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
+import org.robolectric.util.ReflectionHelpers;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -349,6 +354,8 @@ public class WorkSessionControllerMediaTest {
     }
 
     private static final class RecordingHost implements WorkSessionController.Host {
+        @Nullable Activity activity;
+        @Override public Activity context() { return activity; }
         @Nullable WorkWindowSwitcher switcher;
         final List<String> errors = new ArrayList<>();
 
@@ -388,10 +395,15 @@ public class WorkSessionControllerMediaTest {
     }
 
     private Fixture createController(@NonNull java.util.concurrent.Executor mainExecutor) {
+        return createController(mainExecutor, null);
+    }
+
+    private Fixture createController(@NonNull java.util.concurrent.Executor mainExecutor, @Nullable Activity activity) {
         ComputerDetails host = NativeApiFixtures.nativeHost("pc", "PC", true);
         HostEndpoint endpoint = HostEndpoint.of(host, "unique", NativeApiFixtures.crypto());
         NativeApiClient client = new NativeApiClient(transport, endpoint);
         Fixture fixture = new Fixture();
+        fixture.host.activity = activity;
         AtomicReference<WorkSessionController> ref = new AtomicReference<>();
         fixture.decoder = new WorkVideoDecoder(videoFactory, () -> {
             WorkSessionController current = ref.get();
@@ -531,6 +543,63 @@ public class WorkSessionControllerMediaTest {
         while (!main.isEmpty()) main.removeFirst().run();
         assertTrue(fixture.controller.isConnected());
         return fixture;
+    }
+
+    @Test public void anUnchangedFrameUnblanksAReplacementPrimaryHost() {
+        try (var screen = Robolectric.buildActivity(WorkSurfaceHostTest.TestScreen.class).setup()) {
+            Fixture fixture = createController();
+            attach(fixture);
+            fixture.controller.bindPrimarySurfaceHost(new WorkSurfaceHost(screen.get()));
+            fixture.decoder.setSurface(7, surface());
+            fixture.decoder.decode(frame(true, 1, "idr"));
+            WorkSurfaceHost replacement = new WorkSurfaceHost(screen.get());
+            fixture.controller.bindPrimarySurfaceHost(replacement);
+            assertTrue(replacement.isBlanked());
+            fixture.decoder.decode(frame(false, 2, "next"));
+            assertFalse(replacement.isBlanked());
+            assertEquals(7, replacement.surfaceId());
+            fixture.controller.release();
+        }
+    }
+
+    @Test public void anUnchangedFrameUnblanksANewExternalPresentation() {
+        try (var screen = Robolectric.buildActivity(WorkSurfaceHostTest.TestScreen.class).setup()) {
+            Activity activity = screen.get();
+            Fixture fixture = createController(Runnable::run, activity);
+            attach(fixture);
+            Surface output = surface();
+            fixture.decoder.setSurface(7, output);
+            fixture.decoder.decode(frame(true, 1, "idr"));
+            // Map the live decoder output to a freshly blanked presentation without changing the codec.
+            WorkPresentation manager = fixture.controller.presentation();
+            WorkHostState.Display display = new WorkHostState.Display(7, 0, 0, 1280, 720, 100, "landscape", false);
+            var external = new WorkPresentation.WorkDisplayPresentation(activity,
+                    activity.getWindowManager().getDefaultDisplay(), display, 2);
+            java.util.Map<Integer, WorkPresentation.WorkDisplayPresentation> displays =
+                    ReflectionHelpers.getField(manager, "presentations");
+            displays.put(2, external);
+            WorkPresentation.SurfaceListener listener = ReflectionHelpers.getField(manager, "surfaceListener");
+            listener.onSurfaceAvailable(display, output);
+            assertTrue(external.isBlanked());
+            fixture.decoder.decode(frame(false, 2, "next"));
+            assertFalse(external.isBlanked());
+            fixture.controller.release();
+        }
+    }
+
+    @Test public void stableFramesKeepConfirmingWithoutPostingUiWork() {
+        Deque<Runnable> main = new ArrayDeque<>();
+        Fixture fixture = attachWithQueuedMain(main);
+        fixture.decoder.setSurface(7, surface());
+        fixture.decoder.decode(frame(true, 1, "idr"));
+        while (!main.isEmpty()) main.removeFirst().run();
+        fixture.decoder.decode(frame(false, 2, "next"));
+        assertEquals(2, bridge.videoPresentedCalls.size());
+        assertTrue("An unchanged picture target needs no UI update", main.isEmpty());
+        bridge.confirmVideoPresentedResult = false;
+        fixture.decoder.decode(frame(false, 3, "refused"));
+        assertTrue(fixture.decoder.isBlanked());
+        assertFalse(main.isEmpty());
     }
 
     @Test
@@ -712,6 +781,167 @@ public class WorkSessionControllerMediaTest {
         event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
         host.dispatchTouchEvent(event);
         event.recycle();
+    }
+
+    private void confirmInput(Fixture fixture) {
+        bridge.inputLive = true;
+        bridge.transportEvents.add(new String[]{"bound", "input"});
+        fixture.controller.pollLive();
+    }
+
+    private Fixture stillDesktop() {
+        Fixture fixture = createController();
+        attach(fixture);
+        bridge.surfaces = List.of(new WorkSessionBridge.Surface(7, 1,
+                WorkSessionBridge.SurfaceKind.DISPLAY, 0, 7, 1280, 720, true, true));
+        bridge.videoLive = true;
+        confirmInput(fixture);
+        return fixture;
+    }
+
+    private static void pressRemoteButton(Activity screen, int source) {
+        // Android delivers an unhandled gamepad A as D-pad Center outside the Activity.
+        int flags = source == InputDevice.SOURCE_GAMEPAD ? KeyEvent.FLAG_FALLBACK : 0;
+        KeyEvent down = new KeyEvent(1, 1, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER,
+                0, 0, 0, 0, flags, source);
+        assertTrue(screen.dispatchKeyEvent(down));
+        screen.dispatchKeyEvent(KeyEvent.changeAction(down, KeyEvent.ACTION_UP));
+        shadowOf(Looper.getMainLooper()).idle();
+    }
+
+    @Test public void toolbarTakesInputBackOnAStillDesktopOnlyWhenThePcAgrees() {
+        try (var screen = Robolectric.buildActivity(WorkSurfaceHostTest.TestScreen.class).setup()) {
+            Fixture fixture = stillDesktop();
+            WorkHostState state = fixture.controller.state();
+            WorkToolbar toolbar = new WorkToolbar(screen.get(), state, () -> { });
+            state.addListener(changed -> toolbar.render());
+            screen.get().setContentView(toolbar);
+            ScreenShots.fit(screen.get(), 1920, 1080);
+            Button button = toolbar.releaseInputButton();
+            assertTrue(button.requestFocus());
+            pressRemoteButton(screen.get(), InputDevice.SOURCE_DPAD);
+            assertEquals("Input released", button.getText().toString());
+            assertEquals("Take over", button.getContentDescription().toString());
+            bridge.negotiationInFlight = true;
+            pressRemoteButton(screen.get(), InputDevice.SOURCE_DPAD);
+            assertTrue(bridge.inputBegins.isEmpty());
+            // The input request made before release finishes after this press.
+            bridge.negotiationInFlight = false;
+            bridge.transportEvents.add(new String[]{"stopped", "input"});
+            fixture.controller.pollLive();
+            assertEquals(List.of("7:1"), bridge.inputBegins);
+            assertEquals("Input released", button.getText().toString());
+            assertEquals("Local input released.", state.lastMessage());
+            assertTrue(fixture.controller.inputRouter().isInputReleased());
+
+            bridge.transportEvents.add(new String[]{"refused", "input"});
+            fixture.controller.pollLive();
+            assertEquals("Input released", button.getText().toString());
+            assertEquals(List.of("7:1"), bridge.inputBegins);
+            pressRemoteButton(screen.get(), InputDevice.SOURCE_GAMEPAD);
+            assertEquals(List.of("7:1", "7:1"), bridge.inputBegins);
+            bridge.transportEvents.add(new String[]{"bound", "input"});
+            fixture.controller.pollLive();
+            assertEquals("Input released", button.getText().toString());
+            bridge.inputLive = true;
+            fixture.controller.pollLive();
+            assertEquals("Release input", button.getText().toString());
+            assertFalse(fixture.controller.inputRouter().isInputReleased());
+            assertNull(state.lastMessage());
+            fixture.controller.release();
+        }
+    }
+
+    @Test public void failedBeginOrFocusLossLeavesControlReleasedUntilAnotherRequest() {
+        Fixture fixture = stillDesktop();
+        WorkSessionController controller = fixture.controller;
+        controller.releaseLocalInput();
+        bridge.beginInputResult = false;
+        controller.requestLocalInput();
+        bridge.beginInputResult = true;
+        controller.pollLive();
+        assertTrue(controller.state().isInputReleased());
+        assertEquals(List.of("7:1"), bridge.inputBegins);
+
+        controller.requestLocalInput();
+        assertEquals(List.of("7:1", "7:1"), bridge.inputBegins);
+        controller.onFocusLost();
+        confirmInput(fixture);
+        controller.onFocusGained();
+        assertTrue(controller.state().isInputReleased());
+        assertTrue(controller.inputRouter().isInputReleased());
+        controller.release();
+    }
+
+    private static void pressInputShortcut(WorkInputRouter router) {
+        int modifiers = KeyEvent.META_CTRL_ON | KeyEvent.META_ALT_ON | KeyEvent.META_SHIFT_ON;
+        for (int repeat = 0; repeat <= 1; repeat++) {
+            assertTrue(router.handleKeyEvent(new KeyEvent(1, 2, KeyEvent.ACTION_DOWN,
+                    KeyEvent.KEYCODE_R, repeat, modifiers), true));
+        }
+        assertTrue(router.handleKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_R), true));
+    }
+
+    @Test public void keyboardShortcutTogglesOncePerPressWithoutSendingR() {
+        Fixture fixture = stillDesktop();
+        WorkInputRouter router = fixture.controller.inputRouter();
+        pressInputShortcut(router);
+        assertTrue(router.isInputReleased());
+        assertTrue(bridge.inputBegins.isEmpty());
+        pressInputShortcut(router);
+        assertEquals(List.of("7:1"), bridge.inputBegins);
+        assertTrue(router.isInputReleased());
+        confirmInput(fixture);
+        assertFalse(router.isInputReleased());
+        assertTrue(bridge.keys.isEmpty());
+        fixture.controller.release();
+    }
+
+    @Test public void onlyATapOnThePictureTakesBackManuallyReleasedInput() {
+        try (var screen = Robolectric.buildActivity(WorkSurfaceHostTest.TestScreen.class).setup()) {
+            Fixture fixture = createController();
+            attach(fixture);
+            WorkSurfaceHost host = new WorkSurfaceHost(screen.get());
+            screen.get().setContentView(host);
+            fixture.controller.bindPrimarySurfaceHost(host);
+            lay(host, 1000, 1000);
+            fixture.decoder.setSurface(7, surface());
+            fixture.decoder.decode(frame(true, 1, "idr"));
+            assertFalse(host.isBlanked());
+            fixture.controller.state().releaseLocalInput();
+            bridge.inputBegins.clear();
+            fixture.controller.onFocusGained();
+            host.requestFocus();
+            finger(host, MotionEvent.ACTION_DOWN, 500, 10); // Letterbox.
+            finger(host, MotionEvent.ACTION_UP, 500, 10);
+            finger(host, MotionEvent.ACTION_DOWN, 500, 500);
+            finger(host, MotionEvent.ACTION_MOVE, 700, 500);
+            finger(host, MotionEvent.ACTION_UP, 700, 500);
+            assertTrue(fixture.controller.state().isInputReleased());
+            assertTrue(bridge.inputBegins.isEmpty());
+
+            finger(host, MotionEvent.ACTION_DOWN, 500, 500);
+            finger(host, MotionEvent.ACTION_UP, 500, 500);
+            assertEquals(List.of("7:1"), bridge.inputBegins);
+            assertTrue(fixture.controller.state().isInputReleased());
+            assertTrue(fixture.controller.inputRouter().isInputReleased());
+            confirmInput(fixture);
+            assertFalse(fixture.controller.state().isInputReleased());
+            assertFalse(fixture.controller.inputRouter().isInputReleased());
+            assertNull(fixture.controller.state().lastMessage());
+            assertEquals(List.of("7:1"), bridge.inputBegins);
+            assertTrue("The tap to resume must not click the PC", bridge.pointers.isEmpty());
+            finger(host, MotionEvent.ACTION_DOWN, 500, 500);
+            finger(host, MotionEvent.ACTION_UP, 500, 500);
+            assertEquals(2, bridge.pointers.size());
+
+            finger(host, MotionEvent.ACTION_DOWN, 500, 500);
+            fixture.controller.releaseLocalInput();
+            finger(host, MotionEvent.ACTION_UP, 500, 500);
+            assertTrue("A finger already down before release cannot take control back",
+                    fixture.controller.state().isInputReleased());
+            fixture.controller.release();
+        }
     }
 
     /** Touches the corners, the edges and the middle of the picture, then beside it. */
@@ -1475,8 +1705,8 @@ public class WorkSessionControllerMediaTest {
         String named = NativeApiFixtures.ok(STATUS_ACTIVE);
         String detached = NativeApiFixtures.ok(detachedJson);
         String ended = NativeApiFixtures.ok(detachedJson.replace("\"phase\":\"detached\"", "\"phase\":\"ended\""));
-        String over = "Signed out of Work.";
-        String lost = "Resume to reconnect to Work.";
+        String over = "Signed out of the second desktop.";
+        String lost = "Resume to reconnect to the second desktop.";
         // Whether somebody ended Work, what is said at last, and the PC's answer to each question after the loss.
         Object[][] cases = {
                 {true, over, named, named, named, ended},
@@ -1511,12 +1741,12 @@ public class WorkSessionControllerMediaTest {
             if (asked) {
                 state.end(true);
                 assertTrue("from the press on: " + name, state.isEnding());
-                assertEquals(name, "Signing out of Work…", state.lastMessage());
+                assertEquals(name, "Signing out of the second desktop…", state.lastMessage());
             }
             bridge.connected = false;
             fixture.controller.pollLive();
             for (int i = 2; i < c.length; i++) {
-                assertEquals(name + i, asked ? "Signing out of Work…" : lost, state.lastMessage());
+                assertEquals(name + i, asked ? "Signing out of the second desktop…" : lost, state.lastMessage());
                 assertEquals(name + i, asked, state.isEnding());
                 assertTrue(name + i, state.hasRetainedResumeState());
                 transport.reply("pc", "workstation.status", (String) c[i]);
@@ -1542,10 +1772,10 @@ public class WorkSessionControllerMediaTest {
         transport.reply("pc", "workstation.status",
                 NativeApiFixtures.ok(ended.replaceFirst("\\{", "{\"ending\":true,")));
         fixture.controller.refresh(true);
-        assertEquals("Signing out of Work…", state.lastMessage());
+        assertEquals("Signing out of the second desktop…", state.lastMessage());
         transport.reply("pc", "workstation.status", NativeApiFixtures.ok(ended));
         later.remove(0).run();
-        assertEquals("Signed out of Work.", state.lastMessage());
+        assertEquals("Signed out of the second desktop.", state.lastMessage());
         assertTrue(later.isEmpty());
         fixture.controller.release();
     }
@@ -1574,7 +1804,7 @@ public class WorkSessionControllerMediaTest {
         for (int i = 0; i < 5; i++) {
             assertTrue("Work still offers to resume", controller.state().isDetached());
             assertTrue(controller.isKept());
-            assertEquals("Resume to reconnect to Work.", controller.state().lastMessage());
+            assertEquals("Resume to reconnect to the second desktop.", controller.state().lastMessage());
             assertEquals(before, clipboard.clears);
             assertEquals(1, later.size());
             // Somebody taps Resume too early.
@@ -1641,8 +1871,8 @@ public class WorkSessionControllerMediaTest {
         String refused = NativeApiFixtures.ok("{\"result\":\"refused\",\"request_id\":2,"
                 + "\"reason\":\"revision_conflict\",\"message\":\"Look again.\"}");
         String released = NativeApiFixtures.ok(HANDOFF_RELEASED_JSON);
-        String lost = "Resume to reconnect to Work.";
-        String disconnected = "Work is still running on the PC.";
+        String lost = "Resume to reconnect to the second desktop.";
+        String disconnected = "The second desktop is still running on the PC.";
         String broken = "{\"error\":{\"kind\":\"malformed\",\"message\":\"not readable\"}}";
         String named = NativeApiFixtures.ok(STATUS_ACTIVE);
         // What was asked, what is said after the loss, whether Work was left, then the PC's answer and status for
@@ -1651,7 +1881,7 @@ public class WorkSessionControllerMediaTest {
                 {"disconnect", disconnected, true, released, null},
                 {"disconnect", disconnected, true, none, null},
                 {"handoff", "Control handed off.", true, released, null},
-                {"end", "Signing out of Work…", true, released, null},
+                {"end", "Signing out of the second desktop…", true, released, null},
                 {"end", lost, true, none, none},
                 {"end", lost, false, refused, named},
                 {"disconnect", disconnected, true, none, none},
@@ -1725,8 +1955,8 @@ public class WorkSessionControllerMediaTest {
             fixture.controller.state().refreshStatus();
             boolean kept = kind.equals("network");
             assertEquals(kind, kept, fixture.controller.isKept());
-            assertEquals(kind, kept ? null : "no answer", fixture.controller.state().lastError());
-            assertEquals(kind, kept ? "Resume to reconnect to Work." : null,
+            assertEquals(kind, kept ? null : "Cannot reach the PC.", fixture.controller.state().lastError());
+            assertEquals(kind, kept ? "Resume to reconnect to the second desktop." : null,
                     fixture.controller.state().lastMessage());
             fixture.controller.release();
         }

@@ -252,12 +252,15 @@ The second line appears only when the host offers something, and stock clients i
 | `0x554A` | Stream DVR | `stream_dvr::Message` (`Request`, `HostState`, `ClipResult`) | both | always (whether the replay buffer runs is in `HostState`) | `StreamDvrVersion` |
 | `0x5547` | Transport feedback | `transport_feedback::TransportFeedback` | client to host | while `bitrate_adaptation` is `delay`, or while the host runs the measure-only congestion A/B (neither is the default; the default setting does not arm it) | none |
 | `0x554B` | Quick Suspend | `quick_suspend::ClientRequest`, `quick_suspend::HostState` | both | while `quick_suspend` is `manual` (not the default) | `QuickSuspendVersion` |
+| `0x5556` | Device access | `access::Notice` | host to client | on a stream whose launch sent `rlAccessNotice=1` | `AccessNoticeVersion=1` |
 | `0x5559` | Motion cover | `motion_cover::Request`, `motion_cover::Moves` | both | on a stream whose launch sent `rlMotionCover=1` | `MotionCoverVersion` |
 | `0x5548` | Launch curtain | `launch_curtain::CurtainState` | host to client | on a stream whose launch sent `rlLaunchCurtain=1`, while `launch_curtain` is on (not the default) | `LaunchCurtainVersion` |
 | `0x5554` | Numbered input and its confirmation | `input_repeat::Sender`, `input_repeat::Receiver` | both | on a stream whose launch sent `rlInputRepeat=1` | `InputRepeatVersion` |
 | `0x555E` | Screen change | `screen_change::Request`, `screen_change::Outcome` | both | on a stream whose launch named both screens (`rlScreenChange=1`, `rlOtherScreen`) and whose own virtual display lists both sizes | `ScreenChangeVersion` |
 | `0x555D` | Running game | `running_game::encode` | host to client | on a stream whose launch sent `rlRunningGame=1` | none |
 | `0x555F` | Guests changed | `guests_changed::NOTICE` | host to client | on a stream that asked with `rlGuestsChanged=1` | `GuestsChangedVersion` |
+
+`0x5556` carries a reliable encrypted notice on channel 0. Byte 0 is version 1. Bytes 1–4 hold remaining seconds as a little-endian u32. Bytes 5–8 are reserved and sent as zero. Byte 9 is 1 with 1–300 seconds remaining, or 3 with zero seconds when access ends. The end precedes the normal goodbye. The host enforces the deadline for every client regardless of negotiation. A notice confers no permissions.
 
 `0x5508` (clipboard sync, above) goes on the same second line. `0x5506`-`0x5510` belong to other clients and hosts: Rubylight takes `0x5508` with Moonlight V+'s frame unchanged and defines nothing else there. Nightjar sends `0x5510` (FEC summary, Moonlight V+'s format) only to a host whose `DESCRIBE` has `x-ss-video[0].fecControlVersion`, which Rubylight does not send.
 
@@ -425,9 +428,9 @@ Per-listener game/voice balance, voice ducking, per-guest spatial panning, and o
 
 Each trailing 12-byte `SlotSummary` in `StateSync` carries `slot_id u32`, `flags u16` (bit 0 `muted`, bit 1 `speaking`, bit 2 `is_self`, bit 3 `is_owner`, bit 4 `mic_active`), `gain_q15 u16`, `pan_q15 i16`, and `reserved u16` (`0`). Clients coalesce continuous slider drags to at most 20 Hz (50 ms) and flush the final value on release or sheet close. Only the session owner (or a device with Host control) may send `SetHostOutput`; a guest's `SetHostOutput` is refused and answered with an authoritative `StateSync`. Every slot always excludes its own microphone from its own headphone mix.
 
-### 0x5548 launch curtain (17 bytes and three texts)
+### 0x5548 launch curtain (17 bytes, three texts and optional Steam update status)
 
-Where the start of a game on the PC is, so a client can keep its own screen over the stream until the game's window is in front ([configuration](configuration.md#launch-curtain)). A host lists `LaunchCurtainVersion` `1` while `launch_curtain` is on; a launch or resume that sends `rlLaunchCurtain=1` gets `0x5548` in its `DESCRIBE` (not a guest's, a co-op player's or a background stream's), and the host sends the state reliable and encrypted when the stream's control peer first polls, on every change, and unchanged every 2 s while the curtain is up. Little-endian:
+Where the start of a game on the PC is, so a client can keep its own screen over the stream until the game's window is in front ([configuration](configuration.md#launch-curtain)). A host lists `LaunchCurtainVersion` `2` while `launch_curtain` is on; a launch or resume that sends `rlLaunchCurtain=1` gets `0x5548` in its `DESCRIBE` (not a guest's, a co-op player's or a background stream's), and the host sends the state reliable and encrypted when the stream's control peer first polls, on every change, and unchanged every 2 s while the curtain is up. Little-endian:
 
 | Bytes | Field | Meaning |
 | --- | --- | --- |
@@ -441,6 +444,8 @@ Where the start of a game on the PC is, so a client can keep its own screen over
 | 13-14 | `title_len u16` | at most 256 |
 | 15-16 | `reason_len u16` | at most 256 |
 | 17- | texts | the launcher id (`steam`, `epic`, `ea`, `ubisoft`, `xbox`, `battlenet`, `gog`, `riot`, `windows`), the prompt window's title and the reason, UTF-8 |
+
+Starting with `LaunchCurtainVersion=2`, a client may also send `rlCurtainProgress=1`. Only then can an 18-byte block follow the texts while Steam updates the game. It carries version `1` (u8), state (u8, `1` updating, `2` waiting, `3` paused), bytes downloaded at pause (u64, zero in other states) and total bytes (u64, zero for unknown). Ignore unknown or incomplete blocks and counts above the total. The base frame stays at version 1. The host checks Steam once a second. If a manifest is unavailable or incomplete, the last complete sample expires after three seconds.
 
 Phases `5` to `8` lift the curtain for good. The host looks at the PC every 250 ms while the curtain is up, off the stream's threads: the game's window in front for two looks in a row is `5`; a launcher prompt that `launcher_watch` holds for two looks, or Windows' secure desktop at once, is `4`; the launched app ending is `8`; 45 s after the launch it is `7` whatever the PC shows. `POST /api/native/v1/session/curtain/dismiss` makes it `6`. A launch with no game window to wait for, a resume and a stream whose launch has no curtain get `5` with `0x01` at once. The host only reads the PC: it never clicks or types into a launcher or a prompt.
 
@@ -616,8 +621,9 @@ Each is absent until the host offers it.
 | serverinfo | `RustHostInternetPlayVersion` | paired only: `1` while `internet_play` is on (else `0`): the host serves `GET /internet-play/v1` on the paired port and answers hole punches ([Play over the internet](internet-play.md)) |
 | serverinfo | `ExternalIP` | paired only: the router's public IPv4 address, while `upnp` or `internet_play` is on and the host knows it (Moonlight's remote address) |
 | serverinfo | `QuickSuspendVersion` | `1` while `quick_suspend` is `manual`: the host takes `0x554B` and serves `/api/native/v1/session/suspend` and `/session/resume` (feature `session.quick_suspend`) |
-| serverinfo | `LaunchCurtainVersion` | `1` while `launch_curtain` is on: a launch may ask with `rlLaunchCurtain=1` for `0x5548`, and the host serves `/api/native/v1/session/curtain` (feature `session.launch_curtain`) |
+| serverinfo | `LaunchCurtainVersion` | `2` while `launch_curtain` is on: a launch may ask with `rlLaunchCurtain=1` for `0x5548`, and the host serves `/api/native/v1/session/curtain` (feature `session.launch_curtain`) |
 | launch | `rlLaunchCurtain` | `1`: this launch's stream gets `0x5548` in its `DESCRIBE` and the curtain's state |
+| launch | `rlCurtainProgress` | `1` with `rlLaunchCurtain=1` and `LaunchCurtainVersion=2` or later requests Steam update status and size in `0x5548` |
 | serverinfo | `FrameWarpProtocol` | `2` while `frame_warp` is on: the host takes the 12-byte `0x5543` and sends `0x5544` to `0x5546` and `0x5549`. Hosts before 6.5 listed `FrameWarpVersion` `1` instead, which a current host no longer sends |
 | serverinfo | `MotionCoverVersion` | `1`: a launch may ask with `rlMotionCover=1` for `0x5559`, the picture's moves |
 | launch | `rlMotionCover` | `1`: this launch's stream gets `0x5559` in its `DESCRIBE` |

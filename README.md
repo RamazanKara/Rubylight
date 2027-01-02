@@ -28,7 +28,7 @@
   <a href="#play-on-any-screen">Devices</a> ·
   <a href="#friends-join-with-a-link">Friends</a> ·
   <a href="#from-the-couch">Couch</a> ·
-  <a href="#work">Work</a> ·
+  <a href="#work">Second desktop</a> ·
   <a href="#ai-assistants">AI&nbsp;assistants</a> ·
   <a href="#mac">Mac</a> ·
   <a href="#linux-and-steam-deck">Linux</a> ·
@@ -157,7 +157,9 @@ Hold `L3 + R3` in any Moonlight app, or press `Ctrl+Alt+Backspace`. Save a clip,
 
 <a id="workstations"></a>
 
-## Work
+<a id="work"></a>
+
+## Second desktop
 
 <p align="center">
   <a href="docs/workstation-mode.md"><picture>
@@ -167,7 +169,7 @@ Hold `L3 + R3` in any Moonlight app, or press `Ctrl+Alt+Backspace`. Save a clip,
 
 A second desktop on the same PC, for your editor, terminal and folders, from a laptop, a tablet or a browser. The game at the desk keeps running and keeps its focus. You choose which devices may use it.
 
-[Work guide](docs/workstation-mode.md) · [Device permissions](docs/everyday-use.md#work) · [Work on Linux](docs/linux.md#work) · [Games and Work in Nightjar](client/README.md#games-and-work)
+[Second desktop guide](docs/workstation-mode.md) · [Device permissions](docs/everyday-use.md#work) · [Second desktop on Linux](docs/linux.md#work) · [Games and Second desktop in Nightjar](client/README.md#games-and-work)
 
 <a id="mcp-remote-computer-use"></a>
 
@@ -183,7 +185,7 @@ A second desktop on the same PC, for your editor, terminal and folders, from a l
 
 Claude, Codex or Cursor can use the PC once you approve it. You see every action, moving your own mouse ends the session, and `Ctrl+Alt+Esc` locks the assistant out until you allow it again.
 
-[Set it up](docs/mcp-computer-use.md#set-it-up) · [Let an assistant find out why a stream stutters](docs/ai-troubleshooting.md) · [`.mcp.json`](.mcp.json)
+[Set up an AI assistant](docs/ai-troubleshooting.md#set-it-up) · [Screen control and taking over](docs/ai-troubleshooting.md#use-a-screen)
 
 ## Mac
 
@@ -251,7 +253,7 @@ Everything is set up in a browser, at the PC or on your phone, in 15 languages. 
 
 ## Requirements
 
-- **Windows:** 10 or 11, x64. Virtual displays need Windows 11 23H2 or later, and Work needs Windows Pro, Education or Enterprise.
+- **Windows:** 10 or 11, x64. Virtual displays need Windows 11 23H2 or later, and the second desktop needs Windows Pro, Education or Enterprise.
 - **Linux:** Debian, Ubuntu, Fedora, openSUSE, Arch or SteamOS, x64, with Wayland or X11 and PipeWire.
 - **Mac:** Apple silicon, macOS 13 or later.
 - **Graphics card:** AMD Radeon, NVIDIA or Intel with a video encoder. A Mac uses its own.

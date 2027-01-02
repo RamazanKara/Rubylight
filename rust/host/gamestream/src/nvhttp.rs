@@ -48,9 +48,9 @@ mod state;
 use butterpollo_stream::{
     app_list::{self, CoverFormat, CoverRefusal, ListSteps, Listed},
     device_access::{
-        CLIENT_DISABLED, VIEW, authenticated, authenticated_viewer, comes_back, end_device,
-        note_client_agent, paired_connection, release_device, remote_owner, same_device,
-        switched_off,
+        CLIENT_ACCESS_ENDED, VIEW, authenticated, authenticated_viewer, comes_back, end_device,
+        note_client_agent, paired_connection, pairing_refusal, release_device, remote_owner,
+        same_device,
     },
     launch::{LaunchRefusal, STARTUP_CODEC_WAIT, names_game, remote_game},
     quit::{QUIT_REFUSED, QuitTarget, game_target},
@@ -95,7 +95,7 @@ mod remote_monitor_tests;
 pub mod test_support;
 #[cfg(test)]
 mod whole_router_tests;
-/// [`CLIENT_DISABLED`] for a peer that only named the certificate, as plain `/pair` does: a
+/// [`butterpollo_stream::device_access::CLIENT_DISABLED`] for a peer that only named the certificate, as plain `/pair` does: a
 /// certificate is no secret, so this doesn't say that the PC knows it.
 const CLIENT_MAY_BE_DISABLED: &str = "This PC did not accept this device. In the Rubylight console, open Devices. If this device is listed there, turn on Allow this device to connect.";
 fn is_xml10_char(c: char) -> bool {
@@ -204,7 +204,12 @@ async fn applist(
         Ok(c) => c,
         Err(e) => return xml(401, &[], Some(e.to_string())),
     };
-    let (entries, hdr) = match app_list::listed(&h, &client, &list).await {
+    let listed = app_list::listed(&h, &client, &list).await;
+    // The device's time can end during the codec probe or library reload.
+    if let Err(reason) = authenticated(&h, &connection, 0) {
+        return xml(401, &[], Some(reason.to_string()));
+    }
+    let (entries, hdr) = match listed {
         Listed::Apps { entries, hdr } => (entries, u8::from(hdr)),
         Listed::NotAllowed => {
             // As in Vibepollo: one entry that tells the user what to change.
@@ -246,6 +251,9 @@ async fn appasset(
             return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
         }
     };
+    if authenticated(&h, &c, 1 << 24).is_err() {
+        return xml(401, &[], None);
+    }
     let mime = match cover.format {
         CoverFormat::Png => "image/png",
         CoverFormat::Jpeg => "image/jpeg",

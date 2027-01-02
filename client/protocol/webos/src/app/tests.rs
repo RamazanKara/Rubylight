@@ -255,6 +255,39 @@ fn the_start_goes_on_to_home_once_a_library_is_there() {
     );
 }
 
+#[test]
+fn game_profile_changes_only_its_own_stream() {
+    use super::command::start_settings;
+    use super::{Display, Launcher};
+    use nightjar_desktop_config::config::{HostRecord, Profile};
+    let display = Display {
+        width: 1920,
+        height: 1080,
+        refresh_hz: 60.,
+        refresh_reported: true,
+    };
+    let mut launcher = Launcher::new(
+        Settings::default(),
+        Default::default(),
+        Default::default(),
+        display,
+    );
+    let at = |fps: u32| serde_json::from_value(serde_json::json!({"fps":fps})).unwrap();
+    launcher.profiles.entries = vec![
+        Profile::new(1, "Desk", at(60)),
+        Profile::new(2, "TV", at(120)),
+    ];
+    launcher.profiles.active = Some(1);
+    let mut pc = HostRecord::default();
+    pc.save_app_profile("game", 7, "Game", Some(&launcher.profiles.entries[1]));
+    assert_eq!(start_settings(&launcher, &pc, "game", 7, "Game").fps, 120);
+    assert_eq!(start_settings(&launcher, &pc, "other", 7, "Game").fps, 60);
+    pc.settings = Some(at(90));
+    assert_eq!(start_settings(&launcher, &pc, "game", 7, "Game").fps, 90);
+    pc.save_app_settings("game", 7, at(30));
+    assert_eq!(start_settings(&launcher, &pc, "game", 7, "Game").fps, 30);
+}
+
 /// The overlay and the hidden warnings chosen for one PC hold for its streams, not only the main
 /// settings'.
 #[test]
@@ -286,7 +319,7 @@ fn a_stream_shows_what_its_pc_chose() {
         ),
         ..Default::default()
     };
-    let shows = |pc: &HostRecord| StreamShows::of(&start_settings(&launcher, pc, "", 1));
+    let shows = |pc: &HostRecord| StreamShows::of(&start_settings(&launcher, pc, "", 1, "Game"));
     assert_eq!(
         shows(&plain),
         StreamShows {
@@ -1685,4 +1718,17 @@ fn the_calibration_page_says_why_a_tv_shows_only_the_preview() {
     assert_eq!(notice(true, false), Notice::None);
     assert_eq!(notice(true, true), Notice::TvHdrFailed);
     assert_eq!(notice(false, false), Notice::TvWithoutHdr);
+}
+
+#[test]
+fn wide_card_retries_as_soon_as_its_pc_returns() {
+    use super::{HostReachState, UiHost, sync_reach};
+    let mut host = UiHost::new(1, Default::default());
+    sync_reach(&mut host, HostReachState::Offline, None);
+    let later = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    host.card_art.begin(8, "one", false);
+    host.card_art.fail(8, "one", later);
+    assert!(host.card_art.begin(8, "one", false).is_none());
+    sync_reach(&mut host, HostReachState::Online, None);
+    assert!(host.card_art.begin(8, "one", false).is_some());
 }

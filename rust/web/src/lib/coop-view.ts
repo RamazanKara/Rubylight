@@ -213,7 +213,7 @@ export function playTogether(status: CoopStatus, app: string): PlayTogetherView 
         kind: 'ready',
         players: `Up to ${players} ${players === 1 ? 'player' : 'players'}.`,
         entry: game.entry,
-        start: `Start “${game.entry}” from Nightjar or Moonlight. One copy of the game starts for each possible player, even if fewer devices join: Max co-op players in the settings lowers that. Each device that starts it next joins as the next player.`,
+        start: 'This PC starts the game once for each player. Whoever joins first is player 1.',
         // The hub handler runs it, and a hub handler always runs elevated.
         runs: refusal || !helper ? null : RUNS_ELEVATED,
         refusal,
@@ -262,7 +262,7 @@ export function pollsView(view: PlayTogetherView, opened = false): boolean {
 }
 
 /** The limits, said where co-op is ready. */
-export const COOP_LIMITS = 'Controllers only: keyboard and mouse don’t reach the game. A paired device that can play games joins unless “Can join co-op games” is off on its page under Devices.';
+export const COOP_LIMITS = 'Each device uses its first controller. Keyboard and mouse stay on the PC. A paired device that can play games joins unless “Can join co-op games” is off on its page under Devices.';
 
 // ---------- Home: one card per live co-op game ----------
 
@@ -313,7 +313,8 @@ const endings: Record<CoopEnd['reason'], string> = {
 };
 
 /** Why a session ended, with what stopped when the host says. A newer reason still shows. */
-export function endText(end: CoopEnd): string {
+export function endText(end: CoopEnd, startedOnPc = false): string {
+  if (startedOnPc && end.reason === 'empty') return 'Nobody joined or returned in time.';
   const why = endings[end.reason] ?? `It ended (${end.reason}).`;
   return end.detail ? sentence(`${why.replace(/\.$/, '')}: ${end.detail}`) : sentence(why);
 }
@@ -380,14 +381,15 @@ export function headcount(session: CoopSession): string {
 export interface Invitee {
   uuid: string;
   name: string;
+  accessEnded: boolean;
   /** Already allowed: it only has to start the game. */
   canJoin: boolean;
 }
 
 /**
- * Paired devices that could take a free slot: on, allowed to launch apps (a watch-only device can't
- * start the co-op entry), not seated in this game (an away device keeps its slot and comes back
- * by itself) and not removed from it (the host refuses its return). Empty while the game has no free slot.
+ * Show enabled devices with launch permission, except players already seated or removed.
+ * A device whose access ended stays labelled until the owner renews it on Devices.
+ * Empty while the game has no free slot.
  */
 export function invitees(session: CoopSession, clients: Client[]): Invitee[] {
   if (!session.players.some((player) => !player.device)) return [];
@@ -401,11 +403,32 @@ export function invitees(session: CoopSession, clients: Client[]): Invitee[] {
         !seated.has(client.uuid) &&
         !removed.has(client.uuid),
     )
-    .map((client) => ({ uuid: client.uuid, name: client.name, canJoin: joinsCoop(client.perm ?? 0, client.coop_join) }));
+    .map((client) => ({
+      uuid: client.uuid,
+      name: client.name,
+      accessEnded: !!client.access_ended,
+      canJoin: !client.access_ended && joinsCoop(client.perm ?? 0, client.coop_join),
+    }));
+}
+
+/** The session, not the configured limit, says how many players fit. */
+export function startingGame(players: number): string {
+  return `Starting the game for ${players} ${players === 1 ? 'player' : 'players'}…`;
+}
+
+/** Home polls the host's grace period. There is no separate client timer. */
+export function closingGame(seconds: number | null | undefined): string {
+  return seconds != null && seconds <= 60
+    ? 'Ready. Closes by itself if nobody joins within 1 minute.'
+    : 'Ready. Closes by itself if nobody joins within 2 minutes.';
 }
 
 /** What a device does to join once it may. */
 export function joinSteps(session: CoopSession): string {
+  if (session.hidden) return 'On each device, choose Join in Nightjar.';
+  if (session.phase === 'starting' || session.players.every((player) => !player.device)) {
+    return `On each device, choose Join in Nightjar or open “${entryName(session.title)}” in Moonlight.`;
+  }
   return `Open Nightjar or Moonlight on it and pick “${entryName(session.title)}”.`;
 }
 

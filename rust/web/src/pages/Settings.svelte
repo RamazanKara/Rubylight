@@ -9,7 +9,6 @@
   import GameSourcesPanel from '../components/settings/GameSourcesPanel.svelte';
   import AssistantCard from '../components/settings/AssistantCard.svelte';
   import LeftOutNote from '../components/settings/LeftOutNote.svelte';
-  import McpSetupCard from '../components/settings/McpSetupCard.svelte';
   import PresetNote from '../components/settings/PresetNote.svelte';
   import SaveBar from '../components/settings/SaveBar.svelte';
   import PictureRoute from '../components/settings/PictureRoute.svelte';
@@ -45,7 +44,7 @@
     awaitingRestart, foldStatus, handSetCautions, has, isSet, normalise, reviewValue, sameValue, settingsOnly,
     offeredHere, toBoolean, undoEdit, virtualDisplayUsed, withHostGates, type Edits,
   } from '../components/settings/values';
-  import { api, type Config, type ConfigValue, type WebSession } from '../lib/api';
+  import { api, type Config, type ConfigValue, type FailedSignIn, type WebSession } from '../lib/api';
   import { failed, notify } from '../lib/feedback.svelte';
   import { match, navigate, query as queryParam, route } from '../lib/router.svelte';
   import { leftOut } from '../lib/host-readiness';
@@ -72,7 +71,9 @@
 
   const section = $derived(match('/settings/:section')?.section ?? 'pc');
   /** A link to one setting opens the tab where it shows, whatever tab the link names. */
-  const linked = $derived(byKey.get(new URLSearchParams(route.search).get('setting') ?? ''));
+  const linkedKey = $derived(new URLSearchParams(route.search).get('setting') ?? '');
+  const oldAssistant = $derived(/^mcp_(computer_use_enabled|troubleshooting_enabled|require_session_approval|panic_hotkey|human_takeover_cooldown_ms|max_actions_per_sec|spectator_virtual_display)$/.test(linkedKey));
+  const linked = $derived(byKey.get(oldAssistant ? 'mcp_allow_requests' : linkedKey));
   /** /settings itself: the few settings most people change. The categories have their own addresses. */
   const start = $derived(route.path === '/settings' && !linked);
   const active = $derived<SettingsTab>(linked ? tabOf(placeOf(linked).tab) : tabOf(section));
@@ -90,6 +91,10 @@
     if (start) {
       const moved = FROM_START[route.hash.slice(1)];
       if (moved) navigate(`/settings/${moved}`, { replace: true });
+      return;
+    }
+    if (oldAssistant) {
+      navigate('/settings/assistant', { replace: true });
       return;
     }
     const moved = linked ? null : movedAnchor(active.id, route.hash.slice(1));
@@ -305,7 +310,7 @@
     if (start) jumped = '';
     if (stored === null || start || section !== active.id || jumped === target) return;
     jumped = target;
-    const key = new URLSearchParams(route.search).get('setting');
+    const key = oldAssistant ? 'mcp_allow_requests' : linkedKey;
     if (!key) {
       const anchor = route.hash.slice(1);
       const launcherGroup = page.findAnchorLauncherGroup(anchor, active.id, described);
@@ -343,12 +348,15 @@
   const customShown = $derived(customOpen ?? unknownKeys.length > 0);
 
   let sessions = $state<WebSession[] | null>(null);
+  let failedSignIns = $state<FailedSignIn[]>([]);
   let sessionsError = $state('');
   let sessionsAsked = false;
   const username = $derived(sessions?.find((item) => item.current)?.username ?? '');
   async function loadSessions() {
     try {
-      sessions = (await api.auth.sessions()).sessions;
+      const reply = await api.auth.sessions();
+      sessions = reply.sessions;
+      failedSignIns = reply.failed_sign_ins ?? [];
       sessionsError = '';
     } catch (error) {
       sessionsError = reason(error);
@@ -569,6 +577,9 @@
   {@const setting = inactive ? page.inactiveSetting(item, defaults, values) : item}
   {@const model = page.buildRowModel(setting, defaults, edits, config, changes, invalid, values, { edit, reset, setInvalid })}
   {@const part = model.part}
+  {#if setting.key === 'mcp_allow_requests'}
+    <Button href="/settings/assistant" icon="settings">AI assistant · Allow requests</Button>
+  {:else}
   {#if setting.key === 'locale'}<LanguageRow />{/if}
   <SettingRow
     setting={offeredHere(setting, model.value, session.metadata)}
@@ -624,11 +635,6 @@
   {#if setting.key === 'dvr_ring_seconds' && flagOn(values, 'dvr_enabled', false)}
     <p class="host-note" data-dvr-estimate>{dvrBufferEstimate(values)}</p>
   {/if}
-  {#if setting.key === 'mcp_troubleshooting_enabled' && flagOn(values, 'mcp_troubleshooting_enabled', false)}
-    <AssistantCard unsaved={pending.has('mcp_troubleshooting_enabled')} />
-  {/if}
-  {#if setting.key === 'mcp_computer_use_enabled' && flagOn(values, 'mcp_computer_use_enabled', false)}
-    <McpSetupCard unsaved={pending.has('mcp_computer_use_enabled')} />
   {/if}
 {/snippet}
 
@@ -799,6 +805,11 @@
       {:else if start}
         <h2 class="visually-hidden">Quick settings</h2>
         <Essentials settings={essentials} {cautions} {values} row={essential} />
+      {:else if active.id === 'assistant'}
+        <AssistantCard onchange={(on) => {
+          if (stored) stored = { ...stored, mcp_allow_requests: on };
+          undo('mcp_allow_requests');
+        }} />
       {:else}
         <h2 class="visually-hidden">{active.label}</h2>
         {#if sections.length > 1}
@@ -809,7 +820,7 @@
 
         {#if active.id === 'advanced'}
           <section class="security" id={groupAnchor(SECURITY)} aria-label={SECURITY}>
-            <SessionsPanel {sessions} error={sessionsError} onchange={loadSessions} />
+            <SessionsPanel {sessions} {failedSignIns} error={sessionsError} onchange={loadSessions} />
             <PasswordPanel {username} />
             <Panel title="Other apps" level={3} flush>
               <PlaceList

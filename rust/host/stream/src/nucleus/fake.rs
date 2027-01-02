@@ -126,6 +126,7 @@ impl Pc {
                     executable: "portal2.exe".into(),
                     max_players: 2,
                     supports_keyboard: false,
+                    locks_input: false,
                     hides_taskbar: false,
                     has_steps: false,
                     own: false,

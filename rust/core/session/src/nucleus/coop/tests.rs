@@ -19,6 +19,21 @@ fn a_session_needs_one_pad_per_player() {
 }
 
 #[test]
+fn an_expired_coop_seat_cannot_be_revived_before_the_next_tick() {
+    let mut session = coop(&[0, 1]);
+    session.join("guest", "Guest", true).unwrap();
+    session.leave("guest", Instant::now() - GRACE);
+    assert!(matches!(
+        session.join("guest", "Guest", true),
+        Err(Refused::Ended { .. })
+    ));
+    assert_eq!(session.route("guest"), None);
+    session.tick(Instant::now());
+    assert_eq!(session.slot_of("guest"), None);
+    assert_eq!(session.route("owner"), Some(0));
+}
+
+#[test]
 fn devices_join_free_slots_and_each_reaches_only_its_own_pad() {
     let mut s = coop(&[1, 2, 3]);
     assert_eq!(s.join("laptop", "Laptop", true), Ok(Joined::Seated(1)));
@@ -269,4 +284,26 @@ fn guest_in_slot_zero_does_not_steal_owner_status_on_join() {
     assert_eq!(s.join("owner", "Phone", true), Ok(Joined::Seated(2)));
     s.leave("owner", start);
     assert_eq!(s.join("owner", "Phone", false), Ok(Joined::Returned(2)));
+}
+
+#[test]
+fn console_coop_grace_starts_at_ready_even_after_an_early_join() {
+    for delay in [GRACE / 2, GRACE * 2] {
+        let start = Instant::now();
+        let mut session = Session::new(1, Kind::Coop, "g", "Game", &[0, 1], None).unwrap();
+        // Nightjar reserves a seat until the stream arrives.
+        session.join("phone", "Phone", true).unwrap();
+        session.leave("phone", start);
+        session.tick(start);
+        assert!(session.empty_left(start).is_none());
+        let ready = start + delay;
+        session.tick(ready);
+        assert!(!session.ended());
+        session.running(&[Some(1), Some(2)]);
+        session.tick(ready);
+        assert_eq!(session.empty_left(ready), Some(GRACE));
+        session.tick(ready + GRACE / 2);
+        assert_eq!(session.empty_left(ready + GRACE / 2), Some(GRACE / 2));
+        assert_eq!(session.tick(ready + GRACE), [Event::Ended(End::Empty)]);
+    }
 }

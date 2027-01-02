@@ -16,6 +16,8 @@ pub mod clipboard_sync;
 mod config;
 #[cfg(target_os = "linux")]
 pub use config::gamescope_config;
+#[cfg(windows)]
+pub use config::voice_chat_changed;
 mod control;
 mod couch_audio;
 #[cfg(target_os = "linux")]

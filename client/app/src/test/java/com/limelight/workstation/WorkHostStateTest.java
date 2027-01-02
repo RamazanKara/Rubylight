@@ -112,6 +112,20 @@ public class WorkHostStateTest {
     }
 
     @Test
+    public void awayBrowserKeepsItsNameAndGetsAnOfflineLabel() {
+        WorkHostState state = state();
+        state.applyStatusJson(Json.parseObject(STATUS_JSON.replace("\"device\":", "\"away\":true,\"device\":")));
+        assertTrue(state.controller().away);
+        assertTrue(state.viewers().get(0).away);
+        assertEquals("Tablet", state.viewers().get(0).device);
+        String label = WorkViewersView.memberLabel(RuntimeEnvironment.getApplication(), state.controller());
+        assertTrue(label.startsWith("Laptop · "));
+        state.applyStatusJson(Json.parseObject(STATUS_JSON));
+        assertFalse(state.controller().away);
+        assertFalse(state.viewers().get(0).away);
+    }
+
+    @Test
     public void statusProjectionKeepsUnsignedIdsGrantsMembersAndTelemetry() {
         WorkHostState state = state();
         assertTrue(transport.calls.isEmpty());
@@ -202,7 +216,7 @@ public class WorkHostStateTest {
         assertNotNull(state.lastTicket());
         assertEquals("opaque-attachment", state.lastTicket().token);
         assertEquals(2, state.generation());
-        assertEquals("Started Work.", state.lastMessage());
+        assertEquals("Started the second desktop.", state.lastMessage());
         assertFalse(state.toString().contains("opaque-attachment"));
         assertFalse(state.lastTicket().toString().contains("opaque-attachment"));
     }
@@ -231,10 +245,10 @@ public class WorkHostStateTest {
         WorkHostState state = state();
         String status = "{\"revision\":2,\"generation\":2,\"phase\":\"ended\",\"ready\":false";
         state.applyStatusJson(Json.parseObject(status + ",\"ending\":true}"));
-        assertEquals("Signing out of Work…", state.lastMessage());
+        assertEquals("Signing out of the second desktop…", state.lastMessage());
         assertTrue(state.isPcEnding());
         state.applyStatusJson(Json.parseObject(status + "}"));
-        assertEquals("Signed out of Work.", state.lastMessage());
+        assertEquals("Signed out of the second desktop.", state.lastMessage());
     }
 
     @Test
@@ -312,7 +326,7 @@ public class WorkHostStateTest {
         state.refreshPeripherals();
         state.issueBrowserGrant(300);
         assertTrue(transport.calls.isEmpty());
-        assertEquals("Connect to Work first.", state.lastError());
+        assertEquals("Connect to the second desktop first.", state.lastError());
     }
 
     @Test
@@ -710,6 +724,49 @@ public class WorkHostStateTest {
         assertFalse(events.isEmpty());
         assertTrue(events.contains("error:file offer"));
         assertTrue(events.contains("error:file transfer"));
+    }
+
+    @Test
+    public void videoChoicesSurviveRestartOnlyForTheSamePcAndNeverOverrideALiveLimit() {
+        Application app = org.robolectric.RuntimeEnvironment.getApplication();
+        WorkHostState first = state();
+        first.loadVideoChoices(app);
+        first.setResourceProfile(WorkHostState.ResourceProfile.CUSTOM);
+        first.setQualityMode(WorkHostState.QualityMode.VIDEO);
+        first.setCustomLimits(40, 75000, 120, 35);
+
+        WorkHostState restored = state();
+        restored.loadVideoChoices(app);
+        assertEquals(WorkHostState.ResourceProfile.CUSTOM, restored.resourceProfile());
+        assertEquals(WorkHostState.QualityMode.VIDEO, restored.qualityMode());
+        assertEquals(120, restored.customFrameRateLimitHz());
+        assertEquals(75000, restored.customBandwidthLimitKbps());
+        assertEquals(35, restored.customGpuLimitPercent());
+        assertEquals(40, restored.customCpuLimitPercent());
+
+        ComputerDetails other = NativeApiFixtures.nativeHost("other-pc", "PC", true);
+        WorkHostState second = new WorkHostState(new NativeApiClient(transport,
+                HostEndpoint.of(other, "unique", NativeApiFixtures.crypto())), Runnable::run, Runnable::run);
+        second.loadVideoChoices(app);
+        assertEquals(WorkHostState.ResourceProfile.BALANCED, second.resourceProfile());
+        assertEquals(60, second.customFrameRateLimitHz());
+        assertNull(restored.pcVideoLimits());
+
+        Json.Obj status = Json.parseObject(STATUS_JSON);
+        Json.Obj limits = Json.obj().put("profile", "protect_local_gaming")
+                .put("target_fps", 50).put("target_bitrate_kbps", 18000);
+        status.put("capabilities", Json.obj().put("video_limits", limits));
+        restored.applyStatusJson(status);
+        assertEquals(WorkHostState.ResourceProfile.PROTECT_LOCAL_GAMING, restored.pcVideoLimits().profile);
+        assertEquals(50, restored.pcVideoLimits().fps);
+        assertEquals(18000, restored.pcVideoLimits().bitrateKbps);
+        assertEquals(120, restored.customFrameRateLimitHz());
+        limits.put("target_fps", -1);
+        restored.applyStatusJson(status);
+        assertNull(restored.pcVideoLimits());
+        restored.applyStatusJson(Json.parseObject(STATUS_JSON));
+        assertNull(restored.pcVideoLimits());
+        assertTrue(transport.calls.isEmpty());
     }
 
     @Test
@@ -2024,5 +2081,133 @@ public class WorkHostStateTest {
             assertEquals(reply, 1, state.fileOffers().size());
             assertEquals(reply, 0, discards[0]);
         }
+    }
+
+    @Test
+    public void startCancelsImmediatelyAndRevokeAttachmentCancelsInFlightStart() {
+        final java.util.concurrent.atomic.AtomicBoolean cancelled =
+                new java.util.concurrent.atomic.AtomicBoolean();
+        final java.util.concurrent.atomic.AtomicBoolean statusRan =
+                new java.util.concurrent.atomic.AtomicBoolean();
+        final java.util.concurrent.CountDownLatch started =
+                new java.util.concurrent.CountDownLatch(1);
+        final java.util.concurrent.CountDownLatch release =
+                new java.util.concurrent.CountDownLatch(1);
+        final com.limelight.nativeapi.NativeApiTransport blocking =
+                new com.limelight.nativeapi.NativeApiTransport() {
+                    @Override
+                    public WorkstationSessionHandle createWorkstationSessionHandle() {
+                        return new WorkstationSessionHandle() {
+                            @Override public void cancel() {
+                                cancelled.set(true);
+                                release.countDown();
+                            }
+                            @Override public boolean isCancelled() {
+                                return cancelled.get();
+                            }
+                        };
+                    }
+
+                    @Override
+                    public String workstationSession(HostEndpoint host, String payload,
+                                                     WorkstationSessionHandle handle)
+                            throws NativeApiException {
+                        started.countDown();
+                        try {
+                            release.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                        } catch (InterruptedException ignored) {
+                            Thread.currentThread().interrupt();
+                        }
+                        if (handle != null && handle.isCancelled()) {
+                            throw new NativeApiException(NativeApiException.Kind.CANCELLED, "Cancelled");
+                        }
+                        return NativeApiFixtures.ok(TICKET_JSON);
+                    }
+
+                    @Override
+                    public String request(HostEndpoint host, String op, String argument) {
+                        if ("workstation.status".equals(op)) {
+                            statusRan.set(true);
+                            return NativeApiFixtures.ok(STATUS_JSON);
+                        }
+                        return NativeApiFixtures.ok("{}");
+                    }
+                };
+        java.util.concurrent.ExecutorService worker =
+                java.util.concurrent.Executors.newSingleThreadExecutor();
+        java.util.concurrent.ExecutorService attachWorker =
+                java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            ComputerDetails host = NativeApiFixtures.nativeHost("pc", "PC", true);
+            HostEndpoint ep = NativeApiFixtures.endpoint(host, "unique", NativeApiFixtures.crypto());
+            NativeApiClient client = new NativeApiClient(blocking, ep);
+            WorkHostState state = new WorkHostState(client, worker, Runnable::run, attachWorker);
+            state.start();
+            assertTrue(state.isStarting());
+            assertTrue(started.await(2, java.util.concurrent.TimeUnit.SECONDS));
+
+            // Status refresh runs on the separate worker without waiting behind start().
+            state.refreshStatus();
+            worker.submit(() -> { }).get(2, java.util.concurrent.TimeUnit.SECONDS);
+            assertTrue(statusRan.get());
+
+            // Cancel returns immediately and aborts the handle.
+            state.cancelStart();
+            assertFalse(state.isStarting());
+            assertTrue(cancelled.get());
+            assertNull(state.lastError());
+
+            // Closing/revoking while starting also aborts the handle immediately.
+            cancelled.set(false);
+            state.start();
+            assertTrue(state.isStarting());
+            state.revokeAttachment();
+            assertFalse(state.isStarting());
+            assertTrue(cancelled.get());
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        } finally {
+            release.countDown();
+            worker.shutdownNow();
+            attachWorker.shutdownNow();
+        }
+    }
+
+    @Test
+    public void reportErrorTranslatesTimeoutsAndLegacyGrantRefusals() {
+        WorkHostState state = state();
+        state.setTextProvider((key, args) -> {
+            if ("ws_err_timeout".equals(key)) return "Der PC hat nicht rechtzeitig geantwortet.";
+            if ("ws_refused_not_allowed".equals(key)) {
+                return "Dieses Gerät hat auf dem zweiten Desktop keine Berechtigung dafür.";
+            }
+            if ("native_error_unreachable".equals(key)) return "PC nicht erreichbar.";
+            if ("native_error_busy".equals(key)) return "PC ist beschäftigt.";
+            return null;
+        });
+
+        transport.reply("pc", "workstation.session",
+                NativeApiFixtures.error("network", "Try again (os error 11)"));
+        state.start();
+        assertEquals("Der PC hat nicht rechtzeitig geantwortet.", state.lastError());
+
+        transport.reply("pc", "workstation.session",
+                "{\"error\":{\"kind\":\"api\",\"message\":\"An active Work Grant is required.\","
+                        + "\"http_status\":403,\"code\":\"permission_required\"}}");
+        state.start();
+        assertEquals("Dieses Gerät hat auf dem zweiten Desktop keine Berechtigung dafür.",
+                state.lastError());
+
+        transport.reply("pc", "workstation.session",
+                "{\"error\":{\"kind\":\"api\",\"message\":\"An active second desktop grant is required.\","
+                        + "\"http_status\":403,\"code\":\"permission_required\"}}");
+        state.start();
+        assertEquals("Dieses Gerät hat auf dem zweiten Desktop keine Berechtigung dafür.",
+                state.lastError());
+
+        transport.reply("pc", "workstation.session",
+                NativeApiFixtures.error("cancelled", "Cancelled"));
+        state.start();
+        assertNull(state.lastError());
     }
 }

@@ -27,6 +27,7 @@ pub(super) const SILENT_FOR: Duration = Duration::from_secs(30);
 pub(super) fn watch(directory: &Path) {
     {
         let mut state = STATE.lock().unwrap();
+        super::voice::watch_pending(&mut state, directory);
         if state.watching {
             return;
         }
@@ -133,8 +134,9 @@ pub(super) fn watch_starts(
                                     }) {
                                         continue;
                                     }
+                                    let started = [(pid, exe)];
                                     let result =
-                                        restore_running(apps, &guard, directory, &[(pid, exe)]);
+                                        restore_running(apps, &guard, directory, &started, &[]);
                                     (guard, result, false)
                                 }
                             }
@@ -193,6 +195,9 @@ pub(super) fn waits_still(
         Ok(true) => true,
         Ok(false) => {
             state.watching = false;
+            if let Some(worker) = &state.voice_restore {
+                worker.unpark();
+            }
             false
         }
         // Not a failure: it waits for the game's sound.

@@ -204,6 +204,7 @@ pub const DESKTOP_SETTING_KEYS: &[&str] = &[
     "pointer_region_lock",
     "disable_ui_gamepad",
     "floating_stream_button",
+    "shortcut_panel",
     "touch_mode",
     "three_finger_tap",
     "four_finger_tap",
@@ -232,11 +233,7 @@ pub const DESKTOP_SETTING_KEYS: &[&str] = &[
     "gamepad_motion_fallback",
     "mic_allow_bluetooth",
     "work_shortcut_mode",
-    "mcp_computer_use_enabled",
-    "mcp_troubleshooting_enabled",
-    "mcp_require_session_approval",
-    "mcp_human_takeover_cooldown_ms",
-    "mcp_max_actions_per_sec",
+    "mcp_allow_requests",
 ];
 
 /// Desktop `Settings` keys permitted in per-PC, per-game, or named profile overrides.
@@ -363,6 +360,7 @@ pub const DESKTOP_OVERRIDE_KEYS: &[&str] = &[
     "frame_generation",
     "pointer_region_lock",
     "floating_stream_button",
+    "shortcut_panel",
     "touch_mode",
     "three_finger_tap",
     "four_finger_tap",
@@ -396,6 +394,7 @@ pub const DESKTOP_OVERRIDE_KEYS: &[&str] = &[
 /// Generated default values for [`Settings`].
 pub(super) fn default_settings() -> Settings {
     Settings {
+        assistant_safety: Default::default(),
         settings_version: 8,
         width: 0,
         height: 0,
@@ -583,6 +582,7 @@ pub(super) fn default_settings() -> Settings {
         pointer_region_lock: false,
         disable_ui_gamepad: false,
         floating_stream_button: cfg!(target_os = "ios"),
+        shortcut_panel: None,
         touch_mode: nightjar_policy::touch_modes::TouchMode::Trackpad,
         three_finger_tap: nightjar_policy::touch_modes::FingerTapAction::ControlCenter,
         four_finger_tap: nightjar_policy::touch_modes::FingerTapAction::Keyboard,
@@ -611,10 +611,6 @@ pub(super) fn default_settings() -> Settings {
         gamepad_motion_fallback: false,
         mic_allow_bluetooth: false,
         work_shortcut_mode: super::WorkShortcutMode::Smart,
-        mcp_computer_use_enabled: false,
-        mcp_troubleshooting_enabled: false,
-        mcp_require_session_approval: true,
-        mcp_human_takeover_cooldown_ms: 5_000,
-        mcp_max_actions_per_sec: 10,
+        mcp_allow_requests: false,
     }
 }

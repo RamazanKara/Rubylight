@@ -12,13 +12,12 @@ let playPicture;
 let gamepadLoop;
 let workLib;
 let guestLib;
-let mcpConfig;
 let statsLib;
 let PlayDock;
 let PlayStatsCapsule;
 let PrivacyCurtainControl;
 let LiveCommandStage;
-let McpSetupCard;
+let AssistantCard;
 
 before(async () => {
   server = await createTestServer();
@@ -27,13 +26,12 @@ before(async () => {
   gamepadLoop = await server.ssrLoadModule('/src/lib/webrtc/gamepad-loop.ts');
   workLib = await server.ssrLoadModule('/src/lib/webrtc/work.ts');
   guestLib = await server.ssrLoadModule('/src/lib/webrtc/guest.ts');
-  mcpConfig = await server.ssrLoadModule('/src/components/settings/mcp-config.ts');
   statsLib = await server.ssrLoadModule('/src/lib/webrtc/stats.ts');
   PlayDock = (await server.ssrLoadModule('/src/play/PlayDock.svelte')).default;
   PlayStatsCapsule = (await server.ssrLoadModule('/src/play/PlayStatsCapsule.svelte')).default;
   PrivacyCurtainControl = (await server.ssrLoadModule('/src/components/overview/PrivacyCurtainControl.svelte')).default;
   LiveCommandStage = (await server.ssrLoadModule('/src/components/overview/LiveCommandStage.svelte')).default;
-  McpSetupCard = (await server.ssrLoadModule('/src/components/settings/McpSetupCard.svelte')).default;
+  AssistantCard = (await server.ssrLoadModule('/src/components/settings/AssistantCard.svelte')).default;
 });
 
 after(() => server?.close());
@@ -271,12 +269,16 @@ test('/work hides Fallback to HEVC and refreshes live stream softly via keyframe
   assert.doesNotMatch(workSrc, /handleFallbackHevc|onfallbackhevc/);
   assert.doesNotMatch(workSrc, /canFallbackHevc/);
 
-  // Retry stream uses live keyframe request and never replays a spent grant via attachWorkstation.
+  // Retry stream uses live keyframe request; without a live stream the visit signs in again, and a
+  // visit that has ended asks for a new code. It never replays a spent grant via attachWorkstation.
   const retryBody = workSrc.slice(workSrc.indexOf('function handleRetryStream()'), workSrc.indexOf('function handleResetDisplay()'));
   assert.match(retryBody, /stream\?\.isSignallingLive\(\)/);
   assert.match(retryBody, /stream\.requestKeyframe\(\)/);
   assert.doesNotMatch(retryBody, /attachWorkstation/);
-  assert.match(retryBody, /Re-authorize/);
+  assert.match(retryBody, /return;\s+\}\s+retryVisit\(\);/);
+  const visitBody = workSrc.slice(workSrc.indexOf('async function retryVisit()'), workSrc.indexOf('function handleRetryStream()'));
+  assert.match(visitBody, /if \(retryBlocked\) return;/);
+  assert.match(visitBody, /if \(!saved\) \{\s+returning = null;\s+phase = 'auth';/);
 
   // WorkStream.requestKeyframe sends {"type":"request-keyframe"} over open control channel without closing.
   const sent = [];
@@ -296,106 +298,18 @@ test('/work hides Fallback to HEVC and refreshes live stream softly via keyframe
 
 // ---------- 5. MCP Computer Use Setup Card ----------
 
-test('McpSetupCard renders exact safe MCP JSON config without --dev or secrets, live status, and quick controls', () => {
-  const snippet = mcpConfig.mcpConfigSnippet(true);
-  assert.deepEqual(JSON.parse(snippet), {
-    mcpServers: {
-      rubylight: {
-        command: 'rubylight-mcp',
-        args: ['--target', 'auto'],
-      },
-    },
-  });
-  assert.equal(
-    mcpConfig.mcpConfigSnippet(false),
-    '{"mcpServers":{"rubylight":{"command":"rubylight-mcp","args":["--target","auto"]}}}',
-  );
-  assert.doesNotMatch(snippet, /--dev|token|secret|password|192\.168\./i);
-
-  const activeHtml = render(McpSetupCard, {
-    props: {
-      initialAgent: {
-        active: true,
-        paused: false,
-        awaiting_approval: false,
-        killed: false,
-        hotkey: 'Ctrl+Alt+Esc',
-        recent_actions: [],
-      },
-    },
-  }).body;
-  assert.match(activeHtml, /Copy MCP JSON config/);
-  assert.match(activeHtml, /rubylight-mcp/);
-  assert.match(activeHtml, /--target/);
-  assert.match(activeHtml, /Agent active/);
-  assert.match(activeHtml, />[\s]*Pause[\s]*</);
-  assert.match(activeHtml, />[\s]*Take over[\s]*</);
-  // Reset clears a stop, so it shows only after one.
-  assert.doesNotMatch(activeHtml, />[\s]*Reset[\s]*</);
-  assert.match(activeHtml, /href="\/workstations"/);
-  assert.doesNotMatch(activeHtml, /--dev/);
-
-  const killedHtml = render(McpSetupCard, {
-    props: {
-      initialAgent: {
-        active: false,
-        paused: false,
-        awaiting_approval: false,
-        killed: true,
-        hotkey: 'Ctrl+Alt+Esc',
-        recent_actions: [],
-      },
-    },
-  }).body;
-  assert.match(killedHtml, /Stopped \(takeover\)/);
-  assert.match(killedHtml, />[\s]*Reset[\s]*</);
-
-  const unsavedHtml = render(McpSetupCard, {
-    props: { unsaved: true, initialAgent: null },
-  }).body;
-  assert.match(unsavedHtml, /Save to start bridge/);
-
-  // Settings.svelte renders McpSetupCard inside mcp_computer_use_enabled when enabled.
-  const settingsSrc = src('./src/pages/Settings.svelte');
-  assert.match(settingsSrc, /import McpSetupCard from '\.\.\/components\/settings\/McpSetupCard\.svelte'/);
-  assert.match(settingsSrc, /setting\.key === 'mcp_computer_use_enabled' && flagOn\(values, 'mcp_computer_use_enabled', false\)[\s\S]*?<McpSetupCard/);
-
-  // 8.0 enhancements: where the entry goes, ready-to-copy doctor command, and live hotkey status.
-  assert.equal(mcpConfig.MCP_DOCTOR_COMMAND, 'rubylight-mcp --doctor');
-  assert.match(activeHtml, /MCP settings of Claude Desktop, Cursor or Codex/);
-  assert.match(activeHtml, /rubylight-mcp --doctor/);
-  assert.match(activeHtml, /Copy doctor command/);
-  assert.match(activeHtml, /Status unavailable/);
-
-  const registeredHtml = render(McpSetupCard, {
-    props: {
-      initialAgent: {
-        active: false,
-        paused: false,
-        hotkey: 'Ctrl+Alt+Esc',
-        takeover_hotkey_registered: true,
-        recent_actions: [],
-      },
-    },
-  }).body;
-  assert.match(registeredHtml, /Registered/);
-
-  const unregisteredHtml = render(McpSetupCard, {
-    props: {
-      initialAgent: {
-        active: true,
-        paused: false,
-        hotkey: 'Ctrl+Alt+Del',
-        takeover_hotkey_registered: false,
-        recent_actions: [],
-      },
-    },
-  }).body;
-  assert.match(unregisteredHtml, /Not registered/);
-  assert.match(unregisteredHtml, /Ctrl\+Alt\+Del/);
+test('the AI assistant page keeps live safety controls beside local setup', () => {
+  const card = agent => render(AssistantCard, { props: { initial: {
+    requests: true, enabled: true, local: true, agent, activity: [], proposals: [], devices: [],
+    setup: { cursor: 'cursor://anysphere.cursor-deeplink/mcp/install?name=rubylight', vscode: 'vscode:mcp/install?local', codex:'codex', claude_code:'claude', other:'helper' },
+  } } }).body.replace(/<!--[\s\S]*?-->/g, '');
+  const active = card({ enabled:true, active: true, hotkey:'Ctrl+Alt+Esc', takeover_hotkey_registered:true, remaining_seconds:103 });
+  for (const word of ['Pause','Take over','Using the separate display','Ctrl+Alt+Esc','Cursor','VS Code','Claude Code','Codex','Other']) assert.ok(active.includes(word), word);
+  assert.doesNotMatch(active, /Reset|--dev|--http|token|password|192\.168\.|mcpServers/i);
+  assert.match(card({ killed:true }), /Reset/);
+  assert.match(card({ enabled:true, hotkey:'F11', takeover_hotkey_registered:false }), /Restore Ctrl\+Alt\+Esc/);
+  assert.match(card({ enabled:true, hotkey:'Ctrl+Alt+Esc', takeover_hotkey_registered:false }), /Screen control is blocked/);
 });
-
-// ---------- 6. /play Manual Mute vs Autoplay Mute Split, Recommended Quality Reset & 1-Click Copy Diagnostics ----------
 
 test('/play splits userMuted vs autoMuted so manual mute survives renegotiation and never shows autoplay banner', () => {
   const initial = { userMuted: false, autoMuted: false, volume: 1, lastNonZeroVolume: 1 };

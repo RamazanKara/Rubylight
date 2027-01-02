@@ -33,6 +33,7 @@ const SECRET_SETTINGS: &[&str] = &[
     "library_local_exclude",
     "library_rom_profiles",
     "shared_folders",
+    "voice_chat_apps",
     "internet_play_stun_servers",
 ];
 
@@ -171,7 +172,16 @@ fn copy_redacted(source: &Path, writer: &mut impl Write, redactor: &Redactor) ->
         if reader.read_until(b'\n', &mut line)? == 0 {
             return Ok(true);
         }
-        writer.write_all(redactor.line(&String::from_utf8_lossy(&line)).as_bytes())?;
+        let text = String::from_utf8_lossy(&line);
+        // A log can outlive an upgrade. Older route messages named programs
+        // that are neither library entries nor part of the stream history.
+        if text.contains("voice_chat_apps")
+            || (text.contains("audio_app_route") && text.contains("exe="))
+        {
+            writer.write_all(b"[redacted app audio settings]\n")?;
+        } else {
+            writer.write_all(redactor.line(&text).as_bytes())?;
+        }
     }
 }
 
@@ -715,6 +725,28 @@ library_recent_games=12"#,
     }
 
     #[test]
+    fn voice_chat_selections_never_leave_in_a_support_bundle() {
+        let (f, _) = fixture();
+        std::fs::write(
+            f.host.directory.join("logs/butterpollo.log"),
+            r#"INFO butterpollo_win_io::audio_app_route: game audio device restored exe="d:\work\old phone\private-call.exe"
+voice_chat_apps=["private-call.exe|opaque-choice"]
+"#,
+        ).unwrap();
+        f.host.config.write().unwrap().values.insert(
+            "voice_chat_apps".into(),
+            r#"["private-call.exe|opaque-choice"]"#.into(),
+        );
+        let files = entries(&bundle(&f.host, false).unwrap());
+        for (name, body) in files {
+            assert!(
+                !body.contains("private-call.exe") && !body.contains("opaque-choice"),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn mixed_case_secret_settings_are_redacted() {
         let (f, _) = fixture();
         {
@@ -778,5 +810,24 @@ library_recent_games=12"#,
         sweep(&f.host.directory);
         assert!(!leftover.exists());
         assert!(keep.exists());
+    }
+
+    #[test]
+    fn failed_sign_in_log_lines_leave_no_full_address_in_support_bundle() {
+        let (f, _) = fixture();
+        std::fs::write(
+            f.host.directory.join("logs/butterpollo.log"),
+            "2026-11-26T10:00:00Z  WARN butterpollo_web::auth: console sign-in failed source=192.168.1.x reason=\"invalid_credentials\" attempts=3 suppressed=2 grouped=false\n2026-11-26T10:00:05Z  WARN butterpollo_web::auth: console sign-in failed source=192.168.1.42 reason=\"invalid_credentials\" attempts=1\n",
+        )
+        .unwrap();
+        let files = entries(&bundle(&f.host, false).unwrap());
+        let log = &files
+            .iter()
+            .find(|(name, _)| name == "logs/butterpollo.log")
+            .unwrap()
+            .1;
+        assert!(log.contains("source=192.168.1.x"), "{log}");
+        assert!(log.contains("attempts=3 suppressed=2"), "{log}");
+        assert!(!log.contains("192.168.1.42"), "{log}");
     }
 }

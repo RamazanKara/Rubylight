@@ -23,6 +23,9 @@
 
   let {
     phase,
+    returning = null,
+    retryBlocked = false,
+    onreconnect,
     code = $bindable(''),
     deviceName = $bindable(''),
     requestedRole = $bindable<WorkRole>('controller'),
@@ -39,6 +42,9 @@
     onthemechange,
     onopendiagnostics,
   }: {
+    returning?: 'waiting' | 'retry' | 'replaced' | null;
+    retryBlocked?: boolean;
+    onreconnect?: () => void;
     phase: 'auth' | 'approving' | 'connecting' | 'disconnected' | 'ended';
     code?: string;
     deviceName?: string;
@@ -96,16 +102,36 @@
 </script>
 
 <AuthLayout art nested>
-  {#if phase === 'auth'}
+  {#if returning === 'waiting'}
     <header>
-      <h1>Open Work</h1>
+      <span class="beacon returning" aria-hidden="true"></span>
+      <h1 role="status">Reconnecting…</h1>
+      {#if hostName}<p><bdi>{hostName}</bdi></p>{/if}
+    </header>
+    <div><WorkButton onclick={oncancel}>Cancel</WorkButton></div>
+  {:else if returning}
+    <header>
+      {#if returning === 'replaced'}
+        <h1 role="status">Another tab took over the stream.</h1>
+      {:else}
+        <h1 role="status">{words?.title}</h1>
+        {#if ending?.code === 'approval-declined' || ending?.code === 'approval-expired'}<p>{words?.what}</p>{/if}
+      {/if}
+    </header>
+    <div class="return">
+      <WorkButton variant="primary" disabled={retryBlocked} onclick={onreconnect}>Reconnect</WorkButton>
+      <WorkButton onclick={onretry}>Enter a code</WorkButton>
+    </div>
+  {:else if phase === 'auth'}
+    <header>
+      <h1>Open Second desktop</h1>
       <p>Paste the one-time code you got from the PC’s owner.</p>
     </header>
 
     {#if error}
       <div class="notice danger" role="alert">
         <Icon name="alert" size={18} />
-        <FailureText title="This PC could not start Work." detail={error} />
+        <FailureText title="This PC could not start the second desktop." detail={error} />
       </div>
     {/if}
 
@@ -202,6 +228,7 @@
     color: var(--muted);
     font-size: var(--text-sm);
   }
+  .return { display: flex; flex-wrap: wrap; gap: var(--space-2); }
   .submit {
     display: grid;
   }
@@ -248,6 +275,7 @@
     border-radius: 50%;
     background: var(--accent-text);
   }
+  .beacon.returning { margin-inline-start: 0; }
   .beacon::after {
     content: '';
     position: absolute;
@@ -268,7 +296,8 @@
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    .beacon::after {
+    .beacon.returning { margin-inline-start: 0; }
+  .beacon::after {
       animation: none;
     }
   }

@@ -11,6 +11,15 @@ pub fn showing() -> bool {
     OPEN.load(Ordering::Acquire)
 }
 
+/// Windows' controller code, which this crate shares, takes a turn so that no stream can press a
+/// button in the question's window. Here only a key on the PC's own keyboard answers, so a
+/// controller has nothing to wait for.
+pub(crate) struct Turn;
+
+pub(crate) fn stream_input() -> Turn {
+    Turn
+}
+
 struct Slot;
 impl Drop for Slot {
     fn drop(&mut self) {

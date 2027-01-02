@@ -79,10 +79,17 @@ With the exclusive layout the helper also makes the other displays mirror the st
 gamma table. One desktop is left, and nobody in the room sees it. Switching a display off takes a
 private call that macOS does not undo when the process dies. macOS drops the mirroring and the gamma
 table together when a display leaves or the screens sleep, and a display that arrives starts as its
-own screen, or mirrors already. The host looks four times a second and starts a new helper. A display
-that comes back a fourth time without ten quiet seconds in between stays on. When macOS gives a
-display its colour profile it drops only the gamma table: the helper looks 50 times a second and sets
-it again.
+own screen, or mirrors already. The host looks four times a second. A new mirror gets a helper
+that only keeps it black, leaving the layout alone. A monitor that returns with its own desktop
+stays on if it undoes three successful repairs in ten minutes. The stream card warns the player.
+The count follows the monitor’s device identity across CoreGraphics ID changes. Startup, refusals
+and changes during wake or host mode settling do not count. Login does not reset the count. The helper
+checks for a lost black gamma table 50 times a second and restores it after colour profile changes.
+
+After capture opens, a single outstanding background read checks the mode every half second.
+Capture polls for the result, even on a still desktop. Control also polls for new input bounds,
+keeping desktop events in order for up to 100 ms after the first absolute move needs new bounds. The sound
+reader takes samples from its own ScreenCaptureKit queue.
 
 Only a stream that somebody watches may keep the others black. A paused one gives them back after the
 restore delay (`display_session/pause.rs`), however long it keeps its own display, unless the user
@@ -105,6 +112,9 @@ of one capture may borrow up to three surfaces in total. Further submissions and
 menus use private copies. If native capture fails, the worker stays on BGRA across
 reopens. It checks the current viewer sizes when the display mode is checked.
 Other SDR formats and scaling use BGRA capture and VideoToolbox conversion.
+At native size, HDR 4:2:0 uses Metal to average six samples in linear light around the left
+column. VideoToolbox supplies the luma range conversion and handles the whole picture while
+the shader compiles or if Metal is unavailable.
 HEVC keyframes carry static mastering data. An encoder must return a picture before the
 host publishes its profile. AV1 needs a complete sequence header in the bitstream.
 
@@ -116,9 +126,18 @@ one-second HEVC rate limit after a pause. A driver may still overshoot when moti
 it saves up no bits for the first pictures that move. Up to 60 fps it gets a keyframe's bitrate
 while pictures stay small, and until the pace has caught up (`worker.rs`, `Hold`). It is told to
 expect far more pictures than the stream has, because macOS slows the media engine down after
-three seconds' worth of them (`plan.rs`, `KEEPS_FAST`). Recovery requests a keyframe. The browser
-throughput estimate uses short 1440p encodes while idle and caches the result by chip and macOS
-build.
+three seconds' worth of them (`plan.rs`, `KEEPS_FAST`).
+
+The Mac advertises repair when the probe and launch mode allow bounded 8-bit HEVC. The client
+picks its codec later, so the encoder checks the actual session too. Only a confirmed picture
+before the gap can anchor a repair. The host checks the HEVC slice references against the
+client's history before marking a repair. A first loss, a single reference, an old confirmation
+or an unsupported session still calls for a keyframe. High-rate
+H.264 can omit the decoder buffer limits even with reordering disabled. For its single-reference
+SPS the host signals zero reorder delay and one buffered picture.
+
+The browser throughput estimate uses short 1440p encodes while idle and caches the result by
+chip and macOS build.
 
 One host uses a profile at a time (`host.lock`). Switching to another user of the Mac ends the
 streams, removes their controllers and stops their input; a locked screen does not.

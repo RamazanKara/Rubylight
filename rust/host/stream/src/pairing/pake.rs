@@ -10,7 +10,7 @@ use super::{
     complete_invite_pairing, same_peer,
 };
 use crate::{
-    device_access::{CLIENT_DISABLED, switched_off},
+    device_access::pairing_refusal,
     pairing_approvals::ApproverRevoked,
     state::{PendingPin, Shared},
 };
@@ -126,7 +126,7 @@ pub struct Started {
 #[derive(Debug)]
 pub enum PakeError {
     PairingOff,
-    SwitchedOff,
+    Refused(&'static str),
     TooManyAttempts,
     InvalidId,
     InvalidCertificate(anyhow::Error),
@@ -155,7 +155,7 @@ impl std::fmt::Display for PakeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::PairingOff => f.write_str(PAIRING_OFF),
-            Self::SwitchedOff => f.write_str(CLIENT_DISABLED),
+            Self::Refused(reason) => f.write_str(reason),
             Self::TooManyAttempts => f.write_str(TOO_MANY_ATTEMPTS),
             Self::InvalidId => f.write_str("invalid unique_id"),
             Self::InvalidCertificate(e) => write!(f, "invalid client certificate: {e}"),
@@ -222,8 +222,8 @@ pub async fn start(
     if !h.config.read().unwrap().boolean("enable_pairing", true) {
         return Err(PakeError::PairingOff);
     }
-    if switched_off(h, client_der) {
-        return Err(PakeError::SwitchedOff);
+    if let Some(reason) = pairing_refusal(&h.paired.read().unwrap(), client_der) {
+        return Err(PakeError::Refused(reason));
     }
     let (locked, abandoned) = {
         let mut store = h.pake_sessions.lock().unwrap();
@@ -333,12 +333,12 @@ pub async fn start(
         guard.notify(&name, from);
         let response = tokio::time::timeout(SESSION_TTL, receiver).await;
         drop(guard);
-        let (pin, approved_name, permission, approver) = match response {
+        let (pin, approved_name, permission, approver, offer) = match response {
             Ok(Ok(approved)) => approved,
             Ok(Err(_)) => return Err(PakeError::Cancelled),
             Err(_) => return Err(PakeError::TimedOut),
         };
-        (pin, approved_name, permission, None, approver, None)
+        (pin, approved_name, permission, offer, approver, None)
     };
 
     let host_fp = identity_fingerprint(&h.identity);
@@ -493,13 +493,20 @@ pub async fn finish(
                 &active.cert_pem,
                 peer,
             ) {
+                if let Some(refused) = e.downcast_ref::<super::PairingRefused>() {
+                    return Err(PakeError::Refused(refused.0));
+                }
                 tracing::warn!(error = %e, client = %active.pake.name, "SPAKE2 invite pairing failed");
                 return Err(PakeError::InviteNotCompleted);
             }
             return Ok(());
         }
+        let mut state = h.paired.write().unwrap();
+        let der = crypto::certificate_der(&active.cert_pem).map_err(PakeError::InvalidCertificate)?;
+        if let Some(reason) = pairing_refusal(&state, &der) {
+            return Err(PakeError::Refused(reason));
+        }
         let saved = (|| -> anyhow::Result<()> {
-            let mut state = h.paired.write().unwrap();
             let (perm, extra) = state.paired_device_rights(active.permission, active.offer);
             let crate::pairing_approvals::Granted {
                 perm,
@@ -524,6 +531,7 @@ pub async fn finish(
                 },
             )?;
             drop(state);
+            crate::access::changed(&h);
             tracing::info!(client = %active.pake.name, "Client paired via SPAKE2 and saved");
             let mut paired = serde_json::json!({
                 "device": crate::webhooks::device(&uuid, &active.pake.name),

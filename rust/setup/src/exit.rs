@@ -31,7 +31,7 @@ pub fn streaming() -> anyhow::Error {
 pub fn still_open() -> anyhow::Error {
     anyhow::Error::new(Refused {
         code: STREAMING,
-        text: "No device is streaming, but Rubylight reports that a game or Work is still open on this PC. Save your work and close it, then run setup again. If nothing is open, add --end-streams: Rubylight 8.0 can report this by mistake after a Work check that failed. Nothing has been changed.".into(),
+        text: "No device is streaming, but Rubylight reports that a game or the second desktop is still open on this PC. Save your work and close it, then run setup again. If nothing is open, add --end-streams: Rubylight 8.0 can report this by mistake after a second desktop check that failed. Nothing has been changed.".into(),
     })
 }
 pub fn other_host(names: &str) -> anyhow::Error {

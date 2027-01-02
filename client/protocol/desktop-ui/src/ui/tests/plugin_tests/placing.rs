@@ -111,6 +111,23 @@ pub(super) fn in_row(f: &mut Frames, first: Rect, n: usize) -> Option<Rect> {
     Some(at)
 }
 
+#[test]
+fn showcase_words_clear_the_bar_in_a_short_split_window() {
+    for size in [[640., 300.], [411., 430.], [852., 393.]] {
+        let mut f = page("phone", size, "showcase", "de", false);
+        rename(&mut f, "The Long Road Beyond the Northern Mountains");
+        f.settle();
+        let title = home::placed(&f.ctx).unwrap().title;
+        let play = part(&f, "hero-play").unwrap();
+        assert!(
+            title.top() >= frame::bar_end(&f.ctx) - 0.5,
+            "{size:?} {title:?}"
+        );
+        assert!(title.bottom() <= play.top());
+        assert!(play.bottom() <= f.size.y - frame::planned_foot(&f.ctx));
+    }
+}
+
 /// Returns how many rows of covers ended at the page's other edge. Every size is in one of the four tests:
 /// together they took one test 150 s on an Intel Mac, with a limit of 180 s.
 fn pages_stand_between_the_same_two_edges(sizes: &[(&str, [f32; 2])], game: bool) -> usize {
@@ -180,7 +197,25 @@ fn pages_stand_between_the_same_two_edges(sizes: &[(&str, [f32; 2])], game: bool
                     "{what}: {first:?} from {left}"
                 );
                 // Whole columns: the last cover of the row ends at the other edge, in a shelf as in a grid.
-                if recipe.library != Library::List
+                if recipe.stage == Kind::Foot {
+                    assert!(
+                        (first.height() - 1.5 * first.width()).abs() <= 1.0,
+                        "{what}: {first:?}"
+                    );
+                    assert!((play.left() - first.left()).abs() <= 1.0);
+                    let gap = covers::cover_gap(frame::Form::of(&f.ctx));
+                    let count = (right - left + gap) / (first.width() + gap);
+                    if right - left >= 560.0 {
+                        assert!((count - count.round()).abs() < 0.01, "{what}: {count}");
+                        if let Some(last) = in_row(&mut f, first, count.round() as usize) {
+                            assert!(
+                                (right - last.right()).abs() <= 1.,
+                                "{what}: {last:?} to {right}"
+                            );
+                            whole_rows += 1;
+                        }
+                    }
+                } else if recipe.library != Library::List
                     && cells.shelf == cells.width
                     && let Some(last) = in_row(&mut f, first, usize::from(cells.columns))
                 {
@@ -237,7 +272,10 @@ fn plugin_first_row_stands_whole_under_the_stage() {
             } else {
                 f.size.y - frame::planned_foot(&f.ctx)
             };
-            let row = f.l.look_cells(&f.ctx).unwrap().row;
+            let row = home::placed(&f.ctx).unwrap().strip.map_or_else(
+                || f.l.look_cells(&f.ctx).unwrap().row,
+                |(s, _)| s.line + s.height,
+            );
             assert!(
                 start + row <= foot + 1.0,
                 "{what}: a row of {row} between {start} and {foot}"
@@ -273,7 +311,7 @@ fn plugin_names_under_small_covers_are_not_cut_to_their_first_word() {
         ("desktop", [852., 480.]),
         ("phone", [412., 915.]),
     ] {
-        for look in ["almanac", "high-score", "pebble"] {
+        for look in ["almanac", "high-score"] {
             let f = page(form, size, look, "en", false);
             // A stage's description may end in the middle of its sentence.
             let cut: Vec<_> = f
@@ -368,7 +406,7 @@ fn plugin_squares_show_a_tall_cover_whole() {
     let art = vec2(600., 900.);
     crate::theme::own_palette();
     assert_eq!(covers::whole_in(art, frame), None, "Nightjar's own look");
-    let _f = page("desktop", [1280., 800.], "pebble", "en", false);
+    let _f = page("desktop", [1280., 800.], "high-score", "en", false);
     let whole = covers::whole_in(art, frame).expect("the whole cover");
     assert_eq!(whole.y_range(), frame.y_range());
     assert!((whole.width() / whole.height() - 2. / 3.).abs() < 0.01);
@@ -385,24 +423,38 @@ fn plugin_squares_show_a_tall_cover_whole() {
 #[test]
 fn plugin_round_play_keeps_its_buttons_beside_or_under_it() {
     for (form, size) in SIZES {
-        let f = page(form, size, "showcase", "de", true);
-        let at = |id| part(&f, id).unwrap();
-        let [play, star, options] = ["game-play", "game-star", "game-options"].map(at);
-        assert!(
-            (play.width() - play.height()).abs() < 0.5,
-            "{size:?} {play:?}"
-        );
-        let middle = (star.left() + options.right()) * 0.5;
-        assert!(
-            (middle - play.center().x).abs() < 1.0,
-            "{size:?}: {star:?} {options:?}"
-        );
-        assert!((star.center().y - options.center().y).abs() < 0.5);
-        let (left, right) = edges(&f);
-        assert!(
-            (play.center().x - (left + right) * 0.5).abs() < 1.0,
-            "{size:?}"
-        );
+        for runs in [false, true] {
+            let mut f = page(form, size, "showcase", "de", true);
+            super::walking::runs(&mut f, runs);
+            let what = format!("{size:?} runs={runs}");
+            let at = |id| part(&f, id).unwrap();
+            let [play, star, options] = ["game-play", "game-star", "game-options"].map(at);
+            assert!(
+                (play.width() - play.height()).abs() < 0.5,
+                "{what} {play:?}"
+            );
+            // Beside Play Quit game is past Options, in a row under it the last one.
+            let mut last = options;
+            if runs {
+                let quit = at("game-quit");
+                assert!(quit.left() > options.right(), "{what}: {quit:?}");
+                assert!((quit.center().y - options.center().y).abs() < 0.5);
+                if star.top() > play.bottom() {
+                    last = quit;
+                }
+            }
+            let middle = (star.left() + last.right()) * 0.5;
+            assert!(
+                (middle - play.center().x).abs() < 1.0,
+                "{what}: {star:?} {last:?}"
+            );
+            assert!((star.center().y - options.center().y).abs() < 0.5);
+            let (left, right) = edges(&f);
+            assert!(
+                (play.center().x - (left + right) * 0.5).abs() < 1.0,
+                "{what}"
+            );
+        }
     }
 }
 
@@ -418,7 +470,7 @@ fn plugin_picture_is_as_high_as_the_words_beside_it() {
         ("tablet", [832., 750.]),
     ];
     for (form, size) in sizes {
-        for look in ["almanac", "high-score", "pebble"] {
+        for look in ["almanac", "high-score"] {
             // The coloured edge under High Score's picture is part of it.
             let edge = if look == "high-score" { 6. } else { 0. };
             for game in [false, true] {
@@ -621,16 +673,22 @@ fn plugin_buttons_keep_their_room_on_the_narrowest_pages() {
         ("desktop", [288., 196.]),
     ] {
         for (look, _) in BUNDLED {
-            for (game, problem, screens) in [
-                (false, false, false),
-                (false, true, false),
-                (true, false, true),
-                (true, true, false),
-                (true, true, true),
+            for (game, problem, screens, runs) in [
+                (false, false, false, false),
+                (false, true, false, false),
+                (true, false, true, false),
+                (true, true, false, false),
+                (true, true, true, false),
+                (true, false, false, true),
+                (true, false, true, true),
+                (true, true, true, true),
             ] {
                 let mut f = page(form, size, look, "de", game);
                 if screens {
                     super::offer_monitors(&mut f, &["Odyssey G9", "Living room TV"]);
+                }
+                if runs {
+                    super::walking::runs(&mut f, true);
                 }
                 if problem {
                     f.hosts.list[0].apps = crate::hosts::Apps::Failed("No answer".into());
@@ -645,6 +703,7 @@ fn plugin_buttons_keep_their_room_on_the_narrowest_pages() {
                         "game-monitor",
                         "game-star",
                         "game-options",
+                        "game-quit",
                     ][..]
                 } else {
                     &["hero-play", "hero-retry", "hero-options"]
@@ -653,7 +712,9 @@ fn plugin_buttons_keep_their_room_on_the_narrowest_pages() {
                     .iter()
                     .filter_map(|id| Some((*id, part(&f, id)?)))
                     .collect();
-                let what = format!("{look} {form} {size:?} problem={problem} screens={screens}");
+                let what = format!(
+                    "{look} {form} {size:?} problem={problem} screens={screens} runs={runs}"
+                );
                 for (n, (id, a)) in parts.iter().enumerate() {
                     if a.left() < left - 0.5 || a.right() > right + 0.5 {
                         faults.push(format!("{what}: {id} {a:?} leaves {left}..{right}"));
@@ -676,7 +737,7 @@ fn plugin_buttons_keep_their_room_on_the_narrowest_pages() {
 /// A tall cover in a square or wide frame leaves the frame's round corners free.
 #[test]
 fn plugin_whole_covers_stay_inside_round_corners() {
-    let _f = page("desktop", [1280., 800.], "pebble", "en", false);
+    let _f = page("desktop", [1280., 800.], "high-score", "en", false);
     for (width, art) in [
         (110., vec2(600., 900.)),
         (110., vec2(600., 800.)),
@@ -816,4 +877,70 @@ fn plugin_wide_art_is_never_blown_up() {
     assert_eq!(sharp_size(banner, vec2(412., 560.), 3.).y, 560.);
     // The shop's 460 pixels stay small: a stage shows them as a colour.
     assert!(sharp_size(vec2(460., 215.), vec2(3840., 1700.), 1.).x < 1000.);
+}
+
+#[test]
+fn panorama_bare_search_and_split_end_at_the_page_margin() {
+    for (form, size, last, ink) in [
+        ("phone", [412., 915.], "top-search-button", 8.),
+        ("tablet", [1024., 768.], "top-split-screen", 9.),
+    ] {
+        for lang in ["en", "de"] {
+            for zoom in [100, 130] {
+                let mut f = page(form, size, "panorama", lang, false);
+                f.l.auto_zoom = Some(zoom);
+                f.size /= zoom as f32 / 100.;
+                f.settle();
+                f.settle();
+                let (left, right) = frame::margins(&f.ctx);
+                let picker = part(&f, "top-pc").unwrap();
+                let button = part(&f, last).unwrap();
+                let pixels = |points: f32| (points * zoom as f32 / 100.).round();
+                assert_eq!(
+                    pixels(f.size.x - button.center().x - ink),
+                    pixels(right),
+                    "{form} {lang} {zoom}% {button:?}, right {right}"
+                );
+                assert!(picker.right() <= button.left());
+                if form == "phone" {
+                    assert!((picker.left() + 12. - left).abs() <= 1.);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn panorama_grouped_captions_cover_the_printed_name() {
+    // Desktop has its title printed at the foot of the demo art, just behind the caption.
+    let mut f = scene("desktop", [1280., 800.], false);
+    demo::preview_library(&mut f.hosts, &mut f.l, &f.ctx);
+    f.l.select_plugin(
+        &f.ctx,
+        Event::Use {
+            choice: choice("panorama"),
+        },
+    );
+    f.l.toast = None;
+    demo_page(&mut f, demo::Page::Home);
+    f.settle();
+    let mut view = f.l.home_view();
+    view.group = HomeGroup::Installation;
+    f.l.change_view(view, &mut Vec::new());
+    f.settle();
+    f.settle();
+    let name = f.placed.iter().find(|(t, ..)| t == "Desktop").unwrap().1;
+    let mut canvas = crate::shot::Canvas::new(1280, 800);
+    canvas.update_textures(&f.textures);
+    canvas.paint(&f.ctx.tessellate(f.shapes.clone(), 1.), 1.);
+    if let Some(dir) = std::env::var_os("NIGHTJAR_SHOTS") {
+        canvas.save(&std::path::Path::new(&dir).join("grouped.png"));
+    }
+    let y = name.top() as usize;
+    for x in name.left() as usize..name.right() as usize {
+        assert!(
+            canvas.pixel(x, y - 3)[0] < 0.01,
+            "second name above {name:?}"
+        );
+    }
 }

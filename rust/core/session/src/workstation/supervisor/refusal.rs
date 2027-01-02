@@ -104,6 +104,14 @@ codes! {
         /// The number is the control's last connection state.
         ConnectTimeout = "connect_timeout",
         ConnectionLost = "connection_lost",
+        // How the question for the Windows password ended without one.
+        /// Somebody closed our window before it, or Windows' own.
+        PasswordClosed = "password_closed",
+        /// Nobody answered in time.
+        PasswordLate = "password_late",
+        PasswordLocked = "password_locked",
+        /// Another window was in front when Windows was to ask, so Windows was not told to.
+        PasswordFront = "password_front",
         ChildMissing = "child_missing",
         ChildLogon = "child_logon",
         PlaybackInventory = "playback_inventory",
@@ -159,6 +167,21 @@ codes! {
 }
 
 codes! {
+    /// Where the question for the Windows password stands. The helper tells the host while it
+    /// waits, and the console shows it. Nothing of what is typed is known to either.
+    Asking {
+        /// Our own window waits for a press at the PC.
+        Button = "button",
+        /// Windows asks in its own window.
+        Windows = "windows",
+        /// It asks once more, because the password before was not the right one.
+        Again = "again",
+        /// It has an answer and signs in.
+        SigningIn = "signing_in",
+    }
+}
+
+codes! {
     /// Why the PC ended the input of a window, or why a press on the full desktop did nothing.
     /// Only the host log shows it.
     InputStop {
@@ -189,7 +212,49 @@ impl InputStop {
     }
 }
 
+/// The control's own numbers for a window of Windows that somebody closed: the first one, and the
+/// one that comes back after a wrong password, which ends as its plain "local disconnect".
+const CLOSED_BY_THE_PERSON: [i32; 2] = [7943, 1];
+
 impl Refusal {
+    /// Windows had no sign-in to pass on to the session, which its number 2055 stands for. Only
+    /// whoever knows the password can open it then.
+    pub fn needs_password(self) -> bool {
+        self.reason == RefusalReason::OwnerSignIn
+            && match self.step {
+                Some(RefusalStep::Disconnected) => self.status == Some(2055),
+                Some(RefusalStep::Disconnected2055 | RefusalStep::Disconnected2055Credentials) => {
+                    true
+                }
+                _ => false,
+            }
+    }
+
+    /// How a question for the password ended that got no answer. Only for an opening that asked.
+    pub fn unanswered(self) -> Option<RefusalStep> {
+        match (self.reason, self.step?) {
+            (RefusalReason::OwnerSignIn, RefusalStep::Disconnected)
+                if self
+                    .status
+                    .is_some_and(|status| CLOSED_BY_THE_PERSON.contains(&status)) =>
+            {
+                Some(RefusalStep::PasswordClosed)
+            }
+            // The PC was locked before our window could open.
+            (RefusalReason::OwnerConsole, RefusalStep::InputDesktop) => {
+                Some(RefusalStep::PasswordLocked)
+            }
+            (
+                RefusalReason::OwnerSignIn,
+                step @ (RefusalStep::PasswordClosed
+                | RefusalStep::PasswordLate
+                | RefusalStep::PasswordLocked
+                | RefusalStep::PasswordFront),
+            ) => Some(step),
+            _ => None,
+        }
+    }
+
     /// Only the PC's own virtual speakers stirred, or the look at the sound devices came too
     /// late. After a restart Windows writes a setting of them when they are opened for the first
     /// time, so this says nothing about the next opening. Every other device and every default
@@ -217,31 +282,31 @@ impl RefusalReason {
     pub const fn text(self) -> &'static str {
         match self {
             Self::OwnerConsole | Self::OwnerSignIn => {
-                "Sign in to a graphical desktop on this PC and check Work again."
+                "Sign in to a graphical desktop on this PC and check the second desktop again."
             }
             Self::OwnerControl => {
-                "Work could not start a private desktop. Check that Bubblewrap can create unprivileged user namespaces."
+                "Rubylight could not start the second desktop. Check that Bubblewrap can create unprivileged user namespaces."
             }
             Self::OwnerIdentity | Self::OwnerRedirection | Self::OwnerSecurityKey => {
-                "Work could not verify the private desktop and its devices. End any previous Work session and check again."
+                "Rubylight could not verify the second desktop and its devices. End any previous session and check again."
             }
             Self::OwnerPlayback | Self::ChildAudio => {
-                "Work could not verify private playback. Check PipeWire and WirePlumber or turn off playback in Setup."
+                "The second desktop could not verify private playback. Check PipeWire and WirePlumber or turn off playback in Setup."
             }
             Self::OwnerMicrophone | Self::ChildMicrophone => {
-                "Work could not verify the private microphone. Check PipeWire and WirePlumber or turn off microphone forwarding in Setup."
+                "The second desktop could not verify the private microphone. Check PipeWire and WirePlumber or turn off microphone forwarding in Setup."
             }
             Self::ClipboardHistory | Self::ClipboardRoaming | Self::ClipboardPrivacy => {
-                "Work could not verify the private clipboard. Check that Xvfb supports XFixes."
+                "The second desktop could not verify the private clipboard. Check that Xvfb supports XFixes."
             }
             Self::ChildDesktop => {
-                "Work could not verify the private display. Check Xvfb, Openbox and the H.264 software encoder."
+                "The second desktop could not verify the private display. Check Xvfb, Openbox and the H.264 software encoder."
             }
             Self::WorkerCheck => {
-                "Work could not verify the private desktop. Check its programs, display and sound settings, then try again."
+                "Rubylight could not verify the second desktop. Check its programs, display and sound settings, then try again."
             }
             Self::Application => {
-                "Work can't open any approved application. Check the paths and permissions of the approved programs in Setup."
+                "The second desktop can't open any approved application. Check the paths and permissions of the approved programs in Setup."
             }
             Self::Game => Game::Start.text(),
             Self::PcController => Game::PcController.text(),
@@ -253,31 +318,31 @@ impl RefusalReason {
     pub const fn text(self) -> &'static str {
         match self {
             Self::OwnerConsole => {
-                "Windows could not confirm the active console for Work. Sign in locally, unlock the PC and check that no child session is already running."
+                "Windows could not confirm the active console for the second desktop. Sign in locally, unlock the PC and check that no child session is already running."
             }
             Self::OwnerControl => {
                 "The Windows Remote Desktop control could not start or stay active in the background. Check the local Remote Desktop components and retry from the unlocked PC."
             }
             Self::OwnerSignIn => {
-                "Windows could not sign in to the child session. This can happen if you signed in to Windows with a PIN, face or fingerprint, or if child sessions were enabled after you signed in. Save your work, sign out of Windows and sign in again with your password."
+                "Windows did not sign in to its second session by itself. Restart this PC once, then try again."
             }
             Self::OwnerIdentity => {
                 "Remote Desktop connected, but Windows could not verify a new child session for the current sign-in. Check for an existing child session before retrying."
             }
             Self::OwnerRedirection => {
-                "Work could not verify the Remote Desktop redirection settings. Check the Windows policies for clipboard, device, keyboard and audio redirection."
+                "The second desktop could not verify the Remote Desktop redirection settings. Check the Windows policies for clipboard, device, keyboard and audio redirection."
             }
             Self::OwnerPlayback => {
-                "Work could not set up isolated playback on the PC. Check that the virtual output is separate from the default speakers or turn off isolated playback and retry."
+                "The second desktop could not set up isolated playback on the PC. Check that the virtual output is separate from the default speakers or turn off isolated playback and retry."
             }
             Self::OwnerMicrophone => {
-                "Work could not set up the private Remote Desktop microphone. Turn off isolated microphone in Setup and retry to check the other routes."
+                "The second desktop could not set up the private Remote Desktop microphone. Turn off isolated microphone in Setup and retry to check the other routes."
             }
             Self::OwnerSecurityKey => {
                 "The private Remote Desktop security key channel could not start. Check the Rubylight installation and Windows policies for Remote Desktop plug-ins."
             }
             Self::ChildDesktop => {
-                "Windows could not verify the isolated child desktop after sign-in. If you recently enabled child sessions, save your work, sign out of Windows, and sign back in before retrying."
+                "Windows could not verify the isolated child desktop after sign-in. Check again. If that does not help, restart the PC."
             }
             Self::ClipboardHistory => {
                 "Windows Clipboard history is turned on for the signed-in account. Turn off Clipboard history and sync (or use Repair), then try again."
@@ -298,7 +363,7 @@ impl RefusalReason {
                 "Windows could not verify the private child display, encoder, input, audio, clipboard and device routes. Check child sign-in and privacy settings before retrying."
             }
             Self::Application => {
-                "Work can't open any approved application. Either the files were moved, Windows does not let Work open them, or they were just being updated. Check the approved applications in Setup."
+                "The second desktop can't open any approved application. Either the files were moved, Windows does not let it open them, or they were just being updated. Check the approved applications in Setup."
             }
             Self::Game => Game::Start.text(),
             Self::PcController => Game::PcController.text(),

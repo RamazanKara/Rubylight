@@ -35,6 +35,7 @@
     open = false,
     primary = false,
     temporaryApproval = false,
+    duplicate = false,
     saving = false,
     disabled = false,
     ontoggleopen,
@@ -48,6 +49,7 @@
     open?: boolean;
     primary?: boolean;
     temporaryApproval?: boolean;
+    duplicate?: boolean;
     saving?: boolean;
     disabled?: boolean;
     ontoggleopen: () => void;
@@ -69,6 +71,7 @@
   const allowed = $derived(grantAllowedForDevice(device.enabled, saved, currentDraft) && diff.added.every(available));
   // Keep old grants visible for revocation even when the current host can't offer them.
   function available(key: GrantKey): boolean {
+    if (key === 'whole_desktop') return !linuxHost;
     if (!linuxHost) return true;
     if (key === 'playback' || key === 'microphone' || key === 'terminal') return provisionable?.[key] === true;
     if (key === 'require_approval') return provisionable?.local_approval === true;
@@ -76,15 +79,16 @@
   }
   let custom = $state(false);
   const choices = $derived(ACCESS_PRESETS.map(option => ({ ...option, grant: presetGrant(option.id, available, saved.require_approval) })));
-  const selected = $derived(custom ? 'custom' : choices.find(option => grantsEqual(option.grant, currentDraft))?.id ??
+  const selected = $derived(custom ? 'custom' : choices.find(option => grantsEqual(option.grant, { ...currentDraft, whole_desktop: false }))?.id ??
     (currentDraft.view ? 'custom' : null));
 
   /** The saved access in words; the ones that let a device in from outside or unasked stand out. */
   const rights = $derived(
     [
       !device.enabled && { text: 'Disabled', risk: true },
-      { text: choices.find(option => grantsEqual(option.grant, saved))?.label ??
+      { text: choices.find(option => grantsEqual(option.grant, { ...saved, whole_desktop: false }))?.label ??
         (savedLevel === 'control' ? 'Control' : savedLevel === 'view' ? 'View' : 'No access') },
+      saved.whole_desktop && { text: 'Whole desktop', risk: true },
       saved.wan && { text: 'Internet', risk: true },
       saved.require_approval
         ? { text: 'Approval required' }
@@ -117,7 +121,7 @@
     const meta = GRANT_META[key];
     if (!available(key)) return 'Unavailable on this host.';
     if (!device.enabled && !saved[key]) {
-      return 'Disabled devices cannot acquire Work rights.';
+      return 'Disabled devices cannot acquire second desktop rights.';
     }
     if (meta.requires === 'view' && !currentDraft.view) {
       return 'Requires View.';
@@ -164,7 +168,7 @@
       </p>
 
       {#if !device.enabled}
-        <p class="summary">{saved.view ? 'Disabled in Devices. You can still remove saved access.' : 'Enable this device in Devices to grant Work access.'}</p>
+        <p class="summary">{saved.view ? 'Disabled in Devices. You can still remove saved access.' : 'Enable this device in Devices to grant second desktop access.'}</p>
       {:else if extraSummary}
         <p class="summary">Additional permissions include {extraSummary}.</p>
       {:else if saved.view}
@@ -191,21 +195,21 @@
   </div>
 
   {#if open}
-    <form id={panelId} class="grant-form" onsubmit={handleSubmit} aria-label="Work access for {displayName}">
+    <form id={panelId} class="grant-form" onsubmit={handleSubmit} aria-label="Second desktop access for {displayName}">
       {#if !device.enabled}
         <Banner tone="warn" title="Device is disabled">
           {#snippet actions()}<Button size="sm" href="/devices?view=paired">Open Devices</Button>{/snippet}
           {#if hasAnyGrant(saved)}
             This device is disabled in Devices and cannot acquire new rights. You can still revoke existing rights below.
           {:else}
-            This device is disabled in Devices and cannot acquire Work rights until it is enabled again.
+            This device is disabled in Devices and cannot acquire second desktop rights until it is enabled again.
           {/if}
         </Banner>
       {/if}
 
       {#if !readOnlyDisabled}
         <p class="trust-note">
-          {linuxHost ? 'Work runs under your Linux account. Only allow devices you trust. Saving access won’t start a session.' : 'Work uses your signed-in Windows account. Only allow devices you trust. Saving access won’t start a session.'}
+          {linuxHost ? 'The second desktop runs under your Linux account. Only allow devices you trust. Saving access won’t start a session.' : 'The second desktop uses your signed-in Windows account. Only allow devices you trust. Saving access won’t start a session.'}
         </p>
 
         <fieldset class="levels">
@@ -226,13 +230,22 @@
             </label>
           </div>
           {#if selected === 'full'}
-            <p class="trust-note">Allow all supported local permissions, including access to files and connected devices.</p>
+            <p class="trust-note">{linuxHost ? 'Allow all supported local permissions, including access to files and connected devices.' : 'Allow access to files and connected devices. Control of the whole Windows desktop needs a separate choice.'}</p>
           {:else if selected === 'control'}
-            <p class="trust-note">Use the keyboard and mouse on the private desktop.</p>
+            <p class="trust-note">{linuxHost ? 'Use the keyboard and mouse on the private desktop.' : 'Use the keyboard and mouse in approved apps.'}</p>
           {:else if selected === 'view'}
             <p class="trust-note">See the private desktop without controlling it.</p>
           {/if}
         </fieldset>
+        {#if currentDraft.control && (!linuxHost || currentDraft.whole_desktop)}
+          {@render fields(['whole_desktop'])}
+          {#if currentDraft.whole_desktop}
+            <p class="trust-note">ID · <bdi>{device.id.slice(0, 8)}</bdi></p>
+            {#if duplicate}
+              <p class="trust-note">Another device has the same name. Check the ID.</p>
+            {/if}
+          {/if}
+        {/if}
         {#if selected === 'custom'}
           {#each GRANT_GROUPS as group (group.id)}
             {@const keys = group.keys.filter(key => available(key) || saved[key] || currentDraft[key])}
@@ -305,7 +318,7 @@
           </details>
 
           {#if diff.approval === 'unattended'}
-            <p class="review-note">{temporaryApproval ? 'After Rubylight restarts, this device can connect without approval when Work is available.' : 'When Work is available, this device can connect without approval at this PC.'}</p>
+            <p class="review-note">{temporaryApproval ? 'After Rubylight restarts, this device can connect without approval when the second desktop is available.' : 'When the second desktop is available, this device can connect without approval at this PC.'}</p>
           {:else if diff.approval === 'required'}
             <p class="review-note">Someone at this PC must approve each connection.</p>
           {/if}

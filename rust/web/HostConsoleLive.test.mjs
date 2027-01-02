@@ -33,6 +33,38 @@ function instanceCallback(path, name, contains, bindings) {
   return Function(...Object.keys(bindings), js + '\nreturn callback();')(...Object.values(bindings));
 }
 
+for (const component of ['settings/AssistantCard', 'AssistantBanner']) {
+  test(component + ' ignores hidden, stale and late responses', async () => {
+    const text = source('components/' + component);
+    const refresh = parse(text, { modern: true }).instance.content.body.find(
+      node => node.type === 'FunctionDeclaration' && node.id.name === 'refresh');
+    const pending = [];
+    const api = { assistant: { status: () => new Promise((resolve, reject) => pending.push({ resolve, reject })) } };
+    const document = { hidden: true };
+    const { run, read, destroy } = Function('api', 'document', `
+      let latest = 0, alive = true, loaded, status, loadError = '';
+      const errorMessage = String;
+      ${text.slice(refresh.start, refresh.end)}
+      return { run: refresh, read: () => [loaded ?? status, loadError], destroy: () => { alive = false; } };
+    `)(api, document);
+    await run();
+    assert.equal(pending.length, 0);
+    document.hidden = false;
+    const replies = [run(), run(), run()];
+    pending[2].resolve('current');
+    await replies[2];
+    pending[1].resolve('stale');
+    pending[0].reject(new Error('old'));
+    await Promise.all(replies);
+    assert.deepEqual(read(), ['current', '']);
+    const last = run();
+    destroy();
+    pending[3].resolve('late');
+    await last;
+    assert.deepEqual(read(), ['current', '']);
+  });
+}
+
 for (const work of [true, false]) {
   test((work ? 'Workstations while ready' : 'MCP status') + ' polls only while visible and resumes immediately', async () => {
     const document = Object.assign(new EventTarget(), { hidden: false });
@@ -41,7 +73,7 @@ for (const work of [true, false]) {
     const poll = async () => { calls++; };
     const register = cb => { timers.add(cb); return cb; };
     const stop = instanceCallback(
-      work ? 'pages/Workstations' : 'components/settings/McpSetupCard',
+      work ? 'pages/Workstations' : 'components/settings/AssistantCard',
       work ? '$effect' : 'onMount', 'visibilitychange', {
         document, setTimeout: register, clearTimeout: id => timers.delete(id),
         poll: task => {
@@ -53,7 +85,7 @@ for (const work of [true, false]) {
         marked: task => task(), load: poll, pollTick: 0, unmounted: false, stale: false,
         mutating: false, refreshing: false, pollTimer: undefined, pollErrorCount: 0,
         transitionalPollDelayMs: () => 1500, initialAgent: undefined, alive: true,
-        busy: null, refreshStatus: poll,
+        busy: null, refresh: poll,
       });
     assert.equal(timers.size, 1);
     const before = calls;

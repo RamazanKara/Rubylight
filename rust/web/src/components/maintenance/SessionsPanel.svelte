@@ -2,7 +2,7 @@
   import Button from '../Button.svelte';
   import Panel from '../Panel.svelte';
   import LoadState from '../LoadState.svelte';
-  import { api, type WebSession } from '../../lib/api';
+  import { api, type FailedSignIn, type WebSession } from '../../lib/api';
   import { confirm, failed } from '../../lib/feedback.svelte';
   import { ago } from '../../lib/format';
   import { keepRowFocus } from '../../lib/design/focus';
@@ -10,20 +10,32 @@
 
   let {
     sessions,
+    failedSignIns = [],
     error,
     onchange,
-  }: { sessions: WebSession[] | null; error: string; onchange: () => Promise<void> } = $props();
+  }: { sessions: WebSession[] | null; failedSignIns?: FailedSignIn[]; error: string; onchange: () => Promise<void> } = $props();
 
   let revoking = $state<string | null>(null);
 
-  /** Browsers listed before "Show all": this one first, then the most recently seen. */
+  /** Browsers and failed sign-in rows listed before "Show all". */
   const SHORT = 5;
+  const SHORT_FAILURES = 3;
   let showAll = $state(false);
   const sorted = $derived(
     [...(sessions ?? [])].sort((a, b) => Number(b.current) - Number(a.current) || b.last_seen - a.last_seen),
   );
+  const sortedFailures = $derived([...failedSignIns].sort((a, b) => b.last_at - a.last_at));
+  const hasMore = $derived(sorted.length > SHORT || sortedFailures.length > SHORT_FAILURES);
+  const totalCount = $derived(sorted.length + sortedFailures.length);
 
   const label = (session: WebSession) => session.device_label || 'Unknown browser';
+  const failureSource = (item: FailedSignIn) =>
+    item.source === 'loopback' ? 'This PC' : item.source === 'Multiple addresses' ? 'Multiple addresses' : item.source;
+  const failureReason = (reason: FailedSignIn['reason']) => {
+    if (reason === 'locked_out') return 'Rate limited';
+    if (reason === 'not_configured') return 'Not set up';
+    return '';
+  };
 
   async function revoke(session: WebSession) {
     const ok = await confirm(
@@ -63,7 +75,7 @@
     <div class="pad"><LoadState {error} what="signed-in browsers" stale onretry={onchange} /></div>
   {/if}
   {#if sessions}
-    {#if sorted.length}
+    {#if sorted.length || sortedFailures.length}
       <ul {@attach keepRowFocus}>
         {#each showAll ? sorted : sorted.slice(0, SHORT) as session (session.id)}
           <li>
@@ -82,11 +94,30 @@
             </Button>
           </li>
         {/each}
+        {#each showAll ? sortedFailures : sortedFailures.slice(0, SHORT_FAILURES) as item (item.id)}
+          <li class="failure">
+            <div class="who">
+              <div class="name">
+                <span>{item.grouped ? 'Repeated failed sign-ins' : 'Failed sign-in'}</span>
+              </div>
+              <div class="meta muted dots">
+                <span>{item.count === 1 ? '1 attempt' : `${item.count} attempts`}</span>
+                {#if failureReason(item.reason)}<span>{failureReason(item.reason)}</span>{/if}
+                <span class="mono">{failureSource(item)}</span>
+                <span>Last seen {item.last_at ? ago(item.last_at) : 'never'}</span>
+              </div>
+            </div>
+          </li>
+        {/each}
       </ul>
-      {#if sorted.length > SHORT}
+      {#if hasMore}
         <div class="more">
           <Button size="sm" variant="ghost" onclick={() => (showAll = !showAll)}>
-            {showAll ? 'Show fewer' : `Show all ${sorted.length} browsers`}
+            {showAll
+              ? 'Show fewer'
+              : sortedFailures.length > SHORT_FAILURES
+                ? `Show all ${totalCount} entries`
+                : `Show all ${sorted.length} browsers`}
           </Button>
         </div>
       {/if}
@@ -114,6 +145,9 @@
   }
   li:last-child {
     border-bottom: 0;
+  }
+  li.failure {
+    grid-template-columns: minmax(0, 1fr);
   }
   /* The words of the button line up with the rows. */
   .more {

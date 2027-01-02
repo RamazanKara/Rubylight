@@ -15,11 +15,6 @@ on:
     # protocol crates (core, wire, native-api, traverse, engine, gamestream, client, policy,
     # vendor/rusty_enet) from client/protocol by path, not desktop/android/ffi/cli.
     paths: ['rust/**', '!rust/**/*.md', 'client/protocol/**', '!client/protocol/**/*.md', '!client/protocol/build-android.sh', '!client/protocol/desktop/**', '!client/protocol/desktop-config/**', '!client/protocol/desktop-media/**', '!client/protocol/desktop-ui/**', '!client/protocol/android/**', '!client/protocol/cli/**', '!client/protocol/ffi/**', '!client/protocol/vendor/sdl3-src/**', '!client/protocol/vendor/rav1d/**', '!client/protocol/vendor/egui_glow/**', 'tests/**', '!tests/**/*.md', 'packaging/linux/**', 'packaging/debian/**', 'packaging/dkms/**', 'kernel/rubylight-vdisplay/**', 'client/app/src/main/jni/pyrowave-renderer/prebuilt/include/**', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', '.signpath/**', 'clippy.toml', 'third-party/**', '.github/workflows/rust-windows.yml', '.github/workflows/driver-update.yml', '.github/actions/setup-windows-rust/**', '.github/actions/network-inputs/**', 'tools/wincheck*.py']
-  # Only the Linux jobs, unless the maintainer asks for all with the label `full checks`, for the commit the pull
-  # request is at then (docs/building.md, "What a pull request runs").
-  pull_request:
-    types: [opened, reopened, synchronize, labeled]
-    paths: ['rust/**', '!rust/**/*.md', 'client/protocol/**', '!client/protocol/**/*.md', '!client/protocol/build-android.sh', '!client/protocol/desktop/**', '!client/protocol/desktop-config/**', '!client/protocol/desktop-media/**', '!client/protocol/desktop-ui/**', '!client/protocol/android/**', '!client/protocol/cli/**', '!client/protocol/ffi/**', '!client/protocol/vendor/sdl3-src/**', '!client/protocol/vendor/rav1d/**', '!client/protocol/vendor/egui_glow/**', 'tests/**', '!tests/**/*.md', 'packaging/linux/**', 'packaging/debian/**', 'packaging/dkms/**', 'kernel/rubylight-vdisplay/**', 'client/app/src/main/jni/pyrowave-renderer/prebuilt/include/**', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', '.signpath/**', 'clippy.toml', 'third-party/**', '.github/workflows/rust-windows.yml', '.github/workflows/driver-update.yml', '.github/actions/setup-windows-rust/**', '.github/actions/network-inputs/**', 'tools/wincheck*.py']
   # Weekly, so that main's caches stay fresh when its pushes were tested before (gate below).
   schedule:
     - cron: '47 2 * * 1'
@@ -47,21 +42,20 @@ env:
 
 concurrency:
   # A release run is never cancelled by a later push to main.
-  group: butterpollo-rust-${{ github.ref }}-${{ inputs.beta && 'beta' || inputs.publish && 'publish' || inputs.notes && 'notes' || github.event_name == 'schedule' && 'weekly' || 'ci' }}${{ github.event.action == 'labeled' && github.event.label.name != 'full checks' && github.run_id || '' }}
+  group: butterpollo-rust-${{ github.ref }}-${{ inputs.beta && 'beta' || inputs.publish && 'publish' || inputs.notes && 'notes' || github.event_name == 'schedule' && 'weekly' || 'ci' }}
   cancel-in-progress: true
 jobs:
-  # Skip the full LTO + WDK + installer package on ordinary PR / wip/** pushes
+  # Skip the full LTO + WDK + installer package on ordinary wip/** pushes
   # that do not touch packaging, driver, setup, service, release, asset or
   # workflow inputs. A release commit on wip/release-* queues both packages
   # immediately, as on main, so they can start before the other CI jobs fill
   # the runners. Both package jobs build when this classifier is skipped.
   changes:
     if: >-
-      ${{ !inputs.notes && (github.event.action != 'labeled' || github.event.label.name == 'full checks') &&
-      (github.event_name == 'pull_request' ||
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/wip/') &&
+      ${{ !inputs.notes &&
+      github.event_name == 'push' && startsWith(github.ref, 'refs/heads/wip/') &&
       !(startsWith(github.ref, 'refs/heads/wip/release-') &&
-      startsWith(github.event.head_commit.message, 'release(')))) }}
+      startsWith(github.event.head_commit.message, 'release(')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -76,8 +70,6 @@ jobs:
           persist-credentials: false
       - id: detect
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
         run: |
           python3 - <<'PY'
@@ -161,32 +153,26 @@ jobs:
                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
               ).returncode == 0
 
-          def changed_files(event_name, pr_base, push_before):
-              if event_name == 'pull_request':
-                  if not has_commit(pr_base):
+          def changed_files(push_before):
+              base = None
+              if not has_commit('origin/main'):
+                  subprocess.run(
+                      ['git', 'fetch', '--no-tags', 'origin', 'main'],
+                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                  )
+              if has_commit('origin/main'):
+                  mb = subprocess.run(
+                      ['git', 'merge-base', 'origin/main', 'HEAD'],
+                      capture_output=True, text=True,
+                  )
+                  if mb.returncode == 0 and mb.stdout.strip():
+                      base = mb.stdout.strip()
+              if base is None:
+                  if not has_commit(push_before):
                       return None
-                  spec = f'{pr_base}...HEAD'
-              else:
-                  base = None
-                  if not has_commit('origin/main'):
-                      subprocess.run(
-                          ['git', 'fetch', '--no-tags', 'origin', 'main'],
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                      )
-                  if has_commit('origin/main'):
-                      mb = subprocess.run(
-                          ['git', 'merge-base', 'origin/main', 'HEAD'],
-                          capture_output=True, text=True,
-                      )
-                      if mb.returncode == 0 and mb.stdout.strip():
-                          base = mb.stdout.strip()
-                  if base is None:
-                      if not has_commit(push_before):
-                          return None
-                      base = push_before
-                  spec = f'{base}..HEAD'
+                  base = push_before
               diff = subprocess.run(
-                  ['git', 'diff', '--name-only', '--no-renames', spec],
+                  ['git', 'diff', '--name-only', '--no-renames', f'{base}..HEAD'],
                   capture_output=True, text=True,
               )
               if diff.returncode != 0:
@@ -198,11 +184,7 @@ jobs:
               with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
                   out.write(f'package={str(package).lower()}\n')
 
-          files = changed_files(
-              os.environ.get('EVENT_NAME', ''),
-              os.environ.get('PR_BASE', ''),
-              os.environ.get('PUSH_BEFORE', ''),
-          )
+          files = changed_files(os.environ.get('PUSH_BEFORE', ''))
           if files is None:
               emit(True, 'Could not determine base commit diff; running full windows package job')
           else:
@@ -217,7 +199,7 @@ jobs:
           PY
   # Whether the tests, clippy and console checks already passed on this very commit, on a wip/** branch.
   # Then main only builds the package, which a release takes from that run (rust/release/signed_files.py). Tags,
-  # releases by hand, pull requests and the weekly run never take a result over.
+  # releases by hand and the weekly run never take a result over.
   gate:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
@@ -312,7 +294,7 @@ jobs:
   # ask for it. tools/ci.py stops at the first red job.
   wincheck:
     needs: [tag, gate]
-    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && needs.gate.outputs.green != 'true' && !inputs.notes && !inputs.beta && (github.event.action != 'labeled' || github.event.label.name == 'full checks') }}
+    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && needs.gate.outputs.green != 'true' && !inputs.notes && !inputs.beta }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -344,12 +326,8 @@ jobs:
         run: python3 tools/dev.py wincheck
   linux:
     needs: [tag, gate]
-    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && needs.gate.outputs.green != 'true' && !inputs.notes && !inputs.beta && (github.event.action != 'labeled' || github.event.label.name == 'full checks') }}
+    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && needs.gate.outputs.green != 'true' && !inputs.notes && !inputs.beta }}
     runs-on: ubuntu-24.04
-    # All pull requests together get one runner for this and for linux-package, so that a release finds the others free.
-    concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'pull-request-host' || format('{0}-linux', github.run_id) }}
-      queue: max
     timeout-minutes: 45
     permissions:
       contents: read
@@ -380,7 +358,7 @@ jobs:
   # package.
   test-build:
     needs: [tag, gate]
-    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && needs.gate.outputs.green != 'true' && !inputs.notes && !inputs.beta && (github.event_name != 'pull_request' || github.event.label.name == 'full checks') }}
+    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && needs.gate.outputs.green != 'true' && !inputs.notes && !inputs.beta }}
     runs-on: windows-2022
     timeout-minutes: 60
     permissions:
@@ -539,7 +517,7 @@ jobs:
   # Clippy and the release tooling tests (web console runs in web-lint).
   lint:
     needs: [tag, gate]
-    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && needs.gate.outputs.green != 'true' && !inputs.notes && !inputs.beta && (github.event_name != 'pull_request' || github.event.label.name == 'full checks') }}
+    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && needs.gate.outputs.green != 'true' && !inputs.notes && !inputs.beta }}
     runs-on: windows-2022
     timeout-minutes: 45
     permissions:
@@ -600,7 +578,7 @@ jobs:
   # Web console typecheck, build check and unit tests (parallel with Windows lint).
   web-lint:
     needs: [tag, gate]
-    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && needs.gate.outputs.green != 'true' && !inputs.notes && !inputs.beta && (github.event.action != 'labeled' || github.event.label.name == 'full checks') }}
+    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && needs.gate.outputs.green != 'true' && !inputs.notes && !inputs.beta }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -625,7 +603,7 @@ jobs:
   # passed in this run or, on main, in the earlier run gate found. Skipped without one, the run ends red.
   checks:
     needs: [tag, gate, test, lint, web-lint, linux]
-    if: ${{ !cancelled() && !needs.tag.outputs.run && !inputs.notes && !inputs.beta && (github.event_name != 'pull_request' || github.event.label.name == 'full checks') }}
+    if: ${{ !cancelled() && !needs.tag.outputs.run && !inputs.notes && !inputs.beta }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
@@ -648,12 +626,8 @@ jobs:
   # removed on clean systems. Those are the newest images on purpose: people install on them.
   linux-package:
     needs: [tag, changes]
-    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && !inputs.notes && (github.event_name != 'schedule' || inputs.beta) && (needs.changes.result != 'success' || needs.changes.outputs.package == 'true') && (github.event.action != 'labeled' || github.event.label.name == 'full checks') }}
+    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && !inputs.notes && (github.event_name != 'schedule' || inputs.beta) && (needs.changes.result != 'success' || needs.changes.outputs.package == 'true') }}
     runs-on: ubuntu-24.04
-    # As linux.
-    concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'pull-request-host' || format('{0}-linux-package', github.run_id) }}
-      queue: max
     timeout-minutes: 60
     permissions:
       contents: read
@@ -688,7 +662,7 @@ jobs:
           go-version: '1.27.5'
           cache: false
       - uses: ./.github/actions/network-inputs
-        if: &package-check ${{ !inputs.beta && !inputs.publish && github.ref_type != 'tag' && (github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) }}
+        if: &package-check ${{ !inputs.beta && !inputs.publish && github.ref_type != 'tag' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         if: *package-check
         with:
@@ -754,7 +728,7 @@ jobs:
   # The release build and package, and a release's signing.
   windows:
     needs: [tag, changes]
-    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && !inputs.notes && (github.event_name != 'schedule' || inputs.beta) && (needs.changes.result != 'success' || needs.changes.outputs.package == 'true') && (github.event_name != 'pull_request' || github.event.label.name == 'full checks') }}
+    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && !inputs.notes && (github.event_name != 'schedule' || inputs.beta) && (needs.changes.result != 'success' || needs.changes.outputs.package == 'true') }}
     runs-on: windows-2022
     # A signed release builds without the cache and waits for a SignPath
     # approver once per request (up to three requests, an hour each). A
@@ -768,7 +742,7 @@ jobs:
       RUBYLIGHT_NETWORK_SDKS: '1'
       # Only release runs sign, and only once SignPath is configured: the
       # SignPath Foundation's release policy needs a manual approval for every
-      # signing request, so main's pushes and pull requests stay unsigned.
+      # signing request, so main's pushes stay unsigned.
       SIGNPATH_ENABLED: ${{ needs.tag.outputs.sign == 'true' }}
       # Exposed before Swatinem/rust-cache so the cache key matches build.ps1's lld linker flags.
       CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS: '-Clink-arg=-fuse-ld=lld'
@@ -874,7 +848,7 @@ jobs:
         # Any build of main, by a push or by hand, can be signed and promoted by tag. Only disposable
         # packages can use parallel codegen. Set it after restoring main's dependency cache.
         env:
-          VALIDATION_ONLY: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/wip/') || (github.event_name == 'workflow_dispatch' && !inputs.publish && github.ref_type != 'tag' && github.ref != 'refs/heads/main') }}
+          VALIDATION_ONLY: ${{ startsWith(github.ref, 'refs/heads/wip/') || (github.event_name == 'workflow_dispatch' && !inputs.publish && github.ref_type != 'tag' && github.ref != 'refs/heads/main') }}
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
@@ -1120,7 +1094,7 @@ jobs:
   # release; publish never waits on it.
   nvidia:
     needs: tag
-    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && !inputs.notes && (github.event_name != 'schedule' || inputs.beta) && (github.event_name != 'pull_request' || github.event.label.name == 'full checks') }}
+    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && !inputs.notes && (github.event_name != 'schedule' || inputs.beta) }}
     runs-on: windows-2022
     timeout-minutes: 45
     permissions:

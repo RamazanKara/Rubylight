@@ -250,6 +250,7 @@ pub fn covers(hosts: &mut Hosts, ctx: &egui::Context) {
         crate::ambient::register_cover(ctx, art_tex.id(), &image);
         crate::ambient::register_prepared(ctx, hero_tex.id(), hero_soft);
         Arc::make_mut(&mut pc.art).insert(app, Art::Ready(art_tex));
+        pc.card_art.land(app, Some(hero_tex.clone()), None);
         Arc::make_mut(&mut pc.hero_art).insert(app, Art::Ready(hero_tex));
     }
 }
@@ -370,7 +371,7 @@ fn fill_demo_facts(hosts: &mut Hosts) {
             year: 2025,
             publisher: "Apex Horizon Interactive",
             genres: &["Racing", "Arcade"],
-            themes: &["Action", "Open world"],
+            themes: &["Open world"],
             hours: [12, 28, 64],
         },
         DemoFact {
@@ -421,8 +422,8 @@ fn fill_demo_facts(hosts: &mut Hosts) {
             critic_count: 39,
             year: 2023,
             publisher: "CRT Collective",
-            genres: &["Arcade", "Action"],
-            themes: &["Action"],
+            genres: &["Arcade", "Platform"],
+            themes: &["Comedy"],
             hours: [6, 14, 30],
         },
         DemoFact {

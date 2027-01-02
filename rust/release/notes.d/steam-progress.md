@@ -1,0 +1,1 @@
+- When Steam needs to update a game before it starts, the launch curtain can show the download size, whether the update is queued or paused, and how much was downloaded before a pause.

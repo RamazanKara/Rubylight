@@ -87,7 +87,10 @@ struct rvd_mode {
 /* Display properties: rvd_create::flags, rvd_configure::flags */
 #define RVD_DISPLAY_HDR		(1U << 0)  /* accept HDR metadata and wide colorspaces */
 #define RVD_DISPLAY_VRR		(1U << 1)  /* vrr_capable */
-#define RVD_DISPLAY_CURSOR	(1U << 2)  /* consumer draws the cursor plane */
+/* Enable delivery of the cursor plane, including an image set before capture began.
+ * Clearing this flag after enabling it explicitly disables new cursor updates.
+ */
+#define RVD_DISPLAY_CURSOR	(1U << 2)
 #define RVD_DISPLAY_TRANSFORM	(1U << 3)  /* consumer applies crop, scale, rotation */
 #define RVD_DISPLAY_COLOR	(1U << 4)  /* consumer applies degamma, CTM, gamma */
 /*

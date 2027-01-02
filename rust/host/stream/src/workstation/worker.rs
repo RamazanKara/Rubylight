@@ -356,6 +356,10 @@ pub trait Services: Recovery + Send + Sync {
     fn browser_waiting(&self, _member: &Attachment, _app: u64) -> bool {
         false
     }
+    /// True only after the WebRTC connection for this exact peer is established.
+    fn browser_ready(&self, _visit: u64) -> bool {
+        false
+    }
     fn browser_alive(&self, _visit: u64) -> bool {
         true
     }
@@ -420,6 +424,10 @@ pub trait Services: Recovery + Send + Sync {
         _activity: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<Option<serde_json::Value>> {
         Err(ProviderError::Unavailable)
+    }
+    /// Release this peer's routes. Only the local decision may move to the next peer.
+    fn pause_browser(&self, visit: u64, _next: u64) {
+        self.close_browser(visit);
     }
     fn close_browser(&self, _visit: u64) {}
     fn games(&self) -> Option<&dyn super::games::PrivateGames> {

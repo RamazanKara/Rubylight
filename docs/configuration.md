@@ -11,7 +11,7 @@ This guide covers each feature's settings by topic. [All settings](settings.md) 
 | Basics | [How configuration works](#how-configuration-works) · [Defaults and why](#defaults-and-why) · [Stream presets](#stream-presets) |
 | Picture and displays | [Capture and video](#capture-and-video) ([capture](#graphics-card-and-capture-method) · [codecs and HDR](#codecs-full-chroma-and-hdr) · [PyroWave](#pyrowave) · [packet pacing](#packet-pacing) · [AMD AMF](#amd-amf-encoder-settings) · [static area sharpening](#encoder-focus) · [NVIDIA NVENC](#nvidia-nvenc)) · [Displays and RTSS](#displays-and-rtss) |
 | Network | [Adaptive bitrate](#adaptive-bitrate) · [Error correction chosen by the device](#error-correction-chosen-by-the-device) · [Roaming](#roaming) |
-| Sound | [Game-only audio](#game-only-audio) · [PCM and Dolby Digital audio](#pcm-and-dolby-digital-audio) · [Surround, night mode and headphone surround](#surround-night-mode-and-headphone-surround) |
+| Sound | [Leave voice chat out](#leave-voice-chat-out) · [Game-only audio](#game-only-audio) · [PCM and Dolby Digital audio](#pcm-and-dolby-digital-audio) · [Surround, night mode and headphone surround](#surround-night-mode-and-headphone-surround) |
 | Input | [Keyboard, touch, pen and cursor](#keyboard-touch-pen-and-cursor) · [Controllers](#controllers) · [MoonDeck](#moondeck) · [Couch menu](#couch-menu) |
 | Games | [Close apps on disconnect](#close-apps-on-disconnect) · [When a Playnite game closes](#when-a-playnite-game-closes) · [ROM folders](#rom-folders) · [Launch focus](#launch-focus) · [Radeon settings per game](#radeon-settings-per-game) · [Managed game files](#managed-game-files) · [Game settings per device](#game-settings-per-device) · [Background streaming](#background-streaming) |
 | Apps and devices | [Settings for one app or device](#settings-for-one-app-or-device) · [Host control, session actions and Radeon settings](#host-control-session-actions-and-radeon-settings) |
@@ -112,6 +112,7 @@ Each default below is what a fresh install uses, checked against the host code. 
 | **Sound and input** | | |
 | Stream audio — `stream_audio` | `true` | The host's sound goes to the device. |
 | Audio source — `audio_capture_mode` | `system` | The selected playback device. [Game only and Display app](#game-only-audio) isolate application sound. |
+| [Leave voice chat out](#leave-voice-chat-out) — `voice_chat_exclusion` | `false` | Keep selected chat apps on the PC while streaming System audio on Windows. |
 | Device microphone — `stream_mic` | `true` | A device sends its microphone only when you turn it on there. |
 | Virtual microphone — `microphone_device` | `auto` | Windows uses Steam Streaming Microphone when available, otherwise Rubylight Microphone with USB audio and haptics support installed. Choose `steam` or `rubylight` to use only that input. |
 | Controller input — `controller` | `true` | Devices can use game controllers on the host. |
@@ -132,6 +133,7 @@ Each default below is what a fresh install uses, checked against the host code. 
 | Clipboard images — `clipboard_image` | `true` | Devices you allow to use the clipboard get images as well as text. |
 | Host control, Sleep PC, files and clipboard, per device | off | Granted per device under **Devices**; pairing never grants them. |
 | USB devices, per device | follows **Keyboard** and **Mouse** | A device of yours that types and clicks on this PC already controls it. Your yes or no for a device wins; guests, invited devices and browsers need your yes. |
+| [Access ends](#time-limited-device-access), per device | Never | Choose four hours, one day or seven days for a visit. |
 | Approve new devices, per device | first paired device only, if it uses a certificate and has more than **Watch only** | Allows this device to approve pairing requests. If a browser paired first, grant this permission separately under **Devices**. Existing devices keep their permissions. |
 | Can join co-op games, per device — `coop_join` | follows **Launch apps** | Joining a co-op game launches it, so a device that may launch apps may join until you take it away. |
 | WebRTC server — `webrtc_server` | `false` | Only TVs and browsers that speak the Moonlight WebRTC protocol need it. |
@@ -156,11 +158,21 @@ These are defaults for **unset** keys, not a list of values you must copy into a
 
 **Bitrate** (`bitrate_adaptation`) holds both bitrate controllers: **Auto** lowers the bitrate on loss error correction cannot repair, **Auto · Favor low delay** also from rising delay (the lower bitrate wins), and a device that sets its own bitrate takes over from both. A fixed **Packet pacing** rate (`packet_pacing`) turns off adaptive pacing and the [slower pace after video loss](#packet-pacing). Adaptive pacing (`always`, or `auto` on a Wi-Fi device) takes the place of that slower pace. The earlier **Adapt bitrate on this PC** (`host_adaptive_bitrate`) is retired: a saved value is dropped when the host loads it, and a script or client that still sends it is accepted and ignored.
 
+## Time-limited device access
+
+In **Devices**, choose **Access ends** when you approve a PIN or create a pairing code. The time starts when the device pairs. Existing devices and new approvals start at **Never** unless you choose a duration. For a paired device, open **Settings → Permissions**. The selected date and time stay the same when you edit something else. Choosing a duration starts a new period when you save.
+
+Time passes while the PC sleeps or is off. Nightjar warns the player when five minutes or less remain. At the deadline the stream ends and the device loses access to the PC, including files, USB and the second desktop. The device stays listed as **Access ended**. Choose **Allow for 7 days** to repeat a seven-day visit, for example. The PC renews access immediately. If an older app forgot the PC while access was off, pair it again. The same device certificate keeps its entry in the list. Review any separate second desktop permissions again on the second desktop. Unpairing removes the device.
+
+An invite from a device with a time limit ends no later than that device’s access. When the device loses access, its unused invites are cancelled. Renewing the device leaves those links cancelled.
+
+The host saves an absolute end time with the pairing. It also tracks elapsed time while running and saves the latest observed time about once a minute. A restart with a clock earlier than the saved observation ends access. If the PC clock was wrong, correct it before granting or renewing access. The new period uses the corrected clock. Devices with a saved observation in the future still show **Access ended**. This cannot measure time spent powered off independently of the PC clock. An unreadable deadline denies access. Older hosts read a time-limited pairing as disabled.
+
 ## Stream presets
 
 Choose a `stream_preset` under **Settings → Picture → Preset**. Balanced is the default. The preset fills in settings that nobody has set. A value saved on the host, device or app takes priority, even if it matches the preset today. Reset that setting to follow the preset again.
 
-| Setting | Lowest latency (`lowest_latency`) | Balanced (`balanced`) | Reference quality (`reference`) | Work (`workstation`) |
+| Setting | Lowest latency (`lowest_latency`) | Balanced (`balanced`) | Reference quality (`reference`) | the second desktop (`workstation`) |
 | --- | --- | --- | --- | --- |
 | AMD maximum frame size | One frame | Automatic, based on packet pacing | Driver default | Two frames, fixed |
 | NVENC VBV buffer | One frame | One frame | Five frames | One frame |
@@ -171,7 +183,7 @@ Choose a `stream_preset` under **Settings → Picture → Preset**. Balanced is 
 | Linux software AV1 speed | 10 | 9 | 9 | 9 |
 | D3D12 frames in flight | 1 | Up to 2 | Up to 2 | Up to 2 |
 
-Work passes encoder tuning to its isolated worker, including the AMD long-term reference count and the host-wide AV1 tile count. The host manages NVIDIA power and virtual-display VSync profiles.
+Second desktop passes encoder tuning to its isolated worker, including the AMD long-term reference count and the host-wide AV1 tile count. The host manages NVIDIA power and virtual-display VSync profiles.
 
 The encoder quality defaults are AMD Speed and NVIDIA P1. AMD pre-analysis and NVIDIA temporal adaptive quantization default to off. The measurements below were made with AMF.
 
@@ -529,6 +541,41 @@ On the LAN, a change of port at the same address keeps the current bitrate, pack
 
 Turn it off when sound crackles or the picture stutters with one router and not another: some consumer routers drop or delay marked packets. Off, the host marks neither video nor audio and asks Windows for no qWAVE flow, whatever the device asks for; the device's own marks on what it sends are its own setting. It applies from the next stream.
 
+## Leave voice chat out
+
+On Windows, choose **System audio** and use separate outputs for the stream and your calls.
+For example, use the PC's virtual speakers for the stream and your usual headset for calls.
+Choose **Default** both in the chat app and for that app in Windows Volume mixer.
+Rubylight leaves an explicit output choice alone, even if the stream captures it.
+
+1. In the PC console, open **Settings → Sound & controls → Voice chat** and turn on
+   **Leave voice chat out**. Discord, TeamSpeak and Mumble are already selected.
+   Clear any you want to hear in the stream, even if they aren't running.
+2. To add another app, play sound in it and choose **Refresh**. Select the app by
+   name. Selecting a browser includes every tab.
+3. Save. The next stream uses your choices. If you're already streaming, reconnect
+   to apply the change now. Game and desktop sound keep their usual layout, including
+   surround. If an app you added moves after an update, select it again.
+
+The choice applies to the whole program on that Windows account. The PC uses the
+communications device it had before streaming. If the stream captures that same device
+(for example with **Keep PC audio playing**), the stream keeps its full sound and shows
+a warning. An app that ignores Windows’ output choice may still be heard. If you open
+a chat app midstream, its first sound may come through briefly. Don't rely on this
+setting for private calls.
+
+When the stream ends, Rubylight restores the per-app choices in Volume mixer and keeps
+any output you selected during the stream. If you closed a chat app, Rubylight
+restores its output when the app opens sound again. If Rubylight was also closed,
+start it again to finish restoring the output. If Windows misses the notification,
+Rubylight checks again within about 30 seconds. If you uninstall or reset Rubylight
+while a chat app is closed, reopen that app and set its output to **Default** in
+**Windows Settings → System → Sound → Volume mixer**. The **Reset** button there
+affects all apps.
+
+To remove an app from the list, uncheck it even if it is closed. Game only, Display app, background
+games and co-op instances use their own audio routing.
+
 ## Game-only audio
 
 Game-only audio uses the normal audio stream and works with every client.
@@ -685,7 +732,7 @@ Some games read the controller's name rather than its reports. The VHF DualSense
 **Xbox 360 (works without focus)** (`gamepad = xinput_x360`) is for a game that isn't the window in front: one streamed to a tablet while someone works on the PC, or a [background stream](#background-streaming). Windows' own Xbox drivers can limit a controller to the program in front, and that applies to **Xbox One**, **Xbox Series** and **Xbox 360 (ViGEmBus)**. Rubylight's gamepad driver answers XInput for this pad itself, so that limit doesn't reach it.
 
 - **Every open XInput game on this PC receives its input.** If someone plays another game at the desk, that game sees the streamed controller too. Choose this type for the one game or device that needs it, not for all.
-- **Sharing the PC with a background game.** When [**Games in the background**](workstation-mode.md#faq) is on, a newly connected controller of this type stays in the PC’s Windows session. Reconnect an existing controller to apply the change. A [background game](#background-streaming) can keep running because it cannot read this controller. Programs in Work cannot read it either, and programs that use a Windows service may lose access. Changes to sound devices can still stop the game.
+- **Sharing the PC with a background game.** When [**Games in the background**](workstation-mode.md#faq) is on, a newly connected controller of this type stays in the PC’s Windows session. Reconnect an existing controller to apply the change. A [background game](#background-streaming) can keep running because it cannot read this controller. Programs on the second desktop cannot read it either, and programs that use a Windows service may lose access. Changes to sound devices can still stop the game.
 - **Windows without an Xbox controller driver.** Windows Server doesn't include the driver that shows an Xbox One or Xbox Series controller to games, and Windows Update doesn't offer it there. This type needs no such driver. On such a PC, **Automatic** uses it by itself where it would otherwise plug in an Xbox Series controller, and the console and Nightjar's Control Center say so. Nucleus Co-op sessions do the same for every player. A type you chose stays: the stream says that games can't see it, and Nightjar offers this one with a button, for that stream.
 - Only games that use XInput see it. A game that reads only DirectInput, Raw Input, Windows.Gaming.Input or GameInput doesn't. For one that reads PlayStation controllers, **DualShock 4** or **DualSense** also work without focus, unless the game itself ignores input in the background.
 - Tools that pair XInput pads with a DirectInput joystick leave this controller unlisted, because it has none. Nucleus Co-op's setup screen does so unless **Assign Gamepads By Index** is on for that game ([how to turn it on](nucleus-coop.md#split-screen-on-one-device)). **Xbox One** (`gamepad = vhf_xbox_one`) works there without it.
@@ -705,6 +752,8 @@ A Nightjar client tells the host which controller it has (USB vendor and product
 ### DualSense waveform haptics
 
 With a waveform-capable client and usbip-win2 installed on the host, Automatic can expose a DualSense with its matching USB audio endpoint. The explicit **DualSense (USB/IP, waveform haptics)** choice (`gamepad = usbip_ds5`) works with any client: it publishes Sony's USB identity and exposes the audio endpoint, while native actuator waveforms still need a client that supports them. Games can then send their native actuator waveforms alongside ordinary rumble and adaptive triggers. See [setup and current limitations](dualsense-haptics.md).
+
+**DualSense vibration on other controllers** (`dualsense_rumble`, on by default) turns the game's DualSense actuator signals into ordinary rumble if the controller cannot play the waveform. Choose **DualSense (USB/IP)** to make the audio endpoint available to games when using the Steam Deck's built-in controls. You can turn conversion off for one device or game. Turning off **Controller vibration** stops both forms of feedback.
 
 **Host audio-to-haptics** (`audio_haptics`, off by default) feeds such a client's DualSense waveform haptics made from the game's bass and impacts while the game sends it none, with `audio_haptics_strength` (0 to 200 %). It needs no USB/IP and stops as soon as the game vibrates the controller itself. See [haptics from game audio](dualsense-haptics.md#haptics-from-game-audio).
 
@@ -994,7 +1043,7 @@ background** for one app (`background-stream`). Either one is enough; it applies
 from the next launch.
 
 The switch can be turned on once this PC can run a game that way. Until then the
-console says what is missing, such as an unfinished Work setup, a missing
+console says what is missing, such as an unfinished Second desktop setup, a missing
 gamepad driver or Windows Home, and links to where you change it. A device
 that starts a game anyway is told the same. You can always turn the switch off.
 
@@ -1006,17 +1055,17 @@ co-op library entries.
 - **Co-op helper** (`coop_helper`) plays the games the
   [helper](nucleus-coop.md) supports, with controllers only. Select it, then
   **Save changes**.
-- **Work** (`workstation`, default) plays the game in a Windows session of
+- **Second desktop** (`workstation`, default) plays the game in a Windows session of
   its own once **Games in the background** is on in the
-  [Work setup](workstation-mode.md#faq). It is off by default. Without
+  [Second desktop setup](workstation-mode.md#faq). It is off by default. Without
   it the game stays closed, and a stream that is running stays as it is.
 
-Neither choice gives the device access to the Work desktop, clipboard or files.
+Neither choice gives the device access to the second desktop, clipboard or files.
 
 Earlier versions could save `nucleus` automatically. On upgrade, Rubylight
 reports the change and replaces `nucleus`, `auto`, `child_session` and
-`virtual_display` with **Work**. If you used the helper, select it once
-after upgrading. Empty or missing settings also select **Work**.
+`virtual_display` with **Second desktop**. If you used the helper, select it once
+after upgrading. Empty or missing settings also select **Second desktop**.
 
 ### Background games with the co-op helper
 

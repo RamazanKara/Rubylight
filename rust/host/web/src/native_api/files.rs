@@ -196,8 +196,9 @@ fn allowed(h: &Shared, c: &Connection, bit: u32, name: &str) -> Result<Client, F
 /// revoking the bit or unpairing the device ends the transfer.
 pub(super) struct Recheck {
     native: Option<butterpollo_stream::file_transfers::NativeFile>,
-    allowed: Box<dyn FnMut() -> Result<(), Failure> + Send>,
+    allowed: Box<dyn FnMut() -> Result<Option<u64>, Failure> + Send>,
     at: Instant,
+    access_end: Option<u64>,
 }
 impl Recheck {
     pub(super) fn for_body(mut self, extensions: &axum::http::Extensions) -> Self {
@@ -206,27 +207,36 @@ impl Recheck {
     }
     fn new(h: &Shared, c: &Connection, bit: u32, name: &'static str) -> Self {
         let (h, c) = (h.clone(), c.clone());
-        Self::with(move || allowed(&h, &c, bit, name).map(drop))
+        Self::with(move || allowed(&h, &c, bit, name).map(|client| client.access_end()))
     }
-    /// Runs `allowed` again every [`PACE_CHECK`].
-    pub(super) fn with(allowed: impl FnMut() -> Result<(), Failure> + Send + 'static) -> Self {
+    /// Run the live check again at the pairing deadline even when the
+    /// cached permission would otherwise last until the next pacing check.
+    pub(super) fn with(
+        allowed: impl FnMut() -> Result<Option<u64>, Failure> + Send + 'static,
+    ) -> Self {
         Self {
             allowed: Box::new(allowed),
             native: None,
             at: Instant::now(),
+            access_end: None,
         }
     }
     pub(super) fn check(&mut self) -> Result<(), Failure> {
         let now = Instant::now();
-        if now.duration_since(self.at) < PACE_CHECK {
+        if now.duration_since(self.at) < PACE_CHECK
+            && self
+                .access_end
+                .is_none_or(|end| butterpollo_session::state::access::now() < end)
+        {
             return Ok(());
         }
         self.force_check()
     }
     /// Runs the live permission check immediately and resets the [`PACE_CHECK`] timer.
     pub(super) fn force_check(&mut self) -> Result<(), Failure> {
+        self.access_end = (self.allowed)()?;
         self.at = Instant::now();
-        (self.allowed)()
+        Ok(())
     }
 }
 /// Waits out a pacer's `wait`, still checking the device's permission.

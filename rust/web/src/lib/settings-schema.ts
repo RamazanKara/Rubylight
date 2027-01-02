@@ -28,6 +28,7 @@ const categories: Category[] = [
   { id: 'commands', label: 'Commands', description: 'Commands run around apps or from a device' },
   { id: 'library', label: 'Games', description: 'Game sources, app behavior and co-op' },
   { id: 'advanced', label: 'Advanced', description: 'Sign-in, logs, compatibility and custom keys' },
+  { id: 'assistant', label: 'AI assistant', description: 'Connect an assistant and review its requests' },
 ];
 
 const basicKeys = new Set([
@@ -63,6 +64,7 @@ const basicKeys = new Set([
   'controller',
   'gamepad',
   'forward_rumble',
+  'dualsense_rumble',
   'couch_menu',
   'terminate_on_pause',
   'enable_discovery',
@@ -100,7 +102,7 @@ export const schema: Schema = {
 };
 
 /** The settings tabs after Quick settings, in order. */
-export type TabId = 'pc' | 'picture' | 'sound' | 'games' | 'network' | 'expert' | 'advanced';
+export type TabId = 'pc' | 'picture' | 'sound' | 'games' | 'network' | 'expert' | 'advanced' | 'assistant';
 
 export interface SettingsTab {
   id: TabId;
@@ -116,6 +118,7 @@ export const settingGroups: SettingsTab[] = [
   { id: 'network', label: 'Network', description: 'Discovery, encryption and sharing with devices' },
   { id: 'expert', label: 'Expert', description: 'Encoder, capture and codecs' },
   { id: 'advanced', label: 'Advanced', description: 'Sign-in, logs, compatibility and custom keys' },
+  { id: 'assistant', label: 'AI assistant', description: 'Connect an assistant and review its requests' },
 ];
 
 const TAB_IDS: ReadonlySet<string> = new Set(settingGroups.map((tab) => tab.id));
@@ -165,7 +168,7 @@ const GROUP_ORDER: Record<TabId, readonly string[]> = {
     'Remote monitors', 'Stream DVR and clips',
   ],
   sound: [
-    'Sound', 'Audio devices', 'Virtual speakers', 'Microphone', 'Input devices', 'Keyboard',
+    'Sound', 'Voice chat', 'Audio devices', 'Virtual speakers', 'Microphone', 'Input devices', 'Keyboard',
     'Mouse, pen and touch', 'Controllers', 'Couch menu', 'Steam Deck and back grips', 'USB devices',
   ],
   games: [
@@ -175,7 +178,8 @@ const GROUP_ORDER: Record<TabId, readonly string[]> = {
   ],
   network: ['Pairing', 'Discovery and internet', 'Streams', 'WebRTC', 'File transfer', 'Shared folders', 'Clipboard'],
   expert: ['Encoder', 'Capture', 'Codecs', 'AMD AMF', 'NVIDIA NVENC'],
-  advanced: ['Logging', 'AI troubleshooting', 'MCP computer use'],
+  advanced: ['Logging'],
+  assistant: ['AI assistant'],
 };
 
 /** Sort key of a group within its tab (see GROUP_ORDER); ties keep schema order. */
@@ -313,6 +317,9 @@ export function tabLayout(tab: TabId, settings: readonly Setting[], input: Layou
  * the link says.
  */
 export function movedAnchor(tab: TabId, anchor: string): { tab: TabId; anchor: string } | null {
+  if (tab === 'advanced' && ['ai-troubleshooting', 'mcp-computer-use'].includes(anchor)) {
+    return { tab: 'assistant', anchor: 'ai-assistant' };
+  }
   // Keep bookmarked groups from both generations of the Picture tab.
   if (tab === 'picture' || tab === 'advanced') {
     const group = tab === 'advanced' ? anchor.replace(/^picture-/, '') : anchor;

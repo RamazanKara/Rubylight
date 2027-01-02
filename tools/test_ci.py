@@ -517,8 +517,7 @@ chmod +x "$2"/configure"""
         # main's own package is always built here: a branch's is for validation only.
         self.assertNotIn('gate', jobs['windows']['needs'])
         checks = jobs['checks']
-        self.assertEqual(checks['if'], '${{ !cancelled() && !needs.tag.outputs.run && !inputs.notes && !inputs.beta && '
-                                       "(github.event_name != 'pull_request' || github.event.label.name == 'full checks') }}")
+        self.assertEqual(checks['if'], '${{ !cancelled() && !needs.tag.outputs.run && !inputs.notes && !inputs.beta }}')
         for job in ('test', 'lint', 'web-lint', 'linux'):
             self.assertNotIn('continue-on-error', jobs[job])
 
@@ -529,9 +528,8 @@ chmod +x "$2"/configure"""
         self.assertNotIn('continue-on-error', check)
         self.assertIn('python3 tools/dev.py wincheck', [step.get('run') for step in check['steps']])
         # It starts with lint, which covers the same on Windows and which checks asks for instead.
-        # A pull request runs lint only when asked.
         self.assertEqual(check['needs'], jobs['lint']['needs'])
-        self.assertEqual(check['if'].split(' && (github.')[0], jobs['lint']['if'].split(' && (github.')[0])
+        self.assertEqual(check['if'], jobs['lint']['if'])
         self.assertIn('lint', jobs['checks']['needs'])
         for name, job in jobs.items():
             self.assertNotIn('wincheck', job.get('needs', []), name)
@@ -552,18 +550,19 @@ chmod +x "$2"/configure"""
 
         run = 'https://example.org/1'
         self.assertTrue(passes('success success success success'))
-        self.assertTrue(passes('success success success success', event='pull_request', ref='refs/pull/1/merge'))
+        self.assertTrue(passes('success success success success', event='workflow_dispatch', ref='refs/heads/wip/a'))
         self.assertTrue(passes('skipped skipped skipped skipped', 'true', run))
         self.assertFalse(passes('skipped skipped skipped skipped'))
         self.assertFalse(passes('skipped skipped skipped skipped', 'false', run))
         self.assertFalse(passes('skipped skipped skipped skipped', 'true'))
         self.assertFalse(passes('skipped skipped skipped skipped', 'true', run, ref='refs/tags/v8.0.3'))
         self.assertFalse(passes('skipped skipped skipped skipped', 'true', run, event='workflow_dispatch'))
+        self.assertFalse(passes('skipped skipped skipped skipped', 'true', run, event='pull_request'))
         self.assertFalse(passes('success skipped success success', 'true', run))
         for bad in ('failure', 'cancelled', 'skipped', ''):
             self.assertFalse(passes(f'success success success {bad}', 'true', run), bad)
 
-    def test_rust_windows_skips_package_job_on_code_only_pr_and_wip(self):
+    def test_rust_windows_skips_package_job_on_code_only_wip(self):
         rw = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))
         jobs = rw['jobs']
         self.assertIn('changes', jobs)
@@ -572,11 +571,10 @@ chmod +x "$2"/configure"""
         self.assertEqual(changes['permissions'], {'contents': 'read'})
         # Only a release commit on a full release branch opts out of classifying a WIP push.
         self.assertEqual(' '.join(changes['if'].split()),
-                         "${{ !inputs.notes && (github.event.action != 'labeled' || github.event.label.name == 'full checks') && "
-                         "(github.event_name == 'pull_request' || "
-                         "(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/wip/') && "
+                         "${{ !inputs.notes && "
+                         "github.event_name == 'push' && startsWith(github.ref, 'refs/heads/wip/') && "
                          "!(startsWith(github.ref, 'refs/heads/wip/release-') && "
-                         "startsWith(github.event.head_commit.message, 'release(')))) }}")
+                         "startsWith(github.event.head_commit.message, 'release(')) }}")
         self.assertEqual(changes['outputs']['package'], '${{ steps.detect.outputs.package }}')
 
         # Compile immediately. The required test job waits for both the build and every shard.
@@ -591,9 +589,7 @@ chmod +x "$2"/configure"""
         windows = jobs['windows']
         self.assertEqual(windows['needs'], ['tag', 'changes'])
         self.assertEqual(jobs['linux-package']['needs'], windows['needs'])
-        # A pull request builds the Windows package only when asked.
-        self.assertEqual(jobs['linux-package']['if'].split(' && (github.event.action')[0],
-                         windows['if'].split(" && (github.event_name != 'pull_request'")[0])
+        self.assertEqual(jobs['linux-package']['if'], windows['if'])
         for clause in (
             '!cancelled()',
             "needs.tag.result != 'failure'",
@@ -622,10 +618,9 @@ chmod +x "$2"/configure"""
             main_sha = _git(repo, 'rev-parse', 'HEAD')
             _git(repo, 'update-ref', 'refs/remotes/origin/main', main_sha)
 
-            def run_detect(event_name, pr_base='', push_before='', via_subprocess=False):
+            def run_detect(push_before='', via_subprocess=False):
                 out_file.write_text('', encoding='utf-8')
-                env = dict(os.environ, EVENT_NAME=event_name, PR_BASE=pr_base,
-                           PUSH_BEFORE=push_before, GITHUB_OUTPUT=str(out_file))
+                env = dict(os.environ, PUSH_BEFORE=push_before, GITHUB_OUTPUT=str(out_file))
                 if via_subprocess:
                     res = subprocess.run([sys.executable, '-c', script], cwd=repo,
                                          env=env, capture_output=True, text=True, check=True)
@@ -643,7 +638,7 @@ chmod +x "$2"/configure"""
                 data = dict(line.split('=', 1) for line in out_file.read_text(encoding='utf-8').splitlines() if '=' in line)
                 return data['package'], stdout
 
-            # Code-only PR skips windows (run one case via subprocess to verify script startup too).
+            # Code-only wip push skips windows (run one case via subprocess to verify script startup too).
             _git(repo, 'checkout', '-q', '-b', 'wip/code')
             for rel in ('rust/core/session/src/lib.rs', 'rust/host/src/app.rs',
                         'rust/web/src/App.tsx', 'client/protocol/core/src/lib.rs'):
@@ -653,14 +648,12 @@ chmod +x "$2"/configure"""
             _git(repo, 'add', '-A')
             _git(repo, 'commit', '-q', '-m', 'code only')
             code_sha = _git(repo, 'rev-parse', 'HEAD')
-            self.assertEqual(run_detect('pull_request', pr_base=main_sha, via_subprocess=True)[0], 'false')
-            self.assertEqual(run_detect('push', push_before=main_sha)[0], 'false')
+            self.assertEqual(run_detect(push_before=main_sha, via_subprocess=True)[0], 'false')
             # Brand-new wip branch (all-zero before SHA) falls back to origin/main merge-base.
-            self.assertEqual(run_detect('push', push_before='0' * 40)[0], 'false')
-            # Missing base commit fails safe to building windows.
-            self.assertEqual(run_detect('pull_request', pr_base='deadbeef' * 5)[0], 'true')
+            self.assertEqual(run_detect(push_before='0' * 40)[0], 'false')
 
             # Packaging/driver/setup/service/release/asset/workflow paths all trigger windows.
+            outer_paths = (rw.get('on') or rw[True])['push']['paths']
             for rel in (
                 'rust/setup/src/main.rs',
                 'rust/service/src/main.rs',
@@ -686,10 +679,8 @@ chmod +x "$2"/configure"""
                 'Cargo.lock',
                 'rust-toolchain.toml',
             ):
-                # Every packaging input must also pass the outer push/PR path filter.
-                for event in ('push', 'pull_request'):
-                    outer_paths = (rw.get('on') or rw[True])[event]['paths']
-                    self.assertTrue(ci.triggers(outer_paths, [rel]), f'{event} paths miss packaging input {rel}')
+                # Every packaging input must also pass the outer push path filter.
+                self.assertTrue(ci.triggers(outer_paths, [rel]), f'push paths miss packaging input {rel}')
                 with self.subTest(path=rel):
                     _git(repo, 'checkout', '-q', '-B', 'wip/pkg', code_sha)
                     p = repo / rel
@@ -698,9 +689,8 @@ chmod +x "$2"/configure"""
                     _git(repo, 'add', '-A')
                     _git(repo, 'commit', '-q', '-m', f'touch {rel}')
                     pkg_sha = _git(repo, 'rev-parse', 'HEAD')
-                    self.assertEqual(run_detect('pull_request', pr_base=main_sha)[0], 'true')
-                    self.assertEqual(run_detect('push', push_before=code_sha)[0], 'true')
-                    self.assertEqual(run_detect('push', push_before='0' * 40)[0], 'true')
+                    self.assertEqual(run_detect(push_before=code_sha)[0], 'true')
+                    self.assertEqual(run_detect(push_before='0' * 40)[0], 'true')
                     if rel == 'rust/setup/src/main.rs':
                         # Multi-commit wip/** push: follow-up code-only commit after cancel-in-progress
                         # still diffs against merge-base(origin/main, HEAD), so packaging stays detected.
@@ -708,12 +698,13 @@ chmod +x "$2"/configure"""
                         followup.write_text('// followup code-only edit\n', encoding='utf-8')
                         _git(repo, 'add', '-A')
                         _git(repo, 'commit', '-q', '-m', 'followup code only')
-                        self.assertEqual(run_detect('push', push_before=pkg_sha)[0], 'true')
-                        # Fallback to push_before when origin/main is absent.
+                        self.assertEqual(run_detect(push_before=pkg_sha)[0], 'true')
+                        # Fallback to push_before when origin/main is absent; missing base fails safe.
                         _git(repo, 'update-ref', '-d', 'refs/remotes/origin/main')
-                        self.assertEqual(run_detect('push', push_before=pkg_sha)[0], 'false')
-                        self.assertEqual(run_detect('push', push_before=code_sha)[0], 'true')
-                        self.assertEqual(run_detect('push', push_before='0' * 40)[0], 'true')
+                        self.assertEqual(run_detect(push_before=pkg_sha)[0], 'false')
+                        self.assertEqual(run_detect(push_before=code_sha)[0], 'true')
+                        self.assertEqual(run_detect(push_before='0' * 40)[0], 'true')
+                        self.assertEqual(run_detect(push_before='deadbeef' * 5)[0], 'true')
                         _git(repo, 'update-ref', 'refs/remotes/origin/main', main_sha)
 
     def test_package_only_cuts_get_both_required_main_checks(self):
@@ -724,8 +715,7 @@ chmod +x "$2"/configure"""
     def test_developer_tools_watches_workflows_and_caches_pip(self):
         dt = yaml.safe_load((ci.ROOT / '.github/workflows/developer-tools.yml').read_text(encoding='utf-8'))
         on = dt.get('on') or dt[True]
-        for event in ('push', 'pull_request'):
-            self.assertIn('.github/workflows/*.yml', on[event]['paths'], event)
+        self.assertIn('.github/workflows/*.yml', on['push']['paths'])
         py_step = next(s for s in dt['jobs']['checks']['steps']
                        if str(s.get('uses', '')).startswith('actions/setup-python@'))
         self.assertEqual(py_step['with']['cache'], 'pip')
@@ -734,8 +724,7 @@ chmod +x "$2"/configure"""
     def test_nightjar_macos_outer_triggers_and_large_diff_kosmickrisp_filter(self):
         mac = yaml.safe_load((ci.ROOT / '.github/workflows/nightjar-macos.yml').read_text(encoding='utf-8'))
         on = mac.get('on') or mac[True]
-        for event in ('push', 'pull_request'):
-            self.assertIn('rust/codec-patches/pyrowave/**', on[event]['paths'], event)
+        self.assertIn('rust/codec-patches/pyrowave/**', on['push']['paths'])
         filter_step = next(s for s in mac['jobs']['changes']['steps'] if s.get('id') == 'filter')
         run_script = filter_step['run']
         # Must never pipe `echo "$changed" | grep -Eq` under `set -euo pipefail` (SIGPIPE 141 on >64KB diffs).
@@ -904,7 +893,8 @@ chmod +x "$2"/configure"""
             first_line = next(l for l in first['run'].splitlines() if 'cargo nextest run' in l)
             pq_line = next(l for l in pq['run'].splitlines() if 'cargo nextest run' in l)
             for line in (first_line, pq_line):
-                self.assertIn('--config profile.dev.package.nightjar-desktop-ui.opt-level=1', line, wf_path)
+                # Level 1 saved 20 s of building and doubled the time of the screen tests.
+                self.assertNotIn('nightjar-desktop-ui.opt-level', line, wf_path)
             first_pkgs = pkg_list(first_line)
             pq_pkgs = pkg_list(pq_line)
             self.assertIn('nightjar-webos', first_pkgs, wf_path)
@@ -1426,21 +1416,14 @@ def _filled(text, values):
 
 
 class PullRequestRunners(unittest.TestCase):
-    """What a pull request starts, so that releases and betas find runners free."""
+    """Pull requests start no workflows; main and dispatch runs still run every check."""
 
     PUSH = {'github.event_name': 'push', 'github.ref': 'refs/heads/main', 'github.run_id': '77'}
-    NEW_COMMIT = {'github.event_name': 'pull_request', 'github.event.action': 'synchronize',
-                  'github.ref': 'refs/pull/5/merge', 'github.run_id': '77'}
-    ASKED = dict(NEW_COMMIT, **{'github.event.action': 'labeled', 'github.event.label.name': 'full checks'})
-    OTHER_LABEL = dict(ASKED, **{'github.event.label.name': 'bug'})
+    DISPATCH = {'github.event_name': 'workflow_dispatch', 'github.ref': 'refs/heads/main', 'github.run_id': '77'}
 
     @staticmethod
-    def _workflows(root=ci.ROOT):
-        for path in sorted((root / '.github/workflows').glob('*.yml')):
-            workflow = yaml.safe_load(path.read_text(encoding='utf-8'))
-            events = workflow.get('on', workflow.get(True))
-            if 'pull_request' in events:
-                yield path.stem, events['pull_request'], workflow
+    def _workflow(name, root=ci.ROOT):
+        return yaml.safe_load((root / '.github/workflows' / f'{name}.yml').read_text(encoding='utf-8'))
 
     def _started(self, workflow, event):
         """The jobs this event starts, if every job passes and changed paths ask for all."""
@@ -1459,53 +1442,31 @@ class PullRequestRunners(unittest.TestCase):
                     values[f'needs.{name}.outputs.{output}'] = 'true' if output in ('package', 'kosmickrisp') else ''
         return {name for name, result in results.items() if result == 'success'}
 
-    def test_a_push_to_a_pull_request_starts_linux_only(self):
-        started = {}
-        for name, trigger, workflow in self._workflows():
-            jobs = self._started(workflow, self.NEW_COMMIT)
-            started[name] = jobs
-            for job in jobs:
-                self.assertRegex(_filled(workflow['jobs'][job]['runs-on'], self.NEW_COMMIT), '^ubuntu-', f'{name} {job}')
-        self.assertEqual(started['rust-windows'], {'changes', 'wincheck', 'linux', 'web-lint', 'linux-package'})
-        self.assertEqual(started['developer-tools'], {'gate', 'checks', 'linux', 'decky'})
-        self.assertEqual(started['nightjar-android'], {'gate', 'docs', 'desktop', 'desktop-lint', 'lint', 'unit-tests', 'native'})
-        for name in ('nightjar-macos', 'nightjar-ios', 'nightjar-windows', 'nightjar-windows-arm64', 'macos-host'):
-            self.assertEqual(started[name], set(), name)
+    def test_no_workflow_starts_on_pull_requests(self):
+        checked = 0
+        for folder in ('.github/workflows', 'client/.github/workflows'):
+            for path in sorted((ci.ROOT / folder).glob('*.yml')):
+                checked += 1
+                workflow = yaml.safe_load(path.read_text(encoding='utf-8'))
+                events = workflow.get('on', workflow.get(True))
+                triggers = set(events) if isinstance(events, dict) else ({events} if isinstance(events, str) else set(events))
+                self.assertNotIn('pull_request', triggers, f'{folder}/{path.name}')
+                self.assertNotIn('pull_request_target', triggers, f'{folder}/{path.name}')
+        self.assertGreater(checked, 20)
 
-    def test_the_shared_client_crates_are_tested_once_with_and_without_the_app(self):
-        # protocol/build-android.sh tests them in `build`, which a pull request gets only with the label.
-        for root, name in ((ci.ROOT, 'nightjar-android'), (ci.ROOT / 'client', 'android')):
-            [workflow] = [workflow for stem, _, workflow in self._workflows(root) if stem == name]
-            for event in (self.PUSH, self.NEW_COMMIT, self.ASKED):
-                tested = [job for job in self._started(workflow, event) for step in workflow['jobs'][job]['steps']
-                          if 'protocol/build-android.sh' in step.get('run', '') and _expression(str(step.get('if', 'true')), event)]
-                self.assertEqual(len(tested), 1, f'{name} {event}: {tested}')
-
-    def test_the_label_starts_all_checks_once(self):
-        asked = {}
-        for name, trigger, workflow in self._workflows():
-            types = trigger.get('types', ['opened', 'reopened', 'synchronize'])
-            # A new commit always reaches the workflow, whose run then takes the place of the last one.
-            self.assertIn('synchronize', types, name)
-            if 'labeled' not in types:
-                continue
-            asked[name] = self._started(workflow, self.ASKED)
-            self.assertEqual(self._started(workflow, self.OTHER_LABEL), set(), name)
-            groups = [_filled(workflow['concurrency']['group'], event)
-                      for event in (self.NEW_COMMIT, self.ASKED, self.OTHER_LABEL)]
-            self.assertEqual(groups[0], groups[1], name)
-            self.assertNotEqual(groups[0], groups[2], name)
-            self.assertIs(workflow['concurrency']['cancel-in-progress'], True, name)
-            self.assertLessEqual(self._started(workflow, self.PUSH), asked[name] | {'gate', 'trim-cache'}, name)
-        self.assertIn('build', asked['nightjar-android'])
-        self.assertEqual(set(asked), {'rust-windows', 'developer-tools', 'nightjar-android', 'nightjar-macos', 'nightjar-ios',
-                                      'nightjar-windows', 'nightjar-windows-arm64', 'macos-host'})
-        self.assertLessEqual({'test', 'lint', 'checks', 'windows', 'installed', 'nvidia'}, asked['rust-windows'])
-        self.assertIn('kosmickrisp', asked['nightjar-macos'])
-        self.assertEqual(asked['macos-host'], {'package'})
+    def test_the_shared_client_crates_are_tested_once_with_the_app(self):
+        for root, name, event in ((ci.ROOT, 'nightjar-android', self.PUSH),
+                                  (ci.ROOT / 'client', 'android', self.DISPATCH)):
+            workflow = self._workflow(name, root)
+            tested = [job for job in self._started(workflow, event) for step in workflow['jobs'][job]['steps']
+                      if 'protocol/build-android.sh' in step.get('run', '') and _expression(str(step.get('if', 'true')), event)]
+            self.assertEqual(len(tested), 1, f'{name} {event}: {tested}')
 
     def test_main_still_runs_every_check(self):
-        started = {name: self._started(workflow, self.PUSH) for name, _, workflow in self._workflows()}
+        started = {name: self._started(self._workflow(name), self.PUSH)
+                   for name in ('rust-windows', 'developer-tools', 'nightjar-ios', 'nightjar-macos',
+                                'nightjar-android', 'nightjar-webos', 'nightjar-windows',
+                                'nightjar-windows-arm64', 'macos-host', 'www')}
         self.assertLessEqual({'gate', 'wincheck', 'linux', 'web-lint', 'linux-package', 'test', 'lint', 'checks',
                               'windows', 'installed', 'nvidia'}, started['rust-windows'])
         self.assertEqual(started['developer-tools'], {'gate', 'checks', 'login', 'linux', 'decky'})
@@ -1513,7 +1474,7 @@ class PullRequestRunners(unittest.TestCase):
         self.assertLessEqual({'desktop', 'universal', 'kosmickrisp'}, started['nightjar-macos'])
 
     def test_host_mac_pushes_replace_only_each_other_and_never_sign(self):
-        workflow = yaml.safe_load((ci.ROOT / '.github/workflows/macos-host.yml').read_text(encoding='utf-8'))
+        workflow = self._workflow('macos-host')
         self.assertEqual(workflow[True]['push']['branches'], ['main'])
         for path in ('rust/mac/io/src/lib.rs', 'rust/web/package-lock.json', 'Cargo.toml', 'Cargo.lock',
                      'client/protocol/traverse/src/lib.rs', 'client/protocol/desktop/package-macos.py',
@@ -1528,38 +1489,12 @@ class PullRequestRunners(unittest.TestCase):
         manual = self.PUSH | {'github.event_name': 'workflow_dispatch'}
         self.assertEqual(_filled(group, self.PUSH), _filled(group, self.PUSH | {'github.run_id': '78'}))
         self.assertEqual(len({_filled(group, event) for event in
-                              (self.PUSH, manual, manual | {'github.run_id': '78'}, self.ASKED)}), 4)
+                              (self.PUSH, manual, manual | {'github.run_id': '78'})}), 3)
         package = workflow['jobs']['package']
         self.assertEqual(_filled(package['environment'], self.PUSH), 'macos-host-test')
         for step in package['steps']:
             if 'secrets.' in str(step):
                 self.assertEqual(step['if'], 'inputs.release')
-
-    def test_long_jobs_of_pull_requests_share_a_few_runners(self):
-        lanes = set()
-        for name, _, workflow in self._workflows():
-            for job_name, job in workflow['jobs'].items():
-                mac = re.search('macos|xcode|matrix.runner', str(job['runs-on'])) if 'runs-on' in job else None
-                if 'concurrency' not in job:
-                    self.assertFalse(mac, f'{name} {job_name} may take every Mac')
-                    continue
-                values = {'matrix.shard': 3, 'matrix.runner': 'macos-26'}
-                lane = _filled(job['concurrency']['group'], dict(self.NEW_COMMIT, **values))
-                lanes.add(lane)
-                self.assertRegex(lane, '^pull-request-', f'{name} {job_name}')
-                # The next one waits for its turn, and nothing but a pull request ever waits here.
-                self.assertEqual(job['concurrency']['queue'], 'max', f'{name} {job_name}')
-                self.assertRegex(_filled(job['concurrency']['group'], dict(self.PUSH, **values)), '^77-', f'{name} {job_name}')
-        self.assertEqual(lanes, {'pull-request-host', 'pull-request-desktop-test', 'pull-request-desktop-lint',
-                                 'pull-request-app-build', 'pull-request-app-lint', 'pull-request-tests-2',
-                                 'pull-request-ios', 'pull-request-macos'})
-
-    def test_a_pull_request_of_nightjars_mirror_takes_no_mac_and_builds_no_app(self):
-        for name, _, workflow in self._workflows(ci.ROOT / 'client'):
-            self.assertNotIn('build', self._started(workflow, self.NEW_COMMIT), name)
-            for job_name, job in workflow['jobs'].items():
-                self.assertRegex(job['runs-on'], '^ubuntu-', f'{name} {job_name}')
-            self.assertIn("github.event_name == 'pull_request' && github.ref", workflow['concurrency']['group'], name)
 
 
 def _needs(job):
@@ -1595,22 +1530,18 @@ class ForkWorkflows(unittest.TestCase):
         workflow = yaml.safe_load((root / '.github/workflows' / f'{name}.yml').read_text(encoding='utf-8'))
         return workflow.get('on', workflow.get(True)), workflow['jobs']
 
-    def test_a_fork_pr_checks_shared_code_in_either_repository(self):
-        for client, names in ((False, ('rust-windows', 'developer-tools', 'nightjar-android',
-                                       'nightjar-windows', 'nightjar-windows-arm64',
-                                       'nightjar-webos', 'nightjar-macos', 'nightjar-ios')),
-                              (True, ('android',))):
-            source = ('' if client else 'client/') + 'protocol/core/src/lib.rs'
-            for name in names:
-                with self.subTest(workflow=name):
-                    events, _ = self._workflow(name, client=client)
-                    self.assertNotIn('pull_request_target', events)
-                    self.assertIn('pull_request', events)
-                    pr = events['pull_request']
-                    self.assertTrue(ci.triggers(pr.get('branches'), ['main']))
-                    self.assertFalse(ci.triggers(pr.get('branches-ignore', []), ['main']))
-                    self.assertTrue(ci.triggers(pr.get('paths'), [source]))
-                    self.assertFalse(ci.triggers(pr.get('paths-ignore', []), [source]))
+    def test_main_pushes_check_shared_code_and_no_workflow_triggers_on_pull_requests(self):
+        source = 'client/protocol/core/src/lib.rs'
+        for name in ('rust-windows', 'developer-tools', 'nightjar-android',
+                     'nightjar-windows', 'nightjar-windows-arm64',
+                     'nightjar-webos', 'nightjar-macos', 'nightjar-ios'):
+            with self.subTest(workflow=name):
+                events, _ = self._workflow(name)
+                self.assertNotIn('pull_request_target', events)
+                self.assertNotIn('pull_request', events)
+                push = events['push']
+                self.assertTrue(ci.triggers(push.get('branches'), ['main']))
+                self.assertTrue(ci.triggers(push.get('paths'), [source]))
 
     def test_host_signing_and_publication_require_a_release_run(self):
         events, jobs = self._workflow('rust-windows')
@@ -1623,13 +1554,13 @@ class ForkWorkflows(unittest.TestCase):
         signing, _ = self._workflow('signing-check')
         self.assertEqual(set(signing), {'workflow_dispatch'})
 
-    def test_nightjar_pr_builds_debug_and_only_dispatch_can_request_a_prerelease(self):
+    def test_nightjar_mirror_android_only_runs_on_dispatch_and_can_request_a_prerelease(self):
         events, jobs = self._workflow('android', client=True)
-        self.assertEqual(set(events), {'pull_request', 'workflow_dispatch'})
+        self.assertEqual(set(events), {'workflow_dispatch'})
         self.assertEqual(events['workflow_dispatch']['inputs']['prerelease_tag']['default'], '')
         steps = {step.get('name'): step for step in jobs['build']['steps']}
-        self.assertEqual(steps['Build single-ABI debug APK']['if'], "github.event_name != 'workflow_dispatch'")
-        self.assertEqual(steps['Build debug and release APKs']['if'], "github.event_name == 'workflow_dispatch'")
+        self.assertIn('Build debug and release APKs', steps)
+        self.assertNotIn('Build single-ABI debug APK', steps)
         self.assertEqual(steps['Publish pre-release']['if'], 'inputs.prerelease_tag')
 
     def test_nightjar_release_and_signing_take_only_version_tags_or_dispatch(self):
@@ -2550,7 +2481,7 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
         package = next(s for s in steps if s.get('name') == 'Build and package Rust')
         self.assertIn("-ValidationBuild:($env:VALIDATION_ONLY -eq 'true')", package['run'])
         self.assertEqual(package['env']['VALIDATION_ONLY'],
-                         "${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/wip/') || "
+                         "${{ startsWith(github.ref, 'refs/heads/wip/') || "
                          "(github.event_name == 'workflow_dispatch' && !inputs.publish && "
                          "github.ref_type != 'tag' && github.ref != 'refs/heads/main') }}")
         self.assertNotIn('CARGO_PROFILE_RELEASE_CODEGEN_UNITS', jobs['windows']['env'])
@@ -2820,8 +2751,7 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
             gate = jobs.pop('gate')
             self.assertEqual(gate['steps'][-1]['uses'], './.github/actions/already-green', name)
             for job, spec in jobs.items():
-                asked = " && (github.event_name != 'pull_request' || github.event.label.name == 'full checks')"
-                self.assertEqual((spec['needs'], spec['if'].removesuffix(asked)),
+                self.assertEqual((spec['needs'], spec['if']),
                                  ('gate', "needs.gate.outputs.green != 'true'"), f'{name} {job}')
 
     @unittest.skipUnless(os.name == 'posix' and shutil.which('jq'), 'runs the action with bash and jq')

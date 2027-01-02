@@ -107,6 +107,7 @@ struct Binding {
     endpoint: Box<dyn Endpoint>,
     application: Option<u64>,
     pen_active: bool,
+    whole_desktop: bool,
 }
 
 // Exactly three handles per binding. None may outlive the authority of the
@@ -464,7 +465,8 @@ impl<S: WindowSource> Feed<S> {
         let (channel, invite) = issue(id)?;
         let source = self.source.as_mut().ok_or(Error::Stale)?;
         let application = source.application_id();
-        let result = source.open_input().and_then(|endpoint| {
+        let whole_desktop = host.whole_desktop_input(&receiver.attachment);
+        let result = source.open_input_for(whole_desktop).and_then(|endpoint| {
             source.recheck()?;
             Ok(endpoint)
         });
@@ -476,6 +478,7 @@ impl<S: WindowSource> Feed<S> {
         self.after_input(host, receiver, isolated)?;
         let Some(endpoint) = endpoint else {
             // The program is busy, or its window can't take input. The picture goes on.
+            host.note_desktop_refusal(&receiver.attachment);
             tracing::info!("a window of Work takes no keyboard right now");
             return Err(Error::Unavailable);
         };
@@ -487,6 +490,7 @@ impl<S: WindowSource> Feed<S> {
                 endpoint,
                 application,
                 pen_active: false,
+                whole_desktop,
             })),
             release_failed: AtomicBool::new(false),
         });
@@ -567,7 +571,20 @@ impl<S: WindowSource> Feed<S> {
                 .map_err(|_| ProviderError::Unavailable)
                 .and_then(|mut guard| {
                     let bound = guard.as_mut().ok_or(ProviderError::Unavailable)?;
+                    if bound.whole_desktop && !host.whole_desktop_input(&receiver.attachment) {
+                        return Ok(false);
+                    }
                     let sent = bound.endpoint.deliver(event)?;
+                    if !bound.whole_desktop
+                        && matches!(event, Event::Button { down: true, .. })
+                        && (!sent
+                            || bound
+                                .endpoint
+                                .stopped_by()
+                                .is_some_and(InputStop::is_beside))
+                    {
+                        host.note_desktop_refusal(&receiver.attachment);
+                    }
                     if sent && let Event::Pen { buttons, flags, .. } = event {
                         bound.pen_active = pen_is_active(buttons, flags);
                     }
@@ -700,6 +717,9 @@ mod tests {
         }
         fn open_input(&mut self) -> Result<Option<Box<dyn Endpoint>>, ProviderError> {
             Ok(Some(Box::new(TestEndpoint(self.state.clone()))))
+        }
+        fn open_input_for(&mut self, _: bool) -> Result<Option<Box<dyn Endpoint>>, ProviderError> {
+            self.open_input()
         }
         fn acquire(&mut self) -> Result<Option<(Instant, Self::Image)>, ProviderError> {
             let n = self.frames.fetch_add(1, Ordering::SeqCst) as u64 + 1;
@@ -880,8 +900,10 @@ mod tests {
         assert!((2..=3).contains(&checks), "{checks}");
     }
 
-    #[test]
-    fn a_key_stops_with_its_grant_while_the_last_check_is_still_good() {
+    fn paired_input(
+        desktop: bool,
+        test: impl FnOnce(PenRig, &(dyn Fn(bool) + Sync), &dyn Fn() -> bool),
+    ) {
         use crate::workstation::access::{AccessStore, Grant, Update};
         let root = tempfile::tempdir().unwrap();
         let store = AccessStore::new(root.path());
@@ -900,7 +922,11 @@ mod tests {
             let change = Update::Grant {
                 expected_revision: now.revision,
                 id,
-                grant: Grant { control, ..grant },
+                grant: Grant {
+                    control,
+                    whole_desktop: control && desktop,
+                    ..grant
+                },
             };
             store.update(clients, change).unwrap();
         };
@@ -911,42 +937,110 @@ mod tests {
                 .unwrap()
         };
         let device = DeviceSession::new("dev-a", true, true);
-        let mut rig = setup_feed_with(true, |coord, pres| {
+        let rig = setup_feed_with(true, |coord, pres| {
             let start = coord
                 .begin_paired_start(device.clone(), access(), pres, LockPolicy::DisconnectOnLock)
                 .unwrap();
             let current = || Some((device.clone(), access()));
             let live = coord.complete_paired_start(start, None, current);
-            live.unwrap().attachment
-        });
-        let granted = access().watch_grant();
-        assert!(granted());
-        rig.coord.keep_isolation_watched().unwrap();
-        rig.coord.recent_isolation().unwrap();
-        let lately = rig.coord.lately_isolated();
-        let mut press = |down| {
-            let packet = rig.client.seal(1, Event::Key { code: 4, down }).unwrap();
-            rig.feed
-                .dispatch_input(&mut rig.coord, &rig.receiver, rig.link, &packet)
-        };
-        assert_eq!(press(true), Ok(Outcome::Delivered));
-
-        // Revocation takes effect before the console finishes syncing the journal to disk.
-        // Check the stream at that moment, while the last isolation check is still fresh.
-        std::thread::scope(|scope| {
-            let saving = scope.spawn(|| save(false));
-            while granted() && !saving.is_finished() {
-                std::thread::yield_now();
+            let owner = live.unwrap().attachment;
+            if desktop {
+                coord.set_desktop_presentation_verified(true);
+                coord
+                    .switch_presentation(
+                        &owner,
+                        crate::workstation::PresentationTarget::Desktop,
+                        None,
+                    )
+                    .unwrap();
             }
-            assert!(!granted());
-            assert!(lately(), "the last check is good");
-            assert!(press(false).is_err());
+            owner
         });
-        let state = rig.state.lock().unwrap();
-        assert_eq!(state.delivered.len(), 1);
-        assert_eq!(state.closes, 1, "the held key is let go");
-        drop(state);
-        assert_eq!(rig.coord.phase(), CoordinatorPhase::Detached);
+        let current = access().watch_grant();
+        test(rig, &save, &current);
+    }
+
+    #[test]
+    fn whole_desktop_rechecks_the_right_before_every_drag_event_and_closes_the_route() {
+        for loss in ["isolation", "withdrawal", "apps"] {
+            paired_input(true, |mut rig, save, _| {
+                let owner = rig.receiver.attachment.clone();
+                assert!(rig.coord.whole_desktop_input(&owner));
+                let packet = rig
+                    .client
+                    .seal(
+                        1,
+                        Event::Button {
+                            x: 2,
+                            y: 3,
+                            button: 1,
+                            down: true,
+                        },
+                    )
+                    .unwrap();
+                assert_eq!(
+                    rig.feed
+                        .dispatch_input(&mut rig.coord, &rig.receiver, rig.link, &packet),
+                    Ok(Outcome::Delivered)
+                );
+                match loss {
+                    "isolation" => rig.coord.set_desktop_presentation_verified(false),
+                    "withdrawal" => save(false),
+                    _ => {
+                        rig.coord
+                            .switch_presentation(
+                                &owner,
+                                crate::workstation::PresentationTarget::Apps,
+                                None,
+                            )
+                            .unwrap();
+                    }
+                }
+                let packet = rig.client.seal(1, Event::Move { x: 3, y: 4 }).unwrap();
+                assert_ne!(
+                    rig.feed
+                        .dispatch_input(&mut rig.coord, &rig.receiver, rig.link, &packet),
+                    Ok(Outcome::Delivered),
+                    "{loss}"
+                );
+                let state = rig.state.lock().unwrap();
+                assert_eq!(state.delivered.len(), 1, "{loss}");
+                assert_eq!(state.closes, 1, "{loss}");
+            });
+        }
+    }
+
+    #[test]
+    fn a_key_stops_with_its_grant_while_the_last_check_is_still_good() {
+        paired_input(false, |mut rig, save, granted| {
+            assert!(granted());
+            rig.coord.keep_isolation_watched().unwrap();
+            rig.coord.recent_isolation().unwrap();
+            let lately = rig.coord.lately_isolated();
+            let mut press = |down| {
+                let packet = rig.client.seal(1, Event::Key { code: 4, down }).unwrap();
+                rig.feed
+                    .dispatch_input(&mut rig.coord, &rig.receiver, rig.link, &packet)
+            };
+            assert_eq!(press(true), Ok(Outcome::Delivered));
+
+            // Revocation takes effect before the console finishes syncing the journal to disk.
+            // Check the stream at that moment, while the last isolation check is still fresh.
+            std::thread::scope(|scope| {
+                let saving = scope.spawn(|| save(false));
+                while granted() && !saving.is_finished() {
+                    std::thread::yield_now();
+                }
+                assert!(!granted());
+                assert!(lately(), "the last check is good");
+                assert!(press(false).is_err());
+            });
+            let state = rig.state.lock().unwrap();
+            assert_eq!(state.delivered.len(), 1);
+            assert_eq!(state.closes, 1, "the held key is let go");
+            drop(state);
+            assert_eq!(rig.coord.phase(), CoordinatorPhase::Detached);
+        });
     }
 
     #[test]

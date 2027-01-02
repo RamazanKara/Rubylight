@@ -4,6 +4,7 @@
   import Button from '../Button.svelte';
   import RemoveButton from '../RemoveButton.svelte';
   import Switch from './Switch.svelte';
+  import VoiceApps from './VoiceApps.svelte';
   import type { ConfigValue, PrepCommand } from '../../lib/api';
   import type { Setting } from '../../lib/settings-types';
   import { keepRowFocus } from '../../lib/design/focus';
@@ -52,7 +53,9 @@
   }
 </script>
 
-{#if control.kind === 'list'}
+{#if setting.key === 'voice_chat_apps'}
+  <VoiceApps {id} defaults={toList(setting.default)} {items} {label} {onchange} {describedby} />
+{:else if control.kind === 'list'}
   <div class="setting-rows" {id} bind:this={rowsElement} {@attach keepRowFocus}>
     {#each items as item, index}
       <div class="item" data-row>

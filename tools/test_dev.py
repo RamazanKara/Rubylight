@@ -730,6 +730,12 @@ class EnvironmentAndNextest(unittest.TestCase):
         self.assertEqual(run_mock.call_args.kwargs['env']['SCCACHE_CACHE_SIZE'], '120G')
         self.assertEqual(run_mock.call_args.kwargs['env']['SCCACHE_IDLE_TIMEOUT'], '600')
 
+        for stale in ('40G', '20G', '512M', 'bogus'):
+            with self.subTest(stale=stale), mock.patch.object(dev.sys, 'platform', 'linux'), \
+                    mock.patch.object(dev.subprocess, 'run') as run_mock:
+                dev._ensure_sccache_server('/usr/bin/sccache', {'SCCACHE_CACHE_SIZE': stale})
+            self.assertEqual(run_mock.call_args.kwargs['env']['SCCACHE_CACHE_SIZE'], '80G')
+
         with mock.patch.object(dev.sys, 'platform', 'darwin'), \
                 mock.patch.object(dev.subprocess, 'run') as run_mock:
             dev._ensure_sccache_server('/opt/homebrew/bin/sccache', {})
@@ -2361,6 +2367,32 @@ class LinuxTier0(unittest.TestCase):
         tok, _ = checks('client/design/tokens.json', platform='linux')
         self.assertIn('generated-docs', tok)
         self.assertIn('client/protocol/desktop-ui/src/ui/design_tokens.rs', tok['generated-docs'].items)
+
+    def test_client_scripts_python_uses_jsonschema_venv_when_system_lacks_it(self):
+        with tempfile.TemporaryDirectory() as td:
+            cache = pathlib.Path(td)
+            sub = pathlib.Path('Scripts/python.exe') if os.name == 'nt' else pathlib.Path('bin/python3')
+            venv_py = cache / 'claude-tmp' / 'js-venv' / sub
+            venv_py.parent.mkdir(parents=True)
+            venv_py.write_text('', encoding='utf-8')
+
+            with mock.patch.object(dev, 'preferred_python', return_value='/usr/bin/python3'), \
+                    mock.patch.object(dev.build_lock, '_user_cache_dir', return_value=cache), \
+                    mock.patch.object(dev.pathlib.Path, 'home', return_value=cache / 'home'), \
+                    mock.patch.object(dev, '_python_has_module', side_effect=lambda py, mod, env=None: py == str(venv_py)):
+                self.assertEqual(dev.client_scripts_python({}), str(venv_py))
+
+            # System Python already having jsonschema is kept as-is.
+            with mock.patch.object(dev, 'preferred_python', return_value='/usr/bin/python3'), \
+                    mock.patch.object(dev, '_python_has_module', return_value=True):
+                self.assertEqual(dev.client_scripts_python({}), '/usr/bin/python3')
+
+            # Missing venv falls back cleanly to the default Python.
+            with mock.patch.object(dev, 'preferred_python', return_value='/usr/bin/python3'), \
+                    mock.patch.object(dev.build_lock, '_user_cache_dir', return_value=cache / 'empty'), \
+                    mock.patch.object(dev.pathlib.Path, 'home', return_value=cache / 'home'), \
+                    mock.patch.object(dev, '_python_has_module', return_value=False):
+                self.assertEqual(dev.client_scripts_python({}), '/usr/bin/python3')
 
 
 if __name__ == '__main__':

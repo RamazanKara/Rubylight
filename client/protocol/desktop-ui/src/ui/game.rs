@@ -26,6 +26,7 @@ enum RowAct {
     Store(u32),
     Igdb(nightjar_policy::game_info::job::Game),
     Settings(nightjar_policy::http::App),
+    GameProfile(nightjar_policy::http::App),
     QuitOnLeave {
         uuid: String,
         id: i32,
@@ -100,6 +101,9 @@ impl GameRow {
         }
     }
 }
+
+/// The focus key of Quit game beside a round Play.
+pub(super) const QUIT: &str = "game-quit";
 
 /// Under this width the two columns stand under each other.
 const COLUMNS_FROM: f32 = 680.0;
@@ -204,6 +208,11 @@ impl Launcher {
         let picture = self.stage_picture(ui, view, host, app_id, &game.title, Some(game), commands);
         let monitor = self.monitor_pill(ui, host, game, &state);
         let monitor = monitor.as_ref();
+        let target = GameTarget::Library {
+            app: app_id,
+            favourite: false,
+        };
+        let quit = self.end_game_prompt(host, target);
         let placed = Stage {
             id: Id::unique("game-stage"),
             game: Id::unique(("stage", host_id, app_id)),
@@ -221,11 +230,26 @@ impl Launcher {
                 game: true,
                 cover: 1.0,
                 dock: false,
+                bar: 0.0,
                 details: view.hosts.facts(&facts_key),
+                choice: 0.0,
+                between: 0.0,
+                one_row: false,
                 fit: &|ui, offer| {
-                    let problem = problem.is_some();
-                    self.game_buttons(ui, host, source, game, &state, problem, monitor, offer)
-                        .1
+                    // Decide whether the icons wrap with room for Quit, so Play stays
+                    // put when the game starts or ends. Only draw the actions available now.
+                    self.game_buttons(
+                        ui,
+                        host,
+                        source,
+                        game,
+                        &state,
+                        problem.is_some(),
+                        monitor,
+                        offer.round,
+                        offer,
+                    )
+                    .1
                 },
             },
         );
@@ -241,6 +265,7 @@ impl Launcher {
             &state,
             problem.is_some(),
             monitor,
+            quit,
             &placed,
             commands,
         );
@@ -432,8 +457,9 @@ impl Launcher {
     }
 
     /// Resume or Play, or what the PC needs first, then the monitor it starts on where there is a
-    /// choice, Favourite and Options. Where there is no room for their words these are icons, and on
-    /// a phone they go under a main button that needs the width.
+    /// choice, Favourite and Options, and beside a round Play Quit game while it runs. Where there is
+    /// no room for their words these are icons, and on a phone they go under a main button that needs
+    /// the width.
     #[allow(clippy::too_many_arguments)]
     fn game_actions(
         &mut self,
@@ -444,6 +470,7 @@ impl Launcher {
         state: &PlayState,
         problem: bool,
         monitor: Option<&monitor::Pill>,
+        quit: Option<Dialog>,
         placed: &Placed,
         commands: &mut Vec<Command>,
     ) {
@@ -461,8 +488,11 @@ impl Launcher {
             favourite: false,
         };
         let offer = placed.offer();
-        let (main, fit, way, retry_word) =
-            self.game_buttons(ui, host, source, game, state, problem, monitor, offer);
+        let quit = quit.filter(|_| offer.round);
+        let quits = quit.is_some();
+        let (main, fit, way, retry_word) = self.game_buttons(
+            ui, host, source, game, state, problem, monitor, quits, offer,
+        );
         let (worded, star_word, options_word) = way.words();
         let retry = quiet(Icon::Refresh, retry_word, tr("Try again"), placed);
         let (play_rect, rest) = placed.buttons(&fit);
@@ -473,9 +503,14 @@ impl Launcher {
             ui,
             play_rect,
             Id::unique("game-play"),
-            main.stage_face(ui, placed, play_rect),
+            main.stage_face(placed, play_rect),
             main.enabled,
         );
+        // A game that ended takes Quit game along: the focus goes to Play.
+        let wanted = self.restore_key.as_ref().or(self.focused_key.as_ref());
+        if !quits && matches!(self.dialog, Dialog::None) && wanted.is_some_and(|key| key == QUIT) {
+            self.restore_key = Some("play".into());
+        }
         if !main.enabled && self.restore_key.as_deref() == Some("play") {
             self.restore_key = None;
             self.focus_screen = true;
@@ -500,12 +535,26 @@ impl Launcher {
         {
             self.open_menu(options(), anchor, "play".into());
         }
+        // Beside a round Play a button says its name under it, not in a hint.
+        let named = placed.round.is_some();
+        let mut said = (play_rect, main.label.to_owned());
+        let mut name = |r: Response, words: &str, hint: bool| {
+            if named && safe_area::is_at(&r) {
+                said = (r.rect, words.to_owned());
+            }
+            if hint && !named {
+                r.on_hover_text(words)
+            } else {
+                r
+            }
+        };
         // With Play off, the first button that does something takes the focus: the D-pad has somewhere to
         // start.
         let mut first = !main.enabled;
         if problem {
             let rect = place();
             let r = button_in(ui, rect, Id::unique("game-retry"), retry, true);
+            let r = name(r, tr("Try again"), false);
             self.focus_item(&r, "game-retry", std::mem::take(&mut first));
             if r.clicked() {
                 commands.push(Command::ReadAppsAgain(host.id));
@@ -515,8 +564,8 @@ impl Launcher {
             let words = if worded { pill.words.as_str() } else { "" };
             let face = quiet(Icon::Monitor, words, &pill.said, placed);
             let rect = place();
-            let r = button_in(ui, rect, Id::unique("game-monitor"), face, true)
-                .on_hover_text(&pill.said);
+            let r = button_in(ui, rect, Id::unique("game-monitor"), face, true);
+            let r = name(r, &pill.said, true);
             self.focus_item(&r, "monitor", std::mem::take(&mut first));
             if r.clicked() {
                 let menu = Dialog::MonitorMenu {
@@ -528,8 +577,8 @@ impl Launcher {
             }
         }
         let face = quiet(star_icon, star_word, star_said, placed);
-        let r = button_in(ui, place(), Id::unique("game-star"), face, star.is_some())
-            .on_hover_text(star_said);
+        let r = button_in(ui, place(), Id::unique("game-star"), face, star.is_some());
+        let r = name(r, star_said, true);
         self.focus_item(
             &r,
             "favourite",
@@ -546,10 +595,25 @@ impl Launcher {
         let face = quiet(Icon::Sliders, options_word, tr("Options"), placed);
         let rect = place();
         let r = button_in(ui, rect, Id::unique("game-options"), face, true);
+        let r = name(r, tr("Options"), false);
         self.focus_item(&r, "options", std::mem::take(&mut first));
         if r.clicked() {
             self.open_menu(options(), Anchor::Below(rect), "options".into());
         }
+        if let Some(asks) = quit {
+            let face = Face::new(Some(Icon::Power), "", Tone::Danger, Size::STAGE)
+                .said(tr("Quit game"))
+                .on_art(placed.over_art);
+            let r = button_in(ui, place(), Id::unique(QUIT), face, true);
+            let r = name(r, tr("Quit game"), true);
+            self.focus_item(&r, QUIT, false);
+            if r.clicked() {
+                self.focused_key = Some(QUIT.into());
+                self.dialog = asks;
+                self.focus_dialog = true;
+            }
+        }
+        placed.say(ui, said.0, &said.1);
         if fit.under.is_some() {
             ui.advance_cursor_after_rect(play_rect.union(last));
         }
@@ -587,6 +651,7 @@ impl Launcher {
         state: &PlayState,
         problem: bool,
         monitor: Option<&monitor::Pill>,
+        quits: bool,
         offer: Offer,
     ) -> (MainAction, Fit, Way, &'static str) {
         let (gap, height) = (action_gap(), Size::STAGE.height);
@@ -663,6 +728,9 @@ impl Launcher {
         };
         if let Some(retry) = retry {
             rest.insert(0, if below > 0 { share } else { retry });
+        }
+        if quits && offer.round {
+            rest.push(height);
         }
         let fit = Fit {
             main: main_w,

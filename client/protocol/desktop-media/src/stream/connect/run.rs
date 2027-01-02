@@ -176,6 +176,11 @@ pub(crate) fn connect(
     let settings = &plan.settings;
     let role = plan.role();
     let (width, height, fps, _) = stream_mode(settings, plan.display);
+    if plan.info.access_ended() {
+        return Err(tr(nightjar_desktop_config::failure_text::ACCESS_ENDED)
+            .to_owned()
+            .into());
+    }
     if plan.record.server_certificate.is_none() {
         return Err(not_paired_text().into());
     }
@@ -210,6 +215,14 @@ pub(crate) fn connect(
         &settings.emulated_controller,
         plan.info.capabilities.has(Feature::GamepadOverride),
     );
+    let in_steam = crate::gamepad::launched_in_steam();
+    let running_game = settings.steam_game_layout && in_steam && role == AppRole::Stream;
+    if settings.steam_game_layout || in_steam {
+        eprintln!(
+            "nightjar: Steam layout: enabled={}, launched by Steam={in_steam}, role={role:?}, asked PC for running game={running_game}",
+            settings.steam_game_layout
+        );
+    }
     let mut request = LaunchRequest {
         app_id: plan.app.id,
         app_uuid: plan.app.uuid.clone(),
@@ -256,7 +269,7 @@ pub(crate) fn connect(
         launch_curtain: plan.audio_only.is_none() && !crate::second_screen::this_process(),
         party_audio: role == AppRole::Stream && plan.info.capabilities.party_audio_control(),
         motion_cover: settings.motion_cover,
-        running_game: settings.steam_game_layout && crate::gamepad::launched_in_steam(),
+        running_game,
         headphone_surround: spatial_sound.plan.headphone_surround,
         ..Default::default()
     };
@@ -1106,8 +1119,10 @@ pub(crate) fn connect(
         && session.outcome().host_pen_barrel_roll;
     session.input(|q| q.set_pen_barrel_roll(pen_barrel_roll));
     let controller_identity = plan.info.capabilities.has(Feature::ControllerIdentity);
+    let replaces = plan.info.capabilities.has(Feature::ControllerPreparation);
     session.input(|q| {
         q.set_controller_identity(controller_identity);
+        q.set_replaces_controllers(replaces);
         q.set_gyro_button(settings.gyro_button);
     });
     if role == AppRole::Stream

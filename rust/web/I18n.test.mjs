@@ -158,6 +158,26 @@ test('a percentage stands as the language writes it', () => {
   }
 });
 
+test('names in one sentence are joined as the language does it', async () => {
+  const { extraGrantSummary } = await server.ssrLoadModule('/src/lib/workstations.ts');
+  const { COUCH_OPEN_WITH_OPTIONS } = await server.ssrLoadModule('/src/components/devices/device.ts');
+  const grant = { view: true, control: true, clipboard_read: true, files_read: true };
+  inEnglish();
+  assert.match(extraGrantSummary(grant), /^\S.* and \S/);
+  assert.ok(COUCH_OPEN_WITH_OPTIONS.some(({ label }) => label.includes(' and ')));
+  try {
+    for (const [language, joined] of [['de', 'A, B und C'], ['fr', 'A, B et C'], ['ja', 'A、B、C'], ['pt-BR', 'A, B e C']]) {
+      i18n.useLanguage(language, say('x', 'x'));
+      assert.equal(i18n.joinNames(['A', 'B', 'C']), joined);
+    }
+    i18n.useLanguage('de', say('x', 'x'));
+    assert.match(extraGrantSummary(grant), / und /);
+    assert.doesNotMatch(extraGrantSummary(grant), / and /);
+  } finally {
+    inEnglish();
+  }
+});
+
 test('the plural form comes from the language, not from English', () => {
   i18n.useLanguage('ru', say('{n} game || {n} games', { one: '{n} игра', few: '{n} игры', many: '{n} игр', other: '{n} игры' }));
   try {
@@ -352,6 +372,16 @@ test('no percent sign stands alone at the start of a line', () => {
     const texts = Object.values(readLocale(language));
     const loose = texts.flatMap((text) => (typeof text === 'string' ? [text] : Object.values(text))).filter((text) => /[\d}] %(?!\{)/.test(text));
     assert.deepEqual(loose, [], language);
+  }
+});
+
+test('a refused desktop approval tells the owner how long to wait', () => {
+  const error = 'The PC declined. Wait 60 seconds before asking again.';
+  try {
+    i18n.useLanguage('de', languageFile('de', [], 'console'));
+    assert.match(i18n.hostWords({ error }).error, /60 Sekunden/);
+  } finally {
+    inEnglish();
   }
 });
 

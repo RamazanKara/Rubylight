@@ -1463,7 +1463,10 @@
     "curtain_warning": "Neúplné zakrytí. Obrazovka počítače může být vidět.",
     "curtain_unknown": "Zakrytí nepotvrzeno",
     "curtain_dismiss": "Odkrýt obrazovku",
-    "curtain_end": "Zavřete stream a obrazovka se odkryje."
+    "curtain_end": "Zavřete stream a obrazovka se odkryje.",
+    "assistant_control": "Ovládá obrazovku",
+    "assistant_measurements": "Čte naměřené údaje",
+    "assistant_end": "Ukončit"
   },
   "support": {
     "bundle_desc": "Balíček podpory obsahuje protokoly a diagnostiku hostitele pro řešení problémů; adresy, jména uživatelů a zařízení a názvy her jsou nahrazeny značkami.",
@@ -1534,5 +1537,10 @@
     "source": "Změřeno tímto počítačem z hlášení zařízení. Nic se nikam neodeslalo.",
     "promise": "Změna od příštího streamu omezí datový tok. Zařízení: {device}. Po několika dalších večerech Rubylight ověří, zda pomohla."
   },
-  "mcp_troubleshooting_enabled": "Povolit asistentovi AI hledat problémy se streamem"
+  "mcp_troubleshooting_enabled": "Povolit asistentovi AI hledat problémy se streamem",
+  "work_password": {
+    "title": "Windows potřebuje vaše heslo",
+    "text": "Rubylight otevírá na tomto počítači druhou plochu. Windows se na heslo zeptá ve vlastním okně.",
+    "button": "Zadat heslo"
+  }
 }

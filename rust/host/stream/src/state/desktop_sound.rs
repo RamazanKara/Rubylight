@@ -42,12 +42,24 @@ pub(crate) struct DesktopSound {
     told: bool,
     /// Watches the PC's own keyboard and mouse while the speakers are idle.
     person: Option<Person>,
+    // The sample can itself be unavailable, as for a display lease.
+    pub(super) slept: Option<Option<Duration>>,
+    retry_at: Option<Instant>,
 }
 
 struct Person {
     used: Arc<AtomicBool>,
-    /// None where the PC cannot be watched, which is not tried again.
-    watching: Option<Box<dyn Watching>>,
+    watching: Box<dyn Watching>,
+}
+
+impl super::Host {
+    /// Capture sleep at retention, before sleep itself can disconnect the stream.
+    pub(crate) fn audio_stream_started(&self) {
+        if cfg!(windows) {
+            let slept = self.lost_connections.slept();
+            self.desktop_sound.lock().unwrap().slept = Some(slept);
+        }
+    }
 }
 
 impl DesktopSound {
@@ -56,31 +68,54 @@ impl DesktopSound {
         self.next_look.is_none_or(|at| now >= at)
     }
 
-    /// Whether somebody used the PC itself since the watch began, which is when the last
-    /// stream left the speakers. Without a watch nobody did.
-    pub(super) fn person(&mut self, pc: &dyn Pc) -> bool {
-        self.person
-            .get_or_insert_with(|| {
-                let used = Arc::new(AtomicBool::new(false));
-                let watching = pc
-                    .watch(used.clone())
-                    .inspect_err(|error| {
-                        tracing::warn!(
-                            "the PC's own keyboard and mouse cannot be watched: {error:#}"
-                        )
-                    })
-                    .ok();
-                Person { used, watching }
-            })
-            .used
-            .load(Ordering::Acquire)
+    /// The last stream left. As with a kept display, sleep or a locked
+    /// desktop ends the wait even if a game still has its sound open.
+    pub(super) fn release_reason(&mut self, pc: &dyn Pc, now: Instant) -> Option<&'static str> {
+        if cfg!(windows) {
+            if pc.locked() != Some(false) {
+                return Some("Windows is locked or its lock state is unavailable");
+            }
+            let now_slept = pc.slept();
+            let (Some(before), Some(slept)) = (*self.slept.get_or_insert(now_slept), now_slept)
+            else {
+                return Some("Windows does not say whether the PC slept");
+            };
+            if slept.saturating_sub(before) > Duration::from_secs(1) {
+                return Some("the PC slept");
+            }
+        }
+        if let Some(person) = &self.person {
+            if person.used.load(Ordering::Acquire) {
+                return Some("somebody uses the PC");
+            }
+            return (cfg!(windows) && !person.watching.sees()).then_some("the input watch stopped");
+        }
+        if self.retry_at.is_some_and(|at| now < at || !cfg!(windows)) {
+            return None;
+        }
+        let used = Arc::new(AtomicBool::new(false));
+        match pc.watch(used.clone()) {
+            Ok(watching) => {
+                let already_used = used.load(Ordering::Acquire);
+                self.person = Some(Person { used, watching });
+                if already_used {
+                    return Some("somebody uses the PC");
+                }
+            }
+            Err(error) => {
+                tracing::warn!("the PC's own keyboard and mouse cannot be watched: {error:#}");
+                if self.retry_at.is_some() {
+                    return Some("the input watch could not start");
+                }
+                self.retry_at = Some(now + LOOK_AGAIN_EVERY);
+            }
+        }
+        None
     }
 
     /// A watch runs: housekeeping goes on until it is dropped.
     pub(crate) fn watching(&self) -> bool {
-        self.person
-            .as_ref()
-            .is_some_and(|person| person.watching.is_some())
+        self.person.is_some()
     }
 
     /// Takes in the programs with their sound open on the speakers `idle` after the last stream
@@ -152,24 +187,42 @@ mod tests {
         /// The watches that run now.
         watches: Arc<()>,
         refuses: AtomicBool,
+        asleep: AtomicBool,
+        locked: AtomicBool,
+        unknown_lock: AtomicBool,
+        unknown_sleep: AtomicBool,
+        stopped: Arc<AtomicBool>,
     }
-    struct FakeWatch(#[allow(dead_code)] Arc<()>);
+    struct FakeWatch(#[allow(dead_code)] Arc<()>, Arc<AtomicBool>);
     impl Watching for FakeWatch {
         fn sees(&self) -> bool {
-            true
+            !self.1.load(Ordering::Acquire)
         }
     }
     impl Pc for FakePc {
         fn locked(&self) -> Option<bool> {
-            Some(false)
+            (!self.unknown_lock.load(Ordering::Acquire))
+                .then(|| self.locked.load(Ordering::Acquire))
         }
         fn slept(&self) -> Option<Duration> {
-            Some(Duration::ZERO)
+            if self.unknown_sleep.load(Ordering::Acquire) {
+                return None;
+            }
+            Some(Duration::from_secs(
+                if self.asleep.load(Ordering::Acquire) {
+                    5
+                } else {
+                    0
+                },
+            ))
         }
         fn watch(&self, used: Arc<AtomicBool>) -> anyhow::Result<Box<dyn Watching>> {
             anyhow::ensure!(!self.refuses.load(Ordering::Acquire), "no raw input");
             *self.used.lock().unwrap() = Some(used);
-            Ok(Box::new(FakeWatch(self.watches.clone())))
+            Ok(Box::new(FakeWatch(
+                self.watches.clone(),
+                self.stopped.clone(),
+            )))
         }
     }
     impl FakePc {
@@ -388,6 +441,7 @@ mod tests {
         assert!(!left.held(3_600_100, &[(9, true)]));
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn a_pc_that_cannot_be_watched_keeps_them_as_before() {
         let left = Left::desktop("");
@@ -402,6 +456,79 @@ mod tests {
         left.pc.refuses.store(true, Ordering::Release);
         *left.fixture.host.desktop_sound.lock().unwrap() = Default::default();
         assert!(left.held(3_600_000, &[]));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn paused_speakers_remember_sleep_during_a_stream_even_without_a_lock() {
+        let left = Left::game("");
+        let host = &left.fixture.host;
+        let stream = host.app_audio.lock().unwrap().clone();
+        *host.desktop_sound.lock().unwrap() = Default::default();
+        host.audio_stream_started();
+        assert!(left.held(100, &[]));
+        left.pc.asleep.store(true, Ordering::Release);
+        assert!(left.held(200, &[]), "a live stream still owns the speakers");
+        drop(stream);
+        assert!(!left.held(300, &[]));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn paused_speakers_release_when_the_watch_dies_or_windows_cannot_report_state() {
+        for failure in 0..3 {
+            let left = Left::game("");
+            assert!(left.pc.watching());
+            [
+                &left.pc.unknown_lock,
+                &left.pc.unknown_sleep,
+                &*left.pc.stopped,
+            ][failure]
+                .store(true, Ordering::Release);
+            assert!(!left.held(100, &[]));
+            assert!(!left.pc.watching());
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn paused_speakers_return_after_sleep_or_lock() {
+        for sleep in [true, false] {
+            let left = Left::game("");
+            let pc = &left.pc;
+            if sleep {
+                pc.asleep.store(true, Ordering::Release);
+            } else {
+                pc.locked.store(true, Ordering::Release);
+            }
+            assert!(!left.held(100, &[]));
+            assert!(!pc.watching());
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn paused_speakers_retry_the_watch_then_release_if_it_stays_down() {
+        for recovers in [false, true] {
+            let left = Left::game("");
+            left.pc.refuses.store(true, Ordering::Release);
+            *left.fixture.host.desktop_sound.lock().unwrap() = Default::default();
+            assert!(left.held(0, &[]));
+            assert!(!left.pc.watching());
+            left.pc.refuses.store(!recovers, Ordering::Release);
+            assert_eq!(left.held(1000, &[]), recovers);
+            assert_eq!(left.pc.watching(), recovers);
+            if recovers {
+                left.pc.use_it();
+                assert!(!left.held(1100, &[]));
+            }
+        }
+        let left = Left::desktop("");
+        left.pc.refuses.store(true, Ordering::Release);
+        *left.fixture.host.desktop_sound.lock().unwrap() = Default::default();
+        assert!(left.held(0, &[(9, true)]));
+        assert!(!left.held(3_600_000, &[(9, true)]));
+        assert!(!left.pc.watching());
     }
 
     /// Speakers a launch has just taken are not idle: only housekeeping, which waits for the

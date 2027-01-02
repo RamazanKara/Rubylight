@@ -532,6 +532,7 @@ mod tests {
             limiter_policy: Default::default(),
             vrr_requested: false,
             host_audio: false,
+            requested_size: None,
             requested_rate: 60_000,
             options: Default::default(),
             curtain: Default::default(),

@@ -13,7 +13,7 @@ pub mod files;
 mod picture_note;
 pub mod present;
 pub mod projection;
-mod refusal_words;
+pub(crate) mod refusal_words;
 pub mod runtime;
 mod toolbar_gui;
 pub mod webauthn;
@@ -199,6 +199,7 @@ struct PendingSessionRequest {
     expected_generation: u64,
     expected_revision: u64,
     action: SessionAction,
+    previous_phase: Option<WorkSessionPhase>,
 }
 
 /// Expected metadata for an in-flight `WorkFilesWorker` operation so stale or
@@ -325,6 +326,14 @@ fn is_attach_action(action: &SessionAction) -> bool {
             | SessionAction::Resume {}
             | SessionAction::Watch {}
             | SessionAction::Handoff {}
+    )
+}
+
+/// The requests the player sees as starting. A handoff moves a session that already runs.
+fn starts_session(action: &SessionAction) -> bool {
+    matches!(
+        action,
+        SessionAction::Start {} | SessionAction::Resume {} | SessionAction::Watch {}
     )
 }
 
@@ -1143,6 +1152,7 @@ impl WorkCoordinator {
                     expected_generation,
                     expected_revision,
                     action,
+                    previous_phase: None,
                 },
             );
     }
@@ -1671,7 +1681,19 @@ impl WorkCoordinator {
             .or(rt.no_window_open().then_some(NO_WINDOW_OPEN));
         let old_layout_goes_on = rt.old_layout_goes_on(Instant::now());
         let windows_go_on = rt.windows_go_on(Instant::now());
-        let lost_input = rt.lost_input(Instant::now());
+        let offered = hosts
+            .get(host_id)
+            .and_then(|host| host.info.as_ref())
+            .is_some_and(|info| {
+                info.capabilities
+                    .has(nightjar_core::http::Feature::WorkstationDesktopInput)
+            });
+        let now = Instant::now();
+        let lost_input = rt.lost_input(now);
+        let (ask, desktop_note) = rt.desktop_permission_note(now, offered);
+        if ask {
+            let _ = hosts.refresh_workstation_status(host_id);
+        }
         let transfers = rt.file_transfer_snapshots();
         let offers: Vec<WorkFileOffer> = rt
             .media_clipboard()
@@ -1739,7 +1761,8 @@ impl WorkCoordinator {
             }
             let mut next_toolbar_state = WorkToolbarState::from(&*work);
             next_toolbar_state.picture_note = picture_note.filter(|_| !old_layout_goes_on);
-            next_toolbar_state.typing_note = lost_input.map(picture_note::lost_input);
+            next_toolbar_state.typing_note =
+                desktop_note.or_else(|| lost_input.map(picture_note::lost_input));
             next_toolbar_state.agent_hud = self.effective_agent_hud();
             next_toolbar_state.agent_feedback = self
                 .remote_agent_feedback
@@ -2197,7 +2220,9 @@ impl WorkCoordinator {
                         rt.host_id() == identity.host_id && rt.clipboard_file_upload_ready()
                     }) {
                         drop(local_file);
-                        let msg = en("The upload stopped when the Work clipboard disconnected.");
+                        let msg = en(
+                            "The upload stopped when the second desktop clipboard disconnected.",
+                        );
                         if let Some(work) = hosts
                             .get_mut(identity.host_id)
                             .and_then(|h| h.native.work.as_mut())
@@ -2243,7 +2268,7 @@ impl WorkCoordinator {
                             launcher.toast(err);
                         }
                         None => {
-                            launcher.toast(en("Your connection to Work expired."));
+                            launcher.toast(en("Your connection to the second desktop expired."));
                         }
                     }
                 }
@@ -2457,7 +2482,7 @@ impl WorkCoordinator {
                                     } if queued == &identity
                                 )
                             });
-                            let msg = en("The Work clipboard is unavailable.");
+                            let msg = en("The second desktop clipboard is unavailable.");
                             if let Some(work) = hosts
                                 .get_mut(identity.host_id)
                                 .and_then(|h| h.native.work.as_mut())
@@ -2746,7 +2771,7 @@ impl WorkCoordinator {
             return;
         };
         if !self.is_live_controller(&identity) {
-            launcher.toast(en("Take control of Work to transfer files."));
+            launcher.toast(en("Take control of the second desktop to transfer files."));
             return;
         }
         self.pending_file_queue
@@ -2774,7 +2799,7 @@ impl WorkCoordinator {
         };
         let entry = self.hosts.entry(host_id).or_default();
         let Some(ticket) = entry.ticket.as_ref() else {
-            launcher.toast(en("Connect to Work before uploading files."));
+            launcher.toast(en("Connect to the second desktop before uploading files."));
             return false;
         };
         let Ok(request_id) = entry.request_ids.next_id() else {
@@ -2936,6 +2961,59 @@ impl WorkCoordinator {
         }
     }
 
+    /// Remembers the phase the PC reported while a start, resume or watch is on its way, for the
+    /// answer and for Cancel. False when none is.
+    fn note_phase_before_start(&mut self, host_id: u64, phase: WorkSessionPhase) -> bool {
+        let Some(entry) = self.hosts.get_mut(&host_id) else {
+            return false;
+        };
+        let mut starting = false;
+        for pending in entry.pending_session_requests.values_mut() {
+            if starts_session(&pending.action) {
+                pending.previous_phase = Some(phase);
+                starting = true;
+            }
+        }
+        starting
+    }
+
+    /// Immediately cancels any in-flight start/resume/watch for `host_id`, restores the previous
+    /// phase, and aborts the HTTP socket so the host stops without waiting for a timeout.
+    pub fn cancel_pending_start(&mut self, host_id: u64, hosts: &mut Hosts) {
+        let mut restored_phase = None;
+        let mut cancelled_ids = Vec::new();
+        if let Some(entry) = self.hosts.get_mut(&host_id) {
+            let keys: Vec<u64> = entry
+                .pending_session_requests
+                .iter()
+                .filter(|(_, pending)| starts_session(&pending.action))
+                .map(|(&id, _)| id)
+                .collect();
+            for req_id in keys {
+                if let Some(pending) = entry.pending_session_requests.remove(&req_id) {
+                    if restored_phase.is_none() {
+                        restored_phase = pending.previous_phase;
+                    }
+                    cancelled_ids.push(req_id);
+                }
+            }
+        }
+        if self
+            .latest_attach_request
+            .is_some_and(|(id, req)| id == host_id && cancelled_ids.contains(&req))
+        {
+            self.latest_attach_request = None;
+        }
+        for req_id in cancelled_ids {
+            hosts.cancel_workstation_session(host_id, req_id);
+        }
+        if let Some(work) = hosts.get_mut(host_id).and_then(|h| h.native.work.as_mut())
+            && work.phase == WorkSessionPhase::Starting
+        {
+            work.phase = restored_phase.unwrap_or(WorkSessionPhase::Idle);
+        }
+    }
+
     pub fn dispatch_intent(
         &mut self,
         host_id: u64,
@@ -2944,11 +3022,17 @@ impl WorkCoordinator {
         hosts: &mut Hosts,
         client_display: ClientDisplay,
     ) {
+        if matches!(intent, WorkIntent::CancelStart) {
+            self.cancel_pending_start(host_id, hosts);
+            return;
+        }
         if !hosts.offers_workstation_control(host_id) {
             if let Some(host) = hosts.get_mut(host_id) {
                 host.native.work = None;
             }
-            launcher.toast(en("This PC does not currently offer Work control."));
+            launcher.toast(en(
+                "This PC does not currently offer second desktop control.",
+            ));
             return;
         }
         let Some(work_snapshot) = hosts.get(host_id).and_then(|h| h.native.work.clone()) else {
@@ -3005,9 +3089,9 @@ impl WorkCoordinator {
                 id.generation == work_snapshot.generation && self.is_live_controller(id)
             }) {
                 let reason = if needs_viewer_control {
-                    en("Connect to Work first.")
+                    en("Connect to the second desktop first.")
                 } else {
-                    en("Take control of Work to transfer files.")
+                    en("Take control of the second desktop to transfer files.")
                 };
                 dispatch = DispatchedWorkAction::RefusedLocally(reason.to_owned());
             }
@@ -3022,7 +3106,7 @@ impl WorkCoordinator {
                 if !dispatched
                     && let Some(work) = hosts.get_mut(host_id).and_then(|h| h.native.work.as_mut())
                 {
-                    apply_error(work, en("This PC isn’t responding to Work."));
+                    apply_error(work, en("This PC isn’t responding to the second desktop."));
                 }
             }
             DispatchedWorkAction::Local(local) => {
@@ -3087,6 +3171,28 @@ impl WorkCoordinator {
                 let action = req.action.clone();
                 let sent = hosts.workstation_session_async(host_id, req);
                 if sent {
+                    let previous_phase = if starts_session(&action) {
+                        // A second request while one is on its way keeps the phase before both.
+                        let earlier = self.hosts.get(&host_id).and_then(|entry| {
+                            entry
+                                .pending_session_requests
+                                .values()
+                                .find_map(|pending| pending.previous_phase)
+                        });
+                        hosts.get_mut(host_id).and_then(|h| {
+                            let work = h.native.work.as_mut()?;
+                            let prev =
+                                std::mem::replace(&mut work.phase, WorkSessionPhase::Starting);
+                            work.status_notice = None;
+                            if prev == WorkSessionPhase::Starting {
+                                earlier
+                            } else {
+                                Some(prev)
+                            }
+                        })
+                    } else {
+                        None
+                    };
                     if is_attach_action(&action) {
                         self.latest_attach_request = Some((host_id, req_id));
                     }
@@ -3110,6 +3216,7 @@ impl WorkCoordinator {
                                 expected_generation,
                                 expected_revision,
                                 action,
+                                previous_phase,
                             },
                         );
                 }
@@ -3287,7 +3394,9 @@ impl WorkCoordinator {
                     let _ = self.video_sink.flush_to_windows(rt.windows_mut());
                 }
                 self.pause_local_media();
-                launcher.toast(en("This device stopped sending input to Work."));
+                launcher.toast(en(
+                    "This device stopped sending input to the second desktop.",
+                ));
             }
             WorkLocalAction::TogglePinApp { app_id, pinned } => {
                 if let Some(work) = hosts.get_mut(host_id).and_then(|h| h.native.work.as_mut())
@@ -3340,7 +3449,9 @@ impl WorkCoordinator {
                     .filter(|id| id.host_id == host_id)
                 else {
                     self.mic_source.set_muted(true);
-                    launcher.toast(en("Connect to Work to change the microphone."));
+                    launcher.toast(en(
+                        "Connect to the second desktop to change the microphone.",
+                    ));
                     return;
                 };
                 let _ = identity;
@@ -3410,7 +3521,9 @@ impl WorkCoordinator {
                     .clone()
                     .filter(|id| id.host_id == host_id)
                 else {
-                    launcher.toast(en("Connect to Work before downloading files."));
+                    launcher.toast(en(
+                        "Connect to the second desktop before downloading files.",
+                    ));
                     return;
                 };
                 // H4: Queue behind any active transfer rather than issuing overlapping Stat/RWFT.
@@ -3429,7 +3542,7 @@ impl WorkCoordinator {
                     .clone()
                     .filter(|id| id.host_id == host_id)
                 else {
-                    let msg = en("Connect to Work before uploading files.");
+                    let msg = en("Connect to the second desktop before uploading files.");
                     if let Some(work) = hosts.get_mut(host_id).and_then(|h| h.native.work.as_mut())
                     {
                         work.status_notice = Some(msg.to_owned());
@@ -3446,7 +3559,9 @@ impl WorkCoordinator {
                     Some((_, false)) => {
                         Some(en("Uploading files requires “Write files” on this PC."))
                     }
-                    None => Some(en("This PC does not currently offer Work control.")),
+                    None => Some(en(
+                        "This PC does not currently offer second desktop control.",
+                    )),
                     Some((true, true)) => None,
                 };
                 if let Some(msg) = msg {
@@ -3462,7 +3577,7 @@ impl WorkCoordinator {
                     .as_ref()
                     .is_some_and(|rt| rt.host_id() == host_id && rt.is_active())
                 {
-                    let msg = en("Connect to Work before uploading files.");
+                    let msg = en("Connect to the second desktop before uploading files.");
                     if let Some(work) = hosts.get_mut(host_id).and_then(|h| h.native.work.as_mut())
                     {
                         work.status_notice = Some(msg.to_owned());
@@ -3504,7 +3619,7 @@ impl WorkCoordinator {
                     .clone()
                     .filter(|id| id.host_id == host_id)
                 else {
-                    launcher.toast(en("Connect to Work before uploading files."));
+                    launcher.toast(en("Connect to the second desktop before uploading files."));
                     return;
                 };
                 let target = ApprovedUploadTarget {
@@ -3544,7 +3659,7 @@ impl WorkCoordinator {
                     .clone()
                     .filter(|id| id.host_id == host_id)
                 else {
-                    launcher.toast(en("Connect to Work before accepting files."));
+                    launcher.toast(en("Connect to the second desktop before accepting files."));
                     return;
                 };
                 let offer = self
@@ -3724,12 +3839,15 @@ impl WorkCoordinator {
                 let msg = if has_workspace {
                     en("Use the Workspaces panel below to restore a saved workspace.")
                 } else {
-                    en("Take control of Work to restore a saved workspace.")
+                    en("Take control of the second desktop to restore a saved workspace.")
                 };
                 if let Some(work) = hosts.get_mut(host_id).and_then(|h| h.native.work.as_mut()) {
                     work.status_notice = Some(msg.to_owned());
                 }
                 launcher.toast(msg);
+            }
+            WorkLocalAction::CancelStart => {
+                self.cancel_pending_start(host_id, hosts);
             }
             WorkLocalAction::SetQualityMode(_)
             | WorkLocalAction::SetBatterySaver(_)
@@ -3739,7 +3857,7 @@ impl WorkCoordinator {
             | WorkLocalAction::ApplySavedLayout { .. }
             | WorkLocalAction::ToggleDriveMount { .. } => {
                 // H8: Refuse host-unsupported controls honestly instead of faking local mutation.
-                let msg = en("This PC doesn’t support that control in Work.");
+                let msg = en("This PC doesn’t support that control on the second desktop.");
                 if let Some(work) = hosts.get_mut(host_id).and_then(|h| h.native.work.as_mut()) {
                     work.status_notice = Some(msg.to_owned());
                 }
@@ -3766,7 +3884,9 @@ impl WorkCoordinator {
             .clone()
             .filter(|id| id.host_id == host_id && id.role == WorkRole::Control)
         else {
-            launcher.toast(en("Take control of Work to switch how it’s displayed."));
+            launcher.toast(en(
+                "Take control of the second desktop to switch how it’s displayed.",
+            ));
             return;
         };
         // B5: Serialize overlapping switches — never overwrite an in-flight SwitchPresentation!
@@ -3898,7 +4018,9 @@ impl WorkCoordinator {
         };
 
         let Some(ticket) = self.hosts.get(&host_id).and_then(|e| e.ticket.clone()) else {
-            launcher.toast(en("Connect to Work to switch how it’s displayed."));
+            launcher.toast(en(
+                "Connect to the second desktop to switch how it’s displayed.",
+            ));
             return;
         };
         let Some(entry) = self.hosts.get_mut(&host_id) else {
@@ -3938,6 +4060,7 @@ impl WorkCoordinator {
                     expected_generation: current_gen,
                     expected_revision: current_rev,
                     action: action.clone(),
+                    previous_phase: None,
                 },
             );
         }
@@ -4214,10 +4337,23 @@ impl WorkCoordinator {
                 {
                     entry.extras.manage = None;
                 }
-                let next = {
+                let mut next = {
                     let prev = hosts.get(host_id).and_then(|h| h.native.work.as_ref());
                     project_if_offered(offered, Some(&status), prev, &entry.extras, &local_name)
                 };
+                // What the PC says decides below; Starting is only what the player sees.
+                let host_phase = next.as_ref().map(|work| work.phase);
+                if let Some(work) = next.as_mut()
+                    && matches!(
+                        work.phase,
+                        WorkSessionPhase::Idle
+                            | WorkSessionPhase::Ended
+                            | WorkSessionPhase::Detached
+                    )
+                    && self.note_phase_before_start(host_id, work.phase)
+                {
+                    work.phase = WorkSessionPhase::Starting;
+                }
                 if let Some(host) = hosts.get_mut(host_id) {
                     host.native.work = next;
                 }
@@ -4259,16 +4395,12 @@ impl WorkCoordinator {
                     self.flush_local_media_teardown();
                 }
                 // If the host ended or blocked the workstation while we had a live runtime, tear down immediately.
-                let live_phase = hosts
-                    .get(host_id)
-                    .and_then(|h| h.native.work.as_ref())
-                    .map(|w| w.phase);
                 if self
                     .runtime
                     .as_ref()
                     .is_some_and(|rt| rt.host_id() == host_id)
                 {
-                    match live_phase {
+                    match host_phase {
                         Some(WorkSessionPhase::Ended | WorkSessionPhase::Idle) => {
                             // H1 + B2: Release toolbar GUI textures BEFORE destroying SDL renderers
                             // and close any open confirmation modal immediately!
@@ -4491,9 +4623,14 @@ impl WorkCoordinator {
                     if !self.pending_request_is_current(host_id, &pending, was_latest_attach) {
                         return;
                     }
+                    let mut toast = None;
                     if let Some(work) = hosts.get_mut(host_id).and_then(|h| h.native.work.as_mut())
                     {
+                        if work.phase == WorkSessionPhase::Starting {
+                            work.phase = pending.previous_phase.unwrap_or(WorkSessionPhase::Idle);
+                        }
                         apply_refusal(work, reason, code.as_deref(), &message);
+                        toast = work.status_notice.clone();
                     }
                     // B3: Correlate StaleAttachment refusal strictly to the active attachment!
                     let matches_active = self
@@ -4518,11 +4655,13 @@ impl WorkCoordinator {
                         let _ = hosts.refresh_workstation_status(host_id);
                         self.request_viewers_refresh(host_id, hosts);
                     }
-                    let toast = if message.trim().is_empty() {
-                        projection::default_refusal_message(reason).to_owned()
-                    } else {
-                        message
-                    };
+                    let toast = toast.unwrap_or_else(|| {
+                        if message.trim().is_empty() {
+                            projection::default_refusal_message(reason).to_owned()
+                        } else {
+                            message
+                        }
+                    });
                     launcher.toast(toast);
                 }
                 Ok(SessionReply::Unknown) => {
@@ -4569,6 +4708,9 @@ impl WorkCoordinator {
                     let msg = en("The PC sent a reply that Nightjar couldn’t read.");
                     if let Some(work) = hosts.get_mut(host_id).and_then(|h| h.native.work.as_mut())
                     {
+                        if work.phase == WorkSessionPhase::Starting {
+                            work.phase = pending.previous_phase.unwrap_or(WorkSessionPhase::Idle);
+                        }
                         apply_error(work, msg);
                     }
                     launcher.toast(msg);
@@ -4616,9 +4758,16 @@ impl WorkCoordinator {
                     }
                     if let Some(work) = hosts.get_mut(host_id).and_then(|h| h.native.work.as_mut())
                     {
-                        apply_error(work, &err);
+                        if work.phase == WorkSessionPhase::Starting {
+                            work.phase = pending.previous_phase.unwrap_or(WorkSessionPhase::Idle);
+                        }
+                        if !err.trim().is_empty() {
+                            apply_error(work, &err);
+                        }
                     }
-                    launcher.toast(err);
+                    if !err.trim().is_empty() {
+                        launcher.toast(err);
+                    }
                 }
             },
             WorkstationEvent::ScreenMatched(Err(())) => {}
@@ -5133,11 +5282,17 @@ impl WorkCoordinator {
                     .get(host_id)
                     .and_then(|h| h.native.work.as_ref())
                     .is_some_and(|work| {
+                        // This request itself shows Starting; what was there before counts.
+                        let phase = if work.phase == WorkSessionPhase::Starting {
+                            pending.previous_phase
+                        } else {
+                            Some(work.phase)
+                        };
                         work.grants.can_control()
                             && work.generation == ticket.generation
-                            && (work.phase == WorkSessionPhase::Detached
+                            && (phase == Some(WorkSessionPhase::Detached)
                                 || (!resume
-                                    && work.phase == WorkSessionPhase::Active
+                                    && phase == Some(WorkSessionPhase::Active)
                                     && saved.generation == ticket.generation))
                     })
         });

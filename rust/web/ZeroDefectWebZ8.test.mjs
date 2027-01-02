@@ -317,8 +317,26 @@ test('WorkStream preserves terminal revocation during startWebRtc, rejects unsaf
     close() {}
   };
 
+  const { privateKey } = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  const certificate = 'c'.repeat(64);
+  // The host answers with a challenge, and only a signed visit goes on to the offer.
+  const signIn = async (sock) => {
+    const signed = new Promise((resolve) => {
+      const send = sock.send.bind(sock);
+      sock.send = (data) => {
+        send(data);
+        if (sock.sent.at(-1).type === 'work-authenticate') resolve();
+      };
+    });
+    sock.open(workMod.WORK_PROTOCOL);
+    sock.receive({ type: 'work-challenge', nonce: 'b'.repeat(64), certificate });
+    await signed;
+    assert.match(sock.sent.at(-1).signature, /^[0-9a-f]+$/);
+  };
   const grant = {
     grantToken: 'grant-1',
+    privateKey,
+    certificate,
     expiresAtMs: Date.now() + 300_000,
     hostName: 'Work PC',
     generation: 9,
@@ -351,8 +369,7 @@ test('WorkStream preserves terminal revocation during startWebRtc, rejects unsaf
 
   const connecting = workMod.WorkStream.connect(grant, { onMedia: () => {} }, 'wss://host/work/signal');
   const sock = FakeSignalSocket.last;
-  sock.open(workMod.WORK_PROTOCOL);
-  await new Promise((r) => setTimeout(r, 0));
+  await signIn(sock);
   sock.receive({ type: 'offer', generation: 9, sdp: 'v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n' });
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(typeof finishRemoteDesc, 'function');
@@ -391,8 +408,7 @@ test('WorkStream preserves terminal revocation during startWebRtc, rejects unsaf
     'wss://host/work/signal',
   );
   const sock2 = FakeSignalSocket.last;
-  sock2.open(workMod.WORK_PROTOCOL);
-  await new Promise((r) => setTimeout(r, 0));
+  await signIn(sock2);
   sock2.receive({ type: 'offer', generation: 9, sdp: 'v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n' });
   const live = await connecting2;
 
@@ -497,10 +513,11 @@ test('Console pages and components guard stale polls, HTTP clipboard fallback, h
   assert.match(workstations, /document\.addEventListener\('visibilitychange', onVisibility\)/);
   assert.match(workstations, /let agentActionSeq = 0;[\s\S]*?if \(unmounted \|\| seq !== agentActionSeq\) return;/);
 
-  const mcpCard = readSrc('components/settings/McpSetupCard.svelte');
-  assert.match(mcpCard, /let reqSeq = 0;/);
-  assert.match(mcpCard, /disabled=\{takeoverBusy \|\| !canTakeOver\}/);
-  assert.match(mcpCard, /onDestroy\(\(\) => \{\s*alive = false;\s*\}\)/);
+  const mcpCard = readSrc('components/settings/AssistantCard.svelte');
+  assert.match(mcpCard, /const run = \+\+latest;[\s\S]*?await api\.assistant\.status\(\);\s*if \(!alive \|\| document\.hidden \|\| run !== latest\) return;/);
+  assert.match(mcpCard, /if \(alive && !document\.hidden && run === latest\) loadError/);
+  assert.match(mcpCard, /\{:else if agent\?\.active\}[\s\S]*?disabled=\{!!busy\} onclick=\{\(\) => void supervise\('takeover_agent'\)\}/);
+  assert.match(mcpCard, /return \(\) => \{\s*alive = false;\s*stop\?\.\(\);\s*document\.removeEventListener\('visibilitychange', visibility\)/);
 
   const importPage = readSrc('pages/LibraryImport.svelte');
   assert.match(importPage, /const selectedSet = \$derived\(new Set\(selected\)\)/);

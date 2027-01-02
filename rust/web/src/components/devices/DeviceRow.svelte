@@ -73,10 +73,25 @@
     width: 9rem;
   }
   .act > :global(.button) { flex: 1; }
+  .actions:has(.act > :global(.button + .button)) { align-items: flex-end; }
+  .act:has(> :global(.button + .button)) {
+    display: grid;
+    gap: var(--space-2);
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .act:has(> :global(.button + .button)) > :global(.button:first-child) {
+    padding-inline: var(--space-2);
+  }
   @media (max-width: 600px) {
     .device { column-gap: var(--space-3); }
     /* Under the name, lined up with it rather than with the tile. */
     .actions { grid-column: 2; }
     .act { justify-content: flex-start; }
+    .act:has(> :global(.button + .button)) {
+      flex: 1;
+      min-width: 0;
+      max-width: calc(18rem + var(--space-2));
+      grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));
+    }
   }
 </style>

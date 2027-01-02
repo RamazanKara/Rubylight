@@ -73,6 +73,14 @@ fn a_chips_repairs_are_decodable_by_the_standard() {
 }
 
 #[test]
+fn an_independent_picture_does_not_confirm_a_repair_from_a_named_reference() {
+    let pictures = pictures(HEVC);
+    let mut view = ClientView::default();
+    assert!(!view.picture(1, pictures[0], pictures[0], Some(1)).unwrap());
+    assert!(view.picture(2, pictures[1], pictures[1], None).unwrap());
+}
+
+#[test]
 fn a_repair_from_another_picture_is_refused() {
     let asked = "predicted from another picture than asked for";
     assert_eq!(

@@ -1,3 +1,74 @@
+Material Design product sounds by Google, CC BY 4.0
+https://creativecommons.org/licenses/by/4.0/
+https://m2.material.io/design/sound/sound-resources.html
+Audio source: https://github.com/nana-4/materia-sound-theme/tree/master/material_product_sounds
+
+On 2027-01-01 RamazanKara's Rubylight (formerly Butterpollo,
+https://github.com/RamazanKara/Rubylight) adapted the following recordings for
+Nightjar, changing pitch, length, filters and loudness and adding short reflections.
+Files in client/design/sounds/ and their sources:
+  calm_focus_1.wav through calm_focus_4.wav  ui_tap-variant-01.ogg through ui_tap-variant-04.ogg
+  calm_confirm.wav  navigation_forward-selection-minimal.ogg
+  calm_back.wav     navigation_backward-selection-minimal.ogg
+  calm_toggle.wav   ui_unlock.ogg
+  calm_snap.wav     navigation_hover-tap.ogg
+  calm_reject.wav   navigation_unavailable-selection.ogg
+  calm_launch.wav   hero_simple-celebration-02.ogg
+
+2027-01-01 — RamazanKara's Rubylight (formerly Butterpollo,
+https://github.com/RamazanKara/Rubylight) retained the connected address for
+Nightjar controller routing in client/protocol/engine/src/http/client_ops.rs
+and client/protocol/policy/src/{gamestream/serverinfo.rs,http/host_status.rs}.
+The HTTP client is based on Moonlight Android (Cameron Gutman and contributors,
+https://github.com/moonlight-stream/moonlight-android, GPL-3.0).
+
+2027-01-01 — RamazanKara's Rubylight (formerly Butterpollo,
+https://github.com/RamazanKara/Rubylight) added startup packet counts to Nightjar's
+client/protocol/gamestream/src/session/video_recv.rs, adapted from moonlight-common-c
+(Cameron Gutman and contributors, https://github.com/moonlight-stream/moonlight-common-c,
+GPL-3.0).
+
+2027-01-01 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight,
+formerly Butterpollo) shares the game stream's fold handling, window sizing and
+keyboard with Work in Nightjar's client/app/src/main/java/com/limelight/
+{GameVideoOutput,ui/AdaptiveLayout,ui/StreamView}.java, based on Moonlight
+Android (Cameron Gutman and contributors, GPL-3.0) and Moonlight V+
+(qiin2333 and contributors, PR #863, GPL-3.0).
+
+2027-01-01 — RamazanKara's Rubylight (formerly Butterpollo,
+https://github.com/RamazanKara/Rubylight) added the Steam update status request to
+Nightjar's client/protocol/{gamestream/src/launch.rs,policy/src/http/capabilities.rs}.
+The HTTP launch code is based on Moonlight Android (Cameron Gutman and
+contributors, https://github.com/moonlight-stream/moonlight-android, GPL-3.0).
+
+2027-01-01 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight,
+formerly Butterpollo) and contributor Skakrolik (#596) added a GitHub-build-only
+Bluetooth HID rumble fallback for Android 12+ devices where Android offers no
+vibrator for a Bluetooth controller, in
+client/app/src/main/java/com/limelight/binding/input/haptics/{BluetoothHidRumbleCompanion,BluetoothHidRumbleReports,BluetoothRumbleTest}.java,
+client/app/src/main/java/com/limelight/binding/input/{PadRumbleRoute,BluetoothRumblePermission}.java,
+client/app/src/main/java/com/limelight/GameBluetoothRumbleQuestion.java and
+client/app/src/{github,store}/java/com/limelight/binding/input/haptics/BluetoothHidMethodLookup.java.
+The BluetoothHidHost proxy discovery and four-form sendData/setReport dispatch follow
+Moonlight V+ (https://github.com/qiin2333/moonlight-vplus,
+AndroidBluetoothHidHostTransport.kt, qiin2333 and contributors, GPL-3.0) and Starwire
+(https://github.com/SicarioGaming/Starwire, BluetoothHidHostLink.java and
+SendForm.java, SicarioGaming and contributors, GPL-3.0). Xbox Wireless Controller
+(045E:0B13), 8BitDo Ultimate 3 (2DC8:202F) and 8BitDo Ultimate 2.4G (2DC8:3012) output
+reports and their 20 ms pace are ported from pabragin/moonlight-tcl
+(https://github.com/pabragin/moonlight-tcl, commit 441c630, Copyright (C) 2026 Pavel
+Bragin, GPL-3.0; 8BitDo Ultimate 2.4G command by antoniskoutsouras). Additional Xbox
+Bluetooth product IDs (02E0, 02FD, 0B20, 0B05, 0B22) follow Linux
+drivers/hid/hid-microsoft.c and atar-axis/xpadneo (protocol facts only, no copied
+code). DualShock 4 (0x11) and DualSense (0x31) Bluetooth output report layouts and
+0xA2 CRC-32 follow Linux drivers/hid/hid-playstation.c and SDL
+src/joystick/hidapi/SDL_hidapi_ps{4,5}.c (zlib). Hidden BluetoothHidHost and
+InputDevice.getBluetoothAddress lookup in GitHub builds uses LSPosed
+AndroidHiddenApiBypass 6.2 (https://github.com/LSPosed/AndroidHiddenApiBypass,
+Copyright (C) 2021-2025 LSPosed, Apache-2.0, unchanged, omitted from Google Play
+store builds). Controllers for which Android already offers a vibrator keep Android's
+path unchanged (paced by InputRumbleThrottle on Android 14 TVs).
+
 2027-01-01 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, formerly
 Butterpollo) added timing controls to client/app/src/main/java/com/limelight/
 {Game,GameConnection,GameMenuActions,GameAdaptation}.java and client/protocol/
@@ -71,6 +142,14 @@ are in gamestream/src/session/{video_recv,audio_recv,ping,microphone}.rs. The in
 encoder and FEC negotiation are in gamestream/src/input/encoder.rs and gamestream/src/fec/negotiation.rs.
 The shared files include audio/output.rs, video/frames.rs, control/model.rs,
 input/{event,speaker}.rs and session/roam_types.rs.
+
+2027-01-01 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, formerly
+Butterpollo) updated the player order in Nightjar's GameMenuActions.java, GameRecovery.java,
+nvstream/NvConnection.java, binding/input/{ControllerHandler,ControllerContextLifecycle,
+ControllerDeviceClassifier,ControllerMotionBridge,ControllerUsbRouter}.java,
+preferences/StreamSettingsFragment.java and ui/StreamMenu.java (Moonlight Android),
+and client/protocol/engine/src/input/{queue.rs,queue/send.rs} (moonlight-common-c),
+by Cameron Gutman and contributors, GPL-3.0.
 
 2026-12-31 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, formerly
 Butterpollo) places the height channels of 7.1.4 through Apple's spatial mixer in Nightjar's
@@ -354,7 +433,10 @@ client/app/src/main/java/com/limelight/binding/input/driver/. The Moonlight
 Android attribution below applies. On 2026-12-31 it changed Xbox360Controller.java
 and UsbDriverService.java again: they answer a receiver in Xbox mode sooner and
 leave one that shows up as a Switch pad alone at first. EightBitDoReceiver.java
-in the same folder is new, and no code was copied for it.
+in the same folder is new, and no code was copied for it. On 2027-01-01
+Nightjar updated the same three Moonlight Android files and EightBitDoReceiver.java
+to read Xbox input sooner on the composite 2dc8:310b receiver and request access
+earlier after a short connection without an Android gamepad.
 
 Rubylight updated Nonary's Sunshine Playnite Connector (Vibepollo 2.0.0,
 GPL-3.0) on 2026-12-27. The staged SunshinePlaynite.psm1 now reports the
@@ -757,6 +839,13 @@ handler hub and are the user's own content.
 
 InputPlumber and SDL
 
+On 2027-01-01 RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight,
+formerly Butterpollo) exposed the controller serial over USB in steam_deck.rs
+and filtered host outputs in Nightjar's desktop-media/src/gamepad.rs and
+steam_controller_2026/backend.rs. The existing controller mappings follow
+Cameron Gutman and contributors' Moonlight Qt (https://github.com/moonlight-stream/moonlight-qt,
+GPL-3.0). The Steam Controller and quick wheel credits below also apply.
+
 The virtual Steam Deck controller (rust/core/input-policy/src/steam_deck.rs) uses the Steam Deck's
 HID report descriptors and the feature-report replies Steam expects as captured by
 InputPlumber (https://github.com/ShadowBlip/InputPlumber, GPLv3), and the input
@@ -827,7 +916,8 @@ NickMagic25 adapted src/render/metal/SDL_render_metal.m in SDL 3.4.20
 (https://github.com/libsdl-org/SDL, zlib, Copyright (C) 1997-2026 Sam Lantinga) on 2026-12-26.
 RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight) integrated the HDR10
 presentation pass and changed SDR restoration and error handling on 2026-12-27 in
-client/protocol/vendor/sdl3-src/patches/tvos-pq-present.patch. The original notice remains
+client/protocol/vendor/sdl3-src/patches/tvos-pq-present.patch. On 2027-01-01 Rubylight added
+half-float HDR output for older Apple TV GPUs. The original notice remains
 in the source and in third-party/licenses/SDL-LICENSE.txt.
 
 SDL (Back on Apple TV in Nightjar)
@@ -1108,6 +1198,8 @@ checksum is the standard CRC-32, written independently. Its macOS Bluetooth HID 
 and the Universal macOS .dmg packaging script (client/protocol/desktop/package-macos-universal.py)
 draw on Moonlight V+ PC (https://github.com/qiin2333/moonlight-qt, GPL-3.0, PRs #250, #316,
 #326 and #334). Used here under GPL-3.0.
+2027-01-01 — Rubylight (https://github.com/RamazanKara/Rubylight, formerly Butterpollo)
+also signs Nightjar's local assistant helper in that universal packaging script.
 Its paired haptics for Macs (two blocks in report 0x32, added on 2026-12-31) are Rubylight's own
 code; nothing below was copied. That a Mac's link takes only about 45 reports a second, the
 measurements and the idea to put two blocks into the 142-byte report are Benja444's, whose patch is
@@ -1670,7 +1762,8 @@ Added and changed for Nightjar on 2026-12-28:
   controller's trigger motors (commit 6d254ff0). AdaptiveTriggerPlayback.java and
   AdaptiveTriggerQueue.java, which play them, were written for Nightjar.
 - input/InputRumbleThrottle.java: at most ten vibration calls a second on TCL televisions with
-  Android 14 (ControllerHandler.java, commits 5027a64c, e76cfde4 and 185125cd).
+  Android 14 (ControllerHandler.java, commits 5027a64c, e76cfde4 and 185125cd). On 2027-01-01
+  Nightjar extended it to every television with Android 14.
 - input/driver/XboxOneController.java: alternate setting 0 on the audio interface for PowerA
   controllers (commit a0ba2068, upstream Moonlight Android pull request 1621), and the LED and
   authentication packets sent to every controller (commit 6d254ff0).

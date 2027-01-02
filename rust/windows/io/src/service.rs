@@ -8,6 +8,17 @@ use anyhow::Result;
 use butterpollo_session::installed_by::{self, PackageManager};
 use std::path::{Path, PathBuf};
 
+/// Only for the uninstaller's short-lived audio process. Its linked
+/// libraries are already loaded. Later loads by name must use System32.
+pub fn restrict_recovery_dll_search() -> Result<()> {
+    use windows::Win32::System::LibraryLoader::{
+        LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
+    };
+    // SAFETY: the flag is supported and there are no pointer arguments.
+    unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)? };
+    Ok(())
+}
+
 /// The service's name in a normal installation, as in
 /// rust/service/src/supervisor.rs.
 pub const NAME: &str = butterpollo_session::host_service::DEFAULT;

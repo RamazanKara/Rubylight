@@ -25,7 +25,7 @@ rubylight-native-api = { path = "../../../client/protocol/native-api" }
 rubylight-protocol = { path = "../../../client/protocol/core" }
 rubylight-wire = { path = "../../../client/protocol/wire" }
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 sha2 = { version = "0.10", features = ["oid"] }
 subtle = "2.6"
 tracing.workspace = true
@@ -41,6 +41,7 @@ test-internals = []
 toml = "1"
 
 [dev-dependencies]
+rubylight-native-api = { path = "../../../client/protocol/native-api", features = ["test-control-fixtures"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 butterpollo-media-policy = { path = "../media-policy", features = ["test-internals"] }
 proptest = { version = "1", default-features = false, features = ["std"] }

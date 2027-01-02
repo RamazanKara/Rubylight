@@ -171,6 +171,7 @@ impl<'a> App<'a> {
             self.advance_shortcut(Instant::now(), false);
         }
         self.sync_stream_input_mode();
+        self.sync_pad_grab();
         self.sync_hdr_calibration();
         self.sync_screensaver();
         self.sync_host_polling();
@@ -314,7 +315,9 @@ impl<'a> App<'a> {
             && self.is_connecting_session(session_id)
             && let Some(connecting) = self.connecting.as_mut()
         {
-            if connecting.pending_events.len() < 256 || matches!(event, Event::StreamEnded { .. }) {
+            if connecting.pending_events.len() < 256
+                || matches!(event, Event::StreamEnded { .. } | Event::AccessEnded { .. })
+            {
                 connecting.pending_events.push(event);
             }
             return;
@@ -565,10 +568,46 @@ impl<'a> App<'a> {
                     self.dirty = true;
                 }
             }
+            Event::CardArt {
+                uuid,
+                app_id,
+                version,
+                image,
+            } => {
+                let egui = self.egui.clone();
+                if let Some(id) = self.id_of(&uuid)
+                    && let Some(host) = self.model.get_mut(id)
+                    && host.card_art.awaits(app_id, &version)
+                    && !matches!(host.card_art.art.get(&app_id), Some(Art::Dropped))
+                {
+                    let texture = image.map(|image| {
+                        let linear = egui::TextureOptions::LINEAR;
+                        egui.load_texture(format!("card-{id}-{app_id}"), image, linear)
+                    });
+                    self.art_landed |= texture.is_some();
+                    host.card_art.land(app_id, texture, None);
+                    self.dirty = true;
+                }
+            }
             Event::WideArtFailed {
                 uuid,
                 app_id,
                 version,
+                card: true,
+            } => {
+                if let Some(id) = self.id_of(&uuid)
+                    && let Some(host) = self.model.get_mut(id)
+                {
+                    let again = Instant::now() + ART_RETRY_INTERVAL;
+                    host.card_art.fail(app_id, &version, again);
+                    self.dirty = true;
+                }
+            }
+            Event::WideArtFailed {
+                uuid,
+                app_id,
+                version,
+                card: false,
             } => {
                 if let Some(id) = self.id_of(&uuid)
                     && let Some(host) = self.model.get_mut(id)
@@ -699,7 +738,9 @@ impl<'a> App<'a> {
                     ..Overlay::default()
                 };
                 self.overlay.guests.reader = nightjar_core::http::GuestReader::new(
-                    running.media.offers(rubylight_protocol::guests_changed::GUESTS_CHANGED_MESSAGE_TYPE),
+                    running
+                        .media
+                        .offers(rubylight_protocol::guests_changed::GUESTS_CHANGED_MESSAGE_TYPE),
                 );
                 self.overlay.suspend.offered = running
                     .media
@@ -912,6 +953,13 @@ impl<'a> App<'a> {
                     }
                     self.played_elsewhere(connecting.launch, &read);
                     self.dirty = true;
+                }
+            }
+            Event::AccessEnded { session_id } => {
+                if self.is_running_session(session_id) {
+                    self.end_stream(false, None);
+                    self.tip_due.now = false;
+                    self.launcher.access_ended();
                 }
             }
             Event::StreamEnded {
@@ -1307,9 +1355,8 @@ impl<'a> App<'a> {
         let Some(running) = &self.running else {
             return;
         };
-        let enabled = self.stream_shows.overlay
-            && !self.background
-            && running.role != AppRole::InputOnly;
+        let enabled =
+            self.stream_shows.overlay && !self.background && running.role != AppRole::InputOnly;
         running.media.telemetry.sync(
             &mut self.overlay.telemetry,
             enabled,

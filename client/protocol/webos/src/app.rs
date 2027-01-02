@@ -192,6 +192,15 @@ pub enum Event {
         uuid: String,
         app_id: i32,
         version: String,
+        /// It was asked for as the small copy in a card.
+        card: bool,
+    },
+    /// The small copy of a game's wide art for a wide card; None when the PC has none.
+    CardArt {
+        uuid: String,
+        app_id: i32,
+        version: String,
+        image: Option<egui::ColorImage>,
     },
     /// A host's native API read (Rubylight): its capabilities, library, session and more.
     Native {
@@ -253,6 +262,9 @@ pub enum Event {
     PlayedElsewhere {
         session_id: u64,
         read: Box<nightjar_policy::http::StreamMove>,
+    },
+    AccessEnded {
+        session_id: u64,
     },
     /// The stream is over, with the reason when it was not ended as asked.
     StreamEnded {
@@ -322,7 +334,9 @@ pub enum Event {
         kind: u8,
         rate_hz: u16,
     },
-    GuestsChanged { session_id: u64 },
+    GuestsChanged {
+        session_id: u64,
+    },
     /// The PC's guests on this game, read or changed.
     Guests {
         session_id: u64,
@@ -375,7 +389,8 @@ impl Event {
     /// replayed in order once `StreamStarted` transitions `running`.
     fn stream_session_id(&self) -> Option<u64> {
         match self {
-            Event::StreamEnded { session_id, .. }
+            Event::AccessEnded { session_id }
+            | Event::StreamEnded { session_id, .. }
             | Event::Rumble { session_id, .. }
             | Event::TriggerRumble { session_id, .. }
             | Event::Led { session_id, .. }
@@ -519,6 +534,7 @@ pub struct App<'a> {
     stream_input: input::StreamInput<crate::usb_mouse::UsbMouse>,
     /// Those that sent keys during the running stream.
     usb_keyboards: crate::usb_mouse::Keyboards,
+    pad_grab: crate::pad_grab::PadGrab,
     tx: Sender<Event>,
     rx: Receiver<Event>,
     /// Input for the next egui frame.
@@ -697,6 +713,7 @@ impl<'a> App<'a> {
             avoid_sdl_cursor_hide,
             stream_input: Default::default(),
             usb_keyboards: Default::default(),
+            pad_grab: Default::default(),
             tx,
             rx,
             input: Vec::new(),
@@ -992,10 +1009,13 @@ fn sync_reach(host: &mut UiHost, state: HostReachState, path: Option<&str>) {
         HostReachState::Offline => Reach::Offline,
         HostReachState::Unknown => Reach::Unknown,
     };
-    if was_reach != Reach::Online && host.reach == Reach::Online && !host.art_retry.is_empty() {
+    if was_reach != Reach::Online && host.reach == Reach::Online {
         let now = Instant::now();
-        for at in Arc::make_mut(&mut host.art_retry).values_mut() {
-            *at = now;
+        host.card_art.retry_now(now);
+        for retry in [&mut host.art_retry, &mut host.hero_art_retry] {
+            if !retry.is_empty() {
+                Arc::make_mut(retry).values_mut().for_each(|at| *at = now);
+            }
         }
     }
 }

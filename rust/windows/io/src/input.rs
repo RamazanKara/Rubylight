@@ -52,7 +52,7 @@ pub use butterpollo_session::gamepad_thread::PadReport;
 pub(crate) use desktop::on_players_desktop;
 pub use desktop::{
     desktop_refused, follow_input_desktop, input_desktop_name, keep_on_input_desktop,
-    on_default_desktop, on_input_desktop, secure_desktop_shown,
+    on_default_desktop, on_input_desktop, player_desktop_visible, secure_desktop_shown,
 };
 pub use device_removal::remove_virtual_devices_at_host_end;
 use display_rect::{Lookup, current_rect, rect_interval, reread_rect};
@@ -329,6 +329,9 @@ impl Injector {
     }
     pub fn set_feedback_waker(&mut self, waker: std::sync::Arc<std::net::UdpSocket>) {
         self.input.set_feedback_waker(waker)
+    }
+    pub fn set_forward_rumble(&mut self, forward_rumble: bool) {
+        self.input.set_forward_rumble(forward_rumble)
     }
     pub fn feedback_allowed(&self, kind: u16) -> bool {
         self.input.feedback_allowed(kind)

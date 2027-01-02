@@ -648,7 +648,7 @@ pub(crate) fn shown_displays() -> Result<Vec<Shown>> {
 }
 
 /// The device id of `describe_displays`; `None` for a virtual display that is not this host's.
-fn id_of(id: CGDirectDisplayID) -> Option<String> {
+pub(crate) fn id_of(id: CGDirectDisplayID) -> Option<String> {
     // SAFETY: read-only CoreGraphics queries on a display id.
     let (vendor, model, serial, unit) = unsafe {
         (

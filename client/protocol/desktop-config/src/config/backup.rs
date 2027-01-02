@@ -66,7 +66,11 @@ struct Sections {
 
 /// What lets an AI assistant in, and lets it act without asking. Each is this device's to say, so a
 /// backup never says it: a restore leaves all three as they are here, on a new device off and asking.
-const ASSISTANT_KEYS: [&str; 3] = [
+const ASSISTANT_KEYS: [&str; 7] = [
+    "mcp_allow_requests",
+    "assistant_safety",
+    "mcp_max_actions_per_sec",
+    "mcp_human_takeover_cooldown_ms",
     "mcp_troubleshooting_enabled",
     "mcp_computer_use_enabled",
     "mcp_require_session_approval",
@@ -79,6 +83,15 @@ fn without_assistants(value: &mut Value) -> bool {
         Value::Object(fields) => {
             let mut open = false;
             for key in ASSISTANT_KEYS {
+                if matches!(
+                    key,
+                    "assistant_safety"
+                        | "mcp_max_actions_per_sec"
+                        | "mcp_human_takeover_cooldown_ms"
+                ) {
+                    fields.remove(key);
+                    continue;
+                }
                 let safe = key == "mcp_require_session_approval";
                 open |= fields
                     .remove(key)
@@ -101,12 +114,15 @@ fn without_assistants(value: &mut Value) -> bool {
     }
 }
 
-/// No executable settings cross the backup boundary, even in nested layers.
-fn without_client_commands(value: &mut Value) {
+/// Neither executable settings nor a device's game profile choices cross the backup boundary.
+fn without_local_settings(value: &mut Value) {
     super::migrate::strip_client_commands(value);
     match value {
-        Value::Object(fields) => fields.values_mut().for_each(without_client_commands),
-        Value::Array(list) => list.iter_mut().for_each(without_client_commands),
+        Value::Object(fields) => {
+            fields.remove("app_profiles");
+            fields.values_mut().for_each(without_local_settings);
+        }
+        Value::Array(list) => list.iter_mut().for_each(without_local_settings),
         _ => {}
     }
 }
@@ -216,7 +232,7 @@ pub fn collect(
     let mut files = Map::new();
     for name in FILES {
         if let Some(mut value) = read(dir, name)? {
-            without_client_commands(&mut value);
+            without_local_settings(&mut value);
             if !usable(name, &value) {
                 return Err(std::io::Error::other(format!("{name}: damaged")));
             }
@@ -252,7 +268,7 @@ impl Contents {
         // Only names this list has: a file name in a backup never says where to write.
         files.retain(|name, _| FILES.contains(&name.as_str()));
         for (_, value) in &mut files {
-            without_client_commands(value);
+            without_local_settings(value);
         }
         if files.is_empty() || !files.iter().all(|(name, value)| usable(name, value)) {
             return Err(ContentsError::Damaged);
@@ -281,7 +297,7 @@ impl Contents {
     /// The backup's device let AI assistants in, and this one with the settings `here` does not and
     /// will not: the player is told.
     pub fn assistants(&self, here: &Settings) -> bool {
-        self.assistants && !here.mcp_troubleshooting_enabled && !here.mcp_computer_use_enabled
+        self.assistants && !here.mcp_allow_requests
     }
 
     /// The PCs a restore brings, without entries that can't be read.
@@ -396,7 +412,7 @@ fn replace(
     files.retain(|name, _| name == IDENTITY || FILES.contains(&name.as_str()));
     for (name, value) in &mut files {
         if *name != IDENTITY {
-            without_client_commands(value);
+            without_local_settings(value);
         }
     }
     keep_local_settings(dir, &mut files);
@@ -429,6 +445,22 @@ fn replace(
 
 /// Preserve local assistant permissions and global commands. Restored PCs may be different.
 fn keep_local_settings(dir: &Path, files: &mut Map<String, Value>) {
+    if let Some(restored) = files.get_mut(HOSTS).and_then(Value::as_array_mut)
+        && let Ok(Some(Value::Array(here))) = read(dir, HOSTS)
+    {
+        for pc in restored {
+            let Some(id) = pc["unique_id"].as_str().filter(|id| !id.is_empty()) else {
+                continue;
+            };
+            if let Some(choices) = here
+                .iter()
+                .find(|old| old["unique_id"] == id)
+                .and_then(|old| old.get("app_profiles"))
+            {
+                pc["app_profiles"] = choices.clone();
+            }
+        }
+    }
     let Some(settings) = files.get_mut(SETTINGS).and_then(Value::as_object_mut) else {
         return;
     };
@@ -574,12 +606,12 @@ mod tests {
             size: CardSize::Small,
             ..PluginView::default()
         };
-        let pebble = PluginView {
+        let panorama = PluginView {
             layout: HomeLayout::List,
             ..PluginView::default()
         };
         store.save_plugin_view("ledger", ledger).unwrap();
-        store.save_plugin_view("pebble", pebble).unwrap();
+        store.save_plugin_view("panorama", panorama).unwrap();
         assert!(store.plugin_state().trial.is_none());
         assert_eq!(store.plugin_state().guard.started_ms, Some(5));
         backup(&old, false).stage(&new.0, false).unwrap();
@@ -587,7 +619,7 @@ mod tests {
         let target = Store::at(new.0.clone()).unwrap();
         assert_eq!(target.plugin_state().saved.id, "ledger");
         assert_eq!(target.plugin_view("ledger"), Some(ledger));
-        assert_eq!(target.plugin_view("pebble"), Some(pebble));
+        assert_eq!(target.plugin_view("panorama"), Some(panorama));
         assert!(target.plugin_view("almanac").is_none());
         assert!(target.plugin_state().guard.started_ms.is_none());
     }
@@ -759,7 +791,7 @@ mod tests {
     /// The question before a restore speaks of settings, not of other programs using the PCs.
     #[test]
     fn a_restore_leaves_computer_use_as_it_is_on_this_device() {
-        let [reads, enabled, asks] = ASSISTANT_KEYS;
+        let [_, _, _, _, reads, enabled, asks] = ASSISTANT_KEYS;
         let old = Folder::new("computer-use-from");
         for (here, theirs) in [
             (r#"{"fps":60}"#.to_owned(), (true, false)),
@@ -833,7 +865,7 @@ mod tests {
         let old = Folder::new("assistants-old");
         old.put(
             "settings.json",
-            r#"{"fps":90,"mcp_troubleshooting_enabled":true,"mcp_computer_use_enabled":true,"mcp_require_session_approval":false,"mcp_max_actions_per_sec":5}"#,
+            r#"{"fps":90,"mcp_allow_requests":true,"assistant_safety":{"rate":7},"mcp_troubleshooting_enabled":true,"mcp_computer_use_enabled":true,"mcp_require_session_approval":false,"mcp_max_actions_per_sec":5}"#,
         );
         old.put(
             HOSTS,
@@ -844,14 +876,11 @@ mod tests {
         let mut here = Settings::default();
         assert!(contents.assistants(&here), "the player is told");
         // What this device allowed itself stays, so nothing comes back off.
-        here.mcp_computer_use_enabled = true;
+        here.mcp_allow_requests = true;
         assert!(!contents.assistants(&here));
         contents.stage(&new.0, false).unwrap();
         apply_pending(&new.0).unwrap();
-        assert_eq!(
-            new.json("settings.json"),
-            serde_json::json!({"fps": 90, "mcp_max_actions_per_sec": 5})
-        );
+        assert_eq!(new.json("settings.json"), serde_json::json!({"fps": 90}));
         assert_eq!(
             new.json(HOSTS)[0]["settings"],
             serde_json::json!({"fps": 120})
@@ -863,8 +892,8 @@ mod tests {
         );
         let settings: crate::config::Settings =
             serde_json::from_value(new.json("settings.json")).unwrap();
-        assert!(!settings.mcp_troubleshooting_enabled && !settings.mcp_computer_use_enabled);
-        assert!(settings.mcp_require_session_approval);
+        assert!(!settings.mcp_allow_requests);
+        assert!(settings.mcp_guard_config().require_session_approval);
 
         // Switches that were off already are no news.
         old.put(HOSTS, "[]");
@@ -959,6 +988,34 @@ mod tests {
         for name in ["pin_lock.json", "open_play.json"] {
             assert!(!FILES.contains(&name));
         }
+    }
+
+    #[test]
+    fn game_profile_restore_keeps_local_choices_for_the_same_pc() {
+        let here = Folder::new("local-profile");
+        here.put(HOSTS,r#"[{"unique_id":"A","name":"Den","app_profiles":{"id:7":{"id":2,"name":"Desk","uuid":""}}}]"#);
+        backup(&here, false).stage(&here.0, false).unwrap();
+        assert!(apply_pending(&here.0).unwrap());
+        assert_eq!(here.json(HOSTS)[0]["app_profiles"]["id:7"]["name"], "Desk");
+    }
+
+    #[test]
+    fn game_profile_choices_never_travel_with_hosts() {
+        let old = Folder::new("game-profile");
+        old.put(HOSTS, r#"[{"unique_id":"A","name":"Den","app_profiles":{"id:7":{"id":2,"name":"Desk","uuid":""}},"app_settings":{"id:7":{"fps":90}}}]"#);
+        let plain = collect(&old.0, false, "9", 1).unwrap();
+        assert!(!String::from_utf8_lossy(&plain).contains("app_profiles"));
+        let mut forged: Value = serde_json::from_slice(&plain).unwrap();
+        forged["sections"]["desktopFiles"][HOSTS][0]["app_profiles"] =
+            serde_json::json!({"id:7":9});
+        let new = Folder::new("game-profile-in");
+        Contents::parse(&serde_json::to_vec(&forged).unwrap(), |_| true)
+            .unwrap()
+            .stage(&new.0, false)
+            .unwrap();
+        assert!(apply_pending(&new.0).unwrap());
+        assert!(new.json(HOSTS)[0].get("app_profiles").is_none());
+        assert_eq!(new.json(HOSTS)[0]["app_settings"]["id:7"]["fps"], 90);
     }
 
     #[test]

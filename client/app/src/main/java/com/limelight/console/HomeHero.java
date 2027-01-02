@@ -62,7 +62,7 @@ final class HomeHero {
      */
     static boolean follows(Context context) {
         com.limelight.ui.PluginContext look = com.limelight.ui.PluginContext.of(context);
-        return look != null && "center".equals(look.home.optString("stage")) && GlassForm.of(context) != GlassForm.TELEVISION;
+        return look != null && (look.artPage || "center".equals(look.home.optString("stage"))) && GlassForm.of(context) != GlassForm.TELEVISION;
     }
 
     void turn(HomeModel.GameCard game) {
@@ -107,6 +107,10 @@ final class HomeHero {
                 || !host.hasPermission(ComputerDetails.PERMISSION_LAUNCH)) {
             return true;
         }
+        return needsPc(card);
+    }
+
+    static boolean needsPc(HomeModel.GameCard card) {
         return card.hostCount > 1 && card.badge == HomeModel.Badge.NONE;
     }
 

@@ -400,8 +400,10 @@ async fn bulk_file_routes_match_paired_https_for_each_role() {
     use rubylight_native::wire::route::HEADERS;
     let targets = [
         ("GET", "/appasset"),
+        ("GET", "/api/native/v1/files"),
         ("GET", "/api/native/v1/files/content"),
         ("POST", "/api/native/v1/files"),
+        ("GET", "/api/native/v1/folders/invalid/entries"),
         ("GET", "/api/native/v1/folders/invalid/content"),
         ("PUT", "/api/native/v1/folders/invalid/content"),
         ("GET", "/api/native/v1/dvr/clips/invalid/content"),
@@ -423,9 +425,13 @@ async fn bulk_file_routes_match_paired_https_for_each_role() {
             "/api/native/v1/folders/invalid/content?path={}",
             "%E8%89%B2".repeat(230)
         );
+        let long_entries = format!(
+            "/api/native/v1/folders/invalid/entries?path={}",
+            "%E8%89%B2".repeat(230)
+        );
         for (index, (verb, target)) in targets
             .into_iter()
-            .chain([("GET", long.as_str())])
+            .chain([("GET", long.as_str()), ("GET", long_entries.as_str())])
             .enumerate()
         {
             let route = RouteRequest {

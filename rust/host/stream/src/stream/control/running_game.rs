@@ -76,12 +76,11 @@ fn launched_game(app: &butterpollo_session::state::App) -> Option<u32> {
     butterpollo_session::steam::game_of(&entry).filter(|id| is_store_number(*id))
 }
 
-pub(super) fn send(
+pub(in crate::stream) fn poll(
     h: &Shared,
-    host: &mut Host<ControlSocket>,
-    peer_id: PeerID,
     p: &mut ControlPeer,
     s: &Arc<Session>,
+    mut emit: impl FnMut(&mut ControlPeer, &[u8]) -> bool,
 ) {
     if !p.running_game.checked {
         p.running_game.checked = true;
@@ -116,14 +115,26 @@ pub(super) fn send(
         return;
     }
     // A failed send leaves it due on the next look.
-    if let Ok(message) = p.encrypt(s, RUNNING_GAME_MESSAGE_TYPE, &encode(app))
-        && host
-            .peer_mut(peer_id)
-            .send(0, &Packet::new(message, PacketKind::Reliable))
-            .is_ok()
-    {
+    if emit(p, &encode(app)) {
         p.running_game.told = Some(app);
     }
+}
+
+pub(super) fn send(
+    h: &Shared,
+    host: &mut Host<ControlSocket>,
+    peer_id: PeerID,
+    p: &mut ControlPeer,
+    s: &Arc<Session>,
+) {
+    poll(h, p, s, |p, payload| {
+        p.encrypt(s, RUNNING_GAME_MESSAGE_TYPE, payload)
+            .is_ok_and(|message| {
+                host.peer_mut(peer_id)
+                    .send(0, &Packet::new(message, PacketKind::Reliable))
+                    .is_ok()
+            })
+    });
 }
 
 /// Whether somebody else has a game of their own on this PC beside this stream. Their game runs on

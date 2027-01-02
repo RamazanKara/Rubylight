@@ -466,6 +466,18 @@ pub(crate) fn connect(
         .then(|| crate::usb::Panel::ahead(&client, &usb_start, native, settings, &plan.usb))
         .flatten();
     request.usb_start = usb.is_some().then_some(usb_start);
+    let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+    let video_capabilities = video_capabilities(
+        &plan.base_decodable,
+        plan.hardware == Hardware::None,
+        super::env_flag("NIGHTJAR_DESKTOP_RFI").unwrap_or(true),
+        super::early::software_slices(
+            offer.formats,
+            cores,
+            super::env_flag("NIGHTJAR_DESKTOP_SLICES"),
+        ),
+        cores,
+    );
     let launched = preflight_then_launch(
         || match preflight {
             JumboPreflight::Probe { candidate } => {
@@ -562,6 +574,7 @@ pub(crate) fn connect(
                             microphone: settings.microphone,
                             formats: offer.formats,
                             server_formats: scm,
+                            video_capabilities,
                             bitrate_kbps: bitrate,
                             packed: packed444,
                             full_range: settings.full_range,
@@ -679,18 +692,6 @@ pub(crate) fn connect(
     }
     let mut iv = [0u8; 16];
     iv[..4].copy_from_slice(&ri_key_id.to_be_bytes());
-    let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
-    let video_capabilities = video_capabilities(
-        &plan.base_decodable,
-        plan.hardware == Hardware::None,
-        super::env_flag("NIGHTJAR_DESKTOP_RFI").unwrap_or(true),
-        super::early::software_slices(
-            offer.formats,
-            cores,
-            super::env_flag("NIGHTJAR_DESKTOP_SLICES"),
-        ),
-        cores,
-    );
     let stream = StreamConfig {
         width: width as i32,
         height: height as i32,

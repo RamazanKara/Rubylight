@@ -160,6 +160,7 @@ impl InputDesk<'_> {
     pub fn desktop_due(&self) -> bool {
         self.refresh
             || self.p.launch_curtain.due(self.h)
+            || super::guests::due(self.h, self.p)
             || self
                 .s
                 .client_cursor
@@ -168,6 +169,12 @@ impl InputDesk<'_> {
     }
     pub fn launch_curtain(&mut self, mut emit: impl FnMut(&[u8]) -> bool) {
         super::launch_curtain::poll(self.h, self.p, self.s, |_, frame| emit(frame));
+    }
+    pub fn running_game(&mut self, mut emit: impl FnMut(&[u8]) -> bool) {
+        super::running_game::poll(self.h, self.p, self.s, |_, payload| emit(payload));
+    }
+    pub fn guests_changed(&mut self, mut emit: impl FnMut(&[u8]) -> bool) {
+        super::guests::poll(self.h, self.p, |_, payload| emit(payload));
     }
     pub fn pause_clipboard(&mut self) {
         self.p.clipboard_sync.pause();

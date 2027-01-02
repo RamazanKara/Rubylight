@@ -30,7 +30,31 @@ fn ffmpeg_directory(h: &Shared) -> Result<std::path::PathBuf> {
     let _ = h;
     crate::stream::audio_encoder::ffmpeg_directory()
 }
-pub fn offers_invalidation(flags: u32, backend: &str, config: &Config, _launch: &Launch) -> bool {
+pub fn offers_invalidation_for(
+    flags: u32,
+    backend: &str,
+    config: &Config,
+    launch: &Launch,
+    stream: &Negotiated,
+) -> bool {
+    if flags & 0x40000000 == 0 || stream.codec == 3 {
+        return false;
+    }
+    #[cfg(target_os = "macos")]
+    if backend == "videotoolbox" {
+        if flags & 0x100 == 0 || launch.isolated || launch.sound_only() {
+            return false;
+        }
+        return butterpollo_win_graphics::encoder::offers_invalidation(stream, config);
+    }
+    let _ = (launch, stream);
+    backend == "nvenc"
+        || (cfg!(target_os = "linux") && backend == "software")
+        || (matches!(backend, "amf" | "qsv")
+            && butterpollo_media_policy::encoder_policy::amf_offers_invalidation(config))
+}
+
+pub fn offers_invalidation(flags: u32, backend: &str, config: &Config, launch: &Launch) -> bool {
     if flags & 0x40000000 == 0 {
         return false;
     }
@@ -38,11 +62,8 @@ pub fn offers_invalidation(flags: u32, backend: &str, config: &Config, _launch: 
     if backend == "videotoolbox" {
         // DESCRIBE precedes the final profile and bitrate in ANNOUNCE.
         // Offer only with eight-bit HEVC. The encoder rechecks the final session.
-        if flags & 0x100 == 0 || _launch.isolated || _launch.sound_only() {
-            return false;
-        }
-        let (width, height, rate_millihz) = match _launch.requested_size {
-            Some((width, height)) => (width, height, _launch.requested_rate),
+        let (width, height, rate_millihz) = match launch.requested_size {
+            Some((width, height)) => (width, height, launch.requested_rate),
             None => {
                 let mode = config.get("fallback_mode", "1920x1080x60");
                 let Ok((width, height, rate)) = super::parse_launch_mode(mode) else {
@@ -57,15 +78,12 @@ pub fn offers_invalidation(flags: u32, backend: &str, config: &Config, _launch: 
             rate_millihz,
             codec: 1,
             bitrate_kbps: 1,
-            hdr: _launch.options.hdr == Some(true),
+            hdr: launch.options.hdr == Some(true),
             ..Default::default()
         };
-        return butterpollo_win_graphics::encoder::offers_invalidation(&stream, config);
+        return offers_invalidation_for(flags, backend, config, launch, &stream);
     }
-    backend == "nvenc"
-        || (cfg!(target_os = "linux") && backend == "software")
-        || (matches!(backend, "amf" | "qsv")
-            && butterpollo_media_policy::encoder_policy::amf_offers_invalidation(config))
+    offers_invalidation_for(flags, backend, config, launch, &Negotiated::default())
 }
 
 /// Whether the host takes client microphones on this stream.
@@ -540,4 +558,88 @@ pub async fn start(
     let session = h.sessions.lock().unwrap().start(launch.clone(), config)?;
     media.start(h.clone(), session);
     Ok(())
+}
+
+#[cfg(test)]
+mod invalidation_tests {
+    use super::*;
+    use crate::state::test_support::Fixture;
+    use butterpollo_session::session::Role;
+
+    #[test]
+    fn offers_invalidation_for_checks_driver_flag_codec_and_backend() {
+        let f = Fixture::new();
+        let launch = f.launch(f.client(u32::MAX), Role::Stream);
+        let config = Config::default();
+        let hevc = Negotiated {
+            width: 1920,
+            height: 1080,
+            rate_millihz: 60_000,
+            codec: 1,
+            bitrate_kbps: 20_000,
+            ..Default::default()
+        };
+        let pyrowave = Negotiated {
+            codec: 3,
+            ..hevc.clone()
+        };
+        // Driver flag 0x40000000 is required on every backend.
+        assert!(!offers_invalidation_for(
+            0x101, "nvenc", &config, &launch, &hevc
+        ));
+        assert!(offers_invalidation_for(
+            0x4000_0101,
+            "nvenc",
+            &config,
+            &launch,
+            &hevc
+        ));
+        // PyroWave never negotiates codec reference-frame invalidation.
+        assert!(!offers_invalidation_for(
+            0x4000_0101,
+            "nvenc",
+            &config,
+            &launch,
+            &pyrowave
+        ));
+        #[cfg(target_os = "macos")]
+        {
+            assert!(offers_invalidation_for(
+                0x4000_0101,
+                "videotoolbox",
+                &config,
+                &launch,
+                &hevc
+            ));
+            let h264 = Negotiated {
+                codec: 0,
+                ..hevc.clone()
+            };
+            assert!(!offers_invalidation_for(
+                0x4000_0101,
+                "videotoolbox",
+                &config,
+                &launch,
+                &h264
+            ));
+            let hdr = Negotiated {
+                hdr: true,
+                ..hevc.clone()
+            };
+            assert!(!offers_invalidation_for(
+                0x4000_0101,
+                "videotoolbox",
+                &config,
+                &launch,
+                &hdr
+            ));
+            assert!(!offers_invalidation_for(
+                0x4000_0001,
+                "videotoolbox",
+                &config,
+                &launch,
+                &hevc
+            ));
+        }
+    }
 }

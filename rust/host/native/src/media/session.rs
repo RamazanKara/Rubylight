@@ -32,7 +32,7 @@ use std::sync::{
     atomic::{AtomicU32, Ordering},
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     time::{Duration, Instant},
 };
 
@@ -152,6 +152,36 @@ impl Book {
         });
     }
 
+    /// Notify every live session whose client asked about Windows session switches
+    /// before closing the endpoint at shutdown. Returns whether any session was notified.
+    pub(crate) fn notify_session_switch(&self) -> bool {
+        let live: Vec<Arc<Active>> = self
+            .sessions
+            .lock()
+            .unwrap()
+            .values()
+            .filter_map(|entry| match entry {
+                Entry::Live(weak) => weak.upgrade(),
+                Entry::Lost(_) => None,
+            })
+            .collect();
+        let mut notified = false;
+        for active in live {
+            let mut state = active.state.lock().unwrap();
+            if state.ending {
+                continue;
+            }
+            if let Some(link) = state.link.upgrade()
+                && state.on(&link)
+                && active.send_session_switch_locked(&mut state, &link)
+            {
+                active.stop(&mut state);
+                notified = true;
+            }
+        }
+        notified
+    }
+
     /// Check again under the shared launch turn after admission. Another
     /// connection might have returned or started a new stream in the meantime.
     pub(crate) fn holds(&self, saved: &Arc<Recovery>) -> bool {
@@ -248,6 +278,7 @@ impl Book {
             sounding: false,
             access_warning: None,
             access_ended_sent: false,
+            session_switch_sent: false,
             feedback: FeedbackState::new(initial_epoch),
         };
         let watched = (!answer.plan.pictures.is_empty() || answer.plan.microphone)
@@ -289,6 +320,7 @@ impl Book {
             screen,
             mic_policy: Default::default(),
             video: Mutex::default(),
+            refs: Mutex::default(),
             audio: Mutex::default(),
         });
         link.attach(&active, &answer, buffer)?;
@@ -486,8 +518,8 @@ impl Link {
             self.connection.close(close::LIMIT);
         }
     }
-    fn notify_final(&self, event: Urgent<'_>) -> bool {
-        crate::device::Event::final_notice(event)
+    fn notify_final(&self, event: Urgent<'_>, close_code: u32) -> bool {
+        crate::device::Event::final_notice(event, close_code)
             .is_ok_and(|record| self.events.try_send(record).is_ok())
     }
     pub(super) fn disconnect(&self) {
@@ -647,6 +679,7 @@ struct State {
     /// deadline for which a 5-minute warning was queued.
     access_warning: Option<u64>,
     access_ended_sent: bool,
+    session_switch_sent: bool,
     feedback: FeedbackState,
 }
 impl State {
@@ -678,7 +711,92 @@ pub(crate) struct Active {
     screen: OnceLock<Arc<butterpollo_stream::stream::native::Screen>>,
     mic_policy: Mutex<Option<(u64, bool)>>,
     video: Mutex<sink::Video>,
+    refs: Mutex<RefMap>,
     audio: Mutex<packet::Sounds>,
+}
+
+/// Maps per-epoch wire picture numbers onto the encoder's one-based frame counter
+/// for long-term reference confirmations and invalidation ranges.
+#[derive(Default)]
+pub(super) struct RefMap {
+    epoch: u16,
+    offset: u64,
+    newest_wire: u32,
+    confirmed_wire: u32,
+    anchor_wire: u32,
+    marks: VecDeque<(u32, u64)>,
+}
+
+impl RefMap {
+    pub(super) fn record(
+        &mut self,
+        epoch: u16,
+        wire: u32,
+        encoder_frame: u64,
+        idr: bool,
+        ltr_marked: bool,
+        after_invalidation: bool,
+    ) -> u32 {
+        if self.epoch != epoch || idr {
+            self.epoch = epoch;
+            self.offset = encoder_frame.saturating_sub(u64::from(wire));
+            self.newest_wire = wire;
+            self.confirmed_wire = 0;
+            self.anchor_wire = 0;
+            self.marks.clear();
+        } else {
+            self.newest_wire = wire;
+        }
+        if ltr_marked {
+            if self.marks.len() >= 32 {
+                self.marks.pop_front();
+            }
+            self.marks.push_back((wire, encoder_frame));
+        }
+        if idr {
+            0
+        } else if after_invalidation {
+            self.anchor_wire
+        } else {
+            wire.wrapping_sub(1)
+        }
+    }
+
+    fn confirm(&mut self, epoch: u16, have: u32, mut ack: impl FnMut(u64)) {
+        if self.epoch != epoch
+            || have == 0
+            || have <= self.confirmed_wire
+            || have > self.newest_wire
+        {
+            return;
+        }
+        self.confirmed_wire = have;
+        while self.marks.front().is_some_and(|&(w, _)| w <= have) {
+            let (w, enc) = self.marks.pop_front().unwrap();
+            self.anchor_wire = w;
+            ack(enc);
+        }
+        if self.anchor_wire == 0 {
+            self.anchor_wire = have;
+        }
+    }
+
+    fn invalidation_range(&mut self, epoch: u16, have: u32) -> Option<(u64, u64)> {
+        if self.epoch != epoch || have == 0 || have >= self.newest_wire {
+            return None;
+        }
+        self.anchor_wire = if self.anchor_wire == 0 {
+            have
+        } else {
+            self.anchor_wire.min(have)
+        };
+        let first = self
+            .offset
+            .saturating_add(u64::from(have))
+            .saturating_add(1);
+        let last = self.offset.saturating_add(u64::from(self.newest_wire));
+        (first <= last).then_some((first, last))
+    }
 }
 impl Active {
     fn session(&self) -> Option<Arc<Session>> {
@@ -694,18 +812,65 @@ impl Active {
             return true;
         }
         let payload = Notice::Ended.encode();
-        let queued = link.notify_final(Urgent::Message(Message {
-            action: false,
-            scope: 0,
-            epoch: 0,
-            id: ACCESS_UPDATE_MESSAGE_TYPE,
-            payload: &payload,
-        }));
+        let queued = link.notify_final(
+            Urgent::Message(Message {
+                action: false,
+                scope: 0,
+                epoch: 0,
+                id: ACCESS_UPDATE_MESSAGE_TYPE,
+                payload: &payload,
+            }),
+            close::REVOKED,
+        );
         if queued {
             state.access_ended_sent = true;
             if let Some(end) = self.session().and_then(|s| s.access_end()) {
                 state.access_warning = Some(end);
             }
+        }
+        queued
+    }
+    fn session_switch_decision(&self) -> butterpollo_session::session::session_return::Switch {
+        use butterpollo_session::session::session_return::Switch;
+        if !butterpollo_stream::session_return::switching() {
+            return Switch::No;
+        }
+        let Some(service) = self.host.upgrade() else {
+            return Switch::No;
+        };
+        let Some(session) = self.session() else {
+            return Switch::No;
+        };
+        butterpollo_stream::session_return::goodbye(&service.h, &session, true)
+    }
+    fn send_session_switch_locked(&self, state: &mut State, link: &Link) -> bool {
+        use butterpollo_session::session::session_return::Switch;
+        if state.session_switch_sent {
+            return true;
+        }
+        if self.session_switch_decision() != Switch::ComesBack {
+            return false;
+        }
+        let Some(track) = state
+            .answer
+            .tracks
+            .pictures
+            .first()
+            .map(|p| p.track.id)
+            .or_else(|| state.answer.tracks.sounds.first().map(|s| s.track.id))
+            .or_else(|| state.answer.tracks.microphone.map(|m| m.id))
+        else {
+            return false;
+        };
+        let queued = link.notify_final(
+            Urgent::TrackEnded {
+                track,
+                reason: reason::SESSION_SWITCH,
+            },
+            close::DONE,
+        );
+        if queued {
+            state.session_switch_sent = true;
         }
         queued
     }
@@ -820,6 +985,12 @@ impl Active {
             return;
         };
         let track = p.track;
+        let invalidation = state
+            .answer
+            .plan
+            .pictures
+            .first()
+            .is_some_and(|picture| picture.invalidation);
         let Some(status) = report
             .tracks
             .iter()
@@ -846,15 +1017,16 @@ impl Active {
         state.feedback.lost = status.lost;
         state.feedback.unrepaired = status.unrepaired;
         let loss_delta = d_shards > 0 || d_lost > 0 || d_unrepaired > 0;
-        let request_keyframe = if status.need == Need::Nothing {
+        let need_recovery = if status.need == Need::Nothing {
             state.feedback.seen_clean = true;
             state.feedback.need_requested = false;
-            false
+            None
         } else if !state.ready
             || state.feedback.need_requested
             || session.idr.load(Ordering::Acquire)
+            || session.invalidation_pending.load(Ordering::Acquire)
         {
-            false
+            None
         } else {
             let real_need = d_unrepaired > 0
                 || d_lost > 0
@@ -867,29 +1039,59 @@ impl Active {
                     .is_some_and(|at| now.saturating_duration_since(at) >= KEYFRAME_FLIGHT_GRACE);
             if real_need {
                 state.feedback.need_requested = true;
+                Some(status.need)
+            } else {
+                None
             }
-            real_need
         };
         let want_resend = status.need == Need::Nothing && !report.missing.is_empty();
         drop(state);
+        if status.have != 0 {
+            self.refs
+                .lock()
+                .unwrap()
+                .confirm(track.epoch, status.have, |enc| {
+                    if let Ok(frame) = u32::try_from(enc) {
+                        session.acknowledge_reference(&frame.to_le_bytes());
+                    }
+                });
+        }
         if loss_delta {
             session.record_native_loss(d_shards, d_lost, d_unrepaired, now);
         }
-        if request_keyframe {
-            session.request_client_keyframe();
-        } else if want_resend && let Ok(mut video) = self.video.try_lock() {
-            // Never delay an in-progress picture to retry one it supersedes.
-            let sink::Video {
-                recent, packets, ..
-            } = &mut *video;
-            let Some(payload) = recent.as_ref().and_then(|frame| frame.payload().ok()) else {
-                return;
-            };
-            packets.resend(&link.output, track, payload, &report.missing, || {
-                !session.stopping()
-                    && link.live()
-                    && self.state.lock().unwrap().sending(link, track)
-            });
+        match need_recovery {
+            Some(Need::Keyframe) => session.request_client_keyframe(),
+            Some(Need::After) => {
+                if invalidation
+                    && let Some((first, last)) = self
+                        .refs
+                        .lock()
+                        .unwrap()
+                        .invalidation_range(track.epoch, status.have)
+                {
+                    session.request_invalidation(first, last);
+                } else {
+                    session.request_client_keyframe();
+                }
+            }
+            _ if want_resend => {
+                if let Ok(mut video) = self.video.try_lock() {
+                    // Never delay an in-progress picture to retry one it supersedes.
+                    let sink::Video {
+                        recent, packets, ..
+                    } = &mut *video;
+                    let Some(payload) = recent.as_ref().and_then(|frame| frame.payload().ok())
+                    else {
+                        return;
+                    };
+                    packets.resend(&link.output, track, payload, &report.missing, || {
+                        !session.stopping()
+                            && link.live()
+                            && self.state.lock().unwrap().sending(link, track)
+                    });
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -2080,5 +2282,449 @@ mod review_m5_tests {
 
         media.remove_native(&id, false);
         host.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn running_game_guests_changed_and_session_switch_emit_only_when_negotiated() {
+        use butterpollo_stream::stream::native::Sink;
+        use rubylight_native::wire::record::{Message, State};
+        use rubylight_protocol::{
+            guests_changed::{self, GUESTS_CHANGED_MESSAGE_TYPE},
+            running_game::{self, RUNNING_GAME_MESSAGE_TYPE},
+        };
+
+        struct SwitchGuard;
+        impl Drop for SwitchGuard {
+            fn drop(&mut self) {
+                butterpollo_session::session::set_session_switching_for_test(false);
+            }
+        }
+
+        for negotiated in [true, false] {
+            let f = Fixture::new();
+            std::fs::create_dir_all(&f.host.directory).unwrap();
+            let client = f.client(u32::MAX);
+            let mut steam_app = butterpollo_session::state::App::desktop();
+            steam_app
+                .extra
+                .insert("launcher-source".into(), serde_json::json!("steam"));
+            steam_app
+                .extra
+                .insert("launcher-id".into(), serde_json::json!("620"));
+            let app_id = steam_app.id();
+            f.host.apps.write().unwrap().push(steam_app);
+            let recorder = Arc::new(reconnect_harness::Fixture {
+                record_inputs: AtomicBool::new(true),
+                ..Default::default()
+            });
+            f.host.set_reconnect_fixture(recorder.clone());
+            let media = Media::loopback().unwrap();
+            let host = crate::listen_on(
+                f.host.clone(),
+                std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+                Arc::new(()),
+                axum::Router::new(),
+                false,
+                Some(media.clone()),
+            )
+            .unwrap();
+            let mut ep = rubylight_native::endpoint(
+                std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+                None,
+                Arc::new(()),
+            )
+            .unwrap();
+            ep.set_default_client_config(
+                rubylight_native::client_config(
+                    crate::identity(&f.host).unwrap(),
+                    Some(&f.host.identity.der),
+                    false,
+                )
+                .unwrap(),
+            );
+            let conn = rubylight_native::Connection::new(
+                ep.connect(host.endpoint.local_addr().unwrap(), "localhost")
+                    .unwrap()
+                    .await
+                    .unwrap(),
+            )
+            .unwrap();
+            let mut urgent = conn
+                .open(rubylight_native::wire::stream::URGENT)
+                .await
+                .unwrap();
+            let (ciphers, fastest) = rubylight_wire::native_media::ciphers();
+            let mut buf = Vec::new();
+            ClientHello {
+                version: VERSION,
+                role: role::PLAY,
+                ciphers,
+                fastest,
+                picture_tracks: 1,
+                sound_tracks: 1,
+                kinds: vec![
+                    kind::PICTURE,
+                    kind::PARITY,
+                    kind::SOUND,
+                    kind::FEEDBACK,
+                    kind::CLOCK,
+                    kind::INPUT,
+                ],
+                codecs: vec![rubylight_native::wire::hello::CodecOffer {
+                    codec: codec::H264,
+                    width: 1280,
+                    height: 720,
+                    rate: 60000,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }
+            .encode_into(&mut buf);
+            urgent.write_record(&buf).await.unwrap();
+            let _ = urgent.read_record(&mut buf).await.unwrap();
+            let link = host
+                .service
+                .hub
+                .as_ref()
+                .unwrap()
+                .routes
+                .read()
+                .unwrap()
+                .peers
+                .values()
+                .find_map(Weak::upgrade)
+                .unwrap();
+            let answer = Answer {
+                plan: Plan {
+                    revision: 1,
+                    pictures: vec![Picture {
+                        id: 1,
+                        width: 1280,
+                        height: 720,
+                        rate_millihz: 60_000,
+                        bitrate_kbps: 8000,
+                        codec: codec::H264,
+                        bits: 8,
+                        chroma: chroma::YUV420,
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let options = Options {
+                running_game: negotiated,
+                guests_changed: negotiated,
+                session_switch: negotiated,
+                ..Default::default()
+            };
+            let (active, _) = host
+                .service
+                .sessions
+                .begin(&host.service, [1; 32], &link, answer, &options, None)
+                .unwrap();
+            let mut launch = f.launch(client.clone(), Role::Stream);
+            launch.app_id = app_id;
+            launch.transport = Transport::Native;
+            launch.options.extensions.running_game = negotiated;
+            launch.options.extensions.guests_changed = negotiated;
+            launch.options.extensions.session_switch = negotiated;
+            let session = Session::new(launch, Default::default());
+            session.note_input(
+                &rubylight_wire::input::Input::Relative { x: 1, y: 0 },
+                Instant::now(),
+            );
+            let id = session.launch.id.clone();
+            f.host
+                .sessions
+                .lock()
+                .unwrap()
+                .active
+                .insert(id.clone(), session.clone());
+            active.clone().attached(&session);
+            media.register_native(&id, active.clone());
+            let mut poll = media.recorded_input(&f.host);
+
+            // First poll starts running_game's Watch thread and initializes guest_revision.
+            poll();
+            f.host.config_version.fetch_add(1, Ordering::AcqRel);
+            if negotiated {
+                let mut state_stream = tokio::time::timeout(Duration::from_secs(2), async {
+                    // Wait for Watch thread to complete its first read and guests_changed to fire.
+                    loop {
+                        poll();
+                        if let Ok(incoming) =
+                            tokio::time::timeout(Duration::from_millis(50), conn.incoming()).await
+                        {
+                            break incoming.unwrap().await.unwrap();
+                        }
+                    }
+                })
+                .await
+                .unwrap();
+                assert_eq!(state_stream.kind(), rubylight_native::wire::stream::STATE);
+                let mut saw_game = false;
+                let mut saw_guests = false;
+                let deadline = Instant::now() + Duration::from_secs(3);
+                while !(saw_game && saw_guests) && Instant::now() < deadline {
+                    poll();
+                    if let Ok(Ok(rec)) = tokio::time::timeout(
+                        Duration::from_millis(100),
+                        state_stream.read_record(&mut buf),
+                    )
+                    .await
+                        && let Some(State::Message(Message {
+                            action: false,
+                            scope: 0,
+                            epoch: 0,
+                            id,
+                            payload,
+                        })) = State::decode(rec)
+                    {
+                        if id == RUNNING_GAME_MESSAGE_TYPE {
+                            assert_eq!(running_game::decode(payload), Some(Some(620)));
+                            saw_game = true;
+                        } else if id == GUESTS_CHANGED_MESSAGE_TYPE {
+                            assert!(guests_changed::decode(payload));
+                            saw_guests = true;
+                        }
+                    }
+                }
+                assert!(saw_game, "expected 0x555D running game");
+                assert!(saw_guests, "expected 0x555F guests changed");
+            } else {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                poll();
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(150), conn.incoming())
+                        .await
+                        .is_err()
+                );
+            }
+
+            // Session switch on Listener::shutdown sends TrackEnded { reason: SESSION_SWITCH }.
+            let _guard = SwitchGuard;
+            butterpollo_session::session::set_session_switching_for_test(true);
+            let shutdown = tokio::spawn(host.shutdown());
+            if negotiated {
+                let rec =
+                    tokio::time::timeout(Duration::from_secs(2), urgent.read_record(&mut buf))
+                        .await
+                        .unwrap()
+                        .unwrap();
+                assert_eq!(
+                    Urgent::decode(rec),
+                    Some(Urgent::TrackEnded {
+                        track: 1,
+                        reason: reason::SESSION_SWITCH,
+                    })
+                );
+                conn.close(close::DONE);
+            } else {
+                assert!(
+                    tokio::time::timeout(Duration::from_secs(2), urgent.read_record(&mut buf))
+                        .await
+                        .unwrap()
+                        .is_err()
+                );
+            }
+            shutdown.await.unwrap();
+            media.remove_native(&id, false);
+        }
+    }
+
+    #[test]
+    fn invalidation_ref_map_tracks_ltr_acks_ranges_and_recovery_reference() {
+        let mut map = RefMap::default();
+        // Encoder frames 1..=2 were dropped before the first IDR; IDR is encoder frame 3, wire 1.
+        assert_eq!(map.record(1, 1, 3, true, true, false), 0);
+        assert_eq!(map.record(1, 2, 4, false, false, false), 1);
+        assert_eq!(map.record(1, 3, 5, false, true, false), 2);
+        assert_eq!(map.record(1, 4, 6, false, false, false), 3);
+        assert_eq!(map.record(1, 5, 7, false, false, false), 4);
+
+        let mut acked = Vec::new();
+        map.confirm(1, 3, |enc| acked.push(enc));
+        assert_eq!(acked, vec![3, 5]);
+        // Duplicate or out-of-range have does not re-acknowledge.
+        map.confirm(1, 3, |enc| acked.push(enc));
+        assert_eq!(acked, vec![3, 5]);
+
+        // Loss after wire 3 (wire 4..=5 lost) maps to encoder frames 6..=7.
+        assert_eq!(map.invalidation_range(1, 3), Some((6, 7)));
+        // Next recovery frame references the confirmed anchor (<= 3), never lost wire 5.
+        assert_eq!(map.record(1, 6, 8, false, false, true), 3);
+    }
+
+    #[tokio::test]
+    async fn invalidation_feedback_routes_need_after_and_ltr_ack_when_negotiated() {
+        use butterpollo_stream::stream::native::Sink;
+        use rubylight_native::wire::feedback::TrackState;
+
+        for negotiated in [true, false] {
+            let f = Fixture::new();
+            let client = f.client(u32::MAX);
+            let media = Media::loopback().unwrap();
+            let host = crate::listen_on(
+                f.host.clone(),
+                std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+                Arc::new(()),
+                axum::Router::new(),
+                false,
+                Some(media.clone()),
+            )
+            .unwrap();
+            let mut ep = rubylight_native::endpoint(
+                std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+                None,
+                Arc::new(()),
+            )
+            .unwrap();
+            ep.set_default_client_config(
+                rubylight_native::client_config(
+                    crate::identity(&f.host).unwrap(),
+                    Some(&f.host.identity.der),
+                    false,
+                )
+                .unwrap(),
+            );
+            let conn = rubylight_native::Connection::new(
+                ep.connect(host.endpoint.local_addr().unwrap(), "localhost")
+                    .unwrap()
+                    .await
+                    .unwrap(),
+            )
+            .unwrap();
+            let mut urgent = conn
+                .open(rubylight_native::wire::stream::URGENT)
+                .await
+                .unwrap();
+            let (ciphers, fastest) = rubylight_wire::native_media::ciphers();
+            let mut buf = Vec::new();
+            ClientHello {
+                version: VERSION,
+                role: role::PLAY,
+                ciphers,
+                fastest,
+                picture_tracks: 1,
+                sound_tracks: 1,
+                kinds: vec![
+                    kind::PICTURE,
+                    kind::PARITY,
+                    kind::SOUND,
+                    kind::FEEDBACK,
+                    kind::CLOCK,
+                ],
+                codecs: vec![rubylight_native::wire::hello::CodecOffer {
+                    codec: codec::HEVC,
+                    width: 1280,
+                    height: 720,
+                    rate: 60000,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }
+            .encode_into(&mut buf);
+            urgent.write_record(&buf).await.unwrap();
+            let _ = urgent.read_record(&mut buf).await.unwrap();
+            let link = host
+                .service
+                .hub
+                .as_ref()
+                .unwrap()
+                .routes
+                .read()
+                .unwrap()
+                .peers
+                .values()
+                .find_map(Weak::upgrade)
+                .unwrap();
+            let answer = Answer {
+                plan: Plan {
+                    revision: 1,
+                    pictures: vec![Picture {
+                        id: 1,
+                        width: 1280,
+                        height: 720,
+                        rate_millihz: 60_000,
+                        bitrate_kbps: 8000,
+                        codec: codec::HEVC,
+                        bits: 8,
+                        chroma: chroma::YUV420,
+                        invalidation: negotiated,
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let (active, answer) = host
+                .service
+                .sessions
+                .begin(
+                    &host.service,
+                    [1; 32],
+                    &link,
+                    answer,
+                    &Options::default(),
+                    None,
+                )
+                .unwrap();
+            let mut launch = f.launch(client, Role::Stream);
+            launch.transport = Transport::Native;
+            let config = butterpollo_media_policy::stream_settings::Negotiated {
+                codec: 1,
+                references: if negotiated { 0 } else { 1 },
+                ..Default::default()
+            };
+            let session = Session::new(launch, config);
+            session.idr.store(false, Ordering::Release);
+            active.clone().attached(&session);
+            let track = answer.tracks.pictures[0].track;
+            active.state.lock().unwrap().ready = true;
+            {
+                let mut map = active.refs.lock().unwrap();
+                map.record(track.epoch, 1, 1, true, true, false);
+                map.record(track.epoch, 2, 2, false, true, false);
+                map.record(track.epoch, 3, 3, false, false, false);
+                map.record(track.epoch, 4, 4, false, false, false);
+            }
+            active.feedback(
+                &link,
+                &Feedback {
+                    report: 1,
+                    tracks: vec![TrackState {
+                        track: track.id,
+                        epoch: track.epoch,
+                        have: 2,
+                        need: Need::After,
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+            );
+            assert_eq!(session.ltr_acks.lock().unwrap().newest(), 2);
+            if negotiated {
+                assert_eq!(
+                    session
+                        .stats
+                        .reference_invalidations
+                        .load(Ordering::Acquire),
+                    1
+                );
+                assert_eq!(*session.invalidation.lock().unwrap(), Some((3, 4)));
+                assert!(!session.idr.load(Ordering::Acquire));
+            } else {
+                assert_eq!(
+                    session
+                        .stats
+                        .reference_invalidations
+                        .load(Ordering::Acquire),
+                    0
+                );
+                assert!(session.idr.load(Ordering::Acquire));
+            }
+            host.shutdown().await;
+        }
     }
 }

@@ -44,6 +44,7 @@ pub struct Offer {
     pub microphone: bool,
     pub formats: u32,
     pub server_formats: u32,
+    pub video_capabilities: u32,
     pub bitrate_kbps: u32,
     pub packed: bool,
     pub full_range: bool,

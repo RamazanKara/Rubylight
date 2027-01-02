@@ -115,6 +115,12 @@ pub static ROUTES: &[Route] = &[
     get("/api/native/v1/usb/setup", 1 << 20),
     change("POST", "/api/native/v1/usb/setup"),
     change("POST", "/api/native/v1/usb/attach"),
+    get("/api/native/v1/dvr", 1 << 20),
+    change("POST", "/api/native/v1/dvr/clip"),
+    change("POST", "/api/native/v1/dvr/record"),
+    get("/api/native/v1/dvr/clips", 1 << 20),
+    change("DELETE", "/api/native/v1/dvr/clips/{id}"),
+    get("/api/native/v1/folders", 1 << 20),
 ];
 
 /// Nightjar builds targets without the leading slash. ROUTE requires it.
@@ -170,8 +176,10 @@ mod tests {
         }
         for path in [
             "/api/native/v1/files",
-            "/api/native/v1/dvr",
-            "/api/native/v1/folders",
+            "/api/native/v1/files/content",
+            "/api/native/v1/folders/one/entries",
+            "/api/native/v1/folders/one/content",
+            "/api/native/v1/dvr/clips/one/content",
             "/actions/clipboard?type=png",
             "/actions/clipboard?type=text&type=png",
             "/actions/clipboard?type=text&%74ype=png",
@@ -182,9 +190,12 @@ mod tests {
             "/api/abr",
         ] {
             for verb in ["GET", "POST", "PUT", "DELETE"] {
-                assert_eq!(lookup(verb, path), None);
+                assert_eq!(lookup(verb, path), None, "{verb} {path}");
             }
         }
         assert!(lookup("POST", "/serverinfo").is_none());
+        assert!(lookup("POST", "/api/native/v1/dvr").is_none());
+        assert!(lookup("POST", "/api/native/v1/folders").is_none());
+        assert!(lookup("GET", "/api/native/v1/dvr/clips/one").is_none());
     }
 }

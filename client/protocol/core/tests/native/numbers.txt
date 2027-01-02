@@ -131,6 +131,7 @@ record::reason reasons
 10 MOVED
 11 LOCKED
 12 RESUMED
+13 SESSION_SWITCH
 
 record::target what stop and revoke name
 1 DEVICE

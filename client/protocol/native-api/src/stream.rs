@@ -40,6 +40,10 @@ pub struct Options {
     pub session_switch: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub access_notice: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub running_game: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub guests_changed: bool,
     pub rate_change: Option<bool>,
     pub wireless: bool,
     /// Granted socket buffers, pictures first, everything else second.
@@ -116,6 +120,9 @@ pub struct Picture {
     pub vrr: bool,
     #[serde(default)]
     pub full_range: bool,
+    /// Client asks for reference-frame invalidation; host answers whether it is active.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub invalidation: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

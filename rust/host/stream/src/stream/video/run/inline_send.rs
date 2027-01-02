@@ -347,6 +347,7 @@ impl InlineSender {
         }
         if let Some(sender) = ctx.webrtc_sender {
             crate::stream::dvr::tap_video(ctx.s, &output);
+            let frames = output.len() as u64;
             let mut output = output;
             let sent = sender.submit(
                 ctx.s,
@@ -355,6 +356,9 @@ impl InlineSender {
                 processing_started,
                 &mut ctx.claims.borrow_mut(),
             );
+            let next = self.next_wire_frame.get().wrapping_add(frames);
+            self.next_wire_frame.set(next);
+            ctx.s.stats.video_frame.store(next, Ordering::Release);
             OUTPUT_UNITS.set(output);
             return sent;
         }

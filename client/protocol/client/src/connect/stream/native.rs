@@ -182,6 +182,8 @@ fn picture(req: &LaunchRequest, caps: &HostCapabilities, o: Offer) -> Option<Pic
         },
         vrr: req.vrr,
         full_range: o.full_range,
+        invalidation: codec != codec::PYROWAVE
+            && nightjar_engine::stream_settings::decoder_supports_rfi(format, o.video_capabilities),
     })
 }
 
@@ -244,8 +246,13 @@ fn build(req: &LaunchRequest, caps: &HostCapabilities, o: Offer) -> Option<Launc
             launch_curtain: ask.launch_curtain,
             launch_curtain_progress: ask.launch_curtain && caps.curtain_progress(),
             motion_cover: req.motion_cover,
-            session_switch: req.session_switch,
+            session_switch: req.session_switch
+                && req.role == AppRole::Stream
+                && caps.takes_session_switch_query(),
             access_notice,
+            running_game: req.running_game && req.role == AppRole::Stream,
+            guests_changed: req.role == AppRole::Stream
+                && caps.has(crate::http::Feature::GuestsChanged),
             rate_change: req.rate_change.then_some(true),
             wireless: o.wireless,
             ..Default::default()

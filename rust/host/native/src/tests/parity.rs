@@ -435,6 +435,7 @@ async fn all_changes_require_a_number_and_bulk_is_refused_before_buffering() {
     }
     for path in [
         "/api/native/v1/files",
+        "/api/native/v1/folders/one/entries",
         "/api/native/v1/folders/one/content",
         "/api/v1/clipboard/blob",
         "/api/v1/file-transfer/chunk/one",

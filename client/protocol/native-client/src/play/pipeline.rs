@@ -133,9 +133,29 @@ impl Play {
                 .host_control_messages
                 .push(rubylight_protocol::launch_curtain::LAUNCH_CURTAIN_STATE_MESSAGE_TYPE);
         }
+        if self.live.extensions.running_game {
+            outcome
+                .host_control_messages
+                .push(rubylight_protocol::running_game::RUNNING_GAME_MESSAGE_TYPE);
+        }
+        if self.live.extensions.guests_changed {
+            outcome
+                .host_control_messages
+                .push(rubylight_protocol::guests_changed::GUESTS_CHANGED_MESSAGE_TYPE);
+        }
         let track = active.answer.tracks.pictures[0].track;
+        let mut video_state = Video::new(track.id, track.epoch);
+        if active
+            .answer
+            .plan
+            .pictures
+            .first()
+            .is_none_or(|p| !p.invalidation)
+        {
+            video_state.idr_only();
+        }
         let source = Source {
-            video: Video::new(track.id, track.epoch),
+            video: video_state,
             origin: None,
             key_us: 0,
             buffers: Vec::with_capacity(4),
@@ -354,6 +374,15 @@ fn receive(
             let mut source = lock(&video.receiver);
             let stats = source.video.stats;
             source.video = Video::new(track.id, track.epoch);
+            if active
+                .answer
+                .plan
+                .pictures
+                .first()
+                .is_none_or(|p| !p.invalidation)
+            {
+                source.video.idr_only();
+            }
             source.video.stats = stats;
             video.counters.decoded_picture.store(0, Ordering::Release);
         }

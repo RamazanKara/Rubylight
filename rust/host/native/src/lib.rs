@@ -56,8 +56,18 @@ impl Listener {
     /// Tell clients and stop accepting immediately. Only the drain needs to be
     /// awaited, so a silent peer cannot delay restoring displays at sign-out.
     pub fn shutdown(self) -> impl Future<Output = ()> {
-        self.stop();
-        self.drain()
+        let notified = butterpollo_stream::session_return::switching()
+            && self.service.sessions.notify_session_switch();
+        if !notified {
+            self.stop();
+        }
+        async move {
+            if notified {
+                let _ = timeout(Duration::from_millis(600), self.endpoint.wait_idle()).await;
+                self.stop();
+            }
+            self.drain().await;
+        }
     }
 
     async fn drain(mut self) {

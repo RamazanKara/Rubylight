@@ -270,6 +270,7 @@ fn validate(
         || p.height == 0
         || p.rate_millihz == 0
         || p.rate_millihz > want.rate_millihz
+        || (p.invalidation && !want.invalidation)
         || s != mix
         || answer.plan.microphone != desired.microphone
         || answer.tracks.microphone.is_some() != desired.microphone
@@ -346,6 +347,9 @@ fn sound_id(epoch: u16, format: u8) -> u32 {
 struct Extensions {
     access_notice: bool,
     launch_curtain: bool,
+    running_game: bool,
+    guests_changed: bool,
+    session_switch: bool,
 }
 
 struct Live {
@@ -425,6 +429,9 @@ impl Play {
                             extensions: Extensions {
                                 access_notice: launch.options.access_notice,
                                 launch_curtain: launch.options.launch_curtain,
+                                running_game: launch.options.running_game,
+                                guests_changed: launch.options.guests_changed,
+                                session_switch: launch.options.session_switch,
                             },
                         });
                         Ok((open, live))
@@ -633,11 +640,17 @@ async fn drive(
                     Some(Urgent::TrackEnded { track, reason })
                         if active.concerns(record::target::TRACK, track.into()) =>
                     {
-                        return Ok(if reason == record::reason::ENCODER {
-                            error::HOST_FAILED
-                        } else {
-                            error::GRACEFUL
-                        });
+                        return Ok(
+                            if reason == record::reason::SESSION_SWITCH
+                                && live.extensions.session_switch
+                            {
+                                nightjar_engine::control::model::termination::SESSION_SWITCH
+                            } else if reason == record::reason::ENCODER {
+                                error::HOST_FAILED
+                            } else {
+                                error::GRACEFUL
+                            },
+                        );
                     }
                     Some(
                         Urgent::TrackReady {

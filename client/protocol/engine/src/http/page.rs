@@ -100,9 +100,16 @@ impl<P> Client<P> {
                 || body.is_some_and(|b| {
                     b.bytes.len() > rubylight_protocol::clipboard_sync::MAX_PAYLOAD_BYTES
                 }));
+        let folder_entries = method == "GET"
+            && path
+                .strip_prefix("api/native/v1/folders/")
+                .and_then(|rest| rest.strip_suffix("/entries"))
+                .is_some_and(|id| !id.is_empty() && !id.contains('/'));
         if (clipboard
             || path.starts_with("api/native/v1/hub/covers/")
-            || path.starts_with("api/v1/file-transfer/chunk/"))
+            || path.starts_with("api/v1/file-transfer/chunk/")
+            || (method == "GET" && path == "api/native/v1/files")
+            || folder_entries)
             && let Some(result) = self.bulk_buffered(request, method, headers, body, &self.cancel)
         {
             return Some(result);
@@ -219,7 +226,41 @@ mod tests {
             content_type: "text/plain",
             bytes: &large_bytes,
         };
-        assert!(client.page_request("POST", &text_get, &[], Some(large)).is_some());
+        assert!(
+            client
+                .page_request("POST", &text_get, &[], Some(large))
+                .is_some()
+        );
         assert_eq!(bulk_calls.load(Ordering::Relaxed), 2);
+
+        // Unbounded directory listings go over bulk FILE; bounded DVR/folder routes stay on REQUEST.
+        let files_list = make("api/native/v1/files?uniqueid=abc");
+        assert!(client.page_request("GET", &files_list, &[], None).is_some());
+        assert_eq!(bulk_calls.load(Ordering::Relaxed), 3);
+
+        let folder_entries = make("api/native/v1/folders/docs/entries?path=a%2Fb&uniqueid=abc");
+        assert!(
+            client
+                .page_request("GET", &folder_entries, &[], None)
+                .is_some()
+        );
+        assert_eq!(bulk_calls.load(Ordering::Relaxed), 4);
+
+        for (verb, target) in [
+            ("GET", "api/native/v1/folders?uniqueid=abc"),
+            ("GET", "api/native/v1/dvr?uniqueid=abc"),
+            ("GET", "api/native/v1/dvr/clips?limit=50&uniqueid=abc"),
+            ("POST", "api/native/v1/dvr/clip?uniqueid=abc"),
+            ("POST", "api/native/v1/dvr/record?uniqueid=abc"),
+            ("DELETE", "api/native/v1/dvr/clips/clip-1?uniqueid=abc"),
+        ] {
+            let req = make(target);
+            let _ = client.page_request(verb, &req, &[], None);
+            assert_eq!(
+                bulk_calls.load(Ordering::Relaxed),
+                4,
+                "{verb} {target} must not use bulk FILE"
+            );
+        }
     }
 }

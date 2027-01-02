@@ -29,6 +29,7 @@ pub(super) struct Video {
     model: u16,
     beside: Small,
     number: u32,
+    encoder_frame: u64,
     epoch: u16,
     description: Option<Description>,
 }
@@ -170,12 +171,16 @@ impl Sink for Active {
         }
     }
     fn ended(&self, failed: bool) {
+        use butterpollo_session::session::session_return::Switch;
         self.silence_pads();
+        let switch = self.session_switch_decision();
         let mut state = self.state.lock().unwrap();
         let reason = if self.host.upgrade().is_some_and(|service| {
             service.h.moves.owner_revision() != state.answer.attachment.owner_revision
         }) {
             reason::MOVED
+        } else if switch == Switch::StaysAway {
+            reason::GONE
         } else if failed {
             reason::ENCODER
         } else if state.ending && state.lost.is_none() {
@@ -200,6 +205,14 @@ impl Sink for Active {
             if self.session().is_some_and(|s| s.access_ended())
                 && self.send_access_ended_locked(&mut state, &link)
             {
+                self.wake.notify_all();
+                return;
+            }
+            if switch == Switch::ComesBack && self.send_session_switch_locked(&mut state, &link) {
+                self.wake.notify_all();
+                return;
+            }
+            if state.session_switch_sent {
                 self.wake.notify_all();
                 return;
             }
@@ -293,6 +306,8 @@ impl Sink for Active {
     ) -> Result<()> {
         let claim = claims.take(frame.presentation, frame.ready_at);
         let mut video = self.video.lock().unwrap();
+        video.encoder_frame = video.encoder_frame.wrapping_add(1);
+        let encoder_frame = video.encoder_frame;
         let desc = describe(s);
         let (link, track) = {
             let mut state = self.state.lock().unwrap();
@@ -356,6 +371,14 @@ impl Sink for Active {
         video.description = Some(desc);
         video.number = video.number.wrapping_add(1);
         let number = video.number;
+        let reference = self.refs.lock().unwrap().record(
+            track.epoch,
+            number,
+            encoder_frame,
+            frame.idr,
+            frame.ltr_marked,
+            frame.after_invalidation,
+        );
         let when = claim.as_ref().map(|c| c.presented).or(frame.presentation);
         let head = PictureHead {
             kind: if frame.idr {
@@ -367,7 +390,7 @@ impl Sink for Active {
             },
             description: frame.idr.then_some(desc),
             captured_us: when.map_or_else(|| link.output.now(), |at| captured(&link, at)),
-            reference: if frame.idr { 0 } else { number.wrapping_sub(1) },
+            reference,
             timed_picture: number.wrapping_sub(1),
             encode_us: video.previous_us,
         };
@@ -468,7 +491,7 @@ impl Sink for Active {
                 s.stats.frames.fetch_add(1, Ordering::Relaxed);
                 s.stats
                     .video_frame
-                    .store(u64::from(number) + 1, Ordering::Release);
+                    .store(encoder_frame.wrapping_add(1), Ordering::Release);
             } else {
                 s.stats.frames_abandoned.fetch_add(1, Ordering::Relaxed);
             }
@@ -550,13 +573,13 @@ impl Sink for Active {
                     shards: Some(t.shards),
                 });
         }
-        let is_idr = frame.idr;
+        let is_recovery = frame.idr || frame.after_invalidation;
         // Ownership moves from the encoder pool for at most one picture.
         // A retry can read it without keeping a second plaintext slab.
         video.recent = result.as_ref().is_ok_and(|sent| *sent).then_some(frame);
         let mut state = self.state.lock().unwrap();
         if state.sending(&link, track) && !s.stopping() && link.live() && link.viewer() && result? {
-            if is_idr {
+            if is_recovery {
                 state.feedback.on_keyframe_sent(track.epoch, Instant::now());
             }
             if !state.ready {

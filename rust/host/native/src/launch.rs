@@ -384,6 +384,14 @@ impl Native<'_> {
             self.link.live() && self.device.viewer(),
             LaunchRefusal::Unpaired
         );
+        if n.references != 1 {
+            let config = butterpollo_stream::stream::effective_config(h, launch)?;
+            let flags = butterpollo_stream::extensions::offered_codecs(h, &config);
+            let backend = *h.probed_encoder.lock().unwrap();
+            if !negotiate::offers_invalidation_for(flags, backend, &config, launch, &n) {
+                n.references = 1;
+            }
+        }
         let game =
             launch::remote_game(h).filter(|game| launch::names_game(h, launch.app_id, Some(game)));
         let mut plan = self.launch.plan.clone();

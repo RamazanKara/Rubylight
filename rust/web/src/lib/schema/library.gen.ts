@@ -498,7 +498,7 @@ export const settings: Setting[] = [
     key: 'library_emulators_and_itch_enabled',
     label: 'Emulators and itch.io',
     description: 'Scan installed emulators, RetroArch playlists, ES-DE gamelists and itch.io games read-only. Off by default on Windows so background scans do not wake sleeping drives.',
-    details: 'Uses existing local covers and never downloads files. On Linux this is on until turned off.',
+    details: 'Uses covers already on this PC. Covers of itch.io games can come from itch.io. On Linux this is on until turned off.',
     category: 'library',
     group: 'ROM folders',
     control: { kind: 'toggle' },

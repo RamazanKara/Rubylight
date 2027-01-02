@@ -733,6 +733,14 @@ class BranchCutAndFoldTests(unittest.TestCase):
         self.assertTrue(any('Missing desktop cut probe' in i for i in issues), issues)
         self.assertTrue(any('stale unused key' in i for i in issues), issues)
 
+        # The Samsung app's texts come from the same tables: used there is used, missing there is missing.
+        stale = next(i for i in issues if 'stale unused key' in i).split('key ', 1)[1]
+        write_lf(self.root / 'client/tizen/app/tv-app.js', f'row(t({stale}));\nrow(t("Missing on the TV"));\n')
+        rc, out, err = run_cli(['--root', str(self.root), 'check', '--surface', 'desktop', '--cut', '--json'])
+        on_tv = json.loads(out)['surfaces']['desktop']['issues']
+        self.assertFalse(any(f'stale unused key {stale}' in i for i in on_tv), on_tv)
+        self.assertTrue(any('Missing on the TV' in i and 'tizen/app/tv-app.js:2' in i for i in on_tv), on_tv)
+
         # `pending --surface desktop` reports the untranslated desktop text.
         rc, out, err = run_cli(['--root', str(self.root), 'pending', '--surface', 'desktop', '--json'])
         self.assertEqual(rc, 0, out + err)

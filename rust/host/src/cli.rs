@@ -39,7 +39,7 @@ pub struct Args {
     pub no_tray: bool,
     /// Run inside a managed Linux multi-seat session (`RUBYLIGHT_SEAT_*` env contract).
     #[cfg(target_os = "linux")]
-    #[arg(long)]
+    #[arg(long, hide = true)]
     pub seat_contract: bool,
     /// Set the web console's username and password, then exit. Without
     /// --config-dir this changes the installed host's profile.

@@ -64,6 +64,7 @@ jobs:
       - name: Check dependency licenses
         id: licenses
         run: |
+          rustup toolchain install 1.98.1 --profile minimal --no-self-update
           set +e
           status=0
           mkdir -p audit-out

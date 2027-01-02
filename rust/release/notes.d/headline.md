@@ -1,9 +1,9 @@
-**Start co-op right on the PC, keep voice chat out of the stream, and let friends in for an evening.**
+**More Linux and emulator games in your library, a Mac host that can do more, and finer vibration in more games.**
 
-- **Start co-op at the PC.** Pick the game in the console and press **Start co-op**. Whoever joins first is player 1.
-- **Voice chat stays with you.** Choose the apps that only you should hear.
-- **Let friends in for an evening.** Give a device access for four hours, a day or a week. It ends by itself.
-- **The Steam Deck vibrates in games made for the DualSense.** Their fine vibration now arrives as ordinary rumble, on other controllers too.
-- **Your speakers come back.** Windows no longer stays on Steam's virtual speakers after a stream or a restart.
-- **Updates on Arch-based Linux finish again**, and the virtual display works on GNOME.
-- **Second desktop is the new name for Work.** Rubylight names everything it still needs at once and sets Windows up with one press.
+- **Lutris, itch.io, RetroArch and emulators.** On Linux, Rubylight finds their games with covers and play time by itself. On Windows you can turn it on under **Settings → Games**.
+- **Streaming from a Mac.** Scrolling follows your fingers, images copy through the clipboard, you can black out the Mac's screens from Nightjar, and allowed devices can restart or shut it down.
+- **DualSense vibration in more games.** STALKER 2 now vibrates on ladders and in menus, and short, quiet pulses stay strong enough to feel on a Steam Deck. Thanks to otrivert.
+- **First setup in one go.** Create a password, pair your first device, done. Warnings on the start page lead to the setting that fixes them.
+- **No mouse arrow over the game** when you play with a controller only.
+- **Run your own program before a game starts**, and let the game wait for it.
+- **Drawing tablets and the Pencil:** the first press lands where you put the pen.

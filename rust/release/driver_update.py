@@ -740,7 +740,7 @@ def host_sees_the_display_driver(test, label):
 
 # As rust/core/session/src/private_files.rs has them.
 PRIVATE = ('sunshine.conf', 'sunshine_state.json', 'sunshine_credentials.json', 'vibeshine_state.json',
-           'work-windows-changes.json', 'workstation-accounts.json',
+           'hooks.json', 'work-windows-changes.json', 'workstation-accounts.json',
            'credentials', 'networks', 'backups', 'crashes')
 
 

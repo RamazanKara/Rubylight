@@ -380,12 +380,183 @@ impl DisplayAwake {
     }
 }
 
+/// Mach task scheduling policy helpers for non-AppKit host processes.
+///
+/// When `Rubylight.app` spawns `rubylight-host` via `Foundation.Process`, XNU
+/// resets `TASK_CATEGORY_POLICY` on `exec` to `TASK_UNSPECIFIED`, which imposes
+/// an effective `THREAD_QOS_LEGACY` ceiling and silently clamps every
+/// `QOS_CLASS_USER_INTERACTIVE` thread to priority 31. `NSProcessInfo` latency
+/// activities alone do not lift that ceiling; setting `TASK_CATEGORY_POLICY`
+/// and `TASK_BASE_QOS_POLICY` directly does, with no extra privileges.
+mod task_policy {
+    const TASK_CATEGORY_POLICY: libc::c_uint = 1;
+    const TASK_BASE_QOS_POLICY: libc::c_uint = 8;
+
+    pub(super) const TASK_UNSPECIFIED: libc::c_int = 0;
+    pub(super) const TASK_FOREGROUND_APPLICATION: libc::c_int = 1;
+    pub(super) const TASK_DEFAULT_APPLICATION: libc::c_int = 7;
+
+    pub(super) const LATENCY_QOS_TIER_UNSPECIFIED: libc::c_int = 0;
+    pub(super) const LATENCY_QOS_TIER_0: libc::c_int = (0xFF << 16) | 1;
+    pub(super) const THROUGHPUT_QOS_TIER_UNSPECIFIED: libc::c_int = 0;
+    pub(super) const THROUGHPUT_QOS_TIER_0: libc::c_int = (0xFE << 16) | 1;
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    struct TaskCategoryPolicy {
+        role: libc::c_int,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) struct TaskQosPolicy {
+        pub(super) latency_tier: libc::c_int,
+        pub(super) throughput_tier: libc::c_int,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) struct SavedPolicy {
+        role: libc::c_int,
+        qos: TaskQosPolicy,
+    }
+
+    unsafe extern "C" {
+        static mach_task_self_: libc::mach_port_t;
+        fn task_policy_set(
+            task: libc::mach_port_t,
+            flavor: libc::c_uint,
+            policy_info: *mut libc::c_int,
+            count: libc::c_uint,
+        ) -> libc::kern_return_t;
+        fn task_policy_get(
+            task: libc::mach_port_t,
+            flavor: libc::c_uint,
+            policy_info: *mut libc::c_int,
+            count: *mut libc::c_uint,
+            get_default: *mut libc::c_int,
+        ) -> libc::kern_return_t;
+    }
+
+    pub(super) fn current_role() -> Option<libc::c_int> {
+        let mut policy = TaskCategoryPolicy {
+            role: TASK_UNSPECIFIED,
+        };
+        let mut count = 1u32;
+        let mut get_default: libc::c_int = 0;
+        // SAFETY: `policy` is a live 1-word `TASK_CATEGORY_POLICY` buffer for our own task.
+        let status = unsafe {
+            task_policy_get(
+                mach_task_self_,
+                TASK_CATEGORY_POLICY,
+                (&raw mut policy).cast(),
+                &mut count,
+                &mut get_default,
+            )
+        };
+        (status == libc::KERN_SUCCESS && count >= 1).then_some(policy.role)
+    }
+
+    pub(super) fn current_qos() -> Option<TaskQosPolicy> {
+        let mut policy = TaskQosPolicy {
+            latency_tier: LATENCY_QOS_TIER_UNSPECIFIED,
+            throughput_tier: THROUGHPUT_QOS_TIER_UNSPECIFIED,
+        };
+        let mut count = 2u32;
+        let mut get_default: libc::c_int = 0;
+        // SAFETY: `policy` is a live 2-word `TASK_BASE_QOS_POLICY` buffer for our own task.
+        let status = unsafe {
+            task_policy_get(
+                mach_task_self_,
+                TASK_BASE_QOS_POLICY,
+                (&raw mut policy).cast(),
+                &mut count,
+                &mut get_default,
+            )
+        };
+        (status == libc::KERN_SUCCESS && count >= 2).then_some(policy)
+    }
+
+    fn set_role(role: libc::c_int) {
+        let mut policy = TaskCategoryPolicy { role };
+        // SAFETY: `policy` is a live 1-word `TASK_CATEGORY_POLICY` buffer for our own task.
+        let status = unsafe {
+            task_policy_set(
+                mach_task_self_,
+                TASK_CATEGORY_POLICY,
+                (&raw mut policy).cast(),
+                1,
+            )
+        };
+        if status != libc::KERN_SUCCESS {
+            tracing::debug!(status, role, "macOS refused task category policy change");
+        }
+    }
+
+    fn set_qos(mut qos: TaskQosPolicy) {
+        // SAFETY: `qos` is a live 2-word `TASK_BASE_QOS_POLICY` buffer for our own task.
+        let status = unsafe {
+            task_policy_set(
+                mach_task_self_,
+                TASK_BASE_QOS_POLICY,
+                (&raw mut qos).cast(),
+                2,
+            )
+        };
+        if status != libc::KERN_SUCCESS {
+            tracing::debug!(
+                status,
+                latency = qos.latency_tier,
+                throughput = qos.throughput_tier,
+                "macOS refused task base QoS policy change"
+            );
+        }
+    }
+
+    /// Lift a plain child process from `TASK_UNSPECIFIED` (`THREAD_QOS_LEGACY`
+    /// ceiling) to `TASK_DEFAULT_APPLICATION`, matching `Rubylight.app` at idle.
+    pub(super) fn ensure_default_application() {
+        if current_role() == Some(TASK_UNSPECIFIED) {
+            set_role(TASK_DEFAULT_APPLICATION);
+        }
+    }
+
+    pub(super) fn enter_foreground() -> SavedPolicy {
+        // XNU rejects restoring `TASK_UNSPECIFIED` with `KERN_INVALID_ARGUMENT`,
+        // so fall back to `TASK_DEFAULT_APPLICATION` on leave.
+        let saved_role = match current_role() {
+            Some(role) if role != TASK_UNSPECIFIED => role,
+            _ => TASK_DEFAULT_APPLICATION,
+        };
+        let saved_qos = current_qos().unwrap_or(TaskQosPolicy {
+            latency_tier: LATENCY_QOS_TIER_UNSPECIFIED,
+            throughput_tier: THROUGHPUT_QOS_TIER_UNSPECIFIED,
+        });
+        set_role(TASK_FOREGROUND_APPLICATION);
+        set_qos(TaskQosPolicy {
+            latency_tier: LATENCY_QOS_TIER_0,
+            throughput_tier: THROUGHPUT_QOS_TIER_0,
+        });
+        SavedPolicy {
+            role: saved_role,
+            qos: saved_qos,
+        }
+    }
+
+    pub(super) fn restore(saved: SavedPolicy) {
+        set_role(saved.role);
+        set_qos(saved.qos);
+    }
+}
+
 /// Holds an `NSProcessInfo` `NSActivityUserInitiated | NSActivityLatencyCritical`
-/// token while any stream or control peer is active so macOS does not App Nap
-/// the menu-bar host or coalesce its control, audio, or video timers.
-struct LatencyActivity(
-    objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_foundation::NSObjectProtocol>>,
-);
+/// token and foreground Mach task policy while any stream or control peer is
+/// active so macOS neither App Naps the host nor clamps its real-time threads
+/// under `THREAD_QOS_LEGACY`.
+struct LatencyActivity {
+    token:
+        objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_foundation::NSObjectProtocol>>,
+    saved: task_policy::SavedPolicy,
+}
 
 // SAFETY: `NSProcessInfo` `beginActivityWithOptions:reason:` and `endActivity:`
 // are thread-safe, and the opaque activity token may be ended from any thread.
@@ -393,15 +564,16 @@ unsafe impl Send for LatencyActivity {}
 
 impl LatencyActivity {
     fn begin() -> Self {
-        objc2::rc::autoreleasepool(|_| {
+        let saved = task_policy::enter_foreground();
+        let token = objc2::rc::autoreleasepool(|_| {
             use objc2_foundation::{NSActivityOptions, NSProcessInfo, ns_string};
             let options = NSActivityOptions::UserInitiated | NSActivityOptions::LatencyCritical;
-            let token = NSProcessInfo::processInfo().beginActivityWithOptions_reason(
+            NSProcessInfo::processInfo().beginActivityWithOptions_reason(
                 options,
                 ns_string!("Low-latency game streaming and input delivery"),
-            );
-            Self(token)
-        })
+            )
+        });
+        Self { token, saved }
     }
 }
 
@@ -409,11 +581,12 @@ impl Drop for LatencyActivity {
     fn drop(&mut self) {
         objc2::rc::autoreleasepool(|_| {
             use objc2_foundation::NSProcessInfo;
-            // SAFETY: `self.0` is the activity token returned by `beginActivityWithOptions:reason:`.
+            // SAFETY: `self.token` is the activity token returned by `beginActivityWithOptions:reason:`.
             unsafe {
-                NSProcessInfo::processInfo().endActivity(&self.0);
+                NSProcessInfo::processInfo().endActivity(&self.token);
             }
         });
+        task_policy::restore(self.saved);
     }
 }
 
@@ -518,8 +691,12 @@ pub fn qpc_ms() -> f64 {
     }
 }
 
-/// macOS power throttling isn't modified here.
-pub fn disable_power_throttling() {}
+/// Lift a non-AppKit host process out of macOS's `TASK_UNSPECIFIED`
+/// (`THREAD_QOS_LEGACY`) ceiling at startup so `/launch`, display setup, and
+/// RTSP `PLAY` are not clamped to priority 31 before a stream scope begins.
+pub fn disable_power_throttling() {
+    task_policy::ensure_default_application();
+}
 
 #[cfg(test)]
 mod tests {
@@ -595,20 +772,45 @@ mod tests {
     }
 
     #[test]
-    fn process_priority_scope_holds_latency_activity_while_active() {
+    fn process_priority_scope_holds_latency_activity_and_mach_task_policy() {
+        disable_power_throttling();
+        assert_ne!(
+            task_policy::current_role(),
+            Some(task_policy::TASK_UNSPECIFIED),
+            "startup policy lift must exit TASK_UNSPECIFIED"
+        );
         let baseline = ProcessPriorityScope::active();
+        let role_before = task_policy::current_role();
+        let qos_before = task_policy::current_qos();
         let a = ProcessPriorityScope::enter();
         assert_eq!(ProcessPriorityScope::active(), baseline + 1);
         assert!(LATENCY_ACTIVITY.lock().unwrap().is_some());
+        assert_eq!(
+            task_policy::current_role(),
+            Some(task_policy::TASK_FOREGROUND_APPLICATION)
+        );
+        assert_eq!(
+            task_policy::current_qos(),
+            Some(task_policy::TaskQosPolicy {
+                latency_tier: task_policy::LATENCY_QOS_TIER_0,
+                throughput_tier: task_policy::THROUGHPUT_QOS_TIER_0,
+            })
+        );
         let b = ProcessPriorityScope::enter();
         assert_eq!(ProcessPriorityScope::active(), baseline + 2);
         drop(a);
         assert_eq!(ProcessPriorityScope::active(), baseline + 1);
         assert!(LATENCY_ACTIVITY.lock().unwrap().is_some());
+        assert_eq!(
+            task_policy::current_role(),
+            Some(task_policy::TASK_FOREGROUND_APPLICATION)
+        );
         drop(b);
         assert_eq!(ProcessPriorityScope::active(), baseline);
         if baseline == 0 {
             assert!(LATENCY_ACTIVITY.lock().unwrap().is_none());
+            assert_eq!(task_policy::current_role(), role_before);
+            assert_eq!(task_policy::current_qos(), qos_before);
         }
     }
 }

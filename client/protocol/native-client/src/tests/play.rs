@@ -1086,3 +1086,200 @@ async fn access_notice_warns_ends_without_reconnect_and_ignores_unnegotiated() {
     .await
     .unwrap()
 }
+
+#[tokio::test]
+async fn launch_curtain_delivers_progress_and_lift_and_ignores_unnegotiated() {
+    use nightjar_engine::control::ControlEvent;
+    use rubylight_native::wire::record::{Message, State, reason};
+    use rubylight_protocol::launch_curtain::{
+        CurtainState, Download, DownloadState, LAUNCH_CURTAIN_STATE_MESSAGE_TYPE, Phase,
+    };
+
+    struct Events {
+        events: mpsc::Sender<ControlEvent>,
+    }
+    impl Listener for Events {
+        fn control_event(&self, event: ControlEvent) {
+            let _ = self.events.try_send(event);
+        }
+    }
+
+    timeout(Duration::from_secs(5), async {
+        // 1. Negotiated: receives Steam download progress, lift, and refuses unknown ACTION on STATE.
+        let (tx, mut incoming) = mpsc::channel(16);
+        let (server, pc, socket) = pair_with(Arc::new(Hook(tx)));
+        let mut launch_req = launch();
+        launch_req.options.launch_curtain = true;
+        launch_req.options.launch_curtain_progress = true;
+        let start = tokio::task::spawn_blocking(move || Play::start(&pc, launch_req));
+        let (conn, mut urgent) = admit(&server, &socket, &mut incoming).await;
+        let (s, q) = request(&conn).await;
+        s.answer(
+            q.method,
+            &Answer {
+                status: 200,
+                json: serde_json::to_vec(&answer(1)).unwrap(),
+                body: vec![],
+            },
+        )
+        .await
+        .unwrap();
+        let play = start.await.unwrap().unwrap();
+        let (ev_tx, mut ev_rx) = mpsc::channel(8);
+        let (out_tx, _) = mpsc::channel(8);
+        let shared = Arc::new(Shared::new(
+            Arc::new(Events { events: ev_tx }),
+            false,
+            false,
+        ));
+        let started = play
+            .start_media(
+                SessionConfig::default(),
+                Box::new(Output(out_tx.clone())),
+                Box::new(Output(out_tx)),
+                shared.clone(),
+                Arc::new(AudioShared::default()),
+            )
+            .unwrap();
+        shared.started();
+        assert!(
+            started
+                .outcome
+                .host_control_messages
+                .contains(&LAUNCH_CURTAIN_STATE_MESSAGE_TYPE)
+        );
+
+        let mut state_stream = conn
+            .open(rubylight_native::wire::stream::STATE)
+            .await
+            .unwrap();
+        let expected = CurtainState {
+            phase: Phase::AttentionNeeded,
+            sequence: 2,
+            elapsed_ms: 400,
+            download: Some(Download {
+                state: DownloadState::Paused,
+                done: 120,
+                total: 500,
+            }),
+            ..Default::default()
+        };
+        let payload = expected.encode_for(true).unwrap();
+        let mut buf = Vec::new();
+        assert!(
+            State::Message(Message {
+                action: false,
+                scope: 0,
+                epoch: 0,
+                id: LAUNCH_CURTAIN_STATE_MESSAGE_TYPE,
+                payload: &payload,
+            })
+            .encode_into(&mut buf)
+        );
+        state_stream.write_record(&buf).await.unwrap();
+        assert_eq!(
+            ev_rx.recv().await,
+            Some(ControlEvent::LaunchCurtain(expected))
+        );
+
+        // Unknown ACTION record on STATE must be refused with Urgent::Refused.
+        buf.clear();
+        assert!(
+            State::Message(Message {
+                action: true,
+                scope: 0,
+                epoch: 0,
+                id: LAUNCH_CURTAIN_STATE_MESSAGE_TYPE,
+                payload: &payload,
+            })
+            .encode_into(&mut buf)
+        );
+        state_stream.write_record(&buf).await.unwrap();
+        let refused = urgent.read_record(&mut buf).await.unwrap();
+        assert_eq!(
+            Urgent::decode(refused),
+            Some(Urgent::Refused {
+                kind: rubylight_native::wire::record::kind::MESSAGE_ACTION,
+                reason: reason::UNKNOWN,
+            })
+        );
+
+        // Lifted state reaches listener.
+        let lifted = CurtainState {
+            phase: Phase::Ready,
+            sequence: 3,
+            elapsed_ms: 900,
+            ..Default::default()
+        };
+        let lift_payload = lifted.encode_for(true).unwrap();
+        buf.clear();
+        assert!(
+            State::Message(Message {
+                action: false,
+                scope: 0,
+                epoch: 0,
+                id: LAUNCH_CURTAIN_STATE_MESSAGE_TYPE,
+                payload: &lift_payload,
+            })
+            .encode_into(&mut buf)
+        );
+        state_stream.write_record(&buf).await.unwrap();
+        assert_eq!(
+            ev_rx.recv().await,
+            Some(ControlEvent::LaunchCurtain(lifted))
+        );
+        drop(started);
+
+        // 2. Unnegotiated: launch curtain on STATE is ignored.
+        let (tx, mut incoming) = mpsc::channel(16);
+        let (server, pc, socket) = pair_with(Arc::new(Hook(tx)));
+        let (play, conn, _urgent) = start_for_stop(&server, pc, &socket, &mut incoming).await;
+        let (ev_tx, mut ev_rx) = mpsc::channel(8);
+        let (out_tx, _) = mpsc::channel(8);
+        let shared = Arc::new(Shared::new(
+            Arc::new(Events { events: ev_tx }),
+            false,
+            false,
+        ));
+        let started = play
+            .start_media(
+                SessionConfig::default(),
+                Box::new(Output(out_tx.clone())),
+                Box::new(Output(out_tx)),
+                shared.clone(),
+                Arc::new(AudioShared::default()),
+            )
+            .unwrap();
+        shared.started();
+        assert!(
+            !started
+                .outcome
+                .host_control_messages
+                .contains(&LAUNCH_CURTAIN_STATE_MESSAGE_TYPE)
+        );
+        let mut state_stream = conn
+            .open(rubylight_native::wire::stream::STATE)
+            .await
+            .unwrap();
+        buf.clear();
+        assert!(
+            State::Message(Message {
+                action: false,
+                scope: 0,
+                epoch: 0,
+                id: LAUNCH_CURTAIN_STATE_MESSAGE_TYPE,
+                payload: &lift_payload,
+            })
+            .encode_into(&mut buf)
+        );
+        state_stream.write_record(&buf).await.unwrap();
+        assert!(
+            timeout(Duration::from_millis(100), ev_rx.recv())
+                .await
+                .is_err()
+        );
+        drop(started);
+    })
+    .await
+    .unwrap()
+}

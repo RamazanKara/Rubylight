@@ -227,3 +227,106 @@ async fn temporary_access_countdown_and_ended_match_moonlight_and_native() -> Re
     }
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn launch_curtain_with_steam_download_progress_matches_moonlight_and_native() -> Result<()> {
+    use rubylight_protocol::launch_curtain::{
+        Download, DownloadState, LAUNCH_CURTAIN_STATE_MESSAGE_TYPE, Phase,
+    };
+    use std::sync::atomic::Ordering;
+
+    for native in [false, true] {
+        let h = Harness::configured_with(
+            10_000,
+            1,
+            "launch_curtain=true\n",
+            Some(native_api::router()),
+        )
+        .await?;
+        h.fixture.hold_launch_curtain.store(true, Ordering::Release);
+        let (listener, https_pc, native_pc) = if native {
+            let (listener, native_pc) = bind_native_play(&h)?;
+            let https_pc = HostClient::new(
+                "127.0.0.1",
+                h.ports.http,
+                Arc::new(native_pc.identity().unwrap().clone()),
+            )?
+            .with_https_port(h.ports.https)
+            .with_server_certificate_pem(&h.h.identity.certificate)?;
+            (Some(listener), https_pc, Some(native_pc))
+        } else {
+            let https_pc = device(&h, u32::MAX, &[])?;
+            (None, https_pc, None)
+        };
+
+        let ask = LaunchRequest {
+            launch_curtain: true,
+            ..Default::default()
+        };
+        let (session, stream, recorder) = if let Some(native_pc) = native_pc {
+            start_native(&h, &https_pc, native_pc, ask, Offer::default()).await?
+        } else {
+            let (_, session, stream, recorder) = stream_asking(&h, &https_pc, ask).await?;
+            (session, stream, recorder)
+        };
+
+        let offered = recorder
+            .seen(|s| s.control_messages.clone())
+            .expect("host_control_messages");
+        assert!(
+            offered.contains(&LAUNCH_CURTAIN_STATE_MESSAGE_TYPE),
+            "missing 0x5548 (native={native}): {offered:?}"
+        );
+
+        let progress = Download {
+            state: DownloadState::Paused,
+            done: 420,
+            total: 1000,
+        };
+        h.h.curtain.apply_download_for_test(progress);
+        until(
+            if native {
+                "native Steam download progress"
+            } else {
+                "classic Steam download progress"
+            },
+            LOADED,
+            || {
+                recorder.saw(|e| {
+                    matches!(
+                        e,
+                        ControlEvent::LaunchCurtain(s)
+                            if !s.phase.lifts() && s.download == Some(progress)
+                    )
+                })
+            },
+        )
+        .await;
+
+        h.h.curtain.dismiss(&session.launch.client.uuid).unwrap();
+        until(
+            if native {
+                "native curtain dismissed"
+            } else {
+                "classic curtain dismissed"
+            },
+            LOADED,
+            || {
+                recorder.saw(|e| {
+                    matches!(
+                        e,
+                        ControlEvent::LaunchCurtain(s) if s.phase == Phase::Dismissed
+                    )
+                })
+            },
+        )
+        .await;
+
+        stream.stop();
+        if let Some(listener) = listener {
+            listener.shutdown().await;
+        }
+        h.finish().await?;
+    }
+    Ok(())
+}

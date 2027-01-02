@@ -19,13 +19,19 @@ pub(in crate::stream) struct PeerCurtain {
     done: bool,
 }
 
-/// The state when it changed since this peer last sent it.
-pub(super) fn send(
+impl PeerCurtain {
+    pub(in crate::stream) fn due(&self, h: &Shared) -> bool {
+        !self.done && (!self.checked || self.revision != Some(h.curtain.revision()))
+    }
+}
+
+/// The state when it changed since this peer last sent it. `emit` returns whether the transport
+/// accepted the encoded curtain frame.
+pub(in crate::stream) fn poll(
     h: &Shared,
-    host: &mut Host<ControlSocket>,
-    peer_id: PeerID,
     p: &mut ControlPeer,
     s: &Arc<Session>,
+    mut emit: impl FnMut(&mut ControlPeer, &[u8]) -> bool,
 ) {
     if p.launch_curtain.done {
         return;
@@ -55,24 +61,40 @@ pub(super) fn send(
         tracing::warn!("launch curtain state does not fit its frame");
         return;
     };
-    match p.encrypt(s, LAUNCH_CURTAIN_STATE_MESSAGE_TYPE, &frame) {
-        Ok(message) => {
-            if let Err(e) = host
-                .peer_mut(peer_id)
-                .send(0, &Packet::new(message, PacketKind::Reliable))
-            {
-                tracing::warn!(error = %e, "launch curtain state not sent");
-                return;
-            }
-        }
-        Err(e) => {
-            tracing::warn!(error = %format!("{e:#}"), "launch curtain state not encrypted");
-            return;
-        }
+    if !emit(p, &frame) {
+        return;
     }
     // Only a state that went is done with: a failed send, the lifted one included, is tried
     // again on the next poll.
     p.launch_curtain.revision = Some(revision);
     p.launch_curtain.sent = Some(state.sequence);
     p.launch_curtain.done = state.phase.lifts();
+}
+
+/// The state when it changed since this peer last sent it.
+pub(super) fn send(
+    h: &Shared,
+    host: &mut Host<ControlSocket>,
+    peer_id: PeerID,
+    p: &mut ControlPeer,
+    s: &Arc<Session>,
+) {
+    poll(h, p, s, |p, frame| {
+        match p.encrypt(s, LAUNCH_CURTAIN_STATE_MESSAGE_TYPE, frame) {
+            Ok(message) => {
+                if let Err(e) = host
+                    .peer_mut(peer_id)
+                    .send(0, &Packet::new(message, PacketKind::Reliable))
+                {
+                    tracing::warn!(error = %e, "launch curtain state not sent");
+                    return false;
+                }
+                true
+            }
+            Err(e) => {
+                tracing::warn!(error = %format!("{e:#}"), "launch curtain state not encrypted");
+                false
+            }
+        }
+    });
 }

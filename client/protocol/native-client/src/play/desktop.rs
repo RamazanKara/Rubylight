@@ -20,6 +20,7 @@ use rubylight_protocol::{
         CURSOR_SHAPE_REQUEST_MESSAGE_TYPE as REQUEST, CursorPosition, CursorShape,
         CursorShapeRequest, CursorState,
     },
+    launch_curtain::{CurtainState, LAUNCH_CURTAIN_STATE_MESSAGE_TYPE as LAUNCH_CURTAIN},
 };
 
 impl Play {
@@ -114,7 +115,11 @@ fn fetched(live: &Live, key: Fetch, bytes: Vec<u8>) {
     };
     shared.listener.control_event(event);
 }
-async fn read(live: &Live, mut stream: Stream) -> io::Result<()> {
+async fn read(
+    live: &Live,
+    mut stream: Stream,
+    reject: tokio::sync::mpsc::Sender<u16>,
+) -> io::Result<()> {
     let mut pending = fetch::Pending::default();
     let mut bytes = Vec::new();
     loop {
@@ -123,6 +128,12 @@ async fn read(live: &Live, mut stream: Stream) -> io::Result<()> {
                 fetched(live, key, bytes)
             })
             .await?;
+        if record.kind & record::ACTION != 0 {
+            reject
+                .try_send(record.kind)
+                .map_err(|_| io::ErrorKind::InvalidData)?;
+            continue;
+        }
         let active = live.current();
         let Some(p) = active.answer.tracks.pictures.first() else {
             continue;
@@ -151,7 +162,8 @@ async fn read(live: &Live, mut stream: Stream) -> io::Result<()> {
                 Event::CursorShape(shape)
             }
             Some(State::Message(m))
-                if m.scope == p.track.id
+                if !m.action
+                    && m.scope == p.track.id
                     && m.epoch == active.video_epoch.load(Ordering::Acquire) =>
             {
                 match m.id {
@@ -175,6 +187,15 @@ async fn read(live: &Live, mut stream: Stream) -> io::Result<()> {
                     _ => continue,
                 }
             }
+            Some(State::Message(m)) if !m.action && m.scope == 0 && m.epoch == 0 => match m.id {
+                LAUNCH_CURTAIN if live.extensions.launch_curtain => {
+                    let Some(state) = CurtainState::decode(m.payload) else {
+                        continue;
+                    };
+                    Event::LaunchCurtain(state)
+                }
+                _ => continue,
+            },
             Some(State::ClipboardOffer {
                 revision,
                 formats,
@@ -194,11 +215,8 @@ async fn read(live: &Live, mut stream: Stream) -> io::Result<()> {
     }
 }
 
-pub(super) async fn serve(live: &Live) -> io::Result<()> {
+pub(super) async fn serve(live: &Live, reject: tokio::sync::mpsc::Sender<u16>) -> io::Result<()> {
     let active = live.current();
-    let Some(inputs) = &active.sockets.inputs else {
-        return Ok(());
-    };
     let (tx, rx) = tokio::sync::oneshot::channel();
     let mut send = Some(tx);
     let incoming = async {
@@ -212,7 +230,8 @@ pub(super) async fn serve(live: &Live) -> io::Result<()> {
                 stream::STATE if send.is_some() => {
                     let _ = send.take().unwrap().send(s);
                 }
-                stream::REQUEST => {
+                stream::REQUEST if active.sockets.inputs.is_some() => {
+                    let inputs = active.sockets.inputs.as_ref().unwrap();
                     let reply = async {
                         let request = s
                             .read_request_if(|method| method == method::FETCH, |_, _| Ok(0))
@@ -233,6 +252,13 @@ pub(super) async fn serve(live: &Live) -> io::Result<()> {
             }
         }
     };
-    let changes = async { read(live, rx.await.map_err(|_| io::ErrorKind::BrokenPipe)?).await };
+    let changes = async {
+        read(
+            live,
+            rx.await.map_err(|_| io::ErrorKind::BrokenPipe)?,
+            reject,
+        )
+        .await
+    };
     tokio::select! {result=incoming=>result,result=changes=>result}
 }

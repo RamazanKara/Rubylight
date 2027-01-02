@@ -401,3 +401,34 @@ fn access_notice_option_follows_host_capability_on_stream_and_mic_only() {
     assert!(!build(&mic, &without, offer).unwrap().options.access_notice);
     assert!(build(&mic, &with, offer).unwrap().options.access_notice);
 }
+
+#[test]
+fn launch_curtain_progress_option_follows_host_capability() {
+    let v1 = HostCapabilities::from_server_info_xml(
+        "<root><PairStatus>1</PairStatus><LaunchCurtainVersion>1</LaunchCurtainVersion></root>",
+    )
+    .unwrap();
+    let v2 = HostCapabilities::from_server_info_xml(
+        "<root><PairStatus>1</PairStatus><LaunchCurtainVersion>2</LaunchCurtainVersion></root>",
+    )
+    .unwrap();
+    let offer = Offer {
+        formats: VIDEO_FORMAT_H264,
+        server_formats: SCM_H264,
+        bitrate_kbps: 10_000,
+        ..Default::default()
+    };
+    let req = LaunchRequest {
+        launch_curtain: true,
+        ..Default::default()
+    };
+    let built_v1 = build(&req, &v1, offer).unwrap();
+    assert!(built_v1.options.launch_curtain);
+    assert!(!built_v1.options.launch_curtain_progress);
+    let built_v2 = build(&req, &v2, offer).unwrap();
+    assert!(built_v2.options.launch_curtain);
+    assert!(built_v2.options.launch_curtain_progress);
+    let off = build(&LaunchRequest::default(), &v2, offer).unwrap();
+    assert!(!off.options.launch_curtain);
+    assert!(!off.options.launch_curtain_progress);
+}

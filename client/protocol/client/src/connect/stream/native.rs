@@ -242,6 +242,7 @@ fn build(req: &LaunchRequest, caps: &HostCapabilities, o: Offer) -> Option<Launc
                 .then(|| req.prepared_controllers.clone()),
             clipboard_sync: ask.clipboard_sync,
             launch_curtain: ask.launch_curtain,
+            launch_curtain_progress: ask.launch_curtain && caps.curtain_progress(),
             motion_cover: req.motion_cover,
             session_switch: req.session_switch,
             access_notice,

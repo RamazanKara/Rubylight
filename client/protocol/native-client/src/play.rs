@@ -345,6 +345,7 @@ fn sound_id(epoch: u16, format: u8) -> u32 {
 #[derive(Clone, Copy, Default)]
 struct Extensions {
     access_notice: bool,
+    launch_curtain: bool,
 }
 
 struct Live {
@@ -421,6 +422,7 @@ impl Play {
                             rate_change: launch.options.rate_change == Some(true),
                             extensions: Extensions {
                                 access_notice: launch.options.access_notice,
+                                launch_curtain: launch.options.launch_curtain,
                             },
                         });
                         Ok((open, live))
@@ -706,7 +708,7 @@ async fn drive(
             }
             result = command => result.map_or_else(ended, |_| Some(error::GRACEFUL)),
             _ = planning => Some(error::GRACEFUL),
-            result = desktop::serve(live), if open.sockets.inputs.is_some() => result.map_or_else(ended, |_| Some(error::GRACEFUL)),
+            result = desktop::serve(live, reject.clone()), if !microphone::only(&live.current().answer.plan) => result.map_or_else(ended, |_| Some(error::GRACEFUL)),
             error = open.connection.closed() => Cause::connection(&error).termination(),
             result = listen => result.map_or_else(ended, Some),
             result = live.roam.monitor(live, &open.endpoint, &open.connection, &open.sockets, paused) => result,

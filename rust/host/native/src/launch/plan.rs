@@ -198,6 +198,7 @@ pub(super) fn prepare(
         extensions: LaunchExtensions {
             clipboard_sync: opts.clipboard_sync,
             launch_curtain: opts.launch_curtain,
+            launch_curtain_progress: opts.launch_curtain && opts.launch_curtain_progress,
             motion_cover: opts.motion_cover,
             session_switch: opts.session_switch,
             access_notice: opts.access_notice,

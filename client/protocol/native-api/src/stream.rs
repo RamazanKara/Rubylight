@@ -34,6 +34,8 @@ pub struct Options {
     pub controllers: Option<String>,
     pub clipboard_sync: bool,
     pub launch_curtain: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub launch_curtain_progress: bool,
     pub motion_cover: bool,
     pub session_switch: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

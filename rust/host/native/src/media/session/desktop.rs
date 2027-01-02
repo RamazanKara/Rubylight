@@ -16,6 +16,7 @@ use rubylight_protocol::{
         CURSOR_POSITION_MESSAGE_TYPE as POSITION, CURSOR_SHAPE_MESSAGE_TYPE as SHAPE,
         CURSOR_SHAPE_REQUEST_MESSAGE_TYPE as REQUEST, CursorShape, CursorShapeRequest,
     },
+    launch_curtain::LAUNCH_CURTAIN_STATE_MESSAGE_TYPE as LAUNCH_CURTAIN,
 };
 use std::{collections::VecDeque, sync::Mutex};
 
@@ -39,8 +40,8 @@ impl Desktop {
             return false;
         }
         let mut queue = self.changes.lock().unwrap();
-        if kind == POSITION {
-            queue.retain(|(k, _)| *k != POSITION);
+        if matches!(kind, POSITION | LAUNCH_CURTAIN) {
+            queue.retain(|(k, _)| *k != kind);
         }
         if queue.len() >= 16 {
             return false;
@@ -79,11 +80,15 @@ impl Desktop {
         self.publish(SHAPE, State::CursorShape { track, cursor, id })
     }
     pub(super) fn clear(&self) {
-        self.changes.lock().unwrap().clear();
+        self.changes
+            .lock()
+            .unwrap()
+            .retain(|(k, _)| *k == LAUNCH_CURTAIN);
         self.offers.clear();
         self.copies.lock().unwrap().clear();
-        // Keep only setup preferences through startup, silence and lock.
-        // Clipboard bodies and offers must never survive a pause.
+        // Keep only setup preferences and non-private session state through
+        // startup, silence and lock. Clipboard bodies and offers must never
+        // survive a pause.
     }
 }
 
@@ -99,13 +104,14 @@ impl Link {
             return false;
         };
         let state = active.state.lock().unwrap();
+        let private_desktop = kind != LAUNCH_CURTAIN;
         if state.ending
             || !state.on(self)
             || !self.live()
             || s.stopping()
             || state.answer.tracks.pictures.is_empty()
             || host.h.moves.owner_revision() != state.answer.attachment.owner_revision
-            || active.screen.get().is_none_or(|screen| screen.private())
+            || (private_desktop && active.screen.get().is_none_or(|screen| screen.private()))
         {
             return false;
         }
@@ -117,6 +123,9 @@ impl Link {
         let Ok(cfg) = stream::effective_config(&host.h, &s.launch) else {
             return false;
         };
+        if kind == LAUNCH_CURTAIN {
+            return butterpollo_stream::extensions::launch_curtain_stream(&cfg, &s.launch);
+        }
         if matches!(kind, body::CURSOR | POSITION | SHAPE) {
             return butterpollo_stream::extensions::cursor_shape_for_launch(
                 &host.h, &cfg, &s.launch,
@@ -215,6 +224,20 @@ impl Link {
 }
 
 impl Active {
+    pub(super) fn session_state(&self, link: &Link, desk: &mut InputDesk<'_>) {
+        desk.launch_curtain(|payload| {
+            link.desktop.publish(
+                LAUNCH_CURTAIN,
+                State::Message(Message {
+                    action: false,
+                    scope: 0,
+                    epoch: 0,
+                    id: LAUNCH_CURTAIN,
+                    payload,
+                }),
+            )
+        });
+    }
     pub(super) fn desktop(
         &self,
         link: &Link,

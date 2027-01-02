@@ -159,11 +159,15 @@ impl InputDesk<'_> {
 
     pub fn desktop_due(&self) -> bool {
         self.refresh
+            || self.p.launch_curtain.due(self.h)
             || self
                 .s
                 .client_cursor
                 .next_due()
                 .is_some_and(|at| at <= Instant::now())
+    }
+    pub fn launch_curtain(&mut self, mut emit: impl FnMut(&[u8]) -> bool) {
+        super::launch_curtain::poll(self.h, self.p, self.s, |_, frame| emit(frame));
     }
     pub fn pause_clipboard(&mut self) {
         self.p.clipboard_sync.pause();

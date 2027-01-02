@@ -20,21 +20,57 @@ pub struct Receiver {
     opener: Opener,
     arrivals: Arrivals,
     pub clock: ClockSync,
+    pub(crate) last_us: u64,
+    pub(crate) picture_us: u64,
+    path_end: u64,
+    pub(crate) collision: bool,
+}
+
+fn unique(opener: &Opener) -> bool {
+    opener
+        .ids()
+        .enumerate()
+        .all(|(i, id)| !opener.ids().take(i).any(|before| before == id))
 }
 
 impl Receiver {
     pub fn new(opener: Opener) -> Self {
         Self {
+            collision: !unique(&opener),
             opener,
             arrivals: Arrivals::default(),
             clock: ClockSync::default(),
+            last_us: 0,
+            picture_us: 0,
+            path_end: 0,
         }
     }
 
-    pub fn open<'a>(&mut self, packet: &'a mut [u8], now: u64) -> Option<(PartHead, Part<'a>)> {
+    fn authenticated<'a>(
+        &mut self,
+        packet: &'a mut [u8],
+    ) -> Option<rubylight_wire::native_media::Opened<'a>> {
+        if self.collision {
+            return None;
+        }
         let opened = self.opener.open(packet).ok()?;
-        self.arrivals.packet(opened.sequence, now);
+        if opened.moved && !unique(&self.opener) {
+            self.collision = true;
+            return None;
+        }
+        Some(opened)
+    }
+
+    pub fn open<'a>(&mut self, packet: &'a mut [u8], now: u64) -> Option<(PartHead, Part<'a>)> {
+        let opened = self.authenticated(packet)?;
         let (head, part) = Part::decode(opened.part, Side::Host)?;
+        // Pictures can still arrive after the NAT lost the control port.
+        if matches!(part, Part::Shard(..)) {
+            self.picture_us = self.picture_us.max(now);
+        } else {
+            self.last_us = self.last_us.max(now);
+        }
+        self.arrivals.packet(opened.sequence, now);
         if let Part::Clock(clock) = part
             && head.flags & datagram::CLOCK_ANSWER != 0
             && !self.clock.answer(clock, now)
@@ -42,6 +78,23 @@ impl Receiver {
             return None;
         }
         Some((head, part))
+    }
+
+    pub(crate) fn path(&mut self, packet: &mut [u8]) -> Option<(u64, datagram::Path)> {
+        let opened = self.authenticated(packet)?;
+        if !opened.may_answer_path(false) {
+            return None;
+        }
+        let (_, Part::Path(path)) = Part::decode(opened.part, Side::Host)? else {
+            return None;
+        };
+        self.path_end = self.path_end.max(opened.sequence + 1);
+        Some((opened.counter, path))
+    }
+
+    pub(crate) fn reset_path(&mut self) {
+        self.arrivals.reset_path(self.path_end);
+        self.clock = ClockSync::default();
     }
 
     /// Build a whole datagram ready for the connection's single sealer.

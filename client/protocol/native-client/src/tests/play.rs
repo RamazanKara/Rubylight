@@ -858,3 +858,32 @@ async fn a_slow_decoder_release_cannot_hold_up_end() {
     .await
     .unwrap()
 }
+
+#[tokio::test]
+async fn review_m3_roaming_off_still_recovers_on_same_network() {
+    use nightjar_engine::session::RoamingConfig;
+    timeout(Duration::from_secs(12), async {
+        let (tx, mut incoming) = mpsc::channel(16);
+        let (server, pc, socket) = pair_with(Arc::new(Hook(tx)));
+        let (play, _conn, _urgent) = start_for_stop(&server, pc, &socket, &mut incoming).await;
+        play.roaming(RoamingConfig {
+            enabled: false,
+            metered: false,
+            platform_hints: false,
+        });
+        let (started, mut terminated) = start_for_termination(play);
+        // Server stays silent for 4 s without closing QUIC, simulating a same-network drop.
+        // Play must enter recover() and dial a fresh connection for RESUME instead of
+        // terminating at 4 s with DISCONNECTED.
+        let got = tokio::select! {
+            reason = terminated.recv() => panic!(
+                "roaming-off terminated at 4 s ({reason:?}) instead of entering 60 s recovery"
+            ),
+            accepted = server.accept() => accepted,
+        };
+        assert!(got.is_some());
+        drop(started);
+    })
+    .await
+    .unwrap()
+}

@@ -1,6 +1,7 @@
 //! One turn per batch, one packet for sound or metadata. Producers keep
 //! their own buffers, including while waiting for the pacer outside the lock.
 pub(super) mod files;
+mod path;
 use super::feedback::Reports;
 use anyhow::{Result, ensure};
 use butterpollo_media_policy::network_pacing;
@@ -17,16 +18,22 @@ use rubylight_wire::{
 };
 use std::{
     io,
-    net::{SocketAddr, UdpSocket},
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6, UdpSocket},
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering, fence},
     },
     time::{Duration, Instant},
 };
 
 /// Never more than one 64 KiB UDP segmentation request.
 pub(super) const BATCH: usize = 65507 / MTU;
+
+/// True only for native IPv6 destinations (IPv4-mapped `[::ffff:a.b.c.d]`
+/// leaves a dual-stack socket as IPv4 on the wire).
+pub(super) fn is_ipv6_wire(addr: SocketAddr) -> bool {
+    addr.ip().to_canonical().is_ipv6()
+}
 
 pub(super) struct Socket {
     udp: UdpSocket,
@@ -106,13 +113,6 @@ fn fallback(
     Ok(disable)
 }
 
-struct Pictures {
-    peer: SocketAddr,
-    token: [u8; 16],
-    candidate: Candidate,
-    confirmed: bool,
-}
-
 struct Order {
     #[cfg(test)]
     batches: [usize; 2],
@@ -120,7 +120,8 @@ struct Order {
     refused: Option<(SocketAddr, Instant)>,
     link: Option<std::sync::Weak<super::Link>>,
     budget: Budget,
-    pictures: Option<Pictures>,
+    paths: path::Paths,
+    settings: Option<(u32, Duration)>,
     reports: Reports,
     files: files::Rate,
     stopped: bool,
@@ -148,8 +149,85 @@ const CLASSES: [Class; 7] = [
     Class::Parity,
 ];
 
+/// Lock-free single-writer seqlock for the proven peer address, read on every
+/// incoming datagram without taking a lock or allocating.
+struct PeerAddr {
+    seq: AtomicU64,
+    words: [AtomicU64; 4],
+}
+
+impl PeerAddr {
+    fn new(addr: SocketAddr) -> Self {
+        Self {
+            seq: AtomicU64::new(0),
+            words: Self::encode(addr).map(AtomicU64::new),
+        }
+    }
+
+    fn encode(addr: SocketAddr) -> [u64; 4] {
+        match addr {
+            SocketAddr::V4(v4) => [u64::from(u32::from(*v4.ip())), 0, u64::from(v4.port()), 0],
+            SocketAddr::V6(v6) => {
+                let bytes = v6.ip().octets();
+                [
+                    u64::from_ne_bytes(bytes[..8].try_into().unwrap()),
+                    u64::from_ne_bytes(bytes[8..].try_into().unwrap()),
+                    (1u64 << 63) | (u64::from(v6.scope_id()) << 16) | u64::from(v6.port()),
+                    u64::from(v6.flowinfo()),
+                ]
+            }
+        }
+    }
+
+    fn decode(words: [u64; 4]) -> SocketAddr {
+        let port = words[2] as u16;
+        if (words[2] >> 63) == 0 {
+            SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::from(words[0] as u32), port))
+        } else {
+            let mut bytes = [0u8; 16];
+            bytes[..8].copy_from_slice(&words[0].to_ne_bytes());
+            bytes[8..].copy_from_slice(&words[1].to_ne_bytes());
+            let scope = ((words[2] >> 16) & 0xffff_ffff) as u32;
+            let flow = words[3] as u32;
+            SocketAddr::V6(SocketAddrV6::new(Ipv6Addr::from(bytes), port, flow, scope))
+        }
+    }
+
+    fn load(&self) -> SocketAddr {
+        loop {
+            let s1 = self.seq.load(Ordering::Acquire);
+            if s1 & 1 != 0 {
+                std::hint::spin_loop();
+                continue;
+            }
+            let words = [
+                self.words[0].load(Ordering::Relaxed),
+                self.words[1].load(Ordering::Relaxed),
+                self.words[2].load(Ordering::Relaxed),
+                self.words[3].load(Ordering::Relaxed),
+            ];
+            fence(Ordering::Acquire);
+            if s1 == self.seq.load(Ordering::Relaxed) {
+                return Self::decode(words);
+            }
+        }
+    }
+
+    /// Writers must be serialized (always called under `Output::order`).
+    fn store(&self, addr: SocketAddr) {
+        let encoded = Self::encode(addr);
+        let s = self.seq.load(Ordering::Relaxed);
+        self.seq.store(s.wrapping_add(1), Ordering::Relaxed);
+        fence(Ordering::Release);
+        for (slot, value) in self.words.iter().zip(encoded) {
+            slot.store(value, Ordering::Relaxed);
+        }
+        self.seq.store(s.wrapping_add(2), Ordering::Release);
+    }
+}
+
 pub(super) struct Output {
-    pub peer: SocketAddr,
+    peer: PeerAddr,
     pub start: Instant,
     pub picture_path: AtomicUsize,
     socket: Arc<Socket>,
@@ -164,7 +242,7 @@ impl Output {
     pub fn new(socket: Arc<Socket>, peer: SocketAddr, sealer: Sealer) -> Self {
         Self {
             socket,
-            peer,
+            peer: PeerAddr::new(peer),
             start: Instant::now(),
             picture_path: Default::default(),
             sealer,
@@ -175,7 +253,8 @@ impl Output {
                 refused: None,
                 link: None,
                 budget: Budget::default(),
-                pictures: None,
+                paths: Default::default(),
+                settings: None,
                 reports: Reports::default(),
                 files: Default::default(),
                 stopped: false,
@@ -211,15 +290,21 @@ impl Output {
         let mut budget = Budget::new(slots as usize);
         let reports = Reports::new(rate_kbps, period);
         let mut order = self.order.lock().unwrap();
-        budget.receiver(
-            buffer_kib,
-            order.pictures.as_ref().is_some_and(|p| p.confirmed),
-        );
+        budget.receiver(buffer_kib, order.paths.pictures.is_some());
         order.budget = budget;
         order.reports = reports;
+        order.settings = Some((rate_kbps, period));
         order.files = Default::default();
         order.playing = true;
         order.refresh(self.now());
+    }
+
+    pub fn set_bitrate(&self, rate_kbps: u32) {
+        let mut order = self.order.lock().unwrap();
+        if let Some((_, period)) = order.settings {
+            order.settings = Some((rate_kbps, period));
+        }
+        order.reports.set_bitrate(rate_kbps);
     }
 
     pub fn feedback(
@@ -324,7 +409,7 @@ impl Output {
         socket.try_send(tx)?;
         let len = tx.contents.len();
         let n = len.div_ceil(tx.segment_size.unwrap_or(len).max(1));
-        let bytes = len + n * network_pacing::overhead(self.peer.is_ipv6());
+        let bytes = len + n * network_pacing::overhead(is_ipv6_wire(tx.destination));
         self.note_quic(bytes);
         Ok(())
     }
@@ -334,63 +419,6 @@ impl Output {
         if let Ok(mut order) = self.order.try_lock() {
             self.charge_quic(&mut order);
         }
-    }
-
-    /// A second receive socket is bound to the proven peer's IP. Only a
-    /// sealed echo of our challenge can redirect picture batches to its port.
-    pub fn path(&self, from: SocketAddr, path: dg::Path) -> Result<()> {
-        ensure!(
-            path.class == dg::Class::Pictures && self.peer.ip() == from.ip() && from != self.peer
-        );
-        self.turn(Class::Feedback, |order, now| {
-            ensure!(!order.stopped);
-            match path.step {
-                Step::Probe => {
-                    if order.pictures.as_ref().is_none_or(|p| p.peer != from) {
-                        ensure!(!order.pictures.as_ref().is_some_and(|p| p.confirmed));
-                        let candidate = self
-                            .sealer
-                            .candidate(from)
-                            .map_err(|_| io::Error::from(io::ErrorKind::NotConnected))?;
-                        order.pictures = Some(Pictures {
-                            peer: from,
-                            candidate,
-                            token: rand::random(),
-                            confirmed: false,
-                        });
-                    }
-                }
-                Step::Confirm => {
-                    let p = order
-                        .pictures
-                        .as_mut()
-                        .ok_or(io::Error::from(io::ErrorKind::NotConnected))?;
-                    ensure!(p.peer == from && p.token == path.token);
-                    p.confirmed = true;
-                    self.picture_path.store(1, Ordering::Release);
-                }
-                _ => anyhow::bail!("unexpected path step"),
-            }
-            let p = order.pictures.as_ref().unwrap();
-            let answer = dg::Path {
-                step: if path.step == Step::Probe {
-                    Step::Challenge
-                } else {
-                    Step::Moved
-                },
-                token: p.token,
-                ..path
-            };
-            let mut packet = [0; dg::MIN_DATAGRAM + dg::PATH_BYTES];
-            let head = PartHead {
-                kind: kind::PATH,
-                ..Default::default()
-            };
-            let at = dg::HEADER_BYTES + dg::PART_HEAD_BYTES;
-            packet[dg::HEADER_BYTES..at].copy_from_slice(&head.encode());
-            packet[at..at + dg::PATH_BYTES].copy_from_slice(&answer.encode());
-            self.seal_send(order, now, Class::Feedback, 0, 0, &mut packet, true)
-        })
     }
 
     pub fn send(&self, class: Class, track: u16, picture: u32, bytes: &mut [u8]) -> Result<()> {
@@ -430,16 +458,13 @@ impl Output {
         }
         let stride = bytes.len().min(MTU);
         let count = (bytes.len() / stride) as u16;
-        let mut batch = match &order.pictures {
-            // A challenge is the sole reply to an unconfirmed candidate.
-            Some(p) if video && (p.confirmed || class == Class::Feedback) => {
-                self.sealer.claim_for(&p.candidate, count)
-            }
+        let mut batch = match &order.paths.pictures {
+            Some(p) if video => self.sealer.claim_for(p, count),
             _ => self.sealer.claim(count),
         }
         .map_err(|_| io::Error::from(io::ErrorKind::NotConnected))?;
         let destination = batch.destination();
-        let wire = (stride + network_pacing::overhead(destination.is_ipv6())) as u32;
+        let wire = (stride + network_pacing::overhead(is_ipv6_wire(destination))) as u32;
         let result = if matches!(class, Class::Picture | Class::Parity) {
             let packets = bytes.chunks_exact_mut(stride).map(|packet| {
                 let kind = if packet[dg::HEADER_BYTES] == kind::PARITY {
@@ -464,7 +489,7 @@ impl Output {
             .send(destination, bytes, stride, &mut order.refused)?;
         #[cfg(test)]
         {
-            order.batches[usize::from(destination != self.peer)] += 1;
+            order.batches[usize::from(destination != self.peer())] += 1;
         }
         Ok(())
     }
@@ -504,6 +529,19 @@ impl Output {
     }
     pub(super) fn batches(&self) -> [usize; 2] {
         self.order.lock().unwrap().batches
+    }
+
+    pub(crate) fn configured_bitrate_kbps(&self) -> Option<u32> {
+        self.order.lock().unwrap().settings.map(|(kbps, _)| kbps)
+    }
+
+    pub(crate) fn report_max_kbps(&self) -> Option<u32> {
+        self.order
+            .lock()
+            .unwrap()
+            .reports
+            .max_bps()
+            .map(|bps| (bps / 1000) as u32)
     }
 
     pub(super) fn model_path(&self, standing: bool) {
@@ -739,5 +777,90 @@ mod tests {
         for thread in threads {
             thread.join().unwrap();
         }
+    }
+
+    #[test]
+    fn review_m7_ipv4_mapped_ipv6_uses_ipv4_overhead() {
+        use rubylight_native::quinn::{UdpPoller, udp::RecvMeta};
+        use std::{
+            io::IoSliceMut,
+            pin::Pin,
+            task::{Context, Poll},
+        };
+        #[derive(Debug)]
+        struct NoopSocket;
+        impl AsyncUdpSocket for NoopSocket {
+            fn create_io_poller(self: Arc<Self>) -> Pin<Box<dyn UdpPoller>> {
+                unreachable!("NoopSocket only tests try_send")
+            }
+            fn try_send(&self, _transmit: &Transmit<'_>) -> io::Result<()> {
+                Ok(())
+            }
+            fn poll_recv(
+                &self,
+                _cx: &mut Context<'_>,
+                _bufs: &mut [IoSliceMut<'_>],
+                _meta: &mut [RecvMeta],
+            ) -> Poll<io::Result<usize>> {
+                Poll::Pending
+            }
+            fn local_addr(&self) -> io::Result<SocketAddr> {
+                Err(io::ErrorKind::Unsupported.into())
+            }
+        }
+        let v4: SocketAddr = "127.0.0.1:9999".parse().unwrap();
+        let v4_mapped: SocketAddr = "[::ffff:127.0.0.1]:9999".parse().unwrap();
+        let v6: SocketAddr = "[2001:db8::1]:9999".parse().unwrap();
+        assert!(!is_ipv6_wire(v4));
+        assert!(!is_ipv6_wire(v4_mapped));
+        assert!(is_ipv6_wire(v6));
+
+        let out = output();
+        let payload = [0u8; 100];
+        let tx = Transmit {
+            destination: v4_mapped,
+            ecn: None,
+            contents: &payload,
+            segment_size: None,
+            src_ip: None,
+        };
+        let _guard = out.order.lock().unwrap();
+        out.quic(&NoopSocket, &tx).unwrap();
+        assert_eq!(
+            out.quic_bytes.swap(0, Ordering::Relaxed),
+            payload.len() + network_pacing::overhead(false),
+            "IPv4-mapped IPv6 address must use IPv4 overhead (28 B), not IPv6 (48 B)"
+        );
+    }
+
+    #[test]
+    fn review_l2_peer_addr_seqlock_roundtrip_and_concurrency() {
+        let v4 = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(192, 168, 1, 42), 51234));
+        let v6 = SocketAddr::V6(SocketAddrV6::new(
+            Ipv6Addr::new(0xfe80, 0, 0, 0, 1, 2, 3, 4),
+            61234,
+            0x12345,
+            9,
+        ));
+        let cell = Arc::new(PeerAddr::new(v4));
+        assert_eq!(cell.load(), v4);
+        cell.store(v6);
+        assert_eq!(cell.load(), v6);
+        let reader = cell.clone();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let done = stop.clone();
+        let t = thread::spawn(move || {
+            let mut reads = 0usize;
+            while !done.load(Ordering::Relaxed) || reads < 1000 {
+                let addr = reader.load();
+                assert!(addr == v4 || addr == v6, "torn read: {addr:?}");
+                reads += 1;
+            }
+        });
+        for i in 0..2000 {
+            cell.store(if i % 2 == 0 { v4 } else { v6 });
+        }
+        stop.store(true, Ordering::Relaxed);
+        t.join().unwrap();
     }
 }

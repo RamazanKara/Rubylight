@@ -40,6 +40,34 @@ async fn send(only: bool) {
         assert!(fixture.host.current_app.lock().unwrap().is_none());
         assert!(play.start_input(|_, _| None).unwrap().is_none());
         shared.started();
+        let link = listener
+            .service
+            .hub
+            .as_ref()
+            .unwrap()
+            .player(&id.der)
+            .unwrap();
+        let old = play.answer().attachment;
+        let before = link.peer();
+        play.roaming(nightjar_engine::session::RoamingConfig {
+            platform_hints: true,
+            ..Default::default()
+        });
+        play.network_changed(nightjar_engine::session::NetworkHint { metered: true });
+        assert!(play.roam_to(Some([127, 0, 0, 2].into())).is_err());
+        assert_eq!(link.peer(), before);
+        play.network_changed(Default::default());
+        play.roam_to(Some([127, 0, 0, 2].into())).unwrap();
+        until("microphone moved", WAIT, || {
+            link.peer().ip() == std::net::IpAddr::from([127, 0, 0, 2])
+        })
+        .await;
+        // A muted microphone still exchanges clocks. It must not move again
+        // or fall back to a new attachment at the silence deadline.
+        let moved = link.peer();
+        tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+        assert_eq!(link.peer(), moved);
+        assert_eq!(play.answer().attachment, old);
     }
     let counters = listener
         .service

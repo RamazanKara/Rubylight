@@ -10,7 +10,7 @@
 //! Modified 2026-12-24 by RamazanKara and contributors for [Rubylight](https://github.com/RamazanKara/Rubylight)
 //! to read packet and frame counters together. On 2026-12-29, pass the optional retry
 //! interval to both the video and control streams at startup. On 2027-01-01,
-//! support native Play and share watched decoder teardown between transports.
+//! support native Play, its network hints and watched decoder teardown between transports.
 //!
 //! Applications plug in a [`VideoDecoder`], an [`AudioRenderer`] and a [`Listener`]; the
 //! session never decodes, renders or plays anything itself. It is platform-neutral: the
@@ -146,6 +146,7 @@ impl Session {
                 let input = native_input::Attached::new(&play)?;
                 parts.remote = Some(play.remote_address());
                 let source = if play.microphone_only() {
+                    play.roaming(config.roaming);
                     let outcome = play.start_microphone(config.stream, &parts.shared)
                         .ok_or_else(crate::connect::stream::unavailable)?;
                     parts.outcome = Some(outcome);
@@ -425,6 +426,14 @@ impl Session {
     /// roaming on both sides it does while the route toward the host leaves from the address
     /// the session started on, or there is no route yet.
     pub fn network_changed(&self, hint: NetworkHint) -> NetworkChange {
+        #[cfg(feature = "native-connection")]
+        if let Some(native) = &self.native {
+            let change = native.source.play().network_changed(hint);
+            if change == NetworkChange::CannotContinue {
+                self.parts.shared.packet_route_changed();
+            }
+            return change;
+        }
         let change = if let Some(roamer) = &self.parts.roamer {
             roamer.network_changed(hint)
         } else if let Some(remote) = self.parts.remote {
@@ -452,6 +461,10 @@ impl Session {
     /// new ports on `local` (the current address without one), then starts a roam. Fails
     /// without roaming on both sides.
     pub fn roam_to(&self, local: Option<IpAddr>) -> io::Result<()> {
+        #[cfg(feature = "native-connection")]
+        if let Some(native) = &self.native {
+            return native.source.play().roam_to(local);
+        }
         self.parts
             .roamer
             .as_ref()

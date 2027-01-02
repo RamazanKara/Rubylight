@@ -2,7 +2,7 @@
 //! sender or picture lock is held by the socket hook while it queues input.
 use super::{
     Active, Link,
-    translate::{Apply, Devices, Target},
+    translate::{Apply, Devices, PadState, Target},
 };
 use butterpollo_stream::stream::native::InputDesk;
 use rubylight_native::{
@@ -241,13 +241,66 @@ pub(super) struct Receiver {
     rights: u32,
     released: bool,
     locked: bool,
+    lock_epoch: u64,
     ack: Vec<u8>,
     last_confirm: Option<Instant>,
     owed: bool,
     motors: super::motors::Motors,
 }
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct Focus {
+    lease: Option<(u16, u16)>,
+    pads: [PadState; 16],
+    rights: u32,
+    lock_epoch: u64,
+}
+
+impl Focus {
+    pub(super) fn lock_epoch(&self) -> u64 {
+        self.lock_epoch
+    }
+    pub(super) fn revoke(&mut self) {
+        self.lease = None;
+        for pad in &mut self.pads {
+            pad.suspend();
+        }
+    }
+    #[cfg(test)]
+    pub(super) fn for_test(lease: Option<(u16, u16)>, rights: u32, lock_epoch: u64) -> Self {
+        Self {
+            lease,
+            pads: Default::default(),
+            rights,
+            lock_epoch,
+        }
+    }
+    #[cfg(test)]
+    pub(super) fn lease(&self) -> Option<(u16, u16)> {
+        self.lease
+    }
+}
+
 impl Receiver {
+    pub(super) fn focus(&self) -> Focus {
+        Focus {
+            lease: self.log.resumable_focus(),
+            pads: self.devices.previous(),
+            rights: self.rights,
+            lock_epoch: self.lock_epoch,
+        }
+    }
+    pub(super) fn returning(focus: Focus, lock_epoch: u64) -> Self {
+        Self {
+            log: InputReceiver::returning(focus.lease),
+            devices: Devices::returning(focus.pads),
+            // The first pass must revoke even the saved lease on a loss
+            // of rights. Desk::submit still checks every individual event.
+            rights: focus.rights,
+            lock_epoch,
+            ..Default::default()
+        }
+    }
     fn release(&mut self, desk: &mut InputDesk<'_>, revoke: bool, link: Option<&Link>) {
         if revoke
             && let Some(lease) = self.log.unfocus()
@@ -256,6 +309,9 @@ impl Receiver {
             link.notify(Urgent::FocusLost { lease });
         }
         if self.released {
+            if revoke {
+                self.devices.release(true);
+            }
             return;
         }
         if let Some(link) = link {
@@ -313,8 +369,26 @@ impl Active {
         let mut receiver = self.devices.lock().unwrap();
         let receiver = &mut *receiver;
         let route = self.input_route.lock().unwrap().clone();
+        // Wait for the screen watch to deliver its first real lock state.
+        // Block injection and private desktop data without wiping a saved lease.
+        let Some(screen) = self.screen.get().filter(|s| !s.starting()) else {
+            if let Some(link) = route.link.upgrade().filter(|l| l.live()) {
+                link.desktop.clear();
+            }
+            desk.pause_clipboard();
+            return;
+        };
+        let epoch = screen.observe();
+        let locked = screen.locked();
+        let away = screen.away();
+        let epoch_changed = epoch != receiver.lock_epoch;
+        receiver.lock_epoch = epoch;
+        let screen_blocked = locked || away;
+
         let Some(link) = route.link.upgrade().filter(|l| l.live()) else {
-            receiver.release(desk, false, None);
+            let revoke = epoch_changed || (screen_blocked && !receiver.locked);
+            receiver.locked = screen_blocked;
+            receiver.release(desk, revoke, None);
             return;
         };
         let Some(picture) = route.picture else {
@@ -336,10 +410,10 @@ impl Active {
             .saturating_sub(inbox.last.load(Ordering::Acquire))
             >= 1_000_000;
         // GameStream follows the Windows sign-in desktop. Let go of old
-        // presses on lock, then admit fresh input under the ordinary rights.
-        let locked = self.screen.get().is_none_or(|s| s.locked());
-        let locking = !changed && locked && !receiver.locked;
-        receiver.locked = locked;
+        // presses on lock or user switch, then admit fresh input only when
+        // this user holds the console.
+        let locking = epoch_changed || (screen_blocked && (changed || !receiver.locked));
+        receiver.locked = screen_blocked;
         let revoked = blocked || receiver.rights & !rights != 0 || locking;
         receiver.rights = rights;
         receiver.attachment = route.attachment.id;
@@ -351,15 +425,15 @@ impl Active {
             }
         }
         let desktop_due = desk.desktop_due();
-        let private = blocked
-            || silent
-            || locked
-            || desktop_due && self.screen.get().is_none_or(|s| s.private());
+        let private = blocked || silent || screen_blocked || desktop_due && screen.private();
         if private {
             link.desktop.clear();
             desk.pause_clipboard();
         }
-        if blocked || silent || locking {
+        // A new attachment has no old packets to discard. A deliberate
+        // new press may still reach this user's sign-in desktop, never
+        // another user's session.
+        if blocked || silent || away || locking && !changed {
             inbox.discard();
             return;
         }

@@ -27,11 +27,14 @@ use std::sync::{
 struct Output {
     clock: Option<std::time::Instant>,
     times: Arc<std::sync::Mutex<[Vec<u64>; 2]>>,
+    callbacks: Arc<std::sync::Mutex<[Vec<std::time::Instant>; 2]>>,
+    roam_events: Arc<std::sync::Mutex<Vec<nightjar_engine::session::roam_types::RoamEvent>>>,
     video: Arc<AtomicUsize>,
     audio: Arc<AtomicUsize>,
 }
 impl Output {
     fn record(&self, data: &[u8], track: usize) {
+        self.callbacks.lock().unwrap()[track].push(std::time::Instant::now());
         if let Some(clock) = self.clock {
             let at = clock.elapsed().as_micros() as u64;
             let stamp = if let Some(at) = data.windows(4).rposition(|b| b == b"~ts!") {
@@ -45,7 +48,13 @@ impl Output {
         }
     }
 }
-impl Listener for Output {}
+impl Listener for Output {
+    fn control_event(&self, event: nightjar_engine::control::ControlEvent) {
+        if let nightjar_engine::control::ControlEvent::Roam(event) = event {
+            self.roam_events.lock().unwrap().push(event);
+        }
+    }
+}
 impl VideoDecoder for Output {
     fn setup(&mut self, setup: &VideoSetup) -> Result<(), i32> {
         assert_eq!((setup.width, setup.height), (1280, 720));
@@ -133,6 +142,8 @@ async fn render(revoke: bool) {
         assert!(link.output.batches().iter().all(|n| *n > 0));
         fixture.host.paired.write().unwrap().clients[0].perm &=
             !butterpollo_stream::device_access::VIEW;
+        let before = link.peer();
+        let _ = started.playback.play.roam_to(Some([127, 0, 0, 2].into()));
         // Taking the send lock allows the one batch already underway to finish.
         let last = link.output.batches();
         for class in [
@@ -150,6 +161,7 @@ async fn render(revoke: bool) {
         })
         .await;
         assert_eq!(link.output.batches(), last);
+        assert_eq!(link.peer(), before);
         tokio::task::spawn_blocking(move || drop(started))
             .await
             .unwrap();

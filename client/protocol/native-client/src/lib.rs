@@ -211,7 +211,7 @@ async fn run(target: Arc<Peer>, device: Identity, mut closed: oneshot::Receiver<
             target.clone(),
             revisions.clone(),
         ));
-        let (_files, slots) = file::register(target.clone(), false, &endpoint, &connection, run);
+        let (_files, slots) = file::register(target.clone(), None, &endpoint, &connection, run);
         link.ready(Arc::new(Live {
             push,
             connection: connection.clone(),

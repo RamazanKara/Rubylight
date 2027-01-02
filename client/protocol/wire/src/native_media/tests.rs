@@ -503,25 +503,34 @@ fn a_change_of_address_takes_the_next_id() {
     let (sealer, mut opener) = host();
     let all: Vec<ConnectionId> = {
         let state = sealer.state();
-        (0..40).map(|n| state.direction.name(n).id).collect()
+        (0..60).map(|n| state.direction.name(n).id).collect()
     };
-    assert!(opener.ids().eq(all[..9].iter().copied()));
+    assert!(opener.ids().eq(all[..=IDS_AHEAD].iter().copied()));
     let old = (sealed(&sealer, 1), sealed(&sealer, 1));
     moves(&sealer);
     let (mut lost, mut new) = (sealed(&sealer, 2), sealed(&sealer, 2));
     assert!(opener.open(&mut new).unwrap().moved);
     assert!(!opener.open(&mut lost).unwrap().moved, "only the first");
-    assert!(opener.ids().eq(all[..10].iter().copied()));
+    assert!(opener.ids().eq(all[..=IDS_AHEAD + 1].iter().copied()));
     // What was under way with the old one still counts, by its own offset, and nothing goes back.
     let (mut first, mut second) = old;
     let opened = opener.open(&mut first).unwrap();
     assert_eq!((opened.sequence, opened.moved), (0, false));
-    // Eight changes of which nothing arrived.
-    (0..8).for_each(|_| moves(&sealer));
+    // IDS_AHEAD changes of which nothing arrived still open and keep counter 0 within IDS_BEHIND.
+    (0..IDS_AHEAD).for_each(|_| moves(&sealer));
     assert!(opener.open(&mut sealed(&sealer, 3)).unwrap().moved);
-    assert!(opener.ids().eq(all[4..18].iter().copied()));
+    assert!(
+        opener
+            .ids()
+            .eq(all[1 + IDS_AHEAD - IDS_BEHIND..=1 + 2 * IDS_AHEAD]
+                .iter()
+                .copied())
+    );
+    // One more move pushes counter 0 past IDS_BEHIND.
+    moves(&sealer);
+    assert!(opener.open(&mut sealed(&sealer, 3)).unwrap().moved);
     assert_eq!(opener.open(&mut second), Err(OpenError::Connection));
-    (0..9).for_each(|_| moves(&sealer));
+    (0..=IDS_AHEAD).for_each(|_| moves(&sealer));
     assert_eq!(
         opener.open(&mut sealed(&sealer, 4)),
         Err(OpenError::Connection)
@@ -755,7 +764,7 @@ fn the_vectors_hold() {
         skip_to(&sealer, sequence);
         let changes: u64 = vector["moves"].parse().unwrap();
         (0..changes).for_each(|_| moves(&sealer));
-        // The others were heard of before: nine are more than a receiver looks ahead.
+        // Advance the opener to the move before `changes` so opening proves `moved`.
         for _ in 1..changes {
             assert!(opener.advance(opener.names.len() - IDS_AHEAD));
         }
@@ -967,4 +976,116 @@ fn late_probes_do_not_displace_live_paths() {
             client.commit(path).unwrap();
         }
     }
+}
+
+#[test]
+fn split_media_survives_two_candidates_failing_repeatedly() {
+    let (seal, mut open) = host();
+    let mut pictures = seal.candidate(address(1)).unwrap();
+    seal.commit_pictures(&pictures).unwrap();
+    let mut seen = std::collections::HashMap::new();
+    for port in (2..62).step_by(2) {
+        let first = seal.candidate(address(port)).unwrap();
+        let other = seal.candidate(address(port + 1)).unwrap();
+        for candidate in [None, Some(&pictures), Some(&first), Some(&other)] {
+            let mut batch = match candidate {
+                Some(c) => seal.claim_for(c, 1),
+                None => seal.claim(1),
+            }
+            .unwrap();
+            let mut bytes = packet(7, 60);
+            batch.seal(&mut bytes).unwrap();
+            let peer = batch.destination();
+            assert_eq!(peer, *seen.entry(id_of(&bytes)).or_insert(peer));
+            open.open(&mut bytes).unwrap();
+        }
+        if port % 10 == 0 {
+            seal.commit(first).unwrap();
+            seal.commit_pictures(&other).unwrap();
+            assert_eq!(seal.claim_for(&pictures, 1).err(), Some(SealError::Ended));
+            pictures = other;
+        }
+    }
+}
+
+#[test]
+fn an_unanswered_single_probe_leaves_room_for_the_next_pair() {
+    let (seal, _) = host();
+    let pictures = seal.candidate(address(1)).unwrap();
+    seal.commit_pictures(&pictures).unwrap();
+    let unanswered = seal.first_of_pair(address(2)).unwrap();
+    let rest = seal.first_of_pair(address(3)).unwrap();
+    let next = seal.candidate(address(4)).unwrap();
+    assert_eq!(seal.claim_for(&unanswered, 1).err(), Some(SealError::Ended));
+    assert_eq!(
+        seal.claim_for(&pictures, 1).unwrap().destination(),
+        address(1)
+    );
+    seal.commit_pair(rest, Some(&next)).unwrap();
+    assert_eq!(seal.claim(1).unwrap().destination(), address(3));
+    assert_eq!(seal.claim_for(&next, 1).unwrap().destination(), address(4));
+}
+
+#[test]
+fn review_h3_split_socket_two_unanswered_attempts_exceed_ids_ahead() {
+    // Client-side: split-socket connection with unanswered attempts must stay
+    // within IDS_AHEAD, avoid burning old-path IDs on unanswered hops, and
+    // keep in-flight old-path media inside IDS_BEHIND.
+    let (client_seal, _) = end(EXPORTED, MediaSuite::Aes128Gcm, StreamRole::Client);
+    let (_, mut host_open) = end(EXPORTED, MediaSuite::Aes128Gcm, StreamRole::Host);
+    let pic0 = client_seal.candidate(address(1)).unwrap();
+    let mut init_pic = tries(&client_seal, &pic0);
+    host_open.open(&mut init_pic).unwrap();
+    client_seal.commit_pictures(&pic0).unwrap();
+    let mut in_flight_rest = sealed(&client_seal, 1);
+    let mut in_flight_pic = tries(&client_seal, &pic0);
+
+    // Attempt 1 and Attempt 2 unanswered.
+    let _v1 = client_seal.candidate(address(2)).unwrap();
+    let _c1 = client_seal.candidate(address(3)).unwrap();
+    let _v2 = client_seal.candidate(address(4)).unwrap();
+    let _c2 = client_seal.candidate(address(5)).unwrap();
+
+    // Attempt 3 arrives on a healthy network.
+    let v3 = client_seal.candidate(address(6)).unwrap();
+    let c3 = client_seal.candidate(address(7)).unwrap();
+    let mut p_v3 = tries(&client_seal, &v3);
+    let mut p_c3 = tries(&client_seal, &c3);
+    let opened_v3 = host_open.open(&mut p_v3).unwrap();
+    let opened_c3 = host_open.open(&mut p_c3).unwrap();
+    assert_eq!(opened_v3.counter + 1, opened_c3.counter);
+    // Unanswered Attempt 3 must not have hopped the unused old-path IDs again.
+    assert_eq!(opened_c3.counter, 9);
+    // In-flight old-path media (rest=0, pic=1) must not be evicted.
+    host_open.open(&mut in_flight_rest).unwrap();
+    host_open.open(&mut in_flight_pic).unwrap();
+
+    // Symmetric host-side worst case: active media keeps sealing to dead old
+    // path between every unanswered attempt, across 4 total attempts.
+    let (host_seal, _) = end(EXPORTED, MediaSuite::Aes128Gcm, StreamRole::Host);
+    let (_, mut client_open) = end(EXPORTED, MediaSuite::Aes128Gcm, StreamRole::Client);
+    let host_pic0 = host_seal.candidate(address(1)).unwrap();
+    let mut hp0 = tries(&host_seal, &host_pic0);
+    client_open.open(&mut hp0).unwrap();
+    host_seal.commit_pictures(&host_pic0).unwrap();
+    let mut old_host_rest = sealed(&host_seal, 1);
+    let mut old_host_pic = tries(&host_seal, &host_pic0);
+
+    for attempt in 1..=3u16 {
+        let _v = host_seal.first_of_pair(address(attempt * 2)).unwrap();
+        let _c = host_seal.candidate(address(attempt * 2 + 1)).unwrap();
+        // Host media workers continue sending frames/audio to dead old address.
+        let _lost_rest = sealed(&host_seal, 2);
+        let _lost_pic = tries(&host_seal, &host_pic0);
+    }
+    // 4th attempt succeeds; client_open is still at counter 1.
+    let v4 = host_seal.first_of_pair(address(10)).unwrap();
+    let c4 = host_seal.candidate(address(11)).unwrap();
+    let mut pv4 = tries(&host_seal, &v4);
+    let mut pc4 = tries(&host_seal, &c4);
+    client_open.open(&mut pv4).unwrap();
+    client_open.open(&mut pc4).unwrap();
+    // Even after the worst-case 4-attempt jump, original old-path media still opens.
+    client_open.open(&mut old_host_rest).unwrap();
+    client_open.open(&mut old_host_pic).unwrap();
 }

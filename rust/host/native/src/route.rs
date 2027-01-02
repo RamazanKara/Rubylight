@@ -87,7 +87,7 @@ pub(super) fn http_request(
     let mut builder = Request::builder()
         .method(route.verb.as_str())
         .uri(&route.target)
-        .extension(device.peer.clone())
+        .extension(device.peer())
         .extension(end)
         .header(header::CONTENT_LENGTH, route.bytes);
     if let Some(kind) = route.kind {

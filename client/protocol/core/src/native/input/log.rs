@@ -157,6 +157,20 @@ impl InputSender {
         }
     }
 
+    /// The current input round number.
+    pub fn round(&self) -> u16 {
+        self.round
+    }
+
+    /// Drop a controller that left while offline before a new round re-announces it.
+    pub fn forget_controller(&mut self, controller: u8) {
+        if let Some(device) = CONTROLLER.checked_add(controller)
+            && let Some(slot) = slot(device)
+        {
+            self.controllers[slot] = None;
+        }
+    }
+
     /// The same input over a new connection, whose other end knows nothing of it: begins a round,
     /// as [`Confirmed::NewRound`]. `stream` is the text stream, for the controllers' attributes.
     pub fn restart(&mut self, stream: &mut Vec<u8>) {
@@ -606,8 +620,34 @@ impl Holds {
 }
 
 impl InputReceiver {
+    /// Only this focus can be named by a Resume after the host releases
+    /// its workers. An unfocus or a refused focus leaves nothing to save.
+    pub fn resumable_focus(&self) -> Option<(u16, u16)> {
+        self.holds
+            .lease
+            .zip(self.holds.surface)
+            .or(self.holds.previous)
+    }
+
+    /// The original session returned on a new connection. No event,
+    /// controller, or held state crosses over. Its first round must still
+    /// name the previous lease and earn focus again on the same surface.
+    pub fn returning(previous: Option<(u16, u16)>) -> Self {
+        Self {
+            holds: Holds {
+                previous,
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
     fn start(&mut self, round: u16) {
-        let previous = self.holds.lease.zip(self.holds.surface);
+        let previous = if self.round == 0 {
+            self.holds.previous
+        } else {
+            self.holds.lease.zip(self.holds.surface)
+        };
         *self = Self::default();
         self.round = round;
         self.holds.previous = previous;

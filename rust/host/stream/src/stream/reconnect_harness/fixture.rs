@@ -46,6 +46,8 @@ pub struct Fixture {
     pub resources_retained: AtomicUsize,
     pub pad_feedback: Mutex<Vec<(u16, Vec<u8>)>>,
     pub screen_locked: Arc<AtomicBool>,
+    /// True while simulating `Screen::start` before the OS lock watch has delivered its first state.
+    pub screen_starting: Arc<AtomicBool>,
     pub input_releases: AtomicUsize,
     /// What the control worker did with the clients' text input requests (0x553B), in place
     /// of starting the desktop's focus watcher.

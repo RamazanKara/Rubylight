@@ -92,6 +92,10 @@ pub(super) fn server_tls(
     Ok(tls)
 }
 
+pub fn client_transport() -> TransportConfig {
+    transport(true)
+}
+
 /// Supply the saved certificate as DER. Use None only for first pairing, then verify both
 /// PAKE confirmations before saving Connection::peer_certificate and connecting afresh.
 pub fn client_config(

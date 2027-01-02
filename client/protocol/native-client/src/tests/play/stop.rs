@@ -204,3 +204,26 @@ async fn a_late_decoder_is_released_only_after_submit_returns() {
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn stopping_during_an_early_resume_dial_ends_only_the_original_attachment() {
+    timeout(Duration::from_secs(8), async {
+        let (tx, mut incoming) = mpsc::channel(16);
+        let (server, pc, socket) = pair_with(Arc::new(Hook(tx)));
+        let (play, conn, _urgent) = start_for_stop(&server, pc, &socket, &mut incoming).await;
+        let (started, mut terminated) = start_for_termination(play);
+        // Keep QUIC up but ignore media clocks and path probes. The client
+        // should dial before the old transport times out. Withhold the
+        // second hello, so no RESUME could yet have been sent.
+        let dial = Connection::new(server.accept().await.unwrap().await.unwrap()).unwrap();
+        let mut hello = dial.accept().await.unwrap();
+        hello.read_record(&mut Vec::new()).await.unwrap();
+        let dropped = tokio::task::spawn_blocking(move || drop(started));
+        expect_end(&conn, 1).await;
+        dropped.await.unwrap();
+        assert_eq!(terminated.recv().await, None);
+        done(&conn).await;
+    })
+    .await
+    .unwrap()
+}

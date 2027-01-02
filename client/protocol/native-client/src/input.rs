@@ -1,11 +1,13 @@
 //! Nightjar events to the shared numbered input log. The scheduler retains
 //! the first edge which will not fit, including a partial UTF-8 paste.
 mod contacts;
+mod offline;
 use contacts::Contacts;
 use nightjar_engine::input::{
     event::{Delivery, InputEvent as E, modifier, touch_event},
     queue::InputEncoder,
 };
+pub use offline::BeforeOffline;
 use rubylight_protocol::{
     input_repeat::trigger_pulled,
     native::{input::*, record::State},
@@ -20,6 +22,8 @@ fn unit(value: f32) -> u16 {
 struct Pad {
     identity: (u16, u16),
     attributes: Option<SteamAttributes>,
+    pending_arrival: Option<(u8, u16, u32)>,
+    pending_left: bool,
     state: Option<What<'static>>,
     triggers: [bool; 2],
     fingers: Contacts,
@@ -32,6 +36,8 @@ pub struct Sender {
     surface: u16,
     revision: u16,
     lost: bool,
+    offline: bool,
+    before_offline: Option<BeforeOffline>,
     position: Option<Place>,
     buttons: u8,
     keys: [Option<(u8, u8)>; 512],
@@ -54,6 +60,8 @@ impl Sender {
             surface,
             revision,
             lost: false,
+            offline: false,
+            before_offline: None,
             position: None,
             buttons: 0,
             keys: [None; 512],
@@ -97,7 +105,7 @@ impl Sender {
                     ));
                 }
             }
-            if self.buttons != 0 || self.position.is_some() {
+            if self.buttons != 0 {
                 self.log.state(
                     MOUSE,
                     surface,
@@ -116,11 +124,33 @@ impl Sender {
                 self.log.state(TOUCHPAD, surface, frame, true);
             }
         }
-        for (device, pad) in (CONTROLLER..).zip(&self.pads) {
-            if let Some(state) = pad.state {
-                self.log.state(device, 0, state, true);
+        for slot in 0..self.pads.len() {
+            let number = slot as u8;
+            let device = CONTROLLER + number;
+            if self.pads[slot].pending_left {
+                self.pads[slot].pending_left = false;
+                if self.log.generation(number).is_some()
+                    && self.log.edge(device, 0, What::Left) == Taken::Full
+                {
+                    self.replay.push_back((device, 0, What::Left));
+                }
             }
-            pad.fingers.restore(device, &mut self.replay);
+            if let Some((family, capabilities, buttons)) = self.pads[slot].pending_arrival.take() {
+                self.emit_arrival(number, family, capabilities, buttons);
+            } else if self.log.generation(number).is_some()
+                && let Some(a) = self.pads[slot].attributes.take()
+            {
+                self.log
+                    .long_edge(device, 0, What::Attributes(&a.encode()), &mut self.text);
+            }
+            if let Some(state) = self.pads[slot].state {
+                if self.log.generation(number).is_some() {
+                    self.log.state(device, 0, state, true);
+                } else {
+                    self.replay.push_back((device, 0, state));
+                }
+            }
+            self.pads[slot].fingers.restore(device, &mut self.replay);
         }
         self.replay();
     }
@@ -129,30 +159,47 @@ impl Sender {
         while self.log.ready()
             && let Some((device, surface, what)) = self.replay.pop_front()
         {
-            self.log.edge(device, surface, what);
+            let taken = self.log.edge(device, surface, what);
+            if taken == Taken::Logged
+                && matches!(what, What::Arrival { .. })
+                && device >= CONTROLLER
+            {
+                let slot = usize::from(device - CONTROLLER);
+                if let Some(a) = self.pads.get_mut(slot).and_then(|p| p.attributes.take()) {
+                    self.log
+                        .long_edge(device, 0, What::Attributes(&a.encode()), &mut self.text);
+                }
+            }
+        }
+    }
+
+    fn emit_arrival(&mut self, number: u8, family: u8, capabilities: u16, buttons: u32) {
+        let pad = &mut self.pads[usize::from(number)];
+        let (vendor, product) = std::mem::take(&mut pad.identity);
+        let device = CONTROLLER + number;
+        let what = What::Arrival {
+            family,
+            capabilities,
+            buttons,
+            vendor,
+            product,
+        };
+        if self.log.edge(device, 0, what) == Taken::Full {
+            self.replay.push_back((device, 0, what));
+        } else if let Some(a) = pad.attributes.take() {
+            self.log
+                .long_edge(device, 0, What::Attributes(&a.encode()), &mut self.text);
         }
     }
 
     fn arrival(&mut self, number: u8, family: u8, capabilities: u16, buttons: u32) {
+        self.emit_arrival(number, family, capabilities, buttons);
         let pad = &mut self.pads[usize::from(number)];
-        let (vendor, product) = std::mem::take(&mut pad.identity);
-        let device = CONTROLLER + number;
-        self.log.edge(
-            device,
-            0,
-            What::Arrival {
-                family,
-                capabilities,
-                buttons,
-                vendor,
-                product,
-            },
-        );
-        if let Some(a) = pad.attributes.take() {
-            self.log
-                .long_edge(device, 0, What::Attributes(&a.encode()), &mut self.text);
-        }
-        *pad = Pad::default();
+        let attributes = pad.attributes.take();
+        *pad = Pad {
+            attributes,
+            ..Default::default()
+        };
     }
 
     fn pad(&mut self, number: u8, active: u16, buttons: u32, triggers: [u8; 2], sticks: [i16; 4]) {
@@ -191,6 +238,10 @@ impl Sender {
     }
 
     pub fn event(&mut self, event: &E, delivery: Delivery) {
+        if self.offline {
+            self.absorb_offline(event);
+            return;
+        }
         let surface = self.surface;
         // A deliberate new press takes focus on a device with no mouse.
         // Neither motion nor a release may restore the old lease.
@@ -540,11 +591,11 @@ impl Sender {
         } else {
             self.log.edge(TOUCHPAD, self.surface, what);
         }
-        self.frame = Some(what);
+        self.frame = (buttons != 0 || !self.touchpad.is_empty()).then_some(what);
     }
 
     fn paste(&mut self, bytes: &[u8]) -> usize {
-        if self.lost {
+        if self.offline || self.lost {
             return bytes.len();
         }
         let mut used = 0;
@@ -572,10 +623,11 @@ impl Sender {
 
 impl<T> InputEncoder<T> for Sender {
     fn ready(&self) -> bool {
-        self.log.ready()
-            && self.replay.is_empty()
-            && self.text.len() < 8192
-            && self.state.len() < 1024
+        self.offline
+            || (self.log.ready()
+                && self.replay.is_empty()
+                && self.text.len() < 8192
+                && self.state.len() < 1024)
     }
     fn text(&mut self, bytes: &[u8]) -> Option<usize> {
         Some(self.paste(bytes))

@@ -17,7 +17,7 @@ engine/src/input/{queue.rs,queue/poll.rs} and gamestream/src/input/{encoder.rs,q
 The moonlight-common-c credits below (Cameron Gutman and contributors, GPL-3.0) apply.
 
 2027-01-01 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, formerly
-Butterpollo) added a hidden Play transport to Nightjar's session facade
+Butterpollo) added native Play with roaming to Nightjar's session facade
 (client/protocol/client/src/session/), audio worker (client/protocol/engine/src/session/audio.rs)
 and Android launch, recovery and details
 (client/app/src/main/java/com/limelight/{GameMenuActions.java,console/ConnectionInfo.java,

@@ -89,7 +89,7 @@ async fn native_input_driver_timing() {
             assert!(sender.log.write(seq, &mut bytes));
             bytes.resize(bytes.len() + dg::TAG_BYTES, 0);
             seal.seal(&mut bytes).unwrap();
-            cost.measure(|| hub.receive(link.output.peer, Packet::Ours, &mut bytes));
+            cost.measure(|| hub.receive(link.output.peer(), Packet::Ours, &mut bytes));
             loop {
                 poll();
                 if let Some(Input::Relative { .. }) =

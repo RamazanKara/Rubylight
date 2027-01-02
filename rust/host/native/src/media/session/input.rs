@@ -400,9 +400,7 @@ impl Active {
             receiver.release(desk, revoke, None);
             return None;
         };
-        let Some(picture) = route.picture else {
-            return None;
-        };
+        let picture = route.picture?;
         let inbox = &link.inbox;
         let changed = receiver.attachment != route.attachment.id;
         let rights = link.rights();

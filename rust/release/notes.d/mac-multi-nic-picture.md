@@ -1,2 +1,2 @@
 # Mac
-- **Picture and sound arrive again when the PC or Mac is connected to the same network more than once.** On a Mac connected over Ethernet and Wi-Fi at the same time, Rubylight now sends video, sound, and control back from the address the app connected to instead of switching to another adapter. Thanks to **yangzz05** (@yangzz05, #495).
+- **Picture and sound arrive when the Mac is connected to the same network more than once**, for example by cable and by Wi-Fi. Before, a stream could stay black and silent, because the Mac answered from its other address. Thanks to **yangzz05** (@yangzz05, [#495](https://github.com/RamazanKara/Rubylight/issues/495)).

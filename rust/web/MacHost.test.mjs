@@ -49,7 +49,7 @@ test('translated Home, Settings and Updates name the Mac and preserve client nam
       const dict = JSON.parse(readFileSync(new URL(`./i18n/locale/${id}.json`, import.meta.url), 'utf8'));
       const keys = [...settings, 'This PC', 'If this PC isn’t listed, add it by address. <span/>',
         'For every stream from this PC. A game or a device can have its own.',
-        Object.keys(dict).find(key => key.includes('Waiting for the PC to be idle'))];
+        Object.keys(dict).find(key => key.startsWith('Someone started playing on this PC.'))];
       const texts = Object.fromEntries(keys.map(key => [textId(key), dict[key]]));
       useLanguage(id, { texts, host: [] });
       for (const key of keys) {

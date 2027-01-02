@@ -5,12 +5,22 @@ use super::{
     sink::{EventSink, MouseMoveKind, PostedEvent},
 };
 use anyhow::{Context, Result};
-use butterpollo_session::input_dispatch::{Key, Record, Rect};
+use butterpollo_session::input_dispatch::{InputGate, Key, Record, Rect};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     sync::{Mutex, PoisonError},
     time::{Duration, Instant},
 };
+
+/// Sentinel error returned by [`Backend::inject`] when a non-release record is
+/// refused by the per-client delivery gate so `worker.rs` suppresses fake
+/// Accessibility warnings while `input_dispatch` still rolls back held state.
+pub(crate) const REVOKED_INPUT_ERROR: &str = "input revoked";
+
+/// Maximum number of recently posted pointer coordinates retained so asynchronous
+/// WindowServer catch-up never snaps the tracked cursor backwards, while staying
+/// short enough that a game warping the cursor back to center resyncs cleanly.
+const POSTED_TRAIL_LIMIT: usize = 4;
 
 /// Maximum pointer movement in points between successive clicks to count as a multi-click.
 const DOUBLE_CLICK_SLOP: f64 = 5.0;
@@ -45,8 +55,14 @@ struct BackendState {
     screen: Option<Rect>,
     /// Tracked pointer position in CoreGraphics points.
     cursor: Option<(f64, f64)>,
-    /// Live cursor position last read from the OS before posting a move.
-    prev_live_cursor: Option<(f64, f64)>,
+    /// Recent pointer positions we posted (and the initial live cursor before them),
+    /// oldest first with per-entry timestamps, so WindowServer catching up to an
+    /// earlier posted move never overwrites `cursor` backwards while stale entries
+    /// expire after [`CURSOR_LAG_WINDOW`].
+    posted_trail: VecDeque<((f64, f64), Instant)>,
+    /// True after an absolute move that skipped reading the pre-move OS cursor until
+    /// WindowServer catches up to `posted_trail` or `CURSOR_LAG_WINDOW` elapses.
+    awaiting_absolute_sync: bool,
     /// When the last move was posted, to avoid losing deltas at 1000 Hz while WindowServer catches up.
     last_move_at: Option<Instant>,
     modifiers: ModifierState,
@@ -67,6 +83,10 @@ struct BackendState {
     /// High UTF-16 surrogates awaiting their low surrogate, tracked separately for down and up.
     surrogate_down: Option<u16>,
     surrogate_up: Option<u16>,
+    /// Per-client atomic revocation gate checked before every non-release record.
+    gate: InputGate,
+    /// Revocation epoch captured when the active batch was queued.
+    batch_token: u64,
 }
 
 /// Thread-safe native delivery backend owned by [`super::Injector`].
@@ -92,7 +112,8 @@ impl Backend {
                 display: None,
                 screen: None,
                 cursor: None,
-                prev_live_cursor: None,
+                posted_trail: VecDeque::with_capacity(POSTED_TRAIL_LIMIT),
+                awaiting_absolute_sync: false,
                 last_move_at: None,
                 modifiers: ModifierState::with_caps_lock(caps_lock),
                 held_keys: BTreeSet::new(),
@@ -107,8 +128,23 @@ impl Backend {
                 scroll_remainder: [0; 2],
                 surrogate_down: None,
                 surrogate_up: None,
+                gate: InputGate::new(),
+                batch_token: 0,
             }),
         }
+    }
+
+    /// Installs the per-client atomic revocation gate checked before every non-release record.
+    pub(crate) fn set_gate(&self, gate: InputGate) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.batch_token = gate.snapshot();
+        state.gate = gate;
+    }
+
+    /// Sets the revocation epoch captured when the current worker batch was queued.
+    pub(crate) fn set_batch_token(&self, token: u64) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.batch_token = token;
     }
 
     /// Sets the streamed display and the bounding box of every display, in CoreGraphics points.
@@ -116,6 +152,9 @@ impl Backend {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.display = Some(display);
         state.screen = Some(screen);
+        state.posted_trail.clear();
+        state.awaiting_absolute_sync = false;
+        state.last_move_at = None;
     }
 
     /// Reads the live OS cursor position and visibility from the sink.
@@ -142,15 +181,17 @@ impl Backend {
     /// Delivers `inputs` in order, returning how many succeeded and the first error if any failed.
     pub(crate) fn inject(&self, inputs: &[Record]) -> (usize, Result<()>) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if inputs.iter().any(|r| {
-            matches!(
-                r,
-                Record::Relative { .. } | Record::Button { .. } | Record::Absolute { .. }
-            )
-        }) {
+        if needs_cursor_sync(inputs)
+            && inputs
+                .iter()
+                .any(|&record| state.gate.allows_record(state.batch_token, record))
+        {
             state.sync_cursor_before_batch();
         }
         for (index, &record) in inputs.iter().enumerate() {
+            if !state.gate.allows_record(state.batch_token, record) {
+                return (index, Err(anyhow::anyhow!(REVOKED_INPUT_ERROR)));
+            }
             if let Err(error) = state.deliver(record) {
                 return (index, Err(error));
             }
@@ -159,20 +200,67 @@ impl Backend {
     }
 }
 
+/// Only relative moves and mouse clicks before any absolute move need to check
+/// the live OS cursor position; an absolute move sets the position itself.
+fn needs_cursor_sync(inputs: &[Record]) -> bool {
+    for record in inputs {
+        match record {
+            Record::Absolute { .. } => return false,
+            Record::Relative { .. } | Record::Button { .. } => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
 impl BackendState {
+    fn remember_posted(&mut self, pos: (f64, f64), now: Instant) {
+        if let Some((last, at)) = self.posted_trail.back_mut()
+            && (last.0 - pos.0).abs() <= 0.5
+            && (last.1 - pos.1).abs() <= 0.5
+        {
+            *at = now;
+            return;
+        }
+        if self.posted_trail.len() == POSTED_TRAIL_LIMIT {
+            self.posted_trail.pop_front();
+        }
+        self.posted_trail.push_back((pos, now));
+    }
+
     fn sync_cursor_before_batch(&mut self) {
         let Some(live) = self.sink.cursor_location() else {
             return;
         };
         let now = (self.now)();
-        let recent_lag = self.prev_live_cursor == Some(live)
-            && self
-                .last_move_at
-                .is_some_and(|at| now.saturating_duration_since(at) < CURSOR_LAG_WINDOW);
-        if !recent_lag {
-            self.cursor = Some(live);
-            self.prev_live_cursor = Some(live);
+        while self
+            .posted_trail
+            .front()
+            .is_some_and(|&(_, at)| now.saturating_duration_since(at) >= CURSOR_LAG_WINDOW)
+        {
+            self.posted_trail.pop_front();
         }
+        let recent = self
+            .last_move_at
+            .is_some_and(|at| now.saturating_duration_since(at) < CURSOR_LAG_WINDOW);
+        if recent && self.cursor.is_some() {
+            if let Some(pos) = self
+                .posted_trail
+                .iter()
+                .position(|&(p, _)| (p.0 - live.0).abs() <= 0.5 && (p.1 - live.1).abs() <= 0.5)
+            {
+                self.awaiting_absolute_sync = false;
+                self.posted_trail.drain(..pos);
+                return;
+            }
+            if self.awaiting_absolute_sync {
+                return;
+            }
+        }
+        self.awaiting_absolute_sync = false;
+        self.cursor = Some(live);
+        self.posted_trail.clear();
+        self.posted_trail.push_back((live, now));
     }
 
     fn current_cursor(&mut self) -> (f64, f64) {
@@ -181,7 +269,8 @@ impl BackendState {
         }
         if let Some(live) = self.sink.cursor_location() {
             self.cursor = Some(live);
-            self.prev_live_cursor = Some(live);
+            self.posted_trail.clear();
+            self.posted_trail.push_back((live, (self.now)()));
             return live;
         }
         if let Some(display) = self.display {
@@ -260,7 +349,10 @@ impl BackendState {
         let span_y = f64::from((screen.bottom - screen.top - 1).max(0));
         let gx = f64::from(screen.left) + (f64::from(x.clamp(0, 65535)) / 65535.0) * span_x;
         let gy = f64::from(screen.top) + (f64::from(y.clamp(0, 65535)) / 65535.0) * span_y;
-        self.move_to((gx.round(), gy.round()), (0, 0))
+        self.posted_trail.clear();
+        self.move_to((gx.round(), gy.round()), (0, 0))?;
+        self.awaiting_absolute_sync = true;
+        Ok(())
     }
 
     fn move_to(&mut self, position: (f64, f64), delta: (i32, i32)) -> Result<()> {
@@ -275,8 +367,10 @@ impl BackendState {
             flags: self.modifiers.flags(),
         };
         self.sink.post(&event)?;
+        let now = (self.now)();
         self.cursor = Some(next);
-        self.last_move_at = Some((self.now)());
+        self.last_move_at = Some(now);
+        self.remember_posted(next, now);
         Ok(())
     }
 

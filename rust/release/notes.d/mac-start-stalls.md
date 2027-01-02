@@ -1,0 +1,2 @@
+# Mac
+- **Streams from a Mac start without the stall.** macOS ran Rubylight at a low priority when it was started at login. On a busy Mac, picture and sound could hang for up to a second while a stream started, and stutter in its first seconds. Rubylight now asks for the right priority while you stream. Thanks to **yangzz05** (@yangzz05, [#495](https://github.com/RamazanKara/Rubylight/issues/495)), whose logs showed it.

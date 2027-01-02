@@ -225,7 +225,14 @@ pub(super) fn resolve_output_geometry(
 impl Injector {
     /// Sets the encoded stream dimensions so absolute input skips letterbox bars.
     pub fn set_stream_size(&mut self, width: u32, height: u32) {
-        self.stream = (width > 0 && height > 0).then_some((width, height));
+        let next = (width > 0 && height > 0).then_some((width, height));
+        if self.stream == next {
+            return;
+        }
+        self.stream = next;
+        if let Some(worker) = &self.desktop {
+            worker.update_state(|state| state.stream_size = Some((width, height)));
+        }
     }
 
     /// Where the display's picture sits in the stream when aspect ratios differ.
@@ -290,6 +297,13 @@ impl Injector {
         if output.is_empty() {
             return;
         }
+        if let Some(worker) = &mut self.desktop
+            && !worker.output.eq_ignore_ascii_case(output)
+        {
+            output.clone_into(&mut worker.output);
+            let owned = output.to_owned();
+            worker.update_state(|state| state.output = Some(owned));
+        }
         if self
             .lookup
             .as_ref()
@@ -324,8 +338,18 @@ impl Injector {
             return;
         }
         self.resizing = hold;
+        if let Some(worker) = &self.desktop {
+            worker.update_state(|state| {
+                if hold {
+                    state.release_mouse_on_hold = true;
+                }
+                state.hold_positions = Some(hold);
+            });
+        }
         if hold {
-            self.release_mouse();
+            if self.desktop.is_none() {
+                self.release_mouse();
+            }
             self.absolute_at = None;
             return;
         }
@@ -395,6 +419,15 @@ impl Injector {
     /// Relative input needs no bounds. Once an absolute move needs them, preserve
     /// the entire following desktop sequence, including modifiers and releases.
     pub(super) fn apply_positions(&mut self, events: &[Event]) -> Vec<anyhow::Error> {
+        self.apply_positions_if_current(events, || true)
+            .unwrap_or_default()
+    }
+
+    pub(super) fn apply_positions_if_current(
+        &mut self,
+        events: &[Event],
+        current: impl FnOnce() -> bool,
+    ) -> Option<Vec<anyhow::Error>> {
         self.settle_lookup();
         if self.rect.is_none()
             && !self.resizing
@@ -402,6 +435,9 @@ impl Injector {
             && lookup.reply.is_some()
             && lookup.started.elapsed() < FIRST_POSITION_WAIT
         {
+            if !current() {
+                return None;
+            }
             let from = if lookup.positions.is_empty() {
                 events
                     .iter()
@@ -418,7 +454,7 @@ impl Injector {
                     let mut dispatch = Dispatch(self);
                     let mut errors = dispatch.apply_all(&pending);
                     errors.extend(dispatch.apply_all(events));
-                    return errors;
+                    return Some(errors);
                 }
                 let mut ready = events[..from].to_vec();
                 for event in &events[from..] {
@@ -428,10 +464,27 @@ impl Injector {
                         lookup.positions.push(event.clone());
                     }
                 }
-                return Dispatch(self).apply_all(&ready);
+                return Some(Dispatch(self).apply_all(&ready));
             }
+            return Some(Dispatch(self).apply_all(events));
         }
-        Dispatch(self).apply_all(events)
+        Dispatch(self).apply_if_current(events, current)
+    }
+
+    /// Next wake deadline for the desktop input worker: held-key repeats,
+    /// deferred synthetic releases, or a pending first-click display lookup.
+    pub(super) fn worker_next_due(&self) -> Option<Instant> {
+        let lookup_due = self
+            .lookup
+            .as_ref()
+            .filter(|l| l.reply.is_some() && !l.positions.is_empty())
+            .map(|l| {
+                (Instant::now() + Duration::from_millis(5)).min(l.started + FIRST_POSITION_WAIT)
+            });
+        match (self.input.next_due(), lookup_due) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 
     pub(super) fn settle_lookup(&mut self) {

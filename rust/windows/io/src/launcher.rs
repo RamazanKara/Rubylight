@@ -65,8 +65,8 @@ fn show(text: &str, icon: MESSAGEBOX_STYLE) {
         MessageBoxW(None, PCWSTR(text.as_ptr()), w!("Rubylight"), MB_OK | icon);
     }
 }
-fn status(port: u16) -> Option<String> {
-    let address = SocketAddr::from(([127, 0, 0, 1], port));
+fn status(port: u16, bind: Option<std::net::IpAddr>) -> Option<String> {
+    let address = SocketAddr::new(bind.unwrap_or(std::net::IpAddr::from([127, 0, 0, 1])), port);
     let mut socket = TcpStream::connect_timeout(&address, Duration::from_millis(200)).ok()?;
     socket
         .set_read_timeout(Some(Duration::from_millis(400)))
@@ -411,14 +411,15 @@ fn launch() -> Result<()> {
     // An update or driver repair can come before the installed host's start.
     let deadline = Instant::now() + Duration::from_secs(90);
     let config = if service_owned {
-        let answers = |port| status(port).is_some_and(|response| response.contains(&marker));
+        let answers = |port| status(port, None).is_some_and(|response| response.contains(&marker));
         installed_config(&directory, deadline, answers).map_err(not_running)?
     } else {
         Config::load(&directory.join("sunshine.conf"))?
     };
     let ports = config.ports()?;
-    match launch_plan(service_owned, status(ports.http).as_deref(), &marker) {
-        Launch::Open => return crate::tray::open_web(ports.web),
+    let bind = butterpollo_config::config::parse_console_bind(config.get("bind_address", ""));
+    match launch_plan(service_owned, status(ports.http, bind).as_deref(), &marker) {
+        Launch::Open => return crate::tray::open_web(ports.web, bind),
         Launch::Conflict => bail!(
             "Another streaming host is using port {}. Close Vibepollo or Apollo before starting Rubylight, or choose a different base port in sunshine.conf. Your settings have been preserved.",
             ports.http
@@ -426,17 +427,23 @@ fn launch() -> Result<()> {
         Launch::WaitForService => {
             // The service reports Running before its host answers.
             while Instant::now() < deadline {
-                // The host says its port anew as it starts.
-                let ports = port_file::read(&directory)
-                    .and_then(|config| config.ports())
-                    .unwrap_or(ports);
-                if status(ports.http).is_some_and(|response| response.contains(&marker)) {
-                    return crate::tray::open_web(ports.web);
+                // The host says its port and bind address anew as it starts.
+                let (ports, bind) = port_file::read(&directory)
+                    .and_then(|config| {
+                        let bind = butterpollo_config::config::parse_console_bind(
+                            config.get("bind_address", ""),
+                        );
+                        Ok((config.ports()?, bind))
+                    })
+                    .unwrap_or((ports, bind));
+                if status(ports.http, bind).is_some_and(|response| response.contains(&marker)) {
+                    return crate::tray::open_web(ports.web, bind);
                 }
                 std::thread::sleep(Duration::from_millis(250));
             }
             return Err(not_running(anyhow::anyhow!(
-                "The Rubylight service is still starting. Open https://localhost:{} after startup, or check logs\\service.log in {}.",
+                "The Rubylight service is still starting. Open https://{}:{} after startup, or check logs\\service.log in {}.",
+                butterpollo_config::config::console_host(bind),
                 ports.web,
                 directory.display()
             )));
@@ -462,10 +469,10 @@ fn launch() -> Result<()> {
         .context("starting Rubylight")?;
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        if let Some(response) = status(ports.http)
+        if let Some(response) = status(ports.http, bind)
             && response.contains(&marker)
         {
-            return crate::tray::open_web(ports.web);
+            return crate::tray::open_web(ports.web, bind);
         }
         if let Some(code) = child.try_wait()? {
             bail!(
@@ -477,7 +484,8 @@ fn launch() -> Result<()> {
         }
         if Instant::now() >= deadline {
             bail!(
-                "Rubylight is still starting. Open https://localhost:{} after startup, or check {}.",
+                "Rubylight is still starting. Open https://{}:{} after startup, or check {}.",
+                butterpollo_config::config::console_host(bind),
                 ports.web,
                 directory.display()
             );
@@ -522,7 +530,7 @@ mod tests {
             move || {
                 std::thread::sleep(Duration::from_millis(300));
                 let ports = butterpollo_config::config::Ports::from_base(48123);
-                port_file::write(&path, &ports).unwrap();
+                port_file::write(&path, &ports, None).unwrap();
             }
         });
         let config =
@@ -599,7 +607,7 @@ mod tests {
             socket.write_all(reply.as_bytes()).unwrap();
             String::from_utf8_lossy(&request).into_owned()
         });
-        let response = status(port);
+        let response = status(port, None);
         let received = server.join().unwrap();
         assert!(
             received.contains(&format!("Host: 127.0.0.1:{port}\r\n")),

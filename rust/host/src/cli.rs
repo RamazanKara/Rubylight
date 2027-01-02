@@ -112,6 +112,8 @@ pub struct Args {
     pub open_web: Option<u16>,
     #[arg(long, hide = true, requires = "open_web")]
     pub open_web_page: Option<String>,
+    #[arg(long, hide = true, requires = "open_web")]
+    pub open_web_bind: Option<IpAddr>,
     #[arg(long, hide = true, requires = "wgc_parent")]
     pub wgc_worker: Option<String>,
     #[arg(long, hide = true, requires = "wgc_worker")]
@@ -305,6 +307,7 @@ pub fn run() -> Result<()> {
         return butterpollo_win_io::tray::open_web_page(
             port,
             args.open_web_page.as_deref().unwrap_or("/"),
+            args.open_web_bind,
         );
     }
     if let (Some(pid), Some(profile)) = (args.quick_suspend_watch, &args.config_dir) {

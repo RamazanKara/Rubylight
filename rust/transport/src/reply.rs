@@ -31,6 +31,11 @@ pub(super) const REPLY_SOURCES: usize = 256;
 pub struct ReplySocket {
     pub(super) socket: UdpSocket,
     receiver: platform::Receiver,
+    /// On macOS, a wildcard socket pins every non-loopback peer to the address
+    /// it reached so multi-homed same-subnet routes cannot drift replies to
+    /// another interface between pings or route checks.
+    #[cfg(target_os = "macos")]
+    wildcard: bool,
     /// The address the OS sends to a peer from; `routed_source` but in tests.
     pub(super) route: fn(RawSocket, SocketAddr) -> std::io::Result<IpAddr>,
     /// The time; `Instant::now` but in tests.
@@ -136,9 +141,15 @@ impl ReplySocket {
     /// Ask the OS for each datagram's local address on `socket`.
     pub fn new(socket: UdpSocket) -> std::io::Result<Self> {
         let receiver = platform::Receiver::new(&socket)?;
+        #[cfg(target_os = "macos")]
+        let wildcard = socket
+            .local_addr()
+            .is_ok_and(|addr| addr.ip().is_unspecified());
         Ok(Self {
             socket,
             receiver,
+            #[cfg(target_os = "macos")]
+            wildcard,
             sources: RwLock::default(),
             route: routed_source,
             now: std::time::Instant::now,
@@ -300,6 +311,10 @@ impl ReplySocket {
     /// `local`. When the OS cannot say, `previous` stands, and a new peer is
     /// answered from `local`, the address it expects.
     fn routes_elsewhere(&self, peer: SocketAddr, local: IpAddr, previous: Option<bool>) -> bool {
+        #[cfg(target_os = "macos")]
+        if self.wildcard && !local.to_canonical().is_loopback() {
+            return true;
+        }
         match (self.route)(raw(&self.socket), peer) {
             Ok(routed) => routed != local,
             Err(error) => {

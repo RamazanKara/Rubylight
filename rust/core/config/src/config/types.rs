@@ -197,3 +197,83 @@ impl Ports {
         }
     }
 }
+
+/// Parses `bind_address` with the same rules as `network::resolve_bind_address`:
+/// empty, `0.0.0.0`, `::`, `127.0.0.1` or an invalid value yields `None`
+/// (meaning `localhost`); any other valid IP address is returned parsed.
+pub fn parse_console_bind(bind_address: &str) -> Option<std::net::IpAddr> {
+    let trimmed = bind_address.trim().trim_matches('"').trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let ip = trimmed.parse::<std::net::IpAddr>().ok()?;
+    (!ip.is_unspecified() && ip != std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST))
+        .then_some(ip)
+}
+
+/// Host part of the local console URL for a parsed bind address: `localhost` when
+/// unset, unspecified (`0.0.0.0`, `::`) or `127.0.0.1`; otherwise the IP itself,
+/// with IPv6 in square brackets.
+pub fn console_host(bind: Option<std::net::IpAddr>) -> String {
+    match bind {
+        Some(ip)
+            if !ip.is_unspecified()
+                && ip != std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST) =>
+        {
+            match ip {
+                std::net::IpAddr::V4(v4) => v4.to_string(),
+                std::net::IpAddr::V6(v6) => format!("[{v6}]"),
+            }
+        }
+        _ => "localhost".to_owned(),
+    }
+}
+
+/// Host part of the local console URL from a raw `bind_address` setting value.
+/// Invalid values fall back to `localhost`, never raw text.
+pub fn console_host_for(bind_address: &str) -> String {
+    console_host(parse_console_bind(bind_address))
+}
+
+/// HTTPS URL for a page of the local console. The host part comes only from a
+/// parsed [`std::net::IpAddr`] or `localhost`, never raw text.
+pub fn console_url(bind: Option<std::net::IpAddr>, port: u16, page: &str) -> String {
+    format!("https://{}:{port}{page}", console_host(bind))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::IpAddr;
+
+    #[test]
+    fn console_host_follows_bind_address_rules() {
+        for local in [
+            "",
+            "   ",
+            "\"\"",
+            "0.0.0.0",
+            "::",
+            "127.0.0.1",
+            "Ethernet",
+            "evil.example/x",
+        ] {
+            assert_eq!(parse_console_bind(local), None, "{local:?}");
+            assert_eq!(console_host_for(local), "localhost", "{local:?}");
+        }
+        assert_eq!(console_host_for("192.168.1.5"), "192.168.1.5");
+        assert_eq!(console_host_for(" \"10.0.0.2\" "), "10.0.0.2");
+        assert_eq!(console_host_for("127.0.0.2"), "127.0.0.2");
+        assert_eq!(console_host_for("fd00::5"), "[fd00::5]");
+        assert_eq!(console_host_for("::1"), "[::1]");
+        assert_eq!(
+            console_url(Some("fd00::5".parse::<IpAddr>().unwrap()), 47990, "/"),
+            "https://[fd00::5]:47990/"
+        );
+        assert_eq!(
+            console_url(Some("0.0.0.0".parse::<IpAddr>().unwrap()), 47990, "/"),
+            "https://localhost:47990/"
+        );
+        assert_eq!(console_url(None, 47990, "/"), "https://localhost:47990/");
+    }
+}

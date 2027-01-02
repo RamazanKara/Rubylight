@@ -733,12 +733,12 @@ pub const PAGE_HOME: &str = "/";
 /// The console's Settings page at Updates: what a check found, and installing it.
 pub const PAGE_UPDATES: &str = "/settings/pc#updates";
 
-fn console_url(port: u16, page: &str) -> String {
-    format!("https://localhost:{port}{page}")
+fn console_url(port: u16, page: &str, bind: Option<std::net::IpAddr>) -> String {
+    butterpollo_config::config::console_url(bind, port, page)
 }
 
-pub fn open_web(port: u16) -> Result<()> {
-    open_web_page(port, PAGE_HOME)
+pub fn open_web(port: u16, bind: Option<std::net::IpAddr>) -> Result<()> {
+    open_web_page(port, PAGE_HOME, bind)
 }
 
 pub(super) fn user_helper_target_with(
@@ -766,7 +766,7 @@ fn open_web_exe(exe: PathBuf) -> PathBuf {
 
 /// Open a page of the console in the signed-in user's browser. `page` is one
 /// of the `PAGE_` paths.
-pub fn open_web_page(port: u16, page: &str) -> Result<()> {
+pub fn open_web_page(port: u16, page: &str, bind: Option<std::net::IpAddr>) -> Result<()> {
     if !matches!(
         page,
         PAGE_HOME | PAGE_ENTER_PIN | PAGE_PAIR_QR | PAGE_BACKUP | PAGE_UPDATES
@@ -775,19 +775,21 @@ pub fn open_web_page(port: u16, page: &str) -> Result<()> {
     }
     if let Some(target) = user_helper_target()? {
         let exe = open_web_exe(std::env::current_exe()?);
-        return crate::process::Process::spawn_detached_in(
-            &exe,
-            &[
-                "--open-web".into(),
-                port.to_string().into(),
-                "--open-web-page".into(),
-                page.into(),
-            ],
-            exe.parent(),
-            target,
-        );
+        let mut args: Vec<std::ffi::OsString> = vec![
+            "--open-web".into(),
+            port.to_string().into(),
+            "--open-web-page".into(),
+            page.into(),
+        ];
+        if let Some(ip) = bind.filter(|ip| {
+            !ip.is_unspecified() && *ip != std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
+        }) {
+            args.push("--open-web-bind".into());
+            args.push(ip.to_string().into());
+        }
+        return crate::process::Process::spawn_detached_in(&exe, &args, exe.parent(), target);
     }
-    let url: Vec<u16> = format!("{}\0", console_url(port, page))
+    let url: Vec<u16> = format!("{}\0", console_url(port, page, bind))
         .encode_utf16()
         .collect();
     // SAFETY: The verb and URL are terminated UTF-16 strings that remain live for

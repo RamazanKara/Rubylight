@@ -151,6 +151,9 @@ pub struct DeviceGuests {
     /// Optional callback invoked when a holder must release input immediately (such as physical
     /// mouse input preempting a guest), waking the control loop instead of waiting for a poll tick.
     control_wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    /// Active sessions' delivery-time input gates keyed by launch id so revocation,
+    /// permission drops, and pointer handoffs take effect on input workers at once.
+    input_gates: Mutex<BTreeMap<String, (Source, butterpollo_session::input_dispatch::InputGate)>>,
 }
 
 impl Drop for DeviceGuests {
@@ -436,7 +439,12 @@ fn end_stream(h: &Host, launch: &str, ended: Ended) {
         }
         canceled
     };
+    if let Some((_, gate)) = locked(&h.device_guests.input_gates).remove(launch) {
+        gate.stop();
+    }
     drop(canceled);
+    #[cfg(target_os = "macos")]
+    h.device_guests.notify_wake();
     tracing::info!(launch = %launch, reason = ended.message(), "guest's stream ended by the host");
 }
 
@@ -524,6 +532,19 @@ impl DeviceGuests {
         if let Some(wake) = wake {
             wake();
         }
+    }
+
+    /// Registers a session's atomic delivery-time input gate so permission revocation
+    /// and pointer handoffs take effect immediately on its desktop input worker.
+    pub fn register_input_gate(
+        &self,
+        launch: &str,
+        source: Source,
+        gate: butterpollo_session::input_dispatch::InputGate,
+    ) {
+        let mut gates = locked(&self.input_gates);
+        gates.retain(|_, (_, existing)| !existing.is_stopped());
+        gates.insert(launch.to_owned(), (source, gate));
     }
 
     /// Decides a join before the launch takes the launch lock: it may wait up to
@@ -997,6 +1018,19 @@ impl DeviceGuests {
     }
 
     fn release_later(&self, source: Source, kind: ReleaseKind) {
+        {
+            let keyboard = kind == ReleaseKind::KeyboardMouse;
+            let mut gates = locked(&self.input_gates);
+            gates.retain(|_, (owner, gate)| {
+                if gate.is_stopped() {
+                    return false;
+                }
+                if *owner == source {
+                    gate.revoke(keyboard);
+                }
+                true
+            });
+        }
         match source {
             Source::Guest(id) => {
                 let streams: BTreeSet<String> = locked(&self.state)

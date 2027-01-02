@@ -538,6 +538,16 @@ pub(super) fn probe_address(conf: &str) -> IpAddr {
 pub(crate) fn probe(profile: &Path) -> SocketAddr {
     SocketAddr::new(probe_address(&conf_text(profile)), web_port(profile) - 1)
 }
+/// Host part of the console URL for `profile`: `localhost` when `bind_address`
+/// is empty, unspecified or `127.0.0.1` (or invalid); otherwise the parsed IP,
+/// with IPv6 in square brackets.
+pub fn console_host(profile: &Path) -> String {
+    match probe_address(&conf_text(profile)) {
+        ip if ip.is_unspecified() || ip == IpAddr::from([127, 0, 0, 1]) => "localhost".to_owned(),
+        IpAddr::V4(ip) => ip.to_string(),
+        IpAddr::V6(ip) => format!("[{ip}]"),
+    }
+}
 
 /// What a host reports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

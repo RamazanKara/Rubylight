@@ -373,7 +373,10 @@ pub(crate) async fn run(args: crate::cli::Args, assets: PathBuf) -> Result<()> {
     }
     // Before anything reads or changes the profile.
     #[cfg(target_os = "macos")]
-    butterpollo_win_display::display_recovery::own(&directory)?;
+    {
+        butterpollo_win_display::display_recovery::own(&directory)?;
+        butterpollo_win_graphics::timing::disable_power_throttling();
+    }
     let startup_writer = StartupWriter::new();
     {
         use tracing_subscriber::prelude::*;
@@ -535,6 +538,8 @@ fn stop_inactive_login(h: &state::Shared) -> impl Fn() + Send + 'static {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .request_stop(None);
             drop(canceled);
+            #[cfg(target_os = "macos")]
+            host.device_guests.notify_wake();
             tracing::info!("the graphical login became inactive, stopping its streams");
         }
     }
@@ -733,9 +738,6 @@ async fn run_logged(
     // A SteamGridDB key typed into sunshine.conf moves to the credentials folder.
     steamgriddb::migrate_key(&h);
     let ports = h.config.read().unwrap().ports()?;
-    if installed && let Err(error) = butterpollo_session::port_file::write(&h.directory, &ports) {
-        tracing::warn!(error = %format!("{error:#}"), "the port could not be saved for Start Rubylight");
-    }
     if !cfg!(target_os = "macos")
         && let Err(error) = butterpollo_win_graphics::vulkan::reconcile(
             h.config.read().unwrap().boolean("vulkan_hdr_layer", true),
@@ -744,6 +746,11 @@ async fn run_logged(
         tracing::warn!(%error, "Vulkan HDR registration could not be reconciled");
     }
     let bind = network::bind_address(&h.config.read().unwrap(), args.bind)?;
+    if installed
+        && let Err(error) = butterpollo_session::port_file::write(&h.directory, &ports, Some(bind))
+    {
+        tracing::warn!(error = %format!("{error:#}"), "the port could not be saved for Start Rubylight");
+    }
     let discovery = match network::Discovery::start(&h.config.read().unwrap(), bind) {
         Ok(discovery) => discovery,
         Err(error) => {
@@ -1099,7 +1106,7 @@ async fn run_logged(
             tracing::error!(error = %format!("{error:#}"), "host listener stopped; shutting down");
             Err(error)
         },
-        _=runtime::maintain(h.clone(), stop_signal, actions, ports.web)=>{
+        _=runtime::maintain(h.clone(), stop_signal, actions, ports.web, bind)=>{
             stop_source = h.stop_reason().or(Some("maintenance_stopped"));
             Ok(())
         }

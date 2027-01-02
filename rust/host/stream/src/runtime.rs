@@ -284,10 +284,10 @@ fn quit_from_tray(h: &Shared, target: QuitTarget) {
     h.stop_app(AppStop::Tray);
 }
 
-fn user_action(h: &Shared, action: Action, web_port: u16) {
+fn user_action(h: &Shared, action: Action, web_port: u16, bind: std::net::IpAddr) {
     match action {
         Action::Open => {
-            if let Err(error) = butterpollo_win_io::tray::open_web(web_port) {
+            if let Err(error) = butterpollo_win_io::tray::open_web(web_port, Some(bind)) {
                 tracing::warn!(%error, "could not open the administration console");
             }
         }
@@ -306,7 +306,8 @@ fn user_action(h: &Shared, action: Action, web_port: u16) {
                 Action::RestoreSettings => butterpollo_win_io::tray::PAGE_BACKUP,
                 _ => butterpollo_win_io::tray::PAGE_PAIR_QR,
             };
-            if let Err(error) = butterpollo_win_io::tray::open_web_page(web_port, page) {
+            if let Err(error) = butterpollo_win_io::tray::open_web_page(web_port, page, Some(bind))
+            {
                 tracing::warn!(%error, page, "could not open the administration console");
             }
         }
@@ -314,7 +315,8 @@ fn user_action(h: &Shared, action: Action, web_port: u16) {
             // Asked again: it may have been solved since the menu opened.
             let page = crate::host_warnings::problem(&h.directory, &h.warnings)
                 .map_or(butterpollo_win_io::tray::PAGE_HOME, |found| found.page);
-            if let Err(error) = butterpollo_win_io::tray::open_web_page(web_port, page) {
+            if let Err(error) = butterpollo_win_io::tray::open_web_page(web_port, page, Some(bind))
+            {
                 tracing::warn!(%error, page, "could not open the administration console");
             }
         }
@@ -739,6 +741,7 @@ pub async fn maintain(
     stop_signal: StopSignal,
     actions: Option<Receiver<Action>>,
     web_port: u16,
+    bind: std::net::IpAddr,
 ) {
     if !cfg!(target_os = "macos") {
         // Installing Steam Streaming Speakers and waiting for their endpoint took seconds in the
@@ -1024,7 +1027,7 @@ pub async fn maintain(
         }
         if let Some(actions) = &actions {
             while let Ok(action) = actions.try_recv() {
-                user_action(&h, action, web_port);
+                user_action(&h, action, web_port, bind);
             }
         }
         if h.stop.load(Ordering::Acquire) {

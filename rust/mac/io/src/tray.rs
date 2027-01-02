@@ -237,11 +237,11 @@ pub fn setup(port: u16, config: &butterpollo_config::config::Config) {
 pub fn settings_saved(config: &butterpollo_config::config::Config) {
     let _ = send(json!({"input":crate::permission::needs_input(config)}));
 }
-pub fn open_web(port: u16) -> Result<()> {
-    open_web_page(port, PAGE_HOME)
+pub fn open_web(port: u16, bind: Option<std::net::IpAddr>) -> Result<()> {
+    open_web_page(port, PAGE_HOME, bind)
 }
-pub fn open_web_page(port: u16, page: &str) -> Result<()> {
-    let url = console_url(port, page)?;
+pub fn open_web_page(port: u16, page: &str, bind: Option<std::net::IpAddr>) -> Result<()> {
+    let url = console_url(port, page, bind)?;
     ensure!(
         std::process::Command::new("/usr/bin/open")
             .arg(url)
@@ -251,9 +251,9 @@ pub fn open_web_page(port: u16, page: &str) -> Result<()> {
     );
     Ok(())
 }
-fn console_url(port: u16, page: &str) -> Result<String> {
+fn console_url(port: u16, page: &str, bind: Option<std::net::IpAddr>) -> Result<String> {
     ensure!(page.starts_with('/'), "Invalid console page");
-    Ok(format!("https://localhost:{port}{page}"))
+    Ok(butterpollo_config::config::console_url(bind, port, page))
 }
 
 #[cfg(test)]
@@ -282,10 +282,22 @@ mod tests {
     #[test]
     fn launcher_opens_the_configured_local_console() {
         assert_eq!(
-            console_url(47990, PAGE_HOME).unwrap(),
+            console_url(47990, PAGE_HOME, None).unwrap(),
             "https://localhost:47990/"
         );
-        assert!(console_url(47990, "https://example.com").is_err());
+        assert_eq!(
+            console_url(47990, PAGE_HOME, Some("192.168.1.5".parse().unwrap())).unwrap(),
+            "https://192.168.1.5:47990/"
+        );
+        assert_eq!(
+            console_url(47990, PAGE_HOME, Some("fd00::5".parse().unwrap())).unwrap(),
+            "https://[fd00::5]:47990/"
+        );
+        assert_eq!(
+            console_url(47990, PAGE_HOME, Some("127.0.0.1".parse().unwrap())).unwrap(),
+            "https://localhost:47990/"
+        );
+        assert!(console_url(47990, "https://example.com", None).is_err());
     }
     #[test]
     fn bitrate_commands_round_trip_and_respect_hidden_controls() {

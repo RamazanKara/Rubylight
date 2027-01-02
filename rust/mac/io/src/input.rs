@@ -23,6 +23,7 @@ mod gamepads;
 mod keymap;
 mod sink;
 mod usb_helper;
+mod worker;
 
 pub use backend::PIXELS_PER_NOTCH;
 pub use butterpollo_session::gamepad_thread::PadReport;
@@ -86,6 +87,8 @@ type InputState = State<Record, crate::keylayout::Layout, Gamepads>;
 pub struct Injector {
     input: InputState,
     backend: Backend,
+    desktop: Option<worker::Desktop>,
+    delivery_errors: worker::DeliveryErrors,
     rect: Option<Rect>,
     virtual_screen: Option<Rect>,
     output: String,
@@ -172,6 +175,8 @@ impl Injector {
                 synthetic_tap_hold,
             ),
             backend,
+            desktop: None,
+            delivery_errors: worker::DeliveryErrors::default(),
             rect: None,
             virtual_screen: None,
             output: output.to_owned(),
@@ -194,22 +199,41 @@ impl Injector {
     pub fn note_client_cursor_enabled(&self) {}
 
     pub fn set_client_controller_allowed(&mut self, allowed: bool) {
+        if let Some(worker) = &mut self.desktop
+            && worker.allowed != allowed
+        {
+            worker.allowed = allowed;
+            worker.update_state(|state| state.allowed = Some(allowed));
+        }
         self.input.set_client_controller_allowed(allowed)
     }
 
     pub fn set_keyboard_layout(&mut self, layout: Option<crate::keylayout::Layout>) {
-        self.input.set_keyboard_layout(layout)
+        if let Some(worker) = &self.desktop {
+            worker.update_state(|state| state.layout = Some(layout));
+        } else {
+            self.input.set_keyboard_layout(layout);
+        }
     }
 
     pub fn follow_keyboard_layout(&mut self) {
-        Dispatch(self).follow_keyboard_layout()
+        if self.desktop.is_none() {
+            Dispatch(self).follow_keyboard_layout();
+        }
     }
 
     pub fn flush_virtual_left_release(&mut self) -> Result<()> {
-        Dispatch(self).flush_virtual_left_release()
+        if self.desktop.is_none() {
+            return Dispatch(self).flush_virtual_left_release();
+        }
+        Ok(())
     }
 
     pub fn flush_suspended(&mut self) -> Result<()> {
+        if let Some(worker) = &self.desktop {
+            worker.refresh(true, &self.input.warnings);
+            return Ok(());
+        }
         self.discard_positions();
         Dispatch(self).flush_suspended()
     }
@@ -239,6 +263,12 @@ impl Injector {
     }
 
     pub fn use_gamepads(&mut self, gamepads: Arc<GamepadThread>) {
+        if let Some(worker) = &self.desktop
+            && self.input.policy.guide_button_hotkey.is_some()
+        {
+            let pads = Arc::downgrade(&gamepads);
+            worker.update_state(|state| state.guide_pads = Some(pads));
+        }
         self.input.use_gamepads(gamepads)
     }
 
@@ -247,21 +277,40 @@ impl Injector {
     }
 
     pub fn release_mouse(&mut self) {
+        if let Some(worker) = &self.desktop {
+            worker.enqueue_release(false);
+            return;
+        }
         self.finish_unmapped();
         Dispatch(self).release_mouse()
     }
 
     pub fn release_keyboard_mouse(&mut self) {
+        if let Some(worker) = &self.desktop {
+            worker.enqueue_release(true);
+            return;
+        }
         self.discard_positions();
         Dispatch(self).release_keyboard_mouse()
     }
 
     pub fn release_all(&mut self) {
+        if let Some(worker) = &self.desktop {
+            worker.enqueue_release(true);
+            self.input.release_gamepads();
+            return;
+        }
         self.discard_positions();
         Dispatch(self).release_all()
     }
-    /// Nothing waits here: input is injected as it comes.
+    /// Drops queued desktop input and releases held controls (used on pause,
+    /// disconnect, or revoked access).
     pub fn revoke_all(&mut self) {
+        if self.desktop.is_some() {
+            self.release_for_handoff(true);
+            self.input.release_gamepads();
+            return;
+        }
         self.release_all();
     }
 
@@ -272,7 +321,7 @@ impl Injector {
     }
 
     pub fn apply_all(&mut self, events: &[Event]) -> Vec<anyhow::Error> {
-        self.apply_positions(events)
+        self.dispatch_pass(events)
     }
 
     pub fn next_due(&self) -> Option<Instant> {
@@ -281,10 +330,16 @@ impl Injector {
 
     pub fn due(&mut self) -> Result<()> {
         self.settle_lookup();
+        if self.desktop.is_some() {
+            return Ok(());
+        }
         Dispatch(self).due()
     }
 
     pub fn refresh(&mut self) -> Result<()> {
+        if let Some(worker) = &self.desktop {
+            worker.refresh(false, &self.input.warnings);
+        }
         self.refresh_rect();
         self.due()
     }
@@ -292,6 +347,12 @@ impl Injector {
 
 impl Drop for Injector {
     fn drop(&mut self) {
+        if let Some(worker) = &self.desktop {
+            // The session may go on with a connection that came back: only this worker ends.
+            worker.gate.close();
+            self.hand_over(true);
+            return;
+        }
         if let Err(error) = Dispatch(&mut *self).release_pointers() {
             tracing::warn!(%error, "input cleanup incomplete during teardown");
         }

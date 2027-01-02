@@ -247,6 +247,9 @@ pub struct Session<P = (), A = ()> {
     pub launch: Launch<P, A>,
     pub config: Negotiated,
     pub stop: AtomicBool,
+    /// Per-client atomic revocation gate read on desktop input workers before every
+    /// non-release event so kick, revoke, expiry, Leave and session stop take effect at once.
+    pub input_gate: crate::input_dispatch::InputGate,
     /// Zero means no deadline. The console can change it during a stream.
     access_end: AtomicU64,
     /// Reopening a window must never reset the encrypted game packet counter.
@@ -549,6 +552,10 @@ impl<P, A> Session<P, A> {
         let wifi_keepawake_ms = rubylight_protocol::wifi_keepawake::clamp_interval_ms(u32::from(
             config.wifi_keepawake_ms,
         ));
+        let input_gate = crate::input_dispatch::InputGate::new();
+        if access_end != 0 {
+            input_gate.set_access_end(Some(access_end));
+        }
         Arc::new(Self {
             encoder: Default::default(),
             capture_warnings: Default::default(),
@@ -556,6 +563,7 @@ impl<P, A> Session<P, A> {
             launch,
             config,
             stop: AtomicBool::new(false),
+            input_gate,
             game_video_claimed: AtomicBool::new(false),
             failed: AtomicBool::new(false),
             encoder_failed: AtomicBool::new(false),
@@ -873,6 +881,7 @@ impl<P, A> Session<P, A> {
         }
         self.access_end
             .store(end.map_or(0, |e| e.max(1)), Ordering::Release);
+        self.input_gate.set_access_end(end);
     }
     pub fn access_end(&self) -> Option<u64> {
         let end = self.access_end.load(Ordering::Acquire);
@@ -924,7 +933,8 @@ impl<P, A> Session<P, A> {
         self.reconfigure.lock().unwrap().current()
     }
     pub fn stop(&self) {
-        self.stop.store(true, Ordering::Release)
+        self.stop.store(true, Ordering::Release);
+        self.input_gate.stop();
     }
     /// Stops the stream at once, for a loss that somebody else still has to explain. Its client
     /// hears the goodbye after [`Self::fail`] or [`Self::explained`]. If neither comes within

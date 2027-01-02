@@ -28,6 +28,7 @@ const APPROVAL_TIME: Duration = Duration::from_secs(300);
 pub(crate) struct Event {
     expires: Instant,
     bytes: Vec<u8>,
+    final_notice: bool,
 }
 impl Event {
     pub fn new(record: Urgent<'_>) -> Result<Self> {
@@ -36,7 +37,14 @@ impl Event {
         Ok(Self {
             bytes,
             expires: Instant::now() + Duration::from_secs(3),
+            final_notice: false,
         })
+    }
+
+    pub fn final_notice(record: Urgent<'_>) -> Result<Self> {
+        let mut event = Self::new(record)?;
+        event.final_notice = true;
+        Ok(event)
     }
 }
 
@@ -108,6 +116,17 @@ impl Device {
     fn enabled(&self) -> bool {
         self.id.is_some() && self.current(|c| Some(&c.uuid) == self.id.as_ref()) == Some(true)
     }
+    fn access_ended(&self) -> bool {
+        let Some(der) = self.peer.certificate.as_deref() else {
+            return false;
+        };
+        let Ok(paired) = self.service.h.paired.read() else {
+            return false;
+        };
+        paired
+            .refused_by_certificate(der)
+            .is_some_and(|c| Some(&c.uuid) == self.id.as_ref() && c.enabled && c.access_ended())
+    }
     fn address_valid(&self) -> bool {
         let observed = butterpollo_stream::network::udp_peer(self.connection.remote_address());
         if self.bulk
@@ -152,6 +171,13 @@ impl Device {
                 }
             }
             if self.playing() {
+                if let Some(link) = &self.link
+                    && let Some(active) = link.current()
+                    && active.poll_access_notice(link, self.access_ended())
+                {
+                    tokio::time::sleep(Duration::from_millis(600)).await;
+                    return close::REVOKED;
+                }
                 if !self.viewer() {
                     return self.denial_code();
                 }
@@ -251,11 +277,19 @@ impl Device {
             }
         };
         let check_view = || -> Result<()> {
-            if self.link.is_some() && !self.viewer() {
-                // Commit the denial before serve sees the initial address
-                // again, even if the invalidation timer lost this race.
-                self.connection.close(close::REVOKED);
-                anyhow::bail!("view permission revoked");
+            if let Some(link) = &self.link {
+                if link
+                    .current()
+                    .is_some_and(|active| active.poll_access_notice(link, self.access_ended()))
+                {
+                    return Ok(());
+                }
+                if !self.viewer() {
+                    // Commit the denial before serve sees the initial address
+                    // again, even if the invalidation timer lost this race.
+                    self.connection.close(close::REVOKED);
+                    anyhow::bail!("view permission revoked");
+                }
             }
             Ok(())
         };
@@ -266,6 +300,17 @@ impl Device {
                     _=tick.tick(),if self.link.is_some()=>check_view()?,
                     event=rx.recv()=>{
                         let Some(event)=event else {return Ok::<_,anyhow::Error>(())};
+                        if event.final_notice {
+                            ensure!(event.expires > Instant::now());
+                            let _ = timeout_at(event.expires, async {
+                                writer.write_record(&event.bytes).await?;
+                                let _ = timeout(Duration::from_millis(500), writer.finish()).await;
+                                Ok::<_, std::io::Error>(())
+                            })
+                            .await;
+                            self.connection.close(close::REVOKED);
+                            anyhow::bail!("access ended");
+                        }
                         check_view()?;
                         ensure!(event.expires>Instant::now());
                         timeout_at(event.expires,writer.write_record(&event.bytes)).await??;

@@ -425,6 +425,10 @@ impl Active {
             }
         }
         let desktop_due = desk.desktop_due();
+        if desktop_due && !blocked {
+            let _ = self.poll_access_notice(&link, false);
+            self.session_state(&link, desk);
+        }
         let private = blocked || silent || screen_blocked || desktop_due && screen.private();
         if private {
             link.desktop.clear();

@@ -112,6 +112,8 @@ pub struct Fixture {
     pub forwarded_inputs: Mutex<Vec<butterpollo_input_policy::input::Input>>,
     /// The stream's display lists both screens of a foldable and follows them.
     pub foldable: Mutex<Option<Arc<super::Foldable>>>,
+    /// Keep the launch curtain active on fixture launches instead of bypassing it.
+    pub hold_launch_curtain: AtomicBool,
 }
 
 pub struct Slot(Arc<AtomicUsize>);

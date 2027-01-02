@@ -1130,6 +1130,7 @@ async fn monitor_harness() -> MonitorHarness {
         shared: OnceLock::new(),
         rate_change: false,
         clipboard: false,
+        extensions: Default::default(),
     });
     let _ = live.shared.set(Arc::downgrade(&shared));
     MonitorHarness {

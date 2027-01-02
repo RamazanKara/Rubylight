@@ -120,6 +120,16 @@ impl Play {
                 .host_control_messages
                 .push(rubylight_protocol::rate_change::RATE_CHANGE_MESSAGE_TYPE);
         }
+        if self.live.extensions.access_notice {
+            outcome
+                .host_control_messages
+                .push(rubylight_protocol::access::ACCESS_UPDATE_MESSAGE_TYPE);
+        }
+        if self.live.extensions.launch_curtain {
+            outcome
+                .host_control_messages
+                .push(rubylight_protocol::launch_curtain::LAUNCH_CURTAIN_STATE_MESSAGE_TYPE);
+        }
         let track = active.answer.tracks.pictures[0].track;
         let source = Source {
             video: Video::new(track.id, track.epoch),

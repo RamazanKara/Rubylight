@@ -375,3 +375,60 @@ fn native_input_microphone_only_does_not_require_a_decoder_or_an_app() {
         Some(GUEST)
     );
 }
+
+#[test]
+fn access_notice_option_follows_host_capability_on_stream_and_mic_only() {
+    let without =
+        HostCapabilities::from_server_info_xml("<root><PairStatus>1</PairStatus></root>").unwrap();
+    let with = HostCapabilities::from_server_info_xml(
+        "<root><PairStatus>1</PairStatus><AccessNoticeVersion>1</AccessNoticeVersion></root>",
+    )
+    .unwrap();
+    let offer = Offer {
+        formats: VIDEO_FORMAT_H264,
+        server_formats: SCM_H264,
+        bitrate_kbps: 10_000,
+        ..Default::default()
+    };
+    let req = LaunchRequest::default();
+    assert!(!build(&req, &without, offer).unwrap().options.access_notice);
+    assert!(build(&req, &with, offer).unwrap().options.access_notice);
+    let mic = LaunchRequest {
+        mic_only: true,
+        small_stream_input_only: true,
+        ..Default::default()
+    };
+    assert!(!build(&mic, &without, offer).unwrap().options.access_notice);
+    assert!(build(&mic, &with, offer).unwrap().options.access_notice);
+}
+
+#[test]
+fn launch_curtain_progress_option_follows_host_capability() {
+    let v1 = HostCapabilities::from_server_info_xml(
+        "<root><PairStatus>1</PairStatus><LaunchCurtainVersion>1</LaunchCurtainVersion></root>",
+    )
+    .unwrap();
+    let v2 = HostCapabilities::from_server_info_xml(
+        "<root><PairStatus>1</PairStatus><LaunchCurtainVersion>2</LaunchCurtainVersion></root>",
+    )
+    .unwrap();
+    let offer = Offer {
+        formats: VIDEO_FORMAT_H264,
+        server_formats: SCM_H264,
+        bitrate_kbps: 10_000,
+        ..Default::default()
+    };
+    let req = LaunchRequest {
+        launch_curtain: true,
+        ..Default::default()
+    };
+    let built_v1 = build(&req, &v1, offer).unwrap();
+    assert!(built_v1.options.launch_curtain);
+    assert!(!built_v1.options.launch_curtain_progress);
+    let built_v2 = build(&req, &v2, offer).unwrap();
+    assert!(built_v2.options.launch_curtain);
+    assert!(built_v2.options.launch_curtain_progress);
+    let off = build(&LaunchRequest::default(), &v2, offer).unwrap();
+    assert!(!off.options.launch_curtain);
+    assert!(!off.options.launch_curtain_progress);
+}

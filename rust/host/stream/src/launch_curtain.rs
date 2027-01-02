@@ -247,6 +247,27 @@ impl Tracker {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn apply_download_for_test(&self, download: Download) {
+        let generation = {
+            let mut inner = self.locked();
+            let Some(active) = inner.as_mut() else {
+                return;
+            };
+            active.record_download(Ok(Some(download)), Instant::now());
+            active.generation.clone()
+        };
+        self.apply(
+            &generation,
+            Look {
+                elapsed: Duration::from_millis(250),
+                app_running: true,
+                now_unix_ms: now_unix_ms(),
+                ..Default::default()
+            },
+        );
+    }
+
     /// `device` lifts the curtain for everyone; only the device that launched the game may.
     pub fn dismiss(&self, uuid: &str) -> Result<LaunchCurtainSnapshot, DismissRefused> {
         let mut inner = self.locked();
@@ -301,7 +322,7 @@ pub fn begin_for(
     if !crate::extensions::launch_curtain_stream(&config, launch) {
         return;
     }
-    let (generation, waits) = match h.current_app.lock().unwrap().as_ref() {
+    let (generation, mut waits) = match h.current_app.lock().unwrap().as_ref() {
         // An app started long ago (a reused one past the launcher watch) has no start to follow.
         Some(app) => (
             app.generation.clone(),
@@ -309,6 +330,12 @@ pub fn begin_for(
         ),
         None => (String::new(), false),
     };
+    #[cfg(any(test, feature = "test-support"))]
+    if h.reconnect_fixture()
+        .is_some_and(|f| f.hold_launch_curtain.load(Ordering::Acquire))
+    {
+        waits = true;
+    }
     if resume
         && h.curtain
             .rebind(&launch.id, &launch.client.uuid, &generation)

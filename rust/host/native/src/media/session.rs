@@ -245,6 +245,8 @@ impl Book {
             ending: false,
             ready: false,
             sounding: false,
+            access_warning: None,
+            access_ended_sent: false,
         };
         let watched = (!answer.plan.pictures.is_empty() || answer.plan.microphone)
             .then(|| {
@@ -479,6 +481,10 @@ impl Link {
             self.connection.close(close::LIMIT);
         }
     }
+    fn notify_final(&self, event: Urgent<'_>) -> bool {
+        crate::device::Event::final_notice(event)
+            .is_ok_and(|record| self.events.try_send(record).is_ok())
+    }
     pub(super) fn disconnect(&self) {
         self.closed.store(true, Ordering::Release);
         self.wake_input();
@@ -583,6 +589,10 @@ struct State {
     ending: bool,
     ready: bool,
     sounding: bool,
+    /// `None` unless the client negotiated `access_notice`. Otherwise the last
+    /// deadline for which a 5-minute warning was queued.
+    access_warning: Option<u64>,
+    access_ended_sent: bool,
 }
 impl State {
     fn last_received(&self) -> Option<Instant> {
@@ -618,6 +628,71 @@ pub(crate) struct Active {
 impl Active {
     fn session(&self) -> Option<Arc<Session>> {
         self.session.get()?.upgrade()
+    }
+    fn send_access_ended_locked(&self, state: &mut State, link: &Link) -> bool {
+        use rubylight_native::wire::record::Message;
+        use rubylight_protocol::access::{ACCESS_UPDATE_MESSAGE_TYPE, Notice};
+        if state.access_warning.is_none() {
+            return false;
+        }
+        if state.access_ended_sent {
+            return true;
+        }
+        let payload = Notice::Ended.encode();
+        let queued = link.notify_final(Urgent::Message(Message {
+            action: false,
+            scope: 0,
+            epoch: 0,
+            id: ACCESS_UPDATE_MESSAGE_TYPE,
+            payload: &payload,
+        }));
+        if queued {
+            state.access_ended_sent = true;
+            if let Some(end) = self.session().and_then(|s| s.access_end()) {
+                state.access_warning = Some(end);
+            }
+        }
+        queued
+    }
+    pub(crate) fn poll_access_notice(&self, link: &Link, device_expired: bool) -> bool {
+        use rubylight_native::wire::record::Message;
+        use rubylight_protocol::access::{ACCESS_UPDATE_MESSAGE_TYPE, Notice, WARNING_SECONDS};
+        let Some(session) = self.session() else {
+            return false;
+        };
+        let mut state = self.state.lock().unwrap();
+        if !state.on(link) {
+            return false;
+        }
+        if session.access_ended() || device_expired {
+            return self.send_access_ended_locked(&mut state, link);
+        }
+        if state.ending || session.stopping() {
+            return false;
+        }
+        let Some(warned) = state.access_warning else {
+            return false;
+        };
+        let Some(end) = session.access_end() else {
+            return false;
+        };
+        if warned == end {
+            return false;
+        }
+        let left = end.saturating_sub(butterpollo_session::state::access::now());
+        if left == 0 || left > u64::from(WARNING_SECONDS) {
+            return false;
+        }
+        let payload = Notice::Ending(left as u32).encode();
+        link.notify(Urgent::Message(Message {
+            action: false,
+            scope: 0,
+            epoch: 0,
+            id: ACCESS_UPDATE_MESSAGE_TYPE,
+            payload: &payload,
+        }));
+        state.access_warning = Some(end);
+        false
     }
     fn stop(&self, state: &mut State) {
         state.ending = true;
@@ -944,5 +1019,400 @@ mod review_m5_tests {
 
         media.remove_native(&id, false);
         host.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn access_notice_sends_warning_and_ended_only_when_negotiated() {
+        use butterpollo_session::state::access;
+        use butterpollo_stream::stream::native::Sink;
+        use rubylight_native::wire::record::Message;
+        use rubylight_protocol::access::{ACCESS_UPDATE_MESSAGE_TYPE, Notice};
+
+        for negotiated in [true, false] {
+            let f = Fixture::new();
+            let mut client = f.client(u32::MAX);
+            client.set_access_duration(Some(access::FOUR_HOURS));
+            f.host.paired.write().unwrap().clients[0] = client.clone();
+            let media = Media::loopback().unwrap();
+            let host = crate::listen_on(
+                f.host.clone(),
+                std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+                Arc::new(()),
+                axum::Router::new(),
+                false,
+                Some(media.clone()),
+            )
+            .unwrap();
+            let mut ep = rubylight_native::endpoint(
+                std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+                None,
+                Arc::new(()),
+            )
+            .unwrap();
+            ep.set_default_client_config(
+                rubylight_native::client_config(
+                    crate::identity(&f.host).unwrap(),
+                    Some(&f.host.identity.der),
+                    false,
+                )
+                .unwrap(),
+            );
+            let conn = rubylight_native::Connection::new(
+                ep.connect(host.endpoint.local_addr().unwrap(), "localhost")
+                    .unwrap()
+                    .await
+                    .unwrap(),
+            )
+            .unwrap();
+            let mut urgent = conn
+                .open(rubylight_native::wire::stream::URGENT)
+                .await
+                .unwrap();
+            let (ciphers, fastest) = rubylight_wire::native_media::ciphers();
+            let hello = ClientHello {
+                version: VERSION,
+                role: role::PLAY,
+                ciphers,
+                fastest,
+                picture_tracks: 1,
+                sound_tracks: 1,
+                kinds: vec![
+                    kind::PICTURE,
+                    kind::PARITY,
+                    kind::SOUND,
+                    kind::FEEDBACK,
+                    kind::CLOCK,
+                    kind::INPUT,
+                ],
+                codecs: vec![rubylight_native::wire::hello::CodecOffer {
+                    codec: codec::H264,
+                    width: 1280,
+                    height: 720,
+                    rate: 60000,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            let mut buf = vec![];
+            assert!(hello.encode_into(&mut buf));
+            urgent.write_record(&buf).await.unwrap();
+            let _ = urgent.read_record(&mut buf).await.unwrap();
+            let link = host
+                .service
+                .hub
+                .as_ref()
+                .unwrap()
+                .routes
+                .read()
+                .unwrap()
+                .peers
+                .values()
+                .find_map(Weak::upgrade)
+                .unwrap();
+            let answer = Answer {
+                plan: Plan {
+                    revision: 1,
+                    pictures: vec![Picture {
+                        id: 1,
+                        width: 1280,
+                        height: 720,
+                        rate_millihz: 60000,
+                        bitrate_kbps: 8000,
+                        codec: codec::H264,
+                        bits: 8,
+                        chroma: chroma::YUV420,
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let options = Options {
+                access_notice: negotiated,
+                ..Default::default()
+            };
+            let (active, _) = host
+                .service
+                .sessions
+                .begin(&host.service, [1; 32], &link, answer, &options, None)
+                .unwrap();
+            let mut launch = f.launch(client.clone(), Role::Stream);
+            launch.transport = Transport::Native;
+            launch.options.extensions.access_notice = negotiated;
+            let session = Arc::new(Session::new(launch, Default::default()));
+            active.clone().attached(&session);
+
+            // Set deadline within 5 minutes -> Warning fires if negotiated.
+            let soon = access::now() + 180;
+            session.set_access_end(Some(soon));
+            if negotiated {
+                let record =
+                    tokio::time::timeout(Duration::from_secs(2), urgent.read_record(&mut buf))
+                        .await
+                        .unwrap()
+                        .unwrap();
+                let Some(Urgent::Message(Message {
+                    action: false,
+                    scope: 0,
+                    epoch: 0,
+                    id: ACCESS_UPDATE_MESSAGE_TYPE,
+                    payload,
+                })) = Urgent::decode(record)
+                else {
+                    panic!("expected ACCESS_UPDATE_MESSAGE_TYPE");
+                };
+                assert!(matches!(
+                    Notice::decode(payload),
+                    Some(Notice::Ending(s)) if (1..=180).contains(&s)
+                ));
+            } else {
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(350), urgent.read_record(&mut buf))
+                        .await
+                        .is_err()
+                );
+            }
+
+            // Expire access on both client and session -> Ended arrives before close if negotiated.
+            client.extra.get_mut(access::WINDOW).unwrap()["start"] = 1.into();
+            f.host.paired.write().unwrap().clients[0] = client;
+            session.set_access_end(Some(1));
+            if negotiated {
+                let record =
+                    tokio::time::timeout(Duration::from_secs(2), urgent.read_record(&mut buf))
+                        .await
+                        .unwrap()
+                        .unwrap();
+                let Some(Urgent::Message(Message {
+                    action: false,
+                    scope: 0,
+                    epoch: 0,
+                    id: ACCESS_UPDATE_MESSAGE_TYPE,
+                    payload,
+                })) = Urgent::decode(record)
+                else {
+                    panic!("expected final Notice::Ended");
+                };
+                assert_eq!(Notice::decode(payload), Some(Notice::Ended));
+            } else {
+                let closed = tokio::time::timeout(Duration::from_secs(2), conn.closed())
+                    .await
+                    .unwrap();
+                assert!(matches!(
+                    closed,
+                    rubylight_native::quinn::ConnectionError::ApplicationClosed(e)
+                        if e.error_code == close::REVOKED.into()
+                ));
+            }
+            host.shutdown().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn launch_curtain_sends_live_progress_and_lift_only_when_negotiated() {
+        use butterpollo_stream::stream::native::Sink;
+        use rubylight_native::wire::record::{Message, State};
+        use rubylight_protocol::launch_curtain::{
+            CurtainState, Download, DownloadState, LAUNCH_CURTAIN_STATE_MESSAGE_TYPE, Phase,
+        };
+
+        for (curtain, progress) in [(true, true), (true, false), (false, false)] {
+            let f = Fixture::new();
+            f.host
+                .config
+                .write()
+                .unwrap()
+                .values
+                .insert("launch_curtain".into(), "true".into());
+            let client = f.client(u32::MAX);
+            let recorder = Arc::new(reconnect_harness::Fixture {
+                record_inputs: AtomicBool::new(true),
+                ..Default::default()
+            });
+            f.host.set_reconnect_fixture(recorder.clone());
+            let media = Media::loopback().unwrap();
+            let host = crate::listen_on(
+                f.host.clone(),
+                std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+                Arc::new(()),
+                axum::Router::new(),
+                false,
+                Some(media.clone()),
+            )
+            .unwrap();
+            let mut ep = rubylight_native::endpoint(
+                std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+                None,
+                Arc::new(()),
+            )
+            .unwrap();
+            ep.set_default_client_config(
+                rubylight_native::client_config(
+                    crate::identity(&f.host).unwrap(),
+                    Some(&f.host.identity.der),
+                    false,
+                )
+                .unwrap(),
+            );
+            let conn = rubylight_native::Connection::new(
+                ep.connect(host.endpoint.local_addr().unwrap(), "localhost")
+                    .unwrap()
+                    .await
+                    .unwrap(),
+            )
+            .unwrap();
+            let mut urgent = conn
+                .open(rubylight_native::wire::stream::URGENT)
+                .await
+                .unwrap();
+            let (ciphers, fastest) = rubylight_wire::native_media::ciphers();
+            let mut buf = Vec::new();
+            ClientHello {
+                version: VERSION,
+                role: role::PLAY,
+                ciphers,
+                fastest,
+                picture_tracks: 1,
+                sound_tracks: 1,
+                kinds: vec![
+                    kind::PICTURE,
+                    kind::PARITY,
+                    kind::SOUND,
+                    kind::FEEDBACK,
+                    kind::CLOCK,
+                    kind::INPUT,
+                ],
+                codecs: vec![rubylight_native::wire::hello::CodecOffer {
+                    codec: codec::H264,
+                    width: 1280,
+                    height: 720,
+                    rate: 60000,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }
+            .encode_into(&mut buf);
+            urgent.write_record(&buf).await.unwrap();
+            let _ = urgent.read_record(&mut buf).await.unwrap();
+            let link = host
+                .service
+                .hub
+                .as_ref()
+                .unwrap()
+                .routes
+                .read()
+                .unwrap()
+                .peers
+                .values()
+                .find_map(Weak::upgrade)
+                .unwrap();
+            let answer = Answer {
+                plan: Plan {
+                    revision: 1,
+                    pictures: vec![Picture {
+                        id: 1,
+                        width: 1280,
+                        height: 720,
+                        rate_millihz: 60_000,
+                        bitrate_kbps: 8000,
+                        codec: codec::H264,
+                        bits: 8,
+                        chroma: chroma::YUV420,
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let options = Options {
+                launch_curtain: curtain,
+                launch_curtain_progress: progress,
+                ..Default::default()
+            };
+            let (active, _) = host
+                .service
+                .sessions
+                .begin(&host.service, [1; 32], &link, answer, &options, None)
+                .unwrap();
+            let mut launch = f.launch(client.clone(), Role::Stream);
+            launch.transport = Transport::Native;
+            launch.options.extensions.launch_curtain = curtain;
+            launch.options.extensions.launch_curtain_progress = progress;
+            let session = Session::new(launch, Default::default());
+            let id = session.launch.id.clone();
+            f.host
+                .curtain
+                .begin(&id, &client.uuid, "gen-curtain".into(), false);
+            f.host
+                .sessions
+                .lock()
+                .unwrap()
+                .active
+                .insert(id.clone(), session.clone());
+            active.clone().attached(&session);
+            media.register_native(&id, active.clone());
+            let mut poll = media.recorded_input(&f.host);
+
+            let download = Download {
+                state: DownloadState::Paused,
+                done: 12,
+                total: 70,
+            };
+            f.host.curtain.apply_download_for_test(download);
+            poll();
+
+            if curtain {
+                let mut state_stream = tokio::time::timeout(Duration::from_secs(2), async {
+                    conn.incoming().await.unwrap().await.unwrap()
+                })
+                .await
+                .unwrap();
+                assert_eq!(state_stream.kind(), rubylight_native::wire::stream::STATE);
+                let rec = tokio::time::timeout(
+                    Duration::from_secs(2),
+                    state_stream.read_record(&mut buf),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+                let Some(State::Message(Message {
+                    action: false,
+                    scope: 0,
+                    epoch: 0,
+                    id: LAUNCH_CURTAIN_STATE_MESSAGE_TYPE,
+                    payload,
+                })) = State::decode(rec)
+                else {
+                    panic!("expected launch curtain state message");
+                };
+                let state = CurtainState::decode(payload).unwrap();
+                assert!(!state.phase.lifts());
+                assert_eq!(state.download, progress.then_some(download));
+
+                f.host.curtain.dismiss(&client.uuid).unwrap();
+                poll();
+                let rec = tokio::time::timeout(
+                    Duration::from_secs(2),
+                    state_stream.read_record(&mut buf),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+                let Some(State::Message(Message { payload, .. })) = State::decode(rec) else {
+                    panic!("expected dismissed curtain state");
+                };
+                let lifted = CurtainState::decode(payload).unwrap();
+                assert_eq!(lifted.phase, Phase::Dismissed);
+            } else {
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(150), conn.incoming())
+                        .await
+                        .is_err()
+                );
+            }
+
+            media.remove_native(&id, false);
+            host.shutdown().await;
+        }
     }
 }

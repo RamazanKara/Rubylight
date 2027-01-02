@@ -158,7 +158,9 @@ impl Sink for Active {
                 ));
         }
         let _ = self.session.set(Arc::downgrade(session));
-        let state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap();
+        state.access_warning =
+            butterpollo_stream::extensions::access_notice_stream(&session.launch).then_some(0);
         session.timing_report.attachment.store(
             u64::from(state.answer.attachment.id),
             std::sync::atomic::Ordering::Release,
@@ -193,6 +195,12 @@ impl Sink for Active {
             if self.session.get().is_none() {
                 // Refused at the last PLAY gate. No track ever started.
                 *link.active.lock().unwrap() = None;
+                return;
+            }
+            if self.session().is_some_and(|s| s.access_ended())
+                && self.send_access_ended_locked(&mut state, &link)
+            {
+                self.wake.notify_all();
                 return;
             }
             for track in state

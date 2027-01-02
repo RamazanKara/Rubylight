@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Rubylight seat session wrapper: NO pad token in environment (S2), NO test-exec hook (F8).
+set -euo pipefail
+
+export XDG_RUNTIME_DIR="${RUNTIME_DIRECTORY:?missing RUNTIME_DIRECTORY}"
+chmod 700 "$XDG_RUNTIME_DIR"
+
+if command -v dbus-daemon >/dev/null 2>&1; then
+    BUS_OUT=$(dbus-daemon --session --fork --print-address=1 --print-pid=1 \
+        --address="unix:path=$XDG_RUNTIME_DIR/bus")
+    export DBUS_SESSION_BUS_ADDRESS="$(printf '%s\n' "$BUS_OUT" | head -n1)"
+fi
+
+exec /usr/lib/rubylight/butterpollo \
+    --seat-contract \
+    --config-dir "${RUBYLIGHT_CONFIG_DIR:?}" \
+    --port "${RUBYLIGHT_SEAT_BASE_PORT:?}" \
+    --no-tray

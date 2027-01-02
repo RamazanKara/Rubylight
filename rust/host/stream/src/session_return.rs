@@ -54,6 +54,10 @@ impl Returns {
             self.account().get_or_insert_with(|| sid.clone());
         }
     }
+    /// The Windows account SID remembered for this session, if any.
+    pub fn remembered_account(&self) -> Option<String> {
+        self.account().clone()
+    }
 }
 
 /// What a stream that ends hears about a Windows session switch, `switching` when one is under

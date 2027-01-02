@@ -163,84 +163,106 @@ fn start_deferred(h: &Shared) {
     let pending = h.current_app.lock().unwrap().as_mut().and_then(|app| {
         let expected_sid = app.deferred_expected_sid();
         app.take_ready_deferred(butterpollo_win_io::process::own_session_owner)
-            .map(|(app_config, args)| {
+            .map(|(app_config, args, observed_sid)| {
                 (
                     app_config,
                     args,
                     app.generation.clone(),
                     app.owner.clone(),
                     expected_sid,
+                    observed_sid,
                 )
             })
     });
-    let Some((app, args, generation, owner, expected_sid)) = pending else {
+    let Some((app, args, generation, owner, expected_sid, observed_sid)) = pending else {
         return;
     };
     let h = h.clone();
     tokio::task::spawn_blocking(move || {
-        let _transition = h.launch_transition.lock().unwrap();
-        if !h
-            .current_app
-            .lock()
-            .unwrap()
-            .as_ref()
-            .is_some_and(|app| app.generation == generation)
-        {
-            return;
-        }
-        // Re-check the signed-in Windows SID under `launch_transition` so a user switch
-        // between `take_ready_deferred` and `process::launch` never runs the app under the
-        // wrong account.
-        if let Some(expected) = expected_sid.as_deref() {
-            let current = butterpollo_win_io::process::own_session_owner();
-            if current != butterpollo_session::session::session_return::Owner::Account(expected.into())
-            {
-                tracing::info!(
-                    app = %app.name,
-                    "signed-in Windows user changed before deferred launch; refusing to start"
-                );
-                let canceled = h.sessions.lock().unwrap().stop_host_streams();
-                drop(canceled);
-                h.stop_app(AppStop::OtherAccount);
-                return;
-            }
-        }
-        tracing::info!(app = %app.name, "user signed in; starting the deferred application");
-        // As for the console and a device, a launch that a host stop reaches
-        // while it prepares is cancelled and its undo commands run.
-        let _started = h.launch_started(&owner);
-        match crate::process::launch(&h, &app, &args) {
-            Ok(started)
-                if h.launch_stopped() || h.stop.load(std::sync::atomic::Ordering::Acquire) =>
-            {
-                // The game this launch started is closed again, and nothing of
-                // it is kept; the placeholder the deferred app left goes too.
-                drop(started);
-                let canceled = h.sessions.lock().unwrap().stop_host_streams();
-                drop(canceled);
-                h.stop_app(AppStop::LaunchFailed);
-            }
-            Ok(mut started) => {
-                let mut current = h.current_app.lock().unwrap();
-                if let Some(placeholder) = current
-                    .as_mut()
-                    .filter(|placeholder| placeholder.generation == generation)
-                {
-                    started.take_place_of(placeholder, owner);
-                    let event = started.started_event();
-                    *current = Some(started);
-                    drop(current);
-                    h.app_started_webhook(event);
-                }
-            }
-            Err(error) => {
-                tracing::warn!(%error, app = %app.name, "deferred application failed to start");
-                let canceled = h.sessions.lock().unwrap().stop_host_streams();
-                drop(canceled);
-                h.stop_app(AppStop::LaunchFailed);
-            }
-        }
+        run_deferred_launch(
+            &h,
+            &app,
+            &args,
+            &generation,
+            owner,
+            expected_sid.as_deref(),
+            &observed_sid,
+            butterpollo_win_io::process::own_session_owner,
+        );
     });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_deferred_launch(
+    h: &Shared,
+    app: &butterpollo_session::state::App,
+    args: &std::collections::HashMap<String, String>,
+    generation: &str,
+    owner: String,
+    expected_sid: Option<&str>,
+    observed_sid: &str,
+    current_owner: impl FnOnce() -> butterpollo_session::session::session_return::Owner,
+) {
+    let _transition = h.launch_transition.lock().unwrap();
+    if !h
+        .current_app
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|app| app.generation == generation)
+    {
+        return;
+    }
+    // Always re-check the signed-in Windows SID under `launch_transition` against the
+    // bound SID (or the SID observed when `take_ready_deferred` fired) so a user switch
+    // before `process::launch` never runs the app under the wrong account.
+    let target = expected_sid.unwrap_or(observed_sid);
+    if current_owner() != butterpollo_session::session::session_return::Owner::Account(target.into())
+    {
+        tracing::info!(
+            app = %app.name,
+            "signed-in Windows user changed before deferred launch; refusing to start"
+        );
+        let canceled = h.sessions.lock().unwrap().stop_host_streams();
+        drop(canceled);
+        h.stop_app(AppStop::OtherAccount);
+        return;
+    }
+    tracing::info!(app = %app.name, "user signed in; starting the deferred application");
+    // As for the console and a device, a launch that a host stop reaches
+    // while it prepares is cancelled and its undo commands run.
+    let _started = h.launch_started(&owner);
+    match crate::process::launch(h, app, args) {
+        Ok(started)
+            if h.launch_stopped() || h.stop.load(std::sync::atomic::Ordering::Acquire) =>
+        {
+            // The game this launch started is closed again, and nothing of
+            // it is kept; the placeholder the deferred app left goes too.
+            drop(started);
+            let canceled = h.sessions.lock().unwrap().stop_host_streams();
+            drop(canceled);
+            h.stop_app(AppStop::LaunchFailed);
+        }
+        Ok(mut started) => {
+            let mut current = h.current_app.lock().unwrap();
+            if let Some(placeholder) = current
+                .as_mut()
+                .filter(|placeholder| placeholder.generation == generation)
+            {
+                started.take_place_of(placeholder, owner);
+                let event = started.started_event();
+                *current = Some(started);
+                drop(current);
+                h.app_started_webhook(event);
+            }
+        }
+        Err(error) => {
+            tracing::warn!(%error, app = %app.name, "deferred application failed to start");
+            let canceled = h.sessions.lock().unwrap().stop_host_streams();
+            drop(canceled);
+            h.stop_app(AppStop::LaunchFailed);
+        }
+    }
 }
 /// A menu or launch notice can predate a return, even to the same launch.
 fn tray_quit_target(h: &Shared, game: Option<QuitGame>) -> Option<QuitTarget> {
@@ -753,6 +775,8 @@ pub async fn maintain(
     // Who is signed in, for streams that a Windows session switch ends or brought back.
     let mut owner_at = Instant::now();
     let owner_asked = Arc::new(AtomicBool::new(false));
+    let mut session_recovery_at = Instant::now();
+    let session_recovering = Arc::new(AtomicBool::new(false));
     let mut wake_at = Instant::now();
     let waking = Arc::new(AtomicBool::new(false));
     let library_ticking = Arc::new(AtomicBool::new(false));
@@ -837,6 +861,20 @@ pub async fn maintain(
             }
             start_deferred(&h);
             deferred_limiter.poll(&h, Instant::now());
+        }
+        // Retry stashed session-journal recovery (and wake game-settings recovery) once a
+        // Windows account signs in after a Winlogon startup.
+        if h.pending_session_recovery.load(Ordering::Acquire)
+            && Instant::now() >= session_recovery_at
+        {
+            session_recovery_at = Instant::now() + Duration::from_secs(1);
+            let h = h.clone();
+            spawn_exclusive(&session_recovering, move || {
+                if let Some(sid) = crate::session_control::current_windows_sid() {
+                    h.recover_session_for(Some(&sid));
+                    crate::game_settings::nudge();
+                }
+            });
         }
         // An RTSS started for a stream closes after it, also on a host that rests.
         if Instant::now() >= rtss_at && butterpollo_win_io::limiter::started_rtss() {
@@ -1001,6 +1039,9 @@ pub async fn maintain(
             work_owner.due(),
             crate::steam_account::due(&h),
             butterpollo_win_io::limiter::started_rtss().then_some(rtss_at),
+            h.pending_session_recovery
+                .load(Ordering::Acquire)
+                .then_some(session_recovery_at),
             display_recovery.due(butterpollo_win_display::display_recovery::has_pending()),
         ];
         let at = idle_until(Instant::now(), timers.into_iter().flatten());

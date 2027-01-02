@@ -1050,6 +1050,7 @@ impl Host {
             rehearsal_note: Default::default(),
             encoder_starts,
             session_return,
+            pending_session_recovery: std::sync::atomic::AtomicBool::new(false),
             codec_missing: Mutex::new(Vec::new()),
             cards: Default::default(),
             radeon: crate::radeon_session::Radeon::default(),

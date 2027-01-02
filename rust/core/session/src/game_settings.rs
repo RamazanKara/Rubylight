@@ -152,6 +152,18 @@ impl Store {
         device: &str,
         live: &dyn Fn() -> BTreeSet<String>,
     ) -> Result<usize> {
+        self.clear_device_for(app, device, None, live)
+    }
+
+    /// Like [`Self::clear_device`], without naming another Windows user's app or device when
+    /// their unfinished swap blocks clearing.
+    pub fn clear_device_for(
+        &self,
+        app: &str,
+        device: &str,
+        current_sid: Option<&str>,
+        live: &dyn Fn() -> BTreeSet<String>,
+    ) -> Result<usize> {
         let _lock = lock();
         let live = live();
         let journal = self.journal()?;
@@ -160,6 +172,11 @@ impl Store {
             .iter()
             .find(|swap| swap.app == app && swap.device == device)
         {
+            if !swap.belongs_to(current_sid) {
+                bail!(
+                    "cannot clear saved settings while another Windows user has an unfinished session"
+                );
+            }
             if live.contains(&swap.id) {
                 bail!(
                     "cannot clear saved settings while {} is streaming",
@@ -313,12 +330,14 @@ impl Store {
             .filter_map(|swap| {
                 let same_user = swap.belongs_to(windows_sid);
                 let file_conflict = files.iter().any(|(_, path)| swap.holds(path));
-                // HKCU registry keys are per-Windows-user hives: another SID's HKCU swap
-                // does not touch this user's hive.
-                let reg_conflict = same_user
-                    && canonical_registry
-                        .iter()
-                        .any(|key| swap.holds_registry(key));
+                let reg_overlaps = canonical_registry
+                    .iter()
+                    .any(|key| swap.holds_registry(key));
+                // HKCU registry keys are per-Windows-user hives, so another SID's HKCU swap
+                // does not touch this user's hive — UNLESS it is the same (app, device), where
+                // both swaps would share the same saved device-copy & backup paths.
+                let reg_conflict =
+                    reg_overlaps && (same_user || (swap.app == app && swap.device == device));
                 (file_conflict || reg_conflict).then(|| (swap.id.clone(), same_user))
             })
             .collect();
@@ -504,8 +523,22 @@ impl Store {
     /// The user puts swap `id`'s files back from the console although its game may still run
     /// (a process the host took for the game that is not): as [`Self::finish`] otherwise.
     pub fn release(&self, id: &str) -> Result<Report> {
+        self.release_for(id, None)
+    }
+
+    /// Like [`Self::release`], refusing to put back a swap owned by another Windows user
+    /// under the current user's token.
+    pub fn release_for(&self, id: &str, current_sid: Option<&str>) -> Result<Report> {
         let _lock = lock();
         let mut journal = self.journal()?;
+        let swap = journal
+            .swaps
+            .iter()
+            .find(|swap| swap.id == id)
+            .with_context(|| format!("no game settings swap {id}"))?;
+        if !swap.belongs_to(current_sid) {
+            bail!("that game settings swap belongs to another Windows user");
+        }
         self.finish_in(&mut journal, id, Mode::Release)
     }
 

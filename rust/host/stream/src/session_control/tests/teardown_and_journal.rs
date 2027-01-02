@@ -619,6 +619,55 @@ fn another_windows_users_journal_is_stashed_without_leaking_and_recovered_when_t
 }
 
 #[test]
+fn winlogon_restart_marks_pending_recovery_and_recovers_when_user_signs_in() {
+    use std::sync::atomic::Ordering;
+    const USER_A: &str = "S-1-5-21-1001";
+
+    let directory = Fixture::profile();
+    let now = now_ms();
+    let journal_a = Journal {
+        version: 1,
+        state: State::Streaming,
+        owner: Some("device-a".into()),
+        app: Some(rubylight_native_api::session::SessionApp {
+            install_id: "id-a".into(),
+            app_id: 9,
+            title: "Solo Game".into(),
+        }),
+        since_unix_ms: now.saturating_sub(25_000),
+        last_seen_unix_ms: now.saturating_sub(15_000),
+        windows_sid: Some(USER_A.into()),
+    };
+    std::fs::write(directory.join(JOURNAL), journal_a.to_bytes()).unwrap();
+
+    // Host starts at Winlogon (nobody signed in): stashes journal, deletes session.json,
+    // and marks pending_session_recovery so runtime retries once an account signs in.
+    let f = Fixture::load(directory.clone());
+    assert_eq!(f.host.recover_session_for(None), None);
+    assert!(!directory.join(JOURNAL).exists());
+    assert!(f.host.pending_session_recovery.load(Ordering::Acquire));
+
+    // User A signs in to the same session: runtime retries recover_session_for(Some(USER_A)).
+    let recovered = f.host.recover_session_for(Some(USER_A)).unwrap();
+    assert_eq!(recovered, journal_a);
+    assert!(!f.host.pending_session_recovery.load(Ordering::Acquire));
+    assert_eq!(f.host.session_history.entries().len(), 1);
+    assert!(!f.host.warnings.snapshot().is_empty());
+
+    // Recovering a fresh session.json for USER_A also cleans up any stale stashed file.
+    std::fs::write(
+        directory.join(format!("session-interrupted-{USER_A}.json")),
+        journal_a.to_bytes(),
+    )
+    .unwrap();
+    std::fs::write(directory.join(JOURNAL), journal_a.to_bytes()).unwrap();
+    assert!(f.host.recover_session_for(Some(USER_A)).is_some());
+    assert!(!directory
+        .join(format!("session-interrupted-{USER_A}.json"))
+        .exists());
+}
+
+#[test]
 fn a_clean_shutdown_leaves_no_journal_to_recover() {
     let setup = Setup::new("");
     let session = setup.streaming();

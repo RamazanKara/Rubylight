@@ -309,6 +309,9 @@ pub struct Host {
     pub encoder_starts: Arc<encoder_starts::EncoderStarts>,
     /// Which devices come back by themselves after a Windows session switch, and to whom.
     pub session_return: crate::session_return::Returns,
+    /// Set when startup recovery ran before a Windows user signed in and saw a stashed
+    /// session journal; cleared once `runtime` retries recovery after an account signs in.
+    pub pending_session_recovery: std::sync::atomic::AtomicBool,
     /// Why each codec the last probe pass did not advertise is missing.
     pub codec_missing: Mutex<Vec<butterpollo_media_policy::codec_support::Unavailable>>,
     /// Whether the graphics cards the streams run on still answer.

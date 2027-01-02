@@ -110,7 +110,7 @@ fn pause_adoption(id: &str, at: AdoptPause) {
 /// Wakes the retry thread early, after a swap failed to finish.
 static NUDGE: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
 
-fn nudge() {
+pub(crate) fn nudge() {
     *locked(&NUDGE.0) = true;
     NUDGE.1.notify_all();
 }
@@ -397,13 +397,6 @@ fn raise(h: &Host, error: &str) {
     );
 }
 
-fn current_windows_sid() -> Option<String> {
-    match butterpollo_win_io::process::own_session_owner() {
-        butterpollo_session::session::session_return::Owner::Account(sid) => Some(sid),
-        _ => None,
-    }
-}
-
 /// The stream's app (expanded) is about to start for the device in `args` (`clientUuid`,
 /// `clientName`): swap its game settings files in. `environment` is the Windows user's, for
 /// `%VAR%`. None when the app lists no files or the launch has no device.
@@ -413,7 +406,14 @@ pub fn launching(
     args: &HashMap<String, String>,
     environment: &BTreeMap<String, String>,
 ) -> anyhow::Result<Option<Swap>> {
-    launching_for(h, app, args, environment, current_windows_sid().as_deref())
+    launching_for(
+        h,
+        app,
+        args,
+        environment,
+        crate::session_control::current_windows_sid().as_deref(),
+        cfg!(all(windows, not(test))),
+    )
 }
 
 fn launching_for(
@@ -422,6 +422,7 @@ fn launching_for(
     args: &HashMap<String, String>,
     environment: &BTreeMap<String, String>,
     windows_sid: Option<&str>,
+    require_sid: bool,
 ) -> anyhow::Result<Option<Swap>> {
     let written = game_settings::paths(&app.extra)?;
     let reg_keys = game_settings::registry_keys(&app.extra)?;
@@ -432,6 +433,15 @@ fn launching_for(
         tracing::info!(app = %app.name, "game settings files are swapped per device; this launch has no device, so the files stay as they are");
         return Ok(None);
     };
+    if require_sid && windows_sid.is_none() {
+        let error = anyhow::anyhow!(
+            "{} did not start: no signed-in Windows user account could be verified for its game settings swap",
+            app.name
+        );
+        tracing::error!(error = format!("{error:#}"), "game settings files");
+        h.warnings.set(LAUNCH_WARNING, format!("{error:#}."));
+        return Err(error);
+    }
     let device_name = args
         .get("clientName")
         .filter(|name| !name.is_empty())
@@ -501,10 +511,17 @@ fn launching_for(
     }
 }
 
-/// Whether the host runs as the service at the sign-in screen, with no user to act as.
-fn nobody_signed_in() -> bool {
-    use butterpollo_win_io::process;
-    process::is_system() && !process::user_signed_in()
+/// Whether the host runs as the service without a real Windows user account signed in
+/// (`Owner::Nobody`, `Owner::Windows` such as `defaultuser0`, or `Owner::Unknown`).
+fn waiting_for_user_account(
+    owner: &butterpollo_session::session::session_return::Owner,
+    is_system: bool,
+) -> bool {
+    is_system
+        && !matches!(
+            owner,
+            butterpollo_session::session::session_return::Owner::Account(_)
+        )
 }
 
 /// Adopt a swap an earlier host run left with its game verifiably still running (issue #187):
@@ -513,11 +530,14 @@ fn nobody_signed_in() -> bool {
 /// process whose id still has its recorded creation time counts: a reused id, or one that
 /// cannot be opened, is not adopted, so a client never quits a stranger.
 pub fn adopt(h: &Shared) {
-    if nobody_signed_in() || h.current_app.lock().unwrap().is_some() {
+    let owner = butterpollo_win_io::process::own_session_owner();
+    if waiting_for_user_account(&owner, butterpollo_win_io::process::is_system())
+        || h.current_app.lock().unwrap().is_some()
+    {
         return;
     }
     let _adopting = locked(&ADOPT);
-    adopt_locked(h, current_windows_sid().as_deref());
+    adopt_locked(h, crate::session_control::current_windows_sid().as_deref());
 }
 
 /// [`adopt`] with [`ADOPT`] held, for the retry, which also reads the journal under it.
@@ -621,7 +641,7 @@ fn adopt_locked(h: &Shared, current_sid: Option<&str>) -> bool {
 /// something is. A swap whose game verifiably still runs is adopted first ([`adopt`]).
 #[cfg(test)]
 fn retry(h: &Shared) -> bool {
-    retry_for(h, current_windows_sid().as_deref())
+    retry_for(h, crate::session_control::current_windows_sid().as_deref())
 }
 
 fn retry_for(h: &Shared, current_sid: Option<&str>) -> bool {
@@ -682,38 +702,52 @@ pub fn wake_shutdown() {
     nudge();
 }
 
+/// One retrier pass for `owner`. Returns `true` while retries must keep polling (rather than
+/// parking indefinitely): when a SYSTEM host has no user account signed in yet (`Nobody`,
+/// `Windows`/`defaultuser0`, `Unknown`), it skips recovery and keeps polling whenever ANY swap
+/// exists in the journal so sign-in after a reboot recovers promptly.
+fn retrier_step_for(
+    h: &Shared,
+    owner: &butterpollo_session::session::session_return::Owner,
+    is_system: bool,
+) -> bool {
+    let journal = h
+        .directory
+        .join(game_settings::FOLDER)
+        .join(game_settings::JOURNAL_FILE);
+    if !journal.exists() {
+        return false;
+    }
+    if waiting_for_user_account(owner, is_system) {
+        return store(&h.directory)
+            .journal()
+            .map_or(true, |j| !j.swaps.is_empty());
+    }
+    let sid = match owner {
+        butterpollo_session::session::session_return::Owner::Account(sid) => Some(sid.clone()),
+        _ => crate::session_control::current_windows_sid(),
+    };
+    if let Ok(_transition) = h.launch_transition.try_lock() {
+        let left = retry_for(h, sid.as_deref());
+        drop(_transition);
+        left || store(&h.directory)
+            .journal()
+            .map_or(true, |j| j.swaps.iter().any(|s| s.belongs_to(sid.as_deref())))
+    } else {
+        // A launch is in progress; retry on the next tick instead of adopting
+        // or racing recovery while `launch_transition` is held.
+        true
+    }
+}
+
 fn retrier(host: &Weak<Host>) {
     loop {
         let Some(h) = host.upgrade() else {
             return;
         };
         flush(None);
-        let journal = h
-            .directory
-            .join(game_settings::FOLDER)
-            .join(game_settings::JOURNAL_FILE);
-        let has_swaps = if journal.exists() {
-            let sid = current_windows_sid();
-            if !nobody_signed_in() {
-                if let Ok(_transition) = h.launch_transition.try_lock() {
-                    let left = retry_for(&h, sid.as_deref());
-                    drop(_transition);
-                    left || store(&h.directory).journal().map_or(true, |j| {
-                        j.swaps.iter().any(|s| s.belongs_to(sid.as_deref()))
-                    })
-                } else {
-                    // A launch is in progress; retry on the next tick instead of adopting
-                    // or racing recovery while `launch_transition` is held.
-                    true
-                }
-            } else {
-                store(&h.directory).journal().map_or(true, |j| {
-                    j.swaps.iter().any(|s| s.belongs_to(sid.as_deref()))
-                })
-            }
-        } else {
-            false
-        };
+        let owner = butterpollo_win_io::process::own_session_owner();
+        let has_swaps = retrier_step_for(&h, &owner, butterpollo_win_io::process::is_system());
         let needs_retry = has_swaps || !locked(&PENDING).is_empty();
         let stopped = h.stop.load(std::sync::atomic::Ordering::Acquire);
         drop(h);
@@ -744,6 +778,23 @@ fn retrier(host: &Weak<Host>) {
 /// the swap's app runs in this host, except an adopted game, whose files the console may force
 /// back (the app then only keeps running until it is quit).
 pub fn release(h: &Shared, id: &str) -> anyhow::Result<Report> {
+    release_for(
+        h,
+        id,
+        crate::session_control::current_windows_sid().as_deref(),
+        cfg!(all(windows, not(test))) && butterpollo_win_io::process::is_system(),
+    )
+}
+
+fn release_for(
+    h: &Shared,
+    id: &str,
+    current_sid: Option<&str>,
+    require_sid: bool,
+) -> anyhow::Result<Report> {
+    if require_sid && current_sid.is_none() {
+        anyhow::bail!("no Windows user account is signed in");
+    }
     // Serialized with adoption and the retry: a swap cannot be adopted between the journal
     // read and this put-back, and the adopted app's swap is marked released before the lock
     // goes, so its stop cannot finish it a second time.
@@ -752,7 +803,7 @@ pub fn release(h: &Shared, id: &str) -> anyhow::Result<Report> {
         anyhow::bail!("the game is still streaming; end its session first");
     }
     flush(Some(id));
-    let report = store(&h.directory).release(id)?;
+    let report = store(&h.directory).release_for(id, current_sid)?;
     // Record before calling `released_settings`: if the adopted app is still in
     // `current_app`, `released_settings` drops its `Swap` immediately (which
     // removes `id` from `RELEASED`); if a concurrent stop already took the app
@@ -769,7 +820,7 @@ pub fn release(h: &Shared, id: &str) -> anyhow::Result<Report> {
     };
     drop(swap);
     log_finished("(put back from the console)", &report);
-    retry_locked(h, current_windows_sid().as_deref());
+    retry_locked(h, current_sid);
     Ok(report)
 }
 
@@ -817,7 +868,12 @@ pub fn clear(h: &Shared, uuid: &str, device: &str) -> anyhow::Result<usize> {
         .ok_or_else(|| anyhow::anyhow!("no app {uuid}"))?;
     let key = game_settings::app_key(&app);
     let _adopting = locked(&ADOPT);
-    store(&h.directory).clear_device(&key, device, &active_swaps)
+    store(&h.directory).clear_device_for(
+        &key,
+        device,
+        crate::session_control::current_windows_sid().as_deref(),
+        &active_swaps,
+    )
 }
 
 /// The console's view of an app's game settings files and registry keys
@@ -861,7 +917,7 @@ pub fn status(h: &Host, uuid: &str) -> anyhow::Result<Value> {
         .collect();
     let live = locked(&LIVE).clone();
     let adopted = locked(&ADOPTED).clone();
-    let current_sid = current_windows_sid();
+    let current_sid = crate::session_control::current_windows_sid();
     let pending: Vec<Value> = store
         .journal()?
         .swaps

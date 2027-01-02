@@ -413,7 +413,12 @@ impl Host {
         if control.machine.state() == State::Idle {
             control.machine.set_windows_sid(None);
         } else if control.machine.windows_sid().is_none() {
-            control.machine.set_windows_sid(current_windows_sid());
+            let sid = current_windows_sid().or_else(|| {
+                locked(&self.current_app)
+                    .as_ref()
+                    .and_then(|app| app.deferred_expected_sid())
+            });
+            control.machine.set_windows_sid(sid);
         }
         control.persist();
         // Whatever moved the machine (End session, Close game, the grace period running out,
@@ -1073,6 +1078,7 @@ impl Host {
     /// interrupted game) and recovered when that user returns.
     pub(crate) fn recover_session_for(&self, current_sid: Option<&str>) -> Option<Journal> {
         let mut control = locked(&self.session);
+        let mut stashed_for_later = false;
         let recovered = match std::fs::read(&control.journal) {
             Ok(bytes) => {
                 let parsed = Journal::parse(&bytes);
@@ -1080,9 +1086,13 @@ impl Host {
                     && !journal.belongs_to(current_sid)
                     && let Some(owner_sid) = journal.windows_sid.as_deref()
                     && let Some(stash) = stashed_journal_path(&control.journal, owner_sid)
-                    && let Err(error) = apply(&stash, Some(journal))
                 {
-                    tracing::warn!(%error, "another Windows user's session journal could not be stashed");
+                    match apply(&stash, Some(journal)) {
+                        Ok(()) => stashed_for_later = true,
+                        Err(error) => {
+                            tracing::warn!(%error, "another Windows user's session journal could not be stashed");
+                        }
+                    }
                 }
                 if let Err(error) = std::fs::remove_file(&control.journal) {
                     // The writer deletes it with its next update, retrying until it works.
@@ -1104,6 +1114,20 @@ impl Host {
                 None
             }
         };
+        if let Some(sid) = current_sid {
+            self.pending_session_recovery
+                .store(false, std::sync::atomic::Ordering::Release);
+            // If `session.json` already yielded a fresh interrupted journal for `sid`, remove any
+            // older stashed file for `sid` so it cannot fire a stale warning on a later restart.
+            if recovered.is_some()
+                && let Some(stash) = stashed_journal_path(&control.journal, sid)
+            {
+                let _ = std::fs::remove_file(&stash);
+            }
+        } else if stashed_for_later || has_stashed_journals(&control.journal) {
+            self.pending_session_recovery
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
         let journal = recovered.or_else(|| {
             let sid = current_sid?;
             let stash = stashed_journal_path(&control.journal, sid)?;
@@ -1147,11 +1171,36 @@ impl Host {
     }
 }
 
-fn current_windows_sid() -> Option<String> {
-    match butterpollo_win_io::process::own_session_owner() {
-        butterpollo_session::session::session_return::Owner::Account(sid) => Some(sid),
-        _ => None,
+pub(crate) fn current_windows_sid() -> Option<String> {
+    #[cfg(windows)]
+    {
+        if butterpollo_win_io::process::is_system() {
+            match butterpollo_win_io::process::own_session_owner() {
+                butterpollo_session::session::session_return::Owner::Account(sid) => Some(sid),
+                _ => None,
+            }
+        } else {
+            butterpollo_win_io::process::user_sid()
+        }
     }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+fn has_stashed_journals(journal: &Path) -> bool {
+    let Some(dir) = journal.parent() else {
+        return false;
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        name.starts_with("session-interrupted-") && name.ends_with(".json")
+    })
 }
 
 fn stashed_journal_path(journal: &Path, sid: &str) -> Option<PathBuf> {

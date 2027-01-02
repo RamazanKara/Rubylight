@@ -1172,7 +1172,29 @@ fn recovery_and_conflicts_respect_windows_user_sid() {
     );
     assert_eq!(text(&shared_file), "user-a-device");
 
-    // User B starting a game that only touches HKCU does NOT collide with User A's HKCU swap.
+    // User B starting a game that only touches HKCU with a DIFFERENT device does NOT collide
+    // with User A's HKCU swap, whereas the SAME (app, device) MUST be refused so saved device
+    // copies and backups do not collide.
+    let id_b_same_device = uuid::Uuid::new_v4().to_string();
+    let same_dev_err = store
+        .begin_with_registry_for(
+            &id_b_same_device,
+            "app",
+            "PerUserGame",
+            "tv",
+            "TV",
+            &[],
+            std::slice::from_ref(&reg_key),
+            Some(USER_B),
+            &|| NONE.clone(),
+        )
+        .unwrap_err();
+    assert!(
+        format!("{same_dev_err:#}").contains("another Windows user"),
+        "{same_dev_err:#}"
+    );
+    assert_eq!(reg.get(&reg_key), reg_dword("Quality", 9));
+
     let id_b_reg = uuid::Uuid::new_v4().to_string();
     store
         .begin_with_registry_for(
@@ -1189,6 +1211,23 @@ fn recovery_and_conflicts_respect_windows_user_sid() {
         .unwrap();
     store.finish(&id_b_reg).unwrap();
     assert_eq!(reg.get(&reg_key), reg_dword("Quality", 9));
+
+    // User B cannot force-release User A's swap or see User A's app/device in clear_device_for.
+    let rel_err = store.release_for(&id_a, Some(USER_B)).unwrap_err();
+    assert!(
+        format!("{rel_err:#}").contains("another Windows user"),
+        "{rel_err:#}"
+    );
+    assert_eq!(reg.get(&reg_key), reg_dword("Quality", 9));
+    let clear_err = store
+        .clear_device_for("app", "tv", Some(USER_B), &|| NONE.clone())
+        .unwrap_err();
+    let clear_msg = format!("{clear_err:#}");
+    assert!(clear_msg.contains("another Windows user"), "{clear_msg}");
+    assert!(
+        !clear_msg.contains("PerUserGame") && !clear_msg.contains("TV"),
+        "clear_device_for leaked User A's app/device: {clear_msg}"
+    );
 
     // When User A signs back in, User A's swap recovers cleanly.
     reg.set(&reg_key, reg_dword("Quality", 1));

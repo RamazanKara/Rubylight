@@ -30,6 +30,7 @@ mod quick_suspend;
 pub mod radeon;
 mod usb_attach;
 mod usb_setup;
+mod user_switch;
 pub mod wake;
 mod wake_relay;
 mod workstation;
@@ -252,6 +253,10 @@ pub fn router() -> Router<Shared> {
         .route(
             &path("/session/guests/invites/revoke"),
             post(guests::revoke_invite),
+        )
+        .route(
+            &path("/session/switch-user"),
+            get(user_switch::read).post(user_switch::trigger),
         )
         .route(&path("/coop"), get(coop::list))
         .route(&path("/coop/join"), post(coop::join))
@@ -609,6 +614,15 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
         .chain(
             (client.allows(LAUNCH) && native::host_control(client))
                 .then_some(feature::TARGETED_QUIT),
+        )
+        // Switch user needs the same right as quitting games + host control, never a guest,
+        // and only when Windows Fast User Switching is available.
+        .chain(
+            (client.allows(LAUNCH)
+                && native::host_control(client)
+                && !guest(h, client)
+                && h.user_switch.unavailable().is_none())
+            .then_some(feature::SWITCH_USER),
         )
         // The couch menu, for a device that may see its sessions.
         .chain(

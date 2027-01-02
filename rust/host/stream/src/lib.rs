@@ -98,6 +98,7 @@ pub mod usb_notice;
 pub mod usb_setup;
 pub mod video_send;
 pub mod wake;
+pub mod user_switch;
 pub mod wake_relay;
 pub mod web_sessions;
 pub mod webhooks;

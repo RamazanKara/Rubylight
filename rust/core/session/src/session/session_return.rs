@@ -93,6 +93,30 @@ impl Returned {
 /// How long the next host holds a device to the note: longer than a client's reconnect tries.
 pub const NOTE_LIFE: Duration = Duration::from_secs(120);
 
+/// How long an intentional "Switch user" reserves the Windows sign-in screen for the
+/// requesting device before returning to normal sign-in screen behavior.
+pub const SWITCH_LIFE: Duration = Duration::from_secs(5 * 60);
+
+/// An intentional "Switch user" request written before disconnecting the console to Winlogon.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IntentionalSwitch {
+    /// The requesting device's UUID (`device_uuid`), or empty when started from the local console.
+    pub initiator: String,
+    /// Unix time (seconds) when the switch began.
+    pub at: u64,
+    /// Unix time (seconds) when the reservation expires (`at + SWITCH_LIFE`).
+    pub until: u64,
+}
+
+impl IntentionalSwitch {
+    pub fn is_active_at(&self, now: u64) -> bool {
+        now >= self.at && now < self.until
+    }
+    pub fn allows_device(&self, device: &str) -> bool {
+        self.initiator.is_empty() || self.initiator == device
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Entry {
     device: String,
@@ -105,17 +129,81 @@ struct Entry {
 /// themselves, and to whom.
 pub struct Note {
     path: PathBuf,
+    switch_path: PathBuf,
     lock: Mutex<()>,
 }
 
 impl Note {
     pub const FILE: &str = "session-return.json";
+    pub const SWITCH_FILE: &str = "session-switch.json";
 
     pub fn new(directory: &std::path::Path) -> Self {
         Self {
             path: directory.join(Self::FILE),
+            switch_path: directory.join(Self::SWITCH_FILE),
             lock: Mutex::default(),
         }
+    }
+
+    /// Starts an intentional "Switch user" for `initiator` (empty for the local web console):
+    /// clears every stale auto-return note so the previous device cannot come back onto the
+    /// sign-in screen, and reserves the sign-in screen for [`SWITCH_LIFE`] (5 minutes).
+    pub fn begin_switch(&self, initiator: &str) -> anyhow::Result<IntentionalSwitch> {
+        self.begin_switch_at(initiator, unix_now())
+    }
+
+    pub fn begin_switch_at(&self, initiator: &str, now: u64) -> anyhow::Result<IntentionalSwitch> {
+        let _lock = self.lock.lock().unwrap_or_else(|p| p.into_inner());
+        let _ = crate::state::remove_if_there(&self.path);
+        let switch = IntentionalSwitch {
+            initiator: initiator.into(),
+            at: now,
+            until: now.saturating_add(SWITCH_LIFE.as_secs()),
+        };
+        crate::state::write_json(&self.switch_path, &switch)?;
+        Ok(switch)
+    }
+
+    /// Whether a switch file currently exists on disk (active or awaiting expiry cleanup).
+    pub fn has_switch_file(&self) -> bool {
+        self.switch_path.exists()
+    }
+
+    /// The active intentional switch, if one is currently within its 5-minute window.
+    pub fn active_switch(&self) -> Option<IntentionalSwitch> {
+        self.active_switch_at(unix_now())
+    }
+
+    pub fn active_switch_at(&self, now: u64) -> Option<IntentionalSwitch> {
+        let _lock = self.lock.lock().unwrap_or_else(|p| p.into_inner());
+        let sw: IntentionalSwitch = std::fs::read(&self.switch_path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())?;
+        sw.is_active_at(now).then_some(sw)
+    }
+
+    /// If an intentional switch file exists and has expired (past `until`), removes it and
+    /// returns it once so the host can notify the player and return Winlogon to normal state.
+    pub fn take_expired_switch(&self) -> Option<IntentionalSwitch> {
+        self.take_expired_switch_at(unix_now())
+    }
+
+    pub fn take_expired_switch_at(&self, now: u64) -> Option<IntentionalSwitch> {
+        let _lock = self.lock.lock().unwrap_or_else(|p| p.into_inner());
+        let sw: IntentionalSwitch = std::fs::read(&self.switch_path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())?;
+        if sw.is_active_at(now) {
+            return None;
+        }
+        let _ = crate::state::remove_if_there(&self.switch_path);
+        Some(sw)
+    }
+
+    /// Clears any intentional switch note (called once a user signs in or on disconnect failure).
+    pub fn clear_switch(&self) {
+        let _lock = self.lock.lock().unwrap_or_else(|p| p.into_inner());
+        let _ = crate::state::remove_if_there(&self.switch_path);
     }
 
     fn entries(&self, now: u64) -> Vec<Entry> {
@@ -246,6 +334,36 @@ mod tests {
         assert_eq!(next.returned_at("phone", 1120), Some(Returned(None)));
         assert_eq!(next.returned_at("tablet", 1005), None, "another device");
         assert_eq!(next.returned_at("tv", 1121), None, "too old");
+    }
+
+    #[test]
+    fn an_intentional_switch_clears_stale_returns_reserves_initiator_and_expires_after_five_minutes()
+    {
+        let directory = tempfile::tempdir().unwrap();
+        let note = Note::new(directory.path());
+        note.leave_at("old-device", Some("S-1-5-21-1"), 1000)
+            .unwrap();
+        assert!(note.returned_at("old-device", 1001).is_some());
+
+        let sw = note.begin_switch_at("tv", 1010).unwrap();
+        assert_eq!(sw.initiator, "tv");
+        assert_eq!(sw.until, 1010 + SWITCH_LIFE.as_secs());
+        assert_eq!(
+            note.returned_at("old-device", 1011),
+            None,
+            "previous device's return note must be cleared"
+        );
+        assert!(sw.allows_device("tv"));
+        assert!(!sw.allows_device("old-device"));
+        assert_eq!(note.active_switch_at(1010), Some(sw.clone()));
+        assert_eq!(note.active_switch_at(1309), Some(sw.clone()));
+        assert_eq!(note.take_expired_switch_at(1309), None);
+
+        // At 5 minutes (1310), the switch expires and is taken once.
+        assert_eq!(note.active_switch_at(1310), None);
+        assert_eq!(note.take_expired_switch_at(1310), Some(sw));
+        assert_eq!(note.take_expired_switch_at(1311), None);
+        assert!(!note.has_switch_file());
     }
 
     #[test]

@@ -309,6 +309,8 @@ pub struct Host {
     pub encoder_starts: Arc<encoder_starts::EncoderStarts>,
     /// Which devices come back by themselves after a Windows session switch, and to whom.
     pub session_return: crate::session_return::Returns,
+    /// Intentional "Switch user" to Windows' sign-in screen.
+    pub user_switch: crate::user_switch::UserSwitch,
     /// Set when startup recovery ran before a Windows user signed in and saw a stashed
     /// session journal; cleared once `runtime` retries recovery after an account signs in.
     pub pending_session_recovery: std::sync::atomic::AtomicBool,

@@ -34,7 +34,7 @@ impl std::error::Error for OtherAccount {}
 
 /// Whose session this host runs in, and the note from one host to the next.
 pub struct Returns {
-    note: Note,
+    pub(crate) note: Note,
     /// Kept once known, for the session's whole life: at a sign-out Windows no longer tells.
     account: Mutex<Option<String>>,
 }
@@ -73,6 +73,23 @@ pub fn goodbye(h: &Host, s: &Session, switching: bool) -> Switch {
 }
 
 fn goodbye_to(h: &Host, s: &Session, next: &Owner) -> Switch {
+    // During an intentional "Switch user", only the requesting device may come back onto the
+    // Windows sign-in screen; every other device stays away so the previous person's device
+    // cannot return to Winlogon.
+    if let Some(switch) = h.session_return.note.active_switch() {
+        let allowed = s.launch.guest().is_none()
+            && switch.allows_device(device_uuid(&s.launch.client.uuid));
+        tracing::info!(
+            client = %s.launch.client.name,
+            allowed,
+            "Windows moved to the sign-in screen for an intentional user switch"
+        );
+        return if allowed {
+            Switch::ComesBack
+        } else {
+            Switch::StaysAway
+        };
+    }
     let returned = s.launch.returned();
     // A stream that came back a moment ago did so for a device in use.
     let last_input = s
@@ -152,13 +169,25 @@ pub fn hold_game(h: &Host, launch: &Launch) {
 
 /// Whether the launch may still show who is signed in now.
 pub fn allowed(h: &Host, launch: &Launch) -> Result<(), OtherAccount> {
-    if launch.returned().is_none() {
+    if launch.returned().is_none() && !h.session_return.note.has_switch_file() {
         return Ok(());
     }
     allowed_for(h, launch, &own_session_owner())
 }
 
 fn allowed_for(h: &Host, launch: &Launch, owner: &Owner) -> Result<(), OtherAccount> {
+    // While an intentional Switch user reserves the sign-in screen, only the requesting
+    // device may stream Winlogon.
+    if matches!(owner, Owner::Nobody | Owner::Windows)
+        && let Some(switch) = h.session_return.note.active_switch()
+        && !switch.allows_device(device_uuid(&launch.client.uuid))
+    {
+        tracing::info!(
+            client = %launch.client.name,
+            "another device is switching Windows users; refusing sign-in screen access"
+        );
+        return Err(OtherAccount);
+    }
     if !launch.returned().is_some_and(|r| r.ends_for(owner)) {
         return Ok(());
     }
@@ -185,6 +214,7 @@ pub fn watches(h: &Host) -> bool {
     drop(launches);
     drop(sessions);
     streams
+        || h.session_return.note.has_switch_file()
         || h.current_app
             .lock()
             .unwrap()
@@ -199,6 +229,22 @@ pub fn watch(h: &Shared) {
 
 fn watch_for(h: &Host, owner: &Owner) {
     h.session_return.remember(owner);
+    // An intentional user switch ends once a real Windows account signs in, or returns the
+    // sign-in screen to normal state if nobody signs in within five minutes.
+    if matches!(owner, Owner::Account(_)) && h.session_return.note.has_switch_file() {
+        h.session_return.note.clear_switch();
+    } else if matches!(owner, Owner::Nobody | Owner::Windows)
+        && h.session_return.note.take_expired_switch().is_some()
+    {
+        tracing::info!("intentional user switch expired after five minutes without sign-in");
+        h.warnings.event(
+            "user_switch_expired",
+            crate::user_switch::EXPIRED_TEXT,
+            std::time::Duration::from_secs(300),
+        );
+        let canceled = h.sessions.lock().unwrap().stop_host_streams();
+        drop(canceled);
+    }
     let ends = |launch: &Launch| launch.returned().is_some_and(|r| r.ends_for(owner));
     let (ended, canceled) = {
         let mut sessions = h.sessions.lock().unwrap();
@@ -441,6 +487,60 @@ mod tests {
             Some(ANN)
         );
         assert!(starts_for(&f, account(ANN)));
+    }
+
+    #[test]
+    fn an_intentional_switch_only_lets_the_requesting_device_stream_winlogon_and_expires() {
+        let f = Fixture::new();
+        f.host.session_return.note.begin_switch("tv").unwrap();
+        let tv_session = stream(&f, None);
+        let mut phone = tv();
+        phone.uuid = "phone".into();
+        let mut phone_launch = f.launch(phone.clone(), Role::Stream);
+        phone_launch.options.extensions.session_switch = true;
+        let phone_session = Session::new(phone_launch.clone(), Default::default());
+        used(&tv_session);
+        used(&phone_session);
+
+        // On goodbye, only `tv` comes back; `phone` stays away.
+        assert_eq!(
+            goodbye_to(&f.host, &tv_session, &Owner::Nobody),
+            Switch::ComesBack
+        );
+        assert_eq!(
+            goodbye_to(&f.host, &phone_session, &Owner::Nobody),
+            Switch::StaysAway
+        );
+
+        // At Winlogon, `tv` is allowed and `phone` is refused.
+        let tv_launch = f.launch(tv(), Role::Stream);
+        assert!(allowed_for(&f.host, &tv_launch, &Owner::Nobody).is_ok());
+        assert_eq!(
+            allowed_for(&f.host, &phone_launch, &Owner::Nobody),
+            Err(OtherAccount)
+        );
+
+        // Once a user signs in, the switch note is cleared.
+        watch_for(&f.host, &account(BOB));
+        assert!(!f.host.session_return.note.has_switch_file());
+
+        // If nobody signs in within 5 minutes, the expired switch stops the Winlogon stream
+        // and raises the plain timeout notice.
+        f.host
+            .session_return
+            .note
+            .begin_switch_at("tv", 0)
+            .unwrap();
+        watch_for(&f.host, &Owner::Nobody);
+        assert!(!f.host.session_return.note.has_switch_file());
+        assert!(tv_session.stopping());
+        assert!(
+            f.host
+                .warnings
+                .snapshot()
+                .iter()
+                .any(|w| w.code == "user_switch_expired")
+        );
     }
 
     #[test]

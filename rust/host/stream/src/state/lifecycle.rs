@@ -1051,6 +1051,7 @@ impl Host {
             rehearsal_note: Default::default(),
             encoder_starts,
             session_return,
+            user_switch: crate::user_switch::UserSwitch::default(),
             pending_session_recovery: std::sync::atomic::AtomicBool::new(false),
             codec_missing: Mutex::new(Vec::new()),
             cards: Default::default(),

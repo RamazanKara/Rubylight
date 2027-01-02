@@ -7399,5 +7399,16 @@
 "Install Gamescope with your distribution's package manager, or turn off Run in a private Gamescope display on the game's page.": "배포판 패키지 관리자로 Gamescope를 설치하거나 게임 페이지에서 ‘전용 Gamescope 디스플레이에서 실행’을 끄세요.",
 "This Windows has no driver for the chosen Xbox controller": "이 Windows에는 선택한 Xbox 컨트롤러용 드라이버가 없습니다",
 "The chosen Xbox One or Xbox Series virtual controller needs a Windows driver that Windows Server does not include, so games cannot see the controller.": "선택한 Xbox One 또는 Xbox Series 가상 컨트롤러에는 Windows Server에 없는 Windows 드라이버가 필요해 게임에서 컨트롤러가 보이지 않습니다.",
-"Choose Automatic or Xbox 360 (works without focus) under Virtual controller type in Settings, Sound & controls on the PC.": "PC의 설정 › 소리 및 조작의 ‘가상 컨트롤러 유형’에서 ‘자동’ 또는 ‘Xbox 360(포커스 없이 작동)’을 선택하세요."
+"Choose Automatic or Xbox 360 (works without focus) under Virtual controller type in Settings, Sound & controls on the PC.": "PC의 설정 › 소리 및 조작의 ‘가상 컨트롤러 유형’에서 ‘자동’ 또는 ‘Xbox 360(포커스 없이 작동)’을 선택하세요.",
+"Rubylight’s setup sets up the virtual display driver again from this installation. It takes up to a minute, and no stream may run.": "Rubylight 설치 프로그램이 현재 설치에서 가상 디스플레이 드라이버를 다시 설정합니다. 최대 1분이 걸리며 실행 중인 스트림이 없어야 합니다.",
+"The virtual display driver is still being set up. Check again in a minute.": "가상 디스플레이 드라이버를 아직 설정하는 중입니다. 1분 뒤에 다시 확인하세요.",
+"The virtual display driver could not be set up: {error}": "가상 디스플레이 드라이버를 설정할 수 없습니다: {error}",
+"The virtual display driver is already being set up.": "가상 디스플레이 드라이버가 이미 설정 중입니다.",
+"The Rubylight display driver could not be set up: ": "Rubylight 디스플레이 드라이버를 설정할 수 없습니다: ",
+"The virtual display driver could not be set up: ": "가상 디스플레이 드라이버를 설정할 수 없습니다: ",
+"Display driver repair is only available on Windows.": "디스플레이 드라이버 복구는 Windows에서만 사용할 수 있습니다.",
+"The virtual display driver is set up. Restart Windows to finish.": "가상 디스플레이 드라이버가 설정되었습니다. 완료하려면 Windows를 다시 시작하세요.",
+"The virtual display driver was not set up": "가상 디스플레이 드라이버가 설정되지 않았습니다",
+"The virtual gamepad driver was left out when Rubylight was installed. Run the Rubylight installer to include it.": "Rubylight 설치 시 가상 게임패드 드라이버가 제외되었습니다. 포함하려면 Rubylight 설치 프로그램을 실행하세요.",
+"The virtual display driver was left out when Rubylight was installed. Run the Rubylight installer to include it.": "Rubylight 설치 시 가상 디스플레이 드라이버가 제외되었습니다. 포함하려면 Rubylight 설치 프로그램을 실행하세요."
 }

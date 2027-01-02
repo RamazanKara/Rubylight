@@ -492,7 +492,10 @@ async fn library_discovery_and_import_require_authentication_and_validate_identi
         StatusCode::OK,
     )
     .await;
-    assert_eq!(discovery["sources"].as_array().unwrap().len(), 9);
+    assert_eq!(
+        discovery["sources"].as_array().unwrap().len(),
+        butterpollo_session::library::Source::ALL.len()
+    );
     assert!(
         discovery["sources"]
             .as_array()

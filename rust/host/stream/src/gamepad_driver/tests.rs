@@ -37,7 +37,7 @@ fn followed(states: &[GamepadDriver]) -> Vec<Option<String>> {
 /// Waits for the repair's thread.
 fn ended_repair(h: &Shared) -> Value {
     let end = Instant::now() + Duration::from_secs(20);
-    while h.gamepad_driver.repairing.load(Ordering::Acquire) {
+    while h.gamepad_driver.repair_lock.load(Ordering::Acquire) != REPAIR_NONE {
         assert!(Instant::now() < end, "the repair never ended");
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -192,6 +192,10 @@ fn a_repair_runs_once_at_a_time_and_clears_the_warning() {
     )
     .unwrap();
     assert_eq!(status(h)["repairing"], true);
+    assert_eq!(
+        repair_display_with(h, || panic!("display while gamepad repairs"), || true),
+        Err("The gamepad driver is already being set up.".into())
+    );
     let second = repair_with(h, || panic!("two at once"), || GamepadDriver::Works);
     assert_eq!(
         second,
@@ -307,4 +311,93 @@ fn controller_path_shows_active_way_without_silent_switch() {
     assert_eq!(controller_path("vhf_ds5", false, true, true), "vhf");
     assert_eq!(controller_path("vigem_x360", true, true, true), "vigem");
     assert_eq!(controller_path("xinput_x360", true, true, true), "xinput");
+}
+
+fn ended_display_repair(h: &Shared) -> Value {
+    let end = Instant::now() + Duration::from_secs(20);
+    while h.gamepad_driver.repair_lock.load(Ordering::Acquire) != REPAIR_NONE {
+        assert!(Instant::now() < end, "the display repair never ended");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    json!(*h.gamepad_driver.display_last.lock().unwrap())
+}
+
+#[test]
+fn display_repair_runs_once_clears_warning_and_refuses_during_stream() {
+    let f = Fixture::new();
+    let h = &f.host;
+    assert_eq!(
+        repair_display(h),
+        Err("Only the installed Rubylight can set up its drivers.".into())
+    );
+    h.warnings
+        .set(crate::updater::DISPLAY_DRIVER, "Run setup again.");
+    let (go, wait) = mpsc::channel::<()>();
+    repair_display_with(
+        h,
+        move || {
+            wait.recv().unwrap();
+            done(false)
+        },
+        || true,
+    )
+    .unwrap();
+    assert_eq!(display_status(h)["repairing"], true);
+    assert_eq!(
+        repair_display_with(h, || panic!("two display repairs at once"), || true),
+        Err("The virtual display driver is already being set up.".into())
+    );
+    assert_eq!(
+        repair_with(
+            h,
+            || panic!("gamepad repair while display repairs"),
+            || GamepadDriver::Works
+        ),
+        Err("The virtual display driver is already being set up.".into())
+    );
+    go.send(()).unwrap();
+    assert_eq!(ended_display_repair(h), json!(done(false)));
+    assert!(told(&h.warnings).is_empty());
+
+    // Setup exit 0 while driver stays not ready keeps warning and reports failure.
+    h.warnings
+        .set(crate::updater::DISPLAY_DRIVER, "Run setup again.");
+    repair_display_with(h, || done(false), || false).unwrap();
+    assert_eq!(
+        ended_display_repair(h)["error"],
+        "Windows still doesn't start the driver."
+    );
+    assert_eq!(told(&h.warnings).len(), 1);
+
+    // Failure keeps the warning and reports setup's reason.
+    repair_display_with(h, || failed("pnputil failed".into()), || true).unwrap();
+    assert_eq!(ended_display_repair(h)["error"], "pnputil failed");
+    assert_eq!(told(&h.warnings).len(), 1);
+
+    // Strip display setup prefixes cleanly.
+    let stripped = ended_with(
+        Some(1),
+        b"The Rubylight display driver could not be set up: pnputil failed The Rubylight service tries again within a day.",
+        &[DISPLAY_SETUP_FAILED, VIRTUAL_DISPLAY_SETUP_FAILED],
+    );
+    assert_eq!(stripped.error.as_deref(), Some("pnputil failed"));
+
+    // Declined display driver is detected from driver-repair.json.
+    assert!(!display_left_out(&h.directory));
+    std::fs::write(
+        h.directory.join("driver-repair.json"),
+        r#"{"declined":true}"#,
+    )
+    .unwrap();
+    assert!(display_left_out(&h.directory));
+
+    // Active stream refuses repair.
+    let client = f.client(u32::MAX);
+    let _session = f.session(client, Role::Stream);
+    let refused =
+        repair_display_with(h, || panic!("touched while streaming"), || true).unwrap_err();
+    assert!(
+        refused.ends_with(" The driver can be set up once nothing runs."),
+        "{refused}"
+    );
 }

@@ -11,7 +11,7 @@ const { gameAccess, gameStep } = await server.ssrLoadModule('/src/components/ove
 const { knownDevices, newlyPaired } = await server.ssrLoadModule('/src/components/devices/paired.ts');
 const { applyFix, fixes } = await server.ssrLoadModule('/src/lib/host-fixes.svelte.ts');
 const { problems } = await server.ssrLoadModule('/src/lib/host-readiness.ts');
-const { toasts } = await server.ssrLoadModule('/src/lib/feedback.svelte.ts');
+const { dismiss, toasts } = await server.ssrLoadModule('/src/lib/feedback.svelte.ts');
 const { session } = await server.ssrLoadModule('/src/lib/session.svelte.ts');
 
 const source = (path) => readFileSync(new URL(`./src/${path}`, import.meta.url), 'utf8').replace(/\s+/g, ' ');
@@ -251,6 +251,40 @@ test('the driver fix asks setup once, waits for its result and says only what is
   assert.equal(refused.sent.length, 1);
   assert.match(refused.said, /was not set up/);
   assert.match(refused.said, /Phone is streaming from this PC\./);
+});
+
+test('the virtual display driver fix asks setup once and clears the warning when done', async () => {
+  while (toasts.length) dismiss(toasts[0].id);
+  const behind = { code: 'display_driver_not_updated', message: 'Run setup again.' };
+  const running = { status: true, repairing: true, works: false, last: null };
+  const ended = (last) => ({ status: true, repairing: false, works: !last?.error, last });
+  const fixing = { ...metadata, warnings: [behind], capture_status: { ...metadata.capture_status, displays: [{ name: 'D1' }] } };
+  const [check] = problems(fixing);
+  assert.deepEqual(check.fix, { kind: 'driver', driver: 'display', label: 'Repair' });
+  const realSetTimeout = globalThis.setTimeout;
+  const run = async (answers) => {
+    const { sent, restore } = serve(answers);
+    const count = toasts.length;
+    globalThis.setTimeout = (cb, ms, ...args) => realSetTimeout(cb, ms === 2000 ? 0 : ms, ...args);
+    try {
+      await applyFix(check);
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+      restore();
+    }
+    assert.equal(fixes.running, '');
+    return { sent, said: toasts.slice(count).map((toast) => JSON.stringify(toast)).join() };
+  };
+  const repair = ['/api/display-driver/repair', { status: true }, 202];
+  const done = await run([repair, ['/api/display-driver', running], ['/api/display-driver', ended({ at: 1, restart: false, error: null })], ['/api/metadata', { ...fixing, warnings: [] }]]);
+  assert.deepEqual(done.sent.map(([method, url]) => `${method} ${url}`), [
+    'POST /api/display-driver/repair', 'GET /api/display-driver', 'GET /api/display-driver', 'GET /api/metadata',
+  ]);
+  assert.equal(done.said, '');
+  const failed = await run([repair, ['/api/display-driver', ended({ at: 2, restart: false, error: 'pnputil failed' })], ['/api/metadata', fixing]]);
+  assert.match(failed.said, /The virtual display driver could not be set up: pnputil failed/);
+  const restart = await run([repair, ['/api/display-driver', ended({ at: 3, restart: true, error: null })], ['/api/metadata', fixing]]);
+  assert.match(restart.said, /The virtual display driver is set up\. Restart Windows to finish\./);
 });
 
 test('the wake fix applies the listed changes, waits for the host’s result and hands back the new status', async () => {

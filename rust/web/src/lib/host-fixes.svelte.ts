@@ -59,17 +59,25 @@ async function wake(changes: string[], previous: number | null): Promise<PowerSt
 }
 
 /**
- * Has setup set the gamepad driver up again and waits for how it went. The connection may drop
- * for a moment: the driver's devices come and go.
+ * Has setup set the gamepad or virtual display driver up again and waits for how it went. The
+ * connection may drop for a moment: the driver's devices come and go.
  */
-async function driver(): Promise<void> {
-  await api.gamepadDriver.repair();
+async function driver(which: 'gamepad' | 'display' = 'gamepad'): Promise<void> {
+  const endpoint = which === 'display' ? api.displayDriver : api.gamepadDriver;
+  await endpoint.repair();
   const started = Date.now();
   let status: GamepadDriverStatus | null = null;
   while (Date.now() - started < 180_000) {
     await wait(2000);
-    status = await marked(() => api.gamepadDriver.status()).catch(() => null);
+    status = await marked(() => endpoint.status()).catch(() => null);
     if (status && !status.repairing) break;
+  }
+  if (which === 'display') {
+    if (!status || status.repairing) notify('The virtual display driver is still being set up. Check again in a minute.', 'info');
+    else if (!status.last) notify('Rubylight restarted before it reported how the setup went. The checks on Home show it now.', 'info');
+    else if (status.last.error) notify(`The virtual display driver could not be set up: ${status.last.error}`, 'danger');
+    else if (status.last.restart) notify('The virtual display driver is set up. Restart Windows to finish.', 'warn');
+    return;
   }
   if (!status || status.repairing) notify('The gamepad driver is still being set up. Check again in a minute.', 'info');
   else if (!status.last) notify('Rubylight restarted before it reported how the setup went. The checks on Home show it now.', 'info');
@@ -92,7 +100,7 @@ export async function applyFix(check: Check, after?: (power: PowerStatus | null)
       return;
     }
     if (fix.kind === 'driver') {
-      await driver();
+      await driver(fix.driver);
     } else if (fix.kind === 'firewall') {
       // The rules are still there, only off: their names are how somebody undoes it.
       const names = (await api.allowThroughFirewall()).turned_off.join(', ');
@@ -105,7 +113,10 @@ export async function applyFix(check: Check, after?: (power: PowerStatus | null)
     await refreshMetadata().catch(() => {});
     after?.(null);
   } catch (error) {
-    failed(FAILED[fix.kind] ?? 'Changing the setting failed', error, 'danger');
+    const title = fix.kind === 'driver' && fix.driver === 'display'
+      ? 'The virtual display driver was not set up'
+      : FAILED[fix.kind] ?? 'Changing the setting failed';
+    failed(title, error, 'danger');
   } finally {
     fixes.running = '';
   }

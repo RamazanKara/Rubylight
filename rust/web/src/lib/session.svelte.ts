@@ -49,7 +49,7 @@ export function unreachable(error: unknown): boolean {
 }
 
 
-export async function checkSession() {
+export async function checkSession(options?: { stayOnSetup?: boolean }) {
   const current = watchSession();
   if (!current()) return;
   try {
@@ -69,7 +69,9 @@ export async function checkSession() {
     await api.auth.resume();
     if (!current()) return;
     session.state = 'signed-in';
-    if (PUBLIC.includes(route.path)) navigate('/', { replace: true });
+    if (PUBLIC.includes(route.path) && !(options?.stayOnSetup && route.path === '/setup')) {
+      navigate('/', { replace: true });
+    }
     refreshMetadata().catch(() => {});
     // A device waiting for a PIN shows at once, not on the shell's next poll.
     refreshPending().catch(() => {});

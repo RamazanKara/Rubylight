@@ -7,12 +7,14 @@
   import Panel from '../Panel.svelte';
   import StatusPill from '../StatusPill.svelte';
   import LoadState from '../LoadState.svelte';
+  import ReviewFix from '../overview/ReviewFix.svelte';
   import { api, type UpdatesState } from '../../lib/api';
   import { confirm, failed } from '../../lib/feedback.svelte';
   import { ago, marked, when } from '../../lib/format';
   import { link } from '../../lib/router.svelte';
   import { posixHost } from '../../lib/platform';
   import { refreshMetadata, session } from '../../lib/session.svelte';
+  import { driverRepairChecks, driverWarningSummary, isPlaying, updateButtonsMode } from './updates';
   import { localTime, reason } from './util';
 
   /** `settings`: update settings shown above the status. `betas`: Beta releases as saved, which changes the status. */
@@ -20,7 +22,7 @@
 
   let updates = $state<UpdatesState | null>(null);
   let loadError = $state('');
-  type Action = 'check' | 'install' | 'installNow' | 'cancel';
+  type Action = 'check' | 'install' | 'installNow' | 'installIdle' | 'cancel';
   /** The request in flight, so only its own button spins. */
   let acting = $state<Action | null>(null);
   let reconnecting = $state(false);
@@ -33,9 +35,12 @@
   const notes = $derived(latest?.body?.trim() ?? '');
   const available = $derived(updates?.update_available ?? false);
   const queued = $derived(['waiting', 'downloading', 'ready', 'installing'].includes(updates?.phase ?? ''));
+  const playing = $derived(isPlaying(updates, session.live));
+  const buttonsMode = $derived(updateButtonsMode(updates, session.live));
   /** The last install's outcome, unless the failure notice above already says it. */
   const lastInstall = $derived(queued || (updates?.phase === 'failed' && updates.last_install?.error === updates.error) ? null : updates?.last_install ?? null);
   const driversFailed = $derived(Boolean(lastInstall?.drivers_failed));
+  const driverRepairs = $derived(driverRepairChecks(lastInstall));
   const progress = $derived(Math.min(100, Math.floor(100 * (updates?.downloaded_bytes ?? 0) / (updates?.download_size || 1))));
 
   async function load() {
@@ -67,15 +72,23 @@
   async function act(action: Action) {
     if (acting) return;
     if (action === 'installNow' && !(await confirm({
-      title: 'Install now and end streams?',
+      title: 'Update now and end the game?',
       message: 'Streams end and games started from a device close, so save your game first. Rubylight restarts after installing.',
-      confirm: 'Install now',
+      confirm: 'Update now and end the game',
       danger: true,
     }))) return;
     acting = action;
-    try { await api.updates[action](); await load(); }
-    catch (error) { failed('Update request failed', error); }
-    finally { acting = null; }
+    try {
+      if (action === 'installIdle') await api.updates.installNow({ ifIdle: true });
+      else if (action === 'installNow') await api.updates.installNow();
+      else await api.updates[action]();
+      await load();
+    } catch (error) {
+      failed('Update request failed', error);
+      await load();
+    } finally {
+      acting = null;
+    }
   }
   let shown = untrack(() => betas);
   $effect(() => {
@@ -117,11 +130,11 @@
       {#if updates.check_failed}<p class="notice warn" role="alert">The last check failed. Check that this PC can reach GitHub.{updates.check_error ? ` (${updates.check_error})` : ''}{updates.next_check_at != null ? ' Rubylight tries again automatically.' : ''}</p>{/if}
       {#if loadError}<div class="notice warn" role="alert"><FailureText title="Could not refresh update status." detail={loadError} /></div>{/if}
       {#if (updates.phase === 'waiting' || updates.phase === 'ready') && updates.now && updates.waiting_for}
-        <p class="notice" role="status">{updates.queued_version} installs when that stream ends: {updates.waiting_for} Install now doesn’t wait and ends it.</p>
+        <p class="notice" role="status">{updates.queued_version} installs when that stream ends: {updates.waiting_for} Update now and end the game doesn’t wait.</p>
       {:else if (updates.phase === 'waiting' || updates.phase === 'ready') && updates.now}
         <p class="notice" role="status">Installing {updates.queued_version} now…</p>
       {:else if updates.phase === 'waiting' || updates.phase === 'ready'}
-        <p class="notice" role="status">{updates.queued_version} is queued. Waiting for the PC to be idle. Disconnect devices and close the running app to continue, or choose Install now.</p>
+        <p class="notice" role="status">{updates.queued_version} is queued. Waiting until nobody is playing, or choose Update now and end the game.</p>
       {:else if updates.phase === 'downloading'}
         <p class="notice" role="status">Downloading {updates.queued_version}: {progress}%</p>
         <progress max="100" value={progress} aria-label="Update download">{progress}%</progress>
@@ -131,8 +144,16 @@
         <div class="notice warn" role="alert"><FailureText title="The update failed." detail={updates.error ?? undefined} /></div>
       {/if}
       {#if lastInstall}
-        <div class:warn={lastInstall.phase !== 'installed' || driversFailed} class="notice" role="status">
-          {#if lastInstall.phase === 'installed' && driversFailed}Rubylight {lastInstall.version} is installed, but a driver is not set up for it. Run the installer of this version from the release page on this PC.
+        <div class:warn={lastInstall.phase !== 'installed' || driversFailed} class="notice driver-notice" role="status">
+          {#if lastInstall.phase === 'installed' && driversFailed}
+            <p>{driverWarningSummary(lastInstall)}</p>
+            {#if driverRepairs.length}
+              <div class="row">
+                {#each driverRepairs as repairCheck (repairCheck.id)}
+                  <ReviewFix check={repairCheck} primary onfixed={() => void load()} onrecheck={() => void load()} />
+                {/each}
+              </div>
+            {/if}
           {:else if lastInstall.phase === 'installed'}Installed {lastInstall.version} successfully.
           {:else if lastInstall.error}<FailureText title="The update failed." detail={lastInstall.error} />
           {:else}The last update did not report that it finished. If Installed above still shows the old version, install it again.{/if}
@@ -147,16 +168,27 @@
       {:else if available && !updates.install_supported}
         <p class="notice">This copy of Rubylight can’t update itself. Download the new version from the release page.</p>
       {/if}
-      <div class="row">
-        <Button icon="refresh" busy={acting === 'check' || updates.checking} disabled={queued || acting !== null} onclick={() => act('check')}>Check now</Button>
-        {#if queued && updates.phase !== 'installing'}
-          {#if !updates.now || updates.waiting_for}<Button variant="danger" busy={acting === 'installNow'} disabled={acting !== null} onclick={() => act('installNow')}>Install now</Button>{/if}
-          <Button busy={acting === 'cancel'} disabled={acting !== null} onclick={() => act('cancel')}>Cancel update</Button>
-        {:else if available && updates.install_supported && !queued}
-          <Button variant="primary" busy={acting === 'install'} disabled={acting !== null} onclick={() => act('install')}>Install when idle</Button>
-          <Button variant="danger" busy={acting === 'installNow'} disabled={acting !== null} onclick={() => act('installNow')}>Install now</Button>
+      <div class="actions-block">
+        <div class="row">
+          {#if buttonsMode === 'queued' && updates.phase !== 'installing'}
+            {#if !updates.now || updates.waiting_for}
+              <Button variant={playing ? 'secondary' : 'primary'} busy={acting === 'installNow' || acting === 'installIdle'} disabled={acting !== null} onclick={() => act(playing ? 'installNow' : 'installIdle')}>
+                {playing ? 'Update now and end the game' : 'Update now'}
+              </Button>
+            {/if}
+            <Button busy={acting === 'cancel'} disabled={acting !== null} onclick={() => act('cancel')}>Cancel update</Button>
+          {:else if buttonsMode === 'idle'}
+            <Button variant="primary" busy={acting === 'installIdle'} disabled={acting !== null} onclick={() => act('installIdle')}>Update now</Button>
+          {:else if buttonsMode === 'playing'}
+            <Button variant="primary" busy={acting === 'install'} disabled={acting !== null} onclick={() => act('install')}>Update when nobody plays</Button>
+            <Button busy={acting === 'installNow'} disabled={acting !== null} onclick={() => act('installNow')}>Update now and end the game</Button>
+          {/if}
+          <Button icon="refresh" busy={acting === 'check' || updates.checking} disabled={queued || acting !== null} onclick={() => act('check')}>Check now</Button>
+          {#if latest}<a class="release" href={latest.html_url} target="_blank" rel="noreferrer">Release page<Icon name="external" size={14} /></a>{/if}
+        </div>
+        {#if buttonsMode === 'idle'}
+          <p class="idle-note">Nobody is playing. Takes about 15 seconds.</p>
         {/if}
-        {#if latest}<a class="release" href={latest.html_url} target="_blank" rel="noreferrer">Release page<Icon name="external" size={14} /></a>{/if}
       </div>
       <Disclosure variant="inline" title="Schedule and release notes">
         <div class="links">
@@ -168,7 +200,7 @@
           <dt>Automatic installation</dt><dd>{!updates.install_supported ? posixHost ? 'Unavailable — requires a release package' : 'Unavailable — requires the Windows service' : updates.update_check_interval <= 0 ? 'Off — automatic update checks are disabled' : updates.auto_update ? 'On — installs when idle' : 'Off — notify me first'}</dd>
         </dl>
         <Disclosure variant="inline" title="How installing works">
-          <p class="about"><strong>Install when idle</strong> waits for streams, pending connections and running apps to stop, then installs after one minute of idle time. <strong>Install now</strong> installs right away: the stream ends, games started from a device close, and you can connect again once Rubylight has restarted. Settings and paired devices stay in place.</p>
+          <p class="about"><strong>Update when nobody plays</strong> waits for streams, pending connections and running apps to stop, then installs after one minute of idle time. <strong>Update now</strong> installs right away and restarts Rubylight. Settings and paired devices stay in place.</p>
         </Disclosure>
         {#if latest && notes}<Disclosure variant="inline" title="Release notes for {latest.name || latest.tag_name}"><pre class="notes">{notes}</pre></Disclosure>{/if}
         </div>
@@ -182,6 +214,22 @@
   .settings {
     margin: calc(-1 * var(--inset)) calc(-1 * var(--inset)) var(--inset);
     border-bottom: 1px solid var(--line);
+  }
+  .actions-block {
+    display: grid;
+    gap: var(--space-2);
+  }
+  .idle-note {
+    margin: 0;
+    color: var(--muted);
+    font-size: var(--text-xs);
+  }
+  .driver-notice {
+    display: grid;
+    gap: var(--space-3);
+  }
+  .driver-notice p {
+    margin: 0;
   }
   .links {
     display: grid;

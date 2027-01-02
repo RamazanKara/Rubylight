@@ -622,9 +622,10 @@ mod tests {
 
     #[test]
     fn docs_hooks_examples_parse_and_match_real_events() {
-        let doc = include_str!("../../../../docs/hooks.md");
+        // A checkout on Windows may have put CRLF at the line ends.
+        let doc = include_str!("../../../../docs/hooks.md").replace("\r\n", "\n");
         let mut blocks = Vec::new();
-        let mut rest = doc;
+        let mut rest = doc.as_str();
         while let Some(start) = rest.find("```json\n") {
             let after = &rest[start + 8..];
             let end = after.find("\n```").expect("unclosed json block");

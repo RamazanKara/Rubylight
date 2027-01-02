@@ -3,7 +3,7 @@
 use butterpollo_stream::state::Shared;
 use serde_json::{Value, json};
 
-pub(super) fn handle(h: &Shared, method: &str, path: &str) -> anyhow::Result<Value> {
+pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Result<Value> {
     Ok(match (method, path) {
         ("GET", "/api/updates") => butterpollo_stream::updater::status(h),
         ("POST", "/api/updates/install") => {
@@ -11,7 +11,11 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str) -> anyhow::Result<Val
             json!({"status":true})
         }
         ("POST", "/api/updates/install_now") => {
-            butterpollo_stream::updater::queue(h, false, true, None)?;
+            if data.get("if_idle").and_then(Value::as_bool) == Some(true) {
+                butterpollo_stream::updater::queue_if_idle(h)?;
+            } else {
+                butterpollo_stream::updater::queue(h, false, true, None)?;
+            }
             json!({"status":true})
         }
         ("POST", "/api/updates/cancel") => {

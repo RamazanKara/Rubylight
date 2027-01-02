@@ -59,6 +59,8 @@ pub mod feature {
     pub const NATIVE_RESUME: &str = "connection.native.resume.v1";
     /// Native Play accepts extended-primary and isolated virtual display modes.
     pub const NATIVE_EXTENDED_DISPLAYS: &str = "connection.native.extended_displays.v1";
+    /// Native Play accepts virtual display render scaling (`render_scale_percent`) beside DPI.
+    pub const NATIVE_RENDER_SCALE: &str = "connection.native.render_scale.v1";
     pub const LIBRARY: &str = "library";
     /// [`crate::library::Game::update`] is filled in where a store's files say it, and
     /// `POST /library/update` asks the store to update a game without starting a stream.

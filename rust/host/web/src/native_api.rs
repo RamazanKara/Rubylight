@@ -693,6 +693,7 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
                     feature::NATIVE_CONNECTION,
                     feature::NATIVE_RESUME,
                     feature::NATIVE_EXTENDED_DISPLAYS,
+                    feature::NATIVE_RENDER_SCALE,
                 ])
                 .into_iter()
                 .flatten(),

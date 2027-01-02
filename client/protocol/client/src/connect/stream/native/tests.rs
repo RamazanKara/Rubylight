@@ -619,3 +619,73 @@ fn extended_display_modes_need_both_sides_and_fall_back_on_older_host() {
         Some(DISPLAY)
     );
 }
+
+#[test]
+fn virtual_display_render_scale_needs_both_sides_and_keeps_dpi_separate() {
+    let (_, mut listing, pc) = paired_listing();
+    let caps = HostCapabilities::from_server_info_xml(
+        "<root><PairStatus>1</PairStatus><RustHostVersion>9.0.0</RustHostVersion><VirtualDisplayCapable>1</VirtualDisplayCapable><VirtualDisplayDriverReady>1</VirtualDisplayDriverReady></root>",
+    )
+    .unwrap();
+    let offer = Offer {
+        formats: VIDEO_FORMAT_H264,
+        server_formats: SCM_H264,
+        bitrate_kbps: 10_000,
+        ..Default::default()
+    };
+    let req = LaunchRequest {
+        host_display: HostDisplay::Extended,
+        virtual_display: true,
+        virtual_display_scale: 150,
+        virtual_display_dpi: 175,
+        ..Default::default()
+    };
+    // Older host listing (without NATIVE_RENDER_SCALE) keeps the classic Moonlight road.
+    assert_eq!(
+        needs_classic(&req, &caps, Some(&listing), offer),
+        Some(DISPLAY)
+    );
+    super::launch(&pc, &req, &caps, Some(&listing), offer, classic)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        fallback_notice(Some(classic_road(&req.ri_key))),
+        Some(DISPLAY.road)
+    );
+
+    // Newer host advertising NATIVE_RENDER_SCALE sends render_scale_percent beside scale_percent.
+    listing
+        .capabilities
+        .features
+        .push(rubylight_native_api::feature::NATIVE_RENDER_SCALE.into());
+    assert_eq!(needs_classic(&req, &caps, Some(&listing), offer), None);
+    let built = build(&req, &caps, offer).unwrap();
+    assert!(matches!(
+        built.plan.pictures[0].source,
+        PictureSource::Display {
+            display: Some(Display::Extended),
+            scale_percent: Some(175),
+            render_scale_percent: Some(150),
+            ..
+        }
+    ));
+
+    // Default 100% scale omits render_scale_percent on the wire.
+    let unscaled = build(
+        &LaunchRequest {
+            virtual_display_scale: 100,
+            ..req
+        },
+        &caps,
+        offer,
+    )
+    .unwrap();
+    assert!(matches!(
+        unscaled.plan.pictures[0].source,
+        PictureSource::Display {
+            scale_percent: Some(175),
+            render_scale_percent: None,
+            ..
+        }
+    ));
+}

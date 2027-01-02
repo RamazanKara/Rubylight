@@ -82,7 +82,10 @@ fn needs_classic(
             | HostDisplay::ExtendedIsolated
     ) && !listing
         .is_some_and(|l| l.has_feature(rubylight_native_api::feature::NATIVE_EXTENDED_DISPLAYS)))
-        || (req.wants_virtual_display(caps) && req.virtual_display_scale != 100)
+        || (req.wants_virtual_display(caps)
+            && req.virtual_display_scale != 100
+            && !listing
+                .is_some_and(|l| l.has_feature(rubylight_native_api::feature::NATIVE_RENDER_SCALE)))
     {
         return Some(DISPLAY);
     }
@@ -154,6 +157,12 @@ fn picture(req: &LaunchRequest, caps: &HostCapabilities, o: Offer) -> Option<Pic
         display,
         scale_percent: if req.virtual_display_dpi != 0 {
             Some(req.virtual_display_dpi.try_into().ok()?)
+        } else {
+            None
+        },
+        render_scale_percent: if req.wants_virtual_display(caps) && req.virtual_display_scale != 100
+        {
+            Some(req.virtual_display_scale.try_into().ok()?)
         } else {
             None
         },

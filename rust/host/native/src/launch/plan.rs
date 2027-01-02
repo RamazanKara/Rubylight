@@ -218,6 +218,7 @@ pub(super) fn prepare(
             monitor,
             display,
             scale_percent,
+            render_scale_percent,
         } = &p.source
         else {
             unreachable!()
@@ -237,8 +238,10 @@ pub(super) fn prepare(
                 })
             }),
             scale: scale_percent.map(|percent| DisplayScale::parse(percent.to_string())),
+            render_scale: render_scale_percent.map(i64::from),
             ..Default::default()
         };
+        r.scale_factor = render_scale_percent.map(|percent| percent.to_string());
         r.mode = Some(format!(
             "{}x{}x{}.{:03}",
             p.width,
@@ -337,6 +340,7 @@ mod tests {
                             monitor: None,
                             display: Some(display),
                             scale_percent: None,
+                            render_scale_percent: None,
                         },
                         width: 1280,
                         height: 720,
@@ -365,5 +369,61 @@ mod tests {
                 Some(Ok(HostDisplay::Virtual(expected)))
             );
         }
+    }
+
+    #[test]
+    fn virtual_display_render_scale_sets_render_scale_beside_dpi() {
+        let hello = sample_hello();
+        let source = PictureSource::Display {
+            monitor: None,
+            display: Some(Display::Extended),
+            scale_percent: Some(175),
+            render_scale_percent: Some(150),
+        };
+        let wire = serde_json::to_string(&source).unwrap();
+        assert!(wire.contains("\"scale_percent\":175"));
+        assert!(wire.contains("\"render_scale_percent\":150"));
+        assert_eq!(
+            serde_json::from_str::<PictureSource>(&wire).unwrap(),
+            source
+        );
+
+        let unscaled = serde_json::to_string(&PictureSource::default()).unwrap();
+        assert!(!unscaled.contains("render_scale_percent"));
+
+        let launch = Launch {
+            app_id: 1,
+            plan: Plan {
+                pictures: vec![Picture {
+                    id: 1,
+                    source,
+                    width: 1280,
+                    height: 720,
+                    rate_millihz: 60_000,
+                    bitrate_kbps: 10_000,
+                    codec: codec::H264,
+                    bits: 8,
+                    chroma: chroma::YUV420,
+                    ..Default::default()
+                }],
+                sounds: vec![Sound {
+                    id: 2,
+                    source: SoundSource::Mix,
+                    codec: audio_ext::CODEC_OPUS,
+                    channels: 2,
+                    packet_ms: 5,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let (request, _) = prepare(&hello, &launch).ok().unwrap();
+        assert_eq!(request.display.render_scale, Some(150));
+        assert_eq!(request.scale_factor.as_deref(), Some("150"));
+        assert_eq!(
+            request.display.scale,
+            Some(DisplayScale::parse("175".into()))
+        );
     }
 }

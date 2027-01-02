@@ -138,6 +138,8 @@ pub enum PictureSource {
         display: Option<Display>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         scale_percent: Option<u16>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        render_scale_percent: Option<u16>,
     },
     #[serde(other)]
     Unknown,
@@ -149,6 +151,7 @@ impl Default for PictureSource {
             monitor: None,
             display: None,
             scale_percent: None,
+            render_scale_percent: None,
         }
     }
 }

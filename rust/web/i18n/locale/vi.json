@@ -7390,5 +7390,14 @@
 "“{streamPreset}” is not a stream preset, so the host ignores it. Choose one.": "“{streamPreset}” không phải là một cấu hình stream sẵn nên PC bỏ qua. Hãy chọn một mục.",
 "“{text}” is not a time of day. Enter one as HH:MM on the 24-hour clock, for example 03:00.": "“{text}” không phải là giờ trong ngày. Hãy nhập theo dạng HH:MM, đồng hồ 24 giờ, ví dụ 03:00.",
 "−100 to 100 (0 is neutral).": "−100 đến 100 (0 là trung tính).",
-"≤ {fps} fps": "≤ {fps} FPS"
+"≤ {fps} fps": "≤ {fps} FPS",
+"Play over the internet could not reach the address directory": "Chơi qua internet không thể kết nối tới danh bạ địa chỉ",
+"The PC could not publish its address for Play over the internet, usually because the router or firewall blocks outgoing UDP traffic.": "PC không thể công bố địa chỉ cho tính năng Chơi qua internet, thường do bộ định tuyến hoặc tường lửa chặn lưu lượng UDP đi ra.",
+"Check that your router and firewall allow outgoing UDP traffic, or use Tailscale in Settings, Network on the PC.": "Kiểm tra xem bộ định tuyến và tường lửa có cho phép lưu lượng UDP đi ra không, hoặc dùng Tailscale trong Cài đặt, Mạng trên PC.",
+"Gamescope is not installed": "Chưa cài đặt Gamescope",
+"The game is set to run in a private Gamescope display, but Rubylight could not find Gamescope on this PC.": "Trò chơi được đặt chạy trên màn hình Gamescope riêng, nhưng Rubylight không tìm thấy Gamescope trên PC này.",
+"Install Gamescope with your distribution's package manager, or turn off Run in a private Gamescope display on the game's page.": "Cài đặt Gamescope bằng trình quản lý gói của bản phân phối, hoặc tắt “Chạy trong màn hình Gamescope riêng” trên trang của trò chơi.",
+"This Windows has no driver for the chosen Xbox controller": "Windows này không có trình điều khiển cho tay cầm Xbox đã chọn",
+"The chosen Xbox One or Xbox Series virtual controller needs a Windows driver that Windows Server does not include, so games cannot see the controller.": "Tay cầm ảo Xbox One hoặc Xbox Series đã chọn cần một trình điều khiển Windows không có trên Windows Server nên trò chơi không thấy tay cầm.",
+"Choose Automatic or Xbox 360 (works without focus) under Virtual controller type in Settings, Sound & controls on the PC.": "Chọn “Tự động” hoặc “Xbox 360 (hoạt động không cần tiêu điểm)” trong mục “Loại tay cầm ảo” tại Cài đặt, Âm thanh & điều khiển trên PC."
 }

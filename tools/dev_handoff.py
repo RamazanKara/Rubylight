@@ -215,6 +215,8 @@ MACOS_CHECKS = ('macos-desktop', 'macos-universal', 'ios-device', 'ios-simulator
 MACOS_PATHS = (
     'client/protocol/**',
     'client/design/sounds/**',
+    'client/design/tokens.json',
+    'client/site/assets/nightjar.svg',
     'client/plugins/**',
     'client/app/src/main/res/font/plugin_*',
     'client/app/src/main/assets/PluginFonts-OFL.txt',
@@ -247,6 +249,8 @@ MACOS_PATHS = (
 IOS_PATHS = (
     'client/protocol/**',
     'client/design/sounds/**',
+    'client/design/tokens.json',
+    'client/site/assets/nightjar.svg',
     'client/plugins/**',
     'client/app/src/main/res/font/plugin_*',
     'client/app/src/main/assets/PluginFonts-OFL.txt',

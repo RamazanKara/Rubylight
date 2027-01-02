@@ -14,7 +14,7 @@ pub(super) fn extract(archive: &Path, asset: &str, into: &Path) -> Result<Vec<St
     let mut taken = Vec::new();
     for index in 0..zip.len() {
         let mut entry = zip.by_index(index)?;
-        let name = entry.name().to_owned();
+        let name = entry.name()?.into_owned();
         if entry.is_dir() || name.contains(['/', '\\']) || !pins::wanted(&name) {
             continue;
         }

@@ -22,6 +22,7 @@ export const LAUNCHER_NAMES: Record<Launcher, string> = {
   microsoft: 'Microsoft Store and Xbox',
   local: 'Game folders',
   rom: 'ROM folders',
+  emulator: 'Emulators',
   playnite: 'Playnite',
 };
 const isLauncher = (key: unknown): key is Launcher => typeof key === 'string' && Object.hasOwn(LAUNCHER_NAMES, key);

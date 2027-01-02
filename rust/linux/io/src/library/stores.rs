@@ -73,7 +73,7 @@ pub(super) fn plain(name: &str) -> bool {
 pub(super) fn open_readonly_db(file: &Path, label: &str) -> Result<Connection> {
     let meta = std::fs::symlink_metadata(file)?;
     ensure!(meta.is_file() && meta.len() <= 256 * 1024 * 1024, "{label}");
-    let db = Connection::open_with_flags(
+    let mut db = Connection::open_with_flags(
         file,
         OpenFlags::SQLITE_OPEN_READ_ONLY
             | OpenFlags::SQLITE_OPEN_NO_MUTEX
@@ -83,7 +83,7 @@ pub(super) fn open_readonly_db(file: &Path, label: &str) -> Result<Connection> {
     db.set_limit(Limit::SQLITE_LIMIT_LENGTH, 16 * 1024 * 1024)?;
     db.pragma_update(None, "trusted_schema", false)?;
     let until = Instant::now() + Duration::from_secs(3);
-    db.progress_handler(50_000, Some(move || Instant::now() >= until));
+    db.progress_handler(50_000, Some(move || Instant::now() >= until))?;
     Ok(db)
 }
 

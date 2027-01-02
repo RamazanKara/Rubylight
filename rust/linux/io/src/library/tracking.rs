@@ -25,6 +25,8 @@ impl Marker {
             let title = text("launcher-name").unwrap_or(&app.name).trim();
             return (!title.is_empty()).then(|| Self::Lutris(title.to_owned()));
         }
+        // The Mac host shares this file and has no Flatpak.
+        #[cfg(target_os = "linux")]
         if let Some(Launch::Program { program, arguments }) = action
             && let Some(name) = program.rsplit('/').next()
             && name == "flatpak"
@@ -57,6 +59,7 @@ impl Marker {
         if environment(pid).is_some_and(|raw| self.identifies(&raw)) {
             return true;
         }
+        #[cfg(target_os = "linux")]
         if let Self::Flatpak(app_id) = self
             && let Ok(bytes) = super::bytes(
                 std::path::Path::new(&format!("/proc/{pid}/root/.flatpak-info")),
@@ -97,11 +100,14 @@ fn only_the_requested_game_matches_the_store_environment() {
     let game = Marker::Lutris("Test".to_owned());
     assert!(!game.identifies(b"GAME_NAME=Test\0"));
     assert!(game.identifies(b"LUTRIS_GAME_UUID=a\0GAME_NAME=Test\0"));
-    let flatpak_action = Launch::Program {
-        program: "/usr/bin/flatpak".into(),
-        arguments: "run --branch=stable org.example.RetroGame".into(),
-    };
-    let flatpak = Marker::of(&app, Some(&flatpak_action)).unwrap();
-    assert!(flatpak.identifies(b"FLATPAK_ID=org.example.RetroGame\0"));
-    assert!(!flatpak.identifies(b"FLATPAK_ID=org.example.OtherGame\0"));
+    #[cfg(target_os = "linux")]
+    {
+        let flatpak_action = Launch::Program {
+            program: "/usr/bin/flatpak".into(),
+            arguments: "run --branch=stable org.example.RetroGame".into(),
+        };
+        let flatpak = Marker::of(&app, Some(&flatpak_action)).unwrap();
+        assert!(flatpak.identifies(b"FLATPAK_ID=org.example.RetroGame\0"));
+        assert!(!flatpak.identifies(b"FLATPAK_ID=org.example.OtherGame\0"));
+    }
 }

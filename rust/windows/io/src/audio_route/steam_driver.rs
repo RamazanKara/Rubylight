@@ -3,22 +3,34 @@
 use super::{
     ACTIVE, PLAYBACK_SETUP,
     journal::{self, pending},
-    policy::{Endpoint, Policy, all_endpoints, defaults, disabled_endpoints, endpoints},
+    policy::{
+        Endpoint, Policy, all_endpoints, defaults, defaults_for, disabled_endpoints, endpoints,
+        endpoints_for,
+    },
     snapshot::{PreDisplayDefaults, desired_capture_only, prefer_pre_display, snapshot_defaults},
 };
 use anyhow::{Context, Result, ensure};
 use butterpollo_config::config::Config;
+use butterpollo_session::workstation::supervisor::{
+    SOUND_SETTLE_MAX, SOUND_SETTLE_POLL, SOUND_STILL, SoundSettle, wait_until_sound_still,
+};
 use std::{
     path::{Path, PathBuf},
-    sync::Mutex,
-    time::Duration,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant, SystemTime},
 };
 use windows::{
-    Win32::Devices::DeviceAndDriverInstallation::{
-        DICD_GENERATE_ID, DIF_REGISTERDEVICE, DIF_REMOVE, DIIRFLAG_FORCE_INF, DiInstallDriverW,
-        GUID_DEVCLASS_MEDIA, HDEVINFO, SP_DEVINFO_DATA, SPDRP_HARDWAREID,
-        SetupDiCallClassInstaller, SetupDiCreateDeviceInfoList, SetupDiCreateDeviceInfoW,
-        SetupDiDestroyDeviceInfoList, SetupDiSetDeviceRegistryPropertyW,
+    Win32::{
+        Devices::DeviceAndDriverInstallation::{
+            DICD_GENERATE_ID, DIF_REGISTERDEVICE, DIF_REMOVE, DIIRFLAG_FORCE_INF, DiInstallDriverW,
+            GUID_DEVCLASS_MEDIA, HDEVINFO, SP_DEVINFO_DATA, SPDRP_HARDWAREID,
+            SetupDiCallClassInstaller, SetupDiCreateDeviceInfoList, SetupDiCreateDeviceInfoW,
+            SetupDiDestroyDeviceInfoList, SetupDiSetDeviceRegistryPropertyW,
+        },
+        Media::Audio::{eCapture, eRender},
     },
     core::PCWSTR,
 };
@@ -417,6 +429,157 @@ pub fn warm_steam_speakers(config: &Config, directory: &Path) {
     if let Err(error) = steam_speakers_without_active(directory, config, None, available) {
         tracing::warn!(error = %format!("{error:#}"), "Steam Streaming Speakers warm-up failed");
     }
+}
+
+/// Snapshot of Windows audio endpoints, default roles, and topology/default
+/// notification count used to detect when the PC's sound has stopped stirring.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct SoundSnapshot {
+    pub(super) events: u64,
+    pub(super) render_endpoints: Vec<String>,
+    pub(super) render_defaults: [Option<String>; 3],
+    pub(super) capture_endpoints: Vec<String>,
+    pub(super) capture_defaults: [Option<String>; 3],
+}
+
+fn sorted_ids(list: &[Endpoint]) -> Vec<String> {
+    let mut ids: Vec<String> = list.iter().map(|e| e.id.to_ascii_lowercase()).collect();
+    ids.sort();
+    ids
+}
+
+fn normalize_defaults(roles: [Option<String>; 3]) -> [Option<String>; 3] {
+    roles.map(|id| id.map(|s| s.to_ascii_lowercase()))
+}
+
+pub(super) fn steam_install_running(directory: &Path) -> bool {
+    matches!(
+        &*STEAM_INSTALL.lock().unwrap(),
+        Some(SteamInstall::Installing { directory: running, .. }) if running == directory
+    )
+}
+
+/// Returns `true` while a Steam speakers install is still in its post-install
+/// settling window (`install_until`). Once the deadline has elapsed, replays
+/// the install restore immediately so any moved default goes back and the
+/// background watcher disarms before a second desktop check begins.
+pub(super) fn install_settling_with(
+    directory: &Path,
+    now: SystemTime,
+    is_pending: impl FnOnce(&Path) -> bool,
+    read_pending: impl Fn(&Path) -> Option<journal::Journal>,
+    flush_restore: impl FnOnce(&Path),
+) -> bool {
+    if !is_pending(directory) {
+        return false;
+    }
+    let Some(end) = read_pending(directory).and_then(|j| j.install_until) else {
+        return false;
+    };
+    if now < end {
+        return true;
+    }
+    flush_restore(directory);
+    read_pending(directory)
+        .and_then(|j| j.install_until)
+        .is_some_and(|still_end| now < still_end)
+}
+
+fn sample_sound_state(directory: &Path, events: &AtomicU64) -> Option<SoundSnapshot> {
+    if steam_install_running(directory) {
+        return None;
+    }
+    if install_settling_with(
+        directory,
+        SystemTime::now(),
+        |dir| super::watch::playback_pending(dir, &ACTIVE),
+        pending,
+        |dir| {
+            restore_install(dir, replay_install);
+            if !super::has_pending_playback(dir) {
+                super::watch::notify_restore_resolved();
+            }
+        },
+    ) {
+        return None;
+    }
+    let before = events.load(Ordering::Acquire);
+    let render_endpoints = sorted_ids(&endpoints_for(eRender).ok()?);
+    let render_defaults = normalize_defaults(defaults_for(eRender).ok()?);
+    let capture_endpoints = sorted_ids(&endpoints_for(eCapture).ok()?);
+    let capture_defaults = normalize_defaults(defaults_for(eCapture).ok()?);
+    let after = events.load(Ordering::Acquire);
+    if after != before {
+        return None;
+    }
+    Some(SoundSnapshot {
+        events: after,
+        render_endpoints,
+        render_defaults,
+        capture_endpoints,
+        capture_defaults,
+    })
+}
+
+/// Ensures Steam Streaming Speakers are installed (when allowed and idle,
+/// without leaving defaults changed) and waits for devices and default roles
+/// to stay still for ~3 s (at most 20 s total) before a second desktop check
+/// asks Windows for the user's password.
+pub fn prepare_workstation_speakers(
+    config: &Config,
+    directory: &Path,
+    live: impl Fn() -> bool,
+) -> SoundSettle {
+    let started = Instant::now();
+    if !live() {
+        return SoundSettle::Stopped;
+    }
+    let Ok(_com) = crate::os_helpers::ComGuard::new() else {
+        tracing::warn!("Steam Streaming Speakers prepare could not initialize COM");
+        return SoundSettle::TimedOut;
+    };
+    if config.boolean("install_steam_audio_drivers", true)
+        && idle()
+        && let Ok(available) = endpoints()
+        && !available.iter().any(|endpoint| endpoint.virtual_sink)
+        && !has_disabled_virtual_sink(&disabled_endpoints().unwrap_or_default())
+        && steam_inf().is_some()
+        && let Err(error) = steam_speakers_without_active(directory, config, None, available)
+    {
+        tracing::warn!(
+            error = %format!("{error:#}"),
+            "Steam Streaming Speakers preparation before second desktop check failed"
+        );
+    }
+    let events = Arc::new(AtomicU64::new(0));
+    let topology = Arc::clone(&events);
+    let defaults_wake = Arc::clone(&events);
+    let _watch = super::notify::EndpointWatch::diagnostic(
+        Arc::new(move || {
+            topology.fetch_add(1, Ordering::AcqRel);
+        }),
+        Arc::new(move || {
+            defaults_wake.fetch_add(1, Ordering::AcqRel);
+        }),
+        super::notify::PropertyWake::observe(|_, _| {}),
+    )
+    .ok();
+    let outcome = wait_until_sound_still(
+        started,
+        SOUND_STILL,
+        SOUND_SETTLE_MAX,
+        SOUND_SETTLE_POLL,
+        Instant::now,
+        std::thread::sleep,
+        live,
+        || sample_sound_state(directory, &events),
+    );
+    tracing::info!(
+        ?outcome,
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        "PC sound settle before second desktop check finished"
+    );
+    outcome
 }
 
 /// Avoid even probing the driver during a stream. The claim checks again

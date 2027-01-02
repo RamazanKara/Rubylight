@@ -1280,3 +1280,75 @@ fn failed_install_samples_under_setup_and_stops_waiting_before_replay() -> Resul
     )?;
     Ok(())
 }
+
+#[test]
+fn install_settling_waits_for_install_until_flushes_when_due_and_ignores_unrelated_journals() {
+    let dir = tempfile::tempdir().unwrap();
+    let now = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(100);
+
+    // No pending playback journal -> not settling.
+    assert!(!install_settling_with(
+        dir.path(),
+        now,
+        |_| false,
+        |_| panic!("should not read when not pending"),
+        |_| panic!("should not flush when not pending"),
+    ));
+
+    // Unrelated pending journal (e.g. powered-off HDMI TV with install_until: None) -> not settling.
+    assert!(!install_settling_with(
+        dir.path(),
+        now,
+        |_| true,
+        |_| Some(Journal {
+            applied: "steam".into(),
+            install_until: None,
+            ..Journal::default()
+        }),
+        |_| panic!("must not flush unrelated journal"),
+    ));
+
+    // Active install_until in the future -> settling, no premature flush.
+    assert!(install_settling_with(
+        dir.path(),
+        now,
+        |_| true,
+        |_| Some(Journal {
+            install_until: Some(now + Duration::from_secs(3)),
+            ..Journal::default()
+        }),
+        |_| panic!("must not flush before install_until expires"),
+    ));
+
+    // Expired install_until -> flushes once and clears settling.
+    let flushed = std::cell::Cell::new(false);
+    assert!(!install_settling_with(
+        dir.path(),
+        now,
+        |_| true,
+        |_| {
+            if flushed.get() {
+                None
+            } else {
+                Some(Journal {
+                    install_until: Some(now - Duration::from_secs(1)),
+                    ..Journal::default()
+                })
+            }
+        },
+        |_| flushed.set(true),
+    ));
+    assert!(flushed.get());
+
+    // Active STEAM_INSTALL marks the directory as running until cleared.
+    let _fixture = install_fixture();
+    assert!(!steam_install_running(dir.path()));
+    *STEAM_INSTALL.lock().unwrap() = Some(SteamInstall::Installing {
+        directory: dir.path().to_path_buf(),
+        before: Default::default(),
+        inf: None,
+    });
+    assert!(steam_install_running(dir.path()));
+    *STEAM_INSTALL.lock().unwrap() = None;
+    assert!(!steam_install_running(dir.path()));
+}

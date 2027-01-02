@@ -2020,3 +2020,86 @@ fn a_refusal_reads_back_only_the_exact_text_it_writes() {
         );
     }
 }
+
+#[test]
+fn sound_settle_waits_for_three_still_seconds_after_install_and_caps_at_twenty() {
+    use std::cell::Cell;
+    use std::time::{Duration, Instant};
+
+    fn run(
+        initial_elapsed: Duration,
+        live_until: Duration,
+        mut sample: impl FnMut(Duration) -> Option<u32>,
+    ) -> (SoundSettle, Duration) {
+        let origin = Instant::now();
+        let clock = Cell::new(origin + initial_elapsed);
+        let outcome = wait_until_sound_still(
+            origin,
+            SOUND_STILL,
+            SOUND_SETTLE_MAX,
+            SOUND_SETTLE_POLL,
+            || clock.get(),
+            |step| clock.set(clock.get() + step),
+            || clock.get().saturating_duration_since(origin) < live_until,
+            || sample(clock.get().saturating_duration_since(origin)),
+        );
+        (outcome, clock.get().saturating_duration_since(origin))
+    }
+
+    // Already quiet from t=0: settles at exactly 3 s.
+    assert_eq!(
+        run(Duration::ZERO, Duration::from_secs(60), |_| Some(1)),
+        (SoundSettle::Still, SOUND_STILL)
+    );
+
+    // Driver installing (None) until t=4 s, then a default switch at t=5 s,
+    // then still: finishes at t=8 s (3 s after the last change).
+    assert_eq!(
+        run(Duration::ZERO, Duration::from_secs(60), |t| {
+            if t < Duration::from_secs(4) {
+                None
+            } else if t < Duration::from_secs(5) {
+                Some(1)
+            } else {
+                Some(2)
+            }
+        }),
+        (SoundSettle::Still, Duration::from_secs(8))
+    );
+
+    // A PC whose sound never rests hits the 20 s cap and proceeds as today.
+    let mut seq = 0u32;
+    assert_eq!(
+        run(Duration::ZERO, Duration::from_secs(60), |_| {
+            seq += 1;
+            Some(seq)
+        }),
+        (SoundSettle::TimedOut, SOUND_SETTLE_MAX)
+    );
+
+    // A late change at t=18.5 s (after earlier churn) cannot extend past the 20 s total cap.
+    assert_eq!(
+        run(Duration::ZERO, Duration::from_secs(60), |t| {
+            if t < Duration::from_millis(18_500) {
+                Some((t.as_millis() / 500) as u32)
+            } else {
+                Some(999)
+            }
+        }),
+        (SoundSettle::TimedOut, SOUND_SETTLE_MAX)
+    );
+
+    // Time already spent installing the driver counts toward the 20 s total cap.
+    assert_eq!(
+        run(Duration::from_secs(19), Duration::from_secs(60), |_| Some(
+            7
+        )),
+        (SoundSettle::TimedOut, SOUND_SETTLE_MAX)
+    );
+
+    // Stopping the host cancels the wait immediately.
+    assert_eq!(
+        run(Duration::ZERO, Duration::from_secs(1), |_| None),
+        (SoundSettle::Stopped, Duration::from_secs(1))
+    );
+}

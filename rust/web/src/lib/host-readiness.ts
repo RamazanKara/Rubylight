@@ -313,7 +313,14 @@ const WARNING_TITLES: Record<string, string> = {
 const WARNING_LINKS: Record<string, { href: string; settings: string }> = {
   host_crashed: { href: '/troubleshoot#crashes', settings: 'Crash reports' },
   webrtc_server: { href: '/settings/network?setting=webrtc_port', settings: 'WebRTC signaling port' },
+  guest_port: { href: '/settings/network?setting=webrtc_port', settings: 'WebRTC signaling port' },
   automatic_gpu: { href: '/settings/picture?setting=adapter_name', settings: 'Graphics card' },
+  dsu_server_port: { href: '/settings/sound?setting=dsu_server_port', settings: 'Motion server port' },
+  steamgriddb_key_refused: { href: '/settings/games?setting=steamgriddb_api_key', settings: 'SteamGridDB API key' },
+  update_failed: { href: '/settings/pc#updates', settings: 'Updates' },
+  gamescope_older: { href: '/settings/pc#updates', settings: 'Updates' },
+  settings_restore: { href: '/troubleshoot#backup', settings: 'Settings backup' },
+  work_encoder: { href: '/workstations', settings: 'Second desktop' },
 };
 
 /** No device gets through to this PC, so pairing one can wait. */

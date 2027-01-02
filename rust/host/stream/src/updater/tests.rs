@@ -128,20 +128,20 @@ fn a_devices_install_now_waits_for_another_devices_stream_but_not_its_own() {
 #[test]
 fn install_now_again_says_whether_it_changed_anything() {
     let mut state = json!({"phase":"waiting","now":false});
-    assert!(install_now_again(&mut state, Some("phone")));
+    assert!(install_now_again(&mut state, Some("phone"), false));
     assert_eq!(
         (&state["now"], &state["now_by"]),
         (&json!(true), &json!("phone"))
     );
     // The same device again: nothing new, so no second update.started.
-    assert!(!install_now_again(&mut state, Some("phone")));
+    assert!(!install_now_again(&mut state, Some("phone"), false));
     // The console's ends any stream.
-    assert!(install_now_again(&mut state, None));
+    assert!(install_now_again(&mut state, None, false));
     assert_eq!(state["now_by"], Value::Null);
-    assert!(!install_now_again(&mut state, Some("phone")));
+    assert!(!install_now_again(&mut state, Some("phone"), false));
     assert_eq!(state["now_by"], Value::Null);
     let mut installing = json!({"phase":"installing","now":false});
-    assert!(!install_now_again(&mut installing, Some("phone")));
+    assert!(!install_now_again(&mut installing, Some("phone"), false));
     assert_eq!(installing["now"], false);
 }
 #[test]
@@ -166,6 +166,55 @@ fn install_now_does_not_wait_for_an_idle_host() {
     poll(h);
     assert_eq!(h.updates.lock().unwrap()["phase"], "ready");
     assert_eq!(h.updates.lock().unwrap()["idle_since"], 0);
+}
+#[test]
+fn update_status_reports_busy_and_queue_if_idle_refuses_while_playing() {
+    let f = Fixture::new();
+    let h = &f.host;
+    assert_eq!(status(h)["busy"], false);
+    h.sessions
+        .lock()
+        .unwrap()
+        .queue(launch(butterpollo_session::session::Role::Stream))
+        .unwrap();
+    assert_eq!(status(h)["busy"], true);
+    let err = queue_if_idle(h).unwrap_err().to_string();
+    assert!(
+        err.contains("Someone started playing")
+            && err.contains("Update when nobody plays")
+            && err.contains("Update now and end the game"),
+        "{err}"
+    );
+    assert!(
+        h.updates.lock().unwrap()["phase"].is_null(),
+        "refused idle install must not queue anything"
+    );
+    // Once nobody is playing, queue_if_idle passes the idle check (and on this test host,
+    // which is not an installed service, reaches the normal install_supported check).
+    h.sessions.lock().unwrap().pending.clear();
+    assert_eq!(status(h)["busy"], false);
+    let err = queue_if_idle(h).unwrap_err().to_string();
+    assert!(
+        !err.contains("Someone started playing"),
+        "idle host must not fail the busy guard: {err}"
+    );
+    // If a stream starts after idle "Update now" already queued and finished downloading,
+    // poll() must never cut off that stream: it drops back to waiting for idle.
+    h.sessions
+        .lock()
+        .unwrap()
+        .queue(launch(butterpollo_session::session::Role::Stream))
+        .unwrap();
+    *h.updates.lock().unwrap() = json!({"phase":"ready","idle_since":0,"now":true,"if_idle":true});
+    poll(h);
+    let after = h.updates.lock().unwrap().clone();
+    assert_eq!(after["phase"], "ready");
+    assert_eq!(after["now"], false);
+    assert_eq!(after["if_idle"], false);
+    // Explicit "Update now and end the game" upgrades an idle-guarded update.
+    let mut queued = json!({"phase":"downloading","now":true,"if_idle":true});
+    assert!(install_now_again(&mut queued, None, false));
+    assert_eq!(queued["if_idle"], false);
 }
 #[test]
 fn an_update_waits_until_the_usb_driver_is_installed() {

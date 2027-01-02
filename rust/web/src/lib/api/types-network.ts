@@ -282,6 +282,8 @@ export interface UpdatesState {
   next_check_at?: number | null;
   /** The check is due but held back by an active or pending stream. */
   deferred?: boolean;
+  /** Whether a stream, game or other active work is running on this PC right now. */
+  busy?: boolean;
   releases: Release[];
   update_available?: boolean;
   latest_version?: string | null;

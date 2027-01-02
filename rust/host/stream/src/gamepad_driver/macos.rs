@@ -51,3 +51,11 @@ pub fn status(h: &Shared) -> Value {
 pub fn repair(h: &Shared) -> Result<(), String> {
     Err(problem(h).unwrap_or_else(|| "No controller setup is required.".into()))
 }
+
+pub fn display_status(_h: &Shared) -> Value {
+    json!({"status": true, "works": false, "repairing": false, "last": null})
+}
+
+pub fn repair_display(_h: &Shared) -> Result<(), String> {
+    Err("Display driver repair is only available on Windows.".into())
+}

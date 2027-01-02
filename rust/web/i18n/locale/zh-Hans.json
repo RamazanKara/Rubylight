@@ -7399,5 +7399,16 @@
 "Install Gamescope with your distribution's package manager, or turn off Run in a private Gamescope display on the game's page.": "请使用发行版的包管理器安装 Gamescope，或在游戏页面关闭“在独立 Gamescope 显示器中运行”。",
 "This Windows has no driver for the chosen Xbox controller": "此 Windows 缺少所选 Xbox 手柄的驱动程序",
 "The chosen Xbox One or Xbox Series virtual controller needs a Windows driver that Windows Server does not include, so games cannot see the controller.": "所选的 Xbox One 或 Xbox Series 虚拟手柄需要 Windows Server 未包含的 Windows 驱动程序，因此游戏无法识别该手柄。",
-"Choose Automatic or Xbox 360 (works without focus) under Virtual controller type in Settings, Sound & controls on the PC.": "请在电脑的“设置 › 声音与控制”的“虚拟手柄类型”下选择“自动”或“Xbox 360（无需焦点即可工作）”。"
+"Choose Automatic or Xbox 360 (works without focus) under Virtual controller type in Settings, Sound & controls on the PC.": "请在电脑的“设置 › 声音与控制”的“虚拟手柄类型”下选择“自动”或“Xbox 360（无需焦点即可工作）”。",
+"Rubylight’s setup sets up the virtual display driver again from this installation. It takes up to a minute, and no stream may run.": "Rubylight 安装程序会从此安装重新配置虚拟显示器驱动。这最多需要一分钟，且不能有正在运行的串流。",
+"The virtual display driver is still being set up. Check again in a minute.": "虚拟显示器驱动仍在配置中。请一分钟后再检查。",
+"The virtual display driver could not be set up: {error}": "无法配置虚拟显示器驱动：{error}",
+"The virtual display driver is already being set up.": "虚拟显示器驱动正在配置中。",
+"The Rubylight display driver could not be set up: ": "无法配置 Rubylight 显示器驱动：",
+"The virtual display driver could not be set up: ": "无法配置虚拟显示器驱动：",
+"Display driver repair is only available on Windows.": "显示器驱动修复仅在 Windows 上可用。",
+"The virtual display driver is set up. Restart Windows to finish.": "虚拟显示器驱动已配置完成。请重启 Windows 以完成设置。",
+"The virtual display driver was not set up": "虚拟显示器驱动未配置",
+"The virtual gamepad driver was left out when Rubylight was installed. Run the Rubylight installer to include it.": "安装 Rubylight 时未包含虚拟手柄驱动。请运行 Rubylight 安装程序以添加它。",
+"The virtual display driver was left out when Rubylight was installed. Run the Rubylight installer to include it.": "安装 Rubylight 时未包含虚拟显示器驱动。请运行 Rubylight 安装程序以添加它。"
 }

@@ -134,10 +134,8 @@ fn a_driver_that_was_not_updated_is_told_once_and_until_it_is_repaired() -> Resu
     assert!(second.contains(
         "could not be set up for Rubylight 8.1.0. Until it works, controllers may not work"
     ));
-    // An older installer, all that someone who updates in the console has, would refuse.
-    assert!(told.iter().all(|(_, text)| {
-        text.contains("Run the Rubylight 8.1.0 installer from the release page on this PC")
-    }));
+    // Home and Updates offer Repair right beside the warning, so never send players to the release page.
+    assert!(told.iter().all(|(_, text)| !text.contains("release page")));
     let record_shown = status(&f.host)["last_install"].clone();
     assert_eq!(
         record_shown["drivers_failed"],

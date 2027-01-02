@@ -240,12 +240,18 @@ test('a driver that stayed behind after an update has its own title, and Updates
     'The virtual gamepad driver is not set up for this version',
   ]);
   const panel = readFileSync(new URL('./src/components/maintenance/UpdatesPanel.svelte', import.meta.url), 'utf8');
-  const behind = panel.indexOf("{#if lastInstall.phase === 'installed' && driversFailed}Rubylight");
+  const behind = panel.indexOf("{#if lastInstall.phase === 'installed' && driversFailed}");
   assert.ok(behind > 0 && behind < panel.indexOf('successfully.'));
   // Null or gone once every driver is repaired.
   assert.match(panel, /driversFailed = \$derived\(Boolean\(lastInstall\?\.drivers_failed\)\)/);
-  // Who updates here has only the installer first downloaded, and that one refuses.
-  assert.match(panel, /Run the installer of this version from the release page on this PC\./);
+  // The Repair button is right beside the warning; no text sends players to GitHub Releases.
+  const driverBlock = panel.slice(behind, panel.indexOf("{:else if lastInstall.phase === 'installed'}"));
+  assert.doesNotMatch(driverBlock, /release page/i);
+  assert.match(driverBlock, /driverRepairChecks|driverRepairs/);
+  const [gamepadBehind] = problems({ ...ready, warnings: [{ code: 'gamepad_driver_not_updated', message: 'Run setup again.' }] });
+  assert.deepEqual(gamepadBehind.fix, { kind: 'driver', label: 'Repair' });
+  const [displayBehind] = problems({ ...ready, warnings: [{ code: 'display_driver_not_updated', message: 'Run setup again.' }] });
+  assert.deepEqual(displayBehind.fix, { kind: 'driver', driver: 'display', label: 'Repair' });
 });
 
 test('actionable host warnings link straight to their settings or troubleshoot page', () => {

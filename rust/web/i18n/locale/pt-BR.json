@@ -7399,5 +7399,16 @@
 "Install Gamescope with your distribution's package manager, or turn off Run in a private Gamescope display on the game's page.": "Instale o Gamescope pelo gerenciador de pacotes da sua distribuição ou desative “Executar em uma tela privada do Gamescope” na página do jogo.",
 "This Windows has no driver for the chosen Xbox controller": "Este Windows não tem driver para o controle Xbox escolhido",
 "The chosen Xbox One or Xbox Series virtual controller needs a Windows driver that Windows Server does not include, so games cannot see the controller.": "O controle virtual Xbox One ou Xbox Series escolhido precisa de um driver do Windows que o Windows Server não inclui, então os jogos não veem o controle.",
-"Choose Automatic or Xbox 360 (works without focus) under Virtual controller type in Settings, Sound & controls on the PC.": "Escolha “Automático” ou “Xbox 360 (funciona sem foco)” em “Tipo de controle virtual” em Configurações, Som e controles no PC."
+"Choose Automatic or Xbox 360 (works without focus) under Virtual controller type in Settings, Sound & controls on the PC.": "Escolha “Automático” ou “Xbox 360 (funciona sem foco)” em “Tipo de controle virtual” em Configurações, Som e controles no PC.",
+"Rubylight’s setup sets up the virtual display driver again from this installation. It takes up to a minute, and no stream may run.": "O instalador do Rubylight configura novamente o driver de tela virtual a partir desta instalação. Leva até um minuto e nenhum stream pode estar em execução.",
+"The virtual display driver is still being set up. Check again in a minute.": "O driver de tela virtual ainda está sendo configurado. Verifique novamente em um minuto.",
+"The virtual display driver could not be set up: {error}": "Não foi possível configurar o driver de tela virtual: {error}",
+"The virtual display driver is already being set up.": "O driver de tela virtual já está sendo configurado.",
+"The Rubylight display driver could not be set up: ": "Não foi possível configurar o driver de tela do Rubylight: ",
+"The virtual display driver could not be set up: ": "Não foi possível configurar o driver de tela virtual: ",
+"Display driver repair is only available on Windows.": "O reparo do driver de tela está disponível apenas no Windows.",
+"The virtual display driver is set up. Restart Windows to finish.": "O driver de tela virtual está configurado. Reinicie o Windows para concluir.",
+"The virtual display driver was not set up": "O driver de tela virtual não foi configurado",
+"The virtual gamepad driver was left out when Rubylight was installed. Run the Rubylight installer to include it.": "O driver de controle virtual foi deixado de fora ao instalar o Rubylight. Execute o instalador do Rubylight para incluí-lo.",
+"The virtual display driver was left out when Rubylight was installed. Run the Rubylight installer to include it.": "O driver de tela virtual foi deixado de fora ao instalar o Rubylight. Execute o instalador do Rubylight para incluí-lo."
 }

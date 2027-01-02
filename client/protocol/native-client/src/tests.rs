@@ -408,6 +408,13 @@ async fn page_push_replaces_only_the_corresponding_get_after_its_first_body() {
         assert!(GLOBAL.status(&peer).is_none());
         answer_route(s, 200, HOST_BODY).await;
         until(|| GLOBAL.status(&peer).is_some()).await;
+        assert_eq!(
+            GLOBAL.status(&peer).unwrap().connected_peer,
+            Some(std::net::SocketAddr::new(
+                server.local_addr().unwrap().ip().to_canonical(),
+                peer.https
+            ))
+        );
         let borrower = pc.detached();
         let reads = tokio::task::spawn_blocking(move || {
             assert_eq!(borrower.session().unwrap(), session);
@@ -766,6 +773,13 @@ async fn second_screen_state_needs_the_right_role_and_a_live_publisher() {
         );
         answer_route(s, 200, HOST_BODY).await;
         until(|| GLOBAL.status(&peer).is_some()).await;
+        assert_eq!(
+            GLOBAL.status(&peer).unwrap().connected_peer,
+            Some(std::net::SocketAddr::new(
+                server.local_addr().unwrap().ip().to_canonical(),
+                peer.https
+            ))
+        );
         {
             let page = GLOBAL.page.lock().unwrap();
             let page = page.as_ref().unwrap();

@@ -201,7 +201,13 @@ impl Transport for Pages {
     ) -> Option<nightjar_engine::http::ServerInfo> {
         let pages = self.page.lock().unwrap();
         let page = pages.as_ref().filter(|p| *p.target == *peer)?;
-        page.link.current()?.push.status(peer.base)
+        let live = page.link.current()?;
+        let mut info = live.push.status(peer.base)?;
+        info.connected_peer = Some(std::net::SocketAddr::new(
+            live.connection.remote_address().ip().to_canonical(),
+            peer.https,
+        ));
+        Some(info)
     }
 
     fn send(&self, call: Call<'_>) -> Option<Result<Response, Error>> {

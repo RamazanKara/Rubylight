@@ -29,7 +29,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         stream_settings::*,
         video::Frame,
     };
-    use nightjar_desktop_config::Store;
+    use nightjar_desktop_config::config::Store;
     use nightjar_policy::connection::Mode;
     use std::{
         io::Cursor,
@@ -160,10 +160,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let offer = Offer {
         mode: Mode::Native,
         formats: VIDEO_FORMAT_H265 | VIDEO_FORMAT_H264,
-        server_formats: info
-            .capabilities
-            .evidence()
-            .map_or(SCM_H264, |e| e.server_codec_mode_support),
+        server_formats: info.trusted_codec_mode_support(),
         bitrate_kbps: 8000,
         ..Default::default()
     };
@@ -216,7 +213,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         packet_size: 1024,
         supported_video_formats: VIDEO_FORMAT_H265 | VIDEO_FORMAT_H264,
         remote_input_aes_key: req.ri_key,
-        remote_input_aes_iv: 1u32.to_be_bytes(),
+        remote_input_aes_iv: {
+            let mut iv = [0u8; 16];
+            iv[..4].copy_from_slice(&1u32.to_be_bytes());
+            iv
+        },
         ..Default::default()
     };
     sc.audio = AudioConfiguration::STEREO;
@@ -224,13 +225,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         address: launched
             .stream_address
             .unwrap_or_else(|| host_ip.to_owned()),
+        app_version: info.app_version.clone().unwrap_or_default(),
         rtsp_session_url: match launched.ticket {
             nightjar_core::http::SessionTicket::GameStream { rtsp_session_url } => rtsp_session_url,
             _ => None,
         },
-        ..Default::default()
+        server_codec_mode_support: info.trusted_codec_mode_support(),
     };
-    let interrupt = Interrupt::new();
+    let interrupt = Interrupt::default();
     let session = Session::start(
         &host_info,
         SessionConfig {

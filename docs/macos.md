@@ -138,12 +138,13 @@ pixels, upright or not, so a stream at 1280x720 stays at 100% and one at 1920x10
 **Game only** sends sound from the launched application. A game that plays sound in a separate
 helper may be silent. Other apps stay out of the stream even while the game starts or exits.
 
-With a virtual display, choose **Black screen** under **Physical monitor privacy curtain**.
-Click a black screen to dismiss it. The windows disappear when the stream or host ends. The
-curtain leaves the Mac unlocked. It cannot cover the physical display being captured,
-a mirrored copy, or system screens such as the login window. Choose **Require full monitor
-coverage** to end the stream if a monitor stays uncovered for three seconds. This also applies
-when someone clicks to dismiss the curtain.
+With a virtual display, choose **Black screen** under **Physical monitor privacy curtain**, or
+turn the black screen on and off during a stream from Nightjar's Control Center (requires Launch
+permission on your device; guests cannot view or toggle it). Click a black screen to dismiss it.
+The windows disappear when the stream or host ends. The curtain leaves the Mac unlocked. It cannot
+cover the physical display being captured, a mirrored copy, or system screens such as the login
+window. Choose **Require full monitor coverage** to end the stream if a monitor stays uncovered for
+three seconds. This also applies when someone clicks to dismiss the curtain.
 
 ## Clipboard and input
 

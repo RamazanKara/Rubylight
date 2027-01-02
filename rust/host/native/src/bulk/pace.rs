@@ -39,7 +39,7 @@ impl Pace {
             // Quinn reuses the old controller on a port-only move. Its
             // queue and delivery samples may describe a different line.
             if let Some(window) = Window::of(&device.connection) {
-                window.files.reset();
+                window.reset_files(std::time::Instant::now());
             }
             self.turns = None;
             self.peer = peer;

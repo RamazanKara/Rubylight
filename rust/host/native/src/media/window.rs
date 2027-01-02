@@ -19,6 +19,7 @@ use std::{
 pub(crate) struct Window {
     origin: Instant,
     received_us: AtomicU64,
+    file_since_ns: AtomicU64,
     limit: AtomicU64,
     in_flight: AtomicU64,
     pub files: Arc<rubylight_native::file::pace::Delivery>,
@@ -32,6 +33,17 @@ impl Window {
             .downcast::<Play>()
             .ok()
             .map(|state| state.window)
+    }
+    /// Drop stale file pacing samples and ignore pre-move ACKs after a route change.
+    pub fn reset_files(&self, at: Instant) {
+        self.file_since_ns.fetch_max(
+            at.saturating_duration_since(self.origin).as_nanos() as u64,
+            Ordering::Release,
+        );
+        self.files.reset();
+    }
+    fn file_since(&self) -> Instant {
+        self.origin + std::time::Duration::from_nanos(self.file_since_ns.load(Ordering::Acquire))
     }
     /// QUIC ACKs and authenticated Play packets share one inactivity clock.
     pub fn received(&self, at: Instant) {
@@ -70,6 +82,7 @@ impl Factory {
             window: Arc::new(Window {
                 origin: Instant::now(),
                 received_us: AtomicU64::new(0),
+                file_since_ns: AtomicU64::new(0),
                 limit: AtomicU64::new(0),
                 in_flight: AtomicU64::new(0),
                 files: Arc::new(rubylight_native::file::pace::Delivery::download()),
@@ -105,9 +118,11 @@ impl Controller for Play {
         limited: bool,
         rtt: &RttEstimator,
     ) {
-        self.window
-            .files
-            .ack(bytes, now.saturating_duration_since(sent), rtt.get());
+        if sent >= self.window.file_since() {
+            self.window
+                .files
+                .ack(bytes, now.saturating_duration_since(sent), rtt.get());
+        }
         self.window.received(now);
         self.quic.on_ack(now, sent, bytes, limited, rtt);
     }
@@ -116,7 +131,9 @@ impl Controller for Play {
         self.quic.on_end_acks(now, flight, limited, largest);
     }
     fn on_congestion_event(&mut self, now: Instant, sent: Instant, persistent: bool, lost: u64) {
-        self.window.files.lost(lost);
+        if sent >= self.window.file_since() {
+            self.window.files.lost(lost);
+        }
         self.quic.on_congestion_event(now, sent, persistent, lost);
     }
     fn on_mtu_update(&mut self, mtu: u16) {

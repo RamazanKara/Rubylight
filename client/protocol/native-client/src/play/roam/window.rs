@@ -26,6 +26,7 @@ struct Files {
     punched: bool,
     endpoint: Weak<Endpoint>,
     path: Option<(SocketAddr, StreamLocation)>,
+    deliveries: Vec<Weak<Delivery>>,
 }
 
 fn rebind_files(
@@ -39,17 +40,52 @@ fn rebind_files(
 }
 
 /// One Play path, optionally shared with a separate file endpoint.
-#[derive(Default)]
 pub struct Route {
+    origin: Instant,
     files: Mutex<Files>,
     generation: AtomicU64,
+    file_generation: AtomicU64,
+    file_moved_ns: AtomicU64,
     pub(in crate::play) silent: AtomicBool,
     checking_fast: AtomicBool,
     pub(crate) checking: tokio::sync::watch::Sender<bool>,
     pub(in crate::play) last_ack: AtomicU64,
 }
 
+impl Default for Route {
+    fn default() -> Self {
+        Self {
+            origin: Instant::now(),
+            files: Mutex::default(),
+            generation: AtomicU64::new(0),
+            file_generation: AtomicU64::new(0),
+            file_moved_ns: AtomicU64::new(0),
+            silent: AtomicBool::new(false),
+            checking_fast: AtomicBool::new(false),
+            checking: tokio::sync::watch::Sender::default(),
+            last_ack: AtomicU64::new(0),
+        }
+    }
+}
+
 impl Route {
+    fn generation(&self, file: bool) -> u64 {
+        if file {
+            self.file_generation.load(Ordering::Acquire)
+        } else {
+            self.generation.load(Ordering::Acquire)
+        }
+    }
+
+    fn file_moved_at(&self) -> Instant {
+        self.origin + Duration::from_nanos(self.file_moved_ns.load(Ordering::Acquire))
+    }
+
+    fn register_delivery(&self, delivery: &Arc<Delivery>) {
+        let mut files = self.files.lock().unwrap();
+        files.deliveries.retain(|d| d.strong_count() > 0);
+        files.deliveries.push(Arc::downgrade(delivery));
+    }
     pub(crate) fn file_delivery(
         connection: &rubylight_native::Connection,
     ) -> Option<Arc<Delivery>> {
@@ -110,11 +146,29 @@ impl Route {
     pub(in crate::play) fn move_files(&self, local: SocketAddr, location: StreamLocation) {
         let mut files = self.files.lock().unwrap();
         files.path = Some((local, location));
-        if let Some(child) = files.endpoint.upgrade()
+        let failed = if let Some(child) = files.endpoint.upgrade()
             && rebind_files(&child, local, location).is_err()
         {
             files.endpoint = Weak::new();
-            drop(files);
+            Some(child)
+        } else {
+            None
+        };
+        let moved_ns = Instant::now()
+            .saturating_duration_since(self.origin)
+            .as_nanos() as u64;
+        self.file_moved_ns.fetch_max(moved_ns, Ordering::Release);
+        self.file_generation.fetch_add(1, Ordering::AcqRel);
+        files.deliveries.retain(|d| {
+            if let Some(delivery) = d.upgrade() {
+                delivery.reset();
+                true
+            } else {
+                false
+            }
+        });
+        drop(files);
+        if let Some(child) = failed {
             // The caller can retry the transfer. Never undo proven media.
             child.close(close::CANCELLED.into(), &[]);
         }
@@ -156,12 +210,16 @@ impl Route {
 struct Factory(Arc<Route>, bool);
 impl ControllerFactory for Factory {
     fn build(self: Arc<Self>, now: Instant, mtu: u16) -> Box<dyn Controller> {
+        let delivery = Arc::new(Delivery::default());
+        if self.1 {
+            self.0.register_delivery(&delivery);
+        }
         Box::new(Path {
             route: self.0.clone(),
             file: self.1,
-            delivery: Default::default(),
+            delivery,
             since: now,
-            generation: self.0.generation.load(Ordering::Acquire),
+            generation: self.0.generation(self.1),
             cubic: Cubic::new(Arc::new(CubicConfig::default()), now, mtu),
         })
     }
@@ -178,11 +236,15 @@ struct Path {
 }
 impl Path {
     fn reset_if_moved(&mut self, now: Instant) {
-        let next = self.route.generation.load(Ordering::Acquire);
+        let next = self.route.generation(self.file);
         if next != self.generation {
             self.generation = next;
             self.delivery.reset();
-            self.since = now;
+            self.since = if self.file {
+                now.max(self.route.file_moved_at())
+            } else {
+                now
+            };
             self.cubic = Cubic::new(Arc::new(CubicConfig::default()), now, 1200);
         }
     }
@@ -204,8 +266,10 @@ impl Controller for Path {
         self.reset_if_moved(now);
         if sent >= self.since {
             if self.file {
-                self.delivery
-                    .ack(bytes, now.saturating_duration_since(sent), rtt.get());
+                if !self.route.checking_fast.load(Ordering::Acquire) {
+                    self.delivery
+                        .ack(bytes, now.saturating_duration_since(sent), rtt.get());
+                }
             } else {
                 self.route.last_ack.store(now_us(), Ordering::Release);
             }
@@ -218,7 +282,7 @@ impl Controller for Path {
     fn on_congestion_event(&mut self, now: Instant, sent: Instant, persistent: bool, lost: u64) {
         self.reset_if_moved(now);
         if sent >= self.since {
-            if self.file {
+            if self.file && !self.route.checking_fast.load(Ordering::Acquire) {
                 self.delivery.lost(lost);
             }
             self.cubic.on_congestion_event(now, sent, persistent, lost);
@@ -231,8 +295,12 @@ impl Controller for Path {
         if self.file && self.route.checking_fast.load(Ordering::Acquire) {
             // Smaller than one packet. The pacer divides by this value.
             1
-        } else if self.generation != self.route.generation.load(Ordering::Acquire) {
-            self.initial_window()
+        } else if self.generation != self.route.generation(self.file) {
+            if self.file {
+                self.initial_window().min(4 * 1200)
+            } else {
+                self.initial_window()
+            }
         } else {
             self.delivery.window(self.cubic.window())
         }
@@ -402,6 +470,98 @@ async fn review_m7_file_upload_stays_within_1200_mtu_after_rebind() {
         assert!(
             mtu <= 1200,
             "file upload QUIC MTU stayed at {mtu} (> 1200) after rebind"
+        );
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn pre_move_ack_before_move_files_never_poisons_file_pacing_base() {
+    use nightjar_engine::http::identity::tests::{fixture, fixture_host};
+    use rubylight_native::{
+        Packets,
+        file::pace::{Pressure, Turns},
+        quinn::{AsyncUdpSocket, udp::Transmit},
+    };
+    #[derive(Debug, Default)]
+    struct DropOnce(AtomicBool);
+    impl Packets for DropOnce {
+        fn try_send(
+            &self,
+            socket: &dyn AsyncUdpSocket,
+            transmit: &Transmit<'_>,
+        ) -> std::io::Result<()> {
+            if self.0.swap(false, Ordering::AcqRel) {
+                return Ok(());
+            }
+            socket.try_send(transmit)
+        }
+    }
+    let drop_once = Arc::new(DropOnce::default());
+    let route = Arc::new(Route::default());
+    let separate = Arc::new(
+        rubylight_native::endpoint(
+            std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+            None,
+            drop_once.clone(),
+        )
+        .unwrap(),
+    );
+    route.move_files(separate.local_addr().unwrap(), StreamLocation::Local);
+    assert!(route.files(&separate));
+    let (server, _pc) = crate::tests::pair();
+    let mut config = rubylight_native::client_config(
+        crate::identity(&fixture()),
+        Some(fixture_host().certificate_der()),
+        false,
+    )
+    .unwrap();
+    config.transport_config(route.transport(true));
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let connecting = separate
+            .connect_with(config, server.local_addr().unwrap(), "127.0.0.1")
+            .unwrap();
+        let (client, host) = tokio::join!(connecting, async {
+            server.accept().await.unwrap().await.unwrap()
+        });
+        let client = client.unwrap();
+        let wrapped = rubylight_native::Connection::new(client.clone()).unwrap();
+        let delivery = Route::file_delivery(&wrapped).expect("file delivery controller");
+        let reader = tokio::spawn(async move {
+            let (_reply, mut recv) = host.accept_bi().await.unwrap();
+            let mut drain = [0u8; 4096];
+            while let Ok(Some(_)) = recv.read(&mut drain).await {}
+        });
+        let (mut send, _response) = client.open_bi().await.unwrap();
+        send.write_all(&vec![0x5a; 32 << 10]).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+
+        // Drop one loopback datagram, then start a route check before
+        // move_files() rebinds. Quinn's PTO probe bypasses window() == 1 on
+        // the old fast socket and is ACKed in sub-millisecond loopback RTT.
+        drop_once.0.store(true, Ordering::Release);
+        send.write_all(&[0x5b; 1200]).await.unwrap();
+        while drop_once.0.load(Ordering::Acquire) {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        route.start(false);
+        tokio::time::sleep(Duration::from_millis(120)).await;
+
+        route.move_files(SocketAddr::from(([127, 0, 0, 2], 0)), StreamLocation::Local);
+        route.finish();
+
+        // Next ACK comes from the new 60 ms network. If the pre-move fast ACK
+        // survived move_files(), base is sub-millisecond and the window collapses
+        // to 3 * MTU (3,600 bytes).
+        delivery.ack(1200, Duration::from_millis(60), Duration::from_millis(60));
+        let turns = Turns::new(delivery.clone(), 4096, || Pressure::Playing, |_| {}).unwrap();
+        let _ = turns.take(1200).await.unwrap();
+        let cap = delivery.window(1 << 20);
+        reader.abort();
+        assert!(
+            cap >= 30_000,
+            "pre-move fast ACK poisoned pacing window to {cap} bytes (expected >= 30_000 for 60 ms path)"
         );
     })
     .await

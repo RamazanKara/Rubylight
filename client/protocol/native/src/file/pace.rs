@@ -22,7 +22,7 @@ const FLIGHT_US: u64 = 1_500;
 // Input travels with uploads. A download competes with picture batches
 // lasting up to a millisecond and sees their serialization delay too.
 // Use the same control law, with tighter delay tolerance for input.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Direction {
     #[default]
     Upload,
@@ -31,8 +31,17 @@ enum Direction {
 impl Direction {
     fn target_us(self) -> u64 {
         match self {
-            Self::Upload => FLIGHT_US,
+            // Single-packet wire serialization is subtracted separately, so
+            // 1.35 ms of pure upload queueing keeps 20 Mbit/s input <= 35 ms
+            // while keeping 5 Mbit/s uplinks well above 3 Mbit/s.
+            Self::Upload => 1_350,
             Self::Download => 2_000,
+        }
+    }
+    fn flight_us(self) -> u64 {
+        match self {
+            Self::Upload => 750,
+            Self::Download => FLIGHT_US,
         }
     }
 }
@@ -54,6 +63,7 @@ pub struct Delivery {
     rtt: AtomicU64,
     smoothed: AtomicU64,
     cap: AtomicU64,
+    cwnd: AtomicU64,
     lost: AtomicU64,
     pressure: AtomicU8,
     generation: AtomicU64,
@@ -78,15 +88,23 @@ impl Delivery {
         }
     }
     pub fn ack(&self, bytes: u64, rtt: Duration, smoothed: Duration) {
-        self.smoothed
-            .store((smoothed.as_micros() as u64).clamp(1, 2_000_000), Relaxed);
         self.bytes.fetch_add(bytes, Relaxed);
+        if let Ok(us) = u64::try_from(smoothed.as_micros())
+            && us > 0
+        {
+            self.smoothed.store(us.min(2_000_000), Relaxed);
+        }
         // The smoothed RTT in QUIC can still describe the previous
-        // network. Keep the quickest new delivery in this sample.
-        let us = (rtt.as_micros() as u64).clamp(1, 2_000_000);
-        self.rtt.fetch_max(2_000_001 - us, Relaxed);
+        // network. Keep the quickest new delivery in this sample, ignoring
+        // zero-microsecond samples so they never poison the 10 s base.
+        if let Ok(us) = u64::try_from(rtt.as_micros())
+            && us > 0
+        {
+            self.rtt.fetch_max(2_000_001 - us.min(2_000_000), Relaxed);
+        }
     }
     pub fn window(&self, cubic: u64) -> u64 {
+        self.cwnd.store(cubic, Relaxed);
         match self.cap.load(Relaxed) {
             0 => cubic,
             n => cubic.min(n),
@@ -106,6 +124,7 @@ impl Delivery {
         self.rtt.store(0, Relaxed);
         self.smoothed.store(0, Relaxed);
         self.cap.store(0, Relaxed);
+        self.cwnd.store(0, Relaxed);
         self.lost.store(0, Relaxed);
     }
     fn take(&self, limit: usize, pressure: Pressure, kib: u32) -> Result<usize, Duration> {
@@ -152,30 +171,50 @@ impl Delivery {
         // Using the current queue-inflated RTT to size the window would
         // make each delay spike permit an even longer queue. Keep any
         // loss deduction within the current interval monotonic.
-        let window =
-            (bps * (base + FLIGHT_US) / 8_000_000).saturating_sub(self.lost.load(Relaxed));
-        // Until an ACK has crossed this path, use Cubic's starting
-        // window. A guessed LAN window could throttle a long path for
-        // a whole credit when all of the bytes are already in flight.
+        let window = (bps * (base + self.direction.flight_us()) / 8_000_000)
+            .saturating_sub(self.lost.load(Relaxed));
+        // Until an ACK has crossed this path, bound upload's first flight to
+        // four packets so a move never dumps Cubic's full initial window
+        // back-to-back onto a slow uplink; downloads keep Cubic's start.
         self.cap.store(
             if base == 0 {
-                0
+                if self.direction == Direction::Upload {
+                    4 * MTU
+                } else {
+                    0
+                }
             } else {
                 window.clamp(3 * MTU, buffer.max(3 * MTU))
             },
             Relaxed,
         );
+        // Never queue an unsent upload backlog ahead of Cubic while Cubic is
+        // still ramping out of its initial window after a move; unlike `cap`,
+        // `cwnd` grows monotonically without loss so it cannot create a cut spiral.
+        if self.direction == Direction::Upload {
+            let cwnd = self.cwnd.load(Relaxed);
+            if cwnd > 0 && rate.issued.saturating_sub(all) >= cwnd + 2 * MTU {
+                let since = *rate.stalled_since.get_or_insert(now);
+                if now.saturating_duration_since(since) < Duration::from_millis(200) {
+                    return Err(Duration::from_millis(2));
+                }
+                rate.issued = all;
+            }
+        }
+        rate.stalled_since = None;
         // Limit a turn to about half a millisecond. Carry a small amount
         // of late wake-up time forward without building a catch-up burst.
         let packets = (bps / 16_000 / PAYLOAD).max(1);
         let bytes = (limit as u64).min(packets * PAYLOAD);
         let elapsed = Duration::from_nanos(bytes * 8_000_000_000 / bps.max(1));
         rate.due = rate.due.max(now - elapsed / 3) + elapsed;
+        rate.issued = rate.issued.max(all) + bytes;
         Ok(bytes as usize)
     }
 }
 
 struct Rate {
+    direction: Direction,
     target_us: u64,
     bps: u64,
     start: Instant,
@@ -189,10 +228,14 @@ struct Rate {
     generation: u64,
     fastest: u64,
     measuring: bool,
+    probed: bool,
+    issued: u64,
+    stalled_since: Option<Instant>,
 }
 impl Rate {
     fn start(now: Instant, all: u64, direction: Direction) -> Self {
         Self {
+            direction,
             target_us: direction.target_us(),
             bps: FIRST,
             start: now,
@@ -206,6 +249,9 @@ impl Rate {
             generation: 0,
             fastest: u64::MAX,
             measuring: false,
+            probed: false,
+            issued: all,
+            stalled_since: None,
         }
     }
     fn update(
@@ -234,8 +280,14 @@ impl Rate {
             .min()
             .unwrap_or(0);
         // A single packet can wait for the peer's ACK timer. Quinn
-        // subtracts that delay from its smoothed estimate.
-        let delay = self.fastest.min(smoothed).saturating_sub(base);
+        // subtracts that delay from its smoothed estimate. Ignore a stale
+        // smoothed RTT below base right after moving from a faster network.
+        let sample = if smoothed >= base {
+            self.fastest.min(smoothed)
+        } else {
+            self.fastest
+        };
+        let delay = sample.saturating_sub(base);
         let elapsed = (now - self.sampled).as_micros() as u64;
         // A report of trouble cuts the rate on the next turn, at most once
         // per interval. No report is required to send, including on paused
@@ -290,14 +342,28 @@ impl Rate {
             let next = if busy {
                 self.bps.min(FIRST)
             } else if queue > 2 * self.target_us {
+                self.probed = true;
                 self.bps * 7 / 8
             } else if queue > self.target_us {
+                self.probed = true;
                 self.bps * 15 / 16
             } else {
-                // Add no more than a few packets per round trip. A
-                // multiplicative jump alone can fill a long path's
-                // entire queue before the next ACK reports the change.
-                let packets = if queue > self.target_us / 2 { 2 } else { 5 };
+                // Add no more than a few packets per round trip. Once the
+                // bottleneck queue has been touched, keep one growth step
+                // within the delay target so slow and medium uplinks do not
+                // add a burst of standing queue in a single RTT.
+                let limit = if queue > self.target_us / 2 {
+                    2
+                } else if self.direction == Direction::Upload {
+                    4
+                } else {
+                    5
+                };
+                let packets = if self.probed && self.direction == Direction::Upload {
+                    (self.target_us / packet_us.max(1)).clamp(1, limit)
+                } else {
+                    limit
+                };
                 let step = packets * MTU * 8_000_000 / base.max(1);
                 self.bps + step.min(self.bps * 3 / 8)
             };
@@ -551,5 +617,70 @@ mod tests {
         assert_eq!(shared.pressure(), Pressure::Busy);
         shared.set_pressure(Pressure::Playing);
         assert_eq!(shared.pressure(), Pressure::Playing);
+    }
+
+    #[test]
+    fn zero_rtt_and_stale_low_smoothed_rtt_after_move() {
+        // A 0 us RTT artifact must never clamp to 1 us and poison the 10 s base.
+        let sender = Delivery::default();
+        sender.ack(1200, Duration::ZERO, Duration::from_millis(60));
+        sender.ack(1200, Duration::from_millis(60), Duration::from_millis(60));
+        assert!(sender.take(1200, Pressure::Playing, 4096).is_ok());
+        assert!(
+            sender.window(1 << 20) >= 30_000,
+            "0 us sample poisoned pacing window to {} bytes",
+            sender.window(1 << 20)
+        );
+
+        // After moving from a fast LAN (0.1 ms) to a 60 ms path, Quinn's
+        // smoothed RTT starts below the new path's base. A stale smoothed RTT
+        // below base must not hide real queueing on the new path.
+        let start = Instant::now();
+        let mut r = Rate::start(start, 0, Direction::Upload);
+        r.update(start, 1200, 60_000, 7_500, Pressure::Playing);
+        r.update(
+            start + Duration::from_millis(61),
+            1200 + 38_000,
+            70_000,
+            15_000,
+            Pressure::Playing,
+        );
+        assert!(
+            r.bps < FIRST,
+            "stale smoothed RTT below base hid 10 ms queue (bps={})",
+            r.bps
+        );
+
+        // Once a slow 5 Mbit/s uplink has hit its queue ceiling, a single
+        // growth step stays within one packet (~160 kbit/s at 60 ms RTT)
+        // instead of adding five packets (~11 ms of wire queue at once).
+        let mut slow = Rate::start(start, 0, Direction::Upload);
+        slow.bps = 4_200_000;
+        let mut all = 1200u64;
+        slow.update(start, all, 60_000, 60_000, Pressure::Playing);
+        all += 4_200_000 * 61 / 8_000;
+        // Touch the bottleneck queue (> 2 * target_us above packet_us).
+        slow.update(
+            start + Duration::from_millis(61),
+            all,
+            66_000,
+            66_000,
+            Pressure::Playing,
+        );
+        let after_cut = slow.bps;
+        all += after_cut * 61 / 8_000;
+        slow.update(
+            start + Duration::from_millis(122),
+            all,
+            60_000,
+            60_000,
+            Pressure::Playing,
+        );
+        let max_one_packet = MTU * 8_000_000 / 60_000;
+        assert!(
+            slow.bps > after_cut && slow.bps - after_cut <= max_one_packet,
+            "slow uplink step grew by {} bps (> one packet {max_one_packet} bps)",
+            slow.bps.saturating_sub(after_cut)
+        );
     }
 }

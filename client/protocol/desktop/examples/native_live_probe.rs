@@ -225,7 +225,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         address: launched
             .stream_address
             .unwrap_or_else(|| host_ip.to_owned()),
-        app_version: info.app_version.clone().unwrap_or_default(),
+        app_version: "7.1.431.-1".into(),
         rtsp_session_url: match launched.ticket {
             nightjar_core::http::SessionTicket::GameStream { rtsp_session_url } => rtsp_session_url,
             _ => None,

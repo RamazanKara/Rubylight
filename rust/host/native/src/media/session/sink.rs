@@ -433,6 +433,9 @@ impl Sink for Active {
         let kbps = s.paced_bitrate();
         let needed = u64::from(kbps) * 10 * (100 + u64::from(fec));
         let pace = network_pacing::rate_bps(0, kbps, 0, s.config.client_wireless, needed);
+        let encode_dur = frame.latency.unwrap_or(latency);
+        let period = s.stream_mode().period();
+        let captured_us = head.captured_us;
         let result = video.packets.send_timed(
             &link.output,
             Frame {
@@ -442,32 +445,94 @@ impl Sink for Active {
                 data: frame.payload()?,
                 fec,
                 rate_bps: s.adaptive_pacing_bps(pace),
-                period: s.stream_mode().period(),
+                period,
             },
             || !s.stopping() && link.live() && self.state.lock().unwrap().sending(&link, track),
-            s.timing_report.enabled(),
+            true,
         );
         if let Some(t) = video.packets.timing.take() {
-            s.timing_report.record(|| {
-                let ok = matches!(result, Ok(true));
-                let stamps = claim.as_ref().filter(|_| ok).map(|c| {
-                    let mut stamps = c.sent(
-                        frame.ready_at.unwrap_or(t.packetized),
-                        t.packetized,
-                        t.first.unwrap_or(t.last),
-                        t.last,
-                    );
-                    stamps.prepared = t.prepared;
-                    stamps
+            use std::sync::atomic::Ordering;
+            let ok = matches!(result, Ok(true));
+            let encode_us = encode_dur.as_micros().min(u128::from(u64::MAX)) as u64;
+            s.stats.latency_us.store(encode_us, Ordering::Relaxed);
+            if t.sent_packets > 0 {
+                s.stats
+                    .packets
+                    .fetch_add(t.sent_packets as u64, Ordering::Relaxed);
+                s.stats
+                    .bytes
+                    .fetch_add(t.sent_bytes as u64, Ordering::Relaxed);
+                s.record_link_sent(number, t.sent_packets, t.sent_bytes as u64);
+            }
+            if ok {
+                s.stats.frames.fetch_add(1, Ordering::Relaxed);
+                s.stats
+                    .video_frame
+                    .store(u64::from(number) + 1, Ordering::Release);
+            } else {
+                s.stats.frames_abandoned.fetch_add(1, Ordering::Relaxed);
+            }
+            let stamps = claim.as_ref().filter(|_| ok).map(|c| {
+                let mut stamps = c.sent(
+                    frame.ready_at.unwrap_or(t.packetized),
+                    t.packetized,
+                    t.first.unwrap_or(t.last),
+                    t.last,
+                );
+                stamps.prepared = t.prepared;
+                stamps
+            });
+            let claimed = claim
+                .as_ref()
+                .map(|c| c.claimed)
+                .unwrap_or_else(|| t.packetized.checked_sub(encode_dur).unwrap_or(t.packetized));
+            let age_us = claim.as_ref().map_or(0, |c| {
+                c.claimed
+                    .saturating_duration_since(c.presented)
+                    .as_micros()
+                    .min(u128::from(u64::MAX)) as u64
+            });
+            let host_us = t
+                .packetized
+                .saturating_duration_since(claimed)
+                .as_micros()
+                .min(u128::from(u64::MAX)) as u64;
+            let sent_us = t
+                .last
+                .saturating_duration_since(claimed)
+                .as_micros()
+                .min(u128::from(u64::MAX)) as u64;
+            let moonlight_host_us = claim
+                .as_ref()
+                .filter(|_| ok)
+                .and_then(|c| t.packetized.checked_duration_since(c.key))
+                .map_or(0, |d| {
+                    (d.as_micros().min(u128::from(u64::MAX)) as u64).max(1)
                 });
-                butterpollo_session::session::timing_report::Sample {
+            let rtp_timestamp = ((u128::from(captured_us) * 9) / 100) as u32;
+            let record_epoch = s.media_epoch.read().unwrap().unwrap_or(link.output.start);
+            s.record_video_frame_sent(
+                number,
+                rtp_timestamp,
+                t.last,
+                butterpollo_media_policy::performance::Timing {
+                    period,
+                    encode: encode_us,
+                    host: host_us,
+                    age: age_us,
+                    sent: sent_us,
+                },
+                t.sent_bytes as u64,
+                stamps.as_ref(),
+                moonlight_host_us,
+                record_epoch,
+                !ok,
+            );
+            s.timing_report
+                .record(|| butterpollo_session::session::timing_report::Sample {
                     wire: number,
                     epoch: track.epoch,
-                    path: link
-                        .output
-                        .picture_path
-                        .load(std::sync::atomic::Ordering::Acquire)
-                        as u32,
+                    path: link.output.picture_path.load(Ordering::Acquire) as u32,
                     clock: link.output.start,
                     at: t.last,
                     stamps,
@@ -483,8 +548,7 @@ impl Sink for Active {
                     },
                     abandoned: !ok,
                     shards: Some(t.shards),
-                }
-            });
+                });
         }
         let is_idr = frame.idr;
         // Ownership moves from the encoder pool for at most one picture.

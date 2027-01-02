@@ -1,8 +1,11 @@
 //! Unit tests for session configuration, startup helpers, termination gating and stages.
 
-use std::{sync::{Mutex, atomic::AtomicBool}, time::Instant};
 use crate::video::Frame;
 use std::sync::atomic::AtomicUsize;
+use std::{
+    sync::{Mutex, atomic::AtomicBool},
+    time::Instant,
+};
 
 use super::shared::first_outcome;
 use super::start::rtsp_error_code;
@@ -120,10 +123,22 @@ fn stream_threads_raised_alike_make_one_log_line_per_stream() {
     let (first, _) = heard();
     let shared = Shared::new(first, true, false);
     assert!(first_outcome(&shared.raise_outcomes, "nice -10".into()));
-    assert!(!first_outcome(&shared.raise_outcomes, "nice -10".into()), "the next thread raised alike is not listed");
-    assert!(first_outcome(&shared.raise_outcomes, "refused: EPERM".into()), "another outcome is");
+    assert!(
+        !first_outcome(&shared.raise_outcomes, "nice -10".into()),
+        "the next thread raised alike is not listed"
+    );
+    assert!(
+        first_outcome(&shared.raise_outcomes, "refused: EPERM".into()),
+        "another outcome is"
+    );
     let (next, _) = heard();
-    assert!(first_outcome(&Shared::new(next, true, false).raise_outcomes, "nice -10".into()), "each stream says it again");
+    assert!(
+        first_outcome(
+            &Shared::new(next, true, false).raise_outcomes,
+            "nice -10".into()
+        ),
+        "each stream says it again"
+    );
 }
 
 #[test]
@@ -263,7 +278,11 @@ impl Listener for Reasoned {
 
 /// The code an app hears, and how often the PC was asked, when a stream ends with a lost
 /// connection; `gave_up`: because the PC ended it in a long silence.
-fn told_after_a_silence(reason: Option<&'static str>, delay: Duration, gave_up: bool) -> (i32, usize) {
+fn told_after_a_silence(
+    reason: Option<&'static str>,
+    delay: Duration,
+    gave_up: bool,
+) -> (i32, usize) {
     let (sender, terminated) = std::sync::mpsc::channel();
     let app = Arc::new(Reasoned {
         reason,
@@ -278,7 +297,9 @@ fn told_after_a_silence(reason: Option<&'static str>, delay: Duration, gave_up: 
     } else {
         shared.terminate(error::DISCONNECTED);
     }
-    let code = terminated.recv_timeout(Duration::from_secs(10)).expect("the end is told");
+    let code = terminated
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the end is told");
     (code, app.asked.load(Ordering::SeqCst))
 }
 
@@ -287,16 +308,34 @@ fn a_removed_guest_stays_out_after_a_dropout_and_a_lost_device_comes_back() {
     let now = Duration::ZERO;
     let lost = Some("the client's control stream timed out");
     let removed = Some("The player removed you from the game");
-    assert_eq!(told_after_a_silence(removed, now, true), (error::HOST_FAILED, 1));
+    assert_eq!(
+        told_after_a_silence(removed, now, true),
+        (error::HOST_FAILED, 1)
+    );
     let expired = Some("Your time as a guest in this game ended");
-    assert_eq!(told_after_a_silence(expired, now, true), (error::HOST_FAILED, 1));
+    assert_eq!(
+        told_after_a_silence(expired, now, true),
+        (error::HOST_FAILED, 1)
+    );
     let capture = Some("the capture failed: the display went away");
-    assert_eq!(told_after_a_silence(capture, now, true), (error::HOST_FAILED, 1));
-    assert_eq!(told_after_a_silence(lost, now, true), (error::DISCONNECTED, 1));
+    assert_eq!(
+        told_after_a_silence(capture, now, true),
+        (error::HOST_FAILED, 1)
+    );
+    assert_eq!(
+        told_after_a_silence(lost, now, true),
+        (error::DISCONNECTED, 1)
+    );
     // An app or a PC without an answer.
-    assert_eq!(told_after_a_silence(None, now, true), (error::DISCONNECTED, 1));
+    assert_eq!(
+        told_after_a_silence(None, now, true),
+        (error::DISCONNECTED, 1)
+    );
     // Any other lost connection asks nothing.
-    assert_eq!(told_after_a_silence(removed, now, false), (error::DISCONNECTED, 0));
+    assert_eq!(
+        told_after_a_silence(removed, now, false),
+        (error::DISCONNECTED, 0)
+    );
 }
 
 #[test]
@@ -304,7 +343,10 @@ fn a_reconnect_does_not_wait_for_a_pc_that_answers_late() {
     let started = Instant::now();
     let late = shared::HOST_FAILURE_WAIT + Duration::from_secs(4);
     let removed = Some("The player removed you from the game");
-    assert_eq!(told_after_a_silence(removed, late, true), (error::DISCONNECTED, 1));
+    assert_eq!(
+        told_after_a_silence(removed, late, true),
+        (error::DISCONNECTED, 1)
+    );
     assert!(started.elapsed() < late, "{:?}", started.elapsed());
 }
 
@@ -400,8 +442,14 @@ fn dropping_audio_stream_stops_and_cleans_up_renderer() {
         )
         .unwrap();
         drop(stream);
-        assert!(stopped.load(Ordering::SeqCst), "direct_submit={direct_submit}");
-        assert!(cleaned.load(Ordering::SeqCst), "direct_submit={direct_submit}");
+        assert!(
+            stopped.load(Ordering::SeqCst),
+            "direct_submit={direct_submit}"
+        );
+        assert!(
+            cleaned.load(Ordering::SeqCst),
+            "direct_submit={direct_submit}"
+        );
     }
 }
 
@@ -427,7 +475,6 @@ impl VideoDecoder for TrackedVideo {
 
 #[test]
 fn spawn_cleanup_guards_clean_up_only_when_not_taken() {
-
     // Unstarted video decoder guard dropped (e.g. thread spawn failure) runs stop + cleanup once.
     let v_stops = Arc::new(AtomicUsize::new(0));
     let v_cleanups = Arc::new(AtomicUsize::new(0));
@@ -437,7 +484,10 @@ fn spawn_cleanup_guards_clean_up_only_when_not_taken() {
     }));
     drop(guard);
     assert_eq!(
-        (v_stops.load(Ordering::SeqCst), v_cleanups.load(Ordering::SeqCst)),
+        (
+            v_stops.load(Ordering::SeqCst),
+            v_cleanups.load(Ordering::SeqCst)
+        ),
         (1, 1)
     );
 
@@ -452,7 +502,10 @@ fn spawn_cleanup_guards_clean_up_only_when_not_taken() {
     assert!(decoder.is_some());
     drop(taken_guard);
     assert_eq!(
-        (v_stops2.load(Ordering::SeqCst), v_cleanups2.load(Ordering::SeqCst)),
+        (
+            v_stops2.load(Ordering::SeqCst),
+            v_cleanups2.load(Ordering::SeqCst)
+        ),
         (0, 0)
     );
 
@@ -543,9 +596,18 @@ fn a_sound_output_that_hangs_does_not_hold_up_the_end_of_the_stream() {
     }));
     assert!(parts.teardown(), "the next stream may start");
     assert!(!cleaned.load(Ordering::SeqCst), "the sound still hangs");
-    assert_eq!(cleanups.load(Ordering::SeqCst), 1, "the decoder was released all the same");
+    assert_eq!(
+        cleanups.load(Ordering::SeqCst),
+        1,
+        "the decoder was released all the same"
+    );
     assert!(
-        heard.warnings.lock().unwrap().iter().any(|line| line.contains("AudioRelease")),
+        heard
+            .warnings
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|line| line.contains("AudioRelease")),
         "the log names it"
     );
     drop(release);
@@ -607,19 +669,30 @@ fn a_sound_output_stuck_in_play_is_waited_for_unless_it_can_be_left_behind() {
             .unwrap(),
         );
         assert!(audio_shared.queue.offer(Some(vec![1])));
-        playing.recv_timeout(std::time::Duration::from_secs(10)).expect("a packet plays");
+        playing
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("a packet plays");
         parts
             .shared
             .video_abandoned
             .store(abandoned, Ordering::Release);
         let stopping = std::thread::spawn(move || Session::from_parts(parts).stop_checked());
         let deadline = Instant::now() + std::time::Duration::from_secs(20);
-        while !heard.warnings.lock().unwrap().iter().any(|line| line.contains("AudioDec")) {
+        while !heard
+            .warnings
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|line| line.contains("AudioDec"))
+        {
             assert!(Instant::now() < deadline, "the log names the stuck thread");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         if own {
-            assert!(stopping.join().unwrap(), "left behind, the next stream may start");
+            assert!(
+                stopping.join().unwrap(),
+                "left behind, the next stream may start"
+            );
             assert!(!cleaned.load(Ordering::SeqCst));
             drop(release);
         } else {
@@ -630,4 +703,14 @@ fn a_sound_output_stuck_in_play_is_waited_for_unless_it_can_be_left_behind() {
             assert!(cleaned.load(Ordering::SeqCst), "the output was closed");
         }
     }
+}
+
+#[test]
+fn input_contact_lost_is_false_without_enet_control() {
+    let (heard, _) = heard();
+    let parts = super::Parts::new(heard, false, false);
+    assert!(parts.control.is_none());
+    let session = Session::from_parts(parts);
+    assert!(!session.input_contact_lost());
+    assert!(!session.stats().input_contact_lost);
 }

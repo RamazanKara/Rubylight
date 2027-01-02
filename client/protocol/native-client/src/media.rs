@@ -20,6 +20,7 @@ pub struct Receiver {
     opener: Opener,
     arrivals: Arrivals,
     pub clock: ClockSync,
+    last_clock_sync_seq: Option<u32>,
     pub(crate) last_us: u64,
     pub(crate) picture_us: u64,
     path_end: u64,
@@ -40,6 +41,7 @@ impl Receiver {
             opener,
             arrivals: Arrivals::default(),
             clock: ClockSync::default(),
+            last_clock_sync_seq: None,
             last_us: 0,
             picture_us: 0,
             path_end: 0,
@@ -73,11 +75,17 @@ impl Receiver {
         self.arrivals.packet(opened.sequence, now);
         if let Part::Clock(clock) = part
             && head.flags & datagram::CLOCK_ANSWER != 0
-            && !self.clock.answer(clock, now)
         {
-            return None;
+            let Some(sequence) = self.clock.take_answer(clock, now) else {
+                return None;
+            };
+            self.last_clock_sync_seq = sequence;
         }
         Some((head, part))
+    }
+
+    pub(crate) fn take_clock_sync_seq(&mut self) -> Option<u32> {
+        self.last_clock_sync_seq.take()
     }
 
     pub(crate) fn path(&mut self, packet: &mut [u8]) -> Option<(u64, datagram::Path)> {
@@ -95,6 +103,7 @@ impl Receiver {
     pub(crate) fn reset_path(&mut self) {
         self.arrivals.reset_path(self.path_end);
         self.clock = ClockSync::default();
+        self.last_clock_sync_seq = None;
     }
 
     /// Build a whole datagram ready for the connection's single sealer.

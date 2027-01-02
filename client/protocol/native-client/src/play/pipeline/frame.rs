@@ -53,6 +53,14 @@ fn buffers(data: &[u8], codec: u8, out: &mut Vec<FrameBuffer>) {
     }
 }
 
+fn host_processing_tenths_ms(encode_us: u32) -> u16 {
+    if encode_us == 0 {
+        0
+    } else {
+        ((u64::from(encode_us) + 50) / 100).clamp(1, u64::from(u16::MAX)) as u16
+    }
+}
+
 impl Source {
     pub(super) fn frame(
         &mut self,
@@ -171,7 +179,7 @@ impl Source {
             hdr_active: p.hdr != 0,
             colorspace: config.stream.color_space as u8,
             ltr: false,
-            host_processing_latency: 0,
+            host_processing_latency: host_processing_tenths_ms(picture.head.encode_us),
         })
     }
 }
@@ -188,5 +196,15 @@ mod tests {
         assert_eq!(out[0].range, 0..6);
         assert_eq!(out[1].kind, BufferType::Pps);
         assert_eq!(out[2].range, 10..15);
+    }
+
+    #[test]
+    fn converts_encode_us_to_tenths_ms() {
+        assert_eq!(host_processing_tenths_ms(0), 0);
+        assert_eq!(host_processing_tenths_ms(1), 1);
+        assert_eq!(host_processing_tenths_ms(49), 1);
+        assert_eq!(host_processing_tenths_ms(2_340), 23);
+        assert_eq!(host_processing_tenths_ms(2_350), 24);
+        assert_eq!(host_processing_tenths_ms(u32::MAX), u16::MAX);
     }
 }

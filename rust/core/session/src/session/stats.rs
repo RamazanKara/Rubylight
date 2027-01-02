@@ -413,6 +413,37 @@ impl<P, A> Session<P, A> {
             ));
         }
     }
+    /// Shared post-send recording for both GameStream and Native video senders:
+    /// updates `Performance` timings/stages, client refresh/host timings, and
+    /// `BUTTERPOLLO_TIMING_RECORD` rows from one path.
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_video_frame_sent(
+        &self,
+        wire_frame: u32,
+        rtp_timestamp: u32,
+        sent_at: Instant,
+        timing: butterpollo_media_policy::performance::Timing,
+        sent_bytes: u64,
+        stamps: Option<&butterpollo_media_policy::performance::Stamps>,
+        moonlight_host_us: u64,
+        epoch: Instant,
+        abandoned: bool,
+    ) {
+        {
+            let mut performance = self.stats.performance.lock().unwrap();
+            if abandoned {
+                performance.record_given_up(sent_bytes);
+            } else {
+                performance.record_timing(sent_at, timing, sent_bytes);
+                if let Some(stamps) = stamps {
+                    performance.record_stages(stamps, moonlight_host_us);
+                }
+            }
+        }
+        if !abandoned && let Some(stamps) = stamps {
+            self.record_sent(wire_frame, rtp_timestamp, stamps, epoch);
+        }
+    }
     /// The running counts behind the pipeline frame rates, and the wait for the card's drawing.
     pub fn pipeline_counts(&self) -> butterpollo_media_policy::pipeline_rates::Counts {
         butterpollo_media_policy::pipeline_rates::Counts {

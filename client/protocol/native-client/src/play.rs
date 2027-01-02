@@ -354,6 +354,7 @@ struct Live {
     input: input::Signal,
     roam: roam::Watch,
     shared: OnceLock<std::sync::Weak<nightjar_engine::session::Shared>>,
+    clock_sync_seq: AtomicU32,
     rate_change: bool,
     clipboard: bool,
     extensions: Extensions,
@@ -418,6 +419,7 @@ impl Play {
                             input: Default::default(),
                             roam: Default::default(),
                             shared: Default::default(),
+                            clock_sync_seq: AtomicU32::new(1),
                             clipboard: launch.options.clipboard_sync,
                             rate_change: launch.options.rate_change == Some(true),
                             extensions: Extensions {
@@ -518,6 +520,15 @@ impl Play {
             .current()
             .sockets
             .clock_probe(nightjar_engine::session::now_us(), Some(client_us))
+    }
+    pub fn clock_sync_probe(&self, client_us: u64) -> io::Result<u32> {
+        let sequence = self.live.clock_sync_seq.fetch_add(1, Ordering::Relaxed);
+        self.live.current().sockets.clock_sync_probe(
+            nightjar_engine::session::now_us(),
+            client_us,
+            sequence,
+        )?;
+        Ok(sequence)
     }
     pub fn pause(&self, paused: bool) {
         if !self.microphone_only() {

@@ -129,7 +129,7 @@ impl Arrivals {
 /// The app owns the clock estimate and QUIC owns the connection RTT.
 #[derive(Default)]
 pub struct ClockSync {
-    pending: Option<(u64, u64)>,
+    pending: Option<(u64, u64, Option<u32>)>,
     available: [u64; MAX_CLOCKS_PER_SECOND as usize],
     next: u64,
 }
@@ -140,7 +140,7 @@ impl ClockSync {
             return None;
         }
         self.next = now.saturating_add(1_000_000 / u64::from(MAX_CLOCKS_PER_SECOND));
-        self.question(now, now)
+        self.question(now, now, None)
     }
 
     /// Let the app schedule the questions while it tracks capture latency.
@@ -149,35 +149,45 @@ impl ClockSync {
     pub(crate) fn probe(&mut self, now: u64, client_us: u64) -> Option<Clock> {
         use rubylight_protocol::capture_latency::{REPLY_TIMEOUT_US, STEADY_PERIOD_US};
         self.next = now.saturating_add(STEADY_PERIOD_US + REPLY_TIMEOUT_US);
-        self.question(now, client_us)
+        self.question(now, client_us, None)
     }
 
-    fn question(&mut self, now: u64, client_us: u64) -> Option<Clock> {
+    /// Same transport exchange for shared clock-sync (`0x5537`) callers so
+    /// replies deliver `ControlEvent::ClockSync` with their sequence number.
+    pub(crate) fn clock_sync(&mut self, now: u64, client_us: u64, sequence: u32) -> Option<Clock> {
+        use rubylight_protocol::capture_latency::{REPLY_TIMEOUT_US, STEADY_PERIOD_US};
+        self.next = now.saturating_add(STEADY_PERIOD_US + REPLY_TIMEOUT_US);
+        self.question(now, client_us, Some(sequence))
+    }
+
+    fn question(&mut self, now: u64, client_us: u64, sequence: Option<u32>) -> Option<Clock> {
         // Cold app probes can be just 200 ms apart. Both callers share the
         // four slots and each slot takes one second to become available.
         let slot = self.available.iter_mut().find(|t| **t <= now)?;
         *slot = now.saturating_add(1_000_000);
-        self.pending = Some((client_us, now));
+        self.pending = Some((client_us, now, sequence));
         Some(Clock {
             asked_us: client_us,
             ..Default::default()
         })
     }
 
-    pub fn answer(&mut self, clock: Clock, now: u64) -> bool {
-        let Some((_, sent)) = self.pending.filter(|(stamp, _)| *stamp == clock.asked_us) else {
-            return false;
-        };
-        let Some(service) = clock.answered_us.checked_sub(clock.received_us) else {
-            return false;
-        };
+    pub(crate) fn take_answer(&mut self, clock: Clock, now: u64) -> Option<Option<u32>> {
+        let (_, sent, sequence) = self
+            .pending
+            .filter(|(stamp, _, _)| *stamp == clock.asked_us)?;
+        let service = clock.answered_us.checked_sub(clock.received_us)?;
         if now
             .checked_sub(sent)
             .is_none_or(|elapsed| service > elapsed)
         {
-            return false;
+            return None;
         }
         self.pending = None;
-        true
+        Some(sequence)
+    }
+
+    pub fn answer(&mut self, clock: Clock, now: u64) -> bool {
+        self.take_answer(clock, now).is_some()
     }
 }

@@ -564,6 +564,167 @@ async fn both_sockets_reach_direct_and_queued_renderers_and_end() {
 }
 
 #[tokio::test]
+async fn native_reports_host_processing_latency_and_clock_sync() {
+    use nightjar_engine::control::ControlEvent;
+    use rubylight_protocol::control::CLOCK_SYNC_MESSAGE_TYPE;
+    use wire::picture::{Description, KEYFRAME, PictureHead, PictureKind, Shard};
+
+    struct ProbeOut {
+        latencies: mpsc::Sender<u16>,
+        clocks: mpsc::Sender<rubylight_protocol::control::ClockSyncReply>,
+    }
+    impl Listener for ProbeOut {
+        fn control_event(&self, event: ControlEvent) {
+            if let ControlEvent::ClockSync { reply, .. } = event {
+                let _ = self.clocks.try_send(reply);
+            }
+        }
+    }
+    impl VideoDecoder for ProbeOut {
+        fn setup(&mut self, _: &VideoSetup) -> Result<(), i32> {
+            Ok(())
+        }
+        fn submit(&mut self, frame: &Frame) -> DecodeStatus {
+            let _ = self.latencies.try_send(frame.host_processing_latency);
+            DecodeStatus::Ok
+        }
+    }
+    impl AudioRenderer for ProbeOut {
+        fn init(&mut self, _: &AudioSetup) -> Result<(), i32> {
+            Ok(())
+        }
+        fn play(&mut self, _: Option<&[u8]>) {}
+    }
+
+    timeout(Duration::from_secs(8), async {
+        let (tx, mut incoming) = mpsc::channel(16);
+        let (server, pc, socket) = pair_with(Arc::new(Hook(tx)));
+        let player = tokio::task::spawn_blocking(move || Play::start(&pc, launch()));
+        let (conn, _urgent, seal, mut opener, pictures) =
+            paths(&server, &socket, &mut incoming).await;
+        let (s, q) = request(&conn).await;
+        s.answer(
+            q.method,
+            &Answer {
+                status: 200,
+                json: serde_json::to_vec(&answer(1)).unwrap(),
+                body: vec![],
+            },
+        )
+        .await
+        .unwrap();
+        let play = player.await.unwrap().unwrap();
+        let (lat_tx, mut lat_rx) = mpsc::channel(4);
+        let (clk_tx, mut clk_rx) = mpsc::channel(4);
+        let out = || ProbeOut {
+            latencies: lat_tx.clone(),
+            clocks: clk_tx.clone(),
+        };
+        let session = Arc::new(Shared::new(Arc::new(out()), false, false));
+        let started = play
+            .start_media(
+                SessionConfig::default(),
+                Box::new(out()),
+                Box::new(out()),
+                session.clone(),
+                Arc::new(AudioShared::default()),
+            )
+            .unwrap();
+        session.started();
+        assert!(
+            started
+                .outcome
+                .host_control_messages
+                .contains(&CLOCK_SYNC_MESSAGE_TYPE),
+            "native start outcome must announce CLOCK_SYNC_MESSAGE_TYPE"
+        );
+
+        let mut data = vec![0; dg::HEADER_BYTES];
+        data.extend_from_slice(
+            &PartHead {
+                track: 4,
+                epoch: 1,
+                kind: kind::PICTURE,
+                flags: KEYFRAME,
+            }
+            .encode(),
+        );
+        data.extend_from_slice(
+            &Shard {
+                picture: 1,
+                data: 1,
+                blocks: 1,
+                ..Default::default()
+            }
+            .encode(),
+        );
+        let (head, len) = PictureHead {
+            captured_us: 15,
+            encode_us: 2_340,
+            kind: PictureKind::Keyframe,
+            description: Some(Description {
+                codec: codec::H264,
+                bits: 8,
+                chroma: chroma::YUV420,
+                width: 1280,
+                height: 720,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+        .encode()
+        .unwrap();
+        data.extend_from_slice(&head[..len]);
+        data.extend_from_slice(&[42; 128]);
+        data.resize(data.len() + dg::TAG_BYTES, 0);
+        let dest = seal.candidate(pictures).unwrap();
+        seal.claim_for(&dest, 1).unwrap().seal(&mut data).unwrap();
+        socket.send_to(&data, pictures).unwrap();
+
+        assert_eq!(lat_rx.recv().await.unwrap(), 23);
+
+        let stamp = 7_654_321_000u64;
+        let seq = started.playback.play.clock_sync_probe(stamp).unwrap();
+        assert_eq!(seq, 1);
+        loop {
+            let (_, mut bytes) = incoming.recv().await.unwrap();
+            let opened = opener.open(&mut bytes).unwrap();
+            if let Part::Clock(mut echo) = Part::decode(opened.part, Side::Client).unwrap().1
+                && echo.asked_us == stamp
+            {
+                echo.received_us = 1_234_500;
+                echo.answered_us = 1_234_520;
+                let mut reply_pkt = vec![0; dg::HEADER_BYTES];
+                reply_pkt.extend_from_slice(
+                    &PartHead {
+                        kind: kind::CLOCK,
+                        flags: dg::CLOCK_ANSWER,
+                        ..Default::default()
+                    }
+                    .encode(),
+                );
+                reply_pkt.extend_from_slice(&echo.encode());
+                reply_pkt.resize(reply_pkt.len() + dg::TAG_BYTES, 0);
+                seal.seal(&mut reply_pkt).unwrap();
+                socket.send_to(&reply_pkt, conn.remote_address()).unwrap();
+                break;
+            }
+        }
+        let reply = clk_rx.recv().await.unwrap();
+        assert_eq!(reply.sequence, seq);
+        assert_eq!(reply.client_us, stamp);
+        assert_eq!(reply.host_receive_us, 1_234_500);
+        assert_eq!(reply.host_send_us, 1_234_520);
+
+        let dropped = tokio::task::spawn_blocking(move || drop(started));
+        expect_end(&conn, 1).await;
+        dropped.await.unwrap();
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
 async fn rate_change_revises_the_holding_plan_without_restarting_play() {
     use nightjar_engine::control::ControlEvent;
     use rubylight_protocol::rate_change::{Outcome, RateChangeRequest, RateChangeResult, Reason};

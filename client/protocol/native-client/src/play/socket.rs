@@ -171,6 +171,26 @@ impl Sockets {
                 },
             }
         };
+        self.send_clock(question)
+    }
+
+    pub(super) fn clock_sync_probe(
+        &self,
+        now: u64,
+        client_us: u64,
+        sequence: u32,
+    ) -> io::Result<()> {
+        let question = self
+            .receive
+            .lock()
+            .unwrap()
+            .clock
+            .clock_sync(now, client_us, sequence)
+            .ok_or(io::ErrorKind::WouldBlock)?;
+        self.send_clock(question)
+    }
+
+    fn send_clock(&self, question: datagram::Clock) -> io::Result<()> {
         let head = PartHead {
             kind: kind::CLOCK,
             ..Default::default()

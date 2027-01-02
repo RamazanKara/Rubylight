@@ -393,6 +393,14 @@ impl Session {
 
     /// Sends a clock sync probe (0x5537) stamped `client_us` and returns its sequence.
     pub fn send_clock_sync_probe(&self, client_us: u64) -> Result<u32, SendError> {
+        #[cfg(feature = "native-connection")]
+        if let Some(native) = &self.native {
+            return native
+                .source
+                .play()
+                .clock_sync_probe(client_us)
+                .map_err(|_| SendError::Stopped);
+        }
         match self.control_opt() {
             Some(control) => control.send_clock_sync_probe(client_us),
             None => Err(SendError::Stopped),

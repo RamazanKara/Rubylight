@@ -29,6 +29,8 @@ pub(super) struct BatchTiming {
     pub first: Option<Instant>,
     pub last: Instant,
     pub shards: (usize, usize),
+    pub sent_packets: usize,
+    pub sent_bytes: usize,
 }
 
 #[derive(Default)]
@@ -214,6 +216,8 @@ impl Pictures {
             first: None,
             last: packetized,
             shards: (data, all - data),
+            sent_packets: 0,
+            sent_bytes: 0,
         });
         let ipv6 = super::send::is_ipv6_wire(out.peer());
         let rate = out.pace(frame.rate_bps).max(1_000_000);
@@ -266,6 +270,8 @@ impl Pictures {
             if let Some(t) = &mut self.timing {
                 t.first.get_or_insert(sent_at);
                 t.last = sent_at;
+                t.sent_packets += n;
+                t.sent_bytes += batch.len();
             }
             sent += n;
         }

@@ -85,26 +85,26 @@ class HostSettingsCodegen(unittest.TestCase):
 
             self.assertEqual(generated_docs.run_all(check=True, docs=HOST_DOCS, root=root), [])
 
-            # Tamper with one generated Rust file and docs/settings.md.
-            tampered_rs = root / 'rust/core/config/src/config/retired_gen.rs'
-            bad_rs = tampered_rs.read_text(encoding='utf-8') + '// drift\n'
-            tampered_rs.write_text(bad_rs, encoding='utf-8', newline='\n')
+            # Tamper with one generated web schema file and docs/settings.md.
+            tampered_ts = root / 'rust/web/src/lib/schema/tiers.gen.ts'
+            bad_ts = tampered_ts.read_text(encoding='utf-8') + '// drift\n'
+            tampered_ts.write_text(bad_ts, encoding='utf-8', newline='\n')
 
             tampered_md = root / 'docs/settings.md'
             bad_md = tampered_md.read_text(encoding='utf-8').replace('### This PC', '### Stale PC', 1)
             tampered_md.write_text(bad_md, encoding='utf-8', newline='\n')
 
             stale = generated_docs.run_all(check=True, docs=HOST_DOCS, root=root)
-            self.assertEqual(sorted(stale), ['docs/settings.md', 'rust/core/config/src/config/retired_gen.rs'])
+            self.assertEqual(sorted(stale), ['docs/settings.md', 'rust/web/src/lib/schema/tiers.gen.ts'])
             # --check must leave files untouched.
-            self.assertEqual(tampered_rs.read_text(encoding='utf-8'), bad_rs)
+            self.assertEqual(tampered_ts.read_text(encoding='utf-8'), bad_ts)
             self.assertEqual(tampered_md.read_text(encoding='utf-8'), bad_md)
 
             # Regenerating restores exact parity and is idempotent.
             fixed = generated_docs.run_all(check=False, docs=HOST_DOCS, root=root)
-            self.assertEqual(sorted(fixed), ['docs/settings.md', 'rust/core/config/src/config/retired_gen.rs'])
+            self.assertEqual(sorted(fixed), ['docs/settings.md', 'rust/web/src/lib/schema/tiers.gen.ts'])
             self.assertEqual(generated_docs.run_all(check=True, docs=HOST_DOCS, root=root), [])
-            self.assertEqual(tampered_rs.read_bytes(), (ROOT / 'rust/core/config/src/config/retired_gen.rs').read_bytes())
+            self.assertEqual(tampered_ts.read_bytes(), (ROOT / 'rust/web/src/lib/schema/tiers.gen.ts').read_bytes())
             self.assertEqual(tampered_md.read_bytes(), (ROOT / 'docs/settings.md').read_bytes())
 
     def test_every_setting_is_read_by_the_host(self):
@@ -125,12 +125,12 @@ class HostSettingsCodegen(unittest.TestCase):
         host = '\n'.join(sources)
         literals = set(re.findall(r'"([a-z][a-z0-9_]*)"', host))
         calls = set(re.findall(r'\.(\w+)\(\)', host))
-        accessors = (ROOT / 'rust/core/config/src/config/catalog_gen.rs').read_text(encoding='utf-8')
-        accessors = accessors[accessors.index('impl Config {'):]
+        cat = generated_docs.load_catalog(ROOT)
         read = set(literals)
-        for body in accessors.split('    pub fn ')[1:]:
-            if body.split('(')[0] in calls:
-                read.update(re.findall(r'"([a-z][a-z0-9_]*)"', body))
+        for entry in cat['setting']:
+            acc = entry.get('rust_accessor')
+            if acc and acc['method'] in calls:
+                read.add(entry['key'])
         # The folded settings are read by the name of their constant.
         folds = (ROOT / 'rust/core/config/src/config/retired/fold.rs').read_text(encoding='utf-8')
         for constant, key in re.findall(r'const (\w+): &str = "(\w+)";', folds):

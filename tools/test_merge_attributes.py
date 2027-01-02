@@ -197,7 +197,6 @@ class GeneratedDocs(unittest.TestCase):
         self.assertEqual([d.path for d in generated_docs.affected(['docs/settings.md'])], ['docs/settings.md'])
         self.assertEqual(generated_docs.affected(['docs/architecture.md']), [])
         toml_targets = [d.path for d in generated_docs.affected(['rust/core/config/settings.toml'])]
-        self.assertIn('rust/core/config/src/config/catalog_gen.rs', toml_targets)
         self.assertIn('rust/web/src/lib/schema/rules.gen.ts', toml_targets)
         self.assertIn('docs/settings.md', toml_targets)
         nj_targets = [d.path for d in generated_docs.affected(['client/protocol/policy/settings.toml'])]
@@ -223,7 +222,7 @@ class GeneratedDocs(unittest.TestCase):
 
     def test_whole_file_generated_module_conflict_merges_as_ours(self):
         for rel in (
-            'rust/core/config/src/config/retired_gen.rs',
+            'rust/web/src/lib/schema/tiers.gen.ts',
             'client/app/src/main/java/com/limelight/preferences/SettingsCatalogGen.java',
         ):
             with self.subTest(rel=rel):

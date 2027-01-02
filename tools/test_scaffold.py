@@ -314,8 +314,6 @@ class ScaffoldTests(unittest.TestCase):
                         current = path.read_text(encoding='utf-8') if path.exists() else None
                         rendered[doc.path] = doc.render(cat, current)
                 check_paths = ['rust/web/src/lib/schema/video_stream.gen.ts', 'docs/settings.md']
-                if accessor:
-                    check_paths.insert(0, 'rust/core/config/src/config/catalog_gen.rs')
                 for path in check_paths:
                     self.assertIn('demo_flag', rendered[path], path)
         self.assertEqual(settings.read_bytes(), before)

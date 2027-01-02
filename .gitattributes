@@ -44,7 +44,6 @@ client/docs/settings.md text eol=lf merge=rubylight-generated
 client/docs/devices.md text eol=lf merge=rubylight-generated
 client/app/src/main/java/com/limelight/preferences/*Gen.java text eol=lf merge=rubylight-generated
 docs/settings.md text eol=lf merge=rubylight-generated
-rust/core/config/src/config/*_gen.rs text eol=lf merge=rubylight-generated
 rust/web/src/lib/schema/*.gen.ts text eol=lf merge=rubylight-generated
 client/app/src/main/res/drawable/ic_home_nightjar.xml text eol=lf merge=rubylight-generated
 client/app/src/main/res/values/design_tokens.xml text eol=lf merge=rubylight-generated

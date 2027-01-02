@@ -255,17 +255,17 @@ fn a_missing_root_or_a_file_is_no_folder_and_nothing_is_created() {
 #[test]
 fn a_root_leading_to_a_share_or_a_name_that_is_not_unicode_says_which() {
     use std::os::windows::ffi::OsStringExt;
-    let root = Path::new(r"D:\Games");
-    assert!(local_root(root, Path::new(r"\\?\D:\Games")).is_ok());
-    let share = local_root(root, Path::new(r"\\?\unc\nas\games")).unwrap_err();
+    assert!(local_root(Path::new(r"\\?\D:\Games")).is_ok());
+    let share = local_root(Path::new(r"\\?\unc\nas\games")).unwrap_err();
     assert_eq!(share.kind(), io::ErrorKind::Unsupported);
     assert!(share.to_string().contains("network share"), "{share}");
+    assert!(!share.to_string().contains("nas"), "{share}");
     // A lone surrogate, which NTFS allows in a name.
     let mut name: Vec<u16> = r"\\?\D:\".encode_utf16().collect();
     name.push(0xd800);
-    let odd = local_root(root, &PathBuf::from(std::ffi::OsString::from_wide(&name))).unwrap_err();
+    let odd = local_root(&PathBuf::from(std::ffi::OsString::from_wide(&name))).unwrap_err();
     assert_eq!(odd.kind(), io::ErrorKind::InvalidData);
-    assert!(odd.to_string().contains("not valid Unicode"), "{odd}");
+    assert!(odd.to_string().contains("Unicode"), "{odd}");
     assert!(!odd.to_string().contains("network"), "{odd}");
 }
 

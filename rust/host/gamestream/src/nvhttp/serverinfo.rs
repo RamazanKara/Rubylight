@@ -750,22 +750,27 @@ pub(crate) mod tests {
     #[cfg(any(windows, target_os = "linux"))]
     #[tokio::test]
     async fn windows_and_linux_serverinfo_extension_xml_is_unchanged_byte_for_byte() {
+        use rubylight_protocol::audio_ext;
         let f = butterpollo_stream::state::test_support::Fixture::new();
         let plain = f.client(u32::MAX);
         let body = serverinfo_xml(&f.host, Some(&plain)).await;
-        let expected_extensions: String =
-            butterpollo_stream::extensions::offered(&f.host, &f.host.config_snapshot())
-                .serverinfo_fields()
-                .into_iter()
-                .map(|(k, v)| format!("<{k}>{v}</{k}>"))
-                .collect();
+        let offered = butterpollo_stream::extensions::offered(&f.host, &f.host.config_snapshot());
+        // Opus and PCM always; AC3 and E-AC3 where this computer's FFmpeg opens them.
+        let codecs = audio_ext::CODEC_OPUS | offered.audio_codecs;
+        let dolby = audio_ext::CODEC_AC3 | audio_ext::CODEC_EAC3;
+        assert_eq!(codecs & !dolby, 3);
+        let expected_extensions: String = offered
+            .serverinfo_fields()
+            .into_iter()
+            .map(|(k, v)| format!("<{k}>{v}</{k}>"))
+            .collect();
         // Exact pre-change extension tail in serverinfo_xml for default Windows/Linux fixture.
         let baseline = concat!(
             "<HdrFormats>79</HdrFormats>",
             "<MaxVideoPacket>8192</MaxVideoPacket>",
             "<FecControlVersion>1</FecControlVersion>",
             "<BandwidthProbeVersion>1</BandwidthProbeVersion>",
-            "<AudioCodecs>3</AudioCodecs>",
+            "<AudioCodecs>{codecs}</AudioCodecs>",
             "<AudioLayouts>15</AudioLayouts>",
             "<TextInputVersion>3</TextInputVersion>",
             "<KeyboardLayoutVersion>1</KeyboardLayoutVersion>",
@@ -789,10 +794,11 @@ pub(crate) mod tests {
             "<WifiKeepAwakeVersion>1</WifiKeepAwakeVersion>",
             "<AccessNoticeVersion>1</AccessNoticeVersion>",
             "<GuestsChangedVersion>1</GuestsChangedVersion>",
-        );
+        )
+        .replace("{codecs}", &codecs.to_string());
         assert_eq!(expected_extensions.as_bytes(), baseline.as_bytes());
         assert!(
-            body.contains(baseline),
+            body.contains(&baseline),
             "serverinfo extension XML drifted:\nexpected: {baseline}\nbody: {body}"
         );
     }

@@ -486,6 +486,10 @@ pub fn wake_console(reason: &str) -> Result<()> {
     tracing::info!(reason, "waking the display");
     crate::input::nudge()
 }
+/// Windows varies its later attempts; here every attempt is the same nudge.
+pub fn wake_console_attempt(reason: &str, _attempt: usize) -> Result<()> {
+    wake_console(reason)
+}
 /// Whether the PC's screens are off. Only Windows' co-op streams ask.
 pub fn screens_off() -> bool {
     false

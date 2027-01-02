@@ -34,6 +34,11 @@ pub use usb_helper::{
     UsbipDriver, clean_up_after_earlier_hosts, invalidate_usbip_cache, watch_mac_usb,
 };
 
+/// macOS does not use the Windows `rubylight_vhid` UMDF2 HID minidriver.
+pub fn vhid_driver_present() -> bool {
+    false
+}
+
 use backend::Backend;
 use display_rect::{DisplayEnumerator, Lookup};
 use sink::{CgEventSink, EventSink, system_double_click_interval};
@@ -223,6 +228,10 @@ impl Injector {
 
     pub fn set_feedback_waker(&mut self, waker: Arc<std::net::UdpSocket>) {
         self.input.set_feedback_waker(waker)
+    }
+
+    pub fn set_forward_rumble(&mut self, forward_rumble: bool) {
+        self.input.set_forward_rumble(forward_rumble)
     }
 
     pub fn feedback_allowed(&self, kind: u16) -> bool {

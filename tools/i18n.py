@@ -7,7 +7,11 @@ Spans all three localization surfaces in Rubylight / Nightjar:
   - Android XML:   client/app/src/main/res/values*/ (base + TV + all resource qualifiers)
 
 Usage:
-  python tools/i18n.py check [--surface all|host|desktop|android] [--strict-host] [--json]
+  python tools/i18n.py check [--surface all|host|desktop|android|console] [--cut] [--strict-host] [--json]
+  python tools/i18n.py pending [--surface all|host|android|console] [--json] [--out FILE]
+  python tools/i18n.py fold --branch REF [--base REF] [--out PACK.json] [--apply-to-worktree]
+  python tools/i18n.py apply-pack PACK.json [PACK2.json ...] [--dry-run]
+  python tools/i18n.py install-merge-driver
   python tools/i18n.py apply SPEC.json|- [--dry-run] [--no-cross-fill] [--update-glossary]
   python tools/i18n.py rename {host,desktop,android,android-tv} OLD_KEY NEW_KEY [--dry-run]
   python tools/i18n.py prune  {host,desktop,android,android-tv} [KEY ...] [--stale] [--dry-run]
@@ -15,8 +19,11 @@ Usage:
 
 import argparse
 import json
+import os
 import pathlib
 import re
+import shutil
+import subprocess
 import sys
 import tomllib
 import unicodedata
@@ -26,10 +33,22 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 DEFAULT_GLOSSARY = pathlib.Path(__file__).resolve().parent / 'i18n_glossary.json'
 
 HOST_REL = pathlib.PurePosixPath('rust/assets/locale')
+CONSOLE_REL = pathlib.PurePosixPath('rust/web/i18n/locale')
 DESKTOP_REL = pathlib.PurePosixPath('client/protocol/desktop-config/src/strings')
 DESKTOP_TESTS_RS = DESKTOP_REL / 'tests.rs'
 ANDROID_REL = pathlib.PurePosixPath('client/app/src/main/res')
 ANDROID_TESTS_JAVA = pathlib.PurePosixPath('client/app/src/test/java/com/limelight/TranslationResourcesTest.java')
+
+CONSOLE_LOCALES = (
+    'de', 'es', 'fr', 'it', 'ja', 'ko', 'pl', 'pt-BR', 'ru', 'tr', 'uk', 'vi',
+    'zh-Hans', 'zh-Hant',
+)
+CANON_TO_CONSOLE = {
+    'de': 'de', 'es': 'es', 'fr': 'fr', 'it': 'it', 'ja': 'ja', 'ko': 'ko',
+    'pl': 'pl', 'pt_BR': 'pt-BR', 'ru': 'ru', 'tr': 'tr', 'uk': 'uk', 'vi': 'vi',
+    'zh': 'zh-Hans', 'zh_TW': 'zh-Hant',
+}
+CONSOLE_TO_CANON = {v: k for k, v in CANON_TO_CONSOLE.items()}
 
 HOST_LOCALES = (
     'bg', 'cs', 'de', 'en', 'en_GB', 'en_US', 'es', 'fr', 'hu', 'it', 'ja',
@@ -237,7 +256,7 @@ def host_legacy_allowed(glossary, locale):
     return allowed
 
 
-def check_host(root, glossary, strict_host=False):
+def check_host(root, glossary, strict_host=False, cut=False):
     issues = []
     host_dir = root / HOST_REL
     if not host_dir.is_dir():
@@ -268,18 +287,26 @@ def check_host(root, glossary, strict_host=False):
         if isinstance(val, str) and not val.strip():
             issues.append(f'host/en.json/{key}: empty string')
 
+    enforce_complete = bool(cut or strict_host)
     legacy_skipped = 0
+    pending_missing = 0
+    pending_stale = 0
     for loc, flat in parsed.items():
         if loc == 'en':
             continue
         allowed_miss = set() if strict_host else host_legacy_allowed(glossary, loc)
         for key in sorted(set(flat) - set(en_flat)):
-            issues.append(f'host/{loc}.json/{key}: stale key not in en.json')
+            if enforce_complete:
+                issues.append(f'host/{loc}.json/{key}: stale key not in en.json')
+            else:
+                pending_stale += 1
         for key in sorted(set(en_flat) - set(flat)):
             if key in allowed_miss:
                 legacy_skipped += 1
-            else:
+            elif enforce_complete:
                 issues.append(f'host/{loc}.json/{key}: missing translation')
+            else:
+                pending_missing += 1
         for key, val in flat.items():
             if isinstance(val, str) and not val.strip():
                 issues.append(f'host/{loc}.json/{key}: empty string')
@@ -293,6 +320,8 @@ def check_host(root, glossary, strict_host=False):
         'locales': len(actual_files),
         'keys': len(en_flat),
         'legacy_baselined': legacy_skipped,
+        'pending': pending_missing,
+        'stale': pending_stale,
         'issues': issues,
     }
 
@@ -448,7 +477,272 @@ def validate_desktop_pair(lang, english, translated, same_in_english):
     return errs
 
 
-def check_desktop(root):
+_DESKTOP_SCAN_CRATES = (
+    'desktop-ui',
+    'desktop',
+    'desktop-media',
+    'desktop-config',
+    'webos',
+    'policy',
+    'traverse',
+)
+
+_DESKTOP_HELPERS = (
+    ('plain_button(', 1),
+    ('quiet_button(', 1),
+    ('danger_button(', 1),
+    ('rows.section(', 1),
+    ('rows.group(', 1),
+    ('primary_button(', 1),
+    ('text_button(', 1),
+    ('header_button(', 1),
+    ('chip(', 1),
+    ('state_chip(', 1),
+    ('link_button(', 1),
+    ('section(', 1),
+    ('section_at(', 1),
+    ('row(', 2),
+    ('setting_row(', 2),
+)
+
+
+def _is_desktop_test_path(rel):
+    if rel.endswith('/network_test.rs'):
+        return False
+    return (
+        rel.endswith('/tests.rs')
+        or rel.endswith('_tests.rs')
+        or rel.endswith('_test.rs')
+        or '/tests/' in rel
+        or '_tests/' in rel
+        or '/strings/' in rel
+        or rel == 'desktop/src/app/control_center/journey.rs'
+        or rel.endswith('/defaults_gen.rs')
+        or rel.endswith('/settings_catalog_gen.rs')
+    )
+
+
+def _rust_production(source):
+    pos = 0
+    while True:
+        at = source.find('#[cfg(test)]', pos)
+        if at == -1:
+            return source
+        pos = at + len('#[cfg(test)]')
+        rest = source[pos:].lstrip()
+        while rest.startswith('#['):
+            end = rest.find(']')
+            if end == -1:
+                break
+            rest = rest[end + 1:].lstrip()
+        if rest.startswith(('mod ', 'pub mod ', 'pub(crate) mod ')):
+            return source[:at]
+
+
+def _rust_literal(text, start=0):
+    """Parse a Rust string literal starting at text[start] == '"'. Returns (value, end_idx) or None."""
+    n = len(text)
+    if start >= n or text[start] != '"':
+        return None
+    out = []
+    i = start + 1
+    while i < n:
+        c = text[i]
+        if c == '"':
+            return ''.join(out), i + 1
+        if c == '\r' and i + 1 < n and text[i + 1] == '\n':
+            i += 1
+            continue
+        if c == '\\':
+            i += 1
+            if i >= n:
+                return None
+            esc = text[i]
+            if esc == 'n':
+                out.append('\n')
+                i += 1
+            elif esc == 't':
+                out.append('\t')
+                i += 1
+            elif esc == '"':
+                out.append('"')
+                i += 1
+            elif esc == '\\':
+                out.append('\\')
+                i += 1
+            elif esc == "'":
+                out.append("'")
+                i += 1
+            elif esc == 'u' and i + 1 < n and text[i + 1] == '{':
+                end = text.find('}', i + 2)
+                if end == -1:
+                    return None
+                try:
+                    out.append(chr(int(text[i + 2:end], 16)))
+                except ValueError:
+                    return None
+                i = end + 1
+            elif esc in ('\n', '\r'):
+                i += 1
+                while i < n and text[i].isspace():
+                    i += 1
+            else:
+                return None
+        else:
+            out.append(c)
+            i += 1
+    return None
+
+
+def _rust_char_literal_end(text, start):
+    n = len(text)
+    if start + 2 >= n or text[start] != "'":
+        return None
+    if text[start + 1] == '\\':
+        end = text.find("'", start + 3)
+        return end + 1 if end != -1 else None
+    if text[start + 2] == "'":
+        return start + 3
+    return None
+
+
+def _rust_strip_comments(source):
+    text = _rust_production(source)
+    out = []
+    i = 0
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if c == '/' and i + 1 < n and text[i + 1] == '/':
+            end = text.find('\n', i)
+            if end == -1:
+                end = n
+            out.append(' ' * (end - i))
+            i = end
+        elif c == '/' and i + 1 < n and text[i + 1] == '*':
+            end = text.find('*/', i + 2)
+            end = n if end == -1 else end + 2
+            out.append(''.join('\n' if ch == '\n' else ' ' for ch in text[i:end]))
+            i = end
+        elif c == '"':
+            parsed = _rust_literal(text, i)
+            end = parsed[1] if parsed is not None else i + 1
+            out.append(text[i:end])
+            i = end
+        elif c == "'":
+            end = _rust_char_literal_end(text, i) or (i + 1)
+            out.append(text[i:end])
+            i = end
+        else:
+            out.append(c)
+            i += 1
+    return ''.join(out)
+
+
+def _rust_split_args(code, start):
+    args = []
+    depth = 0
+    seg = start
+    i = start
+    n = len(code)
+    while i < n:
+        c = code[i]
+        if c == '"':
+            parsed = _rust_literal(code, i)
+            i = parsed[1] if parsed is not None else i + 1
+            continue
+        if c == "'":
+            i = _rust_char_literal_end(code, i) or (i + 1)
+            continue
+        if c in '([{':
+            depth += 1
+        elif c in ')]}':
+            if depth == 0:
+                break
+            depth -= 1
+        elif c == ',' and depth == 0:
+            args.append(code[seg:i])
+            seg = i + 1
+        i += 1
+    tail = code[seg:i]
+    if tail.strip():
+        args.append(tail)
+    return args
+
+
+def _rust_starts_call(code, start):
+    if start == 0:
+        return True
+    prev = code[start - 1]
+    return not (prev.isalnum() or prev in ('_', '.'))
+
+
+def _scan_desktop_sources(root):
+    """Scan Desktop Rust sources + package-ios.py for marked translation literals.
+
+    Returns (marked_map, ios_keys) where marked_map maps literal -> first 'file:line' location.
+    Returns (None, set()) if client/protocol sources are not present in `root`.
+    """
+    proto = root / 'client/protocol'
+    if not (proto / 'desktop-ui/src').is_dir() and not (proto / 'desktop/src').is_dir():
+        return None, set()
+    marked = {}
+    for crate in _DESKTOP_SCAN_CRATES:
+        src_dir = proto / crate / 'src'
+        if not src_dir.is_dir():
+            continue
+        for path in sorted(src_dir.rglob('*.rs')):
+            rel = path.relative_to(proto).as_posix()
+            if _is_desktop_test_path(rel):
+                continue
+            code = _rust_strip_comments(path.read_text(encoding='utf-8'))
+            for call in ('tr(', 'trf(', 'en('):
+                pos = 0
+                while True:
+                    at = code.find(call, pos)
+                    if at == -1:
+                        break
+                    pos = at + len(call)
+                    if not _rust_starts_call(code, at):
+                        continue
+                    j = pos
+                    while j < len(code) and code[j].isspace():
+                        j += 1
+                    parsed = _rust_literal(code, j)
+                    if parsed is not None:
+                        line = code.count('\n', 0, at) + 1
+                        marked.setdefault(parsed[0], f'{rel}:{line}')
+            for prefix, count in _DESKTOP_HELPERS:
+                pos = 0
+                while True:
+                    at = code.find(prefix, pos)
+                    if at == -1:
+                        break
+                    pos = at + len(prefix)
+                    if not _rust_starts_call(code, at):
+                        continue
+                    args = _rust_split_args(code, pos)
+                    if not args or args[0].strip() != 'ui':
+                        continue
+                    skip = 4 if prefix == 'setting_row(' else 1
+                    for arg in args[skip:skip + count]:
+                        stripped = arg.strip()
+                        parsed = _rust_literal(stripped, 0)
+                        if parsed is not None and parsed[0]:
+                            line = code.count('\n', 0, at) + 1
+                            marked.setdefault(parsed[0], f'{rel}:{line}')
+    ios_keys = set()
+    ios_pkg = proto / 'desktop/package-ios.py'
+    if ios_pkg.is_file():
+        for line in ios_pkg.read_text(encoding='utf-8').splitlines():
+            if line.startswith(('SHORTCUT_TITLES = ', 'SHORTCUT_PHRASES = ')):
+                parts = line.split('"')
+                for val in parts[1::2]:
+                    ios_keys.add(val)
+    return marked, ios_keys
+
+
+def check_desktop(root, cut=False):
     issues = []
     desk_dir = root / DESKTOP_REL
     if not desk_dir.is_dir():
@@ -489,6 +783,26 @@ def check_desktop(root):
     else:
         all_keys = set()
 
+    pending_count = 0
+    stale_count = 0
+    if cut and tables:
+        marked, ios_keys = _scan_desktop_sources(root)
+        if marked is not None:
+            used_keys = set(marked) | ios_keys
+            for lang, entries in sorted(tables.items()):
+                missing = sorted(set(marked) - set(entries))
+                for key in missing[:25]:
+                    issues.append(f'desktop/{lang}.jsonl: missing marked text {key!r} ({marked[key]})')
+                if len(missing) > 25:
+                    issues.append(f'desktop/{lang}.jsonl: ... and {len(missing) - 25} more missing marked text(s)')
+                pending_count += len(missing)
+                unused = sorted(set(entries) - used_keys)
+                for key in unused[:25]:
+                    issues.append(f'desktop/{lang}.jsonl: stale unused key {key!r}')
+                if len(unused) > 25:
+                    issues.append(f'desktop/{lang}.jsonl: ... and {len(unused) - 25} more stale key(s)')
+                stale_count += len(unused)
+
     # Hotkey key-cap parity against Android strings_stream_hotkeys.xml (matches strings/tests.rs)
     res_dir = root / ANDROID_REL
     if tables and (res_dir / 'values/strings_stream_hotkeys.xml').is_file():
@@ -510,7 +824,13 @@ def check_desktop(root):
                         f'{key!r}={entries[key]!r} != {xml_key}={by_name[xml_key]!r}'
                     )
 
-    return {'locales': len(tables), 'keys': len(all_keys), 'issues': issues}
+    return {
+        'locales': len(tables),
+        'keys': len(all_keys),
+        'pending': pending_count,
+        'stale': stale_count,
+        'issues': issues,
+    }
 
 
 def desktop_table_path(root, lang):
@@ -723,8 +1043,10 @@ def validate_android_text(where, decoded_text):
     return errs
 
 
-def check_android(root):
+def check_android(root, cut=False):
     issues = []
+    pending_missing = 0
+    pending_stale = 0
     res_dir = root / ANDROID_REL
     if not res_dir.is_dir():
         return {'folders': 0, 'base_locales': 0, 'tv_locales': 0, 'keys': 0, 'issues': [f'android: missing {ANDROID_REL}']}
@@ -772,12 +1094,18 @@ def check_android(root):
         loaded, dir_issues = load_android_dir(d)
         issues.extend(dir_issues)
         for name in sorted(set(defaults_req) - set(loaded)):
-            issues.append(f'android/{d.name}/{name}: missing translation')
+            if cut:
+                issues.append(f'android/{d.name}/{name}: missing translation')
+            else:
+                pending_missing += 1
         for name, entry in loaded.items():
             where = f'android/{d.name}/{name}'
             source = defaults_all.get(name)
             if source is None:
-                issues.append(f'{where}: stale key not in values/')
+                if cut:
+                    issues.append(f'{where}: stale key not in values/')
+                else:
+                    pending_stale += 1
                 continue
             for item_key, val in entry['values'].items():
                 issues.extend(validate_android_text(where, val))
@@ -813,12 +1141,18 @@ def check_android(root):
             loaded, dir_issues = load_android_dir(d)
             issues.extend(dir_issues)
             for name in sorted(set(tv_defaults) - set(loaded)):
-                issues.append(f'android/{d.name}/{name}: missing TV translation')
+                if cut:
+                    issues.append(f'android/{d.name}/{name}: missing TV translation')
+                else:
+                    pending_missing += 1
             for name, entry in loaded.items():
                 where = f'android/{d.name}/{name}'
                 source = tv_defaults.get(name)
                 if source is None:
-                    issues.append(f'{where}: stale key not in values-television/')
+                    if cut:
+                        issues.append(f'{where}: stale key not in values-television/')
+                    else:
+                        pending_stale += 1
                     continue
                 for item_key, val in entry['values'].items():
                     issues.extend(validate_android_text(where, val))
@@ -839,8 +1173,62 @@ def check_android(root):
         'base_locales': len(base_dirs),
         'tv_locales': len(tv_dirs),
         'keys': len(defaults_req),
+        'pending': pending_missing,
+        'stale': pending_stale,
         'issues': issues,
     }
+
+
+def check_console(root, cut=False):
+    issues = []
+    console_dir = root / CONSOLE_REL
+    if not console_dir.is_dir():
+        return {'locales': 0, 'keys': 0, 'issues': []}
+    tables = {}
+    for loc in CONSOLE_LOCALES:
+        path = console_dir / f'{loc}.json'
+        where = f'console/{loc}.json'
+        if not path.is_file():
+            issues.append(f'{where}: missing locale file')
+            continue
+        if not check_lf(path):
+            issues.append(f'{where}: contains CRLF line endings')
+        try:
+            data = json.loads(path.read_text(encoding='utf-8'))
+        except json.JSONDecodeError as exc:
+            issues.append(f'{where}: invalid JSON ({exc})')
+            continue
+        if not isinstance(data, dict):
+            issues.append(f'{where}: root must be a JSON object')
+            continue
+        tables[loc] = data
+    all_keys = set().union(*(d.keys() for d in tables.values())) if tables else set()
+    if cut and tables:
+        for loc, data in sorted(tables.items()):
+            missing = sorted(all_keys - set(data))
+            if missing:
+                issues.append(f'console/{loc}.json: missing {len(missing)} key(s) present in other locales (e.g. {missing[0]!r})')
+    # At beta/release cut, console completeness MUST run rust/web/i18n/texts.mjs check --cut; fail loudly if unavailable.
+    texts_mjs = root / 'rust/web/i18n/texts.mjs'
+    if cut and texts_mjs.is_file():
+        node = shutil.which('node')
+        if not node:
+            issues.append('console: cut mode requires node on PATH to run rust/web/i18n/texts.mjs check --cut')
+        elif not (root / 'rust/web/node_modules').is_dir():
+            issues.append('console: cut mode requires rust/web/node_modules (run `npm ci` in rust/web)')
+        else:
+            res = subprocess.run(
+                [node, 'i18n/texts.mjs', 'check', '--cut'],
+                cwd=root / 'rust/web',
+                capture_output=True,
+                text=True,
+                encoding='utf-8',
+                errors='replace',
+            )
+            if res.returncode != 0:
+                lines = [l for l in (res.stdout + '\n' + res.stderr).splitlines() if l.strip()]
+                issues.extend(f'console: {l}' for l in (lines[:40] or [f'texts.mjs exited {res.returncode}']))
+    return {'locales': len(tables), 'keys': len(all_keys), 'issues': issues}
 
 
 def _find_android_key_file(directory, key):
@@ -1112,36 +1500,57 @@ def cross_fill_for(en_text, target_style, needed_locales, existing_map, exact_in
 def cmd_check(args):
     root = pathlib.Path(args.root).resolve()
     glossary = load_glossary(args.glossary)
-    surfaces = ('host', 'desktop', 'android') if args.surface == 'all' else (args.surface,)
+    cut = bool(getattr(args, 'cut', False) or os.environ.get('RUBYLIGHT_I18N_CUT') == '1')
+    surfaces = ('host', 'desktop', 'android', 'console') if args.surface == 'all' else (args.surface,)
     report = {}
     all_issues = []
     if 'host' in surfaces:
-        report['host'] = check_host(root, glossary, strict_host=args.strict_host)
+        report['host'] = check_host(root, glossary, strict_host=args.strict_host, cut=cut)
         all_issues.extend(report['host']['issues'])
     if 'desktop' in surfaces:
-        report['desktop'] = check_desktop(root)
+        report['desktop'] = check_desktop(root, cut=cut)
         all_issues.extend(report['desktop']['issues'])
     if 'android' in surfaces:
-        report['android'] = check_android(root)
+        report['android'] = check_android(root, cut=cut)
         all_issues.extend(report['android']['issues'])
+    if 'console' in surfaces and (args.surface == 'console' or (root / CONSOLE_REL).is_dir()):
+        report['console'] = check_console(root, cut=cut)
+        all_issues.extend(report['console']['issues'])
 
     if args.json:
-        print(json.dumps({'ok': not all_issues, 'surfaces': report}, indent=2, ensure_ascii=False))
+        print(json.dumps({'ok': not all_issues, 'cut': cut, 'surfaces': report}, indent=2, ensure_ascii=False))
     else:
+        mode = ' [cut]' if cut else ''
         if 'host' in report:
             h = report['host']
-            base_note = f' ({h["legacy_baselined"]} legacy baselined)' if h.get('legacy_baselined') else ''
-            print(f'host:    {h["locales"]} locales, {h["keys"]} keys, {len(h["issues"])} issue(s){base_note}')
+            notes = []
+            if h.get('legacy_baselined'):
+                notes.append(f'{h["legacy_baselined"]} legacy baselined')
+            if h.get('pending'):
+                notes.append(f'{h["pending"]} pending')
+            if h.get('stale'):
+                notes.append(f'{h["stale"]} stale')
+            suffix = f' ({", ".join(notes)})' if notes else ''
+            print(f'host{mode}:    {h["locales"]} locales, {h["keys"]} keys, {len(h["issues"])} issue(s){suffix}')
         if 'desktop' in report:
             d = report['desktop']
-            print(f'desktop: {d["locales"]} tables, {d["keys"]} keys, {len(d["issues"])} issue(s)')
+            print(f'desktop{mode}: {d["locales"]} tables, {d["keys"]} keys, {len(d["issues"])} issue(s)')
         if 'android' in report:
             a = report['android']
+            notes = []
+            if a.get('pending'):
+                notes.append(f'{a["pending"]} pending')
+            if a.get('stale'):
+                notes.append(f'{a["stale"]} stale')
+            suffix = f' ({", ".join(notes)})' if notes else ''
             print(
-                f'android: {a["folders"]} values* folders '
+                f'android{mode}: {a["folders"]} values* folders '
                 f'({a["base_locales"]} base + {a["tv_locales"]} tv), '
-                f'{a["keys"]} keys, {len(a["issues"])} issue(s)'
+                f'{a["keys"]} keys, {len(a["issues"])} issue(s){suffix}'
             )
+        if 'console' in report:
+            c = report['console']
+            print(f'console{mode}: {c["locales"]} locales, {c["keys"]} keys, {len(c["issues"])} issue(s)')
         for issue in all_issues:
             print(f'  ERROR: {issue}')
     return 1 if all_issues else 0
@@ -1577,17 +1986,417 @@ def cmd_prune(args):
     return 0
 
 
+# ---- Beta-cut pending audit, branch folder/converter, pack applier, merge driver ----
+
+_XML_ELEM_BLOCK_RE = re.compile(
+    r'([ \t]*<(string|plurals|string-array)\b[^>]*\bname="([^"]+)"[^>]*>.*?</\2>)',
+    re.S,
+)
+
+
+def _extract_xml_blocks(text):
+    """Return {name: exact_element_block} for string/plurals/string-array elements."""
+    out = {}
+    for m in _XML_ELEM_BLOCK_RE.finditer(text):
+        out[m.group(3)] = m.group(1)
+    return out
+
+
+def _upsert_xml_block(text, name, block):
+    """Replace an existing <string|plurals|string-array name="name"> block or append before </resources>."""
+    pat = re.compile(
+        rf'[ \t]*<(string|plurals|string-array)\b[^>]*\bname="{re.escape(name)}"[^>]*>.*?</\1>',
+        re.S,
+    )
+    if pat.search(text):
+        return pat.sub(lambda _m: block, text, count=1)
+    close_idx = text.rfind('</resources>')
+    if close_idx == -1:
+        raise ValueError(f'missing </resources> while inserting {name!r}')
+    prefix = text[:close_idx]
+    if prefix and not prefix.endswith('\n'):
+        prefix += '\n'
+    return f'{prefix}{block}\n{text[close_idx:]}'
+
+
+def _write_console_locale(path, data):
+    """Write console locale JSON in one-entry-per-line format matching rust/web/i18n/locale.mjs."""
+    items = list(data.items())
+    lines = ['{']
+    for idx, (k, v) in enumerate(items):
+        comma = ',' if idx + 1 < len(items) else ''
+        lines.append(f'{json.dumps(k, ensure_ascii=False)}: {json.dumps(v, ensure_ascii=False)}{comma}')
+    lines.append('}')
+    write_lf(path, '\n'.join(lines) + '\n')
+
+
+def _git_show_optional(root, ref, rel_path):
+    res = subprocess.run(
+        ['git', '-C', str(root), 'show', f'{ref}:{rel_path}'],
+        capture_output=True,
+    )
+    if res.returncode != 0:
+        return None
+    return res.stdout.decode('utf-8', errors='replace')
+
+
+def _classify_non_english_locale_path(rel_path):
+    """Return (surface, locale_code, filename) for non-English locale paths, else None."""
+    p = rel_path.replace('\\', '/')
+    console_prefix = f'{CONSOLE_REL.as_posix()}/'
+    if p.startswith(console_prefix) and p.endswith('.json'):
+        loc = pathlib.PurePosixPath(p).stem
+        if loc in CONSOLE_LOCALES:
+            return ('console', loc, pathlib.PurePosixPath(p).name)
+    desk_prefix = f'{DESKTOP_REL.as_posix()}/'
+    if p.startswith(desk_prefix) and p.endswith('.jsonl'):
+        loc = pathlib.PurePosixPath(p).stem
+        if loc in DESKTOP_LOCALES:
+            return ('desktop', loc, pathlib.PurePosixPath(p).name)
+    and_prefix = f'{ANDROID_REL.as_posix()}/'
+    if p.startswith(and_prefix) and p.endswith('.xml'):
+        parts = p[len(and_prefix):].split('/')
+        if len(parts) == 2:
+            folder, fname = parts
+            m_base = ANDROID_BASE_DIR_RE.match(folder)
+            if m_base and m_base.group(1) in ANDROID_LOCALES:
+                return ('android', m_base.group(1), fname)
+            m_tv = ANDROID_TV_DIR_RE.match(folder)
+            if m_tv and m_tv.group(1) in ANDROID_LOCALES:
+                return ('android_tv', m_tv.group(1), fname)
+    host_prefix = f'{HOST_REL.as_posix()}/'
+    if p.startswith(host_prefix) and p.endswith('.json'):
+        loc = pathlib.PurePosixPath(p).stem
+        if loc in HOST_LOCALES and loc != 'en':
+            return ('host', loc, pathlib.PurePosixPath(p).name)
+    return None
+
+
+def cmd_pending(args):
+    """List untranslated English keys across surfaces for the beta-cut translation job."""
+    root = pathlib.Path(args.root).resolve()
+    glossary = load_glossary(args.glossary)
+    surfaces = ('host', 'desktop', 'android', 'console') if args.surface == 'all' else (args.surface,)
+    pending = {'host': {}, 'desktop': {}, 'android': {}, 'android_tv': {}, 'console': {}}
+
+    if 'host' in surfaces and (root / HOST_REL / 'en.json').is_file():
+        en_flat = flatten_json(json.loads((root / HOST_REL / 'en.json').read_text(encoding='utf-8')))
+        for loc in HOST_LOCALES:
+            if loc == 'en':
+                continue
+            p = root / HOST_REL / f'{loc}.json'
+            if not p.is_file():
+                continue
+            flat = flatten_json(json.loads(p.read_text(encoding='utf-8')))
+            allowed = host_legacy_allowed(glossary, loc)
+            for key in sorted(set(en_flat) - set(flat) - allowed):
+                pending['host'].setdefault(key, []).append(loc)
+
+    if 'desktop' in surfaces and (root / DESKTOP_REL).is_dir():
+        marked, _ = _scan_desktop_sources(root)
+        if marked:
+            for lang in DESKTOP_LOCALES:
+                p = root / DESKTOP_REL / f'{lang}.jsonl'
+                if not p.is_file():
+                    continue
+                have = desktop_keys(p.read_text(encoding='utf-8'))
+                for key in sorted(set(marked) - have):
+                    pending['desktop'].setdefault(key, []).append(lang)
+
+    if 'android' in surfaces and (root / ANDROID_REL / 'values').is_dir():
+        for sec, default_name, suffix in (('android', 'values', ''), ('android_tv', 'values-television', '-television')):
+            def_dir = root / ANDROID_REL / default_name
+            if not def_dir.is_dir():
+                continue
+            req, _ = load_android_dir(def_dir, require_translatable_only=True)
+            for loc in ANDROID_LOCALES:
+                ldir = root / ANDROID_REL / f'values-{loc}{suffix}'
+                if not ldir.is_dir():
+                    continue
+                have, _ = load_android_dir(ldir)
+                for name in sorted(set(req) - set(have)):
+                    pending[sec].setdefault(name, []).append(loc)
+
+    if 'console' in surfaces and (root / 'rust/web/i18n/texts.mjs').is_file():
+        node = shutil.which('node')
+        if not node:
+            print('ERROR: console pending check requires node on PATH', file=sys.stderr)
+            return 1
+        if not (root / 'rust/web/node_modules').is_dir():
+            print('ERROR: console pending check requires rust/web/node_modules (run `npm ci` in rust/web)', file=sys.stderr)
+            return 1
+        res = subprocess.run(
+            [node, 'i18n/texts.mjs', 'missing'],
+            cwd=root / 'rust/web',
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+        )
+        if res.returncode != 0:
+            err_msg = (res.stderr or res.stdout or f'texts.mjs exited {res.returncode}').strip()
+            print(f'ERROR: console pending check failed: {err_msg}', file=sys.stderr)
+            return 1
+        for line in res.stdout.splitlines():
+            m = re.match(r'^([\w-]+):\s+(\d+)\s+in English', line.strip())
+            if m and int(m.group(2)) > 0:
+                pending['console'][m.group(1)] = int(m.group(2))
+
+    if args.out:
+        write_lf(pathlib.Path(args.out), json.dumps(pending, indent=2, ensure_ascii=False) + '\n')
+    if args.json:
+        print(json.dumps(pending, indent=2, ensure_ascii=False))
+    else:
+        print(
+            f'pending: host={len(pending["host"])}, desktop={len(pending["desktop"])}, '
+            f'android={len(pending["android"])}, android_tv={len(pending["android_tv"])}, '
+            f'console_langs={len(pending["console"])}'
+        )
+    return 0
+
+
+def fold_branch_translations(root, branch, base=None):
+    """Extract non-English locale additions/modifications on `base..branch` into a portable pack."""
+    if not base:
+        base = subprocess.check_output(
+            ['git', '-C', str(root), 'merge-base', 'HEAD', branch],
+            text=True,
+        ).strip()
+    diff_out = subprocess.check_output(
+        ['git', '-C', str(root), 'diff', '--name-status', f'{base}..{branch}'],
+        text=True,
+    )
+    pack = {
+        'schema_version': 1,
+        'branch': branch,
+        'base': base,
+        'console': {},
+        'desktop': {},
+        'android': {},
+        'android_tv': {},
+        'host': {},
+    }
+    touched = []
+    for line in diff_out.splitlines():
+        if not line.strip():
+            continue
+        parts = line.split('\t')
+        status = parts[0]
+        rel_path = parts[-1]
+        info = _classify_non_english_locale_path(rel_path)
+        if info is None:
+            continue
+        surface, loc, fname = info
+        touched.append((status, rel_path))
+        old_raw = _git_show_optional(root, base, rel_path)
+        new_raw = _git_show_optional(root, branch, rel_path)
+        if new_raw is None:
+            continue
+
+        if surface == 'console':
+            old_map = json.loads(old_raw) if old_raw else {}
+            new_map = json.loads(new_raw)
+            for key, val in new_map.items():
+                if old_map.get(key) != val:
+                    pack['console'].setdefault(key, {})[loc] = val
+        elif surface == 'desktop':
+            old_map = {r['en']: r['tr'] for r in parse_jsonl_table(old_raw)['entries']} if old_raw else {}
+            new_map = {r['en']: r['tr'] for r in parse_jsonl_table(new_raw)['entries']}
+            for key, val in new_map.items():
+                if old_map.get(key) != val:
+                    pack['desktop'].setdefault(key, {})[loc] = val
+        elif surface in ('android', 'android_tv'):
+            old_blocks = _extract_xml_blocks(old_raw) if old_raw else {}
+            new_blocks = _extract_xml_blocks(new_raw)
+            for name, block in new_blocks.items():
+                if old_blocks.get(name) != block:
+                    entry = pack[surface].setdefault(name, {'file': fname, 'locales': {}})
+                    entry['locales'][loc] = block
+        elif surface == 'host':
+            old_flat = flatten_json(json.loads(old_raw)) if old_raw else {}
+            new_flat = flatten_json(json.loads(new_raw))
+            for key, val in new_flat.items():
+                if old_flat.get(key) != val:
+                    pack['host'].setdefault(key, {})[loc] = val
+
+    # Deterministic ordering for clean diffs and reproducibility.
+    for sec in ('console', 'desktop', 'host'):
+        pack[sec] = {k: dict(sorted(v.items())) for k, v in sorted(pack[sec].items())}
+    for sec in ('android', 'android_tv'):
+        pack[sec] = {
+            k: {'file': v['file'], 'locales': dict(sorted(v['locales'].items()))}
+            for k, v in sorted(pack[sec].items())
+        }
+    return pack, touched
+
+
+def cmd_fold(args):
+    root = pathlib.Path(args.root).resolve()
+    pack, touched = fold_branch_translations(root, args.branch, base=args.base)
+    out_text = json.dumps(pack, indent=2, ensure_ascii=False) + '\n'
+    if args.out:
+        write_lf(pathlib.Path(args.out), out_text)
+    if args.apply_to_worktree and touched:
+        to_checkout = [rel for status, rel in touched if not status.startswith('A')]
+        to_remove = [rel for status, rel in touched if status.startswith('A')]
+        if to_checkout:
+            subprocess.run(
+                ['git', '-C', str(root), 'checkout', pack['base'], '--', *to_checkout],
+                check=True,
+            )
+        if to_remove:
+            subprocess.run(
+                ['git', '-C', str(root), 'rm', '-qf', '--ignore-unmatch', '--', *to_remove],
+                check=True,
+            )
+            for rel in to_remove:
+                target = root / rel
+                if target.exists():
+                    target.unlink()
+    counts = {k: len(pack[k]) for k in ('console', 'desktop', 'android', 'android_tv', 'host')}
+    print(
+        f'folded {pack["branch"]} (base {pack["base"][:10]}): '
+        f'files={len(touched)}, console={counts["console"]}, desktop={counts["desktop"]}, '
+        f'android={counts["android"]}, android_tv={counts["android_tv"]}, host={counts["host"]}'
+    )
+    return 0
+
+
+def cmd_apply_pack(args):
+    root = pathlib.Path(args.root).resolve()
+    console_updates = {}
+    desktop_updates = {}
+    android_updates = {'android': {}, 'android_tv': {}}
+    host_updates = {}
+
+    for pack_path in args.packs:
+        pack = json.loads(pathlib.Path(pack_path).read_text(encoding='utf-8'))
+        for key, locs in (pack.get('console') or {}).items():
+            for loc, val in locs.items():
+                console_updates.setdefault(loc, {})[key] = val
+        for key, locs in (pack.get('desktop') or {}).items():
+            for loc, val in locs.items():
+                desktop_updates.setdefault(loc, []).append((key, val))
+        for sec in ('android', 'android_tv'):
+            for name, info in (pack.get(sec) or {}).items():
+                fname = info.get('file', 'strings.xml')
+                for loc, block in (info.get('locales') or {}).items():
+                    android_updates[sec].setdefault(loc, []).append((name, fname, block))
+        for key, locs in (pack.get('host') or {}).items():
+            for loc, val in locs.items():
+                host_updates.setdefault(loc, {})[key] = val
+
+    touched_files = 0
+    stats = {'console': 0, 'desktop': 0, 'android': 0, 'android_tv': 0, 'host': 0}
+
+    for loc, updates in sorted(console_updates.items()):
+        path = root / CONSOLE_REL / f'{loc}.json'
+        data = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
+        data.update(updates)
+        stats['console'] += len(updates)
+        touched_files += 1
+        if not args.dry_run:
+            _write_console_locale(path, data)
+
+    for loc, updates in sorted(desktop_updates.items()):
+        path = desktop_table_path(root, loc)
+        raw = path.read_text(encoding='utf-8') if path.is_file() else ''
+        updated = apply_desktop_edit(raw, updates)
+        stats['desktop'] += len(updates)
+        touched_files += 1
+        if not args.dry_run:
+            write_lf(path, updated)
+
+    for sec, suffix in (('android', ''), ('android_tv', '-television')):
+        for loc, items in sorted(android_updates[sec].items()):
+            loc_dir = root / ANDROID_REL / f'values-{loc}{suffix}'
+            buffers = {}
+            for name, fname, block in items:
+                target = (_find_android_key_file(loc_dir, name) if loc_dir.is_dir() else None) or (loc_dir / fname)
+                if target not in buffers:
+                    if target.is_file():
+                        buffers[target] = target.read_text(encoding='utf-8')
+                    else:
+                        needs_tools = any('tools:' in b for _, fn, b in items if fn == fname)
+                        ns = ' xmlns:tools="http://schemas.android.com/tools"' if needs_tools else ''
+                        buffers[target] = f'<?xml version="1.0" encoding="utf-8"?>\n<resources{ns}>\n</resources>\n'
+                buffers[target] = _upsert_xml_block(buffers[target], name, block)
+                stats[sec] += 1
+            touched_files += len(buffers)
+            if not args.dry_run:
+                for target, content in sorted(buffers.items()):
+                    write_lf(target, content)
+
+    for loc, updates in sorted(host_updates.items()):
+        path = root / HOST_REL / f'{loc}.json'
+        doc = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
+        for key, val in updates.items():
+            set_nested(doc, key, val)
+            stats['host'] += 1
+        touched_files += 1
+        if not args.dry_run:
+            write_lf(path, json.dumps(doc, indent=2, ensure_ascii=False) + '\n')
+
+    mode = '[dry-run] ' if args.dry_run else ''
+    print(
+        f'{mode}applied pack(s): files={touched_files}, console={stats["console"]}, '
+        f'desktop={stats["desktop"]}, android={stats["android"]}, '
+        f'android_tv={stats["android_tv"]}, host={stats["host"]}'
+    )
+    return 0
+
+
+def cmd_install_merge_driver(args):
+    root = pathlib.Path(args.root).resolve()
+    python = pathlib.Path(sys.executable).as_posix()
+    script = 'tools/i18n_merge.py'
+    driver = (
+        f'PY="{python}"; command -v "$PY" >/dev/null 2>&1 || PY=python3; '
+        f'if test -f {script} && command -v "$PY" >/dev/null 2>&1; then "$PY" {script} %O %A %B %P; '
+        'else git merge-file -L ours -L base -L theirs %A %O %B; fi'
+    )
+    for key, value in (
+        ('merge.rubylight-i18n.name', 'Rubylight key-level translation merge driver'),
+        ('merge.rubylight-i18n.driver', driver),
+    ):
+        subprocess.run(['git', '-C', str(root), 'config', key, value], check=True)
+    print('merge driver rubylight-i18n registered for this clone and its worktrees')
+    return 0
+
+
 def build_parser():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--root', default=str(ROOT), help='repository root directory')
     parser.add_argument('--glossary', default=str(DEFAULT_GLOSSARY), help='path to i18n_glossary.json')
     sub = parser.add_subparsers(dest='command', required=True)
 
-    p_check = sub.add_parser('check', help='verify completeness, placeholders, escaping, and structure')
-    p_check.add_argument('--surface', choices=('all', 'host', 'desktop', 'android'), default='all')
+    p_check = sub.add_parser('check', help='verify placeholders, escaping, and structure (plus completeness with --cut)')
+    p_check.add_argument('--surface', choices=('all', 'host', 'desktop', 'android', 'console'), default='all')
+    p_check.add_argument('--cut', action='store_true', help='enforce 100%% locale completeness and zero stale keys (beta/release cut)')
     p_check.add_argument('--strict-host', action='store_true', help='fail on legacy baselined host missing keys too')
     p_check.add_argument('--json', action='store_true', help='emit machine-readable JSON report')
     p_check.set_defaults(func=cmd_check)
+
+    p_pending = sub.add_parser('pending', help='list untranslated English keys across surfaces for a beta cut')
+    p_pending.add_argument('--surface', choices=('all', 'host', 'desktop', 'android', 'console'), default='all')
+    p_pending.add_argument('--json', action='store_true')
+    p_pending.add_argument('--out', help='write pending report JSON to file')
+    p_pending.set_defaults(func=cmd_pending)
+
+    p_fold = sub.add_parser('fold', help='extract non-English locale edits from a branch into a pack (converter for old branches)')
+    p_fold.add_argument('--branch', required=True, help='git ref of the branch to convert')
+    p_fold.add_argument('--base', help='base commit (default: git merge-base HEAD <branch>)')
+    p_fold.add_argument('--out', help='output pack JSON path')
+    p_fold.add_argument('--apply-to-worktree', action='store_true', help='revert non-English locale edits in current worktree to base')
+    p_fold.set_defaults(func=cmd_fold)
+
+    p_pack = sub.add_parser('apply-pack', help='apply one or more translation packs produced by fold or beta-cut job')
+    p_pack.add_argument('packs', nargs='+', help='pack JSON file(s)')
+    p_pack.add_argument('--dry-run', action='store_true')
+    p_pack.set_defaults(func=cmd_apply_pack)
+
+    p_md = sub.add_parser('install-merge-driver', help='register tools/i18n_merge.py as merge.rubylight-i18n in git config')
+    p_md.set_defaults(func=cmd_install_merge_driver)
 
     p_apply = sub.add_parser('apply', help='apply a batch JSON/TOML translation spec with automatic cross-fill')
     p_apply.add_argument('spec', help='path to batch JSON/TOML file, or - for stdin')

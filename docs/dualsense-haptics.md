@@ -19,7 +19,15 @@ The host exposes Sony USB identity 054c:0ce6 with HID and audio interfaces in th
 
 ## Haptics strength
 
-What a game sends to the two actuators is passed on as it is, so the game's own volume decides how strong its haptics are. **Settings → Sound & controls → Controllers → Controller vibration** (`forward_rumble`) turned off stops waveform haptics entirely. The earlier **DualSense haptics strength** setting is retired.
+With native waveform playback, what a game sends to the two actuators is passed on as it is, so the game's own volume decides how strong its haptics are. **Settings → Sound & controls → Controllers → Controller vibration** (`forward_rumble`) turned off stops waveform haptics entirely. The earlier **DualSense haptics strength** setting is retired.
+
+## Built-in Steam Deck controls and other rumble controllers
+
+Select **DualSense (USB/IP)** and connect before starting the game. With **Controller vibration** and **DualSense vibration on other controllers** on, Rubylight converts the two actuator channels into low and high motor strengths whenever the client cannot play the waveform. This also works with older clients that support ordinary rumble. Short hits last about 48 ms. Ordinary motors lose some detail, and rumble sent directly by the game takes priority.
+
+Nightjar's **Vibration** setting controls the resulting strength. If the client accepts waveforms, including Android with its own conversion enabled, Rubylight keeps sending them unchanged. Conversion uses no extra audio stream. Turn off `dualsense_rumble` for one device or game to keep only the game's direct rumble on those controllers.
+
+In the host support log, look for the controller profile and `waveform` at connection, then `DualSense actuator audio` for the first effect. The host can report delivery to the connection or conversion to rumble. Only the player can confirm what the controller felt like.
 
 ## Reconnects
 

@@ -79,12 +79,15 @@ pub fn roots() -> Vec<PathBuf> {
 pub fn as_session_user_strict<T>(work: impl FnOnce() -> T) -> Option<T> {
     Some(work())
 }
-fn open_artwork(path: &Path, max_bytes: u64) -> Option<(std::fs::File, std::fs::Metadata)> {
+pub(super) fn open_plain(path: &Path) -> Option<(std::fs::File, std::fs::Metadata)> {
     let root = std::fs::File::open("/").ok()?;
     let relative = path.strip_prefix("/").ok()?.to_str()?;
     let file = crate::user_folder::open_below(&root, &[relative], libc::O_RDONLY).ok()?;
     let meta = file.metadata().ok()?;
-    (meta.is_file() && meta.len() <= max_bytes).then_some((file, meta))
+    meta.is_file().then_some((file, meta))
+}
+fn open_artwork(path: &Path, max_bytes: u64) -> Option<(std::fs::File, std::fs::Metadata)> {
+    open_plain(path).filter(|(_, meta)| meta.len() <= max_bytes)
 }
 /// `(size, modified_unix_secs)` of a local artwork file; links and oversized files are refused.
 pub fn stat_user_artwork(path: &Path, max_bytes: u64) -> Option<(u64, u64)> {

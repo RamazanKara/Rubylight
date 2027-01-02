@@ -91,6 +91,18 @@ fn desktop_devices() -> Result<Backend> {
             ),
         }
     }
+    if super::seat_pads::enabled() {
+        return Virtual::open()
+            .map(|wayland| {
+                tracing::info!("seat input goes to the seat compositor's virtual devices");
+                Backend::Wayland(Box::new(Link::new(
+                    wayland,
+                    Virtual::open,
+                    Virtual::disconnected,
+                )))
+            })
+            .context("seat keyboard and mouse need the seat Wayland compositor's virtual input");
+    }
     match uinput_devices() {
         Ok(backend) => {
             tracing::info!("input goes to uinput devices");

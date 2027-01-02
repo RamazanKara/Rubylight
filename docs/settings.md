@@ -192,6 +192,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Controllers: Xbox compatibility in SDL games | `sdl_gamepad_compatibility` | `auto` (Automatic) | Disable SDL Raw Input for games Rubylight starts with 1–4 virtual Xbox One or Xbox Series controllers. On also covers later connections. Off keeps the game's defaults. |
 | Controllers: Emulator motion server (DSU) | `enable_dsu_server` | `false` | Expose controller gyro, buttons, and touch to emulators via DSU/Cemuhook on this PC only. Turn off unless you use emulators. |
 | Controllers: Controller vibration | `forward_rumble` | `true` | Send game rumble and vibration effects back to the client controller. |
+| Controllers: DualSense vibration on other controllers | `dualsense_rumble` | `true` | Some games send their vibration only to a DualSense. Turns it into ordinary vibration for controllers that can't play it. |
 | Controllers: Host audio-to-haptics | `audio_haptics` | `false` | Convert game bass and impacts into DualSense haptics when a game sends no rumble of its own; this host setting is separate from the client's audio-to-haptics. Applies immediately. |
 | Controllers: Audio haptics strength | `audio_haptics_strength` | `100` % | Intensity of audio-driven haptics (0 disables). Values above 100% boost quiet effects but may clip loud hits. |
 | Controllers: Use DualSense for gyro and touchpads | `auto_dualsense_features` | `true` | When Virtual controller type is Automatic, emulate a DualSense if the controller has motion sensors or a touchpad so games can use them. Turn off for Xbox-only games. |
@@ -255,6 +256,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Game folders: Game folders | `library_local_folders` | none | Folders containing one game per subfolder (such as D:\Games) for games not managed by a launcher. |
 | Game folders: Excluded folders | `library_local_exclude` | none | Subfolders inside your Game folders to skip during scanning, by name or full path. |
 | ROM folders: ROM folder profiles | `library_rom_profiles` | none | Emulator profiles that scan folders for matching ROM files and add them to your library. Playnite sync remains separate. |
+| ROM folders: Emulators and itch.io | `library_emulators_and_itch_enabled` | `false` | Scan installed emulators, RetroArch playlists, ES-DE gamelists and itch.io games read-only. Off by default on Windows so background scans do not wake sleeping drives. |
 | Covers: SteamGridDB API key | `steamgriddb_api_key` | none | Automatically fetch cover art from SteamGridDB for apps without covers. Sends app names or Steam IDs to SteamGridDB. |
 | Play together: Background game mode | `background_mode` | `workstation` (Second desktop) | How a game plays for a device while someone else uses this PC. Second desktop runs it in a Windows session of its own once set up; Co-op helper plays the games it supports. |
 | Play together: Co-op helper folder | `nucleus_path` | empty | Folder containing the unpacked co-op helper 2.4.2 (under C:\Program Files) required for multi-instance co-op and for background games when you select Co-op helper. |

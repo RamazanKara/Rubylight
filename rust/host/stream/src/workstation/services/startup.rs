@@ -12,9 +12,11 @@ use butterpollo_session::workstation::child::ChildDesktop;
 use butterpollo_session::workstation::setup::{self, SetupRepairKind, WorkstationProvisioning};
 use butterpollo_session::workstation::store_app::Refusal;
 use butterpollo_session::workstation::supervisor::{
-    Asking, RefusalReason, RefusalStep, extras::Missing,
+    Asking, RefusalReason, RefusalStep, extras::Missing, sound_changed,
 };
 use butterpollo_session::workstation::windows_changes::Switch;
+#[cfg(windows)]
+use butterpollo_win_io::workstation::clipboard::ClipboardRefusal;
 #[cfg(windows)]
 use butterpollo_win_io::workstation::store_apps::{Found, installed_program};
 use butterpollo_win_io::workstation::supervisor::setup as native;
@@ -82,6 +84,9 @@ const PASSWORD_FRONT: &str =
 /// It asked, and still did not open the session.
 const PASSWORD_REFUSED: &str =
     "Windows did not open the second desktop with this password. Restart the PC, then try again.";
+/// The PC's sound changed after the password opened the session, so the check could not
+/// retry silently without keeping the password.
+const PASSWORD_SOUND_CHANGED: &str = "This PC's sound was changing during the check of the second desktop. Press once more to try again.";
 const ACL: &str = "The second desktop can't use its settings: there is a link on the way to Rubylight's settings folder. Put a normal folder there, then check again.";
 pub const STALE_SETUP: &str = "Second desktop settings changed or are being saved. Refresh Setup and review the current settings before saving again.";
 #[cfg(target_os = "linux")]
@@ -100,6 +105,11 @@ const MEASURE: &str = RefusalReason::WorkerCheck.text();
 const CLIPBOARD_HISTORY: &str = RefusalReason::ClipboardHistory.text();
 const CLIPBOARD_ROAMING: &str = RefusalReason::ClipboardRoaming.text();
 const CLIPBOARD_PRIVACY: &str = RefusalReason::ClipboardPrivacy.text();
+/// Windows' clipboard service did not answer yet, so the settings themselves are not
+/// blamed (and one-press does not re-offer switches that are already off).
+#[cfg(windows)]
+const CLIPBOARD_UNAVAILABLE: &str =
+    "Windows was not ready to confirm the clipboard settings yet. Try again.";
 #[cfg(any(windows, test, feature = "test-support"))]
 const OWNER_SIGN_IN: &str = RefusalReason::OwnerSignIn.text();
 const OWNER_IDENTITY: &str = RefusalReason::OwnerIdentity.text();
@@ -136,7 +146,15 @@ pub fn blocker(path: &Path) -> Option<StartupBlocker> {
     match reason {
         DISABLED | CHECKING | READY | APPS_READY => None,
         CONFIG | NOTHING_OPENS | PORT_OVERLAP | PORT_TAKEN => Some(Setup),
-        _ if [CLIPBOARD_HISTORY, CLIPBOARD_ROAMING, CLIPBOARD_PRIVACY].contains(&reason) => {
+        _ if [
+            CLIPBOARD_HISTORY,
+            CLIPBOARD_ROAMING,
+            CLIPBOARD_PRIVACY,
+            #[cfg(windows)]
+            CLIPBOARD_UNAVAILABLE,
+        ]
+        .contains(&reason) =>
+        {
             Some(Clipboard)
         }
         _ if [CHILD_AUDIO, OWNER_PLAYBACK].contains(&reason) => Some(Audio),
@@ -197,6 +215,7 @@ fn asks_for_password(reason: &str) -> bool {
         PASSWORD_LOCKED,
         PASSWORD_FRONT,
         PASSWORD_REFUSED,
+        PASSWORD_SOUND_CHANGED,
     ]
     .contains(&reason)
 }
@@ -256,12 +275,29 @@ fn sign_in_reason(
     }
 }
 
+#[cfg(windows)]
+fn clipboard_refusal(
+    error: &butterpollo_session::workstation::provider::ProviderError,
+) -> Option<ClipboardRefusal> {
+    let refusal = butterpollo_session::workstation::supervisor::Refusal::from_error(error)?;
+    if !matches!(
+        refusal.reason,
+        RefusalReason::ClipboardHistory
+            | RefusalReason::ClipboardRoaming
+            | RefusalReason::ClipboardPrivacy
+    ) {
+        return None;
+    }
+    refusal.status.and_then(ClipboardRefusal::from_tag)
+}
+
 /// `asked`: the check was to let Windows ask for the password.
 fn measurement_reason(
     error: &butterpollo_session::workstation::provider::ProviderError,
     asked: bool,
 ) -> &'static str {
-    let unanswered = butterpollo_session::workstation::supervisor::Refusal::from_error(error)
+    let refusal = butterpollo_session::workstation::supervisor::Refusal::from_error(error);
+    let unanswered = refusal
         .filter(|_| asked)
         .and_then(|refusal| refusal.unanswered());
     match unanswered {
@@ -270,6 +306,9 @@ fn measurement_reason(
         Some(RefusalStep::PasswordFront) => return PASSWORD_FRONT,
         Some(_) => return PASSWORD_CLOSED,
         None => {}
+    }
+    if asked && refusal.is_some_and(sound_changed) {
+        return PASSWORD_SOUND_CHANGED;
     }
     match RefusalReason::from_error(error) {
         #[cfg(windows)]
@@ -280,6 +319,24 @@ fn measurement_reason(
                 "How this PC is signed in to, for the refused Work sign-in"
             );
             sign_in_reason(error, asked, workstation::credential_guard::running)
+        }
+        #[cfg(windows)]
+        Some(
+            reason @ (RefusalReason::ClipboardHistory
+            | RefusalReason::ClipboardRoaming
+            | RefusalReason::ClipboardPrivacy),
+        ) => {
+            if let Some(detail) = clipboard_refusal(error) {
+                tracing::warn!(
+                    clipboard = detail.code(),
+                    unavailable_yet = detail.unavailable_yet(),
+                    "Work clipboard privacy check refused"
+                );
+                if reason == RefusalReason::ClipboardPrivacy && detail.unavailable_yet() {
+                    return CLIPBOARD_UNAVAILABLE;
+                }
+            }
+            reason.text()
         }
         Some(reason) => reason.text(),
         None => MEASURE,
@@ -989,11 +1046,15 @@ const GAVE_WAY: Stopped = Stopped {
 
 /// Looks in a row that have to find the same person there, so that Windows has their desktop up.
 const UP: u32 = 8;
+/// Growing waits (in consecutive 1 s unlocked looks) while Windows is still switching
+/// from the sign-in screen to the user's desktop after a restart or PIN sign-in.
+const SIGN_IN_WAIT: [u32; 4] = [UP, 15, 25, 40];
 
 /// Windows starts the host before anybody has signed in, and without a sign-in there is nothing
-/// to check. So the check runs again for whoever signs in then: once, whatever it finds. Signing
-/// out ends this host, and the service starts another one, which does the same. What nobody asked
-/// for (`by_hand`) is only for those who turned Work on.
+/// to check. So the check runs again for whoever signs in then, and repeats a few times with
+/// growing pauses while Windows is still bringing up their desktop, until ready or a real reason.
+/// Signing out ends this host, and the service starts another one, which does the same. What
+/// nobody asked for (`by_hand`) is only for those who turned Work on.
 fn check_for_whoever_signs_in(
     h: &Shared,
     mut guard: Checking,
@@ -1005,6 +1066,7 @@ fn check_for_whoever_signs_in(
     // is nobody yet: no session opens behind a lock.
     let mut nobody = (pc.signed_in)().is_none_or(|person| person.locked);
     let mut by_itself = false;
+    let mut signing_in_retries = 0usize;
     loop {
         let asked = by_hand && !by_itself;
         let result = if !asked && (pc.somebody_else)() {
@@ -1013,20 +1075,35 @@ fn check_for_whoever_signs_in(
         } else {
             (pc.install)(by_itself)
         };
-        let waits = match &result {
-            Ok(()) => false,
+        let wait = match &result {
+            Ok(()) => None,
             // Turning Work on is a check of its own.
             Err(stopped) => {
-                // Somebody can be signing in just as the host starts, and has no desktop yet.
-                let too_early = !by_hand && !by_itself && stopped.signing_in;
-                *stopped == GAVE_WAY || too_early || nobody && stopped.now != DISABLED
+                // Somebody can be signing in just as the host starts, or right
+                // after a restart and PIN sign-in, and has no desktop yet.
+                if *stopped == GAVE_WAY || (nobody && stopped.now != DISABLED) {
+                    Some((UP, false))
+                } else if !asked && stopped.signing_in && signing_in_retries < SIGN_IN_WAIT.len() {
+                    let need = SIGN_IN_WAIT[signing_in_retries];
+                    signing_in_retries += 1;
+                    Some((need, true))
+                } else {
+                    None
+                }
             }
         };
         end_check(h, guard, check, result, pc.pause, pc.gone, pc.again);
-        if !waits {
+        let Some((need, retried)) = wait else {
             return;
+        };
+        if retried {
+            tracing::info!(
+                attempt = signing_in_retries,
+                wait_s = need,
+                "Work waits for Windows sign-in to finish before checking again"
+            );
         }
-        let Some(claimed) = after_sign_in(h, check, pc) else {
+        let Some(claimed) = after_sign_in(h, check, pc, need) else {
             return;
         };
         guard = claimed;
@@ -1038,7 +1115,7 @@ fn check_for_whoever_signs_in(
 
 /// The setup for a check that nobody asked for, as soon as somebody sits at the PC and nothing
 /// runs on it. `None` once `check` is no longer the last one, or the host ends.
-fn after_sign_in(h: &Shared, check: u64, pc: &Pc) -> Option<Checking> {
+fn after_sign_in(h: &Shared, check: u64, pc: &Pc, need: u32) -> Option<Checking> {
     let (mut who, mut looks) = (None, 0);
     let over = || !is_last(h, check);
     loop {
@@ -1056,7 +1133,7 @@ fn after_sign_in(h: &Shared, check: u64, pc: &Pc) -> Option<Checking> {
             0
         };
         who = there;
-        if looks < UP {
+        if looks < need {
             continue;
         }
         // Somebody saves the setup or an update is being installed: look again later.
@@ -1546,6 +1623,12 @@ fn install(
     let mut journal = RecoveryJournalV2::open(&h.directory).map_err(|_| RECOVER)?;
     // The page shows where the question for the password stands.
     h.work_setup.offered.lock().unwrap().newest = services.worker.clone();
+    #[cfg(windows)]
+    prepare_sound_with(policy.playback, || {
+        butterpollo_win_io::audio_route::prepare_workstation_speakers(&config, &h.directory, || {
+            live(h)
+        })
+    })?;
     let mut check = provisioned_desktop(
         if ask {
             SignIn::LocalWindowsPrompt
@@ -1564,38 +1647,46 @@ fn install(
     }
     // Somebody typed the password for this session, and a new one would ask once more.
     let mut kept = None;
-    let (proof, closed, restored, unopened) = in_turn(h, by_itself, |generation, gate| {
-        journal
-            .prepare(generation, vec![desktop(generation)])
-            .map_err(|_| RECOVER)?;
-        h.work_setup.asked.store(true, Ordering::Release);
-        drop(gate);
-        let proof = measure(&mut check, &services, generation);
-        let unopened = check.unopened_applications().to_vec();
-        #[cfg(windows)]
-        let mut unopened = unopened;
-        #[cfg(windows)]
-        if proof.is_ok() {
-            for id in not_started(&mut check, &services, &images, &unopened, generation) {
-                refused.insert(id, Refusal::NotStarted);
-                unopened.push(id);
+    let (proof, closed, restored, unopened, prompted) =
+        in_turn(h, by_itself, |generation, gate| {
+            journal
+                .prepare(generation, vec![desktop(generation)])
+                .map_err(|_| RECOVER)?;
+            h.work_setup.asked.store(true, Ordering::Release);
+            drop(gate);
+            let proof = measure(&mut check, &services, generation);
+            let unopened = check.unopened_applications().to_vec();
+            #[cfg(windows)]
+            let mut unopened = unopened;
+            #[cfg(windows)]
+            if proof.is_ok() {
+                for id in not_started(&mut check, &services, &images, &unopened, generation) {
+                    refused.insert(id, Refusal::NotStarted);
+                    unopened.push(id);
+                }
             }
-        }
-        if ask && proof.is_ok() {
-            kept = Some(generation);
-            return Ok(((proof, true, true, unopened), false));
-        }
-        let closed = end_checked(&mut check, generation);
-        // Always perform the independent ownership check, even on a failed
-        // helper acknowledgement. An uncertain desktop remains journalled.
-        let restored = journal.unwind(0, &services).is_ok();
-        // The first sound of a PC that has just started can stir its virtual speakers.
-        let again = match &proof {
-            Err(error) => closed && restored && check.opens_once_more(error),
-            Ok(_) => false,
-        };
-        Ok(((proof, closed, restored, unopened), again))
-    })?;
+            if ask && proof.is_ok() {
+                kept = Some(generation);
+                return Ok(((proof, true, true, unopened, true), false));
+            }
+            let closed = end_checked(&mut check, generation);
+            // Always perform the independent ownership check, even on a failed
+            // helper acknowledgement. An uncertain desktop remains journalled.
+            let restored = journal.unwind(0, &services).is_ok();
+            let prompted = check.prompted();
+            // The first sound of a PC that has just started can stir its virtual speakers.
+            let again = match &proof {
+                Err(error) => closed && restored && check.opens_once_more(error),
+                Ok(_) => false,
+            };
+            let proof = match proof {
+                Err(error) if !again => {
+                    Err(check.refusal(&error).map_or(error, |why| why.into_error()))
+                }
+                other => other,
+            };
+            Ok(((proof, closed, restored, unopened, prompted), again))
+        })?;
     services.apps.retain(|id, _| !unopened.contains(id));
     // Publish even a sole worker or rehearsal refusal. Recovery failures still take priority.
     let offered = note_left_out(
@@ -1605,7 +1696,7 @@ fn install(
         |id| services.apps.contains_key(&id),
         services.worker.clone(),
     );
-    let proof = measurement_result(proof, closed, restored, ask)?;
+    let proof = measurement_result(proof, closed, restored, prompted)?;
     let may_open = || -> std::result::Result<TcpListener, Stopped> {
         policy.check_runnable(services.capabilities().desktop_presentation).map_err(|_| {
             #[cfg(windows)]
@@ -1657,6 +1748,24 @@ fn install(
     WorkstationRuntime::register(h, &proof, Arc::new(services), socket, desktop, kept).map_err(
         |_| "Second desktop registration failed. Check the TLS identity, local policy and recovery journal.",
     )?;
+    Ok(())
+}
+
+/// Before opening a second desktop check (and before Windows asks for the
+/// password), ensure virtual speakers are installed and the PC's sound has
+/// rested. While waiting, readiness stays [`CHECKING`] with no password
+/// prompt open. Returns `Err(DISABLED)` only if the host stopped mid-wait.
+#[cfg(any(windows, all(test, target_os = "linux")))]
+fn prepare_sound_with(
+    playback: bool,
+    prepare: impl FnOnce() -> butterpollo_session::workstation::supervisor::SoundSettle,
+) -> std::result::Result<(), Stopped> {
+    if !playback {
+        return Ok(());
+    }
+    if prepare() == butterpollo_session::workstation::supervisor::SoundSettle::Stopped {
+        return Err(DISABLED.into());
+    }
     Ok(())
 }
 
@@ -1795,14 +1904,16 @@ fn measurement_result<T>(
             "Work startup measurement failed"
         );
         let mut stopped = Stopped::from(reason);
+        // Right after a restart the second desktop can take longer to come up than one check waits.
         stopped.signing_in = !asked
             && butterpollo_session::workstation::supervisor::Refusal::from_error(&err).is_some_and(
                 |r| {
-                    r.reason == RefusalReason::OwnerConsole
-                        && matches!(
-                            r.step,
-                            Some(RefusalStep::InputDesktop | RefusalStep::ConsoleSignIn)
-                        )
+                    r.reason == RefusalReason::ChildDesktop
+                        || r.reason == RefusalReason::OwnerConsole
+                            && matches!(
+                                r.step,
+                                Some(RefusalStep::InputDesktop | RefusalStep::ConsoleSignIn)
+                            )
                 },
             );
         stopped
@@ -1882,11 +1993,16 @@ fn measure(
     };
     let link = &services.worker;
     let pair = d.connect(generation).inspect_err(|err| {
+        #[cfg(windows)]
+        let clipboard = clipboard_refusal(err).map(ClipboardRefusal::code);
+        #[cfg(not(windows))]
+        let clipboard: Option<&'static str> = None;
         tracing::warn!(
             stage = "connect_err",
             reason = RefusalReason::from_error(err)
                 .map(RefusalReason::code)
                 .unwrap_or("unspecified"),
+            clipboard,
             elapsed_ms = started.elapsed().as_millis() as u64,
             "Work startup measurement step failed"
         );
@@ -2342,7 +2458,11 @@ mod tests {
                 true,
                 false
             ),
-            Err(CHILD_DESKTOP.into())
+            // Nobody asked, so it is worth another check by itself.
+            Err(Stopped {
+                signing_in: true,
+                ..CHILD_DESKTOP.into()
+            })
         );
         let dir = std::path::Path::new("workstation-blocker-test");
         report(dir, DISABLED);
@@ -3015,10 +3135,219 @@ mod tests {
         };
         let (looks, checks) = run(false, &early);
         assert_eq!((looks, checks), (1 + UP as usize + 1, vec![false, true]));
-        // Once only, and whoever pressed the button has the answer in front of them.
+        // Bounded retries with growing pauses, and whoever pressed the button has the answer at once.
         let never = |_| refused(RefusalStep::ConsoleSignIn);
-        assert_eq!(run(false, &never).1, [false, true]);
+        let (never_looks, never_checks) = run(false, &never);
+        let mut expected = vec![false];
+        expected.extend(std::iter::repeat_n(true, SIGN_IN_WAIT.len()));
+        assert_eq!(never_checks, expected);
+        let expected_looks: usize = 1 + SIGN_IN_WAIT.iter().map(|&n| n as usize + 1).sum::<usize>();
+        assert_eq!(never_looks, expected_looks);
         assert_eq!(run(true, &never).1, [false]);
+        // A second desktop that came up too slowly on a PC still busy with its start: again by itself.
+        let slow = |asked| {
+            measurement_result::<()>(
+                Err(RefusalReason::ChildDesktop.into_error()),
+                true,
+                true,
+                asked,
+            )
+        };
+        let (_, slow_checks) = run(false, &|by_itself| {
+            if by_itself { Ok(()) } else { slow(false) }
+        });
+        assert_eq!(slow_checks, [false, true]);
+        assert!(!slow(true).unwrap_err().signing_in);
+    }
+
+    /// Fault 2 replay: password opened the session, then first-sound virtual
+    /// speakers stirred (`owner_playback/playback_setting/1030624854`).
+    /// Must report the honest sound-changed message with the password button,
+    /// and never blame a right password with `PASSWORD_REFUSED`.
+    #[test]
+    fn a_prompted_check_stopped_by_stirring_speakers_says_so_honestly_and_never_blames_the_password()
+     {
+        for step in [RefusalStep::PlaybackSetting, RefusalStep::PlaybackLate] {
+            let stirred = butterpollo_session::workstation::supervisor::Refusal {
+                status: Some(1_030_624_854),
+                ..RefusalReason::OwnerPlayback.at(step)
+            }
+            .into_error();
+            let end = measurement_result::<()>(Err(stirred), true, true, true);
+            assert_eq!(end, Err(PASSWORD_SOUND_CHANGED.into()));
+            assert_ne!(end, Err(PASSWORD_REFUSED.into()));
+            assert!(asks_for_password(PASSWORD_SOUND_CHANGED));
+            assert_eq!(named(PASSWORD_SOUND_CHANGED), Some("password"));
+        }
+        // Without a prompt, PlaybackSetting keeps the ordinary playback refusal.
+        let unprompted = measurement_result::<()>(
+            Err(RefusalReason::OwnerPlayback
+                .at(RefusalStep::PlaybackSetting)
+                .into_error()),
+            true,
+            true,
+            false,
+        );
+        assert_eq!(unprompted, Err(OWNER_PLAYBACK.into()));
+    }
+
+    /// Fault 3 replay (`step1-reboot-stuck-log.txt`): host starts before sign-in
+    /// (`child_slot` -> `PARENT`), user signs in with PIN, automatic check runs
+    /// while Windows is still switching desktops (`owner_console/input_desktop`),
+    /// repeats with growing pauses, and succeeds once the desktop is up — or
+    /// stops cleanly on a real refusal or after exhausting retries.
+    #[test]
+    fn after_reboot_and_pin_sign_in_early_input_desktop_retries_with_growing_pauses() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let host = &fixture.host;
+        let refused_input_desktop = || {
+            measurement_result(
+                Err(RefusalReason::OwnerConsole
+                    .at(RefusalStep::InputDesktop)
+                    .into_error()),
+                true,
+                true,
+                false,
+            )
+        };
+        assert!(SIGN_IN_WAIT.windows(2).all(|w| w[0] < w[1]));
+
+        // 1. Reboot (NOBODY) -> PIN sign-in -> input_desktop twice -> desktop ready on 3rd try.
+        let attempts = std::cell::Cell::new(0usize);
+        let script = [at_least(3, NOBODY), at_least(1, person(7))];
+        let (looks, checks) = sit_down_as(
+            host,
+            false,
+            &|| false,
+            script,
+            &|by_itself| {
+                if !by_itself {
+                    return Err(PARENT.into());
+                }
+                let n = attempts.get() + 1;
+                attempts.set(n);
+                if n < 3 {
+                    refused_input_desktop()
+                } else {
+                    Ok(())
+                }
+            },
+            &|_| (),
+        );
+        assert_eq!(checks, [false, true, true, true]);
+        assert_eq!(
+            looks,
+            3 + (UP as usize + 1) + (SIGN_IN_WAIT[0] as usize + 1) + (SIGN_IN_WAIT[1] as usize + 1)
+        );
+        assert_eq!(setup_state(host).0, "ready");
+
+        // 2. Real refusal after an early input_desktop ends at once without further retries.
+        let attempts = std::cell::Cell::new(0usize);
+        let script = [at_least(2, NOBODY), at_least(1, person(7))];
+        let (_, checks) = sit_down_as(
+            host,
+            false,
+            &|| false,
+            script,
+            &|by_itself| {
+                if !by_itself {
+                    return Err(PARENT.into());
+                }
+                let n = attempts.get() + 1;
+                attempts.set(n);
+                if n == 1 {
+                    refused_input_desktop()
+                } else {
+                    Err(PASSWORD.into())
+                }
+            },
+            &|_| (),
+        );
+        assert_eq!(checks, [false, true, true]);
+        assert_eq!(readiness(&host.directory), PASSWORD);
+
+        // 3. Persistent input_desktop ends after SIGN_IN_WAIT.len() retries.
+        let script = [at_least(2, NOBODY), at_least(1, person(7))];
+        let (_, checks) = sit_down_as(
+            host,
+            false,
+            &|| false,
+            script,
+            &|by_itself| {
+                if !by_itself {
+                    Err(PARENT.into())
+                } else {
+                    refused_input_desktop()
+                }
+            },
+            &|_| (),
+        );
+        let mut expected = vec![false, true];
+        expected.extend(std::iter::repeat_n(true, SIGN_IN_WAIT.len()));
+        assert_eq!(checks, expected);
+        assert_eq!(
+            readiness(&host.directory),
+            RefusalReason::OwnerConsole.text()
+        );
+    }
+
+    /// Fault 5 replay (`step1-clipboard-log.txt`): when Windows' clipboard service
+    /// could not be asked yet (`settings_query_unavailable` / `runtime`), startup
+    /// tells it apart from enabled clipboard settings and does not re-offer
+    /// one-press clipboard switches that are already off.
+    #[cfg(windows)]
+    #[test]
+    fn clipboard_query_unavailability_is_told_apart_from_enabled_settings() {
+        use butterpollo_session::workstation::supervisor::Refusal as SupervisorRefusal;
+        for detail in [
+            ClipboardRefusal::SettingsQueryUnavailable,
+            ClipboardRefusal::Runtime,
+            ClipboardRefusal::HistorySubscription,
+            ClipboardRefusal::RoamingSubscription,
+        ] {
+            let err = SupervisorRefusal {
+                reason: RefusalReason::ClipboardPrivacy,
+                step: None,
+                status: Some(detail.tag()),
+            }
+            .into_error();
+            assert_eq!(
+                measurement_result::<()>(Err(err), true, true, false),
+                Err(CLIPBOARD_UNAVAILABLE.into()),
+                "{detail:?}"
+            );
+            assert_eq!(named(CLIPBOARD_UNAVAILABLE), Some("check"));
+            let dir = Path::new("workstation-clipboard-unavailable-test");
+            report(dir, CLIPBOARD_UNAVAILABLE);
+            assert_eq!(blocker(dir), Some(StartupBlocker::Clipboard));
+            report(dir, DISABLED);
+        }
+
+        // Enabled settings still produce their own messages and "clipboard" obstacle.
+        for (detail, reason, expected) in [
+            (
+                ClipboardRefusal::HistoryEnabled,
+                RefusalReason::ClipboardHistory,
+                CLIPBOARD_HISTORY,
+            ),
+            (
+                ClipboardRefusal::RoamingEnabled,
+                RefusalReason::ClipboardRoaming,
+                CLIPBOARD_ROAMING,
+            ),
+        ] {
+            let err = SupervisorRefusal {
+                reason,
+                step: None,
+                status: Some(detail.tag()),
+            }
+            .into_error();
+            assert_eq!(
+                measurement_result::<()>(Err(err), true, true, false),
+                Err(expected.into())
+            );
+            assert_eq!(named(expected), Some("clipboard"));
+        }
     }
 
     /// After an update Windows signs in by itself and locks. Work stayed off until somebody
@@ -3484,5 +3813,51 @@ mod tests {
         expect("Mail", &[mail]);
         report(&host.directory, MEASURE);
         assert_eq!(setup_state(host), ("blocked", MEASURE.to_owned()));
+    }
+
+    #[test]
+    fn sound_settles_while_checking_before_password_prompt_and_never_blocks_noisy_pc() {
+        use butterpollo_session::workstation::supervisor::SoundSettle;
+        let fixture = crate::state::test_support::Fixture::new();
+        let host = &fixture.host;
+        let _check = begin(host);
+        // During the wait, the user sees the existing checking status with no password prompt yet.
+        assert_eq!(setup_state(host), ("checking", CHECKING.to_owned()));
+        assert!(asking(host).is_none());
+
+        // Playback enabled: both Still and TimedOut proceed to the check.
+        for outcome in [SoundSettle::Still, SoundSettle::TimedOut] {
+            let mut waited = false;
+            prepare_sound_with(true, || {
+                waited = true;
+                assert_eq!(setup_state(host).0, "checking");
+                assert!(asking(host).is_none());
+                outcome
+            })
+            .unwrap();
+            assert!(waited);
+        }
+        // Host stop/cancel aborts cleanly without opening a password prompt.
+        assert_eq!(
+            prepare_sound_with(true, || SoundSettle::Stopped),
+            Err(DISABLED.into())
+        );
+        // Playback disabled: never waits for virtual speakers.
+        prepare_sound_with(false, || panic!("playback is off")).unwrap();
+
+        // Wiring pin: install() prepares and settles speakers strictly before
+        // provisioned_desktop() can open a password prompt.
+        let src = include_str!("startup.rs");
+        let install_fn = src.split("\nfn install(").nth(1).unwrap();
+        let prepare_pos = install_fn
+            .find("prepare_sound_with(policy.playback,")
+            .expect("install() must prepare and settle speakers before opening check");
+        let prompt_pos = install_fn
+            .find("let mut check = provisioned_desktop(")
+            .unwrap();
+        assert!(
+            prepare_pos < prompt_pos,
+            "speakers must install and settle before the password prompt opens"
+        );
     }
 }

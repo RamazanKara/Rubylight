@@ -62,6 +62,12 @@
     <path d="M5 4h11l3 3v13H5z" />
     <path d="M8 4v5h8V4" />
     <rect x="8" y="13" width="8" height="4" rx="1" />
+  {:else if source === 'emulator'}
+    <!-- A simple controller outline for installed emulators. -->
+    <rect x="2.5" y="7" width="19" height="10" rx="5" />
+    <path d="M7.5 10v4M5.5 12h4" />
+    <circle cx="15.5" cy="11" r="0.8" />
+    <circle cx="17.8" cy="13" r="0.8" />
   {:else if source === 'playnite'}
     <!-- A play button in a rounded tile. -->
     <rect x="3" y="3" width="18" height="18" rx="4.5" />

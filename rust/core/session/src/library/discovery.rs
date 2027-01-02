@@ -63,6 +63,9 @@ impl Game {
         if self.deferred {
             return Some(self);
         }
+        if self.source == Source::Emulator && self.install_dir.is_empty() {
+            return Some(self);
+        }
         let folder = Path::new(&self.install_dir);
         match is_dir(folder) {
             Ok(true) => {}

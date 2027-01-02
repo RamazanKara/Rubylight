@@ -3,13 +3,14 @@
 //! `port_file`). Setup includes this module too, so it stays within std.
 use std::path::{Path, PathBuf};
 
-/// The settings, paired devices and the console's sign-in, the sign-in when it is kept apart, and
-/// the console's sessions and API tokens, and Work's accounts and Windows changes.
-const FILES: [&str; 6] = [
+/// The settings, paired devices and the console's sign-in, the sign-in when it is kept apart,
+/// the console's sessions and API tokens, host command hooks, and Work's accounts and Windows changes.
+const FILES: [&str; 7] = [
     "sunshine.conf",
     "sunshine_state.json",
     "sunshine_credentials.json",
     "vibeshine_state.json",
+    "hooks.json",
     "work-windows-changes.json",
     "workstation-accounts.json",
 ];
@@ -211,6 +212,7 @@ mod tests {
             ".sunshine_state.json.2f1c.tmp",
             "work-windows-changes.json",
             ".work-windows-changes.json.2f1c.tmp",
+            "hooks.json",
             "workstation-accounts.json",
         ] {
             assert!(is_private(&Path::new("config").join(name)), "{name}");

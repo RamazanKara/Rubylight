@@ -342,6 +342,20 @@ impl Pool {
     pub fn in_use(&self) -> bool {
         self.connected(true)
     }
+    /// Whether any device other than `except` (including both its screens) currently holds a
+    /// live controller session.
+    pub fn in_use_by_other(&self, except: Option<&str>) -> bool {
+        use butterpollo_session::state::device_uuid;
+        let entries = self.0.lock().unwrap();
+        let except = except.map(device_uuid);
+        entries.iter().any(|(k, entry)| {
+            if Arc::strong_count(&entry.pads) <= 1 {
+                return false;
+            }
+            let owner = k.rsplit_once(':').map_or(k.as_str(), |(uuid, _)| uuid);
+            except.is_none_or(|ex| device_uuid(owner) != ex)
+        })
+    }
     pub(crate) fn connected(&self, wait: bool) -> bool {
         let entries = if wait {
             self.0.lock().unwrap()
@@ -368,6 +382,19 @@ impl Pool {
             && entry.policy.steam_stick_touch_threshold != threshold
         {
             entry.policy.steam_stick_touch_threshold = threshold;
+            entry.pads.set_policy(entry.policy.clone());
+        }
+    }
+
+    /// Update live rumble settings without replacing the active virtual pads.
+    pub(crate) fn set_rumble(&self, launch: &Launch, forward_rumble: bool, dualsense_rumble: bool) {
+        let mut entries = self.0.lock().unwrap();
+        if let Some(entry) = entries.get_mut(&key(launch))
+            && (entry.policy.forward_rumble != forward_rumble
+                || entry.policy.dualsense_rumble != dualsense_rumble)
+        {
+            entry.policy.forward_rumble = forward_rumble;
+            entry.policy.dualsense_rumble = dualsense_rumble;
             entry.pads.set_policy(entry.policy.clone());
         }
     }

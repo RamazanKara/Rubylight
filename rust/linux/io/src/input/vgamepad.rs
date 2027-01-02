@@ -86,12 +86,14 @@ const SLOTS: usize = MAX_CONTROLLERS as usize;
 enum Device {
     Hid(uhid::Device),
     Xbox(evdev::Pad),
+    SeatPad(super::seat_pads::SeatPad),
 }
 impl Device {
     fn fd(&self) -> i32 {
         match self {
             Self::Hid(device) => device.fd(),
             Self::Xbox(pad) => pad.fd(),
+            Self::SeatPad(_) => -1,
         }
     }
 }
@@ -111,6 +113,9 @@ pub(super) struct Driver {
     thread: Option<JoinHandle<()>>,
 }
 
+pub(super) fn lock_broker<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock(mutex)
+}
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -128,6 +133,9 @@ pub(super) fn check_profile(profile: u16) -> anyhow::Result<()> {
     use butterpollo_input_policy::input_policy::{
         VHF_AUTO, VHF_XBOX_ONE, VHF_XBOX_SERIES, VIGEM_X360, XINPUT_X360,
     };
+    if super::seat_pads::enabled() {
+        return super::seat_pads::check_seat_profile(profile, super::seat_pads::available());
+    }
     match profile {
         0 | VHF_AUTO => (),
         VHF_XBOX_ONE | VHF_XBOX_SERIES | VIGEM_X360 | XINPUT_X360 => anyhow::ensure!(
@@ -142,14 +150,24 @@ pub(super) fn check_profile(profile: u16) -> anyhow::Result<()> {
     Ok(())
 }
 pub(super) fn hid_available() -> bool {
-    uhid::available()
+    !super::seat_pads::enabled() && uhid::available()
 }
 /// Whether this user may make any virtual controller.
 pub(super) fn available() -> bool {
+    if super::seat_pads::enabled() {
+        return super::seat_pads::available();
+    }
     super::uinput::controllers_available() || uhid::available()
 }
 /// The profiles this user may make, as a bit for each.
 fn available_profiles() -> u32 {
+    if super::seat_pads::enabled() {
+        return if super::seat_pads::available() {
+            Profile::XboxOne.bit() | Profile::XboxSeries.bit()
+        } else {
+            0
+        };
+    }
     let (uinput, uhid) = (super::uinput::controllers_available(), uhid::available());
     (1..=32)
         .filter_map(Profile::from_raw)
@@ -224,14 +242,24 @@ impl Driver {
             }
             0x803 => {
                 let request = InputStateRequest::from_bytes(data).ok_or_else(malformed)?;
-                // Xbox submits evdev changes directly. Sending the same state through the
+                // Xbox submits evdev/broker changes directly. Sending the same state through the
                 // HID report pump would leave a report in flight that no HID device takes.
-                if let Some(Device::Xbox(pad)) = shared.device(request.controller_id).as_deref() {
-                    if request.reserved != 0 {
-                        return Err(malformed());
+                match shared.device(request.controller_id).as_deref() {
+                    Some(Device::Xbox(pad)) => {
+                        if request.reserved != 0 {
+                            return Err(malformed());
+                        }
+                        pad.submit(&request)?;
+                        return Ok(0);
                     }
-                    pad.submit(&request)?;
-                    return Ok(0);
+                    Some(Device::SeatPad(pad)) => {
+                        if request.reserved != 0 {
+                            return Err(malformed());
+                        }
+                        pad.submit(&request)?;
+                        return Ok(0);
+                    }
+                    _ => {}
                 }
                 shared.update(|state, now| {
                     state
@@ -317,7 +345,18 @@ impl Shared {
         state.publish_vhf(slot, slot as usize + 1);
         // The kernel's driver asks for features as soon as the device exists.
         state.commit_start(slot, OWNER, true);
-        let device = if is_xbox(definition.id) {
+        let device = if super::seat_pads::enabled() {
+            if !is_xbox(definition.id) {
+                tracing::warn!(
+                    profile = ?definition.id,
+                    "controller profile not supported inside a managed seat (Xbox only)"
+                );
+                state.begin_destroy_owned(OWNER, slot);
+                state.finish_destroy_owned(slot, OWNER);
+                return Err(Error::Status(DriverStatus::NotSupported));
+            }
+            super::seat_pads::SeatPad::create(slot).map(Device::SeatPad)
+        } else if is_xbox(definition.id) {
             evdev::Pad::create(model.unwrap_or(evdev::Model::of(definition.id)), slot)
                 .map(Device::Xbox)
         } else {
@@ -522,6 +561,7 @@ impl Shared {
                 pad.answer(Instant::now());
                 return;
             }
+            Device::SeatPad(_) => return,
         };
         let mut event = [0; uhid::EVENT_MAX];
         while let Some(length) = device.read(&mut event) {

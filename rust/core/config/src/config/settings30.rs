@@ -68,9 +68,10 @@ mod tests {
     }
 
     #[test]
-    fn there_are_11_unique_settings() {
+    fn settings_30_keys_are_unique_and_non_empty() {
         let keys: std::collections::BTreeSet<_> = SETTINGS_30.iter().map(|(k, _)| k).collect();
-        assert_eq!((SETTINGS_30.len(), keys.len()), (11, 11));
+        assert!(!SETTINGS_30.is_empty());
+        assert_eq!(keys.len(), SETTINGS_30.len());
     }
 
     #[test]
@@ -176,7 +177,14 @@ mod tests {
                 "{key}"
             );
         }
-        assert_eq!(PER_DEVICE.len(), 6);
+        let unique: std::collections::BTreeSet<_> = PER_DEVICE.iter().copied().collect();
+        assert_eq!(unique.len(), PER_DEVICE.len());
+        for key in PER_DEVICE {
+            assert!(
+                SETTINGS_30.iter().any(|(k, _)| k == key),
+                "PER_DEVICE key {key} not in SETTINGS_30"
+            );
+        }
     }
 
     /// The settings whose features have shipped, so the console shows them.

@@ -197,16 +197,21 @@ class GeneratedDocs(unittest.TestCase):
         self.assertEqual([d.path for d in generated_docs.affected(['docs/settings.md'])], ['docs/settings.md'])
         self.assertEqual(generated_docs.affected(['docs/architecture.md']), [])
         toml_targets = [d.path for d in generated_docs.affected(['rust/core/config/settings.toml'])]
-        self.assertIn('rust/core/config/src/config/catalog_gen.rs', toml_targets)
         self.assertIn('rust/web/src/lib/schema/rules.gen.ts', toml_targets)
         self.assertIn('docs/settings.md', toml_targets)
+        self.assertEqual(
+            [d.path for d in generated_docs.affected(['rust/core/config/settings.d/03-video-stream.toml'])],
+            toml_targets,
+        )
         nj_targets = [d.path for d in generated_docs.affected(['client/protocol/policy/settings.toml'])]
+        self.assertEqual(
+            [d.path for d in generated_docs.affected(['client/protocol/policy/settings.d/03-video-display.toml'])],
+            nj_targets,
+        )
         self.assertEqual(
             set(nj_targets),
             {
                 'client/docs/settings.md',
-                'client/protocol/policy/src/settings_catalog_gen.rs',
-                'client/protocol/desktop-config/src/config/defaults_gen.rs',
                 'client/app/src/main/java/com/limelight/preferences/SettingsCatalogGen.java',
                 'rust/web/src/lib/schema/search.gen.ts',
             },
@@ -225,9 +230,7 @@ class GeneratedDocs(unittest.TestCase):
 
     def test_whole_file_generated_module_conflict_merges_as_ours(self):
         for rel in (
-            'rust/core/config/src/config/retired_gen.rs',
-            'client/protocol/policy/src/settings_catalog_gen.rs',
-            'client/protocol/desktop-config/src/config/defaults_gen.rs',
+            'rust/web/src/lib/schema/tiers.gen.ts',
             'client/app/src/main/java/com/limelight/preferences/SettingsCatalogGen.java',
         ):
             with self.subTest(rel=rel):

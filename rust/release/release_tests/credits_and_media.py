@@ -1,0 +1,616 @@
+import pathlib, sys
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+import base64, contextlib, ctypes, hashlib, importlib.util, io, json, os, pathlib, re, shutil, subprocess, sys, tarfile, tempfile, textwrap, tomllib, unittest
+import urllib.error, urllib.request, zipfile
+import xml.etree.ElementTree as ET
+from unittest import mock
+import signed_files
+import yaml
+
+
+ROOT = pathlib.Path(__file__).resolve().parents[3]
+BASH = pathlib.Path(os.environ.get('ProgramFiles', ''), 'Git/bin/bash.exe') if os.name == 'nt' else shutil.which('bash')
+
+
+NS = '{http://signpath.io/artifact-configuration/v1}'
+
+class LinkCompare(unittest.TestCase):
+    """The pure analysis of the link-speed harness (linkcompare.py): series, noise and the B8 verdicts."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+        import linkcompare
+        cls.lc = linkcompare
+
+    def run_dict(self, p50=13.0, p99=26.0, lost=0.0, kbps=(14988,), rate=1000, **extra):
+        run = dict(rate=rate, e2e_ms=dict(p50=p50, p99=p99), lost_percent=lost, freezes=dict(count=0, total_ms=0, longest_ms=0),
+                   encoder_kbps_seen=list(kbps), encoder_kbps_negotiated=kbps[0], encoder_kbps_last20_mean=float(kbps[-1]),
+                   adaptive_changes=dict(adaptive_bitrate=0, link_rate=0), freeze_events=[], series={},
+                   pacing_selected=['network pacing selected pacing_bps=800000000'], pacing_kbps_series=[[0, 0], [1, 800000], [2, 800000]])
+        run.update(extra)
+        return run
+
+    def judge2(self, *args):
+        return self.lc.judge(*args, repeats=2)
+
+    def failed(self, row):
+        return sorted(c['name'] for c in row['checks'] if not c['ok'])
+
+    def test_healthy_arms_are_the_nine_rate_and_bitrate_pairs(self):
+        names = self.lc.hz_arm_names()
+        self.assertEqual(len(names), 9)
+        self.assertIn('hz-r1000-hevc-20', names)
+        self.assertIn('hz-r300-hevc-80', names)
+        self.assertEqual(self.lc.base_name('hz-r500-hevc-40@2'), 'hz-r500-hevc-40')
+
+    def test_every_hz_arm_is_judged_as_healthy(self):
+        for name in self.lc.hz_arm_names():
+            self.assertEqual(self.lc.group_of(name), 'healthy')
+        self.assertEqual(self.lc.group_of('r1000-av1-def'), 'healthy')
+        self.assertEqual(self.lc.group_of('r150-hevc-hi'), 'above')
+        self.assertEqual(self.lc.group_of('step-80-10-80-40m'), 'steps')
+
+    def test_identical_healthy_runs_pass(self):
+        row = self.judge2('hz-r1000-hevc-20', [self.run_dict()] * 2, [self.run_dict(p50=13.2)] * 2)
+        self.assertEqual(row['verdict'], 'PASS', row['checks'])
+        self.assertTrue(row['bitrate_equal'] and row['pacing_equal'])
+
+    def test_healthy_p50_bound_is_two_sided_and_p99_is_one_sided(self):
+        a = [self.run_dict()] * 2
+        self.assertEqual(self.failed(self.judge2('hz-r1000-hevc-20', a, [self.run_dict(p50=13.4)] * 2)), ['p50'])
+        self.assertEqual(self.failed(self.judge2('hz-r1000-hevc-20', a, [self.run_dict(p50=12.6)] * 2)), ['p50'])
+        self.assertEqual(self.failed(self.judge2('hz-r1000-hevc-20', a, [self.run_dict(p99=27.5)] * 2)), ['p99'])
+        self.assertEqual(self.judge2('hz-r1000-hevc-20', a, [self.run_dict(p99=20.0)] * 2)['verdict'], 'PASS')
+
+    def test_a_bitrate_change_or_different_pacing_fails_a_healthy_arm(self):
+        a = [self.run_dict()] * 2
+        changed = self.run_dict(kbps=(14988, 9000), adaptive_changes=dict(adaptive_bitrate=0, link_rate=2))
+        self.assertEqual(self.failed(self.judge2('hz-r1000-hevc-20', a, [changed] * 2)), ['bitrate'])
+        slower = self.run_dict(pacing_selected=['network pacing selected pacing_bps=30000000'])
+        self.assertEqual(self.failed(self.judge2('hz-r1000-hevc-20', a, [slower] * 2)), ['pacing'])
+        paced = self.run_dict(pacing_kbps_series=[[0, 0], [1, 30000]])
+        self.assertEqual(self.failed(self.judge2('hz-r1000-hevc-20', a, [paced] * 2)), ['pacing'])
+
+    def test_a_baseline_from_before_the_pacing_series_matches_on_the_pacing_line_alone(self):
+        old = self.run_dict()
+        del old['pacing_kbps_series']
+        row = self.judge2('hz-r1000-hevc-20', [old] * 2, [self.run_dict()] * 2)
+        self.assertTrue(row['pacing_equal'])
+        slower = self.run_dict(pacing_selected=['network pacing selected pacing_bps=30000000'])
+        self.assertEqual(self.failed(self.judge2('hz-r1000-hevc-20', [old] * 2, [slower] * 2)), ['pacing'])
+
+    def test_a_candidate_without_the_pacing_series_fails_against_a_baseline_with_it(self):
+        lost = self.run_dict()
+        del lost['pacing_kbps_series']
+        a = [self.run_dict()] * 2
+        row = self.judge2('hz-r1000-hevc-20', a, [lost] * 2)
+        self.assertFalse(row['pacing_equal'])
+        self.assertEqual(self.failed(row), ['pacing'])
+
+    def test_a_field_new_on_one_side_of_the_pacing_line_is_not_a_difference(self):
+        old = 'network pacing selected pacing_bps=800000000 wire_budget_bps=20173441 link_bps=2500000000 configured_kbps=0'
+        new = 'network pacing selected pacing_bps=800000000 wire_budget_bps=20173441 link_bps=2500000000 client_link_mbps=0 configured_kbps=0'
+        a = [self.run_dict(pacing_selected=[old])] * 2
+        row = self.judge2('hz-r1000-hevc-20', a, [self.run_dict(pacing_selected=[new])] * 2)
+        self.assertTrue(row['pacing_equal'])
+        self.assertEqual(row['verdict'], 'PASS', row['checks'])
+        # The pacing values themselves still count, and so does the number of lines.
+        for text in (new.replace('pacing_bps=800000000', 'pacing_bps=30000000'),
+                     new.replace('link_bps=2500000000', 'link_bps=1000000000'),
+                     new.replace('wire_budget_bps=20173441', 'wire_budget_bps=1')):
+            row = self.judge2('hz-r1000-hevc-20', a, [self.run_dict(pacing_selected=[text])] * 2)
+            self.assertEqual(self.failed(row), ['pacing'], text)
+        row = self.judge2('hz-r1000-hevc-20', a, [self.run_dict(pacing_selected=[new, new])] * 2)
+        self.assertEqual(self.failed(row), ['pacing'])
+
+    def test_loss_worse_than_the_baseline_fails(self):
+        row = self.judge2('hz-r300-hevc-80', [self.run_dict(lost=0.0)] * 2, [self.run_dict(lost=0.2)] * 2)
+        self.assertEqual(self.failed(row), ['loss'])
+
+    def test_too_few_repeats_do_not_pass(self):
+        row = self.lc.judge('hz-r1000-hevc-20', [self.run_dict()], [self.run_dict()], repeats=2)
+        self.assertEqual((row['verdict'], self.failed(row)), ('FAIL', ['repeats']))
+        self.assertEqual(self.lc.judge('hz-r1000-hevc-20', [self.run_dict()], [self.run_dict()], repeats=1)['verdict'], 'PASS')
+
+    def test_median_over_repeats_absorbs_one_noisy_run(self):
+        a = [self.run_dict(p50=13.0), self.run_dict(p50=13.1), self.run_dict(p50=13.0)]
+        b = [self.run_dict(p50=13.1), self.run_dict(p50=14.5), self.run_dict(p50=13.2)]
+        self.assertEqual(self.lc.judge('hz-r1000-hevc-20', a, b, repeats=3)['verdict'], 'PASS')
+
+    def test_a_run_without_data_fails(self):
+        row = self.lc.judge('hz-r1000-hevc-20', [self.run_dict()] * 2, [dict(error='no frames.csv')] * 2)
+        self.assertEqual(row['verdict'], 'FAIL')
+
+    def test_above_the_link_needs_low_late_loss_short_freezes_and_a_bitrate_near_the_fit(self):
+        fit = self.lc.fit_encoder_kbps(150, 450000)
+        good_series = {str(s): dict(sent=60, delivered=60) for s in range(10)}
+        good = self.run_dict(rate=150, kbps=(450000, fit), series=good_series, lost=3.0, encoder_kbps_last20_mean=0.8 * fit)
+        a = self.run_dict(rate=150, lost=99.0, kbps=(450000,))
+        self.assertEqual(self.lc.judge('r150-hevc-hi', [a], [good], repeats=1)['verdict'], 'PASS')
+        low = dict(good, encoder_kbps_last20_mean=0.5 * fit)
+        self.assertEqual(self.failed(self.lc.judge('r150-hevc-hi', [a], [low], repeats=1)), ['bitrate'])
+        late = {str(s): dict(sent=60, delivered=60 if s < 5 else 50) for s in range(10)}
+        self.assertEqual(self.failed(self.lc.judge('r150-hevc-hi', [a], [dict(good, series=late)], repeats=1)), ['loss after 3 s'])
+        frozen = dict(good, freeze_events=[[4.0, 5.5, 1500.0]])
+        self.assertEqual(self.failed(self.lc.judge('r150-hevc-hi', [a], [frozen], repeats=1)), ['freeze after 3 s'])
+        early = dict(good, freeze_events=[[0.5, 2.0, 1500.0]])
+        self.assertEqual(self.lc.judge('r150-hevc-hi', [a], [early], repeats=1)['verdict'], 'PASS')
+
+    def test_at_the_link_rate_limits_freezes_loss_and_bitrate(self):
+        fit = self.lc.fit_encoder_kbps(20, 14988)
+        ok = self.run_dict(rate=20, lost=1.0, kbps=(14988, fit), encoder_kbps_last20_mean=0.9 * fit,
+                           freezes=dict(count=3, total_ms=900.0, longest_ms=400.0))
+        a = self.run_dict(rate=20, lost=30.0)
+        self.assertEqual(self.lc.judge('r20-hevc-def', [a], [ok], repeats=1)['verdict'], 'PASS')
+        many = dict(ok, freezes=dict(count=4, total_ms=900.0, longest_ms=400.0))
+        self.assertEqual(self.failed(self.lc.judge('r20-hevc-def', [a], [many], repeats=1)), ['freezes'])
+        long = dict(ok, freezes=dict(count=2, total_ms=1200.0, longest_ms=700.0))
+        self.assertEqual(self.failed(self.lc.judge('r20-hevc-def', [a], [long], repeats=1)), ['freezes'])
+        self.assertEqual(self.failed(self.lc.judge('r20-hevc-def', [a], [dict(ok, lost_percent=2.5)], repeats=1)), ['loss'])
+
+    def test_step_arm_needs_short_freezes_and_a_recovery_within_20_seconds(self):
+        settle = lambda back: [dict(rate=10, at_s=20.0), dict(rate=80, at_s=40.0, encoder_recovered_90_s=back)]
+        ok = self.run_dict(rate=80, lost=1.5, phase_freeze_ms=[0.0, 900.0, 0.0], step_settle=settle(12.0))
+        a = self.run_dict(rate=80, lost=29.0)
+        self.assertEqual(self.lc.judge('step-80-10-80', [a], [ok], repeats=1)['verdict'], 'PASS')
+        self.assertEqual(self.failed(self.lc.judge('step-80-10-80', [a], [dict(ok, phase_freeze_ms=[0, 1600.0, 0])], repeats=1)), ['freeze per step'])
+        self.assertEqual(self.failed(self.lc.judge('step-80-10-80', [a], [dict(ok, step_settle=settle(None))], repeats=1)), ['rate back'])
+        self.assertEqual(self.failed(self.lc.judge('step-80-10-80', [a], [dict(ok, step_settle=settle(25.0))], repeats=1)), ['rate back'])
+        self.assertEqual(self.failed(self.lc.judge('step-80-10-80', [a], [dict(ok, lost_percent=3.5)], repeats=1)), ['loss'])
+
+    def test_arms_that_must_not_cut(self):
+        a = self.run_dict(rate=150)
+        self.assertEqual(self.lc.judge('wifi', [a], [self.run_dict(rate=150)], repeats=1)['verdict'], 'PASS')
+        cut = self.run_dict(rate=150, adaptive_changes=dict(adaptive_bitrate=0, link_rate=1))
+        self.assertEqual(self.failed(self.lc.judge('wifi', [a], [cut], repeats=1)), ['no change'])
+
+    def test_unchanged_4k_arm_may_improve_but_not_regress(self):
+        a = self.run_dict(p50=34.6, p99=91.4, lost=13.7)
+        better = self.run_dict(p50=22.0, p99=40.0, lost=0.0)
+        self.assertEqual(self.lc.judge('r1000-hevc-4k', [a], [better], repeats=1)['verdict'], 'PASS')
+        worse = self.run_dict(p50=35.5, p99=91.4, lost=13.7)
+        self.assertEqual(self.failed(self.lc.judge('r1000-hevc-4k', [a], [worse], repeats=1)), ['p50'])
+
+    def test_fit_matches_the_design_numbers(self):
+        # The design quotes a stream cut to about 13 Mbps on a 20 Mbit/s link.
+        self.assertTrue(12500 <= self.lc.fit_encoder_kbps(20, 14988) <= 13500)
+        self.assertEqual(self.lc.fit_encoder_kbps(1000, 14988), 14988)
+        self.assertLess(self.lc.video_wire_bps(self.lc.fit_encoder_kbps(150, 450000)), 150e6 * 0.9)
+        self.assertGreater(self.lc.fit_encoder_kbps(300, 450000), self.lc.fit_encoder_kbps(150, 450000))
+
+    def test_fit_agrees_with_the_host_wire_budget(self):
+        # Host log, 20 Mbps client: 14988 kbps of video is about 20.17 Mbps of wire (wire_budget_bps in "network pacing selected").
+        self.assertAlmostEqual(self.lc.video_wire_bps(14988) / 20173441, 1.0, delta=0.02)
+
+    def test_mean_of_the_last_twenty_seconds(self):
+        series = [[t, 100.0] for t in range(0, 30)] + [[t, 10.0] for t in range(30, 51)]
+        self.assertAlmostEqual(self.lc.mean_last(series), 10.0)
+        self.assertAlmostEqual(self.lc.mean_last([[0, 5.0], [10, 15.0]]), 10.0)
+        self.assertIsNone(self.lc.mean_last([]))
+
+    def test_recovery_time_is_measured_from_the_link_returning(self):
+        series = [[38, 3000], [40, 3400], [41, 4000], [45, 14000], [46, 14500]]
+        self.assertEqual(self.lc.recovery_time(series, 40.0, 13489), 5.0)
+        self.assertIsNone(self.lc.recovery_time(series, 40.0, 15000))
+        self.assertEqual(self.lc.recovery_time(series, 40.0, 3000), 0.0)
+
+    def test_a_freeze_across_a_step_belongs_to_the_phase_after_it(self):
+        # Frames sent at 19.9 s and 40.0 s with 20.1 s between their display times, steps at 20 s and 40 s.
+        events = self.lc.freeze_events([(0, 19.9), (20_100_000, 40.0), (20_116_000, 40.02)], 100.0)
+        self.assertEqual(len(events), 1)
+        longest = self.lc.phase_freezes(events, [20.0, 40.0], 60)
+        self.assertLessEqual(longest[0], 100.5)
+        self.assertGreater(longest[1], 19_900.0)
+        self.assertEqual(longest[2], 0.0)
+
+    def test_short_gaps_are_not_freezes(self):
+        self.assertEqual(self.lc.freeze_events([(0, 0.0), (16_000, 0.016), (40_000, 0.04)], 100.0), [])
+
+    def test_loss_after_a_second_counts_only_later_bins(self):
+        series = {'0': dict(sent=60, delivered=0), '3': dict(sent=60, delivered=59), '4': dict(sent=60, delivered=60)}
+        self.assertEqual(self.lc.loss_after(series, 3), round(100 / 120, 2))
+        self.assertIsNone(self.lc.loss_after(series, 9))
+
+    def test_noise_gives_the_repeats_a_bound_needs(self):
+        runs = {'hz-r1000-hevc-20': [self.run_dict(p50=12.9), self.run_dict(p50=13.1)],
+                'hz-r500-hevc-20': [self.run_dict(p50=13.0), self.run_dict(p50=13.3)], 'lone': [self.run_dict(p50=1.0)]}
+        stats = self.lc.noise_stats(runs)
+        self.assertEqual(sorted(stats['arms']), ['hz-r1000-hevc-20', 'hz-r500-hevc-20'])
+        self.assertAlmostEqual(stats['max_range'], 0.3, places=3)
+        self.assertAlmostEqual(stats['pooled_sigma'], ((0.2 ** 2 / 2 + 0.3 ** 2 / 2) / 2) ** 0.5, places=3)
+        self.assertGreaterEqual(stats['repeats_worst'], stats['repeats_pooled'])
+
+    def test_repeats_needed_grows_with_the_square_of_the_spread(self):
+        self.assertEqual(self.lc.repeats_needed(0.0), 1)
+        self.assertEqual(self.lc.repeats_needed(0.05), 1)
+        self.assertEqual(self.lc.repeats_needed(0.2), 4)
+        self.assertEqual(self.lc.repeats_needed(0.4), 14)
+
+    def test_pooled_delta_over_healthy_arms(self):
+        a = self.run_dict(p50=13.0)
+        rows = [self.lc.judge('hz-r1000-hevc-20', [a], [self.run_dict(p50=13.2)], repeats=1),
+                self.lc.judge('hz-r500-hevc-20', [a], [self.run_dict(p50=12.8)], repeats=1),
+                self.lc.judge('wifi', [a], [self.run_dict(p50=20.0)], repeats=1)]
+        self.assertEqual(self.lc.pooled_healthy_delta(rows), (0.0, 2))
+        self.assertIn('mean delta p50 over 2 healthy arms', self.lc.format_rows(rows))
+        self.assertGreaterEqual(self.lc.DEFAULT_REPEATS, self.lc.repeats_needed(0.5))
+
+    def test_load_runs_groups_repeats_by_arm(self):
+        with tempfile.TemporaryDirectory() as t:
+            for folder, p50 in (('hz-r1000-hevc-20', 13.0), ('hz-r1000-hevc-20@2', 13.1), ('wifi', 16.0)):
+                d = pathlib.Path(t, folder); d.mkdir()
+                (d / 'result.json').write_text(json.dumps(self.run_dict(p50=p50)))
+            pathlib.Path(t, 'motion.log').write_text('x')
+            runs = self.lc.load_runs(t)
+            self.assertEqual({k: len(v) for k, v in runs.items()}, {'hz-r1000-hevc-20': 2, 'wifi': 1})
+            rows = self.lc.compare([t], [t], repeats=1)
+            self.assertEqual([r['verdict'] for r in rows], ['PASS', 'PASS'])
+            self.assertIn('hz-r1000-hevc-20', self.lc.format_rows(rows))
+
+
+NS = '{http://signpath.io/artifact-configuration/v1}'
+
+
+class PortedCredits(unittest.TestCase):
+    """Code ported from Foundation Sunshine is credited by file in NOTICE, which AGENTS.md points to."""
+
+    PORTED = ['rust/core/media-policy/src/hdr_dynamic.rs', 'rust/windows/abi/src/shaders/color.hlsl',
+              'rust/windows/graphics/src/compute_hdr_stats.rs']
+
+    def test_notice_names_every_ported_hdr_file(self):
+        notice = ' '.join((ROOT / 'NOTICE').read_text(encoding='utf-8').split())
+        agents = (ROOT / 'AGENTS.md').read_text(encoding='utf-8').split('\n## ')[0]
+        for path in self.PORTED:
+            self.assertIn('Foundation Sunshine', (ROOT / path).read_text(encoding='utf-8'), path)
+            self.assertIn(path, notice)
+        self.assertIn('hdr_luminance_analysis_cs.hlsl', notice)
+        self.assertIn('hdr_stats_cs', notice)
+        self.assertIn('[NOTICE](NOTICE) credits each port file by file', agents)
+        # The earlier credits stay.
+        self.assertIn('video_hdr_metadata.cpp and video_hdr_bitstream.cpp', notice)
+        self.assertIn('commit 3340d28', notice)
+
+    def test_release_notes_and_setting_text_carry_no_port_credits(self):
+        # Credits live in the code, NOTICE and THIRD_PARTY.md, not in what users read per release.
+        texts = [*sorted((ROOT / 'rust/release/notes.d').glob('*.md')),
+                 *sorted((ROOT / 'client/notes.d').glob('*.md')),
+                 *sorted((ROOT / 'rust/web/src/lib/schema').glob('*.ts'))]
+        self.assertTrue(texts)
+        for path in texts:
+            # Code comments may credit; what the console shows may not.
+            text = '\n'.join(line for line in path.read_text(encoding='utf-8').splitlines()
+                             if not line.lstrip().startswith(('//', '*', '/*')))
+            for name in ('Foundation Sunshine', 'AlkaidLab', 'Annex'):
+                self.assertNotIn(name, text, path)
+
+
+class HostThirdPartyNotices(unittest.TestCase):
+    """Each host package carries the notice for every library it ships, including Project Nayuki's."""
+
+    def test_the_nayuki_notice_is_complete_and_covers_the_console(self):
+        third_party = (ROOT / 'rust/THIRD_PARTY.md').read_text(encoding='utf-8')
+        contributors = (ROOT / 'client/CONTRIBUTORS.md').read_text(encoding='utf-8')
+        notice = contributors[contributors.index('QR Code generator library (Rust)'):].split('\n## ')[0].strip()
+        self.assertIn(notice, third_party)
+        self.assertIn('host console', third_party)
+        self.assertIn('rust/host/web/Cargo.toml', third_party)
+        self.assertIn('rust/host/web/src/web/clients.rs', third_party)
+        self.assertIn('client/CONTRIBUTORS.md', (ROOT / 'NOTICE').read_text(encoding='utf-8'))
+
+    def test_windows_and_linux_packaging_copy_the_third_party_notices(self):
+        windows = (ROOT / 'rust/build.ps1').read_text(encoding='utf-8')
+        linux = (ROOT / 'packaging/linux/stage.sh').read_text(encoding='utf-8')
+        self.assertIn(
+            "Copy-Item -LiteralPath (Join-Path $repo 'rust\\THIRD_PARTY.md') -Destination \"$distribution\\licenses\"",
+            windows,
+        )
+        self.assertIn(
+            'install -Dm644 -t "$licenses" LICENSE NOTICE rust/THIRD_PARTY.md',
+            linux,
+        )
+
+
+@unittest.skipUnless(sys.platform == 'win32', 'the stream fixtures use Windows')
+class StreamArguments(unittest.TestCase):
+    def test_help_formats_gpu_load_without_starting_a_stream(self):
+        import runpy
+        tool = ROOT / 'rust/release/e2e.py'
+        output = io.StringIO()
+        with mock.patch.object(sys, 'path', [str(tool.parent), *sys.path]), \
+                mock.patch.object(sys, 'argv', [str(tool), '--help']), \
+                mock.patch.dict(sys.modules, requests=mock.Mock()), \
+                contextlib.redirect_stdout(output), self.assertRaises(SystemExit) as stopped:
+            runpy.run_path(str(tool), run_name='__main__')
+        self.assertEqual(stopped.exception.code, 0)
+        self.assertIn('99% 3D GPU load', ' '.join(output.getvalue().split()))
+
+
+class ReceiverPath(unittest.TestCase):
+    """The receiver finds the FFmpeg it was built with, not the package's minimal one."""
+
+    def test_the_host_package_goes_last_on_the_receivers_path(self):
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+        # e2e_host needs requests only to talk to hosts; CI's Python may not have it.
+        sys.modules.setdefault('requests', __import__('types').ModuleType('requests'))
+        import e2e_host
+        with tempfile.TemporaryDirectory() as temp:
+            package, msys, system = (pathlib.Path(temp) / name for name in ('package', 'msys', 'system'))
+            for folder in (package, msys, system):
+                folder.mkdir()
+            (package / 'butterpollo.exe').write_bytes(b'')
+            path = os.pathsep.join([str(package), str(msys), '', str(system)])
+            self.assertEqual(e2e_host.receiver_path(path), os.pathsep.join([str(msys), str(system), str(package)]))
+            self.assertEqual(e2e_host.receiver_path(os.pathsep.join([str(msys), str(system)])),
+                             os.pathsep.join([str(msys), str(system)]))
+
+
+@unittest.skipUnless(sys.platform == 'win32', 'the clip player drives Windows windows')
+class DemoContent(unittest.TestCase):
+    """e2e.py --content: a looped game clip in one captured window instead of the motion strip."""
+
+    def setUp(self):
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+        import demo_content, e2e_result
+        self.content, self.evaluate = demo_content, e2e_result.evaluate
+
+    def test_the_clip_header_gives_size_rate_and_length(self):
+        header = self.content.y4m_header(b'YUV4MPEG2 W1920 H1080 F60:1 Ip A1:1 C420jpeg XYSCSS=420JPEG\nFRAME\n')
+        self.assertEqual(header, dict(width=1920, height=1080, fps=60.0, chroma='420jpeg'))
+        # Xiph's Twitch GTAV.y4m: a 45-byte header and 3602 pictures.
+        self.assertAlmostEqual(self.content.clip_seconds(header, 11203682457), 3602 / 60)
+        self.assertEqual(self.content.y4m_header(b'YUV4MPEG2 W1280 H720 F30000:1001\n')['chroma'], '420jpeg')
+        for broken in (b'RIFF....', b'YUV4MPEG2 W1920 F60:1\n'):
+            with self.assertRaises(ValueError):
+                self.content.y4m_header(broken)
+
+    def test_a_clip_that_does_not_fit_the_stream_is_refused(self):
+        clip = dict(width=1920, height=1080, fps=60.0, chroma='420jpeg')
+        self.assertIsNone(self.content.check_clip(clip, 1920, 1080, 60))
+        self.assertIn('1920x1080, the stream 2560x1440', self.content.check_clip(clip, 2560, 1440, 60))
+        self.assertIn('below the stream', self.content.check_clip(clip, 1920, 1080, 120))
+        self.assertIn('not 4:2:0', self.content.check_clip(dict(clip, chroma='444'), 1920, 1080, 60))
+
+    def test_the_player_shows_every_picture_in_a_borderless_window_of_the_stream_size(self):
+        command = self.content.player_command('ffplay', r'D:\clip.y4m', 1920, 1080, 0, 0)
+        for flag in ('-noborder', '-an'):
+            self.assertIn(flag, command)
+        self.assertEqual(command[command.index('-x') + 1:command.index('-x') + 4], ['1920', '-y', '1080'])
+        self.assertEqual(command[command.index('-sync') + 1], 'video')
+        self.assertEqual(command[command.index('-loop') + 1], '0')
+        self.assertNotIn('-framedrop', command)
+        self.assertEqual(command[-2:], ['-i', r'D:\clip.y4m'])
+        self.assertEqual(self.content.player_environment({'PATH': 'x'}),
+                         {'PATH': 'x', 'SDL_RENDER_DRIVER': 'direct3d11', 'SDL_RENDER_VSYNC': '1',
+                          'SDL_WINDOW_NO_ACTIVATION_WHEN_SHOWN': '1'})
+        self.assertEqual(self.content.player_environment({'SDL_RENDER_VSYNC': '0'})['SDL_RENDER_VSYNC'], '0')
+
+    def test_the_player_window_never_takes_focus_the_taskbar_or_clicks(self):
+        content = self.content
+        # SDL's own extended style for a normal window, with a taskbar button.
+        style = content.out_of_the_way(content.WS_EX_APPWINDOW | 0x100)
+        for flag in (content.WS_EX_NOACTIVATE, content.WS_EX_TOOLWINDOW, content.WS_EX_LAYERED, content.WS_EX_TRANSPARENT, 0x100):
+            self.assertTrue(style & flag, hex(flag))
+        self.assertFalse(style & content.WS_EX_APPWINDOW)
+
+    def test_the_host_is_pointed_at_the_window_and_its_process(self):
+        self.assertEqual(self.content.window_target(0x2056c, 812, r'\\.\DISPLAY1'), r'window:132460/812@\\.\DISPLAY1')
+        log = 'x capture backend opened requested=wgc\ny\nz capture backend opened\n'
+        self.assertEqual((self.content.stream_starts(''), self.content.stream_starts(log)), (0, 2))
+
+    def test_the_player_ends_with_the_harness(self):
+        # A child in a kill-on-close job dies when the job's last handle closes, as when the harness dies.
+        child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])
+        try:
+            job = self.content.end_with_this_process(child.pid)
+            self.assertIsNone(child.poll())
+            self.content._kernel32.CloseHandle(job)
+            self.assertIsNotNone(child.wait(timeout=10))
+        finally:
+            if child.poll() is None:
+                child.kill()
+
+    def test_the_players_status_line_is_read(self):
+        log = 'Input #0, yuv4mpegpipe\n   0.05 M-V:  0.000 fd=   0 aq=    0KB vq=    0KB sq=    0B \r  19.95 fd=   2 aq=    0KB vq=15187KB \r'
+        self.assertEqual(self.content.player_stats(log), dict(played_seconds=19.95, dropped=2))
+        self.assertIsNone(self.content.player_stats('Input #0, yuv4mpegpipe\n'))
+
+    def test_a_player_behind_the_clip_fails_and_a_looped_one_is_not_measured(self):
+        verdict = self.content.content_verdict
+        self.assertTrue(verdict(dict(played_seconds=30.05, dropped=0), 30.0, 30.0, 60.03, .05)['passed'])
+        late = verdict(dict(played_seconds=28.9, dropped=0), 30.0, 30.0, 60.03, .05)
+        self.assertFalse(late['passed'])
+        self.assertAlmostEqual(late['realtime'], .9617, places=3)
+        looped = verdict(dict(played_seconds=10.0, dropped=0), 30.0, 70.0, 60.03)
+        self.assertTrue(looped['passed'])
+        self.assertIsNone(looped['realtime'])
+        self.assertFalse(verdict(None, 30.0, 30.0, 60.03)['passed'])
+
+    def test_strip_measurements_are_not_applicable_with_a_clip(self):
+        client = '\n'.join(line for line in (
+            'RESULT frames=1800 decoded_frames=1800 audio_packets=6000 failures=0',
+            'AUDIO_SIGNAL samples=2880000 peak=0.050000 rms=0.035000',
+            'AUDIO_TONE blocks=11000 min_rms=0.034000 max_rms=0.036000 continuous=1',
+            'STEADY warmup_seconds=3.000 seconds=27.000 frames=1621 fps=60.000 intervals_over_1_5_period=0',
+            'STEADY_HOST samples=1621 mean_ms=1.500 p50_ms=1.500 p95_ms=1.700 p99_ms=2.000 max_ms=2.500',
+            'ARRIVAL_INTERVAL samples=1621 mean_ms=16.667 p50_ms=16.667 p95_ms=17.000 p99_ms=18.000 max_ms=20.000',
+            'PERFORMANCE seconds=30.000 received_fps=60.00 decoded_fps=60.00 host_mean_ms=1.500 decoder_mean_ms=4.000',
+            'INTEROPERABILITY PASS')) + '\n'
+        kept = dict(passed=True, realtime=1.0)
+        result = self.evaluate(client, 0, 'hevc', '1920x1080x60', content=kept)
+        self.assertTrue(result['passed'], result['failures'])
+        self.assertEqual(result['not_applicable'], ['unique_fps', 'motion_coverage', 'picture_age', 'frame_gap_limits'])
+        # The player's jitter: gaps the strip would fail on are reported, not judged.
+        jittery = client.replace('intervals_over_1_5_period=0', 'intervals_over_1_5_period=31').replace('p99_ms=18.000', 'p99_ms=25.600')
+        gaps = self.evaluate(jittery, 0, 'hevc', '1920x1080x60', content=kept)
+        self.assertTrue(gaps['passed'], gaps['failures'])
+        self.assertEqual((gaps['long_intervals'], gaps['interval_p99_ms']), (31, 25.6))
+        # A freeze still fails: half a second without a picture.
+        frozen = self.evaluate(client.replace('max_ms=20.000', 'max_ms=500.000'), 0, 'hevc', '1920x1080x60', content=kept)
+        self.assertIn('frame delivery froze: a gap over 200 ms', frozen['failures'])
+        self.assertTrue(self.evaluate(client.replace('max_ms=20.000', 'max_ms=199.000'), 0, 'hevc', '1920x1080x60', content=kept)['passed'])
+        self.assertFalse(self.evaluate(jittery.replace('VISUAL', 'X') + 'VISUAL frames=1621 unique=1621 repeats=0 skipped_render_frames=0 unique_fps=60.000 coverage=1.000000\n',
+                                       0, 'hevc', '1920x1080x60')['passed'])
+        self.assertNotIn('unique_fps', result)
+        self.assertEqual(result['content'], kept)
+        # Without a clip the same receiver output lacks the strip's measurements.
+        self.assertIn('missing measurements: unique_fps, motion_coverage', self.evaluate(client, 0, 'hevc', '1920x1080x60')['failures'])
+        behind = self.evaluate(client, 0, 'hevc', '1920x1080x60', content=dict(passed=False, realtime=.95))
+        self.assertFalse(behind['passed'])
+        self.assertIn("the clip's player did not keep up", behind['failures'][0])
+        # The rest still judges the stream: a slow one fails with a clip too.
+        self.assertFalse(self.evaluate(client.replace('fps=60.000', 'fps=50.000'), 0, 'hevc', '1920x1080x60', content=kept)['passed'])
+        self.assertFalse(self.evaluate(client, 0, 'pyrowave', '1920x1080x60', content=kept)['passed'])
+
+    def test_player_closes_log_and_kills_stalled_process_on_failure_and_stop(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            clip = root / 'clip.y4m'
+            clip.write_bytes(b'YUV4MPEG2 W1920 H1080 F60:1 C420jpeg\nFRAME\n' + b'\x00' * (1920 * 1080 * 3 // 2))
+            log1 = root / 'spawn-fail.log'
+            with mock.patch.object(self.content._user32, 'GetForegroundWindow', return_value=42), \
+                    mock.patch.object(self.content.subprocess, 'Popen', side_effect=FileNotFoundError('no ffplay')):
+                with self.assertRaises(FileNotFoundError):
+                    self.content.Player('ffplay', clip, 1920, 1080, 0, 0, log1)
+            # File must be unlocked/closed so another open/unlink succeeds.
+            log1.unlink()
+
+            log2 = root / 'stalled.log'
+            proc = mock.Mock(pid=4321)
+            proc.poll.return_value = None
+            proc.wait.side_effect = [subprocess.TimeoutExpired('ffplay', 10), 0]
+            with mock.patch.object(self.content._user32, 'GetForegroundWindow', return_value=42), \
+                    mock.patch.object(self.content.subprocess, 'Popen', return_value=proc), \
+                    mock.patch.object(self.content, 'end_with_this_process', return_value=99), \
+                    mock.patch.object(self.content, 'keep_timer_resolution'), \
+                    mock.patch.object(self.content, 'find_window', return_value=77), \
+                    mock.patch.object(self.content, 'toggle_pause'), \
+                    mock.patch.object(self.content, 'send_to_back'), \
+                    mock.patch.object(self.content, 'give_focus_back'), \
+                    mock.patch.object(self.content._kernel32, 'CloseHandle') as close_handle:
+                player = self.content.Player('ffplay', clip, 1920, 1080, 0, 0, log2)
+                player.stop()
+            proc.terminate.assert_called_once_with()
+            proc.kill.assert_called_once_with()
+            close_handle.assert_called_once_with(99)
+            self.assertTrue(player.log_file.closed)
+            log2.unlink()
+
+
+class SinkVolume(unittest.TestCase):
+    """rc.4's tone checks ran into Steam Streaming Speakers at 2 % volume: the result says so, the check never changes it."""
+
+    def setUp(self):
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+        sys.modules.setdefault('requests', __import__('types').ModuleType('requests'))
+        import e2e_host
+        self.host = e2e_host
+
+    def test_a_quiet_or_muted_sink_is_a_warning(self):
+        warning = self.host.sink_warning
+        self.assertIn('at 2 % volume', warning('Steam Streaming Speakers', .02, False))
+        self.assertIn('muted', warning('Steam Streaming Speakers', 1.0, True))
+        self.assertIn('could not read', warning('Steam Streaming Speakers', None, None, 'Element not found'))
+        self.assertIsNone(warning('Steam Streaming Speakers', .1, False))
+        self.assertIsNone(warning('Steam Streaming Speakers', 1.0, False))
+
+    def test_the_result_carries_the_warning(self):
+        tools = pathlib.Path(__file__).resolve().parents[1]
+        self.assertEqual((tools / 'e2e.py').read_text().count('**audio_sink)'), 2)
+        self.assertIn("audio_sink=sink, warnings=", (tools / 'soak.py').read_text())
+
+    def test_the_volume_is_only_read(self):
+        source = (pathlib.Path(__file__).resolve().parents[1] / 'e2e_host.py').read_text()
+        self.assertNotRegex(source, r'SetMasterVolume|SetMute|SetChannelVolume')
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows audio endpoints')
+    def test_an_unknown_endpoint_is_an_error_not_a_volume(self):
+        with self.assertRaises(OSError):
+            self.host.endpoint_volume('{0.0.0.00000000}.{00000000-0000-0000-0000-000000000000}')
+
+    def test_stopped_installed_host_counts_as_idle_when_log_has_no_stream(self):
+        import types
+        from unittest import mock
+
+        class ConnectionError_(OSError):
+            pass
+
+        class DeadSession:
+            def get(self, *_args, **_kwargs):
+                raise ConnectionError_('connection refused')
+
+        with tempfile.TemporaryDirectory() as tmp:
+            log = pathlib.Path(tmp) / 'butterpollo.log'
+            log.write_text('2026-12-01T07:51:55Z INFO host exiting reason="tray_quit" exit_code=0\n')
+            fake_req = types.SimpleNamespace(Session=DeadSession, ConnectionError=ConnectionError_)
+            with mock.patch.object(self.host, 'INSTALLED_LOG', log), mock.patch.object(self.host, 'requests', fake_req):
+                self.host.installed_idle()
+
+
+class MachineLoad(unittest.TestCase):
+    """check.ps1 and soak.ps1 wait for a quiet CPU: rc.4's check failed twice under other lanes' builds."""
+
+    def setUp(self):
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+        import machine_load
+        self.load = machine_load
+
+    def test_cpu_counts_kernel_and_user_time_less_idle(self):
+        # GetSystemTimes' kernel time includes idle time.
+        self.assertAlmostEqual(self.load.cpu_percent((100, 200, 50), (175, 300, 75)), 40.0)
+        self.assertEqual(self.load.cpu_percent((1, 2, 3), (1, 2, 3)), 0.0)
+
+    def test_only_working_or_new_build_tools_count(self):
+        second = 10_000_000  # 100 ns units
+        before = {1: ('java', 50 * second), 2: ('rustc', 0), 3: ('cargo', None), 5: ('java', None), 9: ('ninja', 0)}
+        after = {1: ('java', 50 * second + 1000),   # an idle Gradle daemon: stays for hours
+                 2: ('rustc', 2 * second),          # compiling
+                 3: ('cargo', 5),                   # unreadable when first seen: idle from then on
+                 4: ('gradle', 0),                  # started in the window
+                 5: ('java', None),                 # another user's, never readable
+                 6: ('ninja', None),                # new and unreadable: counts this once
+                 9: ('java', 0)}                    # the pid was reused
+        self.assertEqual(self.load.active_tools(before, after, 5), ['gradle', 'java', 'ninja', 'rustc'])
+        self.assertEqual(self.load.active_tools(before, {1: after[1], 5: after[5]}, 5), [])
+        self.assertEqual(self.load.active_tools(after, {6: after[6]}, 5), [])
+
+    def wait(self, loads, timeout=60):
+        loads, said, now = iter(loads), [], [0.0]
+        def measure(window):
+            now[0] += window
+            return dict(next(loads), seconds=window)
+        return self.load.wait_quiet(30, 5, timeout, measure=measure, clock=lambda: now[0], say=said.append), said
+
+    def test_waits_for_a_quiet_window_without_build_tools(self):
+        result, said = self.wait([dict(cpu_percent=95.0, busy_tools=['rustc']), dict(cpu_percent=12.0, busy_tools=['java']),
+                                  dict(cpu_percent=12.0, busy_tools=[])])
+        self.assertTrue(result['quiet'])
+        self.assertEqual((result['cpu_percent'], result['waited_seconds']), (12.0, 15))
+        self.assertEqual(len(said), 2)
+        self.assertFalse(any('WARNING' in line for line in said))
+
+    def test_a_machine_that_stays_busy_is_recorded_not_hidden(self):
+        result, said = self.wait([dict(cpu_percent=80.0, busy_tools=[])] * 3, timeout=15)
+        self.assertFalse(result['quiet'])
+        self.assertEqual((result['cpu_percent'], result['waited_seconds']), (80.0, 15))
+        self.assertIn('WARNING', said[-1])
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows CPU counters')
+    def test_reads_this_machine(self):
+        start = self.load.snapshot()
+        load = self.load.load_since(start)
+        self.assertTrue(0 <= load['cpu_percent'] <= 100, load)
+        self.assertIsInstance(load['busy_tools'], list)
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows CPU counters')
+    def test_the_verdict_is_written_for_e2e(self):
+        with tempfile.TemporaryDirectory() as temp:
+            out = pathlib.Path(temp) / 'quiet.json'
+            run = subprocess.run([sys.executable, str(ROOT / 'rust/release/machine_load.py'), '--threshold', '101',
+                                  '--window', '0.1', '--timeout', '0', '--out', str(out)],
+                                 capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            verdict = json.loads(out.read_text())
+            self.assertEqual(json.loads(run.stdout), verdict)
+            self.assertEqual(verdict['threshold_percent'], 101)
+            self.assertIn('waited_seconds', verdict)

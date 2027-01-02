@@ -10,6 +10,8 @@ on:
     paths:
       - 'client/protocol/**'
       - 'client/design/sounds/**'
+      - 'client/design/tokens.json'
+      - 'client/site/assets/nightjar.svg'
       - 'client/plugins/**'
       - 'client/app/src/main/res/font/plugin_*'
       - 'client/app/src/main/assets/PluginFonts-OFL.txt'

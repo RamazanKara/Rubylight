@@ -788,5 +788,21 @@ class Workflow(unittest.TestCase):
                                              '.github/actions/network-inputs/**', 'tools/wincheck*.py'})
 
 
+    def test_release_and_beta_workflows_enforce_i18n_cut_and_folded_fragments(self):
+        _, beta_jobs, _ = flow('beta.yml')
+        plan_runs = '\n'.join(step.get('run', '') for step in beta_jobs['plan']['steps'])
+        self.assertIn('tools/i18n.py check --cut', plan_runs)
+        self.assertIn('tools/generated_docs.py fold-fragments --check', plan_runs)
+
+        _, host_jobs, _ = flow('rust-windows.yml')
+        tag_runs = '\n'.join(step.get('run', '') for step in host_jobs['tag']['steps'])
+        self.assertIn('tools/i18n.py check --cut', tag_runs)
+        self.assertIn('tools/generated_docs.py fold-fragments --check', tag_runs)
+
+        nightjar_release = (ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8')
+        self.assertIn("RUBYLIGHT_I18N_CUT: '1'", nightjar_release)
+        self.assertIn('-PrubylightI18nCut=true', nightjar_release)
+
+
 if __name__ == '__main__':
     unittest.main()

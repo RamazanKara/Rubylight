@@ -191,7 +191,42 @@ impl RunningApp {
             }
         }
     }
+    /// Prepares this running app before `WTSDisconnectSession`: records live game PIDs,
+    /// clears `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` so an early service kill cannot take the
+    /// game along, and flushes the `game_settings` journal to disk.
+    pub fn prepare_detach_for_user_switch(&mut self) {
+        self.watch_game();
+        if let Some(child) = &self.child {
+            let _ = child.detach_job();
+        }
+        if let Some(swap) = self.settings_swap.as_mut() {
+            swap.flush_pending();
+        }
+    }
+
+    /// Re-arms `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` if `WTSDisconnectSession` failed.
+    pub fn rearm_job_after_failed_switch(&self) {
+        if let Some(child) = &self.child {
+            let _ = child.rearm_job();
+        }
+    }
+
+    /// Detaches this running app for an intentional Windows user switch: clears
+    /// `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` on the child job, flushes recorded game PIDs into
+    /// `game-settings/journal.json` without restoring under the running game, and prevents
+    /// `Drop`/`stop` from terminating the game or running undo commands.
+    pub fn detach_for_user_switch(&mut self) {
+        self.prepare_detach_for_user_switch();
+        if let Some(swap) = self.settings_swap.as_mut() {
+            swap.detach_for_user_switch();
+        }
+        self.detached_for_switch = true;
+    }
+
     pub fn stop(&mut self) {
+        if self.detached_for_switch {
+            return;
+        }
         self.look_for_game();
         // What runs now is what the files wait for, should it outlive the stop below.
         self.watch_game();
@@ -349,26 +384,44 @@ impl RunningApp {
         self.menu_undo.record(index, command);
         Some(run)
     }
-    /// The deferred app, once a user has signed in (checked once a second). An account Windows
-    /// signs in for itself is no user yet, and a device that came back by itself has its game
-    /// started only for the account it came back for; [`crate::session_return`] ends the others.
+    /// The deferred app and the signed-in account SID observed when it became ready, once a
+    /// user has signed in (checked once a second). An account Windows signs in for itself is no
+    /// user yet, and a device that came back by itself or is bound to a SID has its game started
+    /// only for that account; [`crate::session_return`] ends the others.
     pub fn take_ready_deferred(
         &mut self,
         owner: impl FnOnce() -> Owner,
-    ) -> Option<(App, HashMap<String, String>)> {
+    ) -> Option<(App, HashMap<String, String>, String)> {
         if self.deferred.is_none() || self.deferred_check.elapsed() < Duration::from_secs(1) {
             return None;
         }
         self.deferred_check = std::time::Instant::now();
         let owner = owner();
-        let starts = matches!(owner, Owner::Account(_)) && !self.waits_for_another(&owner);
-        starts.then(|| self.deferred.take()).flatten()
+        let Owner::Account(sid) = &owner else {
+            return None;
+        };
+        if self.waits_for_another(&owner) {
+            return None;
+        }
+        let sid = sid.clone();
+        self.deferred.take().map(|(app, args)| (app, args, sid))
     }
-    /// Whether its device came back for somebody else than `owner`.
+    /// Whether its device came back for, or its deferred launch is bound to, somebody else
+    /// than `owner`.
     pub fn waits_for_another(&self, owner: &Owner) -> bool {
         self.returned
             .as_ref()
             .is_some_and(|(_, returned)| returned.ends_for(owner))
+            || self.deferred_sid.as_deref().is_some_and(
+                |expected| matches!(owner, Owner::Account(actual) if actual != expected),
+            )
+    }
+    /// The Windows user SID this deferred launch is bound to, if any (from [`Self::deferred_sid`]
+    /// or [`Self::returned`]).
+    pub fn deferred_expected_sid(&self) -> Option<String> {
+        self.deferred_sid
+            .clone()
+            .or_else(|| self.returned.as_ref().and_then(|(_, r)| r.0.clone()))
     }
     /// The next [`Self::take_ready_deferred`] looks without waiting out its second.
     #[cfg(test)]

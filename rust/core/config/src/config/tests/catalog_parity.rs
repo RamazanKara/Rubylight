@@ -79,12 +79,157 @@ fn game_exit_grace_secs_clamps_to_zero_through_sixty() {
     );
 }
 
+/// Strip `#` comments outside double-quoted TOML strings so brackets/quotes in comments are ignored.
+fn strip_toml_comments(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.lines() {
+        let mut in_str = false;
+        let mut escaped = false;
+        for ch in line.chars() {
+            if in_str {
+                out.push(ch);
+                if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == '"' {
+                    in_str = false;
+                }
+            } else if ch == '#' {
+                break;
+            } else {
+                if ch == '"' {
+                    in_str = true;
+                }
+                out.push(ch);
+            }
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// Extract quoted string items from a TOML `[section]` key array (e.g. `hardware_metrics = [...]`).
+fn toml_string_array(toml: &str, section: &str, key: &str) -> Vec<String> {
+    let header = format!("[{section}]\n");
+    let body = toml
+        .split(&header)
+        .nth(1)
+        .and_then(|rest| rest.split("\n[").next())
+        .unwrap_or_else(|| panic!("missing [{section}] in settings.toml"));
+    let clean = strip_toml_comments(body);
+    let prefix = format!("{key} = [");
+    let after = clean
+        .split(&prefix)
+        .nth(1)
+        .unwrap_or_else(|| panic!("missing {key} in [{section}]"));
+    let mut out = Vec::new();
+    let mut depth = 1i32;
+    let mut in_str = false;
+    let mut escaped = false;
+    let mut current = String::new();
+    for ch in after.chars() {
+        if in_str {
+            if escaped {
+                current.push(ch);
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                out.push(std::mem::take(&mut current));
+                in_str = false;
+            } else {
+                current.push(ch);
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_str = true,
+            '[' => depth += 1,
+            ']' => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Count inline-table entries (`{ ... }`) inside a TOML `[section]` array key.
+fn toml_inline_table_count(toml: &str, section: &str, key: &str) -> usize {
+    let header = format!("[{section}]\n");
+    let body = toml
+        .split(&header)
+        .nth(1)
+        .and_then(|rest| rest.split("\n[").next())
+        .unwrap_or_else(|| panic!("missing [{section}] in settings.toml"));
+    let clean = strip_toml_comments(body);
+    let prefix = format!("{key} = [");
+    let after = clean
+        .split(&prefix)
+        .nth(1)
+        .unwrap_or_else(|| panic!("missing {key} in [{section}]"));
+    let mut depth = 1i32;
+    let mut in_str = false;
+    let mut escaped = false;
+    let mut count = 0usize;
+    for ch in after.chars() {
+        if in_str {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_str = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_str = true,
+            '[' => depth += 1,
+            ']' => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            '{' if depth == 1 => count += 1,
+            _ => {}
+        }
+    }
+    count
+}
+
 #[test]
 fn generated_tables_match_settings_toml_counts_and_uniqueness() {
-    let toml = include_str!("../../../settings.toml").replace("\r\n", "\n");
+    let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let mut toml = std::fs::read_to_string(manifest.join("settings.toml"))
+        .expect("read settings.toml")
+        .replace("\r\n", "\n");
+    let split_dir = manifest.join("settings.d");
+    if split_dir.is_dir() {
+        let mut parts: Vec<_> = std::fs::read_dir(&split_dir)
+            .expect("read settings.d")
+            .map(|e| e.expect("dir entry").path())
+            .filter(|p| p.extension().is_some_and(|e| e == "toml"))
+            .collect();
+        parts.sort();
+        for part in parts {
+            toml.push('\n');
+            toml.push_str(
+                &std::fs::read_to_string(&part)
+                    .expect("read settings.d fragment")
+                    .replace("\r\n", "\n"),
+            );
+        }
+    }
     let mut toml_keys = BTreeSet::new();
     let mut toml_overrides = BTreeSet::new();
     let mut toml_restarts = BTreeSet::new();
+    let mut toml_settings_30 = BTreeSet::new();
     for block in toml.split("\n[[setting]]\n").skip(1) {
         let key = block
             .lines()
@@ -100,8 +245,15 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
         if block.lines().any(|line| line == "restart = true") {
             toml_restarts.insert(key);
         }
+        if block.lines().any(|line| line == "settings_30 = true") {
+            toml_settings_30.insert(key);
+        }
     }
-    assert_eq!(toml_keys.len(), 300);
+    assert_eq!(
+        toml_keys.len(),
+        super::super::catalog_gen::SETTING_COUNT,
+        "settings.toml [[setting]] count drifted from catalog_gen::SETTING_COUNT"
+    );
 
     let generated_overrides: BTreeSet<&str> = super::super::catalog_gen::OVERRIDE_ALLOWED
         .iter()
@@ -112,7 +264,6 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
         super::super::catalog_gen::OVERRIDE_ALLOWED.len()
     );
     assert_eq!(generated_overrides, toml_overrides);
-    assert_eq!(generated_overrides.len(), 140);
     for key in &generated_overrides {
         assert!(override_allowed(key), "{key}");
         assert!(!retired_name(key), "{key} is retired yet overridable");
@@ -121,37 +272,76 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
     let generated_restarts: BTreeSet<&str> = RESTART_KEYS.iter().copied().collect();
     assert_eq!(generated_restarts.len(), RESTART_KEYS.len());
     assert_eq!(generated_restarts, toml_restarts);
-    assert_eq!(generated_restarts.len(), 30);
 
-    assert_eq!(HARDWARE_METRICS.len(), 15);
-    assert_eq!(SETTINGS_30.len(), 11);
-    assert_eq!(RETIRED_VALUES.len(), 3);
-    assert_eq!(RENAMED_KEYS.len(), 4);
-    assert_eq!(REMOVED_KEYS.len(), 87);
-    assert_eq!(REMOVED_PREFIXES.len(), 2);
-    assert_eq!(FOLDED_KEYS.len(), 25);
-    assert_eq!(REMOVED_APP_KEYS.len(), 3);
-    assert_eq!(RENAMED_APP_SWITCHES.len(), 1);
+    let generated_30: BTreeSet<&str> = SETTINGS_30.iter().map(|(k, _)| *k).collect();
+    assert_eq!(generated_30.len(), SETTINGS_30.len());
+    assert_eq!(generated_30, toml_settings_30);
+
+    assert_eq!(
+        HARDWARE_METRICS,
+        toml_string_array(&toml, "rust", "hardware_metrics")
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .as_slice()
+    );
+    assert_eq!(
+        RETIRED_VALUES.len(),
+        toml_inline_table_count(&toml, "retired", "values")
+    );
+    assert_eq!(
+        RENAMED_KEYS.len(),
+        toml_inline_table_count(&toml, "retired", "renamed")
+    );
+    assert_eq!(
+        REMOVED_KEYS,
+        toml_string_array(&toml, "retired", "removed")
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .as_slice()
+    );
+    assert_eq!(
+        REMOVED_PREFIXES,
+        toml_string_array(&toml, "retired", "removed_prefixes")
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .as_slice()
+    );
+    assert_eq!(
+        FOLDED_KEYS,
+        toml_string_array(&toml, "retired", "folded")
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .as_slice()
+    );
+    assert_eq!(
+        REMOVED_APP_KEYS,
+        toml_string_array(&toml, "retired", "removed_app_keys")
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .as_slice()
+    );
+    assert_eq!(
+        RENAMED_APP_SWITCHES.len(),
+        toml_inline_table_count(&toml, "retired", "renamed_app_switches")
+    );
 }
 
 #[test]
 fn generated_restart_keys_match_host_web_config() {
     let web_config = include_str!("../../../../../host/web/src/web/config.rs");
-    let block = web_config
-        .split("const RESTART_KEYS: &[&str] = &[")
-        .nth(1)
-        .and_then(|rest| rest.split("];").next())
-        .expect("RESTART_KEYS in host/web/src/web/config.rs");
-    let web_keys: Vec<&str> = block
-        .lines()
-        .map(|line| line.split("//").next().unwrap_or(line))
-        .filter_map(|line| {
-            let start = line.find('"')? + 1;
-            let end = line[start..].find('"')? + start;
-            Some(&line[start..end])
-        })
-        .collect();
-    assert_eq!(RESTART_KEYS, web_keys.as_slice());
+    assert!(
+        web_config.contains("use butterpollo_config::config::RESTART_KEYS;"),
+        "host/web/src/web/config.rs must reuse butterpollo_config::config::RESTART_KEYS"
+    );
+    assert!(
+        !web_config.contains("const RESTART_KEYS:"),
+        "host/web/src/web/config.rs must not keep a duplicate RESTART_KEYS table"
+    );
 }
 
 #[test]

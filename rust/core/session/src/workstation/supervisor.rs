@@ -34,6 +34,97 @@ pub use launch::{LaunchBackend, LaunchQueue, LaunchReply, LaunchRequest, LaunchT
 use provision::Approvals;
 pub use provision::{ApprovalKey, Provision};
 pub use refusal::{Asking, InputStop, Refusal, RefusalReason, RefusalStep};
+
+/// Whether `refusal` came from the PC's virtual speakers stirring on first use
+/// (or a late sound readback), so a fresh automatic session may pass.
+pub fn sound_changed(refusal: Refusal) -> bool {
+    refusal.can_pass_next_time()
+}
+
+/// How long devices and default roles must remain unchanged before a second
+/// desktop check treats the PC's sound as still.
+pub const SOUND_STILL: std::time::Duration = std::time::Duration::from_secs(3);
+/// Hard upper bound on waiting for the PC's sound to settle so a PC whose
+/// sound keeps changing is never blocked.
+pub const SOUND_SETTLE_MAX: std::time::Duration = std::time::Duration::from_secs(20);
+/// Interval between sound stability samples while waiting.
+pub const SOUND_SETTLE_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Result of waiting for the PC's sound devices and defaults to rest before a
+/// second desktop check (and before Windows asks for the password).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SoundSettle {
+    /// Devices and default roles stayed unchanged for the full quiet window.
+    Still,
+    /// Sound kept changing or remained busy until the cap; proceed as today.
+    TimedOut,
+    /// The check was cancelled or the host is stopping.
+    Stopped,
+}
+
+/// Waits until `sample` returns the same `Some(snapshot)` continuously for
+/// `quiet` while `live()` stays true, bounded by `max_wait` starting at
+/// `started`. `sample` returns `None` while a driver installation or audio
+/// restore is still in flight or when reading devices fails transiently.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "injectable clock, sleep, liveness and sound-state seams for zero-sleep tests"
+)]
+pub fn wait_until_sound_still<S: PartialEq>(
+    started: std::time::Instant,
+    quiet: std::time::Duration,
+    max_wait: std::time::Duration,
+    poll: std::time::Duration,
+    mut now: impl FnMut() -> std::time::Instant,
+    mut sleep: impl FnMut(std::time::Duration),
+    mut live: impl FnMut() -> bool,
+    mut sample: impl FnMut() -> Option<S>,
+) -> SoundSettle {
+    let mut last: Option<S> = None;
+    let mut quiet_since: Option<std::time::Instant> = None;
+    loop {
+        if !live() {
+            return SoundSettle::Stopped;
+        }
+        let t = now();
+        match sample() {
+            Some(current) => {
+                if last.as_ref() == Some(&current) {
+                    let since = *quiet_since.get_or_insert(t);
+                    if t.saturating_duration_since(since) >= quiet {
+                        return SoundSettle::Still;
+                    }
+                } else {
+                    last = Some(current);
+                    quiet_since = Some(t);
+                }
+            }
+            None => {
+                last = None;
+                quiet_since = None;
+            }
+        }
+        let elapsed = t.saturating_duration_since(started);
+        if elapsed >= max_wait {
+            return SoundSettle::TimedOut;
+        }
+        let remaining_cap = max_wait.saturating_sub(elapsed);
+        let step = match quiet_since {
+            Some(since) => {
+                let remaining_quiet = quiet.saturating_sub(t.saturating_duration_since(since));
+                poll.min(remaining_cap).min(remaining_quiet)
+            }
+            None => poll.min(remaining_cap),
+        };
+        if step.is_zero() {
+            if quiet_since.is_some_and(|since| t.saturating_duration_since(since) >= quiet) {
+                return SoundSettle::Still;
+            }
+            return SoundSettle::TimedOut;
+        }
+        sleep(step);
+    }
+}
 pub use rubylight_native_api::workspace::{Application, MAX_APPLICATIONS};
 
 type Result<T> = std::result::Result<T, ProviderError>;
@@ -596,6 +687,9 @@ pub struct SupervisedDesktop<L: Launcher> {
     launcher: L,
     /// Let Windows ask for the password. Else it signs in by itself or not at all.
     prompt: bool,
+    /// Whether the last opening asked Windows for the password. A retry after a
+    /// prompted opening must never proceed silently without a password.
+    prompted: bool,
     /// The check opened this session and left it open, see [`Self::keep`].
     kept: bool,
     /// An End of this generation failed before.
@@ -621,6 +715,7 @@ impl<L: Launcher> SupervisedDesktop<L> {
         Self {
             launcher,
             prompt,
+            prompted: false,
             kept: false,
             end_failed: false,
             last_word: None,
@@ -636,15 +731,36 @@ impl<L: Launcher> SupervisedDesktop<L> {
         }
     }
 
+    /// What the desktop or its owner gave as the reason for `error`.
+    pub fn refusal(&self, error: &ProviderError) -> Option<Refusal> {
+        Refusal::from_error(error).or(self.last_word)
+    }
+
+    /// Whether the last opening asked Windows for the password.
+    pub fn prompted(&self) -> bool {
+        self.prompted
+    }
+
     /// For a check that opens a session only to end it, once Windows has confirmed that end:
     /// whether `error` came from sound or the microphone alone, so that one more session may
     /// pass. True once for speakers that stirred, and once for each extra that the next session
     /// goes without. The owner disconnects at once and signs out before it answers, so its reason
-    /// can come with the End alone.
+    /// can come with the End alone. Never retries silently after a password prompt.
     pub fn opens_once_more(&mut self, error: &ProviderError) -> bool {
-        let Some(why) = Refusal::from_error(error).or(self.last_word) else {
+        let Some(why) = self.refusal(error) else {
             return false;
         };
+        if self.prompted {
+            if why.can_pass_next_time() {
+                tracing::warn!(
+                    step = why.step.map(RefusalStep::code),
+                    status = why.status,
+                    again = false,
+                    "the PC's sound changed during the check of Work"
+                );
+            }
+            return false;
+        }
         // A sound device that changed while the session was open counts too: the next opening
         // looks at it anew, and goes without sound if it has to.
         let stirred = why.can_pass_next_time() && !std::mem::replace(&mut self.repeated, true);
@@ -699,6 +815,7 @@ impl<L: Launcher> SupervisedDesktop<L> {
     /// One try to open the session with what the launcher gives it now.
     fn open(&mut self, generation: u64) -> Result<ChildSessions> {
         self.generation = generation;
+        self.prompted = false;
         self.end_failed = false;
         self.last_word = None;
         let (handle, parent) = self.launcher.owner()?;
@@ -706,13 +823,11 @@ impl<L: Launcher> SupervisedDesktop<L> {
         let owner = self.owner.insert(Link::new(handle, generation));
         // Windows says "connected" before it has made the session's display.
         let opening = self.launcher.opening();
-        let Status::Connected { child } = owner.call(Command::Open {
-            parent,
-            // The local press authorizes one question, including when a later
-            // sound failure causes an automatic retry with fewer extras.
-            prompt: std::mem::take(&mut self.prompt),
-        })?
-        else {
+        // The local press authorizes one question; record it so a later sound
+        // failure never triggers a silent retry without a password.
+        let prompt = std::mem::take(&mut self.prompt);
+        self.prompted = prompt;
+        let Status::Connected { child } = owner.call(Command::Open { parent, prompt })? else {
             return Err(ProviderError::Unavailable);
         };
         let pair = ChildSessions { parent, child };
@@ -909,9 +1024,10 @@ impl<L: Launcher> ChildDesktop for SupervisedDesktop<L> {
                 Ok(pair) => return Ok(pair),
                 Err(error) => error,
             };
-            // Nothing opens beside a session that Windows still shows. Whoever asked for this one
-            // ends it again, which then has nothing left to do.
-            if self.launcher.extras().is_none()
+            // Nothing opens beside a session that Windows still shows, and a
+            // prompted opening never retries silently without a password.
+            if self.prompted
+                || self.launcher.extras().is_none()
                 || !extras::may_name_an_extra(&error)
                 || self.end(generation).is_err()
             {

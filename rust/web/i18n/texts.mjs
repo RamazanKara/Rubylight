@@ -1,5 +1,5 @@
 // The console's texts and their translations. How it works: rust/web/i18n/README.md.
-//   node i18n/texts.mjs check             placeholders, plural forms, texts that no longer exist and texts no language has yet
+//   node i18n/texts.mjs check [--cut]     placeholders, plural forms; with --cut (or RUBYLIGHT_I18N_CUT=1) also fails on untranslated or stale texts
 //   node i18n/texts.mjs prune             drop translations of texts that no longer exist
 //   node i18n/texts.mjs export <dir>      the catalogue for translators, in parts; texts a part there has already are left out
 //   node i18n/texts.mjs import <dir>      take <dir>/<language>/*.json back
@@ -97,21 +97,31 @@ function importAll(dir) {
 /** Texts that no language has yet. tools/i18n_changed.py reads the English from the language files, so it cannot see them. */
 export const untranslated = (keys, locales = LANGUAGES.map(readLocale)) => [...keys].filter((key) => !locales.some((locale) => Object.hasOwn(locale, key)));
 
-function check() {
+function check(cut = false) {
   const { all } = everything();
   const nowhere = untranslated(all.keys());
-  let faults = nowhere.length;
-  for (const key of nowhere) console.log(`in no language yet: ${key} (${all.get(key)[0].file})`);
+  let faults = cut ? nowhere.length : 0;
+  if (cut) {
+    for (const key of nowhere) console.log(`in no language yet: ${key} (${all.get(key)[0].file})`);
+  } else if (nowhere.length) {
+    console.log(`pending translation (allowed until --cut): ${nowhere.length} text(s)`);
+  }
   for (const language of LANGUAGES) {
     const locale = readLocale(language);
     const wrong = [];
+    let staleCount = 0;
     for (const [key, value] of Object.entries(locale)) {
-      if (!all.has(key)) wrong.push(`no such text any more (npm run texts:prune drops it): ${key}`);
-      else for (const flaw of flaws(language, key, value)) wrong.push(`${flaw}: ${key}`);
+      if (!all.has(key)) {
+        if (cut) wrong.push(`no such text any more (npm run texts:prune drops it): ${key}`);
+        else staleCount++;
+      } else {
+        for (const flaw of flaws(language, key, value)) wrong.push(`${flaw}: ${key}`);
+      }
     }
     faults += wrong.length;
     const done = Object.keys(locale).length;
-    console.log(`${language}: ${done} of ${all.size} texts${wrong.length ? `, ${wrong.length} faults` : ''}`);
+    const staleNote = staleCount ? `, ${staleCount} stale` : '';
+    console.log(`${language}: ${done} of ${all.size} texts${wrong.length ? `, ${wrong.length} faults` : ''}${staleNote}`);
     for (const line of wrong.slice(0, 30)) console.log(`  ${line}`);
   }
   return faults;
@@ -131,7 +141,10 @@ function prune() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [command, argument] = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  const cut = args.includes('--cut') || process.env.RUBYLIGHT_I18N_CUT === '1';
+  const positional = args.filter((arg) => arg !== '--cut');
+  const [command, argument] = positional;
   if (command === 'export' && argument) exportAll(argument);
   else if (command === 'import' && argument) importAll(argument);
   else if (command === 'prune') prune();
@@ -143,9 +156,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       console.log(`${language}: ${missing.length} in English`);
       if (argument) for (const key of missing) console.log(`  ${key}`);
     }
-  } else if (command === 'check') process.exitCode = check() ? 1 : 0;
+  } else if (command === 'check') process.exitCode = check(cut) ? 1 : 0;
   else {
-    console.error('Usage: node i18n/texts.mjs check | prune | export <dir> | import <dir> | missing [language]');
+    console.error('Usage: node i18n/texts.mjs check [--cut] | prune | export <dir> | import <dir> | missing [language]');
     process.exitCode = 2;
   }
 }

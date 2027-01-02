@@ -1,0 +1,2 @@
+# Linux
+- **"Close idle Steam before a Gamescope game" closes idle 64-bit Steam reliably.** Steam clients that do not record their live session state in the usual place were previously treated as still starting or waiting for sign-in. Idle Steam now closes when no game or download is active and the PC has been unused for five minutes. Thanks to **Felitendo** (@Felitendo, [#602](https://github.com/RamazanKara/Rubylight/issues/602)) for the report and diagnosis.

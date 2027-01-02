@@ -452,6 +452,16 @@ name = "rubylight-vgamepad-proto"
 version = "0.1.0"
 
 [[package]]
+name = "rubylight-vhid"
+version = "0.1.0"
+dependencies = [
+ "rubylight-vgamepad-proto",
+ "wdk-build",
+ "wdk-sys",
+ "windows",
+]
+
+[[package]]
 name = "rustc-hash"
 version = "2.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

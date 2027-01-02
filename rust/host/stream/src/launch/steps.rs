@@ -1132,6 +1132,12 @@ pub fn retain_launch_app(
     }
     if let Some(mut running) = prepared_app {
         running.returned = crate::session_return::of_game(launch);
+        if running.deferred.is_some()
+            && running.deferred_sid.is_none()
+            && let Some((_, returned)) = &running.returned
+        {
+            running.deferred_sid = returned.0.clone();
+        }
         let mut current = h.current_app.lock().unwrap();
         if current.is_none() {
             let started = running.started_event();

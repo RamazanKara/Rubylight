@@ -262,13 +262,62 @@ fn warning(state: GamepadDriver, why: Option<&str>) -> Option<(&'static str, Str
     Some((BROKEN, message))
 }
 
+/// Which native controller transport this PC will use under the current settings.
+/// Never switches existing `usbip-win2` or VHF DualSense hosts silently: `rubylight_vhid` is
+/// reported only when `usbip-win2` is absent, `rubylight_vhid` is present, and the player
+/// explicitly opted in (`native_hid_pads = true`).
+pub fn controller_path(
+    configured: &str,
+    usbip_available: bool,
+    vhid_available: bool,
+    native_hid_opted_in: bool,
+) -> &'static str {
+    use butterpollo_input_policy::input_policy::{
+        USBIP_DUALSENSE, USBIP_SWITCH2, VIGEM_DS4, VIGEM_X360, XINPUT_X360, gamepad_profile,
+    };
+    match gamepad_profile(configured) {
+        USBIP_DUALSENSE | USBIP_SWITCH2 => "usbip-win2",
+        VIGEM_X360 | VIGEM_DS4 => "vigem",
+        XINPUT_X360 => "xinput",
+        0 => {
+            if usbip_available {
+                "usbip-win2"
+            } else if vhid_available && native_hid_opted_in {
+                "rubylight_vhid"
+            } else {
+                "vhf"
+            }
+        }
+        _ => "vhf",
+    }
+}
+
 /// The driver's state and the last repair, for the console.
 pub fn status(h: &Shared) -> Value {
+    let (configured, native_hid_opted_in) = {
+        let config = h.config.read().unwrap();
+        (
+            config.get("gamepad", "auto").to_owned(),
+            butterpollo_input_policy::input_policy::NATIVE_HID_PADS_ENABLED
+                && config.boolean("native_hid_pads", false),
+        )
+    };
+    let usbip_available = butterpollo_win_io::input::usbip_available();
+    let native_hid_driver = butterpollo_win_io::input::vhid_driver_present();
     json!({
         "status": true,
         "repairing": h.gamepad_driver.repairing.load(Ordering::Acquire),
         "works": butterpollo_win_io::input::gamepad_driver() == GamepadDriver::Works,
         "last": *h.gamepad_driver.last.lock().unwrap(),
+        "usbip_available": usbip_available,
+        "native_hid_driver": native_hid_driver,
+        "native_hid_pads": native_hid_opted_in,
+        "controller_path": controller_path(
+            &configured,
+            usbip_available,
+            native_hid_driver,
+            native_hid_opted_in,
+        ),
     })
 }
 

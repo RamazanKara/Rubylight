@@ -83,6 +83,17 @@ impl Gamepads {
             });
             return Ok(());
         }
+        if let Some(pad) = self.vhid_pads.get_mut(&id) {
+            pad.apply(&Event::Controller {
+                id,
+                active: 1 << id,
+                buttons,
+                left_trigger: left,
+                right_trigger: right,
+                sticks: *sticks,
+            });
+            return Ok(());
+        }
         // A forced USB DualSense has no temporary driver slot. The latest
         // controller state is already in self.states and will be sent on attach.
         if self.profile == butterpollo_input_policy::input_policy::USBIP_DUALSENSE
@@ -303,6 +314,10 @@ impl Gamepads {
             pad.apply(&event);
             return Ok(());
         }
+        if let Some(pad) = self.vhid_pads.get_mut(&id) {
+            pad.apply(&event);
+            return Ok(());
+        }
         // Only the PlayStation, Switch (Pro and Joy-Con L/R) and Steam Controller
         // profiles and the pad that works without focus have a battery.
         if !matches!(
@@ -381,6 +396,7 @@ impl Gamepads {
                 && !self.dualsenses.contains_key(id)
                 && !self.decks.contains_key(id)
                 && !self.switch2s.contains_key(id)
+                && !self.vhid_pads.contains_key(id)
             {
                 continue;
             }
@@ -479,6 +495,7 @@ impl Gamepads {
         self.decks.contains_key(&id)
             || self.dualsenses.contains_key(&id)
             || self.switch2s.contains_key(&id)
+            || self.vhid_pads.contains_key(&id)
             || matches!(
                 self.profiles.get(&id).copied(),
                 Some(
@@ -494,7 +511,12 @@ impl Gamepads {
     /// Deck (`DeckPad`) requests accel + gyro (`0x30`) even if the client omitted motion on
     /// arrival to preserve Xbox fallback when `usbip-win2` is unavailable (#221).
     pub fn motion_capabilities(&self, id: u16, arrival_capabilities: u16) -> u16 {
-        if self.decks.contains_key(&id) {
+        if self.decks.contains_key(&id)
+            || self
+                .vhid_pads
+                .get(&id)
+                .is_some_and(|p| p.kind() == rubylight_vgamepad_proto::vhid_pad::PadKind::SteamDeck)
+        {
             arrival_capabilities | 0x30
         } else {
             arrival_capabilities
@@ -506,6 +528,10 @@ impl Gamepads {
     pub fn motion_rate_hz(&self, id: u16) -> u16 {
         if self.profiles.get(&id).copied() == Some(VHF_STEAM_CONTROLLER)
             || self.decks.contains_key(&id)
+            || self
+                .vhid_pads
+                .get(&id)
+                .is_some_and(|p| p.kind() == rubylight_vgamepad_proto::vhid_pad::PadKind::SteamDeck)
         {
             VHF_STEAM_MOTION_RATE_HZ
         } else {

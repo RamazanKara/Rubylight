@@ -730,15 +730,17 @@ fn journal() -> impl Strategy<Value = Journal> {
         app,
         any::<u64>(),
         any::<u64>(),
+        proptest::option::of("S-1-5-21-[0-9]{1,8}"),
     )
         .prop_map(
-            |(version, state, owner, app, since_unix_ms, last_seen_unix_ms)| Journal {
+            |(version, state, owner, app, since_unix_ms, last_seen_unix_ms, windows_sid)| Journal {
                 version,
                 state,
                 owner,
                 app,
                 since_unix_ms,
                 last_seen_unix_ms,
+                windows_sid,
             },
         )
 }

@@ -595,6 +595,12 @@ impl VideoLauncher for Fake {
 fn fixture() -> (SupervisedDesktop<Fake>, Rc<State>) {
     let s = Rc::new(State::default());
     s.generation.set(4);
+    (SupervisedDesktop::new(Fake(s.clone()), false), s)
+}
+
+fn prompted_fixture() -> (SupervisedDesktop<Fake>, Rc<State>) {
+    let s = Rc::new(State::default());
+    s.generation.set(4);
     (SupervisedDesktop::new(Fake(s.clone()), true), s)
 }
 
@@ -739,8 +745,9 @@ fn startup_checks_both_helpers_and_survives_repeated_observations() {
 /// Windows asked for the password to open this session, and a new one would ask again.
 #[test]
 fn a_kept_session_is_handed_over_once_and_later_ones_open_without_a_question() {
-    let (mut d, s) = fixture();
+    let (mut d, s) = prompted_fixture();
     d.connect(4).unwrap();
+    assert!(d.prompted());
     let evidence = d.session_evidence(4).unwrap();
     d.keep(&[]);
     s.events.borrow_mut().clear();
@@ -750,6 +757,12 @@ fn a_kept_session_is_handed_over_once_and_later_ones_open_without_a_question() {
     assert!(d.connect(4).is_err() && d.connect(5).is_err(), "only once");
     d.end(4).unwrap();
     assert!(!d.prompt);
+    // A later automatic session opens without prompting and is no longer marked prompted.
+    s.generation.set(5);
+    d.connect(5).unwrap();
+    assert!(!d.prompted());
+    assert_eq!(s.prompts.borrow().as_slice(), [true, false]);
+    d.end(5).unwrap();
 }
 
 #[test]
@@ -980,12 +993,57 @@ fn with_extras(trouble: &[Refusal]) -> (SupervisedDesktop<Fake>, Rc<State>, extr
     (d, s, without)
 }
 
+fn with_extras_prompted(
+    trouble: &[Refusal],
+) -> (SupervisedDesktop<Fake>, Rc<State>, extras::Without) {
+    let (d, s) = prompted_fixture();
+    let without = extras::Without::default();
+    let extras = extras::Extras::new(true, true, without.clone());
+    assert!(s.extras.set(extras).is_ok());
+    *s.trouble.borrow_mut() = trouble.to_vec();
+    (d, s, without)
+}
+
 #[test]
-fn one_press_allows_only_one_prompt_even_after_an_audio_failure() {
-    let (mut d, s, _) = with_extras(&[RefusalReason::ChildMicrophone.into()]);
-    d.connect(4).unwrap();
-    assert_eq!(s.prompts.borrow().as_slice(), [true, false]);
+fn one_press_never_retries_silently_without_a_password_after_an_audio_failure() {
+    let (mut d, s, without) = with_extras_prompted(&[RefusalReason::ChildMicrophone.into()]);
+    assert_eq!(
+        d.connect(4),
+        Err(RefusalReason::ChildMicrophone.into_error())
+    );
+    assert_eq!(s.prompts.borrow().as_slice(), [true]);
+    assert!(d.prompted());
     d.end(4).unwrap();
+    assert!(!d.opens_once_more(&RefusalReason::ChildMicrophone.into_error()));
+    assert_eq!(without.get(), extras::Missing::default());
+}
+
+/// Fault 2 replay: password opens the child session, first-sound speakers stir
+/// during recheck and report `owner_playback/playback_setting/1030624854` on End.
+/// The supervisor must not start a silent generation 2 without a password and must
+/// surface the owner's sound-changed refusal instead of losing it behind Unavailable.
+#[test]
+fn a_prompted_check_whose_speakers_stir_stops_honestly_without_a_silent_retry() {
+    let stirred = Refusal {
+        status: Some(1_030_624_854),
+        ..RefusalReason::OwnerPlayback.at(RefusalStep::PlaybackSetting)
+    };
+    let (mut d, s, _) = with_extras_prompted(&[]);
+    assert_eq!(d.connect(4), Ok(PAIR));
+    assert!(d.prompted());
+    assert_eq!(s.prompts.borrow().as_slice(), [true]);
+    // Recorded order: owner Check fails (unspecified), End reports PlaybackSetting.
+    s.stirs.set(1);
+    s.stirred.set(Some(stirred));
+    s.named.set(false);
+    let err = d.recheck(4).unwrap_err();
+    assert_eq!(err, ProviderError::Unavailable);
+    d.end(4).unwrap();
+    assert!(!d.opens_once_more(&err));
+    assert_eq!(d.refusal(&err), Some(stirred));
+    assert!(sound_changed(stirred));
+    assert_eq!(opens(&s), 1);
+    assert_eq!(s.prompts.borrow().as_slice(), [true]);
 }
 
 /// RL#332: one setting of the PC's own speakers kept everything shut.
@@ -1961,4 +2019,87 @@ fn a_refusal_reads_back_only_the_exact_text_it_writes() {
             "{text}"
         );
     }
+}
+
+#[test]
+fn sound_settle_waits_for_three_still_seconds_after_install_and_caps_at_twenty() {
+    use std::cell::Cell;
+    use std::time::{Duration, Instant};
+
+    fn run(
+        initial_elapsed: Duration,
+        live_until: Duration,
+        mut sample: impl FnMut(Duration) -> Option<u32>,
+    ) -> (SoundSettle, Duration) {
+        let origin = Instant::now();
+        let clock = Cell::new(origin + initial_elapsed);
+        let outcome = wait_until_sound_still(
+            origin,
+            SOUND_STILL,
+            SOUND_SETTLE_MAX,
+            SOUND_SETTLE_POLL,
+            || clock.get(),
+            |step| clock.set(clock.get() + step),
+            || clock.get().saturating_duration_since(origin) < live_until,
+            || sample(clock.get().saturating_duration_since(origin)),
+        );
+        (outcome, clock.get().saturating_duration_since(origin))
+    }
+
+    // Already quiet from t=0: settles at exactly 3 s.
+    assert_eq!(
+        run(Duration::ZERO, Duration::from_secs(60), |_| Some(1)),
+        (SoundSettle::Still, SOUND_STILL)
+    );
+
+    // Driver installing (None) until t=4 s, then a default switch at t=5 s,
+    // then still: finishes at t=8 s (3 s after the last change).
+    assert_eq!(
+        run(Duration::ZERO, Duration::from_secs(60), |t| {
+            if t < Duration::from_secs(4) {
+                None
+            } else if t < Duration::from_secs(5) {
+                Some(1)
+            } else {
+                Some(2)
+            }
+        }),
+        (SoundSettle::Still, Duration::from_secs(8))
+    );
+
+    // A PC whose sound never rests hits the 20 s cap and proceeds as today.
+    let mut seq = 0u32;
+    assert_eq!(
+        run(Duration::ZERO, Duration::from_secs(60), |_| {
+            seq += 1;
+            Some(seq)
+        }),
+        (SoundSettle::TimedOut, SOUND_SETTLE_MAX)
+    );
+
+    // A late change at t=18.5 s (after earlier churn) cannot extend past the 20 s total cap.
+    assert_eq!(
+        run(Duration::ZERO, Duration::from_secs(60), |t| {
+            if t < Duration::from_millis(18_500) {
+                Some((t.as_millis() / 500) as u32)
+            } else {
+                Some(999)
+            }
+        }),
+        (SoundSettle::TimedOut, SOUND_SETTLE_MAX)
+    );
+
+    // Time already spent installing the driver counts toward the 20 s total cap.
+    assert_eq!(
+        run(Duration::from_secs(19), Duration::from_secs(60), |_| Some(
+            7
+        )),
+        (SoundSettle::TimedOut, SOUND_SETTLE_MAX)
+    );
+
+    // Stopping the host cancels the wait immediately.
+    assert_eq!(
+        run(Duration::ZERO, Duration::from_secs(1), |_| None),
+        (SoundSettle::Stopped, Duration::from_secs(1))
+    );
 }

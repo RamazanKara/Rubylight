@@ -1,0 +1,9 @@
+[Application]
+name=org.example.RetroGame
+runtime=org.freedesktop.Platform/x86_64/25.08
+sdk=org.freedesktop.Sdk/x86_64/25.08
+
+[Instance]
+instance-id=1234567890
+flatpak-version=1.16.0
+app-path=/app

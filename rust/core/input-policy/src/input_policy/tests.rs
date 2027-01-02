@@ -1156,3 +1156,25 @@ fn grip_chords_release_only_their_own_presses() {
     assert_eq!(policy.map_back_grips(0x1000, 20, 40), (0x1000, 20, 40));
     assert_eq!(grip_target("back_grip_r4", "a+wrong"), None);
 }
+
+#[test]
+fn dualsense_rumble_defaults_on_and_can_be_disabled_independently() {
+    assert!(
+        Policy::resolve(&Config::default())
+            .unwrap()
+            .dualsense_rumble
+    );
+    let config = Config::parse("dualsense_rumble = false\n").unwrap();
+    let policy = Policy::resolve(&config).unwrap();
+    assert!(!policy.dualsense_rumble && policy.forward_rumble);
+}
+
+#[test]
+fn native_hid_pads_stays_off_for_players_while_kill_switch_is_false() {
+    const { assert!(!NATIVE_HID_PADS_ENABLED) };
+    let config = Config::parse("native_hid_pads = true\n").unwrap();
+    assert!(
+        !Policy::resolve(&config).unwrap().native_hid_pads,
+        "rubylight_vhid must remain off for players while NATIVE_HID_PADS_ENABLED is false"
+    );
+}

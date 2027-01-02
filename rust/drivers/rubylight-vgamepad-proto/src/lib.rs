@@ -14,6 +14,7 @@ pub mod profiles;
 pub mod protocol;
 pub mod report_pump;
 pub mod steam_haptic_queue;
+pub mod vhid_pad;
 pub mod xinput;
 
 /// Splits a big-endian RFC 4122 UUID `u128` into WDK/Win32 `GUID` fields

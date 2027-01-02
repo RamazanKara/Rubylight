@@ -52,6 +52,48 @@ pub(super) fn quick_suspend(h: &Shared, method: &str, path: &str) -> Value {
     answer
 }
 
+/// Switch Windows user from the web console: `GET /api/session/switch-user` reports
+/// availability and the confirmation sentence; `POST /api/session/switch-user` opens
+/// Windows' own sign-in screen while leaving the current user's open apps running.
+pub(super) fn switch_user(h: &Shared, method: &str, local_console: bool) -> Value {
+    use butterpollo_stream::user_switch::{self, Caller};
+    let caller = Caller {
+        device: None,
+        has_launch: true,
+        has_host_control: true,
+        is_guest: false,
+        local_console,
+    };
+    if method == "POST" {
+        return match user_switch::trigger(h, caller) {
+            Ok(sw) => json!({
+                "status": true,
+                "accepted": true,
+                "expires_in_s": sw.until_uptime_s.saturating_sub(sw.boot_uptime_s),
+                "message": user_switch::ACCEPTED_TEXT,
+            }),
+            Err(refusal) => json!({
+                "status": false,
+                "error": refusal.message(),
+            }),
+        };
+    }
+    match user_switch::check(h, caller) {
+        Ok(()) => json!({
+            "status": true,
+            "available": true,
+            "reason": Value::Null,
+            "confirm": user_switch::CONFIRM_TEXT,
+        }),
+        Err(refusal) => json!({
+            "status": true,
+            "available": false,
+            "reason": refusal.message(),
+            "confirm": user_switch::CONFIRM_TEXT,
+        }),
+    }
+}
+
 /// What the console shows of a stream, with what holds its games to its rate. A stream without a
 /// display of its own (input only, one game window) has no such line.
 fn with_limiter(session: &butterpollo_stream::state::Session) -> Value {

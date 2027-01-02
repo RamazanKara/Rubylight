@@ -1069,19 +1069,18 @@ export const windows: Topic[] = [
     steps: [
       step('On the laptop, install Nightjar and pair it with the PC.', 'Installiere auf dem Laptop Nightjar und kopple ihn mit dem PC.', { link: downloads }),
       step(
-        'At the PC, open *Work* in Rubylight, choose *Set up* and go through the *PC checks*.',
-        'Öffne am PC in Rubylight *Arbeit*, wähl *Einrichten* und geh die *PC-Prüfungen* durch.',
+        'At the PC, open *Second desktop* in Rubylight, choose *Set up* and go through the *PC checks*.',
+        'Öffne am PC in Rubylight *Zweiter Desktop*, wähl *Einrichten* und geh die *PC-Prüfungen* durch.',
       ),
-      step('Sign out of Windows at the PC and sign in again with your password.', 'Melde dich am PC von Windows ab und mit deinem Passwort wieder an.'),
       step(
-        'Open *Work* again, add your programs and choose *Enable & verify Work*.',
-        'Öffne wieder *Arbeit*, füge deine Programme hinzu und wähl *„Arbeit“ aktivieren und prüfen*.',
+        'Add your programs and choose *Enable & verify second desktop*. If Windows asks for your password, type it in at the PC.',
+        'Füge deine Programme hinzu und wähl *Zweiten Desktop aktivieren und prüfen*. Fragt Windows nach deinem Passwort, gib es am PC ein.',
       ),
       step(
         'Under *Device access*, choose *Edit access* for your laptop. Pick *View*, *Control*, *Full access* or *Custom*, then choose *Save access*.',
         'Wähl unter *Gerätezugriff* beim Laptop *Zugriff bearbeiten*. Wähl *Ansehen*, *Steuern*, *Vollzugriff* oder *Benutzerdefiniert* und dann *Zugriff speichern*.',
       ),
-      step('On the laptop, open the PC in Nightjar and choose *Work*.', 'Öffne auf dem Laptop den PC in Nightjar und wähl *Arbeit*.'),
+      step('On the laptop, open the PC in Nightjar and choose *Second desktop*.', 'Öffne auf dem Laptop den PC in Nightjar und wähl *Zweiter Desktop*.'),
     ],
     notes: [
       step('It works with Windows Pro, Education and Enterprise on the PC.', 'Es läuft mit Windows Pro, Education und Enterprise auf dem PC.'),
@@ -1090,9 +1089,9 @@ export const windows: Topic[] = [
     links: [guide('workstation-mode/', 'The whole guide', 'Die ganze Anleitung')],
     sources: [
       'docs/workstation-mode.md, “Prerequisites”, “Guided setup in the console”, “Manage access and sessions”',
-      'docs/everyday-use.md, “Work”',
-      'client/README.md, “Work: a Windows desktop of your own”',
-      'client/docs/console.md, “Games and Work”',
+      'docs/everyday-use.md, “Second desktop”',
+      'client/README.md, “Second desktop: a Windows desktop of your own”',
+      'client/docs/console.md, “Games and Second desktop”',
     ],
   },
   {
@@ -1108,12 +1107,12 @@ export const windows: Topic[] = [
     steps: [
       step('Install Nightjar on the device and pair it with the PC.', 'Installiere Nightjar auf dem Gerät und kopple es mit dem PC.', { link: downloads }),
       step(
-        'At the PC, open *Work* in Rubylight, choose *Set up*, go through the *PC checks* and add at least one program.',
-        'Öffne am PC in Rubylight *Arbeit*, wähl *Einrichten*, geh die *PC-Prüfungen* durch und füge mindestens ein Programm hinzu.',
+        'At the PC, open *Second desktop* in Rubylight, choose *Set up*, go through the *PC checks* and add at least one program.',
+        'Öffne am PC in Rubylight *Zweiter Desktop*, wähl *Einrichten*, geh die *PC-Prüfungen* durch und füge mindestens ein Programm hinzu.',
       ),
       step(
-        'Under *Picture and sound*, turn on *Isolated audio playback* and *Games in the background*, then choose *Enable & verify Work*.',
-        'Schalte unter *Bild und Ton* die *Isolierte Audiowiedergabe* und *Spiele im Hintergrund* ein und wähl *„Arbeit“ aktivieren und prüfen*.',
+        'Under *Picture and sound*, turn on *Isolated audio playback* and *Games in the background*, then choose *Enable & verify second desktop*.',
+        'Schalte unter *Bild und Ton* die *Isolierte Audiowiedergabe* und *Spiele im Hintergrund* ein und wähl *Zweiten Desktop aktivieren und prüfen*.',
       ),
       step(
         'Add the game to the library with its own *.exe*, and turn on *Stream in the background* for the game or the device.',

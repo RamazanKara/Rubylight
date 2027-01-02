@@ -69,6 +69,24 @@ class PreReviewTests(unittest.TestCase):
             ]
             self.assertEqual(pre_review.scan_diff_faults(root, [], additions), [])
 
+    def test_direct_release_notes_edit_fails_on_feature_branch_but_not_release_cut(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            with mock.patch.object(
+                pre_review, '_git',
+                return_value=subprocess.CompletedProcess(['git'], 0, 'feat: add option\n', ''),
+            ):
+                faults = pre_review.scan_diff_faults(root, ['rust/RELEASE_NOTES.md', 'client/RELEASE_NOTES.md'], [])
+            self.assertEqual([t for t, _ in faults], ['release-notes', 'release-notes'])
+            self.assertIn('rust/release/notes.d/', faults[0][1])
+            self.assertIn('client/notes.d/', faults[1][1])
+
+            with mock.patch.object(
+                pre_review, '_git',
+                return_value=subprocess.CompletedProcess(['git'], 0, 'release(8.4.0): fold release notes\n', ''),
+            ):
+                self.assertEqual(pre_review.scan_diff_faults(root, ['rust/RELEASE_NOTES.md'], []), [])
+
     def test_format_report_caps_output_at_ten_lines_and_prioritizes_faults(self):
         faults = [(f'f{i}', f'fault {i}') for i in range(4)]
         hints = [(f'h{i}', f'hint {i}') for i in range(10)]
@@ -94,6 +112,8 @@ class PreReviewTests(unittest.TestCase):
 
         cmds_gen = [name for name, _, _ in pre_review.select_commands(['rust/core/config/settings.toml'])]
         self.assertIn('generated-docs', cmds_gen)
+        cmds_split = [name for name, _, _ in pre_review.select_commands(['rust/core/config/settings.d/03-video-stream.toml'])]
+        self.assertIn('generated-docs', cmds_split)
 
     def test_run_commands_reports_nonzero_and_timeout(self):
         def fake_run(cmd, **kwargs):

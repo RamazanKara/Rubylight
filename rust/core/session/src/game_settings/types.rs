@@ -58,8 +58,21 @@ pub struct Swap {
     /// Why the last try to finish it failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// The Windows user SID that started this swap, when known. `None` on non-Windows or
+    /// in journals from older hosts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub windows_sid: Option<String>,
 }
 impl Swap {
+    /// Whether this swap belongs to `current_sid` (or has no recorded SID, as on
+    /// non-Windows or from an older host). A SID-tagged swap is only recovered or
+    /// adopted by that same Windows user.
+    pub fn belongs_to(&self, current_sid: Option<&str>) -> bool {
+        match self.windows_sid.as_deref() {
+            None => true,
+            Some(owner) => current_sid == Some(owner),
+        }
+    }
     pub(super) fn holds(&self, path: &Path) -> bool {
         let path = normal(&path.to_string_lossy());
         self.files

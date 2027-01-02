@@ -68,6 +68,12 @@ impl Pads<WaitSource> for Gamepads {
     fn set_policy(&mut self, policy: Policy) -> Result<()> {
         Gamepads::set_policy(self, policy)
     }
+    fn set_haptics(&mut self, enabled: bool) {
+        Gamepads::set_haptics(self, enabled);
+    }
+    fn reset_feedback_state(&mut self) {
+        Gamepads::reset_feedback_state(self);
+    }
     fn apply(&mut self, event: &Event) -> Result<()> {
         let applied = Gamepads::apply(self, event);
         self.note(applied)
@@ -138,10 +144,12 @@ impl Pads<WaitSource> for Gamepads {
         Gamepads::motion_rate_hz(self, id)
     }
     fn plugged(&self) -> bool {
-        !self.active.is_empty()
+        self.converted_stops != 0
+            || !self.active.is_empty()
             || !self.decks.is_empty()
             || !self.dualsenses.is_empty()
             || !self.switch2s.is_empty()
+            || !self.vhid_pads.is_empty()
     }
     fn set_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
         Gamepads::set_wake(self, wake);

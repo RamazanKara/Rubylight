@@ -3,6 +3,10 @@
 //! Adapted for Rubylight on 2026-10-13 from Nonary/Vibepollo 8b3ea1c4
 //! (GPL-3.0-or-later) and Chase Payne's libvirtualgamepad 9edbce11 (MIT).
 //! Descriptor and calibration notices are retained in descriptors.rs.
+//! Updated 2027-01-01 to convert actuator audio for ordinary rumble controllers.
+//! Updated 2027-01-02 to align USB status, declared feature reports, 0x20/0x22,
+//! HostTimestamp/DeviceTimeStamp, and output/feature/audio diagnostics with a real
+//! wired DualSense (RL#601).
 use crate::{
     controller_audio, haptics,
     input::Input,
@@ -16,6 +20,7 @@ use std::{
     time::{Duration, Instant},
 };
 mod descriptors;
+mod rumble;
 use descriptors::*;
 
 pub const REPORT_PERIOD: Duration = Duration::from_millis(4);
@@ -25,8 +30,180 @@ pub const TAIL_IDLE: Duration = Duration::from_millis(16);
 /// Upper age bound for flushing an idle tail: past this (e.g. after a driver stall or resume),
 /// discard the orphaned fragment instead of re-stamping it as fresh audio.
 pub const TAIL_MAX_AGE: Duration = Duration::from_millis(56);
+/// USB input report status[1] bits on a wired DualSense with no 3.5 mm jack:
+/// bit 3 (`PluggedUsbData`, `0x08`) | bit 4 (`PluggedUsbPower`, `0x10`).
+const USB_STATUS_PLUGGED: u8 = 0x18;
+/// Minimum interval between periodic HID output / USB audio diagnostic summaries.
+const OUTPUT_DIAG_INTERVAL: Duration = Duration::from_secs(5);
 static SEQUENCES: [AtomicU32; 16] = [const { AtomicU32::new(0) }; 16];
 static SPEAKER_SEQUENCES: [AtomicU32; 16] = [const { AtomicU32::new(0) }; 16];
+
+/// Bounded diagnostic summary of HID output report 0x02 mode flags, non-core
+/// feature reads/writes, and USB ISO OUT speaker/actuator levels (no personal data).
+#[derive(Default)]
+struct OutputDiag {
+    reports: u32,
+    flag0: u8,
+    flag1: u8,
+    flag2: u8,
+    audio_ctl: u8,
+    audio_ctl2: u8,
+    power_save: u8,
+    rumble_left_peak: u8,
+    rumble_right_peak: u8,
+    iso_frames: u32,
+    speaker_peak: u16,
+    actuator_peak: u16,
+    last_mode: Option<[u8; 4]>,
+    mode_burst: u8,
+    last_logged: Option<Instant>,
+    feature_gets_logged: [u64; 4],
+    feature_sets_logged: [u64; 4],
+}
+
+impl OutputDiag {
+    fn reset(&mut self) {
+        self.reports = 0;
+        self.audio_ctl = 0;
+        self.audio_ctl2 = 0;
+        self.power_save = 0;
+        self.rumble_left_peak = 0;
+        self.rumble_right_peak = 0;
+        self.iso_frames = 0;
+        self.speaker_peak = 0;
+        self.actuator_peak = 0;
+        self.last_mode = None;
+        self.mode_burst = 0;
+        self.last_logged = None;
+    }
+
+    fn record_output(&mut self, controller: u16, bytes: &[u8], now: Instant) {
+        self.reports = self.reports.saturating_add(1);
+        self.flag0 = bytes[1];
+        self.flag1 = bytes[2];
+        self.flag2 = bytes[39];
+        if bytes[1] & 0x80 != 0 {
+            self.audio_ctl = bytes[8];
+        }
+        if bytes[2] & 0x80 != 0 {
+            self.audio_ctl2 = bytes[38];
+        }
+        if bytes[2] & 0x02 != 0 {
+            self.power_save = bytes[10];
+        }
+        self.rumble_left_peak = self.rumble_left_peak.max(bytes[4]);
+        self.rumble_right_peak = self.rumble_right_peak.max(bytes[3]);
+        // Vibration/haptics mode bits: compatible vibration, haptics select,
+        // improved compatible vibration, haptic power-save/mute, audio output path.
+        let mode = [
+            bytes[1] & 0x03,
+            bytes[39] & 0x04,
+            self.power_save & 0x84,
+            self.audio_ctl & 0x30,
+        ];
+        let interval_elapsed = self
+            .last_logged
+            .is_none_or(|at| now.saturating_duration_since(at) >= OUTPUT_DIAG_INTERVAL);
+        let mode_changed = self.last_mode != Some(mode);
+        if mode_changed {
+            self.last_mode = Some(mode);
+        }
+        if interval_elapsed || (mode_changed && self.mode_burst < 8) {
+            if interval_elapsed {
+                self.mode_burst = 0;
+            } else {
+                self.mode_burst = self.mode_burst.saturating_add(1);
+            }
+            self.emit(controller, now);
+        }
+    }
+
+    fn record_iso(&mut self, controller: u16, frames: &[[u8; 8]], now: Instant) {
+        if frames.is_empty() {
+            return;
+        }
+        self.iso_frames = self.iso_frames.saturating_add(frames.len() as u32);
+        for frame in frames {
+            let s0 = i16::from_le_bytes([frame[0], frame[1]]).unsigned_abs();
+            let s1 = i16::from_le_bytes([frame[2], frame[3]]).unsigned_abs();
+            let a0 = i16::from_le_bytes([frame[4], frame[5]]).unsigned_abs();
+            let a1 = i16::from_le_bytes([frame[6], frame[7]]).unsigned_abs();
+            self.speaker_peak = self.speaker_peak.max(s0).max(s1);
+            self.actuator_peak = self.actuator_peak.max(a0).max(a1);
+        }
+        match self.last_logged {
+            None => self.last_logged = Some(now),
+            Some(at) if now.saturating_duration_since(at) >= OUTPUT_DIAG_INTERVAL => {
+                self.emit(controller, now);
+            }
+            Some(_) => {}
+        }
+    }
+
+    fn note_feature_get(&mut self, controller: u16, id: u8, length: Option<usize>) {
+        // Core read-only reports are fetched by Windows/SDL/every game on startup.
+        if matches!(id, 0x05 | 0x09 | 0x20 | 0x22 | 0x85) {
+            return;
+        }
+        let word = usize::from(id >> 6);
+        let bit = 1u64 << (id & 63);
+        if self.feature_gets_logged[word] & bit == 0 {
+            self.feature_gets_logged[word] |= bit;
+            let (outcome, bytes) = match length {
+                Some(len) => ("stubbed", len),
+                None => ("stalled", 0),
+            };
+            tracing::info!(
+                controller,
+                report = format_args!("{id:#04x}"),
+                outcome,
+                bytes,
+                "DualSense HID feature get"
+            );
+        }
+    }
+
+    fn note_feature_set(&mut self, controller: u16, id: u8, bytes: usize, accepted: bool) {
+        let word = usize::from(id >> 6);
+        let bit = 1u64 << (id & 63);
+        if self.feature_sets_logged[word] & bit == 0 {
+            self.feature_sets_logged[word] |= bit;
+            tracing::info!(
+                controller,
+                report = format_args!("{id:#04x}"),
+                outcome = if accepted { "accepted" } else { "refused" },
+                bytes,
+                "DualSense HID feature set"
+            );
+        }
+    }
+
+    fn emit(&mut self, controller: u16, now: Instant) {
+        tracing::info!(
+            controller,
+            reports = self.reports,
+            flag0 = format_args!("{:#04x}", self.flag0),
+            flag1 = format_args!("{:#04x}", self.flag1),
+            flag2 = format_args!("{:#04x}", self.flag2),
+            audio_ctl = format_args!("{:#04x}", self.audio_ctl),
+            audio_ctl2 = format_args!("{:#04x}", self.audio_ctl2),
+            power_save = format_args!("{:#04x}", self.power_save),
+            rumble_left_peak = self.rumble_left_peak,
+            rumble_right_peak = self.rumble_right_peak,
+            iso_frames = self.iso_frames,
+            actuator_peak = self.actuator_peak,
+            speaker_peak = self.speaker_peak,
+            "DualSense HID output and audio summary"
+        );
+        self.reports = 0;
+        self.rumble_left_peak = 0;
+        self.rumble_right_peak = 0;
+        self.iso_frames = 0;
+        self.speaker_peak = 0;
+        self.actuator_peak = 0;
+        self.last_logged = Some(now);
+    }
+}
 
 pub struct DualSense {
     slot: u8,
@@ -49,6 +226,9 @@ pub struct DualSense {
     triggers: [Option<[u8; 11]>; 2],
     pending: u8,
     waveform: bool,
+    fallback: rumble::Rumble,
+    noted_haptics: Option<&'static str>,
+    diag: OutputDiag,
     packetizer: haptics::Packetizer,
     pcm: haptics::Queue,
     speaker_packetizer: haptics::Packetizer,
@@ -74,6 +254,7 @@ impl DualSense {
         input[33] = 0x80;
         input[37] = 0x80;
         input[53] = 0x2a; // wired, charged
+        input[54] = USB_STATUS_PLUGGED;
         Self {
             slot,
             client,
@@ -95,6 +276,9 @@ impl DualSense {
             triggers: [None; 2],
             pending: 0,
             waveform: false,
+            fallback: Default::default(),
+            noted_haptics: None,
+            diag: Default::default(),
             packetizer: Default::default(),
             pcm: Default::default(),
             speaker_packetizer: Default::default(),
@@ -179,7 +363,11 @@ impl DualSense {
         }
     }
     pub fn capabilities(&mut self, caps: u16) {
-        self.waveform = caps & haptics::CAPABILITY != 0;
+        let waveform = caps & haptics::CAPABILITY != 0;
+        if waveform != self.waveform {
+            self.noted_haptics = None;
+        }
+        self.waveform = waveform;
         self.dual_touch = caps & 0x100 != 0;
         self.clear_pcm();
         self.pending = u8::from(self.rumble.is_some())
@@ -205,11 +393,8 @@ impl DualSense {
                     self.audio_pending = true;
                 }
                 self.audio_flags = flags;
-                self.input[54] = 8 | if flags & controller_audio::HEADPHONES != 0 {
-                    1
-                } else {
-                    0
-                };
+                self.input[54] =
+                    USB_STATUS_PLUGGED | u8::from(flags & controller_audio::HEADPHONES != 0);
             }
         } else if kind == controller_audio::MICROPHONE
             && self.audio_flags & (controller_audio::CAPTURE | controller_audio::MUTED)
@@ -237,10 +422,19 @@ impl DualSense {
         frames
     }
     pub fn suspend_audio(&mut self) {
+        self.noted_haptics = None;
+        self.diag.reset();
         self.audio_flags = 0;
+        self.input[54] = USB_STATUS_PLUGGED;
         self.clear_pcm();
     }
+    pub fn reset_feedback_state(&mut self) {
+        self.noted_haptics = None;
+        self.diag.reset();
+        self.fallback.reset_sent();
+    }
     pub fn clear_pcm(&mut self) {
+        self.fallback.clear();
         self.speaker_packetizer.clear();
         self.speaker.retain_controllers(0);
         self.capture.clear();
@@ -399,15 +593,26 @@ impl DualSense {
     }
     fn input_report(&mut self) -> Vec<u8> {
         self.input[7] = self.input[7].wrapping_add(1);
-        // DualSense rgucSensorTimestamp ticks at 3 MHz (3 ticks per microsecond).
-        let ticks = self.epoch.elapsed().as_micros().wrapping_mul(3) as u32;
-        self.input[28..32].copy_from_slice(&ticks.to_le_bytes());
+        // DualSense SensorTimestamp (28..32) ticks at 3 MHz (3 ticks/us) and
+        // DeviceTimeStamp (49..53) ticks in microseconds.
+        let elapsed_us = self.epoch.elapsed().as_micros();
+        let sensor_ticks = elapsed_us.wrapping_mul(3) as u32;
+        let device_us = elapsed_us as u32;
+        self.input[28..32].copy_from_slice(&sensor_ticks.to_le_bytes());
+        self.input[49..53].copy_from_slice(&device_us.to_le_bytes());
         self.input.to_vec()
     }
     fn hid_output(&mut self, bytes: &[u8]) -> bool {
+        self.hid_output_at(bytes, Instant::now())
+    }
+    fn hid_output_at(&mut self, bytes: &[u8], now: Instant) -> bool {
         if !(48..=64).contains(&bytes.len()) || bytes[0] != 2 {
             return false;
         }
+        // Real DualSense echoes output report 0x02's 32-bit HostTimestamp
+        // (bytes 33..37) into input report 0x01 bytes 44..48.
+        self.input[44..48].copy_from_slice(&bytes[33..37]);
+        self.diag.record_output(self.client, bytes, now);
         // SDL and Steam Input stop emulated rumble with an unflagged zero report,
         // or on DualSense FW >= 0x0224 with `FLAG0_HAPTICS_SELECT` (`0x02`) while
         // clearing `FLAG0_COMPATIBLE_VIBRATION` (`0x01`) and `FLAG2_COMPATIBLE_VIBRATION` (`0x04`).
@@ -470,6 +675,17 @@ impl DualSense {
     /// Wire feedback, without the controller index. Partial output reports
     /// never reset an omitted trigger, light or motor.
     pub fn take_feedback(&mut self) -> Vec<(u16, Vec<u8>)> {
+        self.feedback_at(Instant::now(), true, true)
+    }
+    pub(super) fn converting(&self) -> bool {
+        self.fallback.active()
+    }
+    pub(super) fn feedback_at(
+        &mut self,
+        now: Instant,
+        vibration: bool,
+        convert: bool,
+    ) -> Vec<(u16, Vec<u8>)> {
         let pending = std::mem::take(&mut self.pending);
         let mut messages = vec![];
         if self.audio_pending && self.audio_flags & controller_audio::PLAYBACK != 0 {
@@ -479,7 +695,28 @@ impl DualSense {
             control.extend_from_slice(&self.audio_output);
             messages.push((controller_audio::CONTROL, control));
         }
-        if pending & 1 != 0 {
+        let hid = self.rumble.is_some_and(|motors| motors != [0; 4]);
+        let (heard, fallback) =
+            self.fallback
+                .poll(now, vibration && convert && !self.waveform, hid);
+        if heard {
+            let action = if !vibration {
+                "dropped (controller vibration off)"
+            } else if !convert {
+                "dropped (DualSense conversion off)"
+            } else if hid {
+                "dropped (game rumble active)"
+            } else {
+                "turned into rumble"
+            };
+            if self.noted_haptics != Some(action) {
+                self.noted_haptics = Some(action);
+                tracing::info!(controller = self.client, action, "DualSense actuator audio");
+            }
+        }
+        if let Some(motors) = fallback {
+            messages.push((0x010b, motors.to_vec()));
+        } else if pending & 1 != 0 && !self.fallback.active() {
             messages.push((0x010b, self.rumble.unwrap().to_vec()));
         }
         if pending & 2 != 0 {
@@ -494,17 +731,41 @@ impl DualSense {
         }
         messages
     }
-    fn feature(&self, id: u8) -> Option<Vec<u8>> {
+    fn declared_feature_len(id: u8) -> Option<usize> {
         match id {
-            5 => Some(CALIBRATION.to_vec()),
+            0x05 => Some(CALIBRATION.len()),
+            0x08 => Some(48),
+            0x09 => Some(20),
+            0x0a => Some(27),
+            0x20 => Some(FIRMWARE.len()),
+            0x21 => Some(5),
+            0x22 | 0x80 | 0x81 | 0x83 | 0x84 | 0xe0 | 0xf0 | 0xf1 | 0xf4 => Some(64),
+            0x82 => Some(10),
+            0x85 => Some(3),
+            0xa0 => Some(2),
+            0xf2 => Some(16),
+            0xf5 => Some(4),
+            _ => None,
+        }
+    }
+    fn is_firmware_update_feature(id: u8) -> bool {
+        matches!(id, 0xa0 | 0xe0 | 0xf0..=0xf2 | 0xf4 | 0xf5)
+    }
+    fn feature(&self, id: u8) -> Option<Vec<u8>> {
+        let len = Self::declared_feature_len(id)?;
+        match id {
+            0x05 => Some(CALIBRATION.to_vec()),
             0x20 => Some(FIRMWARE.to_vec()),
-            0x85 => Some(vec![0x85, 0, 0]),
-            9 => {
-                let mut bytes = vec![0; 20];
+            0x09 => {
+                let mut bytes = vec![0; len];
                 bytes[..10].copy_from_slice(&[9, self.slot, 0x52, 0x55, 0x42, 0x59, 2, 8, 0x25, 0]);
                 Some(bytes)
             }
-            _ => None,
+            _ => {
+                let mut bytes = vec![0; len];
+                bytes[0] = id;
+                Some(bytes)
+            }
         }
     }
 }
@@ -617,7 +878,13 @@ impl DualSense {
         if ty & 0x1f == 1 && index == 3 {
             return match (ty, code, value >> 8) {
                 (0xa1, 1, 1) if value as u8 == 1 => Some(self.input_report()),
-                (0xa1, 1, 3) => self.feature(value as u8),
+                (0xa1, 1, 3) => {
+                    let id = value as u8;
+                    let answer = self.feature(id);
+                    self.diag
+                        .note_feature_get(self.client, id, answer.as_ref().map(Vec::len));
+                    answer
+                }
                 (0x21, 9, 2) if value as u8 == 2 => {
                     let accepted = if length == 47 {
                         let mut report = vec![2];
@@ -629,7 +896,11 @@ impl DualSense {
                     accepted.then(Vec::new)
                 }
                 (0x21, 9, 3) if !data.is_empty() && data[0] == value as u8 && length <= 64 => {
-                    Some(vec![])
+                    let id = value as u8;
+                    let accepted = !Self::is_firmware_update_feature(id);
+                    self.diag
+                        .note_feature_set(self.client, id, usize::from(length), accepted);
+                    accepted.then(Vec::new)
                 }
                 (0x21, 10, _) => {
                     self.idle = (value >> 8) as u8;
@@ -767,14 +1038,10 @@ impl Device for DualSense {
             return Some(samples);
         }
         let need_playback = self.audio_flags & controller_audio::PLAYBACK != 0;
-        let now = if need_playback || self.waveform {
-            Some(Instant::now())
-        } else {
-            None
-        };
+        let now = Instant::now();
+        let frames = data.as_chunks::<8>().0;
+        self.diag.record_iso(self.client, frames, now);
         if need_playback {
-            let now = now.unwrap();
-            let frames = data.as_chunks::<8>().0;
             let mut packetizer = std::mem::take(&mut self.speaker_packetizer);
             if frames.is_empty() {
                 packetizer.push_with(&[], now, |_| {});
@@ -793,8 +1060,6 @@ impl Device for DualSense {
         if self.waveform {
             // Windows/game audio already applies volume. Preserve only the two
             // actuator channels byte-for-byte; speaker sound travels separately.
-            let now = now.unwrap();
-            let frames = data.as_chunks::<8>().0;
             let mut packetizer = std::mem::take(&mut self.packetizer);
             if frames.is_empty() {
                 packetizer.push_with(&[], now, |_| {});
@@ -808,6 +1073,8 @@ impl Device for DualSense {
                 }
             }
             self.packetizer = packetizer;
+        } else if !data.is_empty() {
+            self.fallback.push(data, now);
         }
         Some(vec![])
     }

@@ -264,10 +264,41 @@ impl Gamepads {
         }
         for (id, pad) in &self.dualsenses {
             reports.extend(
-                pad.feedback()
+                pad.feedback_with_policy(&self.policy, self.haptics_on)
                     .into_iter()
                     .map(|(kind, data)| (*id, kind, data)),
             );
+        }
+        let mut dead_vhid = Vec::new();
+        for (&id, pad) in &mut self.vhid_pads {
+            match pad.feedback() {
+                Ok(items) => {
+                    reports.extend(items.into_iter().map(|(kind, data)| (id, kind, data)));
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        controller = id,
+                        kind = ?pad.kind(),
+                        error = format!("{error:#}"),
+                        "rubylight_vhid controller lost its virtual device; falling back on next input"
+                    );
+                    dead_vhid.push(id);
+                }
+            }
+        }
+        for id in dead_vhid {
+            if let Some(pad) = self.vhid_pads.remove(&id) {
+                self.detach_usb_pad(LOST_PAD, pad);
+            }
+            self.vhid_failed.insert(id);
+            self.reconciled = None;
+            reports.push((id, 4, vec![0; 8]));
+        }
+        let mut stops = std::mem::take(&mut self.converted_stops);
+        while stops != 0 {
+            let id = stops.trailing_zeros() as u16;
+            stops &= stops - 1;
+            reports.insert(0, (id, 0x010b, vec![0; 4]));
         }
         // Nobody can stop the rumble a pad that is gone was playing: motors and triggers off.
         for id in self.usb_stopped.drain(..) {

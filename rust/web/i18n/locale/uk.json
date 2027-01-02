@@ -1,4 +1,6 @@
 {
+"DualSense vibration on other controllers": "Вібрація DualSense на інших контролерах",
+"Some games send their vibration only to a DualSense. Turns it into ordinary vibration for controllers that can't play it.": "Деякі ігри надсилають вібрацію лише на DualSense. Для контролерів, які не можуть її відтворити, цей параметр перетворює її на звичайну вібрацію.",
 "\n\nOther saved permissions include ": "\n\nІнші збережені дозволи: ",
 " Restored devices need new approval for second desktop access.": " Відновлені пристрої потребують нового дозволу на доступ до другого робочого столу.",
 " of {value}": " «{value}»",
@@ -6689,6 +6691,9 @@
 "Windows did not let Rubylight switch off the rule that blocks it: {error}": "Windows не дала Rubylight вимкнути правило, яке його блокує: {error}",
 "Windows did not list the apps from the Microsoft Store. Sign in at the PC, then try again.": "Windows не надала списку застосунків із Microsoft Store. Увійдіть у систему на ПК і спробуйте ще раз.",
 "Windows did not open the second desktop with this password. Restart the PC, then try again.": "Windows не відкрила другий робочий стіл із цим паролем. Перезавантажте ПК і спробуйте ще раз.",
+"Approve this device on the PC to connect.": "Дозвольте цей пристрій на ПК, щоб підключитися.",
+"This PC's sound was changing during the check of the second desktop. Press once more to try again.": "Під час перевірки другого робочого стола звук цього ПК змінювався. Натисніть ще раз, щоб повторити спробу.",
+"Windows was not ready to confirm the clipboard settings yet. Try again.": "Windows ще не була готова підтвердити налаштування буфера обміну. Спробуйте ще раз.",
 "Windows did not report where these displays sit, so they are listed in order.": "Windows не повідомила, де розташовані ці дисплеї, тому їх показано по порядку.",
 "Windows did not report whether an independent child session is available.": "Windows не повідомила, чи доступний незалежний дочірній сеанс.",
 "Windows did not sign in to its second session by itself. Restart this PC once, then try again.": "Windows не ввійшов у другий сеанс самостійно. Перезавантажте цей ПК один раз і спробуйте ще раз.",

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { after, before, test } from 'node:test';
 import { createTestServer } from './test-server.mjs';
 
@@ -35,7 +35,9 @@ const layers = ({ pair, app, device, host = {} } = {}) => [
 ];
 
 test('every row is a setting the catalog lets a layer override, and the #140 keys are all there', () => {
-  const catalog = read('../core/config/settings.toml');
+  const splitDir = new URL('../core/config/settings.d/', import.meta.url);
+  const parts = readdirSync(splitDir).filter(f => f.endsWith('.toml')).sort();
+  const catalog = [read('../core/config/settings.toml'), ...parts.map(f => read(`../core/config/settings.d/${f}`))].join('\n');
   assert.ok(allowed.length > 90);
   for (const key of lib.CASCADE_KEYS) {
     assert.ok(allowed.includes(key), `${key} is override_allowed`);
@@ -47,7 +49,7 @@ test('every row is a setting the catalog lets a layer override, and the #140 key
   for (const key of ['dd_resolution_option', 'dd_refresh_rate_option', 'dd_hdr_option', 'virtual_display_mode', 'virtual_display_refresh',
     'hdr_peak_brightness', 'rtx_hdr', 'rtx_hdr_sdr_brightness', 'rtx_hdr_contrast', 'rtx_hdr_saturation', 'rtx_hdr_middle_gray',
     'max_bitrate', 'fec_percentage', 'hevc_mode', 'av1_mode', 'phase_lock', 'frame_limiter_enable', 'frame_limiter_fps_limit',
-    'virtual_sink', 'audio_capture_mode', 'stream_mic', 'mouse_mode', 'controller', 'steam_stick_touch_threshold', 'sdl_gamepad_compatibility', 'steam_account']) {
+    'virtual_sink', 'audio_capture_mode', 'stream_mic', 'mouse_mode', 'controller', 'dualsense_rumble', 'steam_stick_touch_threshold', 'sdl_gamepad_compatibility', 'steam_account']) {
     assert.ok(lib.CASCADE_KEYS.includes(key), key);
   }
   // A host-wide key gets no row, whatever a page asks for.

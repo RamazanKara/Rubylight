@@ -269,6 +269,29 @@ impl Gamepads {
                     .map(|(kind, data)| (*id, kind, data)),
             );
         }
+        let mut dead_vhid = Vec::new();
+        for (&id, pad) in &mut self.vhid_pads {
+            match pad.feedback() {
+                Ok(items) => {
+                    reports.extend(items.into_iter().map(|(kind, data)| (id, kind, data)));
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        controller = id,
+                        kind = ?pad.kind(),
+                        error = format!("{error:#}"),
+                        "rubylight_vhid controller lost its virtual device; falling back on next input"
+                    );
+                    dead_vhid.push(id);
+                }
+            }
+        }
+        for id in dead_vhid {
+            self.vhid_pads.remove(&id);
+            self.vhid_failed.insert(id);
+            self.reconciled = None;
+            reports.push((id, 4, vec![0; 8]));
+        }
         let mut stops = std::mem::take(&mut self.converted_stops);
         while stops != 0 {
             let id = stops.trailing_zeros() as u16;

@@ -1294,3 +1294,172 @@ fn converted_rumble_stops_on_detach_even_when_the_last_pad_leaves() {
     assert!(!pads.plugged());
     assert!(pads.feedback().is_empty());
 }
+
+#[test]
+fn vhid_fake_driver_handles_dualsense_edge_and_steam_deck_without_usbip() {
+    use butterpollo_session::gamepad_thread::Pads;
+    use rubylight_protocol::controller_identity::ControllerIdentity;
+    use rubylight_vgamepad_proto::vhid_pad::{
+        EDGE_BTN_BACK_RIGHT, EDGE_BTN_FN_LEFT, GetFeatureAction,
+        HID_FEATURE_REPORT_CHANNEL_PROOF, PadKind,
+    };
+
+    let fake = vhid_pad::fake::FakeVhidDriver::new();
+    let mut pads = scripted_pads();
+    pads.profile = 0;
+    pads.available |= 1 << (butterpollo_input_policy::input_policy::VHF_DUALSENSE - 1);
+    pads.steam_running = || true;
+    pads.vhid_opener = Some(fake.opener());
+    pads.vhid_test_usbip_present = Some(false);
+
+    // 1. DualSense Edge (054C:0DF2) attaches through rubylight_vhid with native paddles preserved.
+    pads.apply(&Event::ControllerIdentity(ControllerIdentity {
+        controller: 0,
+        vendor: 0x054C,
+        product: 0x0DF2,
+    }))
+    .unwrap();
+    pads.apply(&Event::Arrival {
+        id: 0,
+        kind: 2, // PlayStation
+        capabilities: 0x37,
+        buttons: 0xFFFF_FFFF,
+    })
+    .unwrap();
+    assert!(pads.plugged());
+    assert_eq!(pads.vhid_pads[&0].kind(), PadKind::DualSenseEdge);
+    assert!(pads.active.is_empty(), "should not fall back to VHF");
+
+    // Send buttons + Edge R4 (0x01_0000) and L5 (0x08_0000) paddles + motion.
+    pads.apply(&Event::Controller {
+        id: 0,
+        active: 1,
+        buttons: 0x1000 | 0x01_0000 | 0x08_0000,
+        left_trigger: 120,
+        right_trigger: 240,
+        sticks: [10_000, -10_000, 0, 0],
+    })
+    .unwrap();
+    let opened = fake.opened();
+    assert_eq!(opened.len(), 1);
+    let ds_ctrl = &opened[0];
+    assert!(ds_ctrl.mailbox.starts_with("Global\\rlvhid-boot-"));
+    let report = ds_ctrl.last_input();
+    assert_eq!(report[0], 0x01);
+    assert_eq!(report[5], 120);
+    assert_eq!(report[6], 240);
+    assert_ne!(report[8] & 0x20, 0, "Cross/A set");
+    assert_ne!(report[10] & EDGE_BTN_BACK_RIGHT, 0, "Edge R4 paddle preserved");
+    assert_ne!(report[10] & EDGE_BTN_FN_LEFT, 0, "Edge L5 Fn preserved");
+
+    // Standard user process cannot read ChannelProof on feature 0x85.
+    assert_eq!(
+        ds_ctrl.query_get_feature(0xCAFE, false, HID_FEATURE_REPORT_CHANNEL_PROOF),
+        GetFeatureAction::AccessDenied
+    );
+
+    // Game output report (rumble + RGB lightbar + right trigger effect) flows back via Pads::feedback.
+    let mut out = [0u8; 48];
+    out[0] = 0x02;
+    out[1] = 0x01 | 0x04; // rumble + R2 trigger
+    out[2] = 0x04; // lightbar
+    out[3] = 0xAA; // high motor
+    out[4] = 0x55; // low motor
+    out[11] = 0x02; // R2 weapon trigger mode
+    out[45..48].copy_from_slice(&[0x11, 0x22, 0x33]);
+    ds_ctrl.inject_game_output(&out);
+    let fb = pads.feedback();
+    assert!(fb.iter().any(|(id, k, d)| *id == 0 && *k == 0x010b && d == &[0, 0x55, 0, 0xAA]));
+    assert!(fb.iter().any(|(id, k, d)| *id == 0 && *k == 0x5502 && d == &[0x11, 0x22, 0x33]));
+    assert!(fb.iter().any(|(id, k, d)| *id == 0 && *k == 0x5503 && d[0] == 4 && d[2] == 0x02));
+
+    // 2. Steam Deck (28DE:1205) attaches through rubylight_vhid when usbip-win2 is absent.
+    pads.apply(&Event::ControllerIdentity(ControllerIdentity {
+        controller: 1,
+        vendor: 0x28DE,
+        product: 0x1205,
+    }))
+    .unwrap();
+    pads.apply(&Event::Arrival {
+        id: 1,
+        kind: 4, // CTYPE_STEAM
+        capabilities: 0x0130,
+        buttons: 0xFFFF_FFFF,
+    })
+    .unwrap();
+    assert_eq!(pads.vhid_pads[&1].kind(), PadKind::SteamDeck);
+    assert_ne!(pads.steam_pads() & (1 << 1), 0);
+    assert_eq!(pads.motion_rate_hz(1), VHF_STEAM_MOTION_RATE_HZ);
+
+    let deck_ctrl = &fake.opened()[1];
+    // Steam rumble SET_FEATURE 0xEB flows through the ProofTable + rate limiter into feedback.
+    let mut deck_rumble = [0u8; 64];
+    deck_rumble[1..10].copy_from_slice(&[0xEB, 0x07, 0x00, 0x00, 0x00, 0x34, 0x12, 0x78, 0x56]);
+    deck_ctrl.inject_set_feature(0xBEEF, false, &deck_rumble);
+    let fb = pads.feedback();
+    assert!(fb.iter().any(|(id, k, d)| *id == 1 && *k == 0x010b && d == &[0x34, 0x12, 0x78, 0x56]));
+
+    // 3. Surprise removal of slot 0 cleans up vhid_pads, sends stop-rumble, and falls back on next input.
+    ds_ctrl.simulate_surprise_removal();
+    let stop = pads.feedback();
+    assert!(stop.iter().any(|(id, k, d)| *id == 0 && *k == 4 && d == &[0; 8]));
+    assert!(!pads.vhid_pads.contains_key(&0));
+    pads.apply(&Event::Controller {
+        id: 0,
+        active: 0b11,
+        buttons: 0x1000,
+        left_trigger: 0,
+        right_trigger: 0,
+        sticks: [0; 4],
+    })
+    .unwrap();
+    assert!(pads.active.contains_key(&0), "fell back cleanly to VHF after surprise removal");
+    pads.active.clear();
+}
+
+#[test]
+fn vhid_never_silently_switches_away_from_usbip_win2_when_installed() {
+    use rubylight_protocol::controller_identity::ControllerIdentity;
+
+    let fake = vhid_pad::fake::FakeVhidDriver::new();
+    let mut pads = scripted_pads();
+    pads.profile = 0;
+    pads.available |= 1 << (butterpollo_input_policy::input_policy::VHF_DUALSENSE - 1);
+    pads.steam_running = || true;
+    pads.vhid_opener = Some(fake.opener());
+    // Simulate a host where usbip-win2 IS installed: rubylight_vhid must NOT hijack Steam Deck
+    // or DualSense.
+    pads.vhid_test_usbip_present = Some(true);
+    pads.test_attach_hook = Some(std::sync::Arc::new(|_, _| Ok(())));
+
+    pads.apply(&Event::ControllerIdentity(ControllerIdentity {
+        controller: 0,
+        vendor: 0x28DE,
+        product: 0x1205,
+    }))
+    .unwrap();
+    pads.apply(&Event::Arrival {
+        id: 0,
+        kind: 4,
+        capabilities: 0x0130,
+        buttons: 0xFFFF_FFFF,
+    })
+    .unwrap();
+    assert!(
+        pads.vhid_pads.is_empty() && fake.opened().is_empty(),
+        "Steam Deck must stay on usbip-win2 when usbip-win2 is installed"
+    );
+
+    pads.apply(&Event::Arrival {
+        id: 1,
+        kind: 2,
+        capabilities: 0x8037, // waveform DualSense
+        buttons: 0xFFFF_FFFF,
+    })
+    .unwrap();
+    assert!(
+        pads.vhid_pads.is_empty() && fake.opened().is_empty(),
+        "DualSense must stay on usbip-win2 when usbip-win2 is installed"
+    );
+    pads.active.clear();
+}

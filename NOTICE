@@ -1,3 +1,18 @@
+2027-01-02 — RamazanKara's Rubylight (formerly Butterpollo,
+https://github.com/RamazanKara/Rubylight) added the user-mode UMDF2 HID minidriver
+(`rubylight_vhid`) for DualSense (054C:0CE6), DualSense Edge (054C:0DF2), and Steam Deck
+(28DE:1205) in rust/drivers/rubylight-vgamepad-proto/src/vhid_pad.rs,
+rust/drivers/rubylight-vgamepad/vhid/{rubylight_vhid.inx,src/{lib.rs,wdf.rs,channel.rs,caller.rs}},
+and rust/windows/io/src/input/vhid_pad.rs. The DualSense Edge report descriptor, Steam Deck
+feature replies, sealed-channel shared-memory layout, and UMDF2 HID minidriver structure
+were adapted from Punktfunk (https://github.com/unom/punktfunk, Copyright (c) Enrico Bühler,
+MIT OR Apache-2.0) and Microsoft's vhidmini2 UMDF2 sample (MIT), reusing DualSense
+descriptors and calibration from Nonary/libvirtualgamepad (Chase Payne, MIT). Rubylight
+added random 128-bit per-devnode mailbox suffixes via DEVPROPERTY, LocalSystem section-owner
+verification before mapping, one-shot section adoption, per-WDFFILEOBJECT ChannelProof
+isolation with LocalSystem-only impersonation checks, surprise-removal/suspend teardown,
+clamped report lengths, and bounded output rate limiting.
+
 Material Design product sounds by Google, CC BY 4.0
 https://creativecommons.org/licenses/by/4.0/
 https://m2.material.io/design/sound/sound-resources.html

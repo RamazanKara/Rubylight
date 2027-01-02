@@ -149,6 +149,7 @@ impl Pads<WaitSource> for Gamepads {
             || !self.decks.is_empty()
             || !self.dualsenses.is_empty()
             || !self.switch2s.is_empty()
+            || !self.vhid_pads.is_empty()
     }
     fn set_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
         Gamepads::set_wake(self, wake);

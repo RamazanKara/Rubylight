@@ -262,13 +262,43 @@ fn warning(state: GamepadDriver, why: Option<&str>) -> Option<(&'static str, Str
     Some((BROKEN, message))
 }
 
+/// Which native controller transport this PC will use under the current settings.
+/// Never switches existing `usbip-win2` hosts silently: when `usbip-win2` is present,
+/// Automatic continues to report `"usbip-win2"`.
+pub fn controller_path(configured: &str, usbip_available: bool, vhid_available: bool) -> &'static str {
+    use butterpollo_input_policy::input_policy::{
+        USBIP_DUALSENSE, USBIP_SWITCH2, VIGEM_DS4, VIGEM_X360, XINPUT_X360, gamepad_profile,
+    };
+    match gamepad_profile(configured) {
+        USBIP_DUALSENSE | USBIP_SWITCH2 => "usbip-win2",
+        VIGEM_X360 | VIGEM_DS4 => "vigem",
+        XINPUT_X360 => "xinput",
+        0 => {
+            if usbip_available {
+                "usbip-win2"
+            } else if vhid_available {
+                "rubylight_vhid"
+            } else {
+                "vhf"
+            }
+        }
+        _ => "vhf",
+    }
+}
+
 /// The driver's state and the last repair, for the console.
 pub fn status(h: &Shared) -> Value {
+    let configured = h.config.read().unwrap().get("gamepad", "auto").to_owned();
+    let usbip_available = butterpollo_win_io::input::UsbipDriver::find().is_some();
+    let native_hid_driver = butterpollo_win_io::input::vhid_driver_present();
     json!({
         "status": true,
         "repairing": h.gamepad_driver.repairing.load(Ordering::Acquire),
         "works": butterpollo_win_io::input::gamepad_driver() == GamepadDriver::Works,
         "last": *h.gamepad_driver.last.lock().unwrap(),
+        "usbip_available": usbip_available,
+        "native_hid_driver": native_hid_driver,
+        "controller_path": controller_path(&configured, usbip_available, native_hid_driver),
     })
 }
 

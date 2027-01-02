@@ -1,5 +1,7 @@
 # Third-party code
 
+On 2027-01-02 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) added the user-mode UMDF2 HID minidriver (`rubylight_vhid`) for DualSense, DualSense Edge, and Steam Deck controllers. Its DualSense Edge descriptor, Steam Deck feature replies, sealed shared-memory channel layout, and UMDF2 `mshidumdf` structure were adapted from [Punktfunk](https://github.com/unom/punktfunk) (Enrico Bühler, MIT OR Apache-2.0) and Microsoft's `vhidmini2` sample (MIT), paired with DualSense descriptors from [Nonary/libvirtualgamepad](https://github.com/Nonary/libvirtualgamepad) (Chase Payne, MIT) and Rubylight's security hardening. See [NOTICE](../NOTICE) for the exact files and changes.
+
 On 2027-01-01 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) added USB identification to the virtual Steam Deck controller and filtered host controllers in Nightjar. The existing controller code uses [InputPlumber](https://github.com/ShadowBlip/InputPlumber) (GPLv3), [SDL](https://github.com/libsdl-org/SDL) (zlib) and [Moonlight Qt](https://github.com/moonlight-stream/moonlight-qt) by Cameron Gutman and contributors (GPL-3.0). See [NOTICE](../NOTICE).
 
 On 2027-01-01 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) kept the HTTPS peer address for Nightjar controller routing. Its HTTP client is based on [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) by Cameron Gutman and contributors (GPL-3.0).

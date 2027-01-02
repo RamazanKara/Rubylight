@@ -10,7 +10,7 @@
 # Chase Payne (MIT), shared with the host via rubylight-vgamepad-proto.
 [workspace]
 resolver = "2"
-members = ["driver"]
+members = ["driver", "vhid"]
 
 [workspace.package]
 edition = "2024"

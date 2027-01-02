@@ -32,7 +32,17 @@ pub fn look(h: &Shared) {
 
 pub fn status(h: &Shared) -> Value {
     let reason = problem(h);
-    json!({"status": true, "works": reason.is_none(), "repairing": false, "last": null, "problem": reason})
+    let usbip_available = butterpollo_win_io::input::UsbipDriver::find().is_some();
+    json!({
+        "status": true,
+        "works": reason.is_none(),
+        "repairing": false,
+        "last": null,
+        "problem": reason,
+        "usbip_available": usbip_available,
+        "native_hid_driver": false,
+        "controller_path": "linux",
+    })
 }
 
 pub fn repair(h: &Shared) -> Result<(), String> {

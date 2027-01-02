@@ -524,6 +524,70 @@ impl Gamepads {
         Ok(())
     }
 
+    fn usbip_present(&self) -> bool {
+        #[cfg(test)]
+        if let Some(present) = self.vhid_test_usbip_present {
+            return present;
+        }
+        UsbipDriver::find().is_some()
+    }
+
+    fn attach_vhid_pad(
+        &mut self,
+        id: u16,
+        kind: rubylight_vgamepad_proto::vhid_pad::PadKind,
+    ) -> bool {
+        if id >= 16 || self.vhid_failed.contains(&id) {
+            return false;
+        }
+        let Some(opener) = self.vhid_opener.clone() else {
+            return false;
+        };
+        match vhid_pad::VhidPad::open(&opener, kind, id as u8) {
+            Ok(mut pad) => {
+                if let Some((_, caps)) = self.arrivals.get(&id).copied() {
+                    pad.set_dual_touch(caps & CCAP_DUAL_TOUCHPAD != 0);
+                }
+                self.retire_vhf_for_usbip(id);
+                self.forget_steam_fallback(id);
+                let initial = if kind == rubylight_vgamepad_proto::vhid_pad::PadKind::DualSense {
+                    self.initial_dualsense_state(id)
+                } else {
+                    self.initial_usb_state(id)
+                };
+                if let Some(state) = initial {
+                    pad.apply(&state);
+                }
+                tracing::info!(
+                    controller = id,
+                    backend = "rubylight_vhid",
+                    kind = ?kind,
+                    mailbox = pad.mailbox_name(),
+                    "virtual controller attached through rubylight_vhid"
+                );
+                if kind == rubylight_vgamepad_proto::vhid_pad::PadKind::SteamDeck {
+                    self.warnings.clear("input_steam_deck");
+                } else {
+                    self.warnings.clear("input_dualsense");
+                }
+                self.vhid_pads.insert(id, pad);
+                self.restore_battery(id);
+                self.queue_motion_request(id);
+                true
+            }
+            Err(error) => {
+                self.vhid_failed.insert(id);
+                tracing::warn!(
+                    controller = id,
+                    kind = ?kind,
+                    error = format!("{error:#}"),
+                    "rubylight_vhid controller attachment failed; falling back to VHF"
+                );
+                false
+            }
+        }
+    }
+
     /// Attaches a real Steam Deck controller for a Steam Deck client when
     /// the `steam_deck_controller` setting and the host allow it. Returns
     /// whether controller `id` is one.
@@ -543,7 +607,11 @@ impl Gamepads {
         ) {
             return Ok(false);
         }
-        if self.decks.contains_key(&id) {
+        if self.decks.contains_key(&id)
+            || self.vhid_pads.get(&id).is_some_and(|p| {
+                p.kind() == rubylight_vgamepad_proto::vhid_pad::PadKind::SteamDeck
+            })
+        {
             return Ok(true);
         }
         let mode = self.policy.steam_deck;
@@ -571,6 +639,23 @@ impl Gamepads {
             return Ok(false);
         }
         self.wait_detach_before_plug(id);
+        // No silent switch: when usbip-win2 is absent and rubylight_vhid is available,
+        // attach the native Steam Deck HID identity through rubylight_vhid instead.
+        if !self.usbip_present() && self.vhid_opener.is_some() && !self.vhid_failed.contains(&id) {
+            if mode == DeckPad::Auto && !(self.steam_running)() {
+                tracing::info!(
+                    controller = id,
+                    "Steam is not running; the Steam Deck's controls use a virtual pad"
+                );
+                self.deck_failed.insert(id);
+                return Ok(false);
+            }
+            if self.attach_vhid_pad(id, rubylight_vgamepad_proto::vhid_pad::PadKind::SteamDeck) {
+                return Ok(true);
+            }
+            self.deck_failed.insert(id);
+            return Ok(false);
+        }
         #[cfg(test)]
         if let Some(hook) = &self.test_attach_hook {
             let hook = std::sync::Arc::clone(hook);
@@ -792,6 +877,14 @@ impl Gamepads {
             .filter(|(_, profile)| **profile == VHF_STEAM_CONTROLLER)
             .map(|(&id, _)| id)
             .chain(self.decks.keys().copied())
+            .chain(
+                self.vhid_pads
+                    .iter()
+                    .filter(|(_, pad)| {
+                        pad.kind() == rubylight_vgamepad_proto::vhid_pad::PadKind::SteamDeck
+                    })
+                    .map(|(&id, _)| id),
+            )
             .filter(|id| *id < 16)
             .fold(0, |mask, id| mask | (1 << id))
     }
@@ -945,6 +1038,9 @@ impl Gamepads {
                     crate::input::keyboard_scale::report_fresh_keyboard(replaced);
                 }
             }
+        }
+        if self.vhid_pads.contains_key(&id) {
+            return Ok(());
         }
         if self.ensure_dualsense(id)? {
             return Ok(());
@@ -1118,11 +1214,17 @@ impl Gamepads {
             input_policy::{USBIP_DUALSENSE, VHF_DUALSENSE},
             ps_speaker::wants_usb_dualsense,
         };
-        if self.dualsenses.contains_key(&id) {
+        if self.dualsenses.contains_key(&id)
+            || self
+                .vhid_pads
+                .get(&id)
+                .is_some_and(|p| p.kind().is_dualsense_family())
+        {
             return Ok(true);
         }
         if self.switch2s.contains_key(&id)
             || self.decks.contains_key(&id)
+            || self.vhid_pads.contains_key(&id)
             || self.attaching.contains_key(&(AttachKind::Switch2, id))
             || self.attaching.contains_key(&(AttachKind::Deck, id))
         {
@@ -1145,6 +1247,22 @@ impl Gamepads {
             self.available,
             steam,
         );
+        // No silent switch: when usbip-win2 is NOT installed and rubylight_vhid is available
+        // under Automatic, attach DualSense / DualSense Edge through rubylight_vhid for full
+        // wired-USB HID identity. When usbip-win2 IS installed, keep its existing path unchanged.
+        if !forced
+            && self.profile == 0
+            && selected == Some(VHF_DUALSENSE)
+            && !self.usbip_present()
+            && self.vhid_opener.is_some()
+            && !self.vhid_failed.contains(&id)
+        {
+            let pad_kind = vhid_pad::dualsense_pad_kind(self.identities.get(&id).copied());
+            if self.attach_vhid_pad(id, pad_kind) {
+                self.note_steam_controls(id, kind, caps, VHF_DUALSENSE);
+                return Ok(true);
+            }
+        }
         if !forced && (!wants_usb_dualsense(kind, caps) || selected != Some(VHF_DUALSENSE)) {
             return Ok(false);
         }

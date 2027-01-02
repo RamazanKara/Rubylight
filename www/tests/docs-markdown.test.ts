@@ -85,6 +85,13 @@ test('notes, tips and warnings', async () => {
   assert.match(html, /<blockquote>\s*<p>just a quotation<\/p>/)
 })
 
+test('a badge another site draws stands there in words', async () => {
+  const { html, problems } = await page('# T\n\n<a href="https://example.com/"><img src="https://img.shields.io/github/v/release/a/b?label=x" alt="Newest beta"></a>')
+  assert.match(html, /<a href="https:\/\/example\.com\/"[^>]*>.*Newest beta.*<\/a>/)
+  assert.doesNotMatch(html, /img\.shields\.io/)
+  assert.deepEqual(problems, [])
+})
+
 test('pictures from Markdown and HTML get their size and lead to the large version', async () => {
   const { html, problems } = await page('# T\n\n![A menu](a.webp)\n\nText <img src="b.webp" width="300" alt="Small"> here\n\n![](c.webp)\n\n![x](gone.webp)')
   assert.match(html, /<figure><a class="zoom" href="\/docs\/media\/a\.webp"><img src="\/docs\/media\/a\.webp" alt="A menu" width="1200" height="600" loading="lazy" decoding="async"><\/a><\/figure>/)

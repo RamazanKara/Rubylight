@@ -241,6 +241,11 @@ const languageOf = (code: Element) => /language-(\S+)/.exec(String(code.properti
 
 async function show(img: Element, around: Surroundings, problems: string[]): Promise<void> {
   const src = String(img.properties['src'] ?? '')
+  // A badge that another site draws: this site loads nothing from elsewhere, so its words stand in its place.
+  if (src.startsWith('https://img.shields.io/')) {
+    Object.assign(img, element('span', '', [{ type: 'text', value: String(img.properties['alt'] ?? '') }]))
+    return
+  }
   const file = around.find(around.file, src)
   if (!file) {
     problems.push(`${around.file}: the picture ${src} doesn’t exist`)

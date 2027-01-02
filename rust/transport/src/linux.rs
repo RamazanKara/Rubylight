@@ -202,6 +202,7 @@ pub(super) fn check_source(ip: IpAddr) -> Result<(), Code> {
     thread_local! {
         static VERIFIED: Cell<Option<(IpAddr, Instant)>> = const { Cell::new(None) };
     }
+    let ip = ip.to_canonical();
     if ip.is_ipv4()
         && !VERIFIED
             .get()

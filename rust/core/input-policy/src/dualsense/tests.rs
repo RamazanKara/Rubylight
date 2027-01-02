@@ -97,12 +97,54 @@ fn composite_enumeration_exposes_native_usb_features_and_fixed_audio() {
     );
     let firmware = pad.control(&request(0xa1, 1, 0x0320, 3, 64), &[]).unwrap();
     assert_eq!(u16::from_le_bytes([firmware[22], firmware[23]]), 0x0004);
-    assert_eq!(&firmware[28..32], &[0x3e, 0, 0, 1]);
+    assert_eq!(
+        u32::from_le_bytes([firmware[24], firmware[25], firmware[26], firmware[27]]),
+        0x0000_1310
+    );
+    assert_eq!(
+        u32::from_le_bytes([firmware[28], firmware[29], firmware[30], firmware[31]]),
+        0x0110_002a
+    );
     assert!(u16::from_le_bytes([firmware[44], firmware[45]]) >= 0x0630);
-    let hardware = pad.control(&request(0xa1, 1, 0x0322, 3, 64), &[]).unwrap();
-    assert_eq!(hardware.len(), 64);
-    assert_eq!(hardware[0], 0x22);
-    assert!(hardware[1..].iter().all(|&b| b == 0));
+    assert_eq!(&firmware[60..64], &[0; 4]);
+    for &(id, expected_len) in &[
+        (0x08u8, 48usize),
+        (0x0a, 27),
+        (0x21, 5),
+        (0x22, 64),
+        (0x80, 64),
+        (0x81, 64),
+        (0x82, 10),
+        (0x83, 64),
+        (0x84, 64),
+        (0x85, 3),
+        (0xa0, 2),
+        (0xe0, 64),
+        (0xf0, 64),
+        (0xf1, 64),
+        (0xf2, 16),
+        (0xf4, 64),
+        (0xf5, 4),
+    ] {
+        let reply = pad
+            .control(
+                &request(0xa1, 1, 0x0300 | u16::from(id), 3, expected_len as u16),
+                &[],
+            )
+            .unwrap();
+        assert_eq!(reply.len(), expected_len, "feature {id:#x}");
+        assert_eq!(reply[0], id, "feature {id:#x}");
+        assert!(reply[1..].iter().all(|&b| b == 0), "feature {id:#x}");
+    }
+    assert!(pad.control(&request(0xa1, 1, 0x03fe, 3, 64), &[]).is_none());
+    assert!(
+        pad.control(&request(0x21, 9, 0x0308, 3, 48), &[0x08; 48])
+            .is_some()
+    );
+    assert!(
+        pad.control(&request(0x21, 9, 0x03f0, 3, 64), &[0xf0; 64])
+            .is_none()
+    );
     let pairing = pad.control(&request(0xa1, 1, 0x0309, 3, 20), &[]).unwrap();
     assert_eq!(&pairing[7..10], &[8, 0x25, 0]);
     assert_ne!(pairing, DualSense::new(4, 1).feature(9).unwrap());
@@ -567,20 +609,28 @@ fn uac_volume_cache_and_chunked_iso_zero_alloc_paths_preserve_samples() {
 }
 
 #[test]
-fn sensor_timestamp_advances_at_3_mhz() {
+fn sensor_and_device_timestamps_advance() {
     let mut pad = DualSense::new(0, 0);
     let r1 = pad.input_report();
     let t1 = u32::from_le_bytes(r1[28..32].try_into().unwrap());
+    let d1 = u32::from_le_bytes(r1[49..53].try_into().unwrap());
     let before = Instant::now();
     std::thread::sleep(Duration::from_millis(10));
     let elapsed_us = before.elapsed().as_micros();
     let r2 = pad.input_report();
     let t2 = u32::from_le_bytes(r2[28..32].try_into().unwrap());
+    let d2 = u32::from_le_bytes(r2[49..53].try_into().unwrap());
     let delta_ticks = t2.wrapping_sub(t1);
+    let delta_us = d2.wrapping_sub(d1);
     // At 3 MHz (3 ticks/us), >= 10 ms produces >= 30_000 ticks (previously /3 gave ~3_333).
     assert!(
         u128::from(delta_ticks) >= elapsed_us * 2,
         "expected ~3 ticks/us ({} us elapsed), got {delta_ticks} ticks",
+        elapsed_us
+    );
+    assert!(
+        u128::from(delta_us) >= elapsed_us / 2,
+        "expected ~1 us/tick ({} us elapsed), got {delta_us} us",
         elapsed_us
     );
 }
@@ -601,8 +651,8 @@ fn hid_only_is_one_low_power_interface_without_audio() {
         assert_eq!((config[29], config[36]), (0x84, 0x03));
     }
     assert!(!pad.enumerated());
-    let report = pad.control(&request(0x81, 6, 0x2200, 0, 272), &[]);
-    assert_eq!(report.unwrap().len(), 272);
+    let report = pad.control(&request(0x81, 6, 0x2200, 0, 273), &[]);
+    assert_eq!(report.unwrap().len(), 273);
     assert!(pad.enumerated());
     assert_eq!(
         pad.control(&request(0xa1, 1, 0x0309, 0, 20), &[])
@@ -611,7 +661,7 @@ fn hid_only_is_one_low_power_interface_without_audio() {
         20
     );
     // Nothing answers for the audio interfaces, their units or their endpoints.
-    assert_eq!(pad.control(&request(0x81, 6, 0x2200, 3, 272), &[]), None);
+    assert_eq!(pad.control(&request(0x81, 6, 0x2200, 3, 273), &[]), None);
     assert_eq!(
         pad.control(&request(0xa1, 0x81, 0x0100, 0x0200, 1), &[]),
         None
@@ -1160,7 +1210,8 @@ fn output_and_feature_diagnostics_record_mode_counts_peaks_and_stalls() {
             event.record(&mut v);
             let line = v.0.join(" ");
             if line.contains("DualSense HID output and audio summary")
-                || line.contains("DualSense unsupported HID feature report")
+                || line.contains("DualSense HID feature get")
+                || line.contains("DualSense HID feature set")
             {
                 self.0.lock().unwrap().push(line);
             }
@@ -1174,16 +1225,38 @@ fn output_and_feature_diagnostics_record_mode_counts_peaks_and_stalls() {
         let start = Instant::now();
         let mut pad = DualSense::new(0, 1);
 
-        // Unsupported feature report logs once per distinct ID.
-        assert!(pad.control(&request(0xa1, 1, 0x0380, 3, 64), &[]).is_none());
-        assert!(pad.control(&request(0xa1, 1, 0x0380, 3, 64), &[]).is_none());
+        // Non-core declared GET_FEATURE logs once per ID as stubbed; undeclared stalls once.
+        assert_eq!(
+            pad.control(&request(0xa1, 1, 0x0380, 3, 64), &[])
+                .map(|v| v.len()),
+            Some(64)
+        );
+        assert_eq!(
+            pad.control(&request(0xa1, 1, 0x0380, 3, 64), &[])
+                .map(|v| v.len()),
+            Some(64)
+        );
+        assert!(pad.control(&request(0xa1, 1, 0x03fe, 3, 64), &[]).is_none());
+        assert!(pad.control(&request(0xa1, 1, 0x03fe, 3, 64), &[]).is_none());
+
+        // SET_FEATURE logs once per ID, refusing firmware-update IDs.
+        assert!(
+            pad.control(&request(0x21, 9, 0x0380, 3, 64), &[0x80; 64])
+                .is_some()
+        );
+        assert!(
+            pad.control(&request(0x21, 9, 0x03f0, 3, 64), &[0xf0; 64])
+                .is_none()
+        );
 
         // First output report logs immediately (compatible rumble mode).
         let mut out = [0u8; 48];
         out[0] = 2;
         out[1] = 0x03;
+        out[2] = 0x80;
         out[3] = 40;
         out[4] = 90;
+        out[38] = 0x05;
         assert!(pad.hid_output_at(&out, start));
 
         // Identical mode within the rate-limit interval is batched, not spammed.
@@ -1208,6 +1281,7 @@ fn output_and_feature_diagnostics_record_mode_counts_peaks_and_stalls() {
 
         // Mode transition (switch to audio haptics: flag0=0x00) logs immediately with batched counts & peaks.
         out[1] = 0x00;
+        out[2] = 0x00;
         out[3] = 0;
         out[4] = 0;
         out[8] = 0x20; // Ignored because flag0 bit 7 (AllowAudioControl) is clear.
@@ -1222,20 +1296,31 @@ fn output_and_feature_diagnostics_record_mode_counts_peaks_and_stalls() {
 
     let logged = lines.lock().unwrap();
     assert!(
-        logged.len() <= 11,
+        logged.len() <= 14,
         "rapid mode flips must stay bounded, got {} lines",
         logged.len()
     );
-    assert!(logged[0].contains("DualSense unsupported HID feature report"));
+    assert!(logged[0].contains("DualSense HID feature get"));
     assert!(logged[0].contains("report=0x80"));
-    assert!(logged[1].contains("flag0=0x03"));
-    assert!(logged[1].contains("reports=1"));
-    assert!(logged[1].contains("rumble_left_peak=90"));
-    assert!(logged[2].contains("flag0=0x00"));
-    assert!(logged[2].contains("audio_ctl=0x00"));
-    assert!(logged[2].contains("reports=3"));
-    assert!(logged[2].contains("rumble_right_peak=55"));
-    assert!(logged[2].contains("iso_frames=48"));
-    assert!(logged[2].contains("actuator_peak=8500"));
-    assert!(logged[2].contains("speaker_peak=1200"));
+    assert!(logged[0].contains("outcome=stubbed"));
+    assert!(logged[1].contains("DualSense HID feature get"));
+    assert!(logged[1].contains("report=0xfe"));
+    assert!(logged[1].contains("outcome=stalled"));
+    assert!(logged[2].contains("DualSense HID feature set"));
+    assert!(logged[2].contains("report=0x80"));
+    assert!(logged[2].contains("outcome=accepted"));
+    assert!(logged[3].contains("DualSense HID feature set"));
+    assert!(logged[3].contains("report=0xf0"));
+    assert!(logged[3].contains("outcome=refused"));
+    assert!(logged[4].contains("flag0=0x03"));
+    assert!(logged[4].contains("audio_ctl2=0x05"));
+    assert!(logged[4].contains("reports=1"));
+    assert!(logged[4].contains("rumble_left_peak=90"));
+    assert!(logged[5].contains("flag0=0x00"));
+    assert!(logged[5].contains("audio_ctl=0x00"));
+    assert!(logged[5].contains("reports=3"));
+    assert!(logged[5].contains("rumble_right_peak=55"));
+    assert!(logged[5].contains("iso_frames=48"));
+    assert!(logged[5].contains("actuator_peak=8500"));
+    assert!(logged[5].contains("speaker_peak=1200"));
 }

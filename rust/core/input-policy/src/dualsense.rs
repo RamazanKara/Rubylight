@@ -4,8 +4,9 @@
 //! (GPL-3.0-or-later) and Chase Payne's libvirtualgamepad 9edbce11 (MIT).
 //! Descriptor and calibration notices are retained in descriptors.rs.
 //! Updated 2027-01-01 to convert actuator audio for ordinary rumble controllers.
-//! Updated 2027-01-02 to align USB status, feature 0x20/0x22, HostTimestamp echo,
-//! and output/audio diagnostics with a real wired DualSense (RL#601).
+//! Updated 2027-01-02 to align USB status, declared feature reports, 0x20/0x22,
+//! HostTimestamp/DeviceTimeStamp, and output/feature/audio diagnostics with a real
+//! wired DualSense (RL#601).
 use crate::{
     controller_audio, haptics,
     input::Input,
@@ -37,8 +38,8 @@ const OUTPUT_DIAG_INTERVAL: Duration = Duration::from_secs(5);
 static SEQUENCES: [AtomicU32; 16] = [const { AtomicU32::new(0) }; 16];
 static SPEAKER_SEQUENCES: [AtomicU32; 16] = [const { AtomicU32::new(0) }; 16];
 
-/// Bounded diagnostic summary of HID output report 0x02 mode flags, unsupported
-/// feature reads, and USB ISO OUT speaker/actuator levels (no personal data).
+/// Bounded diagnostic summary of HID output report 0x02 mode flags, non-core
+/// feature reads/writes, and USB ISO OUT speaker/actuator levels (no personal data).
 #[derive(Default)]
 struct OutputDiag {
     reports: u32,
@@ -46,6 +47,7 @@ struct OutputDiag {
     flag1: u8,
     flag2: u8,
     audio_ctl: u8,
+    audio_ctl2: u8,
     power_save: u8,
     rumble_left_peak: u8,
     rumble_right_peak: u8,
@@ -55,13 +57,15 @@ struct OutputDiag {
     last_mode: Option<[u8; 4]>,
     mode_burst: u8,
     last_logged: Option<Instant>,
-    unsupported_features: [u64; 4],
+    feature_gets_logged: [u64; 4],
+    feature_sets_logged: [u64; 4],
 }
 
 impl OutputDiag {
     fn reset(&mut self) {
         self.reports = 0;
         self.audio_ctl = 0;
+        self.audio_ctl2 = 0;
         self.power_save = 0;
         self.rumble_left_peak = 0;
         self.rumble_right_peak = 0;
@@ -80,6 +84,9 @@ impl OutputDiag {
         self.flag2 = bytes[39];
         if bytes[1] & 0x80 != 0 {
             self.audio_ctl = bytes[8];
+        }
+        if bytes[2] & 0x80 != 0 {
+            self.audio_ctl2 = bytes[38];
         }
         if bytes[2] & 0x02 != 0 {
             self.power_save = bytes[10];
@@ -133,15 +140,40 @@ impl OutputDiag {
         }
     }
 
-    fn note_unsupported_feature(&mut self, controller: u16, id: u8) {
+    fn note_feature_get(&mut self, controller: u16, id: u8, length: Option<usize>) {
+        // Core read-only reports are fetched by Windows/SDL/every game on startup.
+        if matches!(id, 0x05 | 0x09 | 0x20 | 0x22 | 0x85) {
+            return;
+        }
         let word = usize::from(id >> 6);
         let bit = 1u64 << (id & 63);
-        if self.unsupported_features[word] & bit == 0 {
-            self.unsupported_features[word] |= bit;
+        if self.feature_gets_logged[word] & bit == 0 {
+            self.feature_gets_logged[word] |= bit;
+            let (outcome, bytes) = match length {
+                Some(len) => ("stubbed", len),
+                None => ("stalled", 0),
+            };
             tracing::info!(
                 controller,
                 report = format_args!("{id:#04x}"),
-                "DualSense unsupported HID feature report"
+                outcome,
+                bytes,
+                "DualSense HID feature get"
+            );
+        }
+    }
+
+    fn note_feature_set(&mut self, controller: u16, id: u8, bytes: usize, accepted: bool) {
+        let word = usize::from(id >> 6);
+        let bit = 1u64 << (id & 63);
+        if self.feature_sets_logged[word] & bit == 0 {
+            self.feature_sets_logged[word] |= bit;
+            tracing::info!(
+                controller,
+                report = format_args!("{id:#04x}"),
+                outcome = if accepted { "accepted" } else { "refused" },
+                bytes,
+                "DualSense HID feature set"
             );
         }
     }
@@ -154,6 +186,7 @@ impl OutputDiag {
             flag1 = format_args!("{:#04x}", self.flag1),
             flag2 = format_args!("{:#04x}", self.flag2),
             audio_ctl = format_args!("{:#04x}", self.audio_ctl),
+            audio_ctl2 = format_args!("{:#04x}", self.audio_ctl2),
             power_save = format_args!("{:#04x}", self.power_save),
             rumble_left_peak = self.rumble_left_peak,
             rumble_right_peak = self.rumble_right_peak,
@@ -560,9 +593,13 @@ impl DualSense {
     }
     fn input_report(&mut self) -> Vec<u8> {
         self.input[7] = self.input[7].wrapping_add(1);
-        // DualSense rgucSensorTimestamp ticks at 3 MHz (3 ticks per microsecond).
-        let ticks = self.epoch.elapsed().as_micros().wrapping_mul(3) as u32;
-        self.input[28..32].copy_from_slice(&ticks.to_le_bytes());
+        // DualSense SensorTimestamp (28..32) ticks at 3 MHz (3 ticks/us) and
+        // DeviceTimeStamp (49..53) ticks in microseconds.
+        let elapsed_us = self.epoch.elapsed().as_micros();
+        let sensor_ticks = elapsed_us.wrapping_mul(3) as u32;
+        let device_us = elapsed_us as u32;
+        self.input[28..32].copy_from_slice(&sensor_ticks.to_le_bytes());
+        self.input[49..53].copy_from_slice(&device_us.to_le_bytes());
         self.input.to_vec()
     }
     fn hid_output(&mut self, bytes: &[u8]) -> bool {
@@ -694,22 +731,41 @@ impl DualSense {
         }
         messages
     }
-    fn feature(&self, id: u8) -> Option<Vec<u8>> {
+    fn declared_feature_len(id: u8) -> Option<usize> {
         match id {
-            5 => Some(CALIBRATION.to_vec()),
+            0x05 => Some(CALIBRATION.len()),
+            0x08 => Some(48),
+            0x09 => Some(20),
+            0x0a => Some(27),
+            0x20 => Some(FIRMWARE.len()),
+            0x21 => Some(5),
+            0x22 | 0x80 | 0x81 | 0x83 | 0x84 | 0xe0 | 0xf0 | 0xf1 | 0xf4 => Some(64),
+            0x82 => Some(10),
+            0x85 => Some(3),
+            0xa0 => Some(2),
+            0xf2 => Some(16),
+            0xf5 => Some(4),
+            _ => None,
+        }
+    }
+    fn is_firmware_update_feature(id: u8) -> bool {
+        matches!(id, 0xa0 | 0xe0 | 0xf0..=0xf2 | 0xf4 | 0xf5)
+    }
+    fn feature(&self, id: u8) -> Option<Vec<u8>> {
+        let len = Self::declared_feature_len(id)?;
+        match id {
+            0x05 => Some(CALIBRATION.to_vec()),
             0x20 => Some(FIRMWARE.to_vec()),
-            0x22 => {
-                let mut bytes = vec![0; 64];
-                bytes[0] = 0x22;
-                Some(bytes)
-            }
-            0x85 => Some(vec![0x85, 0, 0]),
-            9 => {
-                let mut bytes = vec![0; 20];
+            0x09 => {
+                let mut bytes = vec![0; len];
                 bytes[..10].copy_from_slice(&[9, self.slot, 0x52, 0x55, 0x42, 0x59, 2, 8, 0x25, 0]);
                 Some(bytes)
             }
-            _ => None,
+            _ => {
+                let mut bytes = vec![0; len];
+                bytes[0] = id;
+                Some(bytes)
+            }
         }
     }
 }
@@ -825,9 +881,8 @@ impl DualSense {
                 (0xa1, 1, 3) => {
                     let id = value as u8;
                     let answer = self.feature(id);
-                    if answer.is_none() {
-                        self.diag.note_unsupported_feature(self.client, id);
-                    }
+                    self.diag
+                        .note_feature_get(self.client, id, answer.as_ref().map(Vec::len));
                     answer
                 }
                 (0x21, 9, 2) if value as u8 == 2 => {
@@ -841,7 +896,11 @@ impl DualSense {
                     accepted.then(Vec::new)
                 }
                 (0x21, 9, 3) if !data.is_empty() && data[0] == value as u8 && length <= 64 => {
-                    Some(vec![])
+                    let id = value as u8;
+                    let accepted = !Self::is_firmware_update_feature(id);
+                    self.diag
+                        .note_feature_set(self.client, id, usize::from(length), accepted);
+                    accepted.then(Vec::new)
                 }
                 (0x21, 10, _) => {
                     self.idle = (value >> 8) as u8;

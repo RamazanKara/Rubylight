@@ -1,0 +1,2 @@
+# Mac
+- **A Mac host now tells Nightjar everything it can do.** Trackpad scrolling matches how far your fingers move, your loss-protection setting applies on a Mac, keys and clicks survive rough connections better, picture repairs recover faster, images copy through the clipboard, saved clips can be downloaded in Nightjar, and devices you allow can restart or shut down the Mac while nothing is running.

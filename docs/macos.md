@@ -163,8 +163,9 @@ Mac apps expecting native multitouch contacts or a tablet with pressure need a l
 
 ## Power
 
-Use the console to lock, sleep, restart or shut down the Mac. A paired client needs power
-permission for power requests. To lock from a keyboard, send Control–Command–Q. Lock needs
+Use the console to lock, sleep, restart or shut down the Mac. A paired device granted
+**Sleep PC** or **Restart and shut down PC** can also sleep, restart or shut down the Mac from
+Nightjar while nothing is running. To lock from a keyboard, send Control–Command–Q. Lock needs
 Accessibility. Restart and shutdown go through the Mac's login service and can be refused by
 macOS or cancelled by an open application. Rubylight never asks for an administrator password.
 

@@ -334,4 +334,69 @@ mod tests {
             }
         }
     }
+
+    /// Issue #614 point 5: Mac's `/actions/clipboard?type=png` route round-trips PNG images and
+    /// enforces clipboard read/write permission bits and the `clipboard_image` setting.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_mac_clipboard_image_route_round_trips_png_and_enforces_permissions() {
+        let image = butterpollo_session::clipboard_image::Image {
+            width: 1,
+            height: 1,
+            rgba: vec![12, 34, 56, 255],
+        };
+        let png = butterpollo_session::clipboard_image::encode_png(&image).unwrap();
+
+        let f = Fixture::new();
+        let view = 1 << 25;
+        let write_bit = 1 << 16;
+        let read_bit = 1 << 17;
+        let client = f.client(view | write_bit | read_bit);
+        let _stream = f.session(client, Role::Stream);
+
+        let post = axum::extract::Request::post("/actions/clipboard?type=png")
+            .header(header::CONTENT_TYPE, "image/png")
+            .header(header::CONTENT_LENGTH, png.len().to_string())
+            .body(Body::from(png.clone()))
+            .unwrap();
+        assert_eq!(ask(&f, post).await.status(), StatusCode::OK);
+
+        let get = axum::extract::Request::get("/actions/clipboard?type=png")
+            .body(Body::empty())
+            .unwrap();
+        let reply = ask(&f, get).await;
+        assert_eq!(reply.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(reply.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let decoded = butterpollo_session::clipboard_image::decode_png(&bytes).unwrap();
+        assert_eq!(decoded.rgba, image.rgba);
+
+        // Missing WRITE bit refuses POST; missing READ bit refuses GET.
+        f.host.paired.write().unwrap().clients[0].perm = view | read_bit;
+        let post_no_write = axum::extract::Request::post("/actions/clipboard?type=png")
+            .header(header::CONTENT_TYPE, "image/png")
+            .body(Body::from(png.clone()))
+            .unwrap();
+        assert_eq!(ask(&f, post_no_write).await.status(), StatusCode::FORBIDDEN);
+
+        f.host.paired.write().unwrap().clients[0].perm = view | write_bit;
+        let get_no_read = axum::extract::Request::get("/actions/clipboard?type=png")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(ask(&f, get_no_read).await.status(), StatusCode::FORBIDDEN);
+
+        // Turning off `clipboard_image` refuses both even with full permissions.
+        f.host.paired.write().unwrap().clients[0].perm = u32::MAX;
+        f.host
+            .config
+            .write()
+            .unwrap()
+            .values
+            .insert("clipboard_image".into(), "false".into());
+        let get_off = axum::extract::Request::get("/actions/clipboard?type=png")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(ask(&f, get_off).await.status(), StatusCode::FORBIDDEN);
+    }
 }

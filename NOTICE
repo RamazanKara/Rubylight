@@ -4,13 +4,13 @@ client/app/src/openxr/ (excluded from default builds and Apple targets). The EGL
 pbuffer and SurfaceTexture OES-to-2D blit fallback in
 client/app/src/openxr/java/com/limelight/xr/GlSurfaceTextureFallback.java, the GLES
 swapchain format selection in client/openxr/src/gles_fallback.rs, the display refresh
-rate policy in client/openxr/src/rate.rs, the controller-to-gamepad/pointer and hand
-pinch hysteresis logic in client/openxr/src/input.rs, and the Horizon OS v77+ / Quest /
+rate policy in client/openxr/src/rate.rs, the controller-to-gamepad/pointer logic
+in client/openxr/src/input.rs, and the Horizon OS v77+ / Quest /
 Android XR manifest declarations in client/app/src/openxr/AndroidManifest.xml are ported
 from Moonlight XR (https://github.com/Gilleece/moonlight-android-xr, commit c5f4d08,
 app/src/main/java/com/limelight/binding/video/GlPassthroughRenderer.java,
-app/src/main/jni/xr-renderer/{xr_session.c,xr_rate.c,xr_rate.h,xr_gamepad.c,xr_gamepad.h,
-xr_pinch.c,xr_pinch.h}, and app/src/main/AndroidManifest.xml; Copyright (c) Sean Gilleece
+app/src/main/jni/xr-renderer/{xr_session.c,xr_rate.c,xr_rate.h,xr_gamepad.c,xr_gamepad.h},
+and app/src/main/AndroidManifest.xml; Copyright (c) Sean Gilleece
 and Moonlight Android contributors, GPL-3.0-only).
 The XR_FB_passthrough underlay lifecycle in client/openxr/src/passthrough.rs is ported
 from ALVR (https://github.com/alvr-org/ALVR, commit d20d507,

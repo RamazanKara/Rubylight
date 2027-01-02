@@ -566,8 +566,10 @@ fn launch_curtain_locked_session_lifts_instead_of_showing_uac_and_skips_lock_che
         |(), _| (vec![], None),
         |(), _| false,
         |_, _, _| ForegroundSize::Fullscreen,
-        |()| false,
-        |()| panic!("session_locked must not be queried when secure_desktop is false"),
+        (
+            |()| false,
+            |()| panic!("session_locked must not be queried when secure_desktop is false"),
+        ),
     );
     assert!(f.host.curtain.up());
 
@@ -579,8 +581,7 @@ fn launch_curtain_locked_session_lifts_instead_of_showing_uac_and_skips_lock_che
         |(), _| (vec![], None),
         |(), _| false,
         |_, _, _| ForegroundSize::Fullscreen,
-        |()| true,
-        |()| true,
+        (|()| true, |()| true),
     );
     assert!(!f.host.curtain.up());
     let state = f.host.curtain.state_for("launch-1");

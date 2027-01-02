@@ -2,7 +2,7 @@
   import type { LibrarySource } from '../../lib/api';
 
   /** The launchers with a mark: every library source, and Playnite. */
-  export type Marked = LibrarySource | 'playnite';
+  export type Marked = LibrarySource | 'playnite' | 'playcaddy';
 </script>
 
 <script lang="ts">
@@ -66,6 +66,11 @@
     <!-- A play button in a rounded tile. -->
     <rect x="3" y="3" width="18" height="18" rx="4.5" />
     <path d="M10 8.3v7.4l5.6-3.7z" />
+  {:else if source === 'playcaddy'}
+    <!-- A stacked deck tile with a play wedge. -->
+    <rect x="3.5" y="5" width="17" height="15" rx="3.5" />
+    <path d="M7.5 3h9" />
+    <path d="M10.2 9.4v6.2l5.2-3.1z" />
   {:else}
     <!-- Game folders. -->
     <path d="M3 6h6l2 2h10v11H3z" />

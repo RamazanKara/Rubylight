@@ -13,7 +13,7 @@ const PLACES = [
   'host/web/src/web.rs', 'host/web/src/web', 'host/stream/src/web_sessions.rs',
   'host/webrtc/src/guests.rs', 'host/webrtc/src/guests', 'host/webrtc/src/workstation.rs',
   'host/webrtc/src/session/actor.rs', 'host/webrtc/src/server',
-  'host/stream/src/nucleus', 'host/stream/src/steam.rs', 'host/stream/src/steam_account.rs', 'host/stream/src/playnite.rs', 'host/stream/src/playnite',
+  'host/stream/src/nucleus', 'host/stream/src/steam.rs', 'host/stream/src/steam_account.rs', 'host/stream/src/playnite.rs', 'host/stream/src/playnite', 'host/stream/src/playcaddy.rs',
   'host/stream/src/updater.rs', 'host/stream/src/updater', 'host/stream/src/usb_doctor.rs', 'host/stream/src/usb_setup.rs', 'windows/io/src/usbip_doctor.rs', 'host/stream/src/telemetry.rs', 'host/stream/src/stream/dvr.rs',
   'host/stream/src/stream/game_audio.rs', 'host/stream/src/stream/game_audio', 'host/stream/src/display_session/mode_report.rs', 'host/stream/src/display_session/virtual_dd.rs',
   'core/session/src/multiclient.rs', 'core/session/src/session/link.rs', 'core/session/src/session/pacing.rs',

@@ -34,7 +34,7 @@
   /** Settings › Games, where the games' settings are. */
   export const GAMES_SETTINGS = '/settings/games';
   /** A launcher's options: its own group in Settings › Games, as Steam's. */
-  export const optionsHref = (source: LibrarySource | 'playnite') =>
+  export const optionsHref = (source: LibrarySource | 'playnite' | 'playcaddy') =>
     `${GAMES_SETTINGS}#${groupAnchor(LAUNCHER_GROUPS[source] ?? 'Steam options')}`;
 
   export type Source = LibraryDiscovery['sources'][number];
@@ -72,7 +72,7 @@
   import Switch from '../settings/Switch.svelte';
   import RomProfilesControl from '../settings/RomProfilesControl.svelte';
   import LauncherMark from './LauncherMark.svelte';
-  import { api, type Config, type ConfigValue, type PlayniteStatus } from '../../lib/api';
+  import { api, type Config, type ConfigValue, type PlayCaddyStatus, type PlayniteStatus } from '../../lib/api';
   import { failed, notify } from '../../lib/feedback.svelte';
   import { hasRomProfileErrors, newRomProfile, readRomProfiles, storedRomProfiles, type RomProfile } from '../../lib/rom-profiles';
   import { link } from '../../lib/router.svelte';
@@ -90,6 +90,7 @@
   let catalog = $state<LibraryDiscovery | null>(null);
   let config = $state<Config>({});
   let playnite = $state<PlayniteStatus | null>(null);
+  let playcaddy = $state<PlayCaddyStatus | null>(null);
   let error = $state('');
   let loading = $state(true);
   let syncing = $state(false);
@@ -121,15 +122,17 @@
   async function load() {
     loading = true;
     try {
-      const [found, stored, plugin] = await Promise.all([
+      const [found, stored, plugin, caddy] = await Promise.all([
         api.library.discovery(),
         api.config.get(),
         posixHost ? null : api.playnite.status().catch(() => null),
+        posixHost ? null : api.playcaddy.status().catch(() => null),
       ]);
       // A host that has not read its launchers yet answers without lists.
       catalog = { ...found, sources: found.sources ?? [], games: found.games ?? [] };
       config = stored;
       playnite = plugin;
+      playcaddy = caddy;
       error = '';
     } catch (reason) {
       error = reason instanceof Error ? reason.message : String(reason);
@@ -146,8 +149,12 @@
     try {
       await api.config.patch({ [key]: on });
       config = { ...config, [key]: on };
+      if (key === 'playcaddy_enabled') {
+        await api.playcaddy.sync().catch(() => null);
+        onsynced?.();
+      }
       await load();
-      if (on) await syncAll(false);
+      if (on && key !== 'playcaddy_enabled') await syncAll(false);
     } catch (reason) {
       failed('Saving the launcher setting failed', reason, 'danger');
     } finally {
@@ -218,6 +225,14 @@
       restoring = false;
     }
   }
+
+  const playcaddyState = $derived.by(() => {
+    if (!playcaddy?.enabled) return 'Off';
+    if (!playcaddy.available) return 'Not installed on this PC';
+    if (!playcaddy.entry_present) return 'PlayCaddy (Fullscreen) is hidden — restore it below';
+    if (playcaddy.active) return 'Running — PlayCaddy (Fullscreen) is in your library';
+    return 'Installed — adds PlayCaddy (Fullscreen) to your library';
+  });
 
   /** Playnite's line, with the plugin version: the details its own bar used to show. */
   const playniteState = $derived.by(() => {
@@ -364,6 +379,22 @@
           <label class="switch-label">
             <span class="visually-hidden">Add games from Playnite</span>
             <Switch checked={playnite.enabled} describedby="launcher-playnite" onchange={(on) => toggle('playnite_enabled', on)} />
+          </label>
+        </li>
+      {/if}
+      {#if playcaddy?.available}
+        <li class="source" class:off={!playcaddy.enabled}>
+          <span class="tile" aria-hidden="true"><LauncherMark source="playcaddy" /></span>
+          <span class="text">
+            <strong id="launcher-playcaddy">PlayCaddy</strong>
+            <span class="state {playcaddy.enabled ? 'ok' : 'muted'}">
+              {playcaddyState}
+            </span>
+          </span>
+          {@render options('playcaddy', 'PlayCaddy')}
+          <label class="switch-label">
+            <span class="visually-hidden">Enable PlayCaddy Fullscreen</span>
+            <Switch checked={playcaddy.enabled} describedby="launcher-playcaddy" onchange={(on) => toggle('playcaddy_enabled', on)} />
           </label>
         </li>
       {/if}

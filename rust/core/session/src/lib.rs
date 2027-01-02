@@ -50,6 +50,7 @@ pub mod network_path;
 pub mod nucleus;
 pub mod pairing_popup;
 pub mod paths;
+pub mod playcaddy;
 pub mod playnite;
 pub mod port_file;
 pub mod power_action;

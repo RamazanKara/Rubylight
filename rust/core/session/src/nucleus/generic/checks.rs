@@ -204,6 +204,7 @@ pub fn launcher(exe_path: &str) -> bool {
             "steam.exe",
             "playnite.desktopapp.exe",
             "playnite.fullscreenapp.exe",
+            "playcaddy.exe",
             "galaxyclient.exe",
             "eadesktop.exe",
             "origin.exe",

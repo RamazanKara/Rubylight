@@ -125,6 +125,8 @@ pub(super) fn catalog() -> Vec<auth::Scope> {
         ("/api/playnite/force_sync", &["POST"][..]),
         ("/api/playnite/cover", &["POST"][..]),
         ("/api/playnite/launch", &["POST"][..]),
+        ("/api/playcaddy/status", &["GET"][..]),
+        ("/api/playcaddy/sync", &["POST"][..]),
         ("/api/apps/purge_autosync", &["POST"][..]),
         ("/api/lossless_scaling/status", &["GET"][..]),
         ("/api/radeon", &["GET"][..]),

@@ -264,11 +264,12 @@ fn in_folder(path: &str, folder: Option<&str>) -> bool {
             .is_some_and(|tail| tail.starts_with('\\'))
 }
 fn name_ignored(name: &str) -> bool {
-    const IGNORED: [&str; 4] = [
+    const IGNORED: [&str; 5] = [
         "losslessscaling.exe",
         "lossless scaling.exe",
         "playnite.desktopapp.exe",
         "playnite.fullscreenapp.exe",
+        "playcaddy.exe",
     ];
     IGNORED
         .iter()

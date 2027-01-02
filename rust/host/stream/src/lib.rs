@@ -49,6 +49,7 @@ pub mod paired_https;
 pub mod pairing;
 pub mod pairing_approvals;
 pub mod pc_access;
+pub mod playcaddy;
 pub mod playnite;
 pub mod power_action;
 pub mod privacy_curtain;

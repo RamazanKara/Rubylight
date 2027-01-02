@@ -33,6 +33,7 @@ pub mod pairing_popup;
 #[cfg(test)]
 #[path = "../../../windows/io/src/per_test.rs"]
 mod per_test;
+pub mod playcaddy;
 pub mod playnite;
 pub mod power;
 pub mod process;

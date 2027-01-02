@@ -30,7 +30,7 @@ export function linuxGamepad({ value }: Option): boolean {
 
 function supported({ key }: Setting): boolean {
   if (key.startsWith('nvenc_')) return nvenc.has(key);
-  return !windowsOnly.has(key) && !key.startsWith('amd_') && !key.startsWith('rtx_') && !key.startsWith('playnite_');
+  return !windowsOnly.has(key) && !key.startsWith('amd_') && !key.startsWith('rtx_') && !key.startsWith('playnite_') && !key.startsWith('playcaddy_');
 }
 
 function options(setting: Setting, adjust: (items: Option[]) => Option[]): Setting['control'] {

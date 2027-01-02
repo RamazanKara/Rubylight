@@ -32,6 +32,7 @@ pub mod os;
 pub mod os_helpers;
 pub mod pairing_popup;
 pub mod permission;
+pub mod playcaddy;
 pub mod playnite;
 pub mod power;
 pub mod process;

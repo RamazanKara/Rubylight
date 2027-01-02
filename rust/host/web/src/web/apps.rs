@@ -495,6 +495,31 @@ pub(super) async fn steam(
     }
 }
 
+pub(super) async fn playcaddy(h: &Shared, method: &Method, action: &str) -> Response {
+    let h = h.clone();
+    let task = match (method.as_str(), action) {
+        ("GET", "status") => {
+            tokio::task::spawn_blocking(move || {
+                Ok::<_, anyhow::Error>(butterpollo_stream::playcaddy::status(&h))
+            })
+            .await
+        }
+        ("POST", "sync") => {
+            tokio::task::spawn_blocking(move || {
+                butterpollo_stream::playcaddy::watch(&h);
+                Ok::<_, anyhow::Error>(butterpollo_stream::playcaddy::status(&h))
+            })
+            .await
+        }
+        _ => return error(StatusCode::BAD_REQUEST, "unknown API endpoint"),
+    };
+    match task {
+        Ok(Ok(value)) => Json(value).into_response(),
+        Ok(Err(err)) => error(StatusCode::BAD_REQUEST, &format!("{err:#}")),
+        Err(err) => error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+    }
+}
+
 pub(super) async fn playnite(h: &Shared, method: &Method, action: &str, data: &Value) -> Response {
     let text = |k: &str| data.get(k).and_then(Value::as_str).unwrap_or("");
     let h = h.clone();

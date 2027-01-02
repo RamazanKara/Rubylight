@@ -104,6 +104,7 @@ JSON requests use `Content-Type: application/json`; most responses include a Boo
 | Frame limiting and HDR | `GET /api/frame-limiter/status`, `GET /api/rtss/status`, `GET /api/health/vulkan-hdr-layer`, `GET /api/framegen/edid-refresh?device_id=...` | `POST /api/health/vulkan-hdr-layer/register` |
 | Steam | `GET /api/steam/status`, `GET /api/steam/games` | `POST /api/steam/force_sync`, `POST /api/steam/launch` |
 | Playnite | `GET /api/playnite/status`, `GET /api/playnite/games`, `GET /api/playnite/categories` | `POST /api/playnite/install`, `POST /api/playnite/uninstall`, `POST /api/playnite/force_sync`, `POST /api/playnite/cover`, `POST /api/playnite/launch` |
+| PlayCaddy | `GET /api/playcaddy/status` | `POST /api/playcaddy/sync` |
 | Library extras | `GET /api/covers/{id}`, `GET /api/covers/steamgriddb?name=...`, `GET /api/lossless_scaling/status`, `GET /api/browse?path=...&type=...` | `POST /api/covers/upload`, `POST /api/apps/purge_autosync` |
 | Graphics driver (Radeon or NVIDIA) | `GET /api/radeon` | Set `radeon-profile` and `radeon-settings` on the application. |
 | Startup | `GET /api/autostart` | `POST /api/autostart` with `{"enabled":true}` or `false`. A null `enabled` means this installation cannot change startup, or the system's configuration decides. |

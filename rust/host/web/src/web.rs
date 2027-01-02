@@ -577,6 +577,9 @@ pub(crate) async fn api(
     if let Some(action) = path.strip_prefix("/api/playnite/") {
         return apps::playnite(&h, &method, action, &data).await;
     }
+    if let Some(action) = path.strip_prefix("/api/playcaddy/") {
+        return apps::playcaddy(&h, &method, action).await;
+    }
     if method == Method::GET && path == "/api/lossless_scaling/status" {
         return apps::lossless_scaling(&h, &uri).await;
     }

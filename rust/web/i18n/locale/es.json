@@ -7202,5 +7202,18 @@
 "“{ltrFrames}” is not a choice. Choose one.": "«{ltrFrames}» no es una opción. Elige una.",
 "“{streamPreset}” is not a stream preset, so the host ignores it. Choose one.": "«{streamPreset}» no es un ajuste predefinido de transmisión, así que el PC lo ignora. Elige uno.",
 "“{text}” is not a time of day. Enter one as HH:MM on the 24-hour clock, for example 03:00.": "«{text}» no es una hora del día. Introduce una como HH:MM en formato de 24 horas, por ejemplo, 03:00.",
-"−100 to 100 (0 is neutral).": "De −100 a 100 (0 es neutro)."
+"−100 to 100 (0 is neutral).": "De −100 a 100 (0 es neutro).",
+"Add a PlayCaddy (Fullscreen) entry when Rubylight finds PlayCaddy on this PC. Turning off removes the entry and stops PlayCaddy launches.": "Añade una entrada de PlayCaddy (Fullscreen) cuando Rubylight detecta PlayCaddy en este PC. Al desactivarlo se quita la entrada y se impide lanzar PlayCaddy.",
+"Detects PlayCaddy from its registered playcaddy:// handler, %LOCALAPPDATA%\\Programs\\PlayCaddy, or a running PlayCaddy.exe process. Leave it on unless you do not want Rubylight to manage a PlayCaddy entry.": "Detecta PlayCaddy mediante su manejador playcaddy:// registrado, %LOCALAPPDATA%\\Programs\\PlayCaddy o un proceso PlayCaddy.exe en ejecución. Déjalo activado salvo que no quieras que Rubylight gestione una entrada de PlayCaddy.",
+"Enable PlayCaddy Fullscreen": "Activar PlayCaddy Fullscreen",
+"Installed — adds PlayCaddy (Fullscreen) to your library": "Instalado — añade PlayCaddy (Fullscreen) a tu biblioteca",
+"PlayCaddy": "PlayCaddy",
+"PlayCaddy (Fullscreen)": "PlayCaddy (Fullscreen)",
+"PlayCaddy (Fullscreen) is hidden — restore it below": "PlayCaddy (Fullscreen) está oculto — restáuralo abajo",
+"PlayCaddy integration": "Integración con PlayCaddy",
+"PlayCaddy launch failed: PlayCaddy.exe was not found; open PlayCaddy once or check its installation": "Error al iniciar PlayCaddy: no se encontró PlayCaddy.exe; abre PlayCaddy una vez o comprueba su instalación",
+"PlayCaddy status": "Estado de PlayCaddy",
+"Refresh PlayCaddy entry": "Actualizar entrada de PlayCaddy",
+"Running — PlayCaddy (Fullscreen) is in your library": "En ejecución — PlayCaddy (Fullscreen) está en tu biblioteca",
+"{value}: PlayCaddy integration is turned off on this PC. Turn it on in the Rubylight console, under Settings, Games.": "{value}: la integración con PlayCaddy está desactivada en este PC. Actívala en la consola de Rubylight, en Ajustes, Juegos."
 }

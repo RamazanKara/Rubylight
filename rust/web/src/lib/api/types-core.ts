@@ -495,6 +495,18 @@ export interface SteamStatus {
   recent_games: number;
 }
 
+export interface PlayCaddyStatus {
+  status: true;
+  supported: boolean;
+  enabled: boolean;
+  /** PlayCaddy is running in the streaming session. */
+  active: boolean;
+  /** PlayCaddy was found on the host. */
+  available: boolean;
+  /** Whether a PlayCaddy (Fullscreen) tile is currently in the library. */
+  entry_present: boolean;
+}
+
 export interface PlayniteStatus {
   status: true;
   enabled: boolean;

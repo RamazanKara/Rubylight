@@ -115,6 +115,7 @@ folded_groups = [
   "Ubisoft Connect options",
   "GOG options",
   "Playnite",
+  "PlayCaddy",
   "Game folders",
   "ROM folders",
   "Covers",
@@ -140,6 +141,7 @@ gog = "GOG options"
 local = "Game folders"
 rom = "ROM folders"
 playnite = "Playnite"
+playcaddy = "PlayCaddy"
 
 [[web.main_sections]]
 id = "smoothness"
@@ -521,6 +523,7 @@ keys = [
   "playnite_exclude_categories",
   "playnite_exclude_plugins",
   "playnite_autosync_require_replacement",
+  "playcaddy_enabled",
   "library_local_folders",
   "library_local_exclude",
   "library_rom_profiles",
@@ -4862,6 +4865,19 @@ validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "true", label = "On" }, { value = "false", label = "Off" }] }
 aliases = { match = "case", spellings = { 1 = "true", yes = "true", on = "true", enable = "true", enabled = "true", 0 = "false", no = "false", off = "false", disable = "false", disabled = "false" } }
 visible_when = { ref = "playnite" }
+
+[[setting]]
+key = "playcaddy_enabled"
+part = "library"
+type = "bool"
+default = true
+search = ["playcaddy", "fullscreen", "launcher"]
+category = "library"
+group = "PlayCaddy"
+label = "PlayCaddy integration"
+description = "Add a PlayCaddy (Fullscreen) entry when Rubylight finds PlayCaddy on this PC. Turning off removes the entry and stops PlayCaddy launches."
+details = "Detects PlayCaddy from its registered playcaddy:// handler, %LOCALAPPDATA%\\Programs\\PlayCaddy, or a running PlayCaddy.exe process. Leave it on unless you do not want Rubylight to manage a PlayCaddy entry."
+control = { kind = "toggle" }
 
 [[setting]]
 key = "library_local_folders"

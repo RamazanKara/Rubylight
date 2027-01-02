@@ -13,7 +13,7 @@ This guide covers each feature's settings by topic. [All settings](settings.md) 
 | Network | [Adaptive bitrate](#adaptive-bitrate) · [Error correction chosen by the device](#error-correction-chosen-by-the-device) · [Roaming](#roaming) |
 | Sound | [Game-only audio](#game-only-audio) · [PCM and Dolby Digital audio](#pcm-and-dolby-digital-audio) · [Surround, night mode and headphone surround](#surround-night-mode-and-headphone-surround) |
 | Input | [Keyboard, touch, pen and cursor](#keyboard-touch-pen-and-cursor) · [Controllers](#controllers) · [MoonDeck](#moondeck) · [Couch menu](#couch-menu) |
-| Games | [Close apps on disconnect](#close-apps-on-disconnect) · [When a Playnite game closes](#when-a-playnite-game-closes) · [ROM folders](#rom-folders) · [Launch focus](#launch-focus) · [Radeon settings per game](#radeon-settings-per-game) · [Managed game files](#managed-game-files) · [Game settings per device](#game-settings-per-device) · [Background streaming](#background-streaming) |
+| Games | [Close apps on disconnect](#close-apps-on-disconnect) · [When a Playnite game closes](#when-a-playnite-game-closes) · [PlayCaddy Fullscreen](#playcaddy-fullscreen) · [ROM folders](#rom-folders) · [Launch focus](#launch-focus) · [Radeon settings per game](#radeon-settings-per-game) · [Managed game files](#managed-game-files) · [Game settings per device](#game-settings-per-device) · [Background streaming](#background-streaming) |
 | Apps and devices | [Settings for one app or device](#settings-for-one-app-or-device) · [Host control, session actions and Radeon settings](#host-control-session-actions-and-radeon-settings) |
 | Sharing and browsers | [Clipboard, files and USB](#clipboard-files-and-usb) · [File transfer](#file-transfer) · [Shared folders](#shared-folders) · [WebRTC server](#webrtc-server) |
 | Running the host | [Multiple instances](#multiple-instances) · [Updates](#updates) · [Settings backup and restore](#settings-backup-and-restore) |
@@ -888,6 +888,13 @@ The built-in **Steam Big Picture** entry ends the same way on Windows and Linux:
 The stream of a tracked Steam, launcher, or Playnite game ends once no process in the game's folder has run for **Game exit grace delay** (`game_exit_grace_secs`, default `5` seconds, range `0` to `60`, under **Settings → Games → App behavior**). The wait keeps the stream open while a launcher hands over to its game or a game restarts itself; until it is over, the stream shows the desktop. Lower it to leave sooner, or set `0` to end the stream at the first check after the game closed; raise it if a stream ends while a game is still starting. It applies to the next game started.
 
 **App shutdown timeout** (`exit_timeout`, default `10` seconds) is a different wait: how long an app gets to close cleanly when you manually quit it before Rubylight forces it closed.
+
+
+## PlayCaddy Fullscreen
+
+On Windows, **Settings → Games → PlayCaddy** (`playcaddy_enabled`, default on) detects [PlayCaddy](https://github.com/Heeervas/playcaddy) from its registered `playcaddy://` handler, `%LOCALAPPDATA%\Programs\PlayCaddy`, or a running `PlayCaddy.exe` process, and adds a **PlayCaddy (Fullscreen)** entry to your library. Deleting the entry keeps it hidden until you restore it on the **Games** page, and any manual edits to the entry are preserved.
+
+Starting **PlayCaddy (Fullscreen)** runs `PlayCaddy.exe --fullscreen` in the streaming user's session. Closing PlayCaddy ends the stream after a short grace period (including when PlayCaddy hides to the tray with no game running). If PlayCaddy was already open in Desktop mode before the stream started, stopping the stream sends `PlayCaddy.exe --desktop` to return it to Desktop mode; note that a reused Desktop instance keeps its original process environment rather than the stream's environment.
 
 ## ROM folders
 

@@ -191,6 +191,9 @@ pub struct RunningApp {
     playnite: Option<crate::playnite::Launch>,
     /// Playnite's fullscreen mode, closed when the app stops.
     playnite_fullscreen: bool,
+    /// PlayCaddy's fullscreen mode, closed or returned to Desktop when the app stops.
+    playcaddy: Option<crate::playcaddy::Launch>,
+    playcaddy_fullscreen: bool,
     /// Lossless Scaling for the game.
     lossless: Option<crate::lossless::Session>,
     /// The saved choice of generated frames does not run in this game.
@@ -323,7 +326,7 @@ impl RunningApp {
     /// Whether the app is the desktop: it starts nothing, so every stream of it
     /// shows its own display.
     pub fn is_desktop(&self) -> bool {
-        !self.launches && !self.has_game_process()
+        !self.launches && !self.has_game_process() && self.playcaddy.is_none()
     }
     /// Whether devices may be told that this is the desktop, with no game to quit. A game that
     /// waits for someone to sign in shows it until then, but is none.
@@ -513,6 +516,8 @@ impl RunningApp {
             big_picture: big_picture::BigPicture::of(app),
             playnite: None,
             playnite_fullscreen: false,
+            playcaddy: None,
+            playcaddy_fullscreen: false,
             lossless: None,
             frame_generation_waits: None,
             frame_generation_failed: None,

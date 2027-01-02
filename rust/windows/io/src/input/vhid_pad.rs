@@ -3,10 +3,11 @@
 //
 // Host side of `rubylight_vhid`, Rubylight's user-mode UMDF2 HID minidriver for DualSense
 // (054C:0CE6), DualSense Edge (054C:0DF2), and Steam Deck (28DE:1205).
-// Sealed-channel `SwDeviceCreate` + `ChannelProof` + `PadShm` transport adapted from Punktfunk
-// (Enrico Bühler, MIT OR Apache-2.0) with Rubylight's C2/C3 security repairs (random 128-bit
-// mailbox suffix via DEVPROPERTY, LocalSystem section-owner verification, one-shot adoption,
-// per-file-object proof table, clamped lengths, and bounded output rate).
+// Sealed-channel `SwDeviceCreate` + `ChannelProof` + `PadShm` concepts adapted from Punktfunk
+// (https://git.unom.io/unom/punktfunk, Copyright (c) 2026 unom - Enrico Bühler, MIT OR
+// Apache-2.0) with Rubylight security hardening (random 128-bit mailbox suffix via DEVPROPERTY,
+// read-only LocalService mailbox, host challenge-response ChannelProof, single-OpenProcess
+// WUDFHost image + LocalService token check, process + heartbeat liveness, and lossless ring).
 
 //! Host transport, report encoder/decoder, and test fake for `rubylight_vhid`.
 
@@ -25,8 +26,8 @@ pub trait VhidTransport: Send {
     fn publish_input(&mut self, report: &[u8; 64]);
     /// Drain pending game output reports oldest-first; returns `Ok(overflow)` or `Err` on loss.
     fn poll_outputs(&mut self, on_report: &mut dyn FnMut(&[u8])) -> Result<bool>;
-    fn is_alive(&self) -> bool;
-    fn mailbox_name(&self) -> &str;
+    /// Check whether the backing `WUDFHost.exe` and `PadShm` heartbeat are still live.
+    fn is_alive(&mut self) -> bool;
 }
 
 /// Factory opening one virtual HID pad for `(kind, slot_index)`.
@@ -97,10 +98,6 @@ impl VhidPad {
         self.transport.kind()
     }
 
-    pub fn mailbox_name(&self) -> &str {
-        self.transport.mailbox_name()
-    }
-
     pub fn set_dual_touch(&mut self, dual: bool) {
         if let PadEncoder::DualSense(ds) = &mut self.encoder {
             ds.dual_touch = dual;
@@ -124,7 +121,7 @@ impl VhidPad {
     }
 
     /// Drain pending game output reports and translate them into Moonlight feedback packets.
-    /// Returns `Err` if the underlying virtual device was surprise-removed or died.
+    /// Returns `Err` if the underlying `WUDFHost` exited, hung, or was surprise-removed.
     pub fn feedback(&mut self) -> Result<Vec<(u16, Vec<u8>)>> {
         if !self.transport.is_alive() {
             bail!("rubylight_vhid pad is no longer alive");
@@ -421,7 +418,6 @@ impl FeedbackDecoder {
     }
 
     fn decode_deck(&mut self, bytes: &[u8], out: &mut Vec<(u16, Vec<u8>)>) {
-        // Driver forwards Steam Deck SET_FEATURE with leading 0x00 report id.
         let body = if bytes.first() == Some(&0x00) && bytes.len() > 1 {
             &bytes[1..]
         } else {
@@ -437,7 +433,11 @@ impl FeedbackDecoder {
 }
 
 // ================================================================================================
-// Real Windows Transport: SwDeviceCreate + Random Mailbox DEVPROPERTY + ChannelProof + PadShm
+// Real Windows Transport: SwDeviceCreate + Read-Only Mailbox + Challenge Proof + PadShm
+//
+// Security boundary note (v1): Rubylight runs as `LocalSystem` in session 0 and targets single-
+// seat desktop streaming. `SwDeviceCreate` devnodes are not per-session fenced in v1; multi-user
+// session isolation is out of scope for v1 and tracked separately.
 // ================================================================================================
 
 #[cfg(windows)]
@@ -456,7 +456,7 @@ mod win_transport {
         os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
         sync::{
             Arc, Mutex,
-            atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering},
+            atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering, fence},
         },
         time::{Duration, Instant},
     };
@@ -464,10 +464,9 @@ mod win_transport {
         Win32::{
             Devices::{
                 DeviceAndDriverInstallation::{
-                    CM_GET_DEVICE_INTERFACE_LIST_PRESENT, CM_Get_Child, CM_Get_DevNode_PropertyW,
-                    CM_Get_Device_IDW, CM_Get_Device_Interface_List_SizeW,
-                    CM_Get_Device_Interface_ListW, CM_Get_Sibling, CM_LOCATE_DEVNODE_NORMAL,
-                    CM_Locate_DevNodeW, CR_NO_SUCH_VALUE, CR_SUCCESS,
+                    CM_GET_DEVICE_INTERFACE_LIST_PRESENT, CM_Get_Child, CM_Get_Device_IDW,
+                    CM_Get_Device_Interface_List_SizeW, CM_Get_Device_Interface_ListW,
+                    CM_Get_Sibling, CM_LOCATE_DEVNODE_NORMAL, CM_Locate_DevNodeW, CR_SUCCESS,
                 },
                 Enumeration::Pnp::{
                     HSWDEVICE, SW_DEVICE_CREATE_INFO, SWDeviceCapabilitiesDriverRequired,
@@ -480,21 +479,21 @@ mod win_transport {
                 },
                 Properties::{
                     DEVPROP_STORE_SYSTEM, DEVPROP_TRUE, DEVPROP_TYPE_BOOLEAN, DEVPROP_TYPE_STRING,
-                    DEVPROP_TYPE_UINT32, DEVPROPCOMPKEY, DEVPROPERTY, DEVPROPTYPE,
-                    DEVPKEY_Device_LocationInfo, DEVPKEY_Device_NoConnectSound,
-                    DEVPKEY_Device_SessionId,
+                    DEVPROPCOMPKEY, DEVPROPERTY, DEVPKEY_Device_LocationInfo,
+                    DEVPKEY_Device_NoConnectSound,
                 },
             },
             Foundation::{
                 DEVPROPKEY, DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_ALREADY_EXISTS,
                 GetLastError, HANDLE, HLOCAL, INVALID_HANDLE_VALUE, LocalFree, SetLastError,
-                WIN32_ERROR,
+                WAIT_TIMEOUT, WIN32_ERROR,
             },
             Security::{
                 Authorization::{
                     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
                 },
-                PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES,
+                GetTokenInformation, IsWellKnownSid, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES,
+                TOKEN_QUERY, TOKEN_USER, TokenUser, WinLocalServiceSid,
             },
             Storage::FileSystem::{
                 CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
@@ -507,11 +506,11 @@ mod win_transport {
                     MapViewOfFile, PAGE_READWRITE, UnmapViewOfFile,
                 },
                 Registry::{HKEY, HKEY_LOCAL_MACHINE, KEY_READ, RegCloseKey, RegOpenKeyExW},
-                RemoteDesktop::ProcessIdToSessionId,
+                SystemInformation::GetSystemWindowsDirectoryW,
                 Threading::{
-                    GetCurrentProcess, GetCurrentProcessId, OpenProcess, PROCESS_DUP_HANDLE,
-                    PROCESS_NAME_NATIVE, PROCESS_QUERY_LIMITED_INFORMATION,
-                    QueryFullProcessImageNameW,
+                    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_DUP_HANDLE,
+                    PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+                    QueryFullProcessImageNameW, WaitForSingleObject,
                 },
             },
         },
@@ -519,6 +518,8 @@ mod win_transport {
     };
 
     const ATTACH_TIMEOUT: Duration = Duration::from_millis(2500);
+    /// Consider a `WUDFHost` wedged if its 8 ms heartbeat stops advancing for over 1 s.
+    const HEARTBEAT_STALE: Duration = Duration::from_secs(1);
     static PRESENT_CACHE: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
     static NEXT_HANDLE_SEQ: AtomicU32 = AtomicU32::new(1);
 
@@ -531,7 +532,9 @@ mod win_transport {
             return present;
         }
         let present = reg_key_exists(r"SYSTEM\DriverDatabase\DeviceIds\rl_dualsense")
-            || reg_key_exists(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\WUDF\Services\rubylight_vhid");
+            || reg_key_exists(
+                r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\WUDF\Services\rubylight_vhid",
+            );
         *cache = Some((Instant::now(), present));
         present
     }
@@ -560,6 +563,17 @@ mod win_transport {
 
     fn wide_z(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    fn random_16_nonzero() -> Result<[u8; 16]> {
+        for _ in 0..4 {
+            // SAFETY: CoCreateGuid uses the OS CSPRNG.
+            let bytes = unsafe { CoCreateGuid()? }.to_u128().to_be_bytes();
+            if bytes.iter().any(|&b| b != 0) {
+                return Ok(bytes);
+            }
+        }
+        bail!("OS RNG returned zero challenge")
     }
 
     struct OwnedSd(PSECURITY_DESCRIPTOR);
@@ -606,8 +620,9 @@ mod win_transport {
             Self::create_inner(&sa, PCWSTR::null(), size, false)
         }
 
-        fn create_named_fresh(name: &str, size: usize) -> Result<Self> {
-            let sd = parse_sddl("D:P(A;;GA;;;SY)(A;;GA;;;LS)")?;
+        fn create_named_fresh_readonly_ls(name: &str, size: usize) -> Result<Self> {
+            // Read-only for LocalService (`WUDFHost.exe`); full access exclusively for LocalSystem.
+            let sd = parse_sddl("D:P(A;;GA;;;SY)(A;;GR;;;LS)")?;
             let sa = SECURITY_ATTRIBUTES {
                 nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
                 lpSecurityDescriptor: sd.0.0,
@@ -716,8 +731,9 @@ mod win_transport {
 
     impl SwDeviceGuard {
         fn create(kind: PadKind, slot: u8, suffix_hex: &str) -> Result<Self> {
-            let short = &suffix_hex[..8];
-            let instance_id = wide_z(&format!("Pad{slot}_{short}"));
+            // Stable deterministic instance ID per `(kind, slot)` so reconnecting reuses the
+            // same PnP devnode instead of leaking ghost `SWD\RubylightVhid\*` registry entries.
+            let instance_id = wide_z(&format!("{}_{slot}", kind.instance_prefix()));
             let hwids = wide_z(&format!("{}\0", kind.hwid()));
             let compat = wide_z(&format!("{}\0", kind.compatible_id()));
             let desc = wide_z(kind.product());
@@ -804,7 +820,12 @@ mod win_transport {
 
         fn wait_instance(&self, deadline: Instant) -> Result<String> {
             while Instant::now() < deadline {
-                if let Some(res) = self.created.lock().unwrap().take() {
+                if let Some(res) = self
+                    .created
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take()
+                {
                     return res.context("SwDeviceCreate callback failed");
                 }
                 std::thread::sleep(Duration::from_millis(5));
@@ -832,26 +853,29 @@ mod win_transport {
             // SAFETY: on success Windows supplies a NUL-terminated UTF-16 string for this call.
             Ok(unsafe { instance.to_string() }?)
         });
-        *created.lock().unwrap() = Some(value);
+        *created
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(value);
     }
 
     pub(super) struct WinVhidTransport {
-        // Drop order matters: unplug `SwDevice` first, then close mailbox & data sections.
+        // Drop order matters: unplug `SwDevice` first, then close mailbox, data section, and
+        // process handle.
         _sw: SwDeviceGuard,
         _boot: MappedSection,
         data: MappedSection,
+        wudf_proc: OwnedHandle,
         kind: PadKind,
-        mailbox: String,
         input_gen: u32,
         ring_tail: u32,
-        legacy_out_seq: u32,
+        last_heartbeat: u32,
+        heartbeat_at: Instant,
     }
 
     impl WinVhidTransport {
         pub(super) fn open(kind: PadKind, slot: u8) -> Result<Self> {
-            // SAFETY: CoCreateGuid uses the OS CSPRNG for a fresh 128-bit random suffix.
-            let guid = unsafe { CoCreateGuid()? };
-            let suffix_bytes = guid.to_u128().to_be_bytes();
+            let suffix_bytes = random_16_nonzero()?;
+            let challenge = random_16_nonzero()?;
             let suffix_hex_bytes = encode_suffix_hex(&suffix_bytes);
             let suffix_hex = core::str::from_utf8(&suffix_hex_bytes)
                 .expect("hex is ASCII")
@@ -867,14 +891,17 @@ mod win_transport {
                 .store(kind.devtype(), Ordering::Relaxed);
             data.atomic_u32(offsets::SHM_PAD_INDEX)
                 .store(u32::from(slot), Ordering::Relaxed);
-            data.atomic_u32(offsets::SHM_OUT_RING_VER)
-                .store(2, Ordering::Relaxed);
+            data.atomic_u32(offsets::SHM_OUT_RING_LEN)
+                .store(OUT_RING_LEN, Ordering::Relaxed);
             data.atomic_u32(offsets::SHM_MAGIC)
                 .store(PAD_MAGIC, Ordering::Release);
 
-            let boot = MappedSection::create_named_fresh(&mailbox, PAD_BOOTSTRAP_SIZE)?;
+            // Create read-only-for-LocalService mailbox and stamp challenge BEFORE SwDeviceCreate.
+            let boot = MappedSection::create_named_fresh_readonly_ls(&mailbox, PAD_BOOTSTRAP_SIZE)?;
             boot.atomic_u32(offsets::BOOT_HOST_PROTO)
                 .store(VHID_PROTO_VERSION, Ordering::Relaxed);
+            boot.write_bytes(offsets::BOOT_PROOF_CHALLENGE, &challenge);
+            fence(Ordering::Release);
             boot.atomic_u32(offsets::BOOT_MAGIC)
                 .store(BOOT_MAGIC, Ordering::Release);
 
@@ -882,17 +909,22 @@ mod win_transport {
             let sw = SwDeviceGuard::create(kind, slot, &suffix_hex)?;
             let instance_id = sw.wait_instance(deadline)?;
 
-            // Poll for HID child PDO, verify ChannelProof and session fence, then duplicate.
-            let wudf_pid = wait_channel_proof(&instance_id, kind, u32::from(slot), deadline)?;
-            verify_child_session_fence(&instance_id)?;
-            verify_is_wudfhost(wudf_pid)?;
+            // Authenticate via mailbox challenge-response over HID feature reports.
+            let wudf_pid =
+                wait_channel_proof(&instance_id, kind, u32::from(slot), &challenge, deadline)?;
 
-            let dup_handle = duplicate_into_process(data.raw_handle(), wudf_pid)?;
+            // Single OpenProcess with exact `%SystemRoot%\System32\WUDFHost.exe` + LocalService
+            // SID verification; reuse this exact handle for DuplicateHandle and liveness checks.
+            let wudf_proc = open_verified_wudfhost(wudf_pid)?;
+            let dup_handle =
+                duplicate_into_handle(data.raw_handle(), HANDLE(wudf_proc.as_raw_handle()))?;
+
             let seq = NEXT_HANDLE_SEQ.fetch_add(1, Ordering::AcqRel).max(1);
             boot.atomic_u64(offsets::BOOT_DATA_HANDLE)
                 .store(dup_handle, Ordering::Relaxed);
             boot.atomic_u32(offsets::BOOT_HANDLE_PID)
                 .store(wudf_pid, Ordering::Relaxed);
+            fence(Ordering::Release);
             boot.atomic_u32(offsets::BOOT_HANDLE_SEQ)
                 .store(seq, Ordering::Release);
 
@@ -902,15 +934,19 @@ mod win_transport {
                     .load(Ordering::Acquire)
                     == VHID_PROTO_VERSION
                 {
+                    let hb = data
+                        .atomic_u32(offsets::SHM_DRIVER_HEARTBEAT)
+                        .load(Ordering::Acquire);
                     return Ok(Self {
                         _sw: sw,
                         _boot: boot,
                         data,
+                        wudf_proc,
                         kind,
-                        mailbox,
                         input_gen: 0,
                         ring_tail: 0,
-                        legacy_out_seq: 0,
+                        last_heartbeat: hb,
+                        heartbeat_at: Instant::now(),
                     });
                 }
                 std::thread::sleep(Duration::from_millis(5));
@@ -929,7 +965,9 @@ mod win_transport {
             self.data
                 .atomic_u32(offsets::SHM_INPUT_GEN)
                 .store(self.input_gen, Ordering::Release);
+            fence(Ordering::Release);
             self.data.write_bytes(offsets::SHM_INPUT, report);
+            fence(Ordering::Release);
             self.input_gen = self.input_gen.wrapping_add(1);
             self.data
                 .atomic_u32(offsets::SHM_INPUT_GEN)
@@ -946,16 +984,6 @@ mod win_transport {
                 .atomic_u32(offsets::SHM_OUT_RING_LEN)
                 .load(Ordering::Acquire);
             if ring_len == 0 || ring_len > OUT_RING_LEN {
-                let seq = self
-                    .data
-                    .atomic_u32(offsets::SHM_OUT_SEQ)
-                    .load(Ordering::Acquire);
-                if seq != self.legacy_out_seq {
-                    self.legacy_out_seq = seq;
-                    let mut buf = [0u8; 64];
-                    self.data.read_bytes(offsets::SHM_OUTPUT, &mut buf);
-                    on_report(&buf);
-                }
                 return Ok(false);
             }
             let unread = head.wrapping_sub(self.ring_tail);
@@ -969,31 +997,61 @@ mod win_transport {
             }
             let mut buf = [0u8; 64];
             while self.ring_tail != head {
-                let slot_idx = (self.ring_tail % ring_len) as usize;
+                let slot_seq = self.ring_tail;
+                let slot_idx = (slot_seq % ring_len) as usize;
                 let off = offsets::SHM_OUT_RING + slot_idx * offsets::OUT_SLOT_SIZE;
-                let len = clamp_report_len(self.data.atomic_u32(off).load(Ordering::Acquire) as usize);
+                let len =
+                    clamp_report_len(self.data.atomic_u32(off).load(Ordering::Acquire) as usize);
                 if len > 0 {
                     self.data.read_bytes(off + 4, &mut buf[..len]);
+                }
+                fence(Ordering::Acquire);
+                let head_after = self
+                    .data
+                    .atomic_u32(offsets::SHM_RING_HEAD)
+                    .load(Ordering::Acquire);
+                if head_after.wrapping_sub(slot_seq) > ring_len {
+                    // Writer lapped this slot while we read it: skip torn slot and catch up.
+                    overflow = true;
+                    self.ring_tail = head_after.wrapping_sub(ring_len);
+                    break;
+                }
+                if len > 0 {
                     on_report(&buf[..len]);
                 }
-                self.ring_tail = self.ring_tail.wrapping_add(1);
+                self.ring_tail = slot_seq.wrapping_add(1);
             }
-            self.legacy_out_seq = self
-                .data
-                .atomic_u32(offsets::SHM_OUT_SEQ)
-                .load(Ordering::Acquire);
             Ok(overflow)
         }
 
-        fn is_alive(&self) -> bool {
-            self.data
+        fn is_alive(&mut self) -> bool {
+            // 1. Detect immediate `WUDFHost.exe` crash or termination via retained process handle.
+            // SAFETY: `self.wudf_proc` was opened with `PROCESS_SYNCHRONIZE` and stays live.
+            if unsafe { WaitForSingleObject(HANDLE(self.wudf_proc.as_raw_handle()), 0) }
+                != WAIT_TIMEOUT
+            {
+                return false;
+            }
+            // 2. Verify driver protocol stamp and heartbeat progress (detects wedged tick loop).
+            if self
+                .data
                 .atomic_u32(offsets::SHM_DRIVER_PROTO)
                 .load(Ordering::Acquire)
-                == VHID_PROTO_VERSION
-        }
-
-        fn mailbox_name(&self) -> &str {
-            &self.mailbox
+                != VHID_PROTO_VERSION
+            {
+                return false;
+            }
+            let hb = self
+                .data
+                .atomic_u32(offsets::SHM_DRIVER_HEARTBEAT)
+                .load(Ordering::Acquire);
+            if hb != self.last_heartbeat {
+                self.last_heartbeat = hb;
+                self.heartbeat_at = Instant::now();
+                true
+            } else {
+                self.heartbeat_at.elapsed() <= HEARTBEAT_STALE
+            }
         }
     }
 
@@ -1001,11 +1059,12 @@ mod win_transport {
         instance_id: &str,
         kind: PadKind,
         expect_slot: u32,
+        challenge: &[u8; 16],
         deadline: Instant,
     ) -> Result<u32> {
         let mut last_err = anyhow!("no HID child interface enumerated yet");
         while Instant::now() < deadline {
-            match query_channel_proof(instance_id, kind, expect_slot) {
+            match query_channel_proof(instance_id, kind, expect_slot, challenge) {
                 Ok(pid) => return Ok(pid),
                 Err(e) => last_err = e,
             }
@@ -1014,12 +1073,17 @@ mod win_transport {
         Err(last_err)
     }
 
-    fn query_channel_proof(instance_id: &str, kind: PadKind, expect_slot: u32) -> Result<u32> {
+    fn query_channel_proof(
+        instance_id: &str,
+        kind: PadKind,
+        expect_slot: u32,
+        challenge: &[u8; 16],
+    ) -> Result<u32> {
         let children = child_device_ids(instance_id)?;
         let mut last_err = None;
         for child in &children {
             for path in hid_interfaces(child)? {
-                match ask_hid_proof(&path, kind, expect_slot) {
+                match ask_hid_proof(&path, kind, expect_slot, challenge) {
                     Ok(pid) => return Ok(pid),
                     Err(e) => last_err = Some(e),
                 }
@@ -1028,9 +1092,14 @@ mod win_transport {
         Err(last_err.unwrap_or_else(|| anyhow!("no HID interface answered channel proof")))
     }
 
-    fn ask_hid_proof(path: &str, kind: PadKind, expect_slot: u32) -> Result<u32> {
+    fn ask_hid_proof(
+        path: &str,
+        kind: PadKind,
+        expect_slot: u32,
+        challenge: &[u8; 16],
+    ) -> Result<u32> {
         let wide = HSTRING::from(path);
-        // SAFETY: zero-access open suffices for `HidD_GetFeature` / `HidD_SetFeature`.
+        // SAFETY: zero-access open suffices for `HidD_SetFeature` / `HidD_GetFeature`.
         let raw = unsafe {
             CreateFileW(
                 PCWSTR(wide.as_ptr()),
@@ -1048,19 +1117,27 @@ mod win_transport {
         let buf_len = feature_report_len(h).unwrap_or(64).max(64);
 
         if kind.is_dualsense_family() {
-            let mut buf = vec![0u8; buf_len];
-            buf[0] = HID_FEATURE_REPORT_CHANNEL_PROOF;
-            // SAFETY: `h` is live and `buf` holds `buf_len` writable bytes.
-            if unsafe { HidD_GetFeature(h, buf.as_mut_ptr().cast(), buf_len as u32) }
-                && let Some(proof) = ChannelProof::from_ps_feature_report(&buf)
+            let mut req = vec![0u8; buf_len];
+            req[0] = HID_FEATURE_REPORT_CHANNEL_PROOF;
+            req[1..17].copy_from_slice(challenge);
+            // SAFETY: `h` is live and `req` holds `buf_len` readable bytes.
+            if !unsafe { HidD_SetFeature(h, req.as_mut_ptr().cast(), buf_len as u32) } {
+                bail!("DualSense feature 0x84 SET_FEATURE challenge failed");
+            }
+            let mut reply = vec![0u8; buf_len];
+            reply[0] = HID_FEATURE_REPORT_CHANNEL_PROOF;
+            // SAFETY: `h` is live and `reply` holds `buf_len` writable bytes.
+            if unsafe { HidD_GetFeature(h, reply.as_mut_ptr().cast(), buf_len as u32) }
+                && let Some(proof) = ChannelProof::from_ps_feature_report(&reply)
             {
                 return proof.check(expect_slot).map_err(|e| anyhow!("{e}"));
             }
-            bail!("DualSense feature 0x85 channel proof failed");
+            bail!("DualSense feature 0x84 GET_FEATURE channel proof failed");
         }
 
-        let mut cmd = vec![0u8; buf_len];
-        cmd[1..1 + DECK_PROOF_CMD.len()].copy_from_slice(&DECK_PROOF_CMD);
+        let mut cmd = vec![0u8; buf_len.max(65)];
+        cmd[1..3].copy_from_slice(&DECK_PROOF_CMD);
+        cmd[3..19].copy_from_slice(challenge);
         // SAFETY: `h` is live and `cmd` holds `buf_len` readable bytes.
         if !unsafe { HidD_SetFeature(h, cmd.as_mut_ptr().cast(), buf_len as u32) } {
             bail!("Steam Deck SET_FEATURE channel proof failed");
@@ -1090,89 +1167,103 @@ mod win_transport {
             .then_some(caps.FeatureReportByteLength as usize)
     }
 
-    /// Verify `DEVPKEY_Device_SessionId` on all HID child PDOs so a fenced device never leaks
-    /// across Windows sessions.
-    fn verify_child_session_fence(instance_id: &str) -> Result<()> {
-        let mut own_session = 0u32;
-        // SAFETY: queries session ID of current process.
-        let has_session = unsafe {
-            ProcessIdToSessionId(GetCurrentProcessId(), &mut own_session).is_ok()
+    /// Open `pid` once with `QUERY_LIMITED | DUP_HANDLE | SYNCHRONIZE`, verify its exact Win32
+    /// image path is `%SystemRoot%\System32\WUDFHost.exe` and its token user is
+    /// `NT AUTHORITY\LocalService`, then return the verified handle for duplication and liveness.
+    fn open_verified_wudfhost(pid: u32) -> Result<OwnedHandle> {
+        // SAFETY: single OpenProcess eliminates PID-reuse TOCTOU before DuplicateHandle.
+        let raw = unsafe {
+            OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_DUP_HANDLE | PROCESS_SYNCHRONIZE,
+                false,
+                pid,
+            )?
         };
-        if !has_session || own_session == 0 {
-            return Ok(());
-        }
-        for child in child_device_ids(instance_id)? {
-            if let Some(dev_session) = get_devnode_session(&child)?
-                && dev_session != own_session
-            {
-                bail!(
-                    "HID child {child} belongs to session {dev_session}, expected {own_session}"
-                );
-            }
-        }
-        Ok(())
-    }
-
-    fn get_devnode_session(instance_id: &str) -> Result<Option<u32>> {
-        let devinst = locate_devnode(instance_id)?;
-        let mut ty = DEVPROPTYPE(0);
-        let mut buf = [0u8; 4];
-        let mut size = buf.len() as u32;
-        // SAFETY: `devinst` was located above; `buf` holds 4 bytes.
-        let cr = unsafe {
-            CM_Get_DevNode_PropertyW(
-                devinst,
-                &DEVPKEY_Device_SessionId,
-                &mut ty,
-                Some(buf.as_mut_ptr()),
-                &mut size,
-                0,
-            )
-        };
-        if cr == CR_NO_SUCH_VALUE {
-            return Ok(None);
-        }
-        if cr != CR_SUCCESS || ty != DEVPROP_TYPE_UINT32 || size != 4 {
-            bail!("CM_Get_DevNode_PropertyW(SessionId) failed ({})", cr.0);
-        }
-        Ok(Some(u32::from_ne_bytes(buf)))
-    }
-
-    fn verify_is_wudfhost(pid: u32) -> Result<()> {
-        // SAFETY: limited query open on the proved PID, closed via OwnedHandle.
-        let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)? };
         // SAFETY: `raw` is a fresh process handle uniquely owned here.
         let proc = unsafe { OwnedHandle::from_raw_handle(raw.0) };
-        let mut buf = [0u16; 512];
-        let mut len = buf.len() as u32;
-        // SAFETY: `buf` has `len` UTF-16 code units.
+        let h = HANDLE(proc.as_raw_handle());
+
+        // 1. Exact `%SystemRoot%\System32\WUDFHost.exe` path check.
+        let mut sys_buf = [0u16; 260];
+        // SAFETY: `sys_buf` receives the system Windows directory.
+        let sys_len = unsafe { GetSystemWindowsDirectoryW(Some(&mut sys_buf)) } as usize;
+        if sys_len == 0 || sys_len >= sys_buf.len() {
+            bail!("GetSystemWindowsDirectoryW failed");
+        }
+        let expected = format!(
+            r"{}\system32\wudfhost.exe",
+            String::from_utf16_lossy(&sys_buf[..sys_len]).trim_end_matches('\\')
+        )
+        .to_ascii_lowercase();
+
+        let mut img_buf = [0u16; 512];
+        let mut img_len = img_buf.len() as u32;
+        // SAFETY: `h` is live and `img_buf` holds `img_len` UTF-16 units.
         unsafe {
             QueryFullProcessImageNameW(
-                HANDLE(proc.as_raw_handle()),
-                PROCESS_NAME_NATIVE,
-                PWSTR(buf.as_mut_ptr()),
-                &mut len,
+                h,
+                PROCESS_NAME_WIN32,
+                PWSTR(img_buf.as_mut_ptr()),
+                &mut img_len,
             )?;
         }
-        let path = String::from_utf16_lossy(&buf[..len as usize]).to_ascii_lowercase();
-        if !path.ends_with(r"\system32\wudfhost.exe") {
-            bail!("channel proof PID {pid} is not WUDFHost.exe ({path})");
+        let actual = String::from_utf16_lossy(&img_buf[..img_len as usize]).to_ascii_lowercase();
+        if actual != expected {
+            bail!("channel proof PID {pid} image mismatch ({actual} != {expected})");
         }
-        Ok(())
+
+        // 2. Verify token user SID is `WinLocalServiceSid` (`S-1-5-19`).
+        let mut raw_token = HANDLE::default();
+        // SAFETY: `h` has `PROCESS_QUERY_LIMITED_INFORMATION`; token closed via OwnedHandle.
+        unsafe { OpenProcessToken(h, TOKEN_QUERY, &mut raw_token)? };
+        // SAFETY: freshly opened token handle uniquely owned here.
+        let token = unsafe { OwnedHandle::from_raw_handle(raw_token.0) };
+        let mut tok_len = 0u32;
+        // SAFETY: size query for `TokenUser`.
+        let _ = unsafe {
+            GetTokenInformation(
+                HANDLE(token.as_raw_handle()),
+                TokenUser,
+                None,
+                0,
+                &mut tok_len,
+            )
+        };
+        if (tok_len as usize) < size_of::<TOKEN_USER>() {
+            bail!("GetTokenInformation(TokenUser) returned invalid length {tok_len}");
+        }
+        let mut tok_buf = vec![0u8; tok_len as usize];
+        // SAFETY: `tok_buf` has `tok_len` writable bytes.
+        unsafe {
+            GetTokenInformation(
+                HANDLE(token.as_raw_handle()),
+                TokenUser,
+                Some(tok_buf.as_mut_ptr().cast()),
+                tok_len,
+                &mut tok_len,
+            )?;
+        }
+        if (tok_len as usize) < size_of::<TOKEN_USER>() {
+            bail!("TokenUser buffer shorter than TOKEN_USER");
+        }
+        // SAFETY: `tok_buf` holds an OS-populated `TOKEN_USER` with valid SID pointer inside it.
+        let user = unsafe { &*tok_buf.as_ptr().cast::<TOKEN_USER>() };
+        // SAFETY: `user.User.Sid` points inside `tok_buf`, which outlives this check.
+        if !unsafe { IsWellKnownSid(user.User.Sid, WinLocalServiceSid) }.as_bool() {
+            bail!("channel proof PID {pid} is not running as LocalService");
+        }
+
+        Ok(proc)
     }
 
-    fn duplicate_into_process(source: HANDLE, target_pid: u32) -> Result<u64> {
-        // SAFETY: `PROCESS_DUP_HANDLE` open on the verified WUDFHost PID.
-        let raw = unsafe { OpenProcess(PROCESS_DUP_HANDLE, false, target_pid)? };
-        // SAFETY: `raw` is a fresh process handle uniquely owned here.
-        let target = unsafe { OwnedHandle::from_raw_handle(raw.0) };
+    fn duplicate_into_handle(source: HANDLE, target_proc: HANDLE) -> Result<u64> {
         let mut dup = HANDLE::default();
-        // SAFETY: duplicates `source` into `target`'s handle table with identical RW access.
+        // SAFETY: duplicates `source` into the verified `target_proc` handle table.
         unsafe {
             DuplicateHandle(
                 GetCurrentProcess(),
                 source,
-                HANDLE(target.as_raw_handle()),
+                target_proc,
                 &mut dup,
                 0,
                 false,
@@ -1264,9 +1355,9 @@ mod win_transport {
 pub(crate) mod fake {
     use super::*;
     use rubylight_vgamepad_proto::vhid_pad::{
-        AdoptResult, BOOT_MAGIC, ChannelProof, DECK_PROOF_CMD, GetFeatureAction,
+        AdoptResult, BOOT_MAGIC, ChannelProof, DECK_PROOF_CMD, FeatureState, GetFeatureAction,
         HID_FEATURE_REPORT_CHANNEL_PROOF, MailboxState, MailboxVerdict, OutputAdmit,
-        OutputRateLimiter, OutputRingCursor, PadBootstrap, PadShmBuffer, ProofTable, SectionOwner,
+        OutputRateLimiter, OutputRingCursor, PadBootstrap, PadShmBuffer, SectionSecurity,
         SetFeatureAction, VHID_PROTO_VERSION, format_mailbox_name,
     };
     use std::sync::{
@@ -1281,7 +1372,7 @@ pub(crate) mod fake {
         pub(crate) slot: u8,
         pub(crate) mailbox: String,
         shm: Mutex<PadShmBuffer>,
-        proof_table: Mutex<ProofTable>,
+        features: Mutex<FeatureState>,
         limiter: Mutex<OutputRateLimiter>,
         alive: AtomicBool,
         clock_us: AtomicU64,
@@ -1307,35 +1398,23 @@ pub(crate) mod fake {
             }
         }
 
-        /// Simulate a game or Steam calling `SET_FEATURE` on `file_key` (runs real `ProofTable`).
-        pub(crate) fn inject_set_feature(
-            &self,
-            file_key: usize,
-            caller_is_system: bool,
-            raw: &[u8],
-        ) -> SetFeatureAction {
-            let action = self.proof_table.lock().unwrap().on_set_feature(
-                file_key,
-                caller_is_system,
-                self.kind,
-                raw,
-            );
+        /// Simulate a game or Steam calling `SET_FEATURE` after adoption (proof permanently off).
+        pub(crate) fn inject_set_feature(&self, raw: &[u8]) -> SetFeatureAction {
+            let action = self
+                .features
+                .lock()
+                .unwrap()
+                .on_set_feature(true, None, self.kind, raw);
             if let SetFeatureAction::ForwardToHost { len, report, .. } = action {
                 self.inject_game_output(&report[..len]);
             }
             action
         }
 
-        /// Simulate a process calling `GET_FEATURE` on `file_key` (runs real `ProofTable`).
-        pub(crate) fn query_get_feature(
-            &self,
-            file_key: usize,
-            caller_is_system: bool,
-            report_id: u8,
-        ) -> GetFeatureAction {
-            self.proof_table.lock().unwrap().on_get_feature(
-                file_key,
-                caller_is_system,
+        /// Simulate a process calling `GET_FEATURE` after adoption (proof permanently off).
+        pub(crate) fn query_get_feature(&self, report_id: u8) -> GetFeatureAction {
+            self.features.lock().unwrap().on_get_feature(
+                true,
                 self.kind,
                 report_id,
                 self.slot,
@@ -1343,7 +1422,7 @@ pub(crate) mod fake {
             )
         }
 
-        /// Simulate Windows surprise-removing the `SwDevice` / crashing `WUDFHost`.
+        /// Simulate Windows surprise-removing the `SwDevice` / `WUDFHost` exiting.
         pub(crate) fn simulate_surprise_removal(&self) {
             self.alive.store(false, Ordering::Release);
         }
@@ -1381,19 +1460,29 @@ pub(crate) mod fake {
                 let nonce = next_nonce.fetch_add(1, Ordering::Relaxed);
                 let mut suffix = [0u8; 16];
                 suffix[..8].copy_from_slice(&nonce.to_be_bytes());
-                suffix[8..16].copy_from_slice(&(u64::from(slot) ^ 0xA5A5_5A5A_1234_5678).to_be_bytes());
+                suffix[8..16]
+                    .copy_from_slice(&(u64::from(slot) ^ 0xA5A5_5A5A_1234_5678).to_be_bytes());
+                let mut challenge = [0u8; 16];
+                challenge[..8].copy_from_slice(&(nonce ^ 0x55AA_33CC_77EE_1199).to_be_bytes());
+                challenge[8..16].copy_from_slice(&(u64::from(slot) | 1).to_le_bytes());
+
                 let mailbox = core::str::from_utf8(&format_mailbox_name(&suffix))
                     .unwrap()
                     .to_owned();
                 let wudf_pid = 5000 + u32::from(slot);
 
-                // Run the real ChannelProof + MailboxState handshake in-process!
-                let mut proof_table = ProofTable::new();
-                const HOST_FILE: usize = 0xDEAD_0001;
+                // Run the real challenge-response ChannelProof + MailboxState handshake in-process!
+                let mut features = FeatureState::new();
                 let proved_pid = if kind.is_dualsense_family() {
-                    match proof_table.on_get_feature(
-                        HOST_FILE,
-                        true,
+                    let mut req = [0u8; 64];
+                    req[0] = HID_FEATURE_REPORT_CHANNEL_PROOF;
+                    req[1..17].copy_from_slice(&challenge);
+                    assert!(matches!(
+                        features.on_set_feature(false, Some(challenge), kind, &req),
+                        SetFeatureAction::ArmedProof { .. }
+                    ));
+                    match features.on_get_feature(
+                        false,
                         kind,
                         HID_FEATURE_REPORT_CHANNEL_PROOF,
                         slot,
@@ -1407,13 +1496,14 @@ pub(crate) mod fake {
                         other => bail!("fake PS proof refused: {other:?}"),
                     }
                 } else {
-                    let mut cmd = [0u8; 64];
+                    let mut cmd = [0u8; 65];
                     cmd[1..3].copy_from_slice(&DECK_PROOF_CMD);
+                    cmd[3..19].copy_from_slice(&challenge);
                     assert!(matches!(
-                        proof_table.on_set_feature(HOST_FILE, true, kind, &cmd),
-                        SetFeatureAction::ArmedProof { .. }
+                        features.on_set_feature(false, Some(challenge), kind, &cmd),
+                        SetFeatureAction::ArmedProof { written: 65 }
                     ));
-                    match proof_table.on_get_feature(HOST_FILE, true, kind, 0, slot, wudf_pid) {
+                    match features.on_get_feature(false, kind, 0, slot, wudf_pid) {
                         GetFeatureAction::Reply { reply, .. } => {
                             ChannelProof::from_deck_feature_reply(&reply)
                                 .and_then(|p| p.check(u32::from(slot)).ok())
@@ -1422,28 +1512,27 @@ pub(crate) mod fake {
                         other => bail!("fake Deck proof refused: {other:?}"),
                     }
                 };
-                proof_table.on_file_close(HOST_FILE);
 
                 let mut shm = PadShmBuffer::new();
                 shm.stamp_host(kind, slot);
                 let boot = PadBootstrap {
                     magic: BOOT_MAGIC,
                     host_proto: VHID_PROTO_VERSION,
-                    driver_pid: proved_pid,
-                    driver_proto: VHID_PROTO_VERSION,
                     data_handle: 0x1000 + u64::from(slot),
                     handle_pid: proved_pid,
                     handle_seq: 1,
+                    proof_challenge: challenge,
                 };
                 let mut mbox = MailboxState::new(u32::from(slot), proved_pid);
                 assert!(matches!(
                     mbox.evaluate(&boot),
                     MailboxVerdict::InspectHandle { .. }
                 ));
-                assert_eq!(
-                    mbox.verify_and_adopt(1, SectionOwner::LocalSystem, || Some(shm.header())),
-                    AdoptResult::Adopted
-                );
+                let verdict = mbox.verify_and_adopt(1, SectionSecurity::LocalSystemOnly, || {
+                    Some(shm.header())
+                });
+                assert_eq!(verdict, AdoptResult::Adopted);
+                assert!(verdict.should_close_handle());
                 shm.stamp_driver_alive();
 
                 let ctrl = Arc::new(FakePadControl {
@@ -1451,7 +1540,7 @@ pub(crate) mod fake {
                     slot,
                     mailbox,
                     shm: Mutex::new(shm),
-                    proof_table: Mutex::new(proof_table),
+                    features: Mutex::new(features),
                     limiter: Mutex::new(OutputRateLimiter::new()),
                     alive: AtomicBool::new(true),
                     clock_us: AtomicU64::new(0),
@@ -1487,12 +1576,8 @@ pub(crate) mod fake {
             Ok(self.cursor.drain_slice(&shm.bytes, on_report))
         }
 
-        fn is_alive(&self) -> bool {
+        fn is_alive(&mut self) -> bool {
             self.ctrl.alive.load(Ordering::Acquire)
-        }
-
-        fn mailbox_name(&self) -> &str {
-            &self.ctrl.mailbox
         }
     }
 }

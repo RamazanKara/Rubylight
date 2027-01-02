@@ -408,7 +408,12 @@ impl Gamepads {
                 failure.get_or_insert(error);
             }
             if let Some(&(kind, capabilities)) = self.arrivals.get(&id) {
-                let pad = if self.dualsenses.contains_key(&id) {
+                let pad = if self.dualsenses.contains_key(&id)
+                    || self
+                        .vhid_pads
+                        .get(&id)
+                        .is_some_and(|p| p.kind().is_dualsense_family())
+                {
                     Some(butterpollo_input_policy::input_policy::VHF_DUALSENSE)
                 } else {
                     self.profiles.get(&id).copied()
@@ -542,7 +547,7 @@ impl Gamepads {
             }
         }
         retain_usb_pads(&mut self.switch2s, active, &mut self.detaching);
-        self.vhid_pads.retain(|i, _| active & (1 << *i) != 0);
+        retain_usb_pads(&mut self.vhid_pads, active, &mut self.detaching);
         self.vhid_failed.retain(|i| active & (1 << *i) != 0);
         #[cfg(windows)]
         {
@@ -739,9 +744,12 @@ impl Gamepads {
                     if let Some(pad) = self.dualsenses.remove(&id) {
                         self.detach_dualsense(id, pad);
                     }
-                    self.vhid_pads.remove(&id);
+                    if let Some(pad) = self.vhid_pads.remove(&id) {
+                        self.detach_usb_pad(id, pad);
+                    }
                     self.cancel_attach(attach::AttachKind::Deck, id);
                     self.cancel_attach(attach::AttachKind::DualSense, id);
+                    self.cancel_attach(attach::AttachKind::Vhid, id);
                 }
                 // A controller that is no longer a Switch 2 Pro Controller
                 // (another one in its place) gets its own pad.
@@ -778,10 +786,12 @@ impl Gamepads {
                     }
                     if self.vhid_pads.get(&id).is_some_and(|p| {
                         p.kind() == rubylight_vgamepad_proto::vhid_pad::PadKind::SteamDeck
-                    }) {
-                        self.vhid_pads.remove(&id);
+                    }) && let Some(pad) = self.vhid_pads.remove(&id)
+                    {
+                        self.detach_usb_pad(id, pad);
                     }
                     self.cancel_attach(attach::AttachKind::Deck, id);
+                    self.cancel_attach(attach::AttachKind::Vhid, id);
                 }
                 self.last_submitted_state.remove(&id);
                 self.pending_motion_requests
@@ -846,9 +856,14 @@ impl Gamepads {
                         self.send_steam_attributes(id);
                     }
                 }
-                // Whichever branch gave it its pad (a USB/IP DualSense returns from `ensure`
+                // Whichever branch gave it its pad (a USB/IP or VHID DualSense returns from `ensure`
                 // early), and also when the pad stayed as it was.
-                let pad = if self.dualsenses.contains_key(&id) {
+                let pad = if self.dualsenses.contains_key(&id)
+                    || self
+                        .vhid_pads
+                        .get(&id)
+                        .is_some_and(|p| p.kind().is_dualsense_family())
+                {
                     Some(butterpollo_input_policy::input_policy::VHF_DUALSENSE)
                 } else {
                     self.profiles.get(&id).copied()
@@ -1001,19 +1016,24 @@ impl Gamepads {
                     }
                     if self.vhid_pads.get(&id).is_some_and(|p| {
                         p.kind() == rubylight_vgamepad_proto::vhid_pad::PadKind::SteamDeck
-                    }) {
-                        self.vhid_pads.remove(&id);
+                    }) && let Some(pad) = self.vhid_pads.remove(&id)
+                    {
+                        self.detach_usb_pad(id, pad);
                     }
                     self.cancel_attach(attach::AttachKind::Deck, id);
+                    self.cancel_attach(attach::AttachKind::Vhid, id);
                     cancelled_deck = true;
                 }
                 if changed
-                    && self
-                        .vhid_pads
-                        .get(&id)
-                        .is_some_and(|p| p.kind().is_dualsense_family() && p.kind() != vhid_pad::dualsense_pad_kind(Some(new)))
+                    && self.vhid_pads.get(&id).is_some_and(|p| {
+                        p.kind().is_dualsense_family()
+                            && p.kind() != vhid_pad::dualsense_pad_kind(Some(new))
+                    })
                 {
-                    self.vhid_pads.remove(&id);
+                    self.cancel_attach(attach::AttachKind::Vhid, id);
+                    if let Some(pad) = self.vhid_pads.remove(&id) {
+                        self.detach_usb_pad(id, pad);
+                    }
                     if self.arrivals.contains_key(&id) {
                         self.ensure_and_seed(id)?;
                     }
@@ -1346,9 +1366,10 @@ impl Gamepads {
     /// or another device's, Windows starts no keyboard in place of one that was ended: a wrong
     /// size beats none. A real controller at the PC is not seen here.
     fn only_ours(&self) -> bool {
-        // USB/IP pads hold slots too, until they are detached, as do other devices' pads.
+        // USB/IP and rubylight_vhid pads hold devices outside `self.active`.
         self.dropped.is_empty()
             && self.attaching.is_empty()
+            && self.vhid_pads.is_empty()
             && SLOTS.lock().unwrap().iter().filter(|used| **used).count() == self.active.len()
     }
     /// Unplugs every pad and plugs them in again, so the first one back starts a fresh sign-in

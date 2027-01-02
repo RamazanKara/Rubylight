@@ -2,16 +2,24 @@
 https://github.com/RamazanKara/Rubylight) added the user-mode UMDF2 HID minidriver
 (`rubylight_vhid`) for DualSense (054C:0CE6), DualSense Edge (054C:0DF2), and Steam Deck
 (28DE:1205) in rust/drivers/rubylight-vgamepad-proto/src/vhid_pad.rs,
-rust/drivers/rubylight-vgamepad/vhid/{rubylight_vhid.inx,src/{lib.rs,wdf.rs,channel.rs,caller.rs}},
+rust/drivers/rubylight-vgamepad/vhid/{rubylight_vhid.inx,build-package.ps1,install-local.ps1,src/{lib.rs,wdf.rs,channel.rs}},
 and rust/windows/io/src/input/vhid_pad.rs. The DualSense Edge report descriptor, Steam Deck
 feature replies, sealed-channel shared-memory layout, and UMDF2 HID minidriver structure
-were adapted from Punktfunk (https://github.com/unom/punktfunk, Copyright (c) Enrico Bühler,
-MIT OR Apache-2.0) and Microsoft's vhidmini2 UMDF2 sample (MIT), reusing DualSense
-descriptors and calibration from Nonary/libvirtualgamepad (Chase Payne, MIT). Rubylight
-added random 128-bit per-devnode mailbox suffixes via DEVPROPERTY, LocalSystem section-owner
-verification before mapping, one-shot section adoption, per-WDFFILEOBJECT ChannelProof
-isolation with LocalSystem-only impersonation checks, surprise-removal/suspend teardown,
-clamped report lengths, and bounded output rate limiting.
+were adapted from Punktfunk (https://git.unom.io/unom/punktfunk, Copyright (c) 2026 unom -
+Enrico Bühler, MIT OR Apache-2.0, crates/host/pf-gamepad and crates/driver/pf-gamepad;
+license in third-party/licenses/punktfunk-LICENSE-MIT.txt), built on Microsoft's
+windows-drivers-rs (https://github.com/microsoft/windows-drivers-rs, Copyright (c) Microsoft
+Corporation, MIT OR Apache-2.0; license in third-party/licenses/windows-drivers-rs-LICENSE-MIT.txt)
+against the public Windows mshidumdf UMDF2 HID ABI (no MS-PL sample code from
+Windows-driver-samples is copied), and reusing DualSense descriptors and calibration from
+Nonary/libvirtualgamepad (Copyright (c) 2026 Chase Payne, MIT; license in
+third-party/licenses/libvirtualgamepad-LICENSE.txt). Rubylight added random 128-bit
+per-devnode mailbox suffixes via DEVPROPERTY, read-only LocalService mailbox permissions,
+128-bit host challenge-response ChannelProof without impersonation or WDFFILEOBJECT
+dependencies, LocalSystem owner + SY-only DACL section checks before mapping, one-shot
+adoption closing handles only on adoption, suspend/restart and surprise-removal teardown,
+clamped report lengths, bounded output rate limiting, async host attach/detach, and explicit
+opt-in gating so existing VHF and usbip-win2 players never switch silently.
 
 Material Design product sounds by Google, CC BY 4.0
 https://creativecommons.org/licenses/by/4.0/

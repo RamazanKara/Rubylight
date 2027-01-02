@@ -72,6 +72,7 @@ pub(in crate::input) enum AttachKind {
     Deck,
     Switch2,
     DualSense,
+    Vhid,
 }
 
 pub(super) enum AttachOutcome {
@@ -79,6 +80,10 @@ pub(super) enum AttachOutcome {
     Deck(Result<UsbDeck>),
     Switch2(Result<UsbSwitch2>),
     DualSense(Result<UsbDualSense>),
+    Vhid {
+        kind: rubylight_vgamepad_proto::vhid_pad::PadKind,
+        result: Result<vhid_pad::VhidPad>,
+    },
 }
 
 pub(in crate::input) struct CompletedAttach {
@@ -312,6 +317,9 @@ impl Gamepads {
                     AttachOutcome::Deck(Ok(pad)) => self.detach_usb_pad(item.id, pad),
                     AttachOutcome::Switch2(Ok(pad)) => self.detach_usb_pad(item.id, pad),
                     AttachOutcome::DualSense(Ok(pad)) => self.detach_usb_pad(item.id, pad),
+                    AttachOutcome::Vhid {
+                        result: Ok(pad), ..
+                    } => self.detach_usb_pad(item.id, pad),
                     _ => {}
                 }
                 continue;
@@ -424,6 +432,64 @@ impl Gamepads {
                         forced_error.get_or_insert(error);
                     }
                 }
+                AttachOutcome::Vhid {
+                    kind,
+                    result: Ok(mut pad),
+                } => {
+                    if let Some((arrival_kind, caps)) = self.arrivals.get(&id).copied() {
+                        pad.set_dual_touch(caps & CCAP_DUAL_TOUCHPAD != 0);
+                        if kind.is_dualsense_family() {
+                            self.note_steam_controls(id, arrival_kind, caps, VHF_DUALSENSE);
+                        } else {
+                            self.forget_steam_fallback(id);
+                        }
+                    } else {
+                        self.forget_steam_fallback(id);
+                    }
+                    self.retire_vhf_for_usbip(id);
+                    // DualSense maps back grips (no native paddles); DualSense Edge and Steam
+                    // Deck expose native paddles directly.
+                    let initial = if kind == rubylight_vgamepad_proto::vhid_pad::PadKind::DualSense
+                    {
+                        self.initial_dualsense_state(id)
+                    } else {
+                        self.initial_usb_state(id)
+                    };
+                    if let Some(state) = initial {
+                        pad.apply(&state);
+                    }
+                    tracing::info!(
+                        controller = id,
+                        backend = "rubylight_vhid",
+                        kind = ?kind,
+                        "virtual controller attached through rubylight_vhid"
+                    );
+                    if kind == rubylight_vgamepad_proto::vhid_pad::PadKind::SteamDeck {
+                        self.warnings.clear("input_steam_deck");
+                    } else {
+                        self.warnings.clear("input_dualsense");
+                    }
+                    if let Some(old) = self.vhid_pads.insert(id, pad) {
+                        self.detach_usb_pad(id, old);
+                    }
+                    self.restore_battery(id);
+                    self.queue_motion_request(id);
+                }
+                AttachOutcome::Vhid {
+                    kind,
+                    result: Err(error),
+                } => {
+                    self.vhid_failed.insert(id);
+                    if kind == rubylight_vgamepad_proto::vhid_pad::PadKind::SteamDeck {
+                        self.deck_failed.insert(id);
+                    }
+                    tracing::warn!(
+                        controller = id,
+                        kind = ?kind,
+                        error = format!("{error:#}"),
+                        "rubylight_vhid controller attachment failed; staying on VHF"
+                    );
+                }
             }
         }
         forced_error.map_or(Ok(()), Err)
@@ -443,6 +509,10 @@ impl Gamepads {
                 AttachKind::Deck => AttachOutcome::Deck(Err(error)),
                 AttachKind::Switch2 => AttachOutcome::Switch2(Err(error)),
                 AttachKind::DualSense => AttachOutcome::DualSense(Err(error)),
+                AttachKind::Vhid => AttachOutcome::Vhid {
+                    kind: rubylight_vgamepad_proto::vhid_pad::PadKind::DualSense,
+                    result: Err(error),
+                },
             },
         });
         self.attach_pending
@@ -529,63 +599,58 @@ impl Gamepads {
         if let Some(present) = self.vhid_test_usbip_present {
             return present;
         }
-        UsbipDriver::find().is_some()
+        #[cfg(windows)]
+        {
+            super::usbip_pad::usbip_available_cached()
+        }
+        #[cfg(not(windows))]
+        {
+            UsbipDriver::find().is_some()
+        }
     }
 
-    fn attach_vhid_pad(
+    fn spawn_vhid_attach(
         &mut self,
         id: u16,
         kind: rubylight_vgamepad_proto::vhid_pad::PadKind,
     ) -> bool {
-        if id >= 16 || self.vhid_failed.contains(&id) {
+        if id >= 16
+            || !self.policy.native_hid_pads
+            || self.vhid_failed.contains(&id)
+            || self.attaching.contains_key(&(AttachKind::Vhid, id))
+        {
             return false;
         }
         let Some(opener) = self.vhid_opener.clone() else {
             return false;
         };
-        match vhid_pad::VhidPad::open(&opener, kind, id as u8) {
-            Ok(mut pad) => {
-                if let Some((_, caps)) = self.arrivals.get(&id).copied() {
-                    pad.set_dual_touch(caps & CCAP_DUAL_TOUCHPAD != 0);
-                }
-                self.retire_vhf_for_usbip(id);
-                self.forget_steam_fallback(id);
-                let initial = if kind == rubylight_vgamepad_proto::vhid_pad::PadKind::DualSense {
-                    self.initial_dualsense_state(id)
-                } else {
-                    self.initial_usb_state(id)
+        if let Err(error) = self.spawn_attach(AttachKind::Vhid, id, move |cancel| {
+            if cancel.load(std::sync::atomic::Ordering::Acquire) {
+                return AttachOutcome::Vhid {
+                    kind,
+                    result: Err(anyhow::anyhow!("rubylight_vhid attachment cancelled")),
                 };
-                if let Some(state) = initial {
-                    pad.apply(&state);
-                }
-                tracing::info!(
-                    controller = id,
-                    backend = "rubylight_vhid",
-                    kind = ?kind,
-                    mailbox = pad.mailbox_name(),
-                    "virtual controller attached through rubylight_vhid"
-                );
-                if kind == rubylight_vgamepad_proto::vhid_pad::PadKind::SteamDeck {
-                    self.warnings.clear("input_steam_deck");
-                } else {
-                    self.warnings.clear("input_dualsense");
-                }
-                self.vhid_pads.insert(id, pad);
-                self.restore_battery(id);
-                self.queue_motion_request(id);
-                true
             }
-            Err(error) => {
-                self.vhid_failed.insert(id);
-                tracing::warn!(
-                    controller = id,
-                    kind = ?kind,
-                    error = format!("{error:#}"),
-                    "rubylight_vhid controller attachment failed; falling back to VHF"
-                );
-                false
+            let result = vhid_pad::VhidPad::open(&opener, kind, id as u8);
+            if cancel.load(std::sync::atomic::Ordering::Acquire) {
+                drop(result);
+                return AttachOutcome::Vhid {
+                    kind,
+                    result: Err(anyhow::anyhow!("rubylight_vhid attachment cancelled")),
+                };
             }
+            AttachOutcome::Vhid { kind, result }
+        }) {
+            self.vhid_failed.insert(id);
+            tracing::warn!(
+                controller = id,
+                kind = ?kind,
+                error = format!("{error:#}"),
+                "could not spawn rubylight_vhid attachment thread; staying on VHF"
+            );
+            return false;
         }
+        true
     }
 
     /// Attaches a real Steam Deck controller for a Steam Deck client when
@@ -639,9 +704,17 @@ impl Gamepads {
             return Ok(false);
         }
         self.wait_detach_before_plug(id);
-        // No silent switch: when usbip-win2 is absent and rubylight_vhid is available,
-        // attach the native Steam Deck HID identity through rubylight_vhid instead.
-        if !self.usbip_present() && self.vhid_opener.is_some() && !self.vhid_failed.contains(&id) {
+        // No silent switch: attach Steam Deck through rubylight_vhid only when explicitly
+        // opted in (`native_hid_pads = true`), usbip-win2 is absent, and rubylight_vhid is staged.
+        // Spawns asynchronously so the gamepad worker thread never blocks on PnP start.
+        if self.policy.native_hid_pads
+            && !self.usbip_present()
+            && self.vhid_opener.is_some()
+            && !self.vhid_failed.contains(&id)
+        {
+            if self.attaching.contains_key(&(AttachKind::Vhid, id)) {
+                return Ok(false);
+            }
             if mode == DeckPad::Auto && !(self.steam_running)() {
                 tracing::info!(
                     controller = id,
@@ -650,8 +723,8 @@ impl Gamepads {
                 self.deck_failed.insert(id);
                 return Ok(false);
             }
-            if self.attach_vhid_pad(id, rubylight_vgamepad_proto::vhid_pad::PadKind::SteamDeck) {
-                return Ok(true);
+            if self.spawn_vhid_attach(id, rubylight_vgamepad_proto::vhid_pad::PadKind::SteamDeck) {
+                return Ok(false);
             }
             self.deck_failed.insert(id);
             return Ok(false);
@@ -727,15 +800,19 @@ impl Gamepads {
         if self.attaching.contains_key(&(AttachKind::Switch2, id)) {
             return Ok(forced);
         }
-        // Switch 2 Pro takes precedence over any Deck/DualSense USB/IP pad or
-        // in-flight attach on the same slot so two USB/IP pads never coexist.
+        // Switch 2 Pro takes precedence over any Deck/DualSense/VHID pad or
+        // in-flight attach on the same slot so two virtual pads never coexist.
         self.cancel_attach(AttachKind::Deck, id);
         self.cancel_attach(AttachKind::DualSense, id);
+        self.cancel_attach(AttachKind::Vhid, id);
         if let Some(pad) = self.decks.remove(&id) {
             self.detach_usb_pad(id, pad);
         }
         if let Some(pad) = self.dualsenses.remove(&id) {
             self.detach_dualsense(id, pad);
+        }
+        if let Some(pad) = self.vhid_pads.remove(&id) {
+            self.detach_usb_pad(id, pad);
         }
         self.wait_detach_before_plug(id);
         #[cfg(test)]
@@ -1247,21 +1324,21 @@ impl Gamepads {
             self.available,
             steam,
         );
-        // No silent switch: when usbip-win2 is NOT installed and rubylight_vhid is available
-        // under Automatic, attach DualSense / DualSense Edge through rubylight_vhid for full
-        // wired-USB HID identity. When usbip-win2 IS installed, keep its existing path unchanged.
+        // No silent switch: existing VHF DualSense and usbip-win2 players stay on their
+        // current driver. Only when explicitly opted in (`native_hid_pads = true`), usbip-win2
+        // is absent, and rubylight_vhid is staged, spawn an async rubylight_vhid attach while
+        // keeping the temporary VHF pad responsive until completion.
         if !forced
             && self.profile == 0
+            && self.policy.native_hid_pads
             && selected == Some(VHF_DUALSENSE)
             && !self.usbip_present()
             && self.vhid_opener.is_some()
             && !self.vhid_failed.contains(&id)
         {
             let pad_kind = vhid_pad::dualsense_pad_kind(self.identities.get(&id).copied());
-            if self.attach_vhid_pad(id, pad_kind) {
-                self.note_steam_controls(id, kind, caps, VHF_DUALSENSE);
-                return Ok(true);
-            }
+            let _ = self.spawn_vhid_attach(id, pad_kind);
+            return Ok(false);
         }
         if !forced && (!wants_usb_dualsense(kind, caps) || selected != Some(VHF_DUALSENSE)) {
             return Ok(false);

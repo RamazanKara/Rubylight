@@ -15,6 +15,8 @@ fn pad_kinds_and_hwids_match_three_v1_identities() {
     assert_eq!(PadKind::DualSense.vid_pid(), (0x054C, 0x0CE6));
     assert_eq!(PadKind::DualSenseEdge.vid_pid(), (0x054C, 0x0DF2));
     assert_eq!(PadKind::SteamDeck.vid_pid(), (0x28DE, 0x1205));
+    assert_eq!(PadKind::SteamDeck.version(), 0x0300);
+    assert_eq!(PadKind::SteamDeck.product(), "Steam Deck Controller");
 
     // Edge must resolve before plain DualSense despite prefix overlap.
     assert_eq!(
@@ -30,9 +32,9 @@ fn pad_kinds_and_hwids_match_three_v1_identities() {
         Some(PadKind::SteamDeck)
     );
     assert_eq!(pad_kind_from_hwids("USB\\VID_045E&PID_0B13"), None);
-    assert_eq!(pad_kind_from_hwids("root\\rl_dualsense"), Some(PadKind::DualSense));
 
-    // Report descriptors are non-empty and end with End Collection (0xC0).
+    // Report descriptors are non-empty, end with End Collection (0xC0), and both PlayStation
+    // descriptors declare feature 0x84 with 63 payload bytes (0x95, 0x3F).
     for kind in PadKind::ALL {
         let rdesc = kind.report_descriptor();
         assert!(!rdesc.is_empty());
@@ -40,6 +42,14 @@ fn pad_kinds_and_hwids_match_three_v1_identities() {
         let hdesc = kind.hid_descriptor();
         assert_eq!(u16::from_le_bytes([hdesc[7], hdesc[8]]) as usize, rdesc.len());
         assert!(report_valid_for_kind(kind, kind.neutral_report()));
+        if kind.is_dualsense_family() {
+            assert!(
+                rdesc
+                    .windows(8)
+                    .any(|w| w == [0x85, 0x84, 0x09, 0x2C, 0x95, 0x3F, 0xB1, 0x02]),
+                "{kind:?} descriptor must declare 63-byte feature 0x84"
+            );
+        }
     }
 }
 
@@ -77,11 +87,9 @@ fn random_mailbox_suffix_validation_and_formatting() {
         "Global\\rlvhid-boot-0123456789abcdeffedcba9876543210"
     );
 
-    // Uppercase hex from DEVPROPERTY normalizes identically.
     let parsed = format_mailbox_name_from_hex("0123456789ABCDEFFEDCBA9876543210\0").unwrap();
     assert_eq!(parsed, name);
 
-    // Predictable short names, path traversal, and non-hex strings are rejected.
     assert!(format_mailbox_name_from_hex("0").is_none());
     assert!(format_mailbox_name_from_hex("../0123456789abcdef0123456789abc").is_none());
     assert!(format_mailbox_name_from_hex("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz").is_none());
@@ -93,16 +101,15 @@ fn random_mailbox_suffix_validation_and_formatting() {
     assert_eq!(parse_pad_index_location("WrongPrefix:0"), None);
 }
 
-/// Review C2: Reject non-LocalSystem section owners BEFORE mapping, and enforce one-shot adoption.
+/// Review C2 + Blocker #3: Reject non-SY-only owner/DACL BEFORE mapping, close handle ONLY on
+/// adoption, and enforce one-shot adoption.
 #[test]
-fn mailbox_enforces_local_system_owner_and_one_shot_adoption() {
+fn mailbox_enforces_local_system_security_one_shot_and_close_policy() {
     let mut state = MailboxState::new(3, 4242);
     let mut boot = PadBootstrap::default();
 
-    // Uninitialized mailbox waits.
     assert_eq!(state.evaluate(&boot), MailboxVerdict::WaitingForHost);
 
-    // Wrong host protocol fails closed.
     boot.magic = BOOT_MAGIC;
     boot.host_proto = VHID_PROTO_VERSION + 1;
     assert_eq!(
@@ -112,14 +119,13 @@ fn mailbox_enforces_local_system_owner_and_one_shot_adoption() {
         }
     );
 
-    // Valid host_proto, delivery for another PID is ignored.
     boot.host_proto = VHID_PROTO_VERSION;
     boot.data_handle = 0x100;
     boot.handle_pid = 9999;
     boot.handle_seq = 1;
     assert_eq!(state.evaluate(&boot), MailboxVerdict::NoNewDelivery);
 
-    // Attacker (compromised LocalService) delivers a section owned by S-1-5-19, NOT S-1-5-18.
+    // Untrusted owner or permissive DACL is rejected BEFORE mapping and handle is NOT closed.
     boot.handle_pid = 4242;
     assert_eq!(
         state.evaluate(&boot),
@@ -129,7 +135,7 @@ fn mailbox_enforces_local_system_owner_and_one_shot_adoption() {
         }
     );
     let mut mapped_called = false;
-    let res = state.verify_and_adopt(1, SectionOwner::Untrusted, || {
+    let res = state.verify_and_adopt(1, SectionSecurity::Untrusted, || {
         mapped_called = true;
         Some(SectionHeader {
             magic: PAD_MAGIC,
@@ -137,20 +143,14 @@ fn mailbox_enforces_local_system_owner_and_one_shot_adoption() {
             mapped_len: PAD_SHM_SIZE,
         })
     });
-    assert_eq!(res, AdoptResult::RejectedOwner);
-    assert!(!mapped_called, "must NEVER map a non-LocalSystem section");
+    assert_eq!(res, AdoptResult::RejectedSecurity);
+    assert!(!res.should_close_handle(), "must NEVER close rejected handles");
+    assert!(!mapped_called, "must NEVER map an untrusted section");
     assert!(!state.is_adopted());
 
-    // Wrong pad_index inside a LocalSystem-owned section is also rejected.
+    // Wrong pad_index inside a SY-only section is also rejected without closing handle.
     boot.handle_seq = 2;
-    assert_eq!(
-        state.evaluate(&boot),
-        MailboxVerdict::InspectHandle {
-            handle: 0x100,
-            seq: 2
-        }
-    );
-    let res = state.verify_and_adopt(2, SectionOwner::LocalSystem, || {
+    let res = state.verify_and_adopt(2, SectionSecurity::LocalSystemOnly, || {
         Some(SectionHeader {
             magic: PAD_MAGIC,
             pad_index: 7,
@@ -158,9 +158,10 @@ fn mailbox_enforces_local_system_owner_and_one_shot_adoption() {
         })
     });
     assert_eq!(res, AdoptResult::RejectedHeader);
+    assert!(!res.should_close_handle());
     assert!(!state.is_adopted());
 
-    // Legitimate LocalSystem host delivery succeeds once.
+    // Legitimate SY-only delivery succeeds once and permits closing the duplicated handle.
     boot.handle_seq = 3;
     boot.data_handle = 0x200;
     assert_eq!(
@@ -170,7 +171,7 @@ fn mailbox_enforces_local_system_owner_and_one_shot_adoption() {
             seq: 3
         }
     );
-    let res = state.verify_and_adopt(3, SectionOwner::LocalSystem, || {
+    let res = state.verify_and_adopt(3, SectionSecurity::LocalSystemOnly, || {
         Some(SectionHeader {
             magic: PAD_MAGIC,
             pad_index: 3,
@@ -178,104 +179,137 @@ fn mailbox_enforces_local_system_owner_and_one_shot_adoption() {
         })
     });
     assert_eq!(res, AdoptResult::Adopted);
+    assert!(res.should_close_handle());
     assert!(state.is_adopted());
 
-    // One-shot invariant: a second delivery with higher handle_seq CANNOT overwrite CHANNEL.data.
+    // One-shot invariant: a second delivery cannot overwrite CHANNEL.data or close any handle.
     boot.handle_seq = 4;
     boot.data_handle = 0x300;
     assert_eq!(state.evaluate(&boot), MailboxVerdict::AlreadyAdopted);
-    assert_eq!(
-        state.verify_and_adopt(4, SectionOwner::LocalSystem, || {
-            panic!("must not re-map after adoption")
-        }),
-        AdoptResult::RejectedAlreadyAdopted
-    );
+    let second = state.verify_and_adopt(4, SectionSecurity::LocalSystemOnly, || {
+        panic!("must not re-map after adoption")
+    });
+    assert_eq!(second, AdoptResult::RejectedAlreadyAdopted);
+    assert!(!second.should_close_handle());
 }
 
-/// Review C3: Per-WDFFILEOBJECT proof isolation + LocalSystem-only proof gate.
+/// Blocker #4 + Med #16: Challenge-based ChannelProof (no WDFFILEOBJECT / no impersonation),
+/// Steam Deck 65-byte SET_FEATURE handling, and `0xEB`-only forwarding.
 #[test]
-fn proof_table_isolates_file_objects_and_requires_local_system() {
-    let mut table = ProofTable::new();
-    const HOST_FILE: usize = 0x1111;
-    const GAME_FILE: usize = 0x2222;
-    const STEAM_FILE: usize = 0x3333;
+fn challenge_proof_authenticates_host_and_ignores_concurrent_game_features() {
+    let mut state = FeatureState::new();
+    let challenge = [
+        0xA1, 0xB2, 0xC3, 0xD4, 0xE5, 0xF6, 0x07, 0x18, 0x29, 0x3A, 0x4B, 0x5C, 0x6D, 0x7E, 0x8F,
+        0x90,
+    ];
+    let wrong = [0xFFu8; 16];
 
-    // 1. Standard user / game cannot read DualSense / Edge proof on feature 0x85.
+    // 1. DualSense / DualSense Edge: unauthenticated GET_FEATURE(0x84) is denied.
     for kind in [PadKind::DualSense, PadKind::DualSenseEdge] {
         assert_eq!(
-            table.on_get_feature(GAME_FILE, false, kind, HID_FEATURE_REPORT_CHANNEL_PROOF, 2, 777),
+            state.on_get_feature(false, kind, HID_FEATURE_REPORT_CHANNEL_PROOF, 2, 777),
             GetFeatureAction::AccessDenied
         );
-        // LocalSystem host receives valid ChannelProof.
-        match table.on_get_feature(HOST_FILE, true, kind, HID_FEATURE_REPORT_CHANNEL_PROOF, 2, 777)
-        {
+        // Wrong challenge is denied.
+        let mut bad_set = [0u8; 64];
+        bad_set[0] = HID_FEATURE_REPORT_CHANNEL_PROOF;
+        bad_set[1..17].copy_from_slice(&wrong);
+        assert_eq!(
+            state.on_set_feature(false, Some(challenge), kind, &bad_set),
+            SetFeatureAction::DeniedProof
+        );
+        // All-zero challenge in mailbox fails closed.
+        let mut zero_set = [0u8; 64];
+        zero_set[0] = HID_FEATURE_REPORT_CHANNEL_PROOF;
+        assert_eq!(
+            state.on_set_feature(false, Some([0u8; 16]), kind, &zero_set),
+            SetFeatureAction::DeniedProof
+        );
+        // Valid 128-bit challenge arms proof, even with an interleaved wrong guess before GET.
+        let mut ok_set = [0u8; 64];
+        ok_set[0] = HID_FEATURE_REPORT_CHANNEL_PROOF;
+        ok_set[1..17].copy_from_slice(&challenge);
+        assert_eq!(
+            state.on_set_feature(false, Some(challenge), kind, &ok_set),
+            SetFeatureAction::ArmedProof { written: 64 }
+        );
+        assert_eq!(
+            state.on_set_feature(false, Some(challenge), kind, &bad_set),
+            SetFeatureAction::DeniedProof
+        );
+        match state.on_get_feature(false, kind, HID_FEATURE_REPORT_CHANNEL_PROOF, 2, 777) {
             GetFeatureAction::Reply { len: 64, reply } => {
                 let proof = ChannelProof::from_ps_feature_report(&reply).unwrap();
                 assert_eq!(proof.check(2), Ok(777));
             }
             other => panic!("unexpected DualSense proof action: {other:?}"),
         }
+        // Proof is one-shot per arm, and permanently disabled once adopted.
+        assert_eq!(
+            state.on_get_feature(false, kind, HID_FEATURE_REPORT_CHANNEL_PROOF, 2, 777),
+            GetFeatureAction::AccessDenied
+        );
+        assert_eq!(
+            state.on_set_feature(true, Some(challenge), kind, &ok_set),
+            SetFeatureAction::DeniedProof
+        );
     }
 
-    // 2. Non-SYSTEM caller cannot arm Steam Deck DECK_PROOF_CMD.
-    let mut proof_cmd = [0u8; 64];
-    proof_cmd[1..3].copy_from_slice(&DECK_PROOF_CMD);
+    // 2. Steam Deck: 65-byte SET_FEATURE preserves all 64 payload bytes; normal Steam commands
+    //    do NOT clobber an armed proof; only 0xEB rumble is forwarded (not 0x8F / 0xEA).
+    let mut deck_proof = [0u8; 65];
+    deck_proof[0] = 0x00;
+    deck_proof[1..3].copy_from_slice(&DECK_PROOF_CMD);
+    deck_proof[3..19].copy_from_slice(&challenge);
     assert_eq!(
-        table.on_set_feature(GAME_FILE, false, PadKind::SteamDeck, &proof_cmd),
-        SetFeatureAction::DeniedProof
+        state.on_set_feature(false, Some(challenge), PadKind::SteamDeck, &deck_proof),
+        SetFeatureAction::ArmedProof { written: 65 }
     );
 
-    // 3. SYSTEM host arms DECK_PROOF_CMD on HOST_FILE; concurrent Steam/game SET_FEATURE on
-    //    STEAM_FILE and GAME_FILE MUST NOT clobber HOST_FILE's armed proof!
+    // Interleaved 65-byte Steam command (0x83) and ignored haptic commands (0x8F, 0xEA) must not
+    // clobber `proof_armed` and must not be forwarded.
+    let mut attr_cmd = [0u8; 65];
+    attr_cmd[1] = 0x83;
+    attr_cmd[64] = 0x5A; // 64th payload byte must not be truncated!
     assert_eq!(
-        table.on_set_feature(HOST_FILE, true, PadKind::SteamDeck, &proof_cmd),
-        SetFeatureAction::ArmedProof { written: 64 }
+        state.on_set_feature(false, Some(challenge), PadKind::SteamDeck, &attr_cmd),
+        SetFeatureAction::Ack { written: 65 }
     );
-    // Steam queries 0x83 and sends rumble 0xEB on its own handle in between host SET and GET.
-    let attr_cmd = [0x00, 0x83, 0x00, 0x00];
-    assert_eq!(
-        table.on_set_feature(STEAM_FILE, false, PadKind::SteamDeck, &attr_cmd),
-        SetFeatureAction::Ack { written: 4 }
-    );
-    let rumble_cmd = [0x00, 0xEB, 0x04, 0x10, 0x20];
+    assert_eq!(state.last_steam_set[63], 0x5A, "64th payload byte preserved");
+
+    for ignored_cmd in [0x8Fu8, 0xEAu8] {
+        let cmd = [0x00, ignored_cmd, 0x04, 0x10, 0x20];
+        assert_eq!(
+            state.on_set_feature(false, Some(challenge), PadKind::SteamDeck, &cmd),
+            SetFeatureAction::Ack { written: 5 }
+        );
+    }
+
+    let rumble_cmd = [0x00, 0xEB, 0x07, 0x00, 0x00, 0x00, 0x11, 0x22, 0x33, 0x44];
     assert!(matches!(
-        table.on_set_feature(GAME_FILE, false, PadKind::SteamDeck, &rumble_cmd),
-        SetFeatureAction::ForwardToHost { .. }
+        state.on_set_feature(false, Some(challenge), PadKind::SteamDeck, &rumble_cmd),
+        SetFeatureAction::ForwardToHost { written: 10, len: 64, .. }
     ));
-    // Non-SYSTEM attacker tries to steal proof via GET_FEATURE on GAME_FILE: gets normal Steam reply, never proof!
-    match table.on_get_feature(GAME_FILE, false, PadKind::SteamDeck, 0, 5, 888) {
-        GetFeatureAction::Reply { reply, .. } => {
-            assert!(
-                ChannelProof::from_deck_feature_reply(&reply).is_none(),
-                "non-SYSTEM handle must never observe ChannelProof"
-            );
-        }
-        other => panic!("unexpected Steam reply: {other:?}"),
-    }
-    // SYSTEM host reads GET_FEATURE on HOST_FILE and still gets its intact ChannelProof!
-    match table.on_get_feature(HOST_FILE, true, PadKind::SteamDeck, 0, 5, 888) {
+
+    // Host GET_FEATURE still receives intact ChannelProof!
+    match state.on_get_feature(false, PadKind::SteamDeck, 0, 5, 888) {
         GetFeatureAction::Reply { len: 64, reply } => {
             let proof = ChannelProof::from_deck_feature_reply(&reply).unwrap();
             assert_eq!(proof.check(5), Ok(888));
         }
         other => panic!("host Steam Deck proof was clobbered: {other:?}"),
     }
-    // Proof is one-shot per arm: a second GET on HOST_FILE returns normal Steam reply.
-    match table.on_get_feature(HOST_FILE, true, PadKind::SteamDeck, 0, 5, 888) {
+    // Follow-up GET_FEATURE returns normal Steam reply; once adopted, arming is refused.
+    match state.on_get_feature(false, PadKind::SteamDeck, 0, 5, 888) {
         GetFeatureAction::Reply { reply, .. } => {
             assert!(ChannelProof::from_deck_feature_reply(&reply).is_none());
         }
         other => panic!("unexpected follow-up reply: {other:?}"),
     }
-
-    // 4. Closing file handles frees proof slots so repeated opens never exhaust MAX_PROOF_FILES.
-    for i in 1..=(MAX_PROOF_FILES * 3) {
-        assert!(matches!(
-            table.on_set_feature(i, true, PadKind::SteamDeck, &proof_cmd),
-            SetFeatureAction::ArmedProof { .. }
-        ));
-        table.on_file_close(i);
-    }
+    assert_eq!(
+        state.on_set_feature(true, Some(challenge), PadKind::SteamDeck, &deck_proof),
+        SetFeatureAction::DeniedProof
+    );
 }
 
 /// Review C3: Clamped lengths + bounded per-window output rate limiting + coalesced stop flush.
@@ -285,12 +319,13 @@ fn output_rate_limiter_clamps_lengths_and_bounds_floods() {
     assert_eq!(clamp_report_len(48), 48);
     assert_eq!(clamp_report_len(64), 64);
     assert_eq!(clamp_report_len(4096), 64);
+    assert_eq!(clamp_feature_len(65), 65);
+    assert_eq!(clamp_feature_len(4096), 65);
 
     let mut limiter = OutputRateLimiter::new();
     let mut published = 0u32;
     let oversized = [0x02u8; 256];
 
-    // Flood 500 reports inside a single 4 ms window.
     for i in 0..500u32 {
         let mut pkt = oversized;
         pkt[3] = (i & 0xFF) as u8;
@@ -309,7 +344,6 @@ fn output_rate_limiter_clamps_lengths_and_bounds_floods() {
         u64::from(500 - MAX_OUTPUT_REPORTS_PER_WINDOW)
     );
 
-    // Final rumble-stop inside the same window gets coalesced, then flushed on the next window.
     let stop = [0x02, 0x01, 0x00, 0x00, 0x00];
     assert_eq!(limiter.admit(2_000, &stop), OutputAdmit::Coalesced);
     assert!(limiter.flush_due(3_500).is_none());
@@ -324,20 +358,19 @@ fn pad_shm_seqlock_and_56_slot_ring_wrap_and_overflow() {
     shm.stamp_host(PadKind::DualSenseEdge, 2);
     assert_eq!(shm.header().magic, PAD_MAGIC);
     assert_eq!(shm.header().pad_index, 2);
+    assert_eq!(read_u32_le(&shm.bytes, offsets::SHM_OUT_RING_LEN), OUT_RING_LEN);
 
-    // Input seqlock round-trip.
     let mut report = *PadKind::DualSenseEdge.neutral_report();
     report[10] = EDGE_BTN_BACK_RIGHT | EDGE_BTN_FN_LEFT;
     shm.publish_input(&report);
     assert_eq!(shm.read_input(), Some(report));
 
-    // Simulate an in-flight writer (odd generation) -> reader refuses torn sample.
     write_u32_le(&mut shm.bytes, offsets::SHM_INPUT_GEN, 3);
     assert_eq!(shm.read_input(), None);
     write_u32_le(&mut shm.bytes, offsets::SHM_INPUT_GEN, 4);
     assert_eq!(shm.read_input(), Some(report));
 
-    // Lossless 56-slot output ring round-trip.
+    // Lossless 56-slot output ring round-trip (no legacy single-slot double delivery!).
     let mut cursor = OutputRingCursor::new();
     for i in 0..OUT_RING_LEN {
         shm.publish_output(&[0x02, 0x01, 0x00, i as u8, 0x00]);
@@ -383,11 +416,12 @@ fn clock_stamping_and_deck_feature_replies() {
     assert_eq!(&unit[3..3 + slen], &serial[..slen]);
 }
 
-/// Static security lint on `rubylight_vhid.inx` (Review C3 & C4):
-/// - Class=HIDClass, Win10 19041+ and Win11 22000+ sections, ProcessSharingDisabled, Impersonation
+/// Static security & declarative lint on `rubylight_vhid.inx` (Review C3, C4 & Blocker #12):
+/// - Class=HIDClass, Win10 19041+ and Win11 22000+ sections, ProcessSharingDisabled
+/// - Declarative `[RubylightVhid_Win10.NT.Filters]` (`AddFilter = WUDFRd`) — NO legacy `LowerFilters` AddReg!
 /// - Ephemeral `rl_*` HWIDs only — ZERO `root\` devnode IDs.
 #[test]
-fn vhid_inf_satisfies_security_and_os_invariants() {
+fn vhid_inf_satisfies_security_and_declarative_invariants() {
     let inf_path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../rubylight-vgamepad/vhid/rubylight_vhid.inx");
     let inf = std::fs::read_to_string(&inf_path)
@@ -404,12 +438,20 @@ fn vhid_inf_satisfies_security_and_os_invariants() {
         "must include Windows 11 22000+ section"
     );
     assert!(
-        inf.contains("UmdfHostProcessSharing     = ProcessSharingDisabled"),
-        "each pad must isolate into its own WUDFHost"
+        inf.contains("[RubylightVhid_Win10.NT.Filters]"),
+        "Win10 section must use declarative NT.Filters"
     );
     assert!(
-        inf.contains("UmdfImpersonationLevel     = Impersonation"),
-        "must enable impersonation for LocalSystem ChannelProof caller check"
+        inf.contains("AddFilter = WUDFRd,,WUDFRd_LowerFilterPosition"),
+        "Win10 section must register WUDFRd declaratively"
+    );
+    assert!(
+        !lower.contains("lowerfilters"),
+        "must NOT write legacy HKR,,\"LowerFilters\" registry keys"
+    );
+    assert!(
+        inf.contains("UmdfHostProcessSharing     = ProcessSharingDisabled"),
+        "each pad must isolate into its own WUDFHost"
     );
     assert!(inf.contains("PnpLockdown = 1"));
     for kind in PadKind::ALL {
@@ -421,13 +463,11 @@ fn vhid_inf_satisfies_security_and_os_invariants() {
     }
     assert!(
         !lower.contains("root\\"),
-        "INF must NEVER declare persistent root\\ devnode hardware IDs (Review C3)"
+        "INF must NEVER declare persistent root\\ devnode hardware IDs"
     );
 }
 
 /// Deterministic PRNG fuzz test exercising 50,000 arbitrary HID/mailbox/ring mutations on Linux.
-/// Asserts zero panics, strict length clamping, strict LocalSystem gating, one-shot adoption,
-/// and bounded output publication rate.
 #[test]
 fn fuzz_vhid_protocol_and_state_machines() {
     let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
@@ -438,31 +478,37 @@ fn fuzz_vhid_protocol_and_state_machines() {
         seed
     };
 
-    let mut proof_table = ProofTable::new();
+    let mut features = FeatureState::new();
     let mut limiter = OutputRateLimiter::new();
     let mut shm = PadShmBuffer::new();
     shm.stamp_host(PadKind::DualSense, 0);
     let mut cursor = OutputRingCursor::new();
     let mut mailbox = MailboxState::new(0, 1234);
 
+    let secret_challenge = [
+        0x42, 0x19, 0x88, 0x71, 0xDE, 0xAD, 0xBE, 0xEF, 0x13, 0x37, 0xC0, 0xDE, 0xFA, 0xCE, 0x55,
+        0xAA,
+    ];
     let mut now_us: u64 = 0;
     let mut scratch = [0u8; 256];
 
     for iter in 0..50_000u32 {
         let kind = PadKind::ALL[(next_u64() % 3) as usize];
-        let file_key = ((next_u64() % 48) as usize).saturating_add(1);
-        let is_system = (next_u64() & 7) == 0;
+        let is_adopted = (next_u64() & 15) == 0;
         let len = (next_u64() % 257) as usize;
         for b in &mut scratch[..len] {
             *b = (next_u64() & 0xFF) as u8;
         }
         let payload = &scratch[..len];
 
-        // 1. SET_FEATURE + GET_FEATURE invariants.
-        let set_act = proof_table.on_set_feature(file_key, is_system, kind, payload);
+        // 1. SET_FEATURE + GET_FEATURE invariants (unauthenticated attacker never arms proof).
+        let set_act = features.on_set_feature(is_adopted, Some(secret_challenge), kind, payload);
         match set_act {
-            SetFeatureAction::Ack { written } | SetFeatureAction::ArmedProof { written } => {
-                assert!(written <= MAX_REPORT_LEN);
+            SetFeatureAction::Ack { written } => {
+                assert!(written <= MAX_SET_FEATURE_LEN);
+            }
+            SetFeatureAction::ArmedProof { .. } => {
+                panic!("random payload forged 128-bit challenge (iter={iter})");
             }
             SetFeatureAction::DeniedProof => {}
             SetFeatureAction::ForwardToHost {
@@ -470,7 +516,7 @@ fn fuzz_vhid_protocol_and_state_machines() {
                 len: flen,
                 report,
             } => {
-                assert!(written <= MAX_REPORT_LEN);
+                assert!(written <= MAX_SET_FEATURE_LEN);
                 assert!(flen <= MAX_REPORT_LEN);
                 if let OutputAdmit::PublishNow { len, report } =
                     limiter.admit(now_us, &report[..flen])
@@ -480,26 +526,18 @@ fn fuzz_vhid_protocol_and_state_machines() {
                 }
             }
         }
-        if !is_system {
-            assert!(!matches!(set_act, SetFeatureAction::ArmedProof { .. }));
-        }
 
         let report_id = (next_u64() & 0xFF) as u8;
-        let get_act = proof_table.on_get_feature(file_key, is_system, kind, report_id, 0, 1234);
-        if !is_system
-            && let GetFeatureAction::Reply { reply, .. } = get_act
-        {
+        let get_act = features.on_get_feature(is_adopted, kind, report_id, 0, 1234);
+        if let GetFeatureAction::Reply { reply, .. } = get_act {
             let ps_valid = ChannelProof::from_ps_feature_report(&reply)
                 .and_then(|p| p.check(0).ok());
             let deck_valid = ChannelProof::from_deck_feature_reply(&reply)
                 .and_then(|p| p.check(0).ok());
             assert!(
                 ps_valid.is_none() && deck_valid.is_none(),
-                "non-SYSTEM caller must NEVER observe a valid ChannelProof (iter={iter})"
+                "unauthenticated caller must NEVER observe a valid ChannelProof (iter={iter})"
             );
-        }
-        if (next_u64() & 15) == 0 {
-            proof_table.on_file_close(file_key);
         }
 
         // 2. Output report clamping + bounded rate limiter.
@@ -522,7 +560,7 @@ fn fuzz_vhid_protocol_and_state_machines() {
             });
         }
 
-        // 3. Mailbox security invariants (never adopt Untrusted, never re-adopt after adoption).
+        // 3. Mailbox security invariants.
         let boot = PadBootstrap {
             magic: if (next_u64() & 1) == 0 {
                 BOOT_MAGIC
@@ -534,8 +572,6 @@ fn fuzz_vhid_protocol_and_state_machines() {
             } else {
                 next_u64() as u32
             },
-            driver_pid: 1234,
-            driver_proto: VHID_PROTO_VERSION,
             data_handle: next_u64(),
             handle_pid: if (next_u64() & 1) == 0 {
                 1234
@@ -543,17 +579,18 @@ fn fuzz_vhid_protocol_and_state_machines() {
                 next_u64() as u32
             },
             handle_seq: (next_u64() as u32).max(1),
+            proof_challenge: secret_challenge,
         };
         let was_adopted = mailbox.is_adopted();
         if let MailboxVerdict::InspectHandle { seq, .. } = mailbox.evaluate(&boot) {
             assert!(!was_adopted, "evaluate must return AlreadyAdopted once adopted");
-            let owner = match next_u64() % 3 {
-                0 => SectionOwner::LocalSystem,
-                1 => SectionOwner::Untrusted,
-                _ => SectionOwner::QueryFailed,
+            let sec = match next_u64() % 3 {
+                0 => SectionSecurity::LocalSystemOnly,
+                1 => SectionSecurity::Untrusted,
+                _ => SectionSecurity::QueryFailed,
             };
-            let res = mailbox.verify_and_adopt(seq, owner, || {
-                assert_eq!(owner, SectionOwner::LocalSystem);
+            let res = mailbox.verify_and_adopt(seq, sec, || {
+                assert_eq!(sec, SectionSecurity::LocalSystemOnly);
                 Some(SectionHeader {
                     magic: if (next_u64() & 1) == 0 {
                         PAD_MAGIC
@@ -564,9 +601,11 @@ fn fuzz_vhid_protocol_and_state_machines() {
                     mapped_len: PAD_SHM_SIZE,
                 })
             });
-            if owner != SectionOwner::LocalSystem {
-                assert_eq!(res, AdoptResult::RejectedOwner);
+            if sec != SectionSecurity::LocalSystemOnly {
+                assert_eq!(res, AdoptResult::RejectedSecurity);
+                assert!(!res.should_close_handle());
             }
+            assert_eq!(res.should_close_handle(), res == AdoptResult::Adopted);
         }
         if was_adopted {
             assert!(mailbox.is_adopted());

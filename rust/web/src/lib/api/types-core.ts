@@ -130,6 +130,8 @@ export interface GamepadDriverStatus {
   usbip_available?: boolean;
   /** Whether the user-mode HID driver (`rubylight_vhid`) is registered on the host. */
   native_hid_driver?: boolean;
+  /** Whether the player opted into `rubylight_vhid` (`native_hid_pads = true`). */
+  native_hid_pads?: boolean;
   /** Active controller transport path (`usbip-win2`, `rubylight_vhid`, `vhf`, `vigem`, `xinput`, `linux`, `macos`). */
   controller_path?: string;
 }

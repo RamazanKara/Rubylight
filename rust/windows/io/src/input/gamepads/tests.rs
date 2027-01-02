@@ -1295,8 +1295,20 @@ fn converted_rumble_stops_on_detach_even_when_the_last_pad_leaves() {
     assert!(pads.feedback().is_empty());
 }
 
+fn wait_for_vhid_attach(pads: &mut Gamepads, id: u16) {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
+        pads.finish_attaches().unwrap();
+        if pads.vhid_pads.contains_key(&id) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("timed out waiting for async rubylight_vhid attach on slot {id}");
+}
+
 #[test]
-fn vhid_fake_driver_handles_dualsense_edge_and_steam_deck_without_usbip() {
+fn vhid_fake_driver_handles_dualsense_edge_and_steam_deck_when_opted_in() {
     use butterpollo_session::gamepad_thread::Pads;
     use rubylight_protocol::controller_identity::ControllerIdentity;
     use rubylight_vgamepad_proto::vhid_pad::{
@@ -1307,12 +1319,13 @@ fn vhid_fake_driver_handles_dualsense_edge_and_steam_deck_without_usbip() {
     let fake = vhid_pad::fake::FakeVhidDriver::new();
     let mut pads = scripted_pads();
     pads.profile = 0;
+    pads.policy.native_hid_pads = true;
     pads.available |= 1 << (butterpollo_input_policy::input_policy::VHF_DUALSENSE - 1);
     pads.steam_running = || true;
     pads.vhid_opener = Some(fake.opener());
     pads.vhid_test_usbip_present = Some(false);
 
-    // 1. DualSense Edge (054C:0DF2) attaches through rubylight_vhid with native paddles preserved.
+    // 1. DualSense Edge (054C:0DF2) spawns async attach and retires temporary VHF cleanly.
     pads.apply(&Event::ControllerIdentity(ControllerIdentity {
         controller: 0,
         vendor: 0x054C,
@@ -1326,11 +1339,12 @@ fn vhid_fake_driver_handles_dualsense_edge_and_steam_deck_without_usbip() {
         buttons: 0xFFFF_FFFF,
     })
     .unwrap();
+    wait_for_vhid_attach(&mut pads, 0);
     assert!(pads.plugged());
     assert_eq!(pads.vhid_pads[&0].kind(), PadKind::DualSenseEdge);
-    assert!(pads.active.is_empty(), "should not fall back to VHF");
+    assert!(pads.active.is_empty(), "temporary VHF pad must be retired on swap");
 
-    // Send buttons + Edge R4 (0x01_0000) and L5 (0x08_0000) paddles + motion.
+    // Send buttons + Edge R4 (0x01_0000) and L5 (0x08_0000) paddles + triggers.
     pads.apply(&Event::Controller {
         id: 0,
         active: 1,
@@ -1352,9 +1366,9 @@ fn vhid_fake_driver_handles_dualsense_edge_and_steam_deck_without_usbip() {
     assert_ne!(report[10] & EDGE_BTN_BACK_RIGHT, 0, "Edge R4 paddle preserved");
     assert_ne!(report[10] & EDGE_BTN_FN_LEFT, 0, "Edge L5 Fn preserved");
 
-    // Standard user process cannot read ChannelProof on feature 0x85.
+    // Post-adoption feature 0x84 proof query is permanently refused.
     assert_eq!(
-        ds_ctrl.query_get_feature(0xCAFE, false, HID_FEATURE_REPORT_CHANNEL_PROOF),
+        ds_ctrl.query_get_feature(HID_FEATURE_REPORT_CHANNEL_PROOF),
         GetFeatureAction::AccessDenied
     );
 
@@ -1373,7 +1387,7 @@ fn vhid_fake_driver_handles_dualsense_edge_and_steam_deck_without_usbip() {
     assert!(fb.iter().any(|(id, k, d)| *id == 0 && *k == 0x5502 && d == &[0x11, 0x22, 0x33]));
     assert!(fb.iter().any(|(id, k, d)| *id == 0 && *k == 0x5503 && d[0] == 4 && d[2] == 0x02));
 
-    // 2. Steam Deck (28DE:1205) attaches through rubylight_vhid when usbip-win2 is absent.
+    // 2. Steam Deck (28DE:1205) attaches asynchronously through rubylight_vhid when opted in.
     pads.apply(&Event::ControllerIdentity(ControllerIdentity {
         controller: 1,
         vendor: 0x28DE,
@@ -1387,19 +1401,20 @@ fn vhid_fake_driver_handles_dualsense_edge_and_steam_deck_without_usbip() {
         buttons: 0xFFFF_FFFF,
     })
     .unwrap();
+    wait_for_vhid_attach(&mut pads, 1);
     assert_eq!(pads.vhid_pads[&1].kind(), PadKind::SteamDeck);
     assert_ne!(pads.steam_pads() & (1 << 1), 0);
     assert_eq!(pads.motion_rate_hz(1), VHF_STEAM_MOTION_RATE_HZ);
 
     let deck_ctrl = &fake.opened()[1];
-    // Steam rumble SET_FEATURE 0xEB flows through the ProofTable + rate limiter into feedback.
-    let mut deck_rumble = [0u8; 64];
+    // 65-byte Steam rumble SET_FEATURE 0xEB flows through FeatureState + rate limiter.
+    let mut deck_rumble = [0u8; 65];
     deck_rumble[1..10].copy_from_slice(&[0xEB, 0x07, 0x00, 0x00, 0x00, 0x34, 0x12, 0x78, 0x56]);
-    deck_ctrl.inject_set_feature(0xBEEF, false, &deck_rumble);
+    deck_ctrl.inject_set_feature(&deck_rumble);
     let fb = pads.feedback();
     assert!(fb.iter().any(|(id, k, d)| *id == 1 && *k == 0x010b && d == &[0x34, 0x12, 0x78, 0x56]));
 
-    // 3. Surprise removal of slot 0 cleans up vhid_pads, sends stop-rumble, and falls back on next input.
+    // 3. Surprise removal / WUDFHost exit cleans up vhid_pads, sends stop-rumble, and falls back.
     ds_ctrl.simulate_surprise_removal();
     let stop = pads.feedback();
     assert!(stop.iter().any(|(id, k, d)| *id == 0 && *k == 4 && d == &[0; 8]));
@@ -1415,20 +1430,48 @@ fn vhid_fake_driver_handles_dualsense_edge_and_steam_deck_without_usbip() {
     .unwrap();
     assert!(pads.active.contains_key(&0), "fell back cleanly to VHF after surprise removal");
     pads.active.clear();
+    pads.wait_detach(None);
 }
 
 #[test]
-fn vhid_never_silently_switches_away_from_usbip_win2_when_installed() {
+fn vhid_never_silently_switches_existing_vhf_or_usbip_players() {
     use rubylight_protocol::controller_identity::ControllerIdentity;
 
-    let fake = vhid_pad::fake::FakeVhidDriver::new();
+    // 1. Existing VHF DualSense player without opt-in (`native_hid_pads == false` default)
+    //    stays on VHF even when rubylight_vhid is staged and usbip-win2 is absent.
+    let fake_vhf = vhid_pad::fake::FakeVhidDriver::new();
+    let mut pads_vhf = scripted_pads();
+    pads_vhf.profile = 0;
+    assert!(!pads_vhf.policy.native_hid_pads, "default must not opt in silently");
+    pads_vhf.available |= 1 << (butterpollo_input_policy::input_policy::VHF_DUALSENSE - 1);
+    pads_vhf.steam_running = || true;
+    pads_vhf.vhid_opener = Some(fake_vhf.opener());
+    pads_vhf.vhid_test_usbip_present = Some(false);
+
+    pads_vhf
+        .apply(&Event::Arrival {
+            id: 0,
+            kind: 2,
+            capabilities: 0x37,
+            buttons: 0xFFFF_FFFF,
+        })
+        .unwrap();
+    pads_vhf.finish_attaches().unwrap();
+    assert!(
+        pads_vhf.vhid_pads.is_empty() && fake_vhf.opened().is_empty(),
+        "DualSense must stay on VHF unless native_hid_pads is chosen"
+    );
+    assert!(pads_vhf.active.contains_key(&0), "VHF DualSense plugged as before");
+    pads_vhf.active.clear();
+
+    // 2. Existing usbip-win2 host stays on usbip-win2 even if native_hid_pads is opted in.
+    let fake_usbip = vhid_pad::fake::FakeVhidDriver::new();
     let mut pads = scripted_pads();
     pads.profile = 0;
+    pads.policy.native_hid_pads = true;
     pads.available |= 1 << (butterpollo_input_policy::input_policy::VHF_DUALSENSE - 1);
     pads.steam_running = || true;
-    pads.vhid_opener = Some(fake.opener());
-    // Simulate a host where usbip-win2 IS installed: rubylight_vhid must NOT hijack Steam Deck
-    // or DualSense.
+    pads.vhid_opener = Some(fake_usbip.opener());
     pads.vhid_test_usbip_present = Some(true);
     pads.test_attach_hook = Some(std::sync::Arc::new(|_, _| Ok(())));
 
@@ -1446,20 +1489,21 @@ fn vhid_never_silently_switches_away_from_usbip_win2_when_installed() {
     })
     .unwrap();
     assert!(
-        pads.vhid_pads.is_empty() && fake.opened().is_empty(),
+        pads.vhid_pads.is_empty() && fake_usbip.opened().is_empty(),
         "Steam Deck must stay on usbip-win2 when usbip-win2 is installed"
     );
 
     pads.apply(&Event::Arrival {
         id: 1,
         kind: 2,
-        capabilities: 0x8037, // waveform DualSense
+        capabilities: 0x8037,
         buttons: 0xFFFF_FFFF,
     })
     .unwrap();
     assert!(
-        pads.vhid_pads.is_empty() && fake.opened().is_empty(),
+        pads.vhid_pads.is_empty() && fake_usbip.opened().is_empty(),
         "DualSense must stay on usbip-win2 when usbip-win2 is installed"
     );
     pads.active.clear();
+    pads.wait_detach(None);
 }

@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: MIT
 //
 // UMDF2 `mshidumdf` virtual HID minidriver for Rubylight.
-// Adapted from Microsoft's vhidmini2 UMDF2 sample and Punktfunk `pf-gamepad` (Enrico Bühler,
-// MIT OR Apache-2.0) with Rubylight security hardening (random mailbox suffix, LocalSystem
-// section-owner verification, one-shot adoption, per-WDFFILEOBJECT proof table, LocalSystem
-// proof gate, surprise-removal/suspend teardown, clamped lengths, and bounded output rate).
+// Sealed-channel concepts, DualSense Edge descriptor, and Steam Deck feature replies adapted from
+// Punktfunk (https://git.unom.io/unom/punktfunk, Copyright (c) 2026 unom - Enrico Bühler, MIT OR
+// Apache-2.0) paired with Nonary/libvirtualgamepad DualSense profiles (Chase Payne, MIT) and
+// Rubylight security hardening (read-only random-suffix mailbox, host challenge-response proof,
+// owner+DACL section checks, one-shot adoption, suspend/restart & surprise-removal teardown,
+// clamped lengths, and bounded output rate).
 
 //! Rubylight UMDF2 `mshidumdf` virtual HID minidriver (`rubylight_vhid.dll`).
 
@@ -13,7 +15,6 @@
 #![deny(clippy::all)]
 #![allow(linker_messages)]
 
-mod caller;
 mod channel;
 mod wdf;
 
@@ -23,17 +24,16 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use rubylight_vgamepad_proto::vhid_pad::{
-    DECK_PROOF_CMD, DUALSENSE_NEUTRAL, GetFeatureAction, HID_FEATURE_REPORT_CHANNEL_PROOF,
+    DUALSENSE_NEUTRAL, FeatureState, GetFeatureAction, HID_FEATURE_REPORT_CHANNEL_PROOF,
     MAILBOX_SUFFIX_PROPKEY_GUID, MAILBOX_SUFFIX_PROPKEY_PID, OutputAdmit, OutputRateLimiter,
-    PadKind, ProofTable, REPORT_PERIOD_US, STATUS_NO_PAD_IDENTITY, SetFeatureAction,
+    PadKind, REPORT_PERIOD_US, STATUS_NO_PAD_IDENTITY, SetFeatureAction,
     format_mailbox_name_from_hex, pad_kind_from_hwids, parse_pad_index_location,
     report_valid_for_kind, resolve_hid_string, serve_due, stamp_report_clock,
 };
 use wdk_sys::{
     NTSTATUS, PCUNICODE_STRING, PDRIVER_OBJECT, PWDFDEVICE_INIT, ULONG, WDF_DRIVER_CONFIG,
-    WDF_FILEOBJECT_CONFIG, WDF_IO_QUEUE_CONFIG, WDF_NO_HANDLE, WDF_NO_OBJECT_ATTRIBUTES,
-    WDF_OBJECT_ATTRIBUTES, WDF_PNPPOWER_EVENT_CALLBACKS, WDFDEVICE, WDFDRIVER, WDFFILEOBJECT,
-    WDFQUEUE, WDFQUEUE__, WDFREQUEST, call_unsafe_wdf_function_binding,
+    WDF_IO_QUEUE_CONFIG, WDF_NO_HANDLE, WDF_NO_OBJECT_ATTRIBUTES, WDF_PNPPOWER_EVENT_CALLBACKS,
+    WDFDEVICE, WDFDRIVER, WDFQUEUE, WDFQUEUE__, WDFREQUEST, call_unsafe_wdf_function_binding,
 };
 use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
 use windows::Win32::System::Threading::{
@@ -74,8 +74,9 @@ static PAD_INDEX: AtomicU8 = AtomicU8::new(0);
 static MANUAL_QUEUE: AtomicPtr<WDFQUEUE__> = AtomicPtr::new(core::ptr::null_mut());
 static CHANNEL: ChannelClient = ChannelClient::new();
 static INPUT_REPORT: Mutex<[u8; 64]> = Mutex::new(DUALSENSE_NEUTRAL);
-static PROOF_TABLE: Mutex<ProofTable> = Mutex::new(ProofTable::new());
+static FEATURES: Mutex<FeatureState> = Mutex::new(FeatureState::new());
 static OUTPUT_LIMITER: Mutex<OutputRateLimiter> = Mutex::new(OutputRateLimiter::new());
+static PENDING_OUTPUT: Mutex<Option<(usize, [u8; 64])>> = Mutex::new(None);
 static REPORT_SERIAL: AtomicU32 = AtomicU32::new(1);
 static EPOCH: OnceLock<Instant> = OnceLock::new();
 static TICKER_STOP: AtomicBool = AtomicBool::new(false);
@@ -89,15 +90,45 @@ fn elapsed_us() -> u64 {
     EPOCH.get_or_init(Instant::now).elapsed().as_micros() as u64
 }
 
-fn stop_ticker_and_detach_queue() {
+fn start_ticker() -> NTSTATUS {
+    TICKER_STOP.store(false, Ordering::SeqCst);
+    let mut guard = TICKER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if guard.is_some() {
+        return STATUS_SUCCESS;
+    }
+    match std::thread::Builder::new()
+        .name("rl-vhid-tick".into())
+        .spawn(tick_loop)
+    {
+        Ok(handle) => {
+            *guard = Some(handle);
+            STATUS_SUCCESS
+        }
+        Err(_) => STATUS_INSUFFICIENT_RESOURCES,
+    }
+}
+
+fn stop_ticker() {
     TICKER_STOP.store(true, Ordering::SeqCst);
-    MANUAL_QUEUE.store(core::ptr::null_mut(), Ordering::SeqCst);
     let handle = TICKER
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .take();
     if let Some(handle) = handle {
         let _ = handle.join();
+    }
+}
+
+fn publish_or_latch_output(report: &[u8]) {
+    if !CHANNEL.publish_output(report) && !report.is_empty() {
+        let n = report.len().min(64);
+        let mut buf = [0u8; 64];
+        buf[..n].copy_from_slice(&report[..n]);
+        *PENDING_OUTPUT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((n, buf));
     }
 }
 
@@ -137,11 +168,12 @@ unsafe extern "C" fn evt_driver_device_add(
     // SAFETY: `device_init` is live during `EvtDriverDeviceAdd`.
     unsafe { call_unsafe_wdf_function_binding!(WdfFdoInitSetFilter, device_init) };
 
-    // C3: Hook SelfManagedIoInit, SelfManagedIoSuspend, SelfManagedIoCleanup, AND SurpriseRemoval
-    // so `tick_loop` stops and `MANUAL_QUEUE` is nulled before WDF tears down queues.
+    // Hook Init, Restart, Suspend, Cleanup, and SurpriseRemoval so sleep/resume cleanly pauses
+    // and restarts `tick_loop` + `MANUAL_QUEUE`, while teardown purges and detaches `MANUAL_QUEUE`.
     let mut pnp = WDF_PNPPOWER_EVENT_CALLBACKS {
         Size: size_of::<WDF_PNPPOWER_EVENT_CALLBACKS>() as ULONG,
         EvtDeviceSelfManagedIoInit: Some(evt_self_managed_io_init),
+        EvtDeviceSelfManagedIoRestart: Some(evt_self_managed_io_restart),
         EvtDeviceSelfManagedIoSuspend: Some(evt_self_managed_io_suspend),
         EvtDeviceSelfManagedIoCleanup: Some(evt_self_managed_io_cleanup),
         EvtDeviceSurpriseRemoval: Some(evt_surprise_removal),
@@ -153,32 +185,6 @@ unsafe extern "C" fn evt_driver_device_add(
             WdfDeviceInitSetPnpPowerEventCallbacks,
             device_init,
             &mut pnp
-        )
-    };
-
-    // C3: Track file object lifecycle to clean up per-WDFFILEOBJECT proof slots.
-    let mut file_cfg = WDF_FILEOBJECT_CONFIG {
-        Size: size_of::<WDF_FILEOBJECT_CONFIG>() as ULONG,
-        EvtFileCleanup: Some(evt_file_cleanup),
-        EvtFileClose: Some(evt_file_close),
-        AutoForwardCleanupClose: wdk_sys::_WDF_TRI_STATE::WdfUseDefault,
-        FileObjectClass: wdk_sys::_WDF_FILEOBJECT_CLASS::WdfFileObjectWdfCanUseFsContext2,
-        ..Default::default()
-    };
-    let mut file_attr = WDF_OBJECT_ATTRIBUTES {
-        Size: size_of::<WDF_OBJECT_ATTRIBUTES>() as ULONG,
-        ExecutionLevel: wdk_sys::_WDF_EXECUTION_LEVEL::WdfExecutionLevelInheritFromParent,
-        SynchronizationScope:
-            wdk_sys::_WDF_SYNCHRONIZATION_SCOPE::WdfSynchronizationScopeInheritFromParent,
-        ..Default::default()
-    };
-    // SAFETY: `device_init`, `file_cfg`, and `file_attr` are valid initialized locals.
-    unsafe {
-        call_unsafe_wdf_function_binding!(
-            WdfDeviceInitSetFileObjectConfig,
-            device_init,
-            &mut file_cfg,
-            &mut file_attr
         )
     };
 
@@ -207,7 +213,7 @@ unsafe extern "C" fn evt_driver_device_add(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = *kind.neutral_report();
 
-    // Read pad index from LocationInfo ("RubylightVhidPad:<idx>").
+    // Read pad index from LocationInfo (`DevicePropertyLocationInformation = 10`).
     // SAFETY: `device` is live.
     let location =
         unsafe { wdf::query_registry_property_utf16(device, DEVICE_PROPERTY_LOCATION_INFORMATION) };
@@ -216,8 +222,7 @@ unsafe extern "C" fn evt_driver_device_add(
     };
     PAD_INDEX.store(pad_index, Ordering::Release);
 
-    // C2: Read the random 128-bit mailbox suffix from SwDeviceCreate's custom DEVPROPERTY.
-    // Never fall back to predictable `0..7` names.
+    // Read the random 128-bit mailbox suffix from SwDeviceCreate's custom DEVPROPERTY.
     // SAFETY: `device` is live.
     let suffix = unsafe {
         wdf::query_devprop_utf16(
@@ -283,50 +288,45 @@ unsafe extern "C" fn evt_driver_device_add(
 }
 
 unsafe extern "C" fn evt_self_managed_io_init(_device: WDFDEVICE) -> NTSTATUS {
-    TICKER_STOP.store(false, Ordering::SeqCst);
-    let mut guard = TICKER
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if guard.is_some() {
-        return STATUS_SUCCESS;
+    start_ticker()
+}
+
+unsafe extern "C" fn evt_self_managed_io_restart(_device: WDFDEVICE) -> NTSTATUS {
+    let queue = MANUAL_QUEUE.load(Ordering::Acquire);
+    if !queue.is_null() {
+        // SAFETY: `MANUAL_QUEUE` remains live across suspend/restart until cleanup/removal.
+        unsafe { wdf::start_queue(queue) };
     }
-    match std::thread::Builder::new()
-        .name("rl-vhid-tick".into())
-        .spawn(tick_loop)
-    {
-        Ok(handle) => {
-            *guard = Some(handle);
-            STATUS_SUCCESS
-        }
-        Err(_) => STATUS_INSUFFICIENT_RESOURCES,
-    }
+    start_ticker()
 }
 
 unsafe extern "C" fn evt_self_managed_io_suspend(_device: WDFDEVICE) -> NTSTATUS {
-    stop_ticker_and_detach_queue();
+    stop_ticker();
+    let queue = MANUAL_QUEUE.load(Ordering::Acquire);
+    if !queue.is_null() {
+        // SAFETY: `queue` is live and `tick_loop` has exited; pause without detaching so
+        // `evt_self_managed_io_restart` resumes cleanly after sleep/Modern Standby.
+        unsafe { wdf::stop_queue_sync(queue) };
+    }
     STATUS_SUCCESS
 }
 
 unsafe extern "C" fn evt_self_managed_io_cleanup(_device: WDFDEVICE) {
-    stop_ticker_and_detach_queue();
+    teardown_io();
 }
 
 unsafe extern "C" fn evt_surprise_removal(_device: WDFDEVICE) {
-    stop_ticker_and_detach_queue();
+    teardown_io();
 }
 
-unsafe extern "C" fn evt_file_cleanup(file: WDFFILEOBJECT) {
-    PROOF_TABLE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .on_file_close(file as usize);
-}
-
-unsafe extern "C" fn evt_file_close(file: WDFFILEOBJECT) {
-    PROOF_TABLE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .on_file_close(file as usize);
+fn teardown_io() {
+    stop_ticker();
+    let queue = MANUAL_QUEUE.swap(core::ptr::null_mut(), Ordering::SeqCst);
+    if !queue.is_null() {
+        // SAFETY: `tick_loop` has joined and `MANUAL_QUEUE` is now null, so no further forwards
+        // or retrievals can occur; purge cancels any pended `IOCTL_HID_READ_REPORT` requests.
+        unsafe { wdf::purge_queue_sync(queue) };
+    }
 }
 
 fn tick_loop() {
@@ -357,13 +357,24 @@ fn tick_loop() {
         }
         tick_count = tick_count.wrapping_add(1);
 
+        // Flush any output latched before PadShm adoption once the channel is live.
+        if CHANNEL.is_adopted() {
+            let latched = PENDING_OUTPUT
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take();
+            if let Some((len, buf)) = latched {
+                CHANNEL.publish_output(&buf[..len]);
+            }
+        }
+
         // Flush any rate-limiter coalesced output report at the next window boundary.
         let flushed = OUTPUT_LIMITER
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .flush_due(now_us);
         if let Some((len, buf)) = flushed {
-            CHANNEL.publish_output(&buf[..len]);
+            publish_or_latch_output(&buf[..len]);
         }
 
         // Refresh latched input report under seqlock.
@@ -378,7 +389,7 @@ fn tick_loop() {
         // Complete at most one pended READ_REPORT on the 4 ms hardware cadence.
         let queue = MANUAL_QUEUE.load(Ordering::Acquire);
         if !queue.is_null() && let Some(next) = serve_due(now_us, next_due_us, REPORT_PERIOD_US) {
-            // SAFETY: `MANUAL_QUEUE` stays live until `stop_ticker_and_detach_queue` joins us.
+            // SAFETY: `MANUAL_QUEUE` stays live until `stop_ticker` joins us before teardown.
             if let Some(req) = unsafe { wdf::retrieve_next_request(queue) } {
                 let mut report = *INPUT_REPORT
                     .lock()
@@ -482,9 +493,13 @@ unsafe extern "C" fn evt_io_device_control(
 }
 
 fn on_get_string(request: Request, kind: PadKind) {
-    let string_id = wdf::hid_string_id(&request);
+    let Some(string_id) = wdf::hid_string_id(&request) else {
+        request.complete(STATUS_INVALID_PARAMETER);
+        return;
+    };
     let mut ascii = [0u8; 64];
-    let Some(len) = resolve_hid_string(kind, PAD_INDEX.load(Ordering::Acquire), string_id, &mut ascii)
+    let Some(len) =
+        resolve_hid_string(kind, PAD_INDEX.load(Ordering::Acquire), string_id, &mut ascii)
     else {
         request.complete(STATUS_INVALID_PARAMETER);
         return;
@@ -513,14 +528,13 @@ fn on_output_report(request: Request) {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .admit(elapsed_us(), &bytes[..clamped_len]);
     if let OutputAdmit::PublishNow { len, report } = admit {
-        CHANNEL.publish_output(&report[..len]);
+        publish_or_latch_output(&report[..len]);
     }
-    // C3: Always report the clamped byte count, never an unclamped caller length.
     request.complete_with_info(STATUS_SUCCESS, clamped_len);
 }
 
 fn on_set_feature(request: Request, kind: PadKind) {
-    let (clamped_len, bytes) = match request.read_clamped_input() {
+    let (clamped_len, bytes) = match request.read_clamped_feature_input() {
         Ok(v) => v,
         Err(st) => {
             request.complete(st);
@@ -528,20 +542,17 @@ fn on_set_feature(request: Request, kind: PadKind) {
         }
     };
     let slice = &bytes[..clamped_len];
-    let body = if slice.first() == Some(&0x00) && slice.len() > 1 {
-        &slice[1..]
+    let is_adopted = CHANNEL.is_adopted();
+    let boot_challenge = if is_adopted {
+        None
     } else {
-        slice
+        CHANNEL.read_challenge()
     };
-    // Only invoke impersonation when a Steam Deck proof command is requested.
-    let is_system =
-        kind == PadKind::SteamDeck && body.starts_with(&DECK_PROOF_CMD) && caller::is_local_system(request.raw());
-    let file_key = request.file_object_key();
 
-    let action = PROOF_TABLE
+    let action = FEATURES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .on_set_feature(file_key, is_system, kind, slice);
+        .on_set_feature(is_adopted, boot_challenge, kind, slice);
     match action {
         SetFeatureAction::Ack { written } | SetFeatureAction::ArmedProof { written } => {
             request.complete_with_info(STATUS_SUCCESS, written);
@@ -563,7 +574,7 @@ fn on_set_feature(request: Request, kind: PadKind) {
                 report: pbuf,
             } = admit
             {
-                CHANNEL.publish_output(&pbuf[..plen]);
+                publish_or_latch_output(&pbuf[..plen]);
             }
             request.complete_with_info(STATUS_SUCCESS, written);
         }
@@ -571,26 +582,21 @@ fn on_set_feature(request: Request, kind: PadKind) {
 }
 
 fn on_get_feature(request: Request, kind: PadKind) {
-    let report_id = request
-        .read_input_first_byte()
-        .unwrap_or((request.output_len() & 0xFF) as u8);
-    let file_key = request.file_object_key();
-    let needs_system = (kind.is_dualsense_family() && report_id == HID_FEATURE_REPORT_CHANNEL_PROOF)
-        || kind == PadKind::SteamDeck;
-    let is_system = needs_system && caller::is_local_system(request.raw());
+    let report_id = match request.read_input_first_byte() {
+        Some(id) => id,
+        None if kind == PadKind::SteamDeck => 0,
+        None => {
+            request.complete(STATUS_INVALID_PARAMETER);
+            return;
+        }
+    };
+    let is_adopted = CHANNEL.is_adopted();
     let pad_index = PAD_INDEX.load(Ordering::Acquire);
 
-    let action = PROOF_TABLE
+    let action = FEATURES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .on_get_feature(
-            file_key,
-            is_system,
-            kind,
-            report_id,
-            pad_index,
-            std::process::id(),
-        );
+        .on_get_feature(is_adopted, kind, report_id, pad_index, std::process::id());
     match action {
         GetFeatureAction::Reply { len, reply } => {
             let out_cap = request.output_len();

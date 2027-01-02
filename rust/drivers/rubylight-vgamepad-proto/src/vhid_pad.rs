@@ -2,11 +2,14 @@
 // SPDX-License-Identifier: MIT
 //
 // Wire layouts, DualSense Edge descriptor, Steam Deck feature replies, and sealed-channel
-// handshake adapted from Punktfunk (https://github.com/unom/punktfunk, Copyright (c) Enrico
-// Bühler, MIT OR Apache-2.0) and Rubylight's libvirtualgamepad DualSense port (Chase Payne, MIT).
-// Security hardening (random per-devnode mailbox suffix, LocalSystem section-owner check,
-// one-shot adoption, per-file-object proof table, LocalSystem-only proof replies, clamped
-// lengths, and bounded output rate limiting) added for Rubylight on 2027-01-02.
+// concepts adapted from Punktfunk (https://git.unom.io/unom/punktfunk, Copyright (c) 2026
+// unom - Enrico Bühler, MIT OR Apache-2.0) and Rubylight's Nonary/libvirtualgamepad DualSense
+// port (Copyright (c) 2026 Chase Payne, MIT).
+// Rubylight security hardening (random per-devnode mailbox suffix via DEVPROPERTY, read-only
+// LocalService mailbox, host challenge-response ChannelProof without impersonation/file-object
+// dependencies, LocalSystem owner + SY-only DACL section verification, one-shot adoption,
+// suspend/restart and surprise-removal teardown, clamped lengths, and bounded output rate)
+// added on 2027-01-02.
 
 //! Portable protocol, HID descriptors, and security state machines for `rubylight_vhid`,
 //! Rubylight's user-mode UMDF2 `mshidumdf` virtual HID minidriver.
@@ -20,7 +23,8 @@ use core::mem::{offset_of, size_of};
 
 use crate::profiles::dualsense as ds5_profile;
 
-/// Bootstrap mailbox magic (`"RLBT"` LE). Stamped last by the host after `host_proto`.
+/// Bootstrap mailbox magic (`"RLBT"` LE). Stamped last by the host after `host_proto` and
+/// `proof_challenge`.
 pub const BOOT_MAGIC: u32 = 0x5442_4C52;
 /// Data section magic (`"RLHD"` LE). Stamped by the host after `pad_index` and `device_type`.
 pub const PAD_MAGIC: u32 = 0x4448_4C52;
@@ -45,19 +49,24 @@ pub const MAILBOX_NAME_LEN: usize = MAILBOX_PREFIX.len() + 32;
 /// Exact ASCII character count of the 128-bit hex suffix.
 pub const MAILBOX_SUFFIX_HEX_LEN: usize = 32;
 
-/// Feature report ID used by DualSense and DualSense Edge for [`ChannelProof`].
-/// Already declared in both stock descriptors, so no descriptor modification is needed.
-pub const HID_FEATURE_REPORT_CHANNEL_PROOF: u8 = 0x85;
+/// Feature report ID used by DualSense and DualSense Edge for [`ChannelProof`] challenge-response.
+/// Declared as 63 payload bytes (`0x95, 0x3F`, 64 bytes total with ID) in both stock DualSense
+/// and DualSense Edge descriptors and unused by SDL, Steam, and `libScePad`.
+pub const HID_FEATURE_REPORT_CHANNEL_PROOF: u8 = 0x84;
 
-/// Private two-byte Steam Deck `SET_FEATURE` command that arms [`ChannelProof`] on the
-/// caller's open `WDFFILEOBJECT` (only when the caller is `LocalSystem`).
+/// Private two-byte Steam Deck `SET_FEATURE` command that authenticates [`ChannelProof`] using
+/// the random 128-bit host challenge from the read-only bootstrap mailbox.
 pub const DECK_PROOF_CMD: [u8; 2] = [0xF9, 0x50];
 
 /// USB hardware report cadence for DualSense, DualSense Edge, and Steam Deck (250 Hz = 4 ms).
 pub const REPORT_PERIOD_US: u64 = 4_000;
 
-/// Maximum HID report payload bytes handled by the driver (`WRITE_REPORT` / `SET_FEATURE`).
+/// Maximum HID report payload bytes stored in `PadShm` (`WRITE_REPORT` / `SET_OUTPUT_REPORT`).
 pub const MAX_REPORT_LEN: usize = 64;
+
+/// Maximum bytes read from `SET_FEATURE` (Steam Deck unnumbered feature reports carry a leading
+/// `0x00` report ID plus 64 payload bytes = 65 bytes).
+pub const MAX_SET_FEATURE_LEN: usize = 65;
 
 /// Maximum game-to-host output reports published into the ring per 4 ms window.
 /// Excess writes within the same window are coalesced into one pending slot and flushed at
@@ -68,9 +77,6 @@ pub const MAX_OUTPUT_REPORTS_PER_WINDOW: u32 = 4;
 /// Output rate-limiter window duration in microseconds (matches one 250 Hz report period).
 pub const OUTPUT_WINDOW_US: u64 = REPORT_PERIOD_US;
 
-/// Maximum concurrent `WDFFILEOBJECT` proof slots tracked per device instance.
-pub const MAX_PROOF_FILES: usize = 32;
-
 /// Output-report ring depth inside the single 4096-byte [`PadShm`] page.
 pub const OUT_RING_LEN: u32 = 56;
 pub const OUT_RING_LEN_USIZE: usize = OUT_RING_LEN as usize;
@@ -78,13 +84,12 @@ pub const OUT_RING_LEN_USIZE: usize = OUT_RING_LEN as usize;
 /// Exact byte size of [`PadShm`] (one 4 KiB page).
 pub const PAD_SHM_SIZE: usize = 4096;
 /// Exact byte size of [`PadBootstrap`].
-pub const PAD_BOOTSTRAP_SIZE: usize = 32;
+pub const PAD_BOOTSTRAP_SIZE: usize = 40;
 
 /// NTSTATUS `STATUS_DEVICE_CONFIGURATION_ERROR` returned on unknown HWID.
 pub const STATUS_NO_PAD_IDENTITY: i32 = 0xC000_0182u32 as i32;
 
 /// HID string IDs passed in `IOCTL_HID_GET_STRING` (low 16 bits).
-/// Windows asks with 0x0E/0x0F/0x10; 0/1/2 map to manufacturer/product/serial as well.
 pub const HID_STRING_ID_IMANUFACTURER: u16 = 14;
 pub const HID_STRING_ID_IPRODUCT: u16 = 15;
 pub const HID_STRING_ID_ISERIALNUMBER: u16 = 16;
@@ -152,7 +157,7 @@ impl PadKind {
     pub const fn version(self) -> u16 {
         match self {
             Self::DualSense | Self::DualSenseEdge => 0x0100,
-            Self::SteamDeck => 0x0111,
+            Self::SteamDeck => 0x0300,
         }
     }
 
@@ -163,6 +168,16 @@ impl PadKind {
             Self::DualSense => "rl_dualsense",
             Self::DualSenseEdge => "rl_dualsenseedge",
             Self::SteamDeck => "rl_steamdeck",
+        }
+    }
+
+    /// Stable deterministic `SwDeviceCreate` instance-ID prefix (paired with `_{slot}`) so
+    /// reconnecting a pad reuses the same PnP devnode instead of leaking ghost `SWD\` nodes.
+    pub const fn instance_prefix(self) -> &'static str {
+        match self {
+            Self::DualSense => "DualSense",
+            Self::DualSenseEdge => "DualSenseEdge",
+            Self::SteamDeck => "SteamDeck",
         }
     }
 
@@ -187,7 +202,7 @@ impl PadKind {
         match self {
             Self::DualSense => "DualSense Wireless Controller",
             Self::DualSenseEdge => "DualSense Edge Wireless Controller",
-            Self::SteamDeck => "Steam Deck",
+            Self::SteamDeck => "Steam Deck Controller",
         }
     }
 
@@ -394,7 +409,7 @@ pub fn format_pad_serial(kind: PadKind, index: u8, out: &mut [u8; 16]) -> usize 
 
 /// DualSense Edge (`054C:0DF2`) captured USB report descriptor (389 bytes).
 /// Versus DualSense: output `0x02` is 47->63 bytes, feature `0xF2` is 15->52, and profile
-/// feature slots `0x60..=0x7B` are declared. Feature `0x85` is already present.
+/// feature slots `0x60..=0x7B` are declared. Feature `0x84` (63 payload bytes) is present.
 #[rustfmt::skip]
 pub const DUALSENSE_EDGE_RDESC: [u8; 389] = [
     0x05, 0x01, 0x09, 0x05, 0xA1, 0x01, 0x85, 0x01, 0x09, 0x30, 0x09, 0x31, 0x09, 0x32, 0x09, 0x35,
@@ -581,7 +596,8 @@ pub const fn report_valid_for_kind(kind: PadKind, report: &[u8; 64]) -> bool {
     }
 }
 
-/// Driver proof returned over the device stack (`LocalSystem` callers only).
+/// Driver proof returned over the device stack after the caller proves knowledge of the
+/// random 128-bit `proof_challenge` stored by `LocalSystem` in the read-only `boot` mailbox.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChannelProof {
@@ -624,7 +640,7 @@ impl ChannelProof {
         })
     }
 
-    /// Parse a DualSense/Edge feature `0x85` reply (`[0x85, ChannelProof(16), ...]`).
+    /// Parse a DualSense/Edge feature `0x84` reply (`[0x84, ChannelProof(16), ...]`).
     pub fn from_ps_feature_report(b: &[u8]) -> Option<Self> {
         if b.first() != Some(&HID_FEATURE_REPORT_CHANNEL_PROOF) {
             return None;
@@ -664,17 +680,17 @@ impl ChannelProof {
     }
 }
 
-/// 32-byte per-pad bootstrap mailbox (`Global\rlvhid-boot-<32hex>`, DACL `SY+LS`).
+/// 40-byte per-pad bootstrap mailbox (`Global\rlvhid-boot-<32hex>`, DACL `SY:GA, LS:GR`).
+/// Read-only for `LocalService` (`WUDFHost.exe`); written exclusively by the `LocalSystem` host.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PadBootstrap {
     pub magic: u32,
     pub host_proto: u32,
-    pub driver_pid: u32,
-    pub driver_proto: u32,
     pub data_handle: u64,
     pub handle_pid: u32,
     pub handle_seq: u32,
+    pub proof_challenge: [u8; 16],
 }
 
 /// One 68-byte output-report slot in [`PadShm::out_ring`].
@@ -701,19 +717,16 @@ pub struct PadShm {
     pub magic: u32,
     pub _reserved0: u32,
     pub input: [u8; 64],
-    pub out_seq: u32,
-    pub output: [u8; 64],
     pub device_type: u8,
     pub _pad0: [u8; 3],
     pub driver_proto: u32,
     pub driver_heartbeat: u32,
     pub pad_index: u32,
-    pub out_ring_ver: u32,
     pub ring_head: u32,
     pub out_ring_len: u32,
     pub input_gen: u32,
     pub driver_rev: u32,
-    pub _reserved1: [u8; 80],
+    pub _reserved1: [u8; 152],
     pub out_ring: [OutSlot; OUT_RING_LEN_USIZE],
     pub _reserved2: [u8; 32],
 }
@@ -729,27 +742,23 @@ const _: () = {
     assert!(size_of::<PadBootstrap>() == PAD_BOOTSTRAP_SIZE);
     assert!(offset_of!(PadBootstrap, magic) == 0);
     assert!(offset_of!(PadBootstrap, host_proto) == 4);
-    assert!(offset_of!(PadBootstrap, driver_pid) == 8);
-    assert!(offset_of!(PadBootstrap, driver_proto) == 12);
-    assert!(offset_of!(PadBootstrap, data_handle) == 16);
-    assert!(offset_of!(PadBootstrap, handle_pid) == 24);
-    assert!(offset_of!(PadBootstrap, handle_seq) == 28);
+    assert!(offset_of!(PadBootstrap, data_handle) == 8);
+    assert!(offset_of!(PadBootstrap, handle_pid) == 16);
+    assert!(offset_of!(PadBootstrap, handle_seq) == 20);
+    assert!(offset_of!(PadBootstrap, proof_challenge) == 24);
 
     assert!(size_of::<OutSlot>() == 68);
     assert!(size_of::<PadShm>() == PAD_SHM_SIZE);
     assert!(offset_of!(PadShm, magic) == 0);
     assert!(offset_of!(PadShm, input) == 8);
-    assert!(offset_of!(PadShm, out_seq) == 72);
-    assert!(offset_of!(PadShm, output) == 76);
-    assert!(offset_of!(PadShm, device_type) == 140);
-    assert!(offset_of!(PadShm, driver_proto) == 144);
-    assert!(offset_of!(PadShm, driver_heartbeat) == 148);
-    assert!(offset_of!(PadShm, pad_index) == 152);
-    assert!(offset_of!(PadShm, out_ring_ver) == 156);
-    assert!(offset_of!(PadShm, ring_head) == 160);
-    assert!(offset_of!(PadShm, out_ring_len) == 164);
-    assert!(offset_of!(PadShm, input_gen) == 168);
-    assert!(offset_of!(PadShm, driver_rev) == 172);
+    assert!(offset_of!(PadShm, device_type) == 72);
+    assert!(offset_of!(PadShm, driver_proto) == 76);
+    assert!(offset_of!(PadShm, driver_heartbeat) == 80);
+    assert!(offset_of!(PadShm, pad_index) == 84);
+    assert!(offset_of!(PadShm, ring_head) == 88);
+    assert!(offset_of!(PadShm, out_ring_len) == 92);
+    assert!(offset_of!(PadShm, input_gen) == 96);
+    assert!(offset_of!(PadShm, driver_rev) == 100);
     assert!(offset_of!(PadShm, out_ring) == 256);
 };
 
@@ -760,21 +769,17 @@ pub mod offsets {
 
     pub const BOOT_MAGIC: usize = offset_of!(PadBootstrap, magic);
     pub const BOOT_HOST_PROTO: usize = offset_of!(PadBootstrap, host_proto);
-    pub const BOOT_DRIVER_PID: usize = offset_of!(PadBootstrap, driver_pid);
-    pub const BOOT_DRIVER_PROTO: usize = offset_of!(PadBootstrap, driver_proto);
     pub const BOOT_DATA_HANDLE: usize = offset_of!(PadBootstrap, data_handle);
     pub const BOOT_HANDLE_PID: usize = offset_of!(PadBootstrap, handle_pid);
     pub const BOOT_HANDLE_SEQ: usize = offset_of!(PadBootstrap, handle_seq);
+    pub const BOOT_PROOF_CHALLENGE: usize = offset_of!(PadBootstrap, proof_challenge);
 
     pub const SHM_MAGIC: usize = offset_of!(PadShm, magic);
     pub const SHM_INPUT: usize = offset_of!(PadShm, input);
-    pub const SHM_OUT_SEQ: usize = offset_of!(PadShm, out_seq);
-    pub const SHM_OUTPUT: usize = offset_of!(PadShm, output);
     pub const SHM_DEVICE_TYPE: usize = offset_of!(PadShm, device_type);
     pub const SHM_DRIVER_PROTO: usize = offset_of!(PadShm, driver_proto);
     pub const SHM_DRIVER_HEARTBEAT: usize = offset_of!(PadShm, driver_heartbeat);
     pub const SHM_PAD_INDEX: usize = offset_of!(PadShm, pad_index);
-    pub const SHM_OUT_RING_VER: usize = offset_of!(PadShm, out_ring_ver);
     pub const SHM_RING_HEAD: usize = offset_of!(PadShm, ring_head);
     pub const SHM_OUT_RING_LEN: usize = offset_of!(PadShm, out_ring_len);
     pub const SHM_INPUT_GEN: usize = offset_of!(PadShm, input_gen);
@@ -784,21 +789,23 @@ pub mod offsets {
 }
 
 // ================================================================================================
-// C2 Security State Machine: Random-Suffix Mailbox + LocalSystem Owner Check + One-Shot Adoption
+// C2 Security State Machine: Read-Only Random Mailbox + Owner/DACL Check + One-Shot Adoption
 // ================================================================================================
 
-/// Result of checking the kernel object owner SID on a duplicated section handle BEFORE mapping.
+/// Result of checking BOTH kernel object owner SID AND DACL on a duplicated section handle
+/// BEFORE mapping.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SectionOwner {
-    /// Owner SID verified to be `S-1-5-18` (`NT AUTHORITY\SYSTEM`).
-    LocalSystem,
-    /// Owner SID is NOT `LocalSystem` (e.g. `LocalService` `S-1-5-19` or standard user).
+pub enum SectionSecurity {
+    /// Owner SID is strictly `S-1-5-18` (`NT AUTHORITY\SYSTEM`) AND non-NULL DACL grants access
+    /// exclusively to `S-1-5-18` (no `LocalService`, `Users`, or other ACEs).
+    LocalSystemOnly,
+    /// Owner SID is not `S-1-5-18`, DACL is NULL, or DACL contains any non-SYSTEM ACE.
     Untrusted,
-    /// `GetSecurityInfo` failed or returned no owner SID.
+    /// `GetSecurityInfo` failed or returned malformed descriptor metadata.
     QueryFailed,
 }
 
-/// Header fields verified after mapping a `LocalSystem`-owned section.
+/// Header fields verified after mapping a verified `LocalSystem`-only section.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SectionHeader {
     pub magic: u32,
@@ -811,36 +818,39 @@ pub struct SectionHeader {
 pub enum MailboxVerdict {
     /// Mailbox not initialized yet (`magic != BOOT_MAGIC`).
     WaitingForHost,
-    /// Protocol mismatch: driver wrote `driver_proto`, refuses to publish PID or adopt.
+    /// Protocol mismatch: fail closed and never adopt.
     ProtoMismatch { host_proto: u32 },
     /// Driver is already permanently adopted (one-shot guard); ignore any further deliveries.
     AlreadyAdopted,
     /// Waiting for a new delivery targeted at this PID.
     NoNewDelivery,
-    /// Ready to inspect the handle's kernel-object owner SID before mapping.
+    /// Ready to inspect the handle's owner SID + DACL before mapping.
     InspectHandle { handle: u64, seq: u32 },
 }
 
 /// Verdict of [`MailboxState::verify_and_adopt`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AdoptResult {
-    /// Section verified (`LocalSystem` owner + magic + pad_index + size) and permanently adopted.
+    /// Section verified (`LocalSystemOnly` owner + DACL, magic, pad_index, size) and permanently
+    /// adopted. Caller may now close the duplicated handle (the mapped view keeps the section live).
     Adopted,
-    /// Refused because a section was already adopted (one-shot invariant).
+    /// Refused because a section was already adopted (one-shot invariant). Never close handle.
     RejectedAlreadyAdopted,
-    /// Refused before mapping because the section handle is NOT owned by `LocalSystem`.
-    RejectedOwner,
-    /// Refused because the mapped section header failed validation.
+    /// Refused before mapping because owner/DACL failed `LocalSystemOnly`. Never close handle.
+    RejectedSecurity,
+    /// Refused because the mapped section header failed validation. Never close handle.
     RejectedHeader,
 }
 
+impl AdoptResult {
+    /// Only an adopted duplicated handle may be closed by the driver; untrusted or rejected
+    /// handle numbers may point to unrelated WDF/Win32 handles inside `WUDFHost`.
+    pub const fn should_close_handle(self) -> bool {
+        matches!(self, Self::Adopted)
+    }
+}
+
 /// Pure, `#![forbid(unsafe_code)]` state machine governing `WUDFHost` bootstrap mailbox adoption.
-///
-/// Enforces all three C2 security properties:
-/// 1. Only accepts a mailbox matching the devnode's random 128-bit suffix (enforced on open).
-/// 2. Requires [`SectionOwner::LocalSystem`] before mapping any duplicated handle.
-/// 3. **One-shot adoption**: once [`AdoptResult::Adopted`] succeeds, `adopted` stays `true` for
-///    the entire `WUDFHost` lifetime — no later mailbox write can replace `CHANNEL.data`.
 #[derive(Clone, Copy, Debug)]
 pub struct MailboxState {
     expected_pad_index: u32,
@@ -864,8 +874,6 @@ impl MailboxState {
     }
 
     /// Inspect the current `PadBootstrap` snapshot and decide the next action.
-    /// The caller stamps `driver_proto = VHID_PROTO_VERSION` on `ProtoMismatch` or normal waiting,
-    /// and stamps `driver_pid = my_pid` only when `host_proto == VHID_PROTO_VERSION` and `!adopted`.
     pub fn evaluate(&self, boot: &PadBootstrap) -> MailboxVerdict {
         if self.adopted {
             return MailboxVerdict::AlreadyAdopted;
@@ -892,20 +900,20 @@ impl MailboxState {
     }
 
     /// Complete verification of a candidate duplicated handle from [`MailboxVerdict::InspectHandle`].
-    /// `map_and_read_header` is invoked ONLY if `owner == SectionOwner::LocalSystem`.
+    /// `map_and_read_header` is invoked ONLY if `security == SectionSecurity::LocalSystemOnly`.
     pub fn verify_and_adopt(
         &mut self,
         seq: u32,
-        owner: SectionOwner,
+        security: SectionSecurity,
         map_and_read_header: impl FnOnce() -> Option<SectionHeader>,
     ) -> AdoptResult {
         if self.adopted {
             return AdoptResult::RejectedAlreadyAdopted;
         }
-        // Record `seq` even on refusal so a poisoned handle isn't re-mapped in a tight loop.
+        // Record `seq` even on refusal so a bad delivery is not re-probed in a tight loop.
         self.last_seen_seq = seq;
-        if owner != SectionOwner::LocalSystem {
-            return AdoptResult::RejectedOwner;
+        if security != SectionSecurity::LocalSystemOnly {
+            return AdoptResult::RejectedSecurity;
         }
         let Some(header) = map_and_read_header() else {
             return AdoptResult::RejectedHeader;
@@ -922,19 +930,19 @@ impl MailboxState {
 }
 
 // ================================================================================================
-// C3 Security State Machine: Per-WDFFILEOBJECT Proof Table + LocalSystem-Only Proof Gate
+// Challenge-Based ChannelProof & Feature Handling (No WDFFILEOBJECT / No WdfRequestImpersonate)
 // ================================================================================================
 
 /// Outcome of handling `IOCTL_UMDF_HID_SET_FEATURE`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SetFeatureAction {
-    /// Request acknowledged with clamped byte count `written` (`<= 64`).
+    /// Request acknowledged with clamped byte count `written` (`<= 65`).
     Ack { written: usize },
-    /// Steam Deck proof armed for this `WDFFILEOBJECT` (`LocalSystem` caller verified).
+    /// Proof armed after constant-time verification of the 128-bit host mailbox challenge.
     ArmedProof { written: usize },
-    /// Non-`LocalSystem` caller tried to arm `DECK_PROOF_CMD`; refused without clobbering state.
+    /// Proof attempt rejected (wrong challenge, missing mailbox, or already adopted).
     DeniedProof,
-    /// Steam Deck feedback (`0xEB`/`0x8F`/`0xEA`) to publish to host (subject to rate limiter).
+    /// Steam Deck `0xEB` rumble command to publish to host (subject to rate limiter).
     ForwardToHost {
         written: usize,
         len: usize,
@@ -947,167 +955,163 @@ pub enum SetFeatureAction {
 pub enum GetFeatureAction {
     /// Copy `reply[..len]` into output buffer and complete with `STATUS_SUCCESS`.
     Reply { len: usize, reply: [u8; 64] },
-    /// Caller attempted to read [`ChannelProof`] without `LocalSystem` privileges.
+    /// Proof was not armed (or pad is already adopted).
     AccessDenied,
     /// Unsupported feature report ID.
     NotImplemented,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-struct FileProofSlot {
-    file_key: usize,
-    deck_proof_armed: bool,
+#[inline]
+fn ct_eq_16(a: &[u8], b: &[u8; 16]) -> bool {
+    if a.len() != 16 {
+        return false;
+    }
+    let mut diff = 0u8;
+    let mut i = 0;
+    while i < 16 {
+        diff |= a[i] ^ b[i];
+        i += 1;
+    }
+    diff == 0
 }
 
-/// Bounded per-`WDFFILEOBJECT` proof table and normal Steam Deck `SET_FEATURE` latch.
+#[inline]
+fn is_nonzero_16(b: &[u8; 16]) -> bool {
+    let mut acc = 0u8;
+    let mut i = 0;
+    while i < 16 {
+        acc |= b[i];
+        i += 1;
+    }
+    acc != 0
+}
+
+/// Feature-report handler and challenge-authenticated [`ChannelProof`] latch.
 ///
-/// Guarantees:
-/// - Concurrent non-SYSTEM Steam/game `SET_FEATURE` calls NEVER clobber a SYSTEM host's armed
-///   `DECK_PROOF_CMD` exchange on its own `WDFFILEOBJECT`.
-/// - Non-`LocalSystem` callers NEVER receive [`ChannelProof`] (neither `0x85` nor `DECK_PROOF_CMD`).
-/// - File-close cleanup removes closed keys so handles cannot accumulate across opens/closes.
+/// Works identically even when `mshidumdf` strips `WDFFILEOBJECT` or runs without impersonation:
+/// - Only the `LocalSystem` host knows the random 128-bit `proof_challenge` in the read-only
+///   `boot` mailbox (`D:P(A;;GA;;;SY)(A;;GR;;;LS)`).
+/// - Standard-user games / Steam cannot read `boot`, cannot forge the challenge, and normal
+///   Steam `SET_FEATURE` commands (`0x83`/`0xAE`/`0xEB`) NEVER clear `proof_armed`.
+/// - Once `PadShm` is adopted (`is_adopted == true`), proof arming and replies are permanently
+///   disabled for the remainder of the pad's lifetime.
 #[derive(Clone, Copy, Debug)]
-pub struct ProofTable {
-    slots: [FileProofSlot; MAX_PROOF_FILES],
+pub struct FeatureState {
+    proof_armed: bool,
     last_steam_set: [u8; 64],
 }
 
-impl Default for ProofTable {
+impl Default for FeatureState {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl ProofTable {
+impl FeatureState {
     pub const fn new() -> Self {
         Self {
-            slots: [FileProofSlot {
-                file_key: 0,
-                deck_proof_armed: false,
-            }; MAX_PROOF_FILES],
+            proof_armed: false,
             last_steam_set: [0; 64],
         }
     }
 
-    /// Release any proof state tied to a closing `WDFFILEOBJECT`.
-    pub fn on_file_close(&mut self, file_key: usize) {
-        if file_key == 0 {
-            return;
-        }
-        for slot in &mut self.slots {
-            if slot.file_key == file_key {
-                slot.file_key = 0;
-                slot.deck_proof_armed = false;
-            }
-        }
-    }
-
-    fn arm_file(&mut self, file_key: usize) -> bool {
-        if file_key == 0 {
+    fn verify_challenge(
+        is_adopted: bool,
+        boot_challenge: Option<[u8; 16]>,
+        submitted: &[u8],
+    ) -> bool {
+        if is_adopted {
             return false;
         }
-        if let Some(existing) = self.slots.iter_mut().find(|s| s.file_key == file_key) {
-            existing.deck_proof_armed = true;
-            return true;
-        }
-        if let Some(free) = self.slots.iter_mut().find(|s| s.file_key == 0) {
-            free.file_key = file_key;
-            free.deck_proof_armed = true;
-            return true;
-        }
-        false
-    }
-
-    fn clear_file_arm(&mut self, file_key: usize) {
-        if file_key == 0 {
-            return;
-        }
-        if let Some(slot) = self.slots.iter_mut().find(|s| s.file_key == file_key) {
-            slot.deck_proof_armed = false;
-        }
-    }
-
-    fn take_file_arm(&mut self, file_key: usize) -> bool {
-        if file_key == 0 {
+        let Some(expected) = boot_challenge else {
             return false;
-        }
-        if let Some(slot) = self.slots.iter_mut().find(|s| s.file_key == file_key) {
-            let was = slot.deck_proof_armed;
-            slot.deck_proof_armed = false;
-            return was;
-        }
-        false
+        };
+        is_nonzero_16(&expected) && ct_eq_16(submitted, &expected)
     }
 
-    /// Process a `SET_FEATURE` payload (clamped to [`MAX_REPORT_LEN`]).
+    /// Process a `SET_FEATURE` payload (up to 65 bytes for Steam Deck unnumbered reports,
+    /// 64 bytes for numbered DualSense/Edge reports).
     pub fn on_set_feature(
         &mut self,
-        file_key: usize,
-        caller_is_local_system: bool,
+        is_adopted: bool,
+        boot_challenge: Option<[u8; 16]>,
         kind: PadKind,
         raw_bytes: &[u8],
     ) -> SetFeatureAction {
-        let clamped_len = clamp_report_len(raw_bytes.len());
-        let bytes = &raw_bytes[..clamped_len];
         if kind != PadKind::SteamDeck {
-            // DualSense / Edge SET_FEATURE calls are fire-and-forget acknowledgements.
+            let clamped_len = clamp_report_len(raw_bytes.len());
+            let bytes = &raw_bytes[..clamped_len];
+            if bytes.first() == Some(&HID_FEATURE_REPORT_CHANNEL_PROOF) {
+                let submitted = bytes.get(1..17).unwrap_or(&[]);
+                if Self::verify_challenge(is_adopted, boot_challenge, submitted) {
+                    self.proof_armed = true;
+                    return SetFeatureAction::ArmedProof {
+                        written: clamped_len,
+                    };
+                }
+                return SetFeatureAction::DeniedProof;
+            }
             return SetFeatureAction::Ack {
                 written: clamped_len,
             };
         }
-        let body: &[u8] = if bytes.first() == Some(&0x00) && bytes.len() > 1 {
-            &bytes[1..]
+
+        // Steam Deck unnumbered 64-byte feature: Windows HidD_SetFeature prepends a 0x00 report ID
+        // (total 65 bytes). Strip leading 0x00 BEFORE clamping the 64-byte Steam payload.
+        let raw = &raw_bytes[..clamp_feature_len(raw_bytes.len())];
+        let (stripped, body_raw) = if raw.first() == Some(&0x00) && raw.len() > 1 {
+            (true, &raw[1..])
         } else {
-            bytes
+            (false, raw)
         };
+        let body_len = clamp_report_len(body_raw.len());
+        let body = &body_raw[..body_len];
+        let written = body_len + usize::from(stripped);
+
         if body.starts_with(&DECK_PROOF_CMD) {
-            if !caller_is_local_system {
-                return SetFeatureAction::DeniedProof;
+            let submitted = body.get(2..18).unwrap_or(&[]);
+            if Self::verify_challenge(is_adopted, boot_challenge, submitted) {
+                self.proof_armed = true;
+                return SetFeatureAction::ArmedProof { written };
             }
-            if !self.arm_file(file_key) {
-                return SetFeatureAction::DeniedProof;
-            }
-            return SetFeatureAction::ArmedProof {
-                written: clamped_len,
-            };
+            return SetFeatureAction::DeniedProof;
         }
 
-        // Normal Steam Deck command: clear ONLY this file's arm bit, never another handle's.
-        self.clear_file_arm(file_key);
+        // Normal Steam Deck command: NEVER clobber `self.proof_armed`.
         self.last_steam_set.fill(0);
-        let n = body.len().min(64);
-        self.last_steam_set[..n].copy_from_slice(&body[..n]);
+        self.last_steam_set[..body_len].copy_from_slice(body);
 
-        if matches!(body.first(), Some(0xEB | 0x8F | 0xEA)) {
+        // Forward ONLY `0xEB` rumble so unhandled `0x8F`/`0xEA` pulses cannot starve rumble-stop.
+        if body.first() == Some(&0xEB) {
             let mut report = [0u8; 64];
-            let copy_len = body.len().min(63);
+            let copy_len = body_len.min(63);
             report[1..1 + copy_len].copy_from_slice(&body[..copy_len]);
             return SetFeatureAction::ForwardToHost {
-                written: clamped_len,
+                written,
                 len: 64,
                 report,
             };
         }
 
-        SetFeatureAction::Ack {
-            written: clamped_len,
-        }
+        SetFeatureAction::Ack { written }
     }
 
     /// Process a `GET_FEATURE` request.
     pub fn on_get_feature(
         &mut self,
-        file_key: usize,
-        caller_is_local_system: bool,
+        is_adopted: bool,
         kind: PadKind,
         report_id: u8,
         pad_index: u8,
         wudf_pid: u32,
     ) -> GetFeatureAction {
+        if is_adopted {
+            self.proof_armed = false;
+        }
         match kind {
             PadKind::DualSense | PadKind::DualSenseEdge => match report_id {
                 HID_FEATURE_REPORT_CHANNEL_PROOF => {
-                    if !caller_is_local_system {
+                    if !core::mem::replace(&mut self.proof_armed, false) {
                         return GetFeatureAction::AccessDenied;
                     }
                     let proof = ChannelProof::new(u32::from(pad_index), wudf_pid);
@@ -1141,10 +1145,7 @@ impl ProofTable {
                 _ => GetFeatureAction::NotImplemented,
             },
             PadKind::SteamDeck => {
-                if self.take_file_arm(file_key) {
-                    if !caller_is_local_system {
-                        return GetFeatureAction::AccessDenied;
-                    }
+                if core::mem::replace(&mut self.proof_armed, false) {
                     let proof = ChannelProof::new(u32::from(pad_index), wudf_pid);
                     let mut reply = [0u8; 64];
                     reply[..2].copy_from_slice(&DECK_PROOF_CMD);
@@ -1175,6 +1176,17 @@ pub const fn clamp_report_len(len: usize) -> usize {
     }
 }
 
+/// Clamp a `SET_FEATURE` buffer length to [`MAX_SET_FEATURE_LEN`] (65 bytes for unnumbered
+/// 64-byte Steam Deck feature reports with leading `0x00` report ID).
+#[inline]
+pub const fn clamp_feature_len(len: usize) -> usize {
+    if len > MAX_SET_FEATURE_LEN {
+        MAX_SET_FEATURE_LEN
+    } else {
+        len
+    }
+}
+
 /// Decision returned by [`OutputRateLimiter::admit`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutputAdmit {
@@ -1187,10 +1199,6 @@ pub enum OutputAdmit {
 }
 
 /// Bounded per-window rate limiter & coalescer for game-to-host output/feedback reports.
-///
-/// Prevents a tight-loop game from flooding `PadShm::out_ring` or starving the host control
-/// channel while guaranteeing that the latest coalesced state (such as a final rumble stop)
-/// is flushed on the very next window boundary.
 #[derive(Clone, Copy, Debug)]
 pub struct OutputRateLimiter {
     window_start_us: u64,
@@ -1263,15 +1271,11 @@ impl OutputRateLimiter {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct OutputRingCursor {
     tail: u32,
-    legacy_seq: u32,
 }
 
 impl OutputRingCursor {
     pub const fn new() -> Self {
-        Self {
-            tail: 0,
-            legacy_seq: 0,
-        }
+        Self { tail: 0 }
     }
 
     /// Drain pending reports from a 4096-byte `PadShm` image (pure safe slice view for tests
@@ -1284,12 +1288,6 @@ impl OutputRingCursor {
         let head = read_u32_le(shm, offsets::SHM_RING_HEAD);
         let ring_len = read_u32_le(shm, offsets::SHM_OUT_RING_LEN);
         if ring_len == 0 || ring_len > OUT_RING_LEN {
-            // Fallback to legacy latest-output slot when no ring has been written yet.
-            let seq = read_u32_le(shm, offsets::SHM_OUT_SEQ);
-            if seq != self.legacy_seq {
-                self.legacy_seq = seq;
-                on_report(&shm[offsets::SHM_OUTPUT..offsets::SHM_OUTPUT + 64]);
-            }
             return false;
         }
 
@@ -1311,7 +1309,6 @@ impl OutputRingCursor {
             }
             self.tail = self.tail.wrapping_add(1);
         }
-        self.legacy_seq = read_u32_le(shm, offsets::SHM_OUT_SEQ);
         overflow
     }
 }
@@ -1345,7 +1342,7 @@ impl PadShmBuffer {
             .copy_from_slice(kind.neutral_report());
         self.bytes[offsets::SHM_DEVICE_TYPE] = kind.devtype();
         write_u32_le(&mut self.bytes, offsets::SHM_PAD_INDEX, u32::from(pad_index));
-        write_u32_le(&mut self.bytes, offsets::SHM_OUT_RING_VER, 2);
+        write_u32_le(&mut self.bytes, offsets::SHM_OUT_RING_LEN, OUT_RING_LEN);
         write_u32_le(&mut self.bytes, offsets::SHM_MAGIC, PAD_MAGIC);
     }
 
@@ -1370,31 +1367,23 @@ impl PadShmBuffer {
         (g1 == g2).then_some(out)
     }
 
-    /// Driver-side output publication into both legacy slot and 56-slot lossless ring.
+    /// Driver-side output publication into the 56-slot lossless ring.
     pub fn publish_output(&mut self, report: &[u8]) {
         let len = clamp_report_len(report.len());
         if len == 0 {
             return;
         }
-        self.bytes[offsets::SHM_OUTPUT..offsets::SHM_OUTPUT + 64].fill(0);
-        self.bytes[offsets::SHM_OUTPUT..offsets::SHM_OUTPUT + len].copy_from_slice(&report[..len]);
-        let out_seq = read_u32_le(&self.bytes, offsets::SHM_OUT_SEQ).wrapping_add(1);
-        write_u32_le(&mut self.bytes, offsets::SHM_OUT_SEQ, out_seq);
-
-        if read_u32_le(&self.bytes, offsets::SHM_OUT_RING_VER) >= 2 {
-            let head = read_u32_le(&self.bytes, offsets::SHM_RING_HEAD);
-            let slot_idx = (head % OUT_RING_LEN) as usize;
-            let off = offsets::SHM_OUT_RING + slot_idx * offsets::OUT_SLOT_SIZE;
-            write_u32_le(&mut self.bytes, off, len as u32);
-            self.bytes[off + 4..off + 4 + 64].fill(0);
-            self.bytes[off + 4..off + 4 + len].copy_from_slice(&report[..len]);
-            write_u32_le(&mut self.bytes, offsets::SHM_OUT_RING_LEN, OUT_RING_LEN);
-            write_u32_le(
-                &mut self.bytes,
-                offsets::SHM_RING_HEAD,
-                head.wrapping_add(1),
-            );
-        }
+        let head = read_u32_le(&self.bytes, offsets::SHM_RING_HEAD);
+        let slot_idx = (head % OUT_RING_LEN) as usize;
+        let off = offsets::SHM_OUT_RING + slot_idx * offsets::OUT_SLOT_SIZE;
+        write_u32_le(&mut self.bytes, off, len as u32);
+        self.bytes[off + 4..off + 4 + 64].fill(0);
+        self.bytes[off + 4..off + 4 + len].copy_from_slice(&report[..len]);
+        write_u32_le(
+            &mut self.bytes,
+            offsets::SHM_RING_HEAD,
+            head.wrapping_add(1),
+        );
     }
 
     /// Driver-side health stamp (`driver_proto`, `driver_rev`, `driver_heartbeat`).

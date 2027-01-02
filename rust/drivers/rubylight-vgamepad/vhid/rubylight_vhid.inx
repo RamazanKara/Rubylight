@@ -3,7 +3,6 @@
 ;
 ; Rubylight UMDF2 HID minidriver INF for ephemeral SwDeviceCreate controllers:
 ; DualSense (054C:0CE6), DualSense Edge (054C:0DF2), and Steam Deck (28DE:1205).
-; Adapted from Microsoft's vhidmini2 UMDF2 sample and Punktfunk pf_gamepad.inx (MIT).
 ; Never declares persistent root-enumerated hardware IDs.
 
 [Version]
@@ -18,7 +17,8 @@ PnpLockdown = 1
 [Manufacturer]
 %ManufacturerName% = Rubylight,NT$ARCH$.10.0...19041,NT$ARCH$.10.0...22000
 
-; Windows 10 (19041+): installs mshidumdf and WUDFRd lower filter directly.
+; Windows 10 (19041+): delegates mshidumdf to inbox MsHidUmdf.inf and adds WUDFRd lower filter
+; declaratively (predates Win11 WUDFRD_LowerFilter sections).
 [Rubylight.NT$ARCH$.10.0...19041]
 %DualSenseDesc%     = RubylightVhid_Win10, rl_dualsense
 %DualSenseEdgeDesc% = RubylightVhid_Win10, rl_dualsenseedge
@@ -33,17 +33,21 @@ PnpLockdown = 1
 ; ================= Windows 10 19041+ ========================
 
 [RubylightVhid_Win10.NT]
+Include   = MsHidUmdf.inf
+Needs     = MsHidUmdf.NT
 CopyFiles = UMDriverCopy
 
 [RubylightVhid_Win10.NT.HW]
-AddReg = RubylightVhid_Win10_HW.AddReg
-
-[RubylightVhid_Win10_HW.AddReg]
-HKR,,"LowerFilters",0x00010008,"WUDFRd"
+Include = MsHidUmdf.inf
+Needs   = MsHidUmdf.NT.HW
 
 [RubylightVhid_Win10.NT.Services]
-AddService = mshidumdf,0x000001fa,mshidumdf_ServiceInstall
+Include    = MsHidUmdf.inf
+Needs      = MsHidUmdf.NT.Services
 AddService = WUDFRd,0x000001f8,WUDFRD_ServiceInstall
+
+[RubylightVhid_Win10.NT.Filters]
+AddFilter = WUDFRd,,WUDFRd_LowerFilterPosition
 
 [RubylightVhid_Win10.NT.Wdf]
 UmdfService                = rubylight_vhid,rubylight_vhid_Install
@@ -52,15 +56,10 @@ UmdfKernelModeClientPolicy = AllowKernelModeClients
 UmdfFileObjectPolicy       = AllowNullAndUnknownFileObjects
 UmdfMethodNeitherAction    = Copy
 UmdfFsContextUsePolicy     = CanUseFsContext2
-UmdfImpersonationLevel     = Impersonation
 UmdfHostProcessSharing     = ProcessSharingDisabled
 
-[mshidumdf_ServiceInstall]
-DisplayName   = %MsHidUmdfDisplayName%
-ServiceType   = 1
-StartType     = 3
-ErrorControl  = 1
-ServiceBinary = %12%\mshidumdf.sys
+[WUDFRd_LowerFilterPosition]
+FilterPosition = Lower
 
 [WUDFRD_ServiceInstall]
 DisplayName   = %WudfRdDisplayName%
@@ -95,7 +94,6 @@ UmdfKernelModeClientPolicy = AllowKernelModeClients
 UmdfFileObjectPolicy       = AllowNullAndUnknownFileObjects
 UmdfMethodNeitherAction    = Copy
 UmdfFsContextUsePolicy     = CanUseFsContext2
-UmdfImpersonationLevel     = Impersonation
 UmdfHostProcessSharing     = ProcessSharingDisabled
 
 ; ================= Shared ========================
@@ -118,11 +116,10 @@ DefaultDestDir = 13
 rubylight_vhid.dll = 1,,
 
 [Strings]
-ProviderName         = "Rubylight"
-ManufacturerName     = "Rubylight"
-DualSenseDesc        = "Rubylight Virtual DualSense"
-DualSenseEdgeDesc    = "Rubylight Virtual DualSense Edge"
-SteamDeckDesc        = "Rubylight Virtual Steam Deck Controller"
-DiskName             = "Rubylight Virtual HID Controller Driver Installation Disk"
-MsHidUmdfDisplayName = "Pass-through HID to UMDF Driver"
-WudfRdDisplayName    = "Windows Driver Foundation - User-mode Driver Framework Reflector"
+ProviderName      = "Rubylight"
+ManufacturerName  = "Rubylight"
+DualSenseDesc     = "Rubylight Virtual DualSense"
+DualSenseEdgeDesc = "Rubylight Virtual DualSense Edge"
+SteamDeckDesc     = "Rubylight Virtual Steam Deck Controller"
+DiskName          = "Rubylight Virtual HID Controller Driver Installation Disk"
+WudfRdDisplayName = "Windows Driver Foundation - User-mode Driver Framework Reflector"

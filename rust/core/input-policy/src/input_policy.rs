@@ -322,6 +322,10 @@ pub struct Policy {
     pub steam_app: bool,
     /// Automatic picks no pad that brings a mouse of its own ([`Policy::leave_out_mice`]).
     pub mice_left_out: bool,
+    /// Opt-in to Rubylight's user-mode HID minidriver (`rubylight_vhid`) for DualSense,
+    /// DualSense Edge, and Steam Deck when `usbip-win2` is not installed. Defaults to `false`
+    /// so existing VHF DualSense and `usbip-win2` players never switch silently.
+    pub native_hid_pads: bool,
 }
 impl Policy {
     pub fn resolve(config: &Config) -> Result<Self> {
@@ -407,6 +411,7 @@ impl Policy {
             xinput_instead: false,
             steam_app: false,
             mice_left_out: false,
+            native_hid_pads: config.boolean("native_hid_pads", false),
         })
     }
     /// For a PC that goes down once a mouse is removed
@@ -479,7 +484,10 @@ impl Policy {
     /// Whether retained virtual gamepads opened under `self` can update to `other`
     /// in place without tearing down USB/IP or VHF device handles.
     pub fn same_pad_hardware(&self, other: &Self) -> bool {
-        self.controller && other.controller && self.steam_deck == other.steam_deck
+        self.controller
+            && other.controller
+            && self.steam_deck == other.steam_deck
+            && self.native_hid_pads == other.native_hid_pads
     }
     /// The pad controller `kind` with `capabilities` gets from the driver's `available`
     /// profiles, `configured` naming one or 0 for Automatic. `steam_running`: whether Steam was

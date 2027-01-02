@@ -287,7 +287,9 @@ impl Gamepads {
             }
         }
         for id in dead_vhid {
-            self.vhid_pads.remove(&id);
+            if let Some(pad) = self.vhid_pads.remove(&id) {
+                self.detach_usb_pad(LOST_PAD, pad);
+            }
             self.vhid_failed.insert(id);
             self.reconciled = None;
             reports.push((id, 4, vec![0; 8]));

@@ -73,6 +73,7 @@ use touch_pen::{inject_pointer, refresh_due};
 pub use unseen_pads::xbox_driver_missing;
 pub use usbip_pad::UsbipDriver;
 pub use usbip_pad::invalidate_usbip_cache;
+pub use usbip_pad::usbip_available_cached as usbip_available;
 pub use vhid_pad::driver_present as vhid_driver_present;
 pub(crate) use usbip_pad::usbip_exe;
 pub(crate) use virtual_hid::recover_mouse_keys;

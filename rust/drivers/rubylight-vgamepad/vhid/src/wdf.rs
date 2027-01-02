@@ -1,12 +1,14 @@
 // Copyright (c) 2027 RamazanKara (https://github.com/RamazanKara/Rubylight)
 // SPDX-License-Identifier: MIT
 
-//! Safe wrappers around UMDF2 `WDFREQUEST`, `WDFDEVICE` property queries, and HID IOCTL codes.
+//! Safe wrappers around UMDF2 `WDFREQUEST`, `WDFQUEUE`, `WDFDEVICE` properties, and HID IOCTLs.
 
 use core::mem::size_of;
 
 use rubylight_vgamepad_proto::guid_fields;
-use rubylight_vgamepad_proto::vhid_pad::clamp_report_len;
+use rubylight_vgamepad_proto::vhid_pad::{
+    MAX_REPORT_LEN, MAX_SET_FEATURE_LEN, clamp_feature_len, clamp_report_len,
+};
 pub use rubylight_vgamepad_proto::vhid_pad::{
     IOCTL_HID_GET_DEVICE_ATTRIBUTES, IOCTL_HID_GET_DEVICE_DESCRIPTOR,
     IOCTL_HID_GET_REPORT_DESCRIPTOR, IOCTL_HID_GET_STRING, IOCTL_HID_READ_REPORT,
@@ -21,9 +23,10 @@ use wdk_sys::{
 
 use crate::{STATUS_BUFFER_TOO_SMALL, nt_success};
 
-/// `DEVICE_REGISTRY_PROPERTY` values (`wdm.h`).
+/// `DEVICE_REGISTRY_PROPERTY` values (`wdm.h`):
+/// `DevicePropertyHardwareID = 1`, `DevicePropertyLocationInformation = 10`.
 pub const DEVICE_PROPERTY_HARDWARE_ID: i32 = 1;
-pub const DEVICE_PROPERTY_LOCATION_INFORMATION: i32 = 13;
+pub const DEVICE_PROPERTY_LOCATION_INFORMATION: i32 = 10;
 
 /// Ownership token around a live `WDFREQUEST` guaranteeing single completion.
 pub struct Request {
@@ -44,17 +47,9 @@ impl Request {
         self.raw
     }
 
-    /// Output buffer length parameter (for UMDF HID IOCTLs this carries the report ID on
-    /// `SET_OUTPUT_REPORT` / `WRITE_REPORT` and the string ID on `IOCTL_HID_GET_STRING`).
+    /// Output buffer byte length reported by WDF.
     pub fn output_len(&self) -> usize {
         self.output_len
-    }
-
-    /// Opaque per-handle key derived from the request's `WDFFILEOBJECT`.
-    pub fn file_object_key(&self) -> usize {
-        // SAFETY: `self.raw` is a live callback request.
-        let file = unsafe { call_unsafe_wdf_function_binding!(WdfRequestGetFileObject, self.raw) };
-        file as usize
     }
 
     /// Complete the request with `status` and zero information bytes.
@@ -89,9 +84,8 @@ impl Request {
         }
     }
 
-    /// Copy up to 64 clamped input bytes into a stack buffer.
-    /// Returns `(clamped_len, buf)` — never reports an unclamped caller length.
-    pub fn read_clamped_input(&self) -> Result<(usize, [u8; 64]), NTSTATUS> {
+    /// Copy up to 64 clamped input bytes into a stack buffer (`WRITE_REPORT` / `SET_OUTPUT_REPORT`).
+    pub fn read_clamped_input(&self) -> Result<(usize, [u8; MAX_REPORT_LEN]), NTSTATUS> {
         let mut mem: WDFMEMORY = core::ptr::null_mut();
         // SAFETY: `self.raw` is live; `mem` receives the input WDFMEMORY handle.
         let st = unsafe {
@@ -106,7 +100,7 @@ impl Request {
             .cast_const()
             .cast::<u8>();
         let clamped = clamp_report_len(len);
-        let mut out = [0u8; 64];
+        let mut out = [0u8; MAX_REPORT_LEN];
         if clamped > 0 && !ptr.is_null() {
             // SAFETY: `ptr` points to at least `clamped <= len` readable bytes.
             let slice = unsafe { core::slice::from_raw_parts(ptr, clamped) };
@@ -115,8 +109,36 @@ impl Request {
         Ok((clamped, out))
     }
 
-    /// Read the first byte of the output buffer (used by `GET_FEATURE` when `mshidumdf` places
-    /// the requested report ID at output byte 0 or in `output_len`).
+    /// Copy up to 65 clamped input bytes into a stack buffer (`SET_FEATURE`: Steam Deck
+    /// unnumbered 64-byte feature reports include a leading `0x00` report ID byte).
+    pub fn read_clamped_feature_input(
+        &self,
+    ) -> Result<(usize, [u8; MAX_SET_FEATURE_LEN]), NTSTATUS> {
+        let mut mem: WDFMEMORY = core::ptr::null_mut();
+        // SAFETY: `self.raw` is live; `mem` receives the input WDFMEMORY handle.
+        let st = unsafe {
+            call_unsafe_wdf_function_binding!(WdfRequestRetrieveInputMemory, self.raw, &mut mem)
+        };
+        if !nt_success(st) {
+            return Err(st);
+        }
+        let mut len: usize = 0;
+        // SAFETY: `mem` is valid while `self.raw` stays uncompleted.
+        let ptr = unsafe { call_unsafe_wdf_function_binding!(WdfMemoryGetBuffer, mem, &mut len) }
+            .cast_const()
+            .cast::<u8>();
+        let clamped = clamp_feature_len(len);
+        let mut out = [0u8; MAX_SET_FEATURE_LEN];
+        if clamped > 0 && !ptr.is_null() {
+            // SAFETY: `ptr` points to at least `clamped <= len` readable bytes.
+            let slice = unsafe { core::slice::from_raw_parts(ptr, clamped) };
+            out[..clamped].copy_from_slice(slice);
+        }
+        Ok((clamped, out))
+    }
+
+    /// Read the 1-byte report ID placed by `mshidumdf` in the input buffer of
+    /// `IOCTL_UMDF_HID_GET_FEATURE`. Returns `None` if input memory is missing or empty.
     pub fn read_input_first_byte(&self) -> Option<u8> {
         let mut mem: WDFMEMORY = core::ptr::null_mut();
         // SAFETY: `self.raw` is live.
@@ -188,26 +210,55 @@ pub unsafe fn retrieve_next_request(queue: WDFQUEUE) -> Option<Request> {
     }
 }
 
+/// Synchronously pause a manual `WDFQUEUE` across `EvtDeviceSelfManagedIoSuspend`.
+///
+/// # Safety
+/// `queue` must be a live `WDFQUEUE`.
+pub unsafe fn stop_queue_sync(queue: WDFQUEUE) {
+    // SAFETY: `queue` is live per caller contract.
+    unsafe { call_unsafe_wdf_function_binding!(WdfIoQueueStopSynchronously, queue) };
+}
+
+/// Resume a paused manual `WDFQUEUE` on `EvtDeviceSelfManagedIoRestart`.
+///
+/// # Safety
+/// `queue` must be a live `WDFQUEUE`.
+pub unsafe fn start_queue(queue: WDFQUEUE) {
+    // SAFETY: `queue` is live per caller contract.
+    unsafe { call_unsafe_wdf_function_binding!(WdfIoQueueStart, queue) };
+}
+
+/// Synchronously purge and cancel all queued requests on cleanup or surprise removal.
+///
+/// # Safety
+/// `queue` must be a live `WDFQUEUE`.
+pub unsafe fn purge_queue_sync(queue: WDFQUEUE) {
+    // SAFETY: `queue` is live per caller contract.
+    unsafe { call_unsafe_wdf_function_binding!(WdfIoQueuePurgeSynchronously, queue) };
+}
+
 /// Extract the 16-bit string ID from an `IOCTL_HID_GET_STRING` request.
-pub fn hid_string_id(request: &Request) -> u16 {
+/// Returns `None` if `mshidumdf` input memory is absent or shorter than 2 bytes.
+pub fn hid_string_id(request: &Request) -> Option<u16> {
     let mut mem: WDFMEMORY = core::ptr::null_mut();
     // SAFETY: `request.raw` is live.
     let st = unsafe {
         call_unsafe_wdf_function_binding!(WdfRequestRetrieveInputMemory, request.raw(), &mut mem)
     };
-    if nt_success(st) {
-        let mut len: usize = 0;
-        // SAFETY: `mem` is valid.
-        let ptr = unsafe { call_unsafe_wdf_function_binding!(WdfMemoryGetBuffer, mem, &mut len) }
-            .cast_const()
-            .cast::<u8>();
-        if !ptr.is_null() && len >= 2 {
-            // SAFETY: `len >= 2` and `ptr` is non-null.
-            let b = unsafe { core::slice::from_raw_parts(ptr, 2) };
-            return u16::from_le_bytes([b[0], b[1]]);
-        }
+    if !nt_success(st) {
+        return None;
     }
-    (request.output_len() & 0xFFFF) as u16
+    let mut len: usize = 0;
+    // SAFETY: `mem` is valid.
+    let ptr = unsafe { call_unsafe_wdf_function_binding!(WdfMemoryGetBuffer, mem, &mut len) }
+        .cast_const()
+        .cast::<u8>();
+    if ptr.is_null() || len < 2 {
+        return None;
+    }
+    // SAFETY: `len >= 2` and `ptr` is non-null.
+    let b = unsafe { core::slice::from_raw_parts(ptr, 2) };
+    Some(u16::from_le_bytes([b[0], b[1]]))
 }
 
 /// Query a legacy UTF-16 `DEVICE_REGISTRY_PROPERTY` on `device`.
@@ -237,7 +288,6 @@ pub unsafe fn query_registry_property_utf16(device: WDFDEVICE, prop: i32) -> Opt
 }
 
 /// Query a Unified Property Model (`DEVPROPKEY`) UTF-16 string property on `device`.
-/// Used to read the random 128-bit mailbox suffix supplied by `SwDeviceCreate`.
 ///
 /// # Safety
 /// `device` must be a live `WDFDEVICE`.
@@ -293,10 +343,10 @@ fn utf16_from_wdf_memory(mem: WDFMEMORY) -> Option<String> {
     // SAFETY: `ptr` points to `len` readable bytes inside `mem`.
     let bytes = unsafe { core::slice::from_raw_parts(ptr, len) };
     let mut units = Vec::with_capacity(len / 2);
-    for chunk in bytes.chunks_exact(2) {
-        units.push(u16::from_le_bytes([chunk[0], chunk[1]]));
+    for &[lo, hi] in bytes.as_chunks::<2>().0 {
+        units.push(u16::from_le_bytes([lo, hi]));
     }
-    // Preserve interior NULs as spaces so multi-sz hardware IDs remain parseable.
+    // Preserve interior NULs as newlines so multi-sz hardware IDs remain parseable.
     let cleaned: Vec<u16> = units
         .into_iter()
         .map(|u| if u == 0 { b'\n' as u16 } else { u })

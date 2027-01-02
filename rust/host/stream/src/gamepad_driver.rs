@@ -263,9 +263,15 @@ fn warning(state: GamepadDriver, why: Option<&str>) -> Option<(&'static str, Str
 }
 
 /// Which native controller transport this PC will use under the current settings.
-/// Never switches existing `usbip-win2` hosts silently: when `usbip-win2` is present,
-/// Automatic continues to report `"usbip-win2"`.
-pub fn controller_path(configured: &str, usbip_available: bool, vhid_available: bool) -> &'static str {
+/// Never switches existing `usbip-win2` or VHF DualSense hosts silently: `rubylight_vhid` is
+/// reported only when `usbip-win2` is absent, `rubylight_vhid` is present, and the player
+/// explicitly opted in (`native_hid_pads = true`).
+pub fn controller_path(
+    configured: &str,
+    usbip_available: bool,
+    vhid_available: bool,
+    native_hid_opted_in: bool,
+) -> &'static str {
     use butterpollo_input_policy::input_policy::{
         USBIP_DUALSENSE, USBIP_SWITCH2, VIGEM_DS4, VIGEM_X360, XINPUT_X360, gamepad_profile,
     };
@@ -276,7 +282,7 @@ pub fn controller_path(configured: &str, usbip_available: bool, vhid_available: 
         0 => {
             if usbip_available {
                 "usbip-win2"
-            } else if vhid_available {
+            } else if vhid_available && native_hid_opted_in {
                 "rubylight_vhid"
             } else {
                 "vhf"
@@ -288,8 +294,14 @@ pub fn controller_path(configured: &str, usbip_available: bool, vhid_available: 
 
 /// The driver's state and the last repair, for the console.
 pub fn status(h: &Shared) -> Value {
-    let configured = h.config.read().unwrap().get("gamepad", "auto").to_owned();
-    let usbip_available = butterpollo_win_io::input::UsbipDriver::find().is_some();
+    let (configured, native_hid_opted_in) = {
+        let config = h.config.read().unwrap();
+        (
+            config.get("gamepad", "auto").to_owned(),
+            config.boolean("native_hid_pads", false),
+        )
+    };
+    let usbip_available = butterpollo_win_io::input::usbip_available();
     let native_hid_driver = butterpollo_win_io::input::vhid_driver_present();
     json!({
         "status": true,
@@ -298,7 +310,13 @@ pub fn status(h: &Shared) -> Value {
         "last": *h.gamepad_driver.last.lock().unwrap(),
         "usbip_available": usbip_available,
         "native_hid_driver": native_hid_driver,
-        "controller_path": controller_path(&configured, usbip_available, native_hid_driver),
+        "native_hid_pads": native_hid_opted_in,
+        "controller_path": controller_path(
+            &configured,
+            usbip_available,
+            native_hid_driver,
+            native_hid_opted_in,
+        ),
     })
 }
 

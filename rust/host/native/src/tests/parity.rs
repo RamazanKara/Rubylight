@@ -342,7 +342,7 @@ async fn hub_conditions_and_the_conflicting_revision_round_trip() {
         .file(&RouteRequest {
             verb: "GET".into(),
             target: cover_target,
-            headers: vec![("if-none-match".into(), etag)],
+            headers: vec![("if-none-match", etag)],
             ..Default::default()
         })
         .await

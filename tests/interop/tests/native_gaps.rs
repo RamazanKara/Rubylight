@@ -1504,3 +1504,204 @@ async fn virtual_display_render_scale_and_dpi_match_moonlight_and_native() -> Re
     }
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn speakers_only_streams_audio_without_video_decoder_over_moonlight_and_native() -> Result<()>
+{
+    use nightjar_core::{
+        http::AppRole,
+        session::{AudioRenderer, AudioSetup, DecodeStatus, Listener, VideoDecoder, VideoSetup},
+        video::Frame,
+    };
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    #[derive(Clone, Default)]
+    struct SpeakersProbe {
+        video_touched: Arc<AtomicBool>,
+        audio_inited: Arc<AtomicBool>,
+        audio_packets: Arc<AtomicUsize>,
+    }
+    impl VideoDecoder for SpeakersProbe {
+        fn setup(&mut self, _: &VideoSetup) -> std::result::Result<(), i32> {
+            self.video_touched.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+        fn start(&mut self) {
+            self.video_touched.store(true, Ordering::SeqCst);
+        }
+        fn submit(&mut self, _: &Frame) -> DecodeStatus {
+            self.video_touched.store(true, Ordering::SeqCst);
+            DecodeStatus::Ok
+        }
+    }
+    impl AudioRenderer for SpeakersProbe {
+        fn init(&mut self, _: &AudioSetup) -> std::result::Result<(), i32> {
+            self.audio_inited.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+        fn play(&mut self, data: Option<&[u8]>) {
+            if data.is_some() {
+                self.audio_packets.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    }
+    impl Listener for SpeakersProbe {}
+
+    for native in [false, true] {
+        let h = Harness::configured_with(10_000, 1, "", Some(native_api::router())).await?;
+        {
+            let mut cfg = h.h.config.write().unwrap();
+            cfg.values.insert("stream_audio".into(), "true".into());
+            cfg.values
+                .insert("audio_capture_mode".into(), "system".into());
+        }
+        let (listener, https_pc, native_pc) = if native {
+            let (listener, native_pc) = bind_native_play(&h)?;
+            let https_pc = HostClient::new(
+                "127.0.0.1",
+                h.ports.http,
+                Arc::new(native_pc.identity().unwrap().clone()),
+            )?
+            .with_https_port(h.ports.https)
+            .with_server_certificate_pem(&h.h.identity.certificate)?;
+            (Some(listener), https_pc, Some(native_pc))
+        } else {
+            (None, device(&h, u32::MAX, &[])?, None)
+        };
+        let mut info = https_pc.server_info(true)?;
+        let listing = https_pc.native_capabilities_with_files()?;
+        info.capabilities = info.capabilities.with_native(&listing);
+        assert!(
+            info.capabilities
+                .has(nightjar_core::http::Feature::SpeakersOnly)
+        );
+
+        let req = LaunchRequest {
+            app_id: 0,
+            role: AppRole::InputOnly,
+            speakers_only: true,
+            ri_key: KEY,
+            ri_key_id: KEY_ID,
+            ..Default::default()
+        };
+
+        let launched = if native {
+            assert!(listing.has_feature(rubylight_native_api::feature::NATIVE_SPEAKERS_ONLY));
+            // Older host without NATIVE_SPEAKERS_ONLY must stay on Moonlight.
+            let mut older = listing.clone();
+            older
+                .capabilities
+                .features
+                .retain(|f| f != rubylight_native_api::feature::NATIVE_SPEAKERS_ONLY);
+            let mut fell_back = false;
+            let _ = launch_stream(
+                native_pc.as_ref().unwrap(),
+                &req,
+                &info.capabilities,
+                Some(&older),
+                Offer {
+                    mode: Mode::Automatic,
+                    ..Default::default()
+                },
+                || {
+                    fell_back = true;
+                    Ok(None)
+                },
+            )?;
+            assert!(
+                fell_back,
+                "older host without NATIVE_SPEAKERS_ONLY must keep Moonlight"
+            );
+
+            let pc = native_pc.unwrap();
+            let caps = info.capabilities.clone();
+            let req = req.clone();
+            tokio::task::spawn_blocking(move || {
+                launch_stream(
+                    &pc,
+                    &req,
+                    &caps,
+                    Some(&listing),
+                    Offer {
+                        mode: Mode::Native,
+                        ..Default::default()
+                    },
+                    || panic!("native speakers-only launch must not fall back"),
+                )
+            })
+            .await??
+            .expect("native speakers-only ticket")
+        } else {
+            let launch_info = info.clone();
+            tokio::task::spawn_blocking(move || https_pc.launch(&req, &launch_info))
+                .await??
+                .expect("classic speakers-only ticket")
+        };
+
+        let probe = SpeakersProbe::default();
+        let mut iv = [0; 16];
+        iv[..4].copy_from_slice(&KEY_ID.to_be_bytes());
+        let config = SessionConfig {
+            stream: StreamConfig {
+                width: 640,
+                height: 480,
+                fps: 60,
+                packet_size: 1024,
+                remote_input_aes_key: KEY,
+                remote_input_aes_iv: iv,
+                supported_video_formats: VIDEO_FORMAT_H264,
+                ..Default::default()
+            },
+            input_only: true,
+            speakers_only: true,
+            location: Location::Auto,
+            ..Default::default()
+        };
+        let host_info = HostInfo {
+            address: "127.0.0.1".into(),
+            app_version: info.game_stream().app_version.clone().expect("appversion"),
+            rtsp_session_url: launched.ticket.rtsp_session_url().map(str::to_owned),
+            server_codec_mode_support: info.server_codec_mode_support,
+        };
+        let p = probe.clone();
+        let stream = tokio::task::spawn_blocking(move || {
+            Stream::start(
+                &host_info,
+                config,
+                Box::new(p.clone()),
+                Box::new(p.clone()),
+                Arc::new(p),
+                &Interrupt::default(),
+            )
+        })
+        .await?
+        .map_err(|e| anyhow::anyhow!("speakers-only stream failed (native={native}): {e:?}"))?;
+
+        until("speakers-only audio packets arrive", LOADED, || {
+            probe.audio_packets.load(Ordering::SeqCst) > 2
+        })
+        .await;
+        assert!(probe.audio_inited.load(Ordering::SeqCst));
+        assert!(
+            !probe.video_touched.load(Ordering::SeqCst),
+            "native={native} speakers-only must not touch the video decoder"
+        );
+        let session =
+            h.h.sessions
+                .lock()
+                .unwrap()
+                .active
+                .values()
+                .next()
+                .expect("active speakers-only session")
+                .clone();
+        assert!(session.launch.speakers_only());
+
+        stream.stop();
+        if let Some(listener) = listener {
+            listener.shutdown().await;
+        }
+        h.finish().await?;
+    }
+    Ok(())
+}

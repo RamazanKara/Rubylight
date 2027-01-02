@@ -127,6 +127,27 @@ impl Receiver {
         true
     }
 
+    /// Build a periodic feedback datagram for an audio-only (`role::SPEAKERS`) session.
+    pub fn sound_feedback(&mut self, audio: TrackState, now: u64, out: &mut Vec<u8>) -> bool {
+        if !self.arrivals.due(now) {
+            return false;
+        }
+        self.arrivals.start_sound(audio);
+        out.clear();
+        out.resize(HEADER_BYTES, 0);
+        out.extend_from_slice(
+            &PartHead {
+                kind: kind::FEEDBACK,
+                ..Default::default()
+            }
+            .encode(),
+        );
+        let flags = self.arrivals.write(now, out);
+        out[HEADER_BYTES + 1] = flags;
+        out.resize(out.len() + TAG_BYTES, 0);
+        true
+    }
+
     pub fn stop(&mut self) {
         self.opener.stop();
     }

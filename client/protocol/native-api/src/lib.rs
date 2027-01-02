@@ -61,6 +61,8 @@ pub mod feature {
     pub const NATIVE_EXTENDED_DISPLAYS: &str = "connection.native.extended_displays.v1";
     /// Native Play accepts virtual display render scaling (`render_scale_percent`) beside DPI.
     pub const NATIVE_RENDER_SCALE: &str = "connection.native.render_scale.v1";
+    /// Native Play accepts speakers-only (`role::SPEAKERS`) audio streams without a picture.
+    pub const NATIVE_SPEAKERS_ONLY: &str = "connection.native.speakers_only.v1";
     pub const LIBRARY: &str = "library";
     /// [`crate::library::Game::update`] is filled in where a store's files say it, and
     /// `POST /library/update` asks the store to update a game without starting a stream.

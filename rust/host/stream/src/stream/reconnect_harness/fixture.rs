@@ -470,6 +470,49 @@ impl Fixture {
                 sound,
             );
         }
+        if s.launch.speakers_only() {
+            let layout = audio_layout(s, None)?;
+            let timestamp_step = s.config.audio_packet_ms.max(1) as u32;
+            let packetizer = if s.config.audio_aead && s.config.encryption & 4 != 0 {
+                let suite = if s.config.uses_chacha20() {
+                    butterpollo_crypto::aead_media::MediaSuite::ChaCha20Poly1305
+                } else {
+                    butterpollo_crypto::aead_media::MediaSuite::Aes128Gcm
+                };
+                butterpollo_media_policy::packet::AudioPacketizer::with_aead(
+                    s.launch.key,
+                    s.launch.key_id,
+                    suite,
+                    timestamp_step,
+                )
+            } else {
+                butterpollo_media_policy::packet::AudioPacketizer::new(
+                    s.launch.key,
+                    s.launch.key_id,
+                    s.config.encryption & 4 != 0,
+                    timestamp_step,
+                )
+            };
+            let mut audio = super::super::audio_sink::GameStreamAudio::new(
+                &media.audio,
+                &media.peers,
+                &s.launch.id,
+                packetizer,
+                false,
+            )
+            .with_session(s);
+            let mut position = 0u64;
+            let payload = audio_payload(&layout);
+            while !h.stop.load(Ordering::Acquire) && !s.stopping() {
+                if AudioSink::ready(&mut audio) {
+                    AudioSink::begin_pass(&mut audio);
+                    let _ = AudioSink::send(&mut audio, &payload, Instant::now(), position);
+                }
+                position += 240;
+                thread::sleep(Duration::from_millis(5));
+            }
+            return Ok(());
+        }
         let mut packetizer = VideoPacketizer {
             sequence: 0,
             iv_counter: 0,

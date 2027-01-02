@@ -320,7 +320,7 @@ pub(super) async fn open(
         .connect_with(config, addr, &name)
         .map_err(io::Error::other)?;
     let connection = Connection::new(pending.await?)?;
-    let microphone_only = offer.role == role::MICROPHONE;
+    let sound_only = matches!(offer.role, role::MICROPHONE | role::SPEAKERS);
     let (urgent, hello) = greet(&connection, offer).await?;
     if hello.cipher == 0 {
         return Err(io::ErrorKind::PermissionDenied.into());
@@ -346,7 +346,7 @@ pub(super) async fn open(
         return Err(io::ErrorKind::ConnectionAborted.into());
     }
     let picture_wake = net::NextSocket::default();
-    let (pictures, buffer) = if microphone_only {
+    let (pictures, buffer) = if sound_only {
         (None, None)
     } else {
         let (pictures, buffer) = bind(4 << 20, Qos::Video)?;
@@ -367,12 +367,12 @@ pub(super) async fn open(
         files: Arc::new(crate::file::Pictures::new(pictures.as_ref(), kib[0])?),
         voice: Default::default(),
         motors: Default::default(),
-        inputs: (!microphone_only && hello.kinds.contains(&kind::INPUT))
+        inputs: (!sound_only && hello.kinds.contains(&kind::INPUT))
             .then(|| super::input::Records::new(&connection)),
         pictures: Mutex::new(pictures),
         location,
         route,
-        split: !microphone_only,
+        split: !sound_only,
         buffer,
         rest: Mutex::new(rest),
         picture_wake,

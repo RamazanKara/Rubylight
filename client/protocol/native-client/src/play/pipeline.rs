@@ -249,6 +249,53 @@ impl Play {
             outcome,
         })
     }
+
+    pub fn start_speakers(
+        self,
+        config: SessionConfig,
+        mut renderer: Box<dyn AudioRenderer>,
+        session: Arc<Shared>,
+        audio_shared: Arc<AudioShared>,
+    ) -> Result<(Self, AudioStream, NegotiatedStream), StartError> {
+        self.roaming(config.roaming);
+        let active = self.live.current();
+        let _ = self.live.shared.set(Arc::downgrade(&session));
+        let listener = &session.listener;
+        let sound_stage = Stage::AudioStreamStart;
+        let (outcome, sound) = setup::setup_speakers(&active.answer.plan, config.stream.clone())
+            .ok_or_else(|| failed(sound_stage, error::UNUSABLE_ANSWER))?;
+        listener.capture_timing(true);
+        listener.stage_starting(sound_stage);
+        renderer
+            .init(&sound)
+            .map_err(|code| failed(sound_stage, code))?;
+        renderer.start();
+        let hires = sound
+            .pcm_format
+            .map(|f| (f.rate_hz, sound.samples_per_frame));
+        let duration = hires.map_or(sound.packet_duration_ms * 1000, |(rate, frames)| {
+            (u64::from(frames) * 1_000_000 / u64::from(rate)) as u32
+        });
+        audio_shared.set_timing(sound.packet_duration_ms, duration, hires);
+        let live = self.live.clone();
+        let audio = AudioStream::start(
+            || {
+                Ok(
+                    move |pipe: &mut _, shared: &Arc<Shared>, stop: &AtomicBool| {
+                        audio::receive(live, sound, pipe, shared, stop)
+                    },
+                )
+            },
+            renderer,
+            outcome.config.audio_capabilities & CAPABILITY_DIRECT_SUBMIT != 0,
+            audio_shared,
+            session.clone(),
+        )
+        .map_err(|_| failed(sound_stage, error::FAILED))?;
+        listener.stage_complete(sound_stage);
+        listener.connection_started();
+        Ok((self, audio, outcome))
+    }
 }
 
 impl Playback {

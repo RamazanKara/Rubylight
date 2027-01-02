@@ -1564,3 +1564,189 @@ async fn invalidation_negotiation_allows_downgrade_rejects_upgrade() {
     .await
     .unwrap()
 }
+
+#[tokio::test]
+async fn speakers_only_plays_audio_without_picture_and_rejects_picture_track() {
+    timeout(Duration::from_secs(5), async {
+        let speakers_req = || Launch {
+            app_id: 0,
+            plan: Plan {
+                sounds: vec![Sound {
+                    id: 2,
+                    source: rubylight_native_api::stream::SoundSource::Mix,
+                    codec: rubylight_protocol::audio_ext::CODEC_OPUS,
+                    channels: 2,
+                    packet_ms: 5,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        // 1. Valid speakers-only answer starts AudioStream without a picture track and sends feedback.
+        let (tx, mut incoming) = mpsc::channel(16);
+        let (server, pc, socket) = pair_with(Arc::new(Hook(tx)));
+        let req = speakers_req();
+        let start = tokio::task::spawn_blocking(move || Play::start(&pc, req));
+        let (conn, mut urgent) = hello(&server).await;
+        let suite = if rubylight_wire::aead_media::current_target_prefers_chacha20() {
+            MediaSuite::ChaCha20Poly1305
+        } else {
+            MediaSuite::Aes128Gcm
+        };
+        let context = Handshake {
+            alpn: wire::ALPN,
+            client_leaf: &conn.peer_certificate().unwrap(),
+            host_leaf: fixture_host().certificate_der(),
+            resumed: false,
+            admitted: true,
+            suite,
+            nonce: &[0; 16],
+        }
+        .exporter_context()
+        .unwrap();
+        let mut secret = Zeroizing::new([0; 32]);
+        conn.export_media(&context, &mut secret).unwrap();
+        let (seal, mut open) =
+            native_media::connection(secret, suite, StreamRole::Host, conn.remote_address());
+
+        let (s, q) = request(&conn).await;
+        let reply = rubylight_native_api::stream::Answer {
+            attachment: Attachment {
+                run: answer(1).attachment.run,
+                session: 1,
+                id: 1,
+                owner_revision: 1,
+            },
+            plan: Plan {
+                revision: 1,
+                ..speakers_req().plan
+            },
+            tracks: Tracks {
+                pictures: vec![],
+                sounds: vec![SoundTrack {
+                    entry: 2,
+                    track: Track { id: 5, epoch: 1 },
+                    format: 1,
+                }],
+                microphone: None,
+            },
+            ..Default::default()
+        };
+        s.answer(
+            q.method,
+            &Answer {
+                status: 200,
+                json: serde_json::to_vec(&reply).unwrap(),
+                body: vec![],
+            },
+        )
+        .await
+        .unwrap();
+        let play = start.await.unwrap().unwrap();
+        assert!(play.speakers_only());
+        assert!(play.answer().tracks.pictures.is_empty());
+
+        let (out_tx, mut out_rx) = mpsc::channel(8);
+        let shared = Arc::new(Shared::new(Arc::new(Output(out_tx.clone())), false, false));
+        let (mut play, audio, outcome) = play
+            .start_speakers(
+                SessionConfig::default(),
+                Box::new(Output(out_tx)),
+                shared.clone(),
+                Arc::new(AudioShared::default()),
+            )
+            .unwrap();
+        shared.started();
+        assert_eq!(outcome.negotiated_video_format, 0);
+        assert_eq!(
+            outcome.audio_codec,
+            rubylight_protocol::audio_ext::CODEC_OPUS
+        );
+
+        // Send a sound datagram on the control socket; Nightjar plays it and sends FEEDBACK.
+        let mut packet = vec![0; dg::HEADER_BYTES];
+        packet.extend_from_slice(
+            &PartHead {
+                kind: kind::SOUND,
+                track: 5,
+                epoch: 1,
+                ..Default::default()
+            }
+            .encode(),
+        );
+        assert!(
+            dg::Sound {
+                position: 0,
+                captured_us: Some(1_000),
+                format: 1,
+                piece: 0,
+                pieces: 1,
+                packet: b"sound",
+                copies: Default::default(),
+            }
+            .encode_into(kind::SOUND, &mut packet)
+        );
+        packet.resize(packet.len() + dg::TAG_BYTES, 0);
+        let (_, dst) = seal.seal(&mut packet).unwrap();
+        socket.send_to(&packet, dst).unwrap();
+
+        assert_eq!(out_rx.recv().await.as_deref(), Some(&b"sound"[..]));
+
+        // Client's audio loop must emit periodic FEEDBACK even without a video receiver.
+        let mut saw_feedback = false;
+        for _ in 0..8 {
+            if let Ok(Some((_, mut raw))) =
+                timeout(Duration::from_millis(500), incoming.recv()).await
+                && let Ok(opened) = open.open(&mut raw)
+                && matches!(
+                    Part::decode(opened.part, Side::Client),
+                    Some((_, Part::Feedback(_)))
+                )
+            {
+                saw_feedback = true;
+                break;
+            }
+        }
+        assert!(saw_feedback, "speakers-only client must send FEEDBACK");
+
+        // Ending the sound track terminates the session cleanly.
+        let mut buf = vec![];
+        assert!(
+            Urgent::TrackEnded {
+                track: 5,
+                reason: rubylight_native::wire::record::reason::ASKED,
+            }
+            .encode_into(&mut buf)
+        );
+        urgent.write_record(&buf).await.unwrap();
+        play.begin_stop();
+        play.wake_readers();
+        audio.signal_stop();
+        let _ = audio.stop_until(std::time::Instant::now() + Duration::from_secs(2));
+        play.join_control(std::time::Instant::now() + Duration::from_secs(2));
+
+        // 2. Host sneaking a picture track into a speakers-only answer is rejected as Invalid.
+        let (tx, _incoming) = mpsc::channel(16);
+        let (server, pc, _socket) = pair_with(Arc::new(Hook(tx)));
+        let req = speakers_req();
+        let start = tokio::task::spawn_blocking(move || Play::start(&pc, req));
+        let (conn, _urgent) = hello(&server).await;
+        let (s, q) = request(&conn).await;
+        let bad_reply = answer(1);
+        s.answer(
+            q.method,
+            &Answer {
+                status: 200,
+                json: serde_json::to_vec(&bad_reply).unwrap(),
+                body: vec![],
+            },
+        )
+        .await
+        .unwrap();
+        assert!(matches!(start.await.unwrap(), Err(Failure::Invalid)));
+    })
+    .await
+    .unwrap()
+}

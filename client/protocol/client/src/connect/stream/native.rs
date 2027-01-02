@@ -58,8 +58,17 @@ fn needs_classic(
     listing: Option<&NativeCapabilities>,
     o: Offer,
 ) -> Option<Unsupported> {
-    if !req.mic_only && (req.role != AppRole::Stream || req.small_stream_input_only)
-        || req.speakers_only
+    let speakers_only = req.speakers_only
+        && !req.mic_only
+        && req.role == AppRole::InputOnly
+        && !req.small_stream_input_only
+        && !o.resume
+        && caps.has(crate::http::Feature::SpeakersOnly)
+        && listing
+            .is_some_and(|l| l.has_feature(rubylight_native_api::feature::NATIVE_SPEAKERS_ONLY));
+    if !req.mic_only
+        && !speakers_only
+        && (req.role != AppRole::Stream || req.small_stream_input_only || req.speakers_only)
     {
         return Some(ROLE);
     }
@@ -72,7 +81,7 @@ fn needs_classic(
     if o.guest {
         return Some(GUEST);
     }
-    if req.mic_only {
+    if req.mic_only || speakers_only {
         return None;
     }
     if (matches!(
@@ -226,7 +235,6 @@ fn build(req: &LaunchRequest, caps: &HostCapabilities, o: Offer) -> Option<Launc
             ..Default::default()
         });
     }
-    let p = picture(req, caps, o)?;
     let channels = req.audio.channel_count;
     let offered = caps
         .evidence()
@@ -244,6 +252,22 @@ fn build(req: &LaunchRequest, caps: &HostCapabilities, o: Offer) -> Option<Launc
         packet_ms,
         ..Default::default()
     };
+    if req.speakers_only {
+        return Some(Launch {
+            app_id: 0,
+            plan: Plan {
+                sounds: vec![sound],
+                ..Default::default()
+            },
+            options: Options {
+                host_audio: req.play_local_audio,
+                wireless: o.wireless,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+    }
+    let p = picture(req, caps, o)?;
     let ask = req.asks(caps);
     let running = if o.resume && !caps.runs_desktop() {
         caps.quit_target()

@@ -154,6 +154,41 @@ pub(super) fn setup(
     Some((outcome, video, audio))
 }
 
+pub(super) fn setup_speakers(
+    plan: &Plan,
+    mut config: StreamConfig,
+) -> Option<(NegotiatedStream, AudioSetup)> {
+    if !plan.pictures.is_empty() || plan.microphone {
+        return None;
+    }
+    let [s] = &plan.sounds[..] else {
+        return None;
+    };
+    config.fec_gf16 = false;
+    let audio = sound(s, &config)?;
+    let outcome = NegotiatedStream {
+        config,
+        negotiated_video_format: 0,
+        encryption_enabled: 7,
+        host_control_messages: vec![],
+        host_roaming: true,
+        host_direct_input: false,
+        host_pen_barrel_roll: false,
+        host_pen_touch: false,
+        microphone: MicrophoneState::Off,
+        audio_codec: s.codec,
+        audio_unchunked: true,
+        audio_pcm_format: audio.pcm_format,
+        host_packed444_modes: 0,
+        pyrowave_records_enabled: false,
+        packed_hdr10_plus: false,
+        capture_timing: true,
+        fec_gf16: false,
+        wifi_keepawake_ms: 0,
+    };
+    Some((outcome, audio))
+}
+
 #[test]
 fn hevc_ten_bit_uses_the_main10_decoder() {
     assert_eq!(

@@ -694,6 +694,7 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
                     feature::NATIVE_RESUME,
                     feature::NATIVE_EXTENDED_DISPLAYS,
                     feature::NATIVE_RENDER_SCALE,
+                    feature::NATIVE_SPEAKERS_ONLY,
                 ])
                 .into_iter()
                 .flatten(),

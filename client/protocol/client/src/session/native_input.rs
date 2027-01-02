@@ -72,19 +72,20 @@ use nightjar_native::play::{Play, Playback};
 
 pub(super) enum Source {
     Picture(Playback),
+    Speakers(Play),
     Microphone(Play),
 }
 impl Source {
     pub fn play(&self) -> &Play {
         match self {
             Self::Picture(p) => &p.play,
-            Self::Microphone(play) => play,
+            Self::Speakers(play) | Self::Microphone(play) => play,
         }
     }
     pub fn picture(&self) -> Option<&Playback> {
         match self {
             Self::Picture(p) => Some(p),
-            Self::Microphone(_) => None,
+            Self::Speakers(_) | Self::Microphone(_) => None,
         }
     }
 }
@@ -95,6 +96,11 @@ impl Native {
     pub(super) fn teardown(mut self, parts: &mut Parts) {
         match &mut self.source {
             Source::Picture(picture) => picture.signal_stop(),
+            Source::Speakers(play) => {
+                play.begin_stop();
+                parts.shared.stopping.store(true, Ordering::SeqCst);
+                play.wake_readers();
+            }
             Source::Microphone(play) => play.begin_stop(),
         }
         if let Some(audio) = &parts.audio {
@@ -115,12 +121,12 @@ impl Native {
             },
             |deadline| match &mut self.source {
                 Source::Picture(picture) => picture.join_until(deadline),
-                Source::Microphone(_) => None,
+                Source::Speakers(_) | Source::Microphone(_) => None,
             },
         );
         let play = match &mut self.source {
             Source::Picture(picture) => &mut picture.play,
-            Source::Microphone(play) => play,
+            Source::Speakers(play) | Source::Microphone(play) => play,
         };
         play.join_control(deadline);
     }

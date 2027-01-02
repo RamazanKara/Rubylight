@@ -878,3 +878,67 @@ async fn launch_resume_without_game_target_rejoins_running_game_and_refuses_when
     );
     listener.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn speakers_only_native_launch_streams_audio_without_picture() {
+    let f = Fixture::new();
+    f.client(u32::MAX);
+    f.host
+        .set_reconnect_fixture(Arc::new(reconnect_harness::Fixture::default()));
+    let (_, listener) = desktop(&f);
+    let address = listener.endpoint.local_addr().unwrap();
+
+    let (ciphers, fastest) = rubylight_wire::native_media::ciphers();
+    let speakers_hello = ClientHello {
+        version: VERSION,
+        role: role::SPEAKERS,
+        ciphers,
+        fastest,
+        sound_tracks: 1,
+        kinds: vec![kind::SOUND, kind::CLOCK, kind::FEEDBACK, kind::PATH],
+        ..Default::default()
+    };
+    let mut peer = Peer::connect(&f, address, speakers_hello).await;
+    let request = Launch {
+        app_id: 0,
+        plan: Plan {
+            sounds: vec![Sound {
+                id: 2,
+                source: rubylight_native_api::stream::SoundSource::Mix,
+                codec: rubylight_protocol::audio_ext::CODEC_OPUS,
+                channels: 2,
+                packet_ms: 5,
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let answer = peer.change(method::LAUNCH, 1, request).await;
+    assert!(answer.plan.pictures.is_empty());
+    assert!(answer.tracks.pictures.is_empty());
+    assert!(!answer.plan.microphone);
+    assert_eq!(answer.tracks.sounds.len(), 1);
+    let sound_track = answer.tracks.sounds[0].track.id;
+
+    let mut bytes = vec![];
+    let item = tokio::time::timeout(WAIT, peer.urgent.read_record(&mut bytes))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        Urgent::decode(item),
+        Some(Urgent::TrackReady {
+            track,
+            epoch: 1,
+            picture: 0,
+            format: 1,
+        }) if track == sound_track
+    ));
+
+    assert_eq!(
+        peer.call(method::END, 2, answer.attachment).await.status,
+        200
+    );
+    listener.shutdown().await;
+}

@@ -14,6 +14,7 @@ pub(super) fn receive(
     stop: &AtomicBool,
 ) {
     let mut stats = Default::default();
+    let mut feedback = Vec::with_capacity(MAX_DATAGRAM);
     let running = || {
         !stop.load(Ordering::Acquire)
             && !shared.stopping.load(Ordering::Acquire)
@@ -111,6 +112,15 @@ pub(super) fn receive(
             stats = audio.stats;
             pipe.publish_stats(stats);
             *active.audio_report.lock().unwrap() = Some(audio.state);
+            if active.answer.tracks.pictures.is_empty()
+                && sockets
+                    .receive
+                    .lock()
+                    .unwrap()
+                    .sound_feedback(audio.state, now, &mut feedback)
+            {
+                let _ = sockets.send(&mut feedback);
+            }
             let _ = sockets.clock_probe(now, None);
         }
         // Only silence motors on an actual detach or end.

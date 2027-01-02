@@ -689,3 +689,77 @@ fn virtual_display_render_scale_needs_both_sides_and_keeps_dpi_separate() {
         }
     ));
 }
+
+#[test]
+fn speakers_only_needs_both_sides_and_falls_back_on_older_host() {
+    let (_, mut listing, pc) = paired_listing();
+    let base_caps = HostCapabilities::from_server_info_xml(
+        "<root><PairStatus>1</PairStatus><NativeApiVersion>1</NativeApiVersion></root>",
+    )
+    .unwrap();
+    listing
+        .capabilities
+        .features
+        .push(rubylight_native_api::feature::SPEAKERS_ONLY.into());
+    let caps = base_caps.with_native(&listing);
+    assert!(caps.has(crate::http::Feature::SpeakersOnly));
+
+    let req = LaunchRequest {
+        role: AppRole::InputOnly,
+        speakers_only: true,
+        ..Default::default()
+    };
+    let offer = Offer::default();
+
+    // Older host without connection.native.speakers_only.v1 stays on Moonlight.
+    assert_eq!(
+        needs_classic(&req, &caps, Some(&listing), offer),
+        Some(ROLE)
+    );
+    super::launch(&pc, &req, &caps, Some(&listing), offer, classic)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        fallback_notice(Some(classic_road(&req.ri_key))),
+        Some(ROLE.road)
+    );
+
+    // Newer host with both session.speakers_only and connection.native.speakers_only.v1 uses native Play.
+    listing
+        .capabilities
+        .features
+        .push(rubylight_native_api::feature::NATIVE_SPEAKERS_ONLY.into());
+    assert_eq!(needs_classic(&req, &caps, Some(&listing), offer), None);
+    let built = build(&req, &caps, offer).unwrap();
+    assert_eq!(built.app_id, 0);
+    assert!(built.plan.pictures.is_empty());
+    assert!(!built.plan.microphone);
+    assert_eq!(built.plan.sounds.len(), 1);
+    assert_eq!(built.plan.sounds[0].codec, audio::CODEC_OPUS);
+
+    // Guest or resume still cannot take speakers-only over native.
+    assert_eq!(
+        needs_classic(
+            &req,
+            &caps,
+            Some(&listing),
+            Offer {
+                guest: true,
+                ..offer
+            }
+        ),
+        Some(GUEST)
+    );
+    assert_eq!(
+        needs_classic(
+            &req,
+            &caps,
+            Some(&listing),
+            Offer {
+                resume: true,
+                ..offer
+            }
+        ),
+        Some(ROLE)
+    );
+}

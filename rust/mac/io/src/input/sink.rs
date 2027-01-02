@@ -311,10 +311,13 @@ impl CgEventSink {
 
 impl EventSink for CgEventSink {
     fn post(&mut self, event: &PostedEvent) -> Result<()> {
-        anyhow::ensure!(
-            event.is_release() || !crate::process::console_moved_on(),
-            "another user is using this Mac"
-        );
+        if !event.is_release() {
+            let moved_on = match event {
+                PostedEvent::MouseMove { .. } => crate::process::console_moved_on(),
+                _ => crate::process::console_moved_on_fresh(),
+            };
+            anyhow::ensure!(!moved_on, "another user is using this Mac");
+        }
         let cg = self.build_cg_event(event)?;
         CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&cg));
         butterpollo_input_policy::local_use::sent();

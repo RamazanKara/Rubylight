@@ -1,0 +1,2 @@
+# Mac
+- **The pointer stays responsive on a busy Mac.** Mouse moves, clicks and keys now run on their own input worker instead of holding up the control loop when macOS's window server is busy, mouse tracking no longer snaps backwards when macOS catches up to recent moves, and macOS keeps the host awake for low-latency timing while a stream runs. Thanks to **yangzz05** (@yangzz05, [#495](https://github.com/RamazanKara/Rubylight/issues/495)).

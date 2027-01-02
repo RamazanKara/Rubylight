@@ -380,26 +380,76 @@ impl DisplayAwake {
     }
 }
 
-/// Keep the session count for diagnostics. Scheduling is per media thread:
-/// changing process niceness would also prioritize background work.
+/// Holds an `NSProcessInfo` `NSActivityUserInitiated | NSActivityLatencyCritical`
+/// token while any stream or control peer is active so macOS does not App Nap
+/// the menu-bar host or coalesce its control, audio, or video timers.
+struct LatencyActivity(
+    objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_foundation::NSObjectProtocol>>,
+);
+
+// SAFETY: `NSProcessInfo` `beginActivityWithOptions:reason:` and `endActivity:`
+// are thread-safe, and the opaque activity token may be ended from any thread.
+unsafe impl Send for LatencyActivity {}
+
+impl LatencyActivity {
+    fn begin() -> Self {
+        objc2::rc::autoreleasepool(|_| {
+            use objc2_foundation::{NSActivityOptions, NSProcessInfo, ns_string};
+            let options = NSActivityOptions::UserInitiated | NSActivityOptions::LatencyCritical;
+            let token = NSProcessInfo::processInfo().beginActivityWithOptions_reason(
+                options,
+                ns_string!("Low-latency game streaming and input delivery"),
+            );
+            Self(token)
+        })
+    }
+}
+
+impl Drop for LatencyActivity {
+    fn drop(&mut self) {
+        objc2::rc::autoreleasepool(|_| {
+            use objc2_foundation::NSProcessInfo;
+            // SAFETY: `self.0` is the activity token returned by `beginActivityWithOptions:reason:`.
+            unsafe {
+                NSProcessInfo::processInfo().endActivity(&self.0);
+            }
+        });
+    }
+}
+
+/// Active latency-critical scopes. Scheduling stays per media thread, while a
+/// process-level `NSProcessInfo` activity inhibits macOS App Nap and timer
+/// coalescing for the duration of active streams and control peers.
 pub struct ProcessPriorityScope(());
 
 static PROCESS_PRIORITY: AtomicUsize = AtomicUsize::new(0);
+static LATENCY_ACTIVITY: Mutex<Option<LatencyActivity>> = Mutex::new(None);
 
 impl ProcessPriorityScope {
     pub fn enter() -> Self {
-        PROCESS_PRIORITY.fetch_add(1, Ordering::Relaxed);
+        let mut activity = LATENCY_ACTIVITY
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if PROCESS_PRIORITY.load(Ordering::Acquire) == 0 && activity.is_none() {
+            *activity = Some(LatencyActivity::begin());
+        }
+        PROCESS_PRIORITY.fetch_add(1, Ordering::AcqRel);
         Self(())
     }
 
     pub fn active() -> usize {
-        PROCESS_PRIORITY.load(Ordering::Relaxed)
+        PROCESS_PRIORITY.load(Ordering::Acquire)
     }
 }
 
 impl Drop for ProcessPriorityScope {
     fn drop(&mut self) {
-        PROCESS_PRIORITY.fetch_sub(1, Ordering::Relaxed);
+        let mut activity = LATENCY_ACTIVITY
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if PROCESS_PRIORITY.fetch_sub(1, Ordering::AcqRel) == 1 {
+            *activity = None;
+        }
     }
 }
 
@@ -542,5 +592,23 @@ mod tests {
         assert!(!left.load(Ordering::SeqCst) && StreamingScope::active() >= 1);
         drop(second);
         assert!(left.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn process_priority_scope_holds_latency_activity_while_active() {
+        let baseline = ProcessPriorityScope::active();
+        let a = ProcessPriorityScope::enter();
+        assert_eq!(ProcessPriorityScope::active(), baseline + 1);
+        assert!(LATENCY_ACTIVITY.lock().unwrap().is_some());
+        let b = ProcessPriorityScope::enter();
+        assert_eq!(ProcessPriorityScope::active(), baseline + 2);
+        drop(a);
+        assert_eq!(ProcessPriorityScope::active(), baseline + 1);
+        assert!(LATENCY_ACTIVITY.lock().unwrap().is_some());
+        drop(b);
+        assert_eq!(ProcessPriorityScope::active(), baseline);
+        if baseline == 0 {
+            assert!(LATENCY_ACTIVITY.lock().unwrap().is_none());
+        }
     }
 }

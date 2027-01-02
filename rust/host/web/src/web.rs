@@ -782,6 +782,15 @@ pub(crate) async fn api(
             ("GET" | "POST", "/api/session/suspend") | ("POST", "/api/session/resume") => {
                 session::quick_suspend(&h, method.as_str(), path)
             }
+            ("GET" | "POST", "/api/session/switch-user") => session::switch_user(
+                &h,
+                method.as_str(),
+                butterpollo_stream::network::browser_on_this_pc(
+                    connection.peer,
+                    connection.local,
+                    &headers,
+                ),
+            ),
             ("GET", "/api/display-devices") | ("GET", "/api/framegen/edid-refresh") => {
                 displays::handle(&h, method.as_str(), &uri, &data)?
             }

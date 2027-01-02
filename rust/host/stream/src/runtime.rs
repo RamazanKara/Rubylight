@@ -841,7 +841,9 @@ pub async fn maintain(
                         return;
                     }
                     h.reap_paused_display();
-                    if let Some(reason) = application_finished(&h) {
+                    if !h.user_switch.is_switching()
+                        && let Some(reason) = application_finished(&h)
+                    {
                         let canceled = h.sessions.lock().unwrap().stop_host_streams();
                         drop(canceled);
                         h.stop_app(reason);
@@ -860,6 +862,14 @@ pub async fn maintain(
             }
             start_deferred(&h);
             deferred_limiter.poll(&h, Instant::now());
+        }
+        // Also run `session_return::watch` while the host rests if an intentional user switch
+        // is active, so the five-minute expiry and local sign-in cleanup fire even on an idle
+        // Winlogon screen.
+        if resting && Instant::now() >= owner_at && h.session_return.note.has_switch_file() {
+            owner_at = Instant::now() + Duration::from_secs(1);
+            let h = h.clone();
+            spawn_exclusive(&owner_asked, move || crate::session_return::watch(&h));
         }
         // Retry stashed session-journal recovery (and wake game-settings recovery) once a
         // Windows account signs in after a Winlogon startup. Never touches live `session.json`
@@ -1042,6 +1052,7 @@ pub async fn maintain(
             h.pending_session_recovery
                 .load(Ordering::Acquire)
                 .then_some(session_recovery_at),
+            h.session_return.note.has_switch_file().then_some(owner_at),
             display_recovery.due(butterpollo_win_display::display_recovery::has_pending()),
         ];
         let at = idle_until(Instant::now(), timers.into_iter().flatten());

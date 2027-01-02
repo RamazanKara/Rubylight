@@ -30,6 +30,7 @@ mod quick_suspend;
 pub mod radeon;
 mod usb_attach;
 mod usb_setup;
+mod user_switch;
 pub mod wake;
 mod wake_relay;
 mod workstation;
@@ -252,6 +253,10 @@ pub fn router() -> Router<Shared> {
         .route(
             &path("/session/guests/invites/revoke"),
             post(guests::revoke_invite),
+        )
+        .route(
+            &path("/session/switch-user"),
+            get(user_switch::read).post(user_switch::trigger),
         )
         .route(&path("/coop"), get(coop::list))
         .route(&path("/coop/join"), post(coop::join))
@@ -610,6 +615,8 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
             (client.allows(LAUNCH) && native::host_control(client))
                 .then_some(feature::TARGETED_QUIT),
         )
+        // `feature::SWITCH_USER` stays unadvertised until the two-account Windows VM
+        // verification passes and the UI sheet is approved.
         // The couch menu, for a device that may see its sessions.
         .chain(
             (couch_menu && (client.allows(VIEW) || client.allows(LAUNCH)))

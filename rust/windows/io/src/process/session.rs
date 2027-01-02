@@ -521,6 +521,90 @@ pub fn reattach_console(expected_session: u32, expected_console: u32) -> Result<
     }
     Ok(())
 }
+
+/// Whether Windows' Fast User Switching policy (`HideFastUserSwitching = 1`) disables switching
+/// users on this PC.
+fn fast_user_switching_hidden_by_policy() -> bool {
+    use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RegGetValueW};
+    let mut value = 0u32;
+    let mut size = size_of::<u32>() as u32;
+    // SAFETY: Both registry strings are static NUL-terminated UTF-16 and `value` is a live local
+    // DWORD matching `size`.
+    let read = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            windows::core::w!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"),
+            windows::core::w!("HideFastUserSwitching"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&raw mut value).cast()),
+            Some(&mut size),
+        )
+    };
+    read.is_ok() && value != 0
+}
+
+/// Monotonic seconds since this PC booted (`GetTickCount64`), immune to NTP wall-clock jumps
+/// and reset to 0 across a PC restart.
+pub fn boot_uptime_secs() -> u64 {
+    // SAFETY: GetTickCount64 has no preconditions.
+    unsafe { windows::Win32::System::SystemInformation::GetTickCount64() / 1000 }
+}
+
+pub(super) fn fast_user_switching_reason(
+    running_as_system: bool,
+    hidden_by_policy: bool,
+) -> Option<&'static str> {
+    if !running_as_system {
+        Some("Switch user needs the installed Rubylight service.")
+    } else if hidden_by_policy {
+        Some("Fast User Switching is turned off by a Windows policy on this PC.")
+    } else {
+        None
+    }
+}
+
+/// Why Switch user cannot be offered on this PC, or `None` when it is available.
+pub fn fast_user_switching_unavailable() -> Option<String> {
+    fast_user_switching_reason(is_system(), fast_user_switching_hidden_by_policy())
+        .map(str::to_owned)
+}
+
+/// Disconnects the physical console session so Windows shows its own sign-in screen while
+/// leaving the current user signed in with all their apps running. Never uses passwords or
+/// `WTSConnectSessionW`.
+pub fn disconnect_console_to_signin() -> Result<()> {
+    if let Some(reason) = fast_user_switching_unavailable() {
+        bail!("{reason}");
+    }
+    let console = console_session();
+    if console == u32::MAX || console == 0 {
+        bail!("The Windows console is changing or unavailable. Try again in a moment.");
+    }
+    // SAFETY: `None` targets the local server (`WTS_CURRENT_SERVER_HANDLE`); `bWait = false`
+    // returns asynchronously so SCM session-change notifications cannot deadlock the supervisor.
+    unsafe {
+        windows::Win32::System::RemoteDesktop::WTSDisconnectSession(None, console, false)
+            .context("Windows refused to show the sign-in screen")?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod switch_user_policy_tests {
+    use super::fast_user_switching_reason;
+
+    #[test]
+    fn fast_user_switching_policy_and_service_checks() {
+        assert_eq!(fast_user_switching_reason(true, false), None);
+        assert!(fast_user_switching_reason(false, false)
+            .unwrap()
+            .contains("service"));
+        assert!(fast_user_switching_reason(true, true)
+            .unwrap()
+            .contains("policy"));
+    }
+}
 /// `WTSQueryUserToken` reported that no Windows user is signed in to the host session yet
 /// (`ERROR_NO_TOKEN` or `ERROR_FILE_NOT_FOUND`).
 #[derive(Debug)]

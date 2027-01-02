@@ -108,6 +108,19 @@ pub fn console_recovery() -> Result<ConsoleRecovery> {
 pub fn reattach_console(_expected_session: u32, _expected_console: u32) -> Result<()> {
     bail!("{SYSTEM} has no detached console to bring back")
 }
+pub fn fast_user_switching_unavailable() -> Option<String> {
+    Some(format!("Switch user is only available on Windows, not {SYSTEM}."))
+}
+pub fn disconnect_console_to_signin() -> Result<()> {
+    bail!("Switch user is only available on Windows, not {SYSTEM}.")
+}
+pub fn boot_uptime_secs() -> u64 {
+    std::fs::read_to_string("/proc/uptime")
+        .ok()
+        .and_then(|s| s.split_whitespace().next()?.parse::<f64>().ok())
+        .map(|s| s.max(0.0) as u64)
+        .unwrap_or(0)
+}
 /// No user is signed in. Never the case here: the host runs in the user's session.
 #[derive(Debug)]
 pub struct NoSignedInUser;

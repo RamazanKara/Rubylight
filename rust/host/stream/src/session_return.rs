@@ -34,7 +34,7 @@ impl std::error::Error for OtherAccount {}
 
 /// Whose session this host runs in, and the note from one host to the next.
 pub struct Returns {
-    note: Note,
+    pub(crate) note: Note,
     /// Kept once known, for the session's whole life: at a sign-out Windows no longer tells.
     account: Mutex<Option<String>>,
 }
@@ -73,6 +73,24 @@ pub fn goodbye(h: &Host, s: &Session, switching: bool) -> Switch {
 }
 
 fn goodbye_to(h: &Host, s: &Session, next: &Owner) -> Switch {
+    // During an intentional "Switch user", only the requesting device may come back onto the
+    // Windows sign-in screen; every other device stays away so the previous person's device
+    // cannot return to Winlogon.
+    let uptime = butterpollo_win_io::process::boot_uptime_secs();
+    if let Some(switch) = h.session_return.note.active_switch_at(uptime) {
+        let allowed = s.launch.guest().is_none()
+            && switch.allows_device(device_uuid(&s.launch.client.uuid));
+        tracing::info!(
+            client = %s.launch.client.name,
+            allowed,
+            "Windows moved to the sign-in screen for an intentional user switch"
+        );
+        return if allowed {
+            Switch::ComesBack
+        } else {
+            Switch::StaysAway
+        };
+    }
     let returned = s.launch.returned();
     // A stream that came back a moment ago did so for a device in use.
     let last_input = s
@@ -150,15 +168,53 @@ pub fn hold_game(h: &Host, launch: &Launch) {
     }
 }
 
+/// Whether `device` may open a stream (including WebRTC / browser streams and guest rooms)
+/// while an intentional Windows user switch reserves the sign-in screen.
+pub fn allow_device(h: &Host, device: &str) -> Result<(), OtherAccount> {
+    if !h.session_return.note.has_switch_file() {
+        return Ok(());
+    }
+    allow_device_at(
+        h,
+        device,
+        &own_session_owner(),
+        butterpollo_win_io::process::boot_uptime_secs(),
+    )
+}
+
+fn allow_device_at(
+    h: &Host,
+    device: &str,
+    owner: &Owner,
+    uptime: u64,
+) -> Result<(), OtherAccount> {
+    if matches!(owner, Owner::Nobody | Owner::Windows)
+        && let Some(switch) = h.session_return.note.active_switch_at(uptime)
+        && !switch.allows_device(device_uuid(device))
+    {
+        tracing::info!(
+            "another device is switching Windows users; refusing sign-in screen access"
+        );
+        return Err(OtherAccount);
+    }
+    Ok(())
+}
+
 /// Whether the launch may still show who is signed in now.
 pub fn allowed(h: &Host, launch: &Launch) -> Result<(), OtherAccount> {
-    if launch.returned().is_none() {
+    if launch.returned().is_none() && !h.session_return.note.has_switch_file() {
         return Ok(());
     }
     allowed_for(h, launch, &own_session_owner())
 }
 
 fn allowed_for(h: &Host, launch: &Launch, owner: &Owner) -> Result<(), OtherAccount> {
+    allow_device_at(
+        h,
+        &launch.client.uuid,
+        owner,
+        butterpollo_win_io::process::boot_uptime_secs(),
+    )?;
     if !launch.returned().is_some_and(|r| r.ends_for(owner)) {
         return Ok(());
     }
@@ -185,6 +241,7 @@ pub fn watches(h: &Host) -> bool {
     drop(launches);
     drop(sessions);
     streams
+        || h.session_return.note.has_switch_file()
         || h.current_app
             .lock()
             .unwrap()
@@ -194,11 +251,40 @@ pub fn watches(h: &Host) -> bool {
 
 /// Looks who is signed in, about once a second.
 pub fn watch(h: &Shared) {
-    watch_for(h, &own_session_owner());
+    watch_for_at(
+        h,
+        &own_session_owner(),
+        butterpollo_win_io::process::boot_uptime_secs(),
+    );
 }
 
+#[cfg(test)]
 fn watch_for(h: &Host, owner: &Owner) {
+    watch_for_at(h, owner, butterpollo_win_io::process::boot_uptime_secs());
+}
+
+fn watch_for_at(h: &Host, owner: &Owner, uptime: u64) {
     h.session_return.remember(owner);
+    // An intentional user switch ends once a real Windows account signs in, on a PC restart
+    // (`rebooted == true`), or after five monotonic minutes without sign-in.
+    if matches!(owner, Owner::Account(_)) && h.session_return.note.has_switch_file() {
+        h.session_return.note.clear_switch();
+    } else if matches!(owner, Owner::Nobody | Owner::Windows)
+        && let Some((_, rebooted)) = h.session_return.note.take_ended_switch_at(uptime)
+    {
+        if !rebooted {
+            tracing::info!("intentional user switch expired after five minutes without sign-in");
+            h.warnings.event(
+                "user_switch_expired",
+                crate::user_switch::EXPIRED_TEXT,
+                std::time::Duration::from_secs(300),
+            );
+            let canceled = h.sessions.lock().unwrap().stop_host_streams();
+            drop(canceled);
+        } else {
+            tracing::info!("cleared stale intentional user switch note after PC restart");
+        }
+    }
     let ends = |launch: &Launch| launch.returned().is_some_and(|r| r.ends_for(owner));
     let (ended, canceled) = {
         let mut sessions = h.sessions.lock().unwrap();
@@ -441,6 +527,81 @@ mod tests {
             Some(ANN)
         );
         assert!(starts_for(&f, account(ANN)));
+    }
+
+    #[test]
+    fn an_intentional_switch_only_lets_the_requesting_device_stream_winlogon_and_expires() {
+        let f = Fixture::new();
+        let now_uptime = butterpollo_win_io::process::boot_uptime_secs();
+        f.host
+            .session_return
+            .note
+            .begin_switch_at("tv", now_uptime)
+            .unwrap();
+        let tv_session = stream(&f, None);
+        let mut phone = tv();
+        phone.uuid = "phone".into();
+        let mut phone_launch = f.launch(phone.clone(), Role::Stream);
+        phone_launch.options.extensions.session_switch = true;
+        let phone_session = Session::new(phone_launch.clone(), Default::default());
+        used(&tv_session);
+        used(&phone_session);
+
+        // On goodbye, only `tv` comes back; `phone` stays away.
+        assert_eq!(
+            goodbye_to(&f.host, &tv_session, &Owner::Nobody),
+            Switch::ComesBack
+        );
+        assert_eq!(
+            goodbye_to(&f.host, &phone_session, &Owner::Nobody),
+            Switch::StaysAway
+        );
+
+        // At Winlogon, `tv` is allowed and `phone` (both Moonlight and WebRTC `allow_device`) is refused.
+        let tv_launch = f.launch(tv(), Role::Stream);
+        assert!(allowed_for(&f.host, &tv_launch, &Owner::Nobody).is_ok());
+        assert!(allow_device_at(&f.host, "tv", &Owner::Nobody, now_uptime).is_ok());
+        assert_eq!(
+            allowed_for(&f.host, &phone_launch, &Owner::Nobody),
+            Err(OtherAccount)
+        );
+        assert_eq!(
+            allow_device_at(&f.host, "phone", &Owner::Nobody, now_uptime),
+            Err(OtherAccount)
+        );
+
+        // Once a user signs in, the switch note is cleared.
+        watch_for_at(&f.host, &account(BOB), now_uptime + 10);
+        assert!(!f.host.session_return.note.has_switch_file());
+
+        // If nobody signs in within 5 monotonic minutes, the expired switch stops the Winlogon
+        // stream and raises the plain timeout notice.
+        f.host
+            .session_return
+            .note
+            .begin_switch_at("tv", 1_000)
+            .unwrap();
+        watch_for_at(&f.host, &Owner::Nobody, 1_300);
+        assert!(!f.host.session_return.note.has_switch_file());
+        assert!(tv_session.stopping());
+        assert!(
+            f.host
+                .warnings
+                .snapshot()
+                .iter()
+                .any(|w| w.code == "user_switch_expired")
+        );
+
+        // A PC restart (uptime < boot_uptime_s) silently clears the stale switch file.
+        let f2 = Fixture::new();
+        f2.host
+            .session_return
+            .note
+            .begin_switch_at("tv", 5_000)
+            .unwrap();
+        watch_for_at(&f2.host, &Owner::Nobody, 12);
+        assert!(!f2.host.session_return.note.has_switch_file());
+        assert!(f2.host.warnings.snapshot().is_empty());
     }
 
     #[test]

@@ -54,10 +54,8 @@ pub fn for_code(code: ErrorCode) -> Option<Explanation> {
             "Another device owns this session",
             Some("Use the device that started it, or move the stream here with Continue here."),
         ),
-        SessionBusy => says(
-            "The PC is starting or stopping a stream",
-            Some("Wait a few seconds, then try again."),
-        ),
+        // The host's own sentence for it already says to try again.
+        SessionBusy => says("The PC is starting or stopping a stream", None),
         DriverRejected => says(
             "The graphics driver refused the change",
             Some(

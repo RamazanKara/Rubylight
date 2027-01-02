@@ -202,6 +202,9 @@ const live = [
 ];
 
 test('settings still pending stay out of the console, and shipped ones are in it', async () => {
+  assert.equal(own.get('native_connection').default, false);
+  assert.equal(own.get('native_connection').pending, true);
+  assert.equal(settings.has('native_connection'), false);
   const { readdir, readFile } = await import('node:fs/promises');
   const splitDir = new URL('../core/config/settings.d/', import.meta.url);
   const splitFiles = (await readdir(splitDir)).filter(f => f.endsWith('.toml')).sort();

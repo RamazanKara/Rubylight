@@ -601,19 +601,104 @@ pub fn should_wake(idle_seconds: u32) -> bool {
     idle_seconds >= WAKE_IDLE_SECONDS
 }
 
-/// Wake an off console display with the net-zero mouse move the clients use:
-/// a relative +1 then -1, 10 ms apart, on the input desktop. A wrong desktop
-/// or a refused SendInput is logged.
-pub fn wake_console(reason: &str) -> Result<()> {
-    send_wake(reason, false)
+/// Unassigned Win32 virtual-key code (no scan code) used for the first wake
+/// attempt so Windows does not unhide a suppressed mouse cursor (`CURSOR_SUPPRESSED`).
+const WAKE_KEY: u16 = 0xE8;
+
+/// Which input event a console display wake sends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WakeKind {
+    /// One press and release of the unassigned virtual key [`WAKE_KEY`].
+    Key,
+    /// A net-zero relative mouse move (`+1, +1` then `-1, -1`).
+    Mouse,
 }
 
-fn send_wake(reason: &str, launch: bool) -> Result<()> {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{
-        INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_MOVE, MOUSEINPUT, SendInput,
-    };
+/// First wake attempt uses the harmless unassigned key; subsequent attempts
+/// fall back to the net-zero mouse move for PCs that only wake on mouse input.
+pub(crate) const fn wake_kind_for_attempt(attempt: usize) -> WakeKind {
+    if attempt == 0 {
+        WakeKind::Key
+    } else {
+        WakeKind::Mouse
+    }
+}
+
+/// Wake an off console display with the unassigned key `0xE8` (no scan code)
+/// on the input desktop. A wrong desktop or a refused SendInput is logged.
+pub fn wake_console(reason: &str) -> Result<()> {
+    wake_console_attempt(reason, 0)
+}
+
+/// Wake an off console display for 0-based `attempt`. Attempt `0` sends the
+/// unassigned virtual key `0xE8` (keeping a suppressed cursor hidden); attempt
+/// `1` and later fall back to the net-zero relative mouse move.
+pub fn wake_console_attempt(reason: &str, attempt: usize) -> Result<()> {
+    send_wake(reason, false, wake_kind_for_attempt(attempt))
+}
+
+fn send_wake(reason: &str, launch: bool, kind: WakeKind) -> Result<()> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, SendInput};
     let idle = idle_seconds().ok();
-    let input = |delta: i32| INPUT {
+    // The first-frame retry runs on the video session thread, which may own a
+    // window (COM, WGC) and cannot attach to the input desktop itself, or would
+    // stay there after unlock. `on_input_desktop` runs inline when the thread is
+    // already there and otherwise on a fresh scoped thread.
+    crate::input::on_input_desktop(|| -> Result<()> {
+        let mut send = |inputs: &[INPUT]| -> Result<()> {
+            // SAFETY: the initialized slice lives through SendInput.
+            let sent = unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) };
+            anyhow::ensure!(
+                sent as usize == inputs.len(),
+                "Windows refused the display wake input"
+            );
+            // Not somebody at the PC.
+            butterpollo_input_policy::local_use::sent();
+            Ok(())
+        };
+        send_wake_inputs(launch, kind, &mut send)
+    })?;
+    match kind {
+        WakeKind::Key => tracing::info!(
+            reason,
+            idle_seconds = ?idle,
+            "sent the console display wake with an unassigned key"
+        ),
+        WakeKind::Mouse => tracing::info!(
+            reason,
+            idle_seconds = ?idle,
+            "sent the console display wake with a net-zero mouse move"
+        ),
+    }
+    Ok(())
+}
+
+fn send_wake_inputs(
+    launch: bool,
+    kind: WakeKind,
+    send: &mut dyn FnMut(&[windows::Win32::UI::Input::KeyboardAndMouse::INPUT]) -> Result<()>,
+) -> Result<()> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT,
+        KEYEVENTF_KEYUP, MOUSEEVENTF_MOVE, MOUSEINPUT, VIRTUAL_KEY,
+    };
+    let key = |up: bool| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(WAKE_KEY),
+                wScan: 0,
+                dwFlags: if up {
+                    KEYEVENTF_KEYUP
+                } else {
+                    KEYBD_EVENT_FLAGS(0)
+                },
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    };
+    let mouse = |delta: i32| INPUT {
         r#type: INPUT_MOUSE,
         Anonymous: INPUT_0 {
             mi: MOUSEINPUT {
@@ -626,39 +711,19 @@ fn send_wake(reason: &str, launch: bool) -> Result<()> {
             },
         },
     };
-    let send = |inputs: &[INPUT]| -> Result<()> {
-        // SAFETY: the initialized slice lives through SendInput.
-        let sent = unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) };
-        anyhow::ensure!(
-            sent as usize == inputs.len(),
-            "Windows refused the display wake input"
-        );
-        // Not somebody at the PC.
-        butterpollo_input_policy::local_use::sent();
-        Ok(())
-    };
-    // The first-frame retry runs on the video session thread, which may own a
-    // window (COM, WGC) and cannot attach to the input desktop itself, or would
-    // stay there after unlock. `on_input_desktop` runs inline when the thread is
-    // already there and otherwise on a fresh scoped thread.
-    crate::input::on_input_desktop(|| -> Result<()> {
-        if launch {
-            send(&[input(1), input(-1)])
-        } else {
-            send(&[input(1)])?;
+    match kind {
+        WakeKind::Key => send(&[key(false), key(true)]),
+        WakeKind::Mouse if launch => send(&[mouse(1), mouse(-1)]),
+        WakeKind::Mouse => {
+            send(&[mouse(1)])?;
             std::thread::sleep(Duration::from_millis(10));
-            send(&[input(-1)])
+            send(&[mouse(-1)])
         }
-    })?;
-    tracing::info!(
-        reason,
-        idle_seconds = ?idle,
-        "sent the console display wake with a net-zero mouse move"
-    );
-    Ok(())
+    }
 }
 
 /// Wake the console display only when [`should_wake`] says so; logs why.
+/// Uses the unassigned virtual key `0xE8` so a suppressed cursor stays hidden.
 /// Returns whether a wake was sent.
 pub fn wake_console_if_idle(reason: &str) -> bool {
     let idle = idle_seconds().unwrap_or(0);
@@ -670,7 +735,7 @@ pub fn wake_console_if_idle(reason: &str) -> bool {
         idle_seconds = idle,
         "the console display may be off; waking it before the stream"
     );
-    match send_wake(reason, true) {
+    match send_wake(reason, true, WakeKind::Key) {
         Ok(()) => true,
         Err(error) => {
             tracing::warn!(reason, error = %format!("{error:#}"), "could not wake the console display");

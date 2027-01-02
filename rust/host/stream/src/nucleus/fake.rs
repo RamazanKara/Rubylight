@@ -390,6 +390,7 @@ impl super::Pc for Pc {
             still: Default::default(),
             screens: Default::default(),
             woken: Default::default(),
+            woken_attempts: Default::default(),
             inputs: Mutex::new(Vec::new()),
             reports: Mutex::new(Vec::new()),
         });
@@ -459,6 +460,7 @@ pub struct Instance {
     /// The PC's screens, and how often they were woken.
     pub screens: Mutex<ScreensNow>,
     pub woken: AtomicUsize,
+    pub woken_attempts: Mutex<Vec<usize>>,
     /// What reached each slot's pad.
     pub inputs: Mutex<Vec<(usize, Input)>>,
     /// The pads' feedback the next read returns.
@@ -512,7 +514,11 @@ impl super::Instance for Arc<Instance> {
         *self.screens.lock().unwrap()
     }
     fn wake_screens(&self) {
+        self.wake_screens_attempt(0);
+    }
+    fn wake_screens_attempt(&self, attempt: usize) {
         self.woken.fetch_add(1, Ordering::SeqCst);
+        self.woken_attempts.lock().unwrap().push(attempt);
     }
     fn input(&self, device: &str, event: Input) -> Result<(), Dropped> {
         let session = self.session.lock().unwrap();

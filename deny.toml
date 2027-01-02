@@ -1,5 +1,5 @@
-# License policy for Rubylight's Rust workspaces (Cargo.lock, client/protocol/Cargo.lock,
-# rust/service/Cargo.lock), checked weekly by .github/workflows/rust-audit.yml.
+# License policy for all seven Rust workspaces of this repository,
+# checked weekly by .github/workflows/rust-audit.yml.
 # Keep this list aligned with rust/THIRD_PARTY.md and GPL-3.0-only compatibility.
 
 [licenses]
@@ -27,6 +27,6 @@ allow = [
     "Unlicense",
     "Zlib",
 ]
-# This single config is shared across all three workspaces; smaller ones (rust/service)
+# This single config is shared across all workspaces; smaller ones (rust/service)
 # do not pull every allowed license.
 unused-allowed-license = "allow"

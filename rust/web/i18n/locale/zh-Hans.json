@@ -6461,7 +6461,7 @@
 "Uses a paired Nightjar device on your LAN with Host control permission to send Wake-on-LAN after verifying signed requests (rate-limited to once per 10 seconds). Unpaired devices lose access within 5 minutes.": "使用局域网中拥有“主机控制”权限的已配对 Nightjar 设备，在验证签名请求后发送 Wake-on-LAN（每 10 秒最多一次）。取消配对的设备会在 5 分钟内失去访问权限。",
 "Uses base-5 and base for Moonlight HTTPS and HTTP, base+1 for this web console, base+2 for browser guests, base+9, +10 and +11 for video, control and audio, base+13 for the microphone, and base+21 to set up streams.": "Moonlight 的 HTTPS 和 HTTP 使用基础端口 -5 和基础端口，此网页界面使用 +1，浏览器访客使用 +2，视频、控制和音频使用 +9、+10 和 +11，麦克风使用 +13，建立串流使用 +21。",
 "Uses client phase-lock reports when stream frame rate evenly divides the client refresh rate. Ignored for VRR streams and unsupported clients.": "当设备刷新率是串流帧率的整数倍时，使用设备发来的相位锁定报告。VRR 串流和不支持此功能的设备会忽略此设置。",
-"Uses existing local covers and never downloads files. On Linux this is on until turned off.": "使用现有本地封面，绝不下载文件。在 Linux 上默认开启。",
+"Uses covers already on this PC. Covers of itch.io games can come from itch.io. On Linux this is on until turned off.": "使用这台 PC 上已有的封面。itch.io 游戏的封面可能来自 itch.io。在 Linux 上默认开启。",
 "Uses the Rubylight input driver, or usbip-win2 if that driver cannot provide a touchpad. Without either, the device's touchpad works as a mouse.": "使用 Rubylight 输入驱动程序；如果它无法提供触摸板，则使用 usbip-win2。两者都没有时，设备的触摸板按鼠标使用。",
 "Uses the default settings": "使用默认设置",
 "Uses the device’s resolution and leaves the desktop free. Requires Gamescope with PipeWire and libei.": "使用设备的分辨率，不占用桌面。需要支持 PipeWire 和 libei 的 Gamescope。",

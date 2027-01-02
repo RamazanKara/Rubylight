@@ -6461,7 +6461,7 @@
 "Uses a paired Nightjar device on your LAN with Host control permission to send Wake-on-LAN after verifying signed requests (rate-limited to once per 10 seconds). Unpaired devices lose access within 5 minutes.": "LAN 上にある、「ホストの管理」が許可されたペアリング済みの Nightjar デバイスが、署名付きの要求を検証してから Wake-on-LAN を送信します（10 秒に 1 回まで）。ペアリングを解除したデバイスは 5 分以内に使えなくなります。",
 "Uses base-5 and base for Moonlight HTTPS and HTTP, base+1 for this web console, base+2 for browser guests, base+9, +10 and +11 for video, control and audio, base+13 for the microphone, and base+21 to set up streams.": "Moonlight の HTTPS と HTTP に基準ポート -5 と基準ポート、このウェブコンソールに基準ポート +1、ブラウザゲストに +2、映像・制御・音声に +9、+10、+11、マイクに +13、ストリームの開始処理に +21 を使います。",
 "Uses client phase-lock reports when stream frame rate evenly divides the client refresh rate. Ignored for VRR streams and unsupported clients.": "デバイスのリフレッシュレートがストリームのフレームレートの整数倍のとき、デバイスからの位相同期の報告を使います。VRR ストリームや非対応デバイスでは無効です。",
-"Uses existing local covers and never downloads files. On Linux this is on until turned off.": "既存のローカルカバーを使い、ファイルはダウンロードしません。Linux ではオフにするまでオンです。",
+"Uses covers already on this PC. Covers of itch.io games can come from itch.io. On Linux this is on until turned off.": "このPCにあるカバーを使います。itch.io のゲームのカバーは itch.io から取得することがあります。Linux ではオフにするまでオンです。",
 "Uses the Rubylight input driver, or usbip-win2 if that driver cannot provide a touchpad. Without either, the device's touchpad works as a mouse.": "Rubylight の入力ドライバーを使い、そのドライバーがタッチパッドを提供できない場合は usbip-win2 を使います。どちらもない場合、デバイスのタッチパッドはマウスとして動作します。",
 "Uses the default settings": "デフォルト設定を使用",
 "Uses the device’s resolution and leaves the desktop free. Requires Gamescope with PipeWire and libei.": "端末の解像度を使用し、デスクトップはそのまま使えます。PipeWire と libei に対応した Gamescope が必要です。",

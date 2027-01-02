@@ -6461,7 +6461,7 @@
 "Uses a paired Nightjar device on your LAN with Host control permission to send Wake-on-LAN after verifying signed requests (rate-limited to once per 10 seconds). Unpaired devices lose access within 5 minutes.": "‘호스트 제어’ 권한이 있는 LAN의 페어링된 Nightjar 기기가 서명된 요청을 확인한 후 Wake-on-LAN을 보냅니다(10초에 한 번으로 제한). 페어링을 해제한 기기는 5분 이내에 접근할 수 없게 됩니다.",
 "Uses base-5 and base for Moonlight HTTPS and HTTP, base+1 for this web console, base+2 for browser guests, base+9, +10 and +11 for video, control and audio, base+13 for the microphone, and base+21 to set up streams.": "Moonlight HTTPS와 HTTP에는 기준 포트-5와 기준 포트, 이 웹 UI에는 기준 포트+1, 브라우저 게스트에는 +2, 영상·제어·오디오에는 +9, +10, +11, 마이크에는 +13, 스트림 설정에는 +21을 사용합니다.",
 "Uses client phase-lock reports when stream frame rate evenly divides the client refresh rate. Ignored for VRR streams and unsupported clients.": "기기의 주사율이 스트림 프레임 속도의 정수배일 때 기기가 보낸 위상 동기화 정보를 사용합니다. VRR 스트림이나 지원하지 않는 기기에는 적용되지 않습니다.",
-"Uses existing local covers and never downloads files. On Linux this is on until turned off.": "기존 로컬 표지를 사용하며 파일을 내려받지 않습니다. Linux에서는 끌 때까지 켜져 있습니다.",
+"Uses covers already on this PC. Covers of itch.io games can come from itch.io. On Linux this is on until turned off.": "이 PC에 있는 표지를 사용합니다. itch.io 게임의 표지는 itch.io에서 가져올 수 있습니다. Linux에서는 끌 때까지 켜져 있습니다.",
 "Uses the Rubylight input driver, or usbip-win2 if that driver cannot provide a touchpad. Without either, the device's touchpad works as a mouse.": "Rubylight 입력 드라이버를 사용하고, 이 드라이버가 터치패드를 제공하지 못하면 usbip-win2를 사용합니다. 둘 다 없으면 기기의 터치패드는 마우스로 작동합니다.",
 "Uses the default settings": "기본 설정 사용",
 "Uses the device’s resolution and leaves the desktop free. Requires Gamescope with PipeWire and libei.": "기기 해상도를 사용하고 데스크톱은 자유롭게 쓸 수 있습니다. PipeWire와 libei를 지원하는 Gamescope가 필요합니다.",

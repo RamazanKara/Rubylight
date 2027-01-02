@@ -1,0 +1,1 @@
+- **The launch curtain makes way for the sign-in screen.** If the PC turns out to be locked while a game starts, you see its sign-in at once.

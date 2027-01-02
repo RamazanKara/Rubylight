@@ -1,3 +1,4 @@
 # Mac
 - **A Mac host now tells Nightjar everything it can do.** Trackpad scrolling matches how far your fingers move, your loss-protection setting applies on a Mac, keys and clicks survive rough connections better, picture repairs recover faster, images copy through the clipboard, saved clips can be downloaded in Nightjar, and devices you allow can restart or shut down the Mac while nothing is running.
 - **Black out your Mac's screens from Nightjar.** While streaming from a Mac, Nightjar's privacy curtain button switches the Mac's other physical monitors between off and black screen (and restores them when the stream or host ends).
+- **PC display scaling works with a Mac.** Choose in Nightjar how large the Mac's desktop appears on its virtual display. Thanks to **cliwen21** (@cliwen21, [#613](https://github.com/RamazanKara/Rubylight/pull/613)).

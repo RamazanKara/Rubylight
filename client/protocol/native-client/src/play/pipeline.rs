@@ -104,6 +104,9 @@ impl Play {
         outcome
             .host_control_messages
             .push(rubylight_protocol::cursor_shape::CURSOR_SHAPE_REQUEST_MESSAGE_TYPE);
+        outcome
+            .host_control_messages
+            .push(rubylight_protocol::cursor_shape::CURSOR_POSITION_MESSAGE_TYPE);
         if self.live.clipboard {
             outcome
                 .host_control_messages

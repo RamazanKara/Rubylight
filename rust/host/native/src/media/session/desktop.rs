@@ -117,7 +117,12 @@ impl Link {
         let Ok(cfg) = stream::effective_config(&host.h, &s.launch) else {
             return false;
         };
-        if matches!(kind, body::CURSOR | POSITION | SHAPE) {
+        if kind == POSITION {
+            return butterpollo_stream::extensions::cursor_shape_for_launch(
+                &host.h, &cfg, &s.launch,
+            ) || butterpollo_stream::extensions::cursor_position(&cfg);
+        }
+        if matches!(kind, body::CURSOR | SHAPE) {
             return butterpollo_stream::extensions::cursor_shape_for_launch(
                 &host.h, &cfg, &s.launch,
             );

@@ -135,6 +135,16 @@ async fn while_held(stop: Stop) {
             Arc::new(AudioShared::default()),
         )
         .unwrap();
+    assert!(
+        started
+            .outcome
+            .host_control_messages
+            .contains(&rubylight_protocol::cursor_shape::CURSOR_SHAPE_REQUEST_MESSAGE_TYPE)
+            && started
+                .outcome
+                .host_control_messages
+                .contains(&rubylight_protocol::cursor_shape::CURSOR_POSITION_MESSAGE_TYPE)
+    );
     shared.started();
     let media = listener.service.pipeline.clone().unwrap();
     let mut poll = media.recorded_input(&fixture.host);

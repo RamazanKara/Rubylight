@@ -829,10 +829,15 @@ async fn run_logged(
     let seat_contract = false;
     let mut tasks = tokio::task::JoinSet::new();
     let gamestream = GamestreamState::new(h.clone());
-    let native = butterpollo_native::start_play(&h, bind, ports.http, Some(media.clone()), || {
-        let routes = native_api::router().merge(nvhttp::native_page_routes(gamestream.clone()));
-        paired_https::router(h.clone(), routes)
-    });
+    // Disabled inside managed seats (F1 / D6), like guest, WebRTC, workstation and MCP listeners.
+    let native = if seat_contract {
+        None
+    } else {
+        butterpollo_native::start_play(&h, bind, ports.http, Some(media.clone()), || {
+            let routes = native_api::router().merge(nvhttp::native_page_routes(gamestream.clone()));
+            paired_https::router(h.clone(), routes)
+        })
+    };
     for (port, https, web) in [
         (ports.http, false, false),
         (ports.https, true, false),

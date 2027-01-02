@@ -46,68 +46,77 @@ async fn main() -> anyhow::Result<()> {
     // When testing discovery on another loopback IP (e.g., 127.0.0.42:47989), bind
     // HTTP, HTTPS, RTSP, and UDP media/control listeners directly on `bind_ip` + the
     // configured ports so the client reaches the real Rubylight host on that address.
-    let (http_port, https_port, rtsp_port, video_port, audio_port, control_port, media_for_audio, _extra_listeners) =
-        if bind_ip != IpAddr::from([127, 0, 0, 1]) || custom_http_port.is_some() {
+    let (
+        http_port,
+        https_port,
+        rtsp_port,
+        video_port,
+        audio_port,
+        control_port,
+        media_for_audio,
+        _extra_listeners,
+    ) = if bind_ip != IpAddr::from([127, 0, 0, 1]) || custom_http_port.is_some() {
+        {
+            let mut cfg = harness.h.config.write().unwrap();
+            if let Some(p) = custom_http_port {
+                cfg.values.insert("port".into(), p.to_string());
+            }
+            cfg.values
+                .insert("bind_address".into(), bind_ip.to_string());
+        }
+        let ports = harness.h.config.read().unwrap().ports()?;
+        let extra_media = Media::new(harness.h.clone(), bind_ip)?;
+        let acceptor = butterpollo_stream::tls::acceptor(&harness.h.identity, true)?;
+        let gamestream = butterpollo_gamestream::nvhttp::GamestreamState::new(harness.h.clone());
+        let extra_listeners = vec![
+            tokio::spawn(butterpollo_stream::tls::serve(
+                SocketAddr::new(bind_ip, ports.http),
+                butterpollo_gamestream::nvhttp::http_router(gamestream.clone()),
+                None,
+            )),
+            tokio::spawn(butterpollo_stream::tls::serve(
+                SocketAddr::new(bind_ip, ports.https),
+                butterpollo_gamestream::nvhttp::router_with(gamestream, true, None),
+                Some(acceptor),
+            )),
+            tokio::spawn(butterpollo_gamestream::rtsp_server::serve(
+                SocketAddr::new(bind_ip, ports.rtsp),
+                harness.h.clone(),
+                extra_media.clone(),
+            )),
+        ];
+        // Wait briefly until HTTP listener accepts connections.
+        for _ in 0..40 {
+            if tokio::net::TcpStream::connect(SocketAddr::new(bind_ip, ports.http))
+                .await
+                .is_ok()
             {
-                let mut cfg = harness.h.config.write().unwrap();
-                if let Some(p) = custom_http_port {
-                    cfg.values.insert("port".into(), p.to_string());
-                }
-                cfg.values.insert("bind_address".into(), bind_ip.to_string());
+                break;
             }
-            let ports = harness.h.config.read().unwrap().ports()?;
-            let extra_media = Media::new(harness.h.clone(), bind_ip)?;
-            let acceptor = butterpollo_stream::tls::acceptor(&harness.h.identity, true)?;
-            let gamestream = butterpollo_gamestream::nvhttp::GamestreamState::new(harness.h.clone());
-            let extra_listeners = vec![
-                tokio::spawn(butterpollo_stream::tls::serve(
-                    SocketAddr::new(bind_ip, ports.http),
-                    butterpollo_gamestream::nvhttp::http_router(gamestream.clone()),
-                    None,
-                )),
-                tokio::spawn(butterpollo_stream::tls::serve(
-                    SocketAddr::new(bind_ip, ports.https),
-                    butterpollo_gamestream::nvhttp::router_with(gamestream, true, None),
-                    Some(acceptor),
-                )),
-                tokio::spawn(butterpollo_gamestream::rtsp_server::serve(
-                    SocketAddr::new(bind_ip, ports.rtsp),
-                    harness.h.clone(),
-                    extra_media.clone(),
-                )),
-            ];
-            // Wait briefly until HTTP listener accepts connections.
-            for _ in 0..40 {
-                if tokio::net::TcpStream::connect(SocketAddr::new(bind_ip, ports.http))
-                    .await
-                    .is_ok()
-                {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(25)).await;
-            }
-            (
-                ports.http,
-                ports.https,
-                ports.rtsp,
-                ports.video,
-                ports.audio,
-                ports.control,
-                extra_media,
-                extra_listeners,
-            )
-        } else {
-            (
-                harness.ports.http,
-                harness.ports.https,
-                harness.ports.rtsp,
-                harness.ports.video,
-                harness.ports.audio,
-                harness.ports.control,
-                harness.media.clone().expect("harness media"),
-                Vec::new(),
-            )
-        };
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        (
+            ports.http,
+            ports.https,
+            ports.rtsp,
+            ports.video,
+            ports.audio,
+            ports.control,
+            extra_media,
+            extra_listeners,
+        )
+    } else {
+        (
+            harness.ports.http,
+            harness.ports.https,
+            harness.ports.rtsp,
+            harness.ports.video,
+            harness.ports.audio,
+            harness.ports.control,
+            harness.media.clone().expect("harness media"),
+            Vec::new(),
+        )
+    };
 
     // Auto-approve any incoming pairing request with the configured test PIN.
     let host_for_pin = harness.h.clone();

@@ -78,8 +78,8 @@ fn goodbye_to(h: &Host, s: &Session, next: &Owner) -> Switch {
     // cannot return to Winlogon.
     let uptime = butterpollo_win_io::process::boot_uptime_secs();
     if let Some(switch) = h.session_return.note.active_switch_at(uptime) {
-        let allowed = s.launch.guest().is_none()
-            && switch.allows_device(device_uuid(&s.launch.client.uuid));
+        let allowed =
+            s.launch.guest().is_none() && switch.allows_device(device_uuid(&s.launch.client.uuid));
         tracing::info!(
             client = %s.launch.client.name,
             allowed,
@@ -182,19 +182,12 @@ pub fn allow_device(h: &Host, device: &str) -> Result<(), OtherAccount> {
     )
 }
 
-fn allow_device_at(
-    h: &Host,
-    device: &str,
-    owner: &Owner,
-    uptime: u64,
-) -> Result<(), OtherAccount> {
+fn allow_device_at(h: &Host, device: &str, owner: &Owner, uptime: u64) -> Result<(), OtherAccount> {
     if matches!(owner, Owner::Nobody | Owner::Windows)
         && let Some(switch) = h.session_return.note.active_switch_at(uptime)
         && !switch.allows_device(device_uuid(device))
     {
-        tracing::info!(
-            "another device is switching Windows users; refusing sign-in screen access"
-        );
+        tracing::info!("another device is switching Windows users; refusing sign-in screen access");
         return Err(OtherAccount);
     }
     Ok(())

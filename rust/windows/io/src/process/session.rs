@@ -597,12 +597,16 @@ mod switch_user_policy_tests {
     #[test]
     fn fast_user_switching_policy_and_service_checks() {
         assert_eq!(fast_user_switching_reason(true, false), None);
-        assert!(fast_user_switching_reason(false, false)
-            .unwrap()
-            .contains("service"));
-        assert!(fast_user_switching_reason(true, true)
-            .unwrap()
-            .contains("policy"));
+        assert!(
+            fast_user_switching_reason(false, false)
+                .unwrap()
+                .contains("service")
+        );
+        assert!(
+            fast_user_switching_reason(true, true)
+                .unwrap()
+                .contains("policy")
+        );
     }
 }
 /// `WTSQueryUserToken` reported that no Windows user is signed in to the host session yet

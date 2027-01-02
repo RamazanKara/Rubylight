@@ -109,7 +109,9 @@ pub fn reattach_console(_expected_session: u32, _expected_console: u32) -> Resul
     bail!("{SYSTEM} has no detached console to bring back")
 }
 pub fn fast_user_switching_unavailable() -> Option<String> {
-    Some(format!("Switch user is only available on Windows, not {SYSTEM}."))
+    Some(format!(
+        "Switch user is only available on Windows, not {SYSTEM}."
+    ))
 }
 pub fn disconnect_console_to_signin() -> Result<()> {
     bail!("Switch user is only available on Windows, not {SYSTEM}.")

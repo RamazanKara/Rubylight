@@ -1,0 +1,965 @@
+# Audio, input & I/O host settings (`part = "basics_io"`).
+# Part of the host settings catalog loaded alongside ../settings.toml.
+
+[[setting]]
+key = "stream_audio"
+search = ["no sound", "mute", "silent"]
+part = "basics_io"
+type = "bool"
+default = true
+override_allowed = true
+tier = "home"
+category = "audio"
+group = "Sound"
+label = "Stream audio"
+description = "Send this PC's audio to the client device. Turn off for video-only remote monitor streams."
+control = { kind = "toggle" }
+
+[[setting]]
+key = "play_audio_on_pc"
+search = ["no sound on pc", "mute pc", "pc speakers", "sound on both"]
+part = "basics_io"
+type = "bool"
+default = false
+override_allowed = true
+category = "audio"
+group = "Sound"
+label = "Keep PC audio playing"
+description = "Keep audio playing on this PC's speakers while streaming instead of muting them with virtual speakers."
+details = "A client can still request local PC audio even when this is off. Background streams never play audio on the PC."
+inactive_hint = "Enable Stream audio to use this setting."
+control = { kind = "toggle" }
+visible_when = { ref = "streamsAudio" }
+validate = { kind = "bool", error = "play_audio_on_pc must be true or false" }
+
+[[setting]]
+key = "audio_capture_mode"
+part = "basics_io"
+type = "enum"
+default = "system"
+override_allowed = true
+category = "audio"
+group = "Sound"
+label = "Audio source"
+description = "Stream all PC sound, the launched game, or the frontmost app on each streamed display."
+details = "Reconnect to apply. Game only and Display app use stereo process capture on Windows build 20348 or newer. Display app leaves PC playback unchanged. Use separate apps on each display. If the selected app has windows on multiple displays, the stream goes silent."
+inactive_hint = "Enable Stream audio to use this setting."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "system", label = "System audio" }, { value = "game", label = "Game only (stereo)" }, { value = "display", label = "Display app (stereo)" }] }
+visible_when = { ref = "streamsAudio" }
+
+[[setting]]
+key = "voice_chat_exclusion"
+search = ["voice chat", "echo"]
+part = "basics_io"
+type = "bool"
+default = false
+category = "audio"
+group = "Voice chat"
+label = "Leave voice chat out"
+description = "Play the selected apps on the PC while the stream keeps game and desktop sound. Chat needs a separate playback device."
+details = "Use virtual speakers for the stream and leave the chat app on Default. If you open the app while streaming, the first sound may come through briefly."
+control = { kind = "toggle" }
+visible_when = { ref = "systemAudio" }
+validate = { kind = "bool", error = "voice_chat_exclusion must be true or false" }
+
+[[setting]]
+key = "voice_chat_apps"
+part = "basics_io"
+type = "list"
+default = ["Discord.exe", "TeamSpeak.exe", "Mumble.exe"]
+category = "audio"
+group = "Voice chat"
+label = "Voice chat apps"
+description = "These apps play on the PC only. Others appear here while they play sound."
+control = { kind = "list" }
+visible_when = { all = [{ ref = "systemAudio" }, { on = "voice_chat_exclusion", default = false }] }
+
+[[setting]]
+key = "audio_night_mode"
+search = ["too loud at night", "loud explosions", "quiet voices", "compressor"]
+part = "basics_io"
+type = "bool"
+default = false
+override_allowed = true
+category = "audio"
+group = "Sound"
+label = "Night mode"
+description = "Reduces loud spikes and boosts quiet dialogue for comfortable low-volume listening."
+inactive_hint = "Enable Stream audio to use this setting."
+control = { kind = "toggle" }
+visible_when = { ref = "streamsAudio" }
+validate = { kind = "bool", error = "audio_night_mode must be true or false" }
+
+[[setting]]
+key = "audio_headphone_surround"
+search = ["5.1", "7.1", "spatial audio", "dolby", "headphones"]
+part = "basics_io"
+type = "bool"
+default = false
+override_allowed = true
+category = "audio"
+group = "Sound"
+label = "Headphone surround"
+description = "Converts PC surround sound into directional stereo audio for headphones. Turn off when using speakers."
+details = "Choose a custom value for a device or game, or change it in the Couch menu while playing."
+inactive_hint = "Enable Stream audio to use this setting."
+control = { kind = "toggle" }
+visible_when = { ref = "streamsAudio" }
+validate = { kind = "bool", error = "audio_headphone_surround must be true or false" }
+
+[[setting]]
+key = "audio_sink"
+part = "basics_io"
+type = "string"
+default = ""
+override_allowed = true
+category = "audio"
+group = "Audio devices"
+label = "Audio output device"
+description = "Windows playback device to capture when PC audio stays active or no virtual speakers are used. System default follows Windows."
+details = "If the selected device is unavailable, the stream sends silence, reports the reason, and retries automatically."
+inactive_hint = "Enable Stream audio and set Audio source to System audio to use this setting."
+control = { kind = "audio" }
+visible_when = { ref = "systemAudio" }
+
+[[setting]]
+key = "virtual_sink"
+search = ["5.1", "7.1", "surround sound", "steam streaming speakers"]
+part = "basics_io"
+type = "string"
+default = ""
+override_allowed = true
+category = "audio"
+group = "Audio devices"
+label = "Virtual audio device"
+description = "Virtual speakers set as the Windows default during a stream so your PC stays silent. Automatic uses Steam Streaming Speakers."
+details = "When specified, this device is always captured even if a client keeps PC audio on. If unavailable, the stream sends silence and retries."
+inactive_hint = "Enable Stream audio and set Audio source to System audio to use this setting."
+control = { kind = "audio" }
+visible_when = { all = [{ ref = "streamsAudio" }, { text_neq = "audio_capture_mode", default = "system", value = "display" }] }
+
+[[setting]]
+key = "audio_sink_capture_only"
+part = "basics_io"
+type = "bool"
+default = false
+override_allowed = true
+category = "audio"
+group = "Audio devices"
+label = "Capture without switching default"
+description = "Capture the chosen Audio output device without making it the Windows default. Only apps routed to that device will be heard."
+details = "Applies only when Audio output device is set and Virtual audio device is empty."
+inactive_hint = "Set Audio source to System audio, pick an Audio output device, and leave Virtual audio device empty."
+control = { kind = "toggle" }
+visible_when = { all = [{ ref = "systemAudio" }, { text_neq = "audio_sink", default = "", value = "" }, { any = [{ text_eq = "virtual_sink", default = "", value = "" }, { on = "play_audio_on_pc", default = false }] }] }
+
+[[setting]]
+key = "auto_capture_sink"
+part = "basics_io"
+type = "bool"
+default = true
+category = "audio"
+group = "Audio devices"
+label = "Follow default audio device"
+description = "Automatically switch capture if the Windows default playback device changes mid-stream."
+details = "Applies only when virtual speakers are not used. Also retries audio capture automatically if it fails."
+inactive_hint = "Enable Stream audio, set Audio source to System audio, and leave Virtual audio device empty."
+control = { kind = "toggle" }
+visible_when = { all = [{ ref = "systemAudio" }, { any = [{ text_eq = "virtual_sink", default = "", value = "" }, { on = "play_audio_on_pc", default = false }] }] }
+
+[[setting]]
+key = "keep_sink_default"
+part = "basics_io"
+type = "bool"
+default = true
+category = "audio"
+group = "Virtual speakers"
+label = "Keep virtual speakers default"
+description = "Switch back to virtual speakers if Windows or another app changes the default audio device mid-stream."
+inactive_hint = "Enable Stream audio and set Audio source to System audio to use this setting."
+control = { kind = "toggle" }
+visible_when = { ref = "systemAudio" }
+
+[[setting]]
+key = "hold_sink_while_paused"
+part = "basics_io"
+type = "bool"
+default = true
+category = "audio"
+group = "Virtual speakers"
+label = "Keep virtual speakers while paused"
+description = "If you disconnect during a game, the virtual speakers stay and your PC is silent. Its own speakers come back as soon as someone uses its keyboard, mouse or touchscreen."
+details = "They also come back when the game closes or the session ends. After a disconnect from Desktop they come back within a few seconds, unless a program is playing sound."
+inactive_hint = "Enable Stream audio and set Audio source to System audio to use this setting."
+control = { kind = "toggle" }
+visible_when = { ref = "systemAudio" }
+
+[[setting]]
+key = "install_steam_audio_drivers"
+part = "basics_io"
+type = "bool"
+default = true
+category = "audio"
+group = "Virtual speakers"
+label = "Auto-install Steam audio drivers"
+description = "With Steam installed, Rubylight adds Steam Streaming Speakers when it starts, so your first stream has sound. Steam Streaming Microphone follows once a device sends its microphone."
+details = "Provides silent PC streaming with 5.1/7.1 surround and microphone forwarding without extra setup."
+inactive_hint = "Enable Stream audio or Device microphone to use this setting."
+control = { kind = "toggle" }
+visible_when = { any = [{ ref = "streamsAudio" }, { on = "stream_mic", default = true }] }
+
+[[setting]]
+key = "stream_mic"
+search = ["voice chat", "headset", "discord", "talk"]
+part = "basics_io"
+type = "bool"
+default = true
+override_allowed = true
+tier = "home"
+category = "audio"
+group = "Microphone"
+label = "Device microphone"
+description = "Allow streaming devices to send their microphone to this PC. Devices only transmit audio when mic forwarding is turned on there."
+details = "Sets the virtual microphone as the Windows default while active and restores your previous microphone afterward. In voice apps, choose Default."
+control = { kind = "toggle" }
+
+[[setting]]
+key = "microphone_device"
+part = "basics_io"
+type = "enum"
+default = "auto"
+category = "audio"
+group = "Microphone"
+label = "Virtual microphone"
+description = "Automatic uses Steam Streaming Microphone when available. Rubylight needs USB audio support in Setup and works without Steam."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "steam", label = "Steam Streaming Microphone" }, { value = "rubylight", label = "Rubylight Microphone" }] }
+visible_when = { on = "stream_mic", default = true }
+
+[[setting]]
+key = "keyboard"
+part = "basics_io"
+type = "bool"
+default = true
+override_allowed = true
+tier = "home"
+category = "input"
+group = "Input devices"
+label = "Keyboard input"
+description = "Allow connected devices to send keyboard input to this PC."
+control = { kind = "toggle" }
+
+[[setting]]
+key = "mouse"
+part = "basics_io"
+type = "bool"
+default = true
+override_allowed = true
+tier = "home"
+category = "input"
+group = "Input devices"
+label = "Mouse input"
+description = "Allow connected devices to control the mouse on this PC. Also required for pen and touch input."
+control = { kind = "toggle" }
+
+[[setting]]
+key = "controller"
+search = ["gamepad", "joystick", "controller not working"]
+part = "basics_io"
+type = "bool"
+default = true
+override_allowed = true
+tier = "home"
+category = "input"
+group = "Input devices"
+label = "Controller input"
+description = "Allow connected devices to use virtual game controllers on this PC."
+control = { kind = "toggle" }
+
+[[setting]]
+key = "enable_input_only_mode"
+search = ["controller only", "no video", "remote control"]
+part = "basics_io"
+type = "bool"
+default = false
+category = "input"
+group = "Input devices"
+label = "Remote Input app entry"
+description = "Add a Remote Input entry to the app list so devices can send keyboard, mouse, and controller input without video."
+control = { kind = "toggle" }
+
+[[setting]]
+key = "always_send_scancodes"
+part = "basics_io"
+type = "bool"
+default = true
+override_allowed = true
+category = "input"
+group = "Keyboard"
+label = "Send hardware scan codes"
+description = "Send physical key scan codes instead of virtual keys, which many games require. Turn off only if a device types wrong characters."
+details = "Scan codes use the Keyboard layout setting (client-reported by default, or this PC's layout if none is reported)."
+inactive_hint = "Enable Keyboard input to use this setting. Paired devices also need Keyboard permission."
+control = { kind = "toggle" }
+visible_when = { ref = "keyboardOn" }
+
+[[setting]]
+key = "key_rightalt_to_key_win"
+part = "basics_io"
+type = "bool"
+default = false
+override_allowed = true
+category = "input"
+group = "Keyboard"
+label = "Right Alt as Windows key"
+description = "Map the right Alt key to the Windows key for devices without one. Disables right Alt / AltGr typing."
+inactive_hint = "Enable Keyboard input to use this setting. Paired devices also need Keyboard permission."
+control = { kind = "toggle" }
+visible_when = { ref = "keyboardOn" }
+
+[[setting]]
+key = "key_repeat_delay"
+part = "basics_io"
+type = "int"
+default = 250
+override_allowed = true
+category = "input"
+group = "Keyboard"
+label = "Key repeat delay"
+description = "Delay in milliseconds before a held key starts repeating. Set to 0 to disable key repeat."
+inactive_hint = "Enable Keyboard input to use this setting. Paired devices also need Keyboard permission."
+validate = { kind = "int_range", min = 0, max = 60000, error = "key_repeat_delay must be between 0 and 60000" }
+control = { kind = "number", min = 0, max = 60000, step = 1, unit = "ms" }
+visible_when = { ref = "keyboardOn" }
+
+[[setting]]
+key = "key_repeat_frequency"
+part = "basics_io"
+type = "float"
+default = 30.0
+override_allowed = true
+category = "input"
+group = "Keyboard"
+label = "Key repeat rate"
+description = "Number of repeats per second while holding a key. Decimals allowed; 0 uses the default."
+inactive_hint = "Set a key repeat delay above zero."
+validate = { kind = "host" }
+control = { kind = "number", min = 0, max = 1000, step = 0.1, unit = "Hz" }
+visible_when = { all = [{ ref = "keyboardOn" }, { str_trim_neq = "key_repeat_delay", default = "250", value = "0" }] }
+
+[[setting]]
+key = "keybindings"
+search = ["remap keys", "rebind"]
+part = "basics_io"
+type = "json"
+default = []
+override_allowed = true
+category = "input"
+group = "Key remapping"
+label = "Key remapping"
+description = "Choose the key you press and the key it sends to the PC."
+details = "Shift, Ctrl and Alt send their left-side keys by default. Remove a mapping to restore the usual key."
+inactive_hint = "Enable Keyboard input to use this setting. Paired devices also need Keyboard permission."
+control = { kind = "json" }
+visible_when = { ref = "keyboardOn" }
+doc_summary = "Remap incoming keys using paired Windows virtual-key codes in JSON, such as [\"0x10\", \"0xA0\"]."
+
+[[setting]]
+key = "keyboard_follows_focus"
+part = "basics_io"
+type = "bool"
+default = true
+override_allowed = true
+category = "input"
+group = "Keyboard"
+label = "Auto-open device keyboard"
+description = "Automatically open the client's on-screen keyboard when a text field is focused on this PC and hide it afterward."
+inactive_hint = "Enable Keyboard input to use this setting. Paired devices also need Keyboard permission."
+control = { kind = "toggle" }
+visible_when = { ref = "keyboardOn" }
+rust_accessor = { kind = "bool", method = "keyboard_follows_focus", doc = "Show the device's keyboard when a text field on the host gets the focus (`keyboard_follows_focus`, on by default)." }
+
+[[setting]]
+key = "text_input_surrounding_text"
+part = "basics_io"
+type = "bool"
+default = false
+override_allowed = true
+category = "input"
+group = "Keyboard"
+label = "Send text context for suggestions"
+description = "Share text around the cursor with the client's keyboard for autocomplete. Never reads password fields."
+inactive_hint = "Enable Keyboard input and Auto-open device keyboard to use this setting."
+control = { kind = "toggle" }
+visible_when = { all = [{ ref = "keyboardOn" }, { on = "keyboard_follows_focus", default = true }] }
+rust_accessor = { kind = "bool", method = "text_input_surrounding_text", doc = "Send the text around the cursor to the device's keyboard (`text_input_surrounding_text`, off by default)." }
+
+[[setting]]
+key = "keyboard_layout"
+part = "basics_io"
+type = "string"
+default = "client"
+override_allowed = true
+category = "input"
+group = "Keyboard"
+label = "Keyboard layout"
+description = "Layout used to translate incoming keys to scan codes. Use client to match the device, us for US English, or an 8-digit Windows layout ID."
+details = "Example Windows keyboard layout ID: 00000407 for German."
+inactive_hint = "Enable Keyboard input to use this setting. Paired devices also need Keyboard permission."
+control = { kind = "text", placeholder = "client, us or 00000407", mono = true }
+visible_when = { ref = "keyboardOn" }
+
+[[setting]]
+key = "keyboard_mode"
+search = ["blue screen", "pc crashes", "anti cheat"]
+part = "basics_io"
+type = "enum"
+default = "auto"
+override_allowed = true
+category = "input"
+group = "Keyboard"
+label = "Keyboard driver mode"
+description = "Virtual keyboard also works in games that ignore software input."
+details = "Automatic uses Virtual keyboard when the Rubylight input driver is installed and Windows injection otherwise. Each game or device can have its own setting."
+inactive_hint = "Enable Keyboard input to use this setting. Paired devices also need Keyboard permission."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "virtual_keyboard", label = "Virtual keyboard" }, { value = "injection", label = "Windows injection" }] }
+visible_when = { ref = "keyboardOn" }
+
+[[setting]]
+key = "guide_button_hotkey"
+part = "basics_io"
+type = "string"
+default = ""
+override_allowed = true
+category = "input"
+group = "Keyboard"
+label = "Keyboard shortcut for Guide button"
+description = "Optional keyboard key or shortcut (for example, F13, ScrollLock, or Ctrl+Alt+G) that presses the virtual controller's Guide/Home button. Leave blank to disable."
+details = "Lets keyboard and HTPC users open Steam Overlay or Big Picture without a physical controller. If no virtual controller is active yet, pressing this shortcut connects one automatically."
+inactive_hint = "Enable Keyboard input and Controller input to use this setting. Paired devices also need Keyboard and Controllers permission."
+control = { kind = "text", placeholder = "Off (e.g. F13, ScrollLock, Ctrl+Alt+G)" }
+visible_when = { all = [{ ref = "keyboardOn" }, { ref = "controllerOn" }] }
+doc_default = "Off (`\"\"`)"
+doc_summary = "Optional keyboard key or chord (`F13`, `ScrollLock`, `Ctrl+Alt+G`, etc.) bound to the virtual controller's Guide/Home button."
+
+[[setting]]
+key = "high_resolution_scrolling"
+part = "basics_io"
+type = "bool"
+default = true
+override_allowed = true
+category = "input"
+group = "Mouse, pen and touch"
+label = "High-resolution scrolling"
+description = "Forward smooth, fine-grained scroll wheel steps. Turn off if older apps scroll too fast."
+inactive_hint = "Enable Mouse input to use this setting. Paired devices also need Mouse permission."
+control = { kind = "toggle" }
+visible_when = { ref = "mouseOn" }
+
+[[setting]]
+key = "native_pen_touch"
+search = ["apple pencil", "s pen", "drawing", "pressure"]
+part = "basics_io"
+type = "bool"
+default = true
+override_allowed = true
+category = "input"
+group = "Mouse, pen and touch"
+label = "Native pen and touch"
+description = "Send stylus and touchscreen input directly to Windows as native pen and touch events. Turn off to fall back to mouse emulation."
+inactive_hint = "Enable Mouse input to use this setting. Paired devices also need Mouse permission."
+control = { kind = "toggle" }
+visible_when = { ref = "mouseOn" }
+
+[[setting]]
+key = "mouse_mode"
+search = ["mouse stuck", "camera spins", "anti cheat", "blue screen", "pc crashes"]
+part = "basics_io"
+type = "enum"
+default = "auto"
+override_allowed = true
+category = "input"
+group = "Mouse, pen and touch"
+label = "Mouse driver mode"
+description = "Virtual mouse emulates a real USB mouse for best game and anti-cheat compatibility. Injection uses standard Windows software input."
+details = "Automatic uses Virtual mouse when the Rubylight input driver or usbip-win2 is installed and Injection otherwise. Each game or device can have its own setting."
+inactive_hint = "Enable Mouse input to use this setting. Paired devices also need Mouse permission."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "virtual_mouse", label = "Virtual mouse (USB)" }, { value = "injection", label = "Windows injection" }] }
+aliases = { spellings = { vmouse = "virtual_mouse", sendinput = "injection" } }
+visible_when = { ref = "mouseOn" }
+doc_summary = "How mouse movement is sent to Windows: auto (Virtual mouse when the Rubylight input driver or usbip-win2 is installed), virtual_mouse, or injection."
+
+[[setting]]
+key = "native_touchpad"
+part = "basics_io"
+type = "bool"
+default = true
+override_allowed = true
+category = "input"
+group = "Mouse, pen and touch"
+label = "Native touchpad gestures"
+description = "Forward client touchpad input as a Windows precision touchpad so multi-finger scrolling and gestures work. Off emulates a regular mouse."
+details = "Uses the Rubylight input driver, or usbip-win2 if that driver cannot provide a touchpad. Without either, the device's touchpad works as a mouse."
+inactive_hint = "Enable Mouse input to use this setting. Paired devices also need Mouse permission."
+control = { kind = "toggle" }
+visible_when = { ref = "mouseOn" }
+doc_summary = "Forward client touchpad input as a Windows precision touchpad for native scrolling and gestures."
+
+[[setting]]
+key = "gamepad"
+search = ["ps5 controller", "ps4 controller", "xinput", "virtual gamepad", "vigem", "dualsense"]
+part = "basics_io"
+type = "enum"
+default = "auto"
+override_allowed = true
+category = "input"
+group = "Controllers"
+label = "Virtual controller type"
+description = "Controller model shown to games. Automatic matches each client's physical controller; USB/IP and ViGEmBus options require their drivers."
+details = "Devices can have their own settings. Automatic maps PlayStation to DualSense, Nintendo to Switch Pro (or Switch 2 Pro with usbip-win2), and others to Xbox Series. DualSense (USB/IP) and Switch 2 Pro (USB/IP) require usbip-win2; Xbox 360 and DualShock 4 (ViGEmBus) require ViGEmBus installed separately. If a game drifts or misreads DualSense, try DualSense (USB/IP) or Xbox Series. Xbox 360 (works without focus) keeps working while another window is in front, but every open XInput game on this PC receives its input, so choose it only for the game or device that needs it. Only games that use XInput see it, up to four controllers, without motion or touchpad. It needs the current gamepad driver; without it, controllers stay off and the stream says why."
+inactive_hint = "Enable Controller input to use this setting. Paired devices also need Controllers permission."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "vhf_xbox", label = "Xbox Series" }, { value = "vhf_xbox_one", label = "Xbox One" }, { value = "vhf_ds4", label = "DualShock 4" }, { value = "vhf_ds5", label = "DualSense" }, { value = "usbip_ds5", label = "DualSense (USB/IP, waveform haptics)" }, { value = "usbip_switch2", label = "Switch 2 Pro (USB/IP)" }, { value = "vhf_switch", label = "Switch Pro" }, { value = "vhf_steam", label = "Steam Controller" }, { value = "xinput_x360", label = "Xbox 360 (works without focus)" }, { value = "vigem_x360", label = "Xbox 360 (ViGEmBus)" }, { value = "vigem_ds4", label = "DualShock 4 (ViGEmBus)" }] }
+aliases = { spellings = { x360 = "vhf_xbox_one", ds4 = "vhf_ds4", ds5 = "vhf_ds5", vhf = "auto" } }
+visible_when = { ref = "controllerOn" }
+doc_summary = "Virtual controller model shown to games. Automatic matches each device's controller; USB/IP and ViGEmBus types require their respective drivers."
+
+[[setting]]
+key = "steam_stick_touch_threshold"
+part = "basics_io"
+type = "int"
+default = 10
+override_allowed = true
+category = "input"
+group = "Controllers"
+label = "Stick touch from movement"
+description = "For sticks without touch sensors, the virtual Steam Controller counts a stick as touched once you push it this far. Set to 0 to turn it off."
+inactive_hint = "Choose Automatic or Steam Controller."
+control = { kind = "number", min = 0, max = 30, step = 1, unit = "%" }
+visible_when = { all = [{ ref = "controllerOn" }, { read_in = "gamepad", default = "auto", values = ["auto", "vhf", "vhf_steam"] }] }
+validate = { kind = "int_range", min = 0, max = 30, error = "steam_stick_touch_threshold must be between 0 and 30" }
+rust_accessor = { kind = "ranged_int", method = "steam_stick_touch_threshold", ret = "u8", min = 0, max = 30, doc = "Stick movement that counts as touch on a virtual Steam Controller, in percent. Zero disables it." }
+doc_summary = "Stick movement that counts as touch on a virtual Steam Controller. 0 disables simulated touch. Real touch still works."
+
+[[setting]]
+key = "sdl_gamepad_compatibility"
+part = "basics_io"
+type = "enum"
+default = "auto"
+override_allowed = true
+category = "input"
+group = "Controllers"
+label = "Xbox compatibility in SDL games"
+description = "Restores buttons and sticks when older SDL games detect only LT and RT. Quit and relaunch the game to apply changes."
+details = "Automatic disables SDL Raw Input when Rubylight launches a game with 1–4 virtual Xbox One or Xbox Series controllers. On also covers later connections. Off keeps the game’s defaults. Explicit SDL input settings take priority. XInput supports four controllers and may change button mappings."
+inactive_hint = "Enable Controller input to use this setting. Paired devices also need Controllers permission."
+control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "on", label = "On" }, { value = "off", label = "Off" }] }
+visible_when = { ref = "controllerOn" }
+validate = { kind = "select" }
+doc_summary = "Disable SDL Raw Input for games Rubylight starts with 1–4 virtual Xbox One or Xbox Series controllers. On also covers later connections. Off keeps the game's defaults."
+
+[[setting]]
+key = "auto_dualsense_features"
+search = ["gyro", "motion aim", "gyroscope", "touchpad", "dualsense"]
+part = "basics_io"
+type = "bool"
+default = true
+override_allowed = true
+category = "input"
+group = "Controllers"
+label = "Use DualSense for gyro and touchpads"
+description = "When Virtual controller type is Automatic, emulate a DualSense if the controller has motion sensors or a touchpad so games can use them. Turn off for Xbox-only games."
+details = "Applies to Xbox-style handhelds like Steam Deck; Nintendo controllers remain Switch Pro, and Nightjar's on-screen Steam Controller layout keeps its own mapping."
+inactive_hint = "Choose Automatic for Virtual controller type."
+control = { kind = "toggle" }
+visible_when = { all = [{ ref = "controllerOn" }, { read_in = "gamepad", default = "auto", values = ["auto", "vhf"] }] }
+validate = { kind = "bool", error = "auto_dualsense_features must be true or false" }
+rust_accessor = { kind = "bool", method = "auto_dualsense_features", doc = "Emulate a DualSense under Automatic gamepad selection when the client controller reports motion sensors or a touchpad (on by default)." }
+
+[[setting]]
+key = "ds4_back_as_touchpad_click"
+part = "basics_io"
+type = "bool"
+default = true
+override_allowed = true
+category = "input"
+group = "Controllers"
+label = "Back button clicks touchpad"
+description = "When using DualShock 4 (ViGEmBus), pressing Back also clicks the touchpad for controllers that lack a touchpad button."
+details = "The Back button still triggers Share at the same time."
+inactive_hint = "Set Virtual controller type to DualShock 4 (ViGEmBus) to use this setting."
+control = { kind = "toggle" }
+visible_when = { all = [{ ref = "controllerOn" }, { raw_eq = "gamepad", value = "vigem_ds4" }] }
+
+[[setting]]
+key = "back_button_timeout"
+part = "basics_io"
+type = "int"
+default = -1
+override_allowed = true
+category = "input"
+group = "Controllers"
+label = "Hold Back for Guide"
+description = "Hold the Guide trigger button or chord (Back/Select by default) for this long to press Guide/Home. Set to -1 to disable."
+details = "Lets controllers, handhelds, or TV remotes without a usable Guide button open Steam Overlay or Big Picture. Values from 0 to 60000 ms press Guide for 100 ms once held (0 fires immediately); -1 disables."
+inactive_hint = "Enable Controller input to use this setting. Paired devices also need Controllers permission."
+control = { kind = "number", min = -1, max = 60000, step = 1, unit = "ms", presets = [{ value = -1, label = "Off" }, { value = 0, label = "0 ms" }, { value = 500, label = "500 ms" }, { value = 1000, label = "1000 ms" }, { value = 2000, label = "2000 ms" }] }
+visible_when = { ref = "controllerOn" }
+doc_default = "Off (`-1`)"
+doc_summary = "Hold the configured Guide button or chord (`guide_button_chord`, Back/Select by default) for this many milliseconds (0-60000) to emulate Guide/Home; -1 disables."
+validate = { kind = "int_range", min = -1, max = 60000, error = "back_button_timeout must be between -1 and 60000" }
+
+[[setting]]
+key = "guide_button_chord"
+part = "basics_io"
+type = "string"
+default = "back"
+override_allowed = true
+category = "input"
+group = "Controllers"
+label = "Guide button trigger"
+description = "Controller button or chord held to press Guide/Home (default: back). Join multiple buttons with +, such as lb+rb+y."
+details = "Used when Hold Back for Guide is 0 ms or higher. Accepts any single button or chord: back/select, start, lb/l1, rb/r1, l3, r3, a, b, x, y, up/down/left/right, paddle1 to paddle4 (r4/l4/r5/l5), touchpad, or misc. Client-reserved shortcuts (such as Nightjar's default Start+Select+LB+RB quit combo or Start+Select Control Center combo) only reach the host if reassigned on the client first. Leave blank for Back/Select."
+inactive_hint = "Enable Controller input and set Hold Back for Guide to 0 ms or higher to use this setting."
+control = { kind = "text", placeholder = "back (e.g. lb+rb+y or r4)", mono = true }
+visible_when = { all = [{ ref = "controllerOn" }, { gt = "back_button_timeout", default = -1, value = -1 }] }
+doc_default = "`back`"
+doc_summary = "Controller button or `+`-joined chord (default `back`, e.g. `lb+rb+y` or `r4`) held for `back_button_timeout` ms to emulate Guide/Home."
+
+[[setting]]
+key = "enable_dsu_server"
+search = ["cemu", "dolphin", "gyro", "cemuhook"]
+part = "basics_io"
+type = "bool"
+default = false
+restart = true
+category = "input"
+group = "Controllers"
+label = "Emulator motion server (DSU)"
+description = "Expose controller gyro, buttons, and touch to emulators via DSU/Cemuhook on this PC only. Turn off unless you use emulators."
+details = "Listens on 127.0.0.1 with no password (slots 1-4 in connection order). Point your emulator to 127.0.0.1 and the configured port. Enable LAN access below only for emulators on another PC."
+inactive_hint = "Enable Controller input to use this setting. Paired devices also need Controllers permission."
+control = { kind = "toggle" }
+visible_when = { ref = "controllerOn" }
+
+[[setting]]
+key = "dsu_server_port"
+part = "basics_io"
+type = "int"
+default = 26760
+restart = true
+category = "input"
+group = "Controllers"
+label = "Motion server port"
+description = "UDP port for the DSU motion server. Most emulators expect the default port 26760."
+details = "If another program uses this port, the motion server does not start and the console shows a warning."
+inactive_hint = "Enable Controller input and Emulator motion server (DSU) to use this setting."
+control = { kind = "number", min = 1024, max = 65535, step = 1 }
+visible_when = { all = [{ ref = "controllerOn" }, { on = "enable_dsu_server", default = false }] }
+doc_summary = "UDP port for the DSU motion server (1024-65535). Requires a restart."
+validate = { kind = "int_range", min = 1024, max = 65535, error = "dsu_server_port must be between 1024 and 65535" }
+
+[[setting]]
+key = "dsu_server_lan"
+part = "basics_io"
+type = "bool"
+default = false
+restart = true
+category = "input"
+group = "Controllers"
+label = "Allow LAN access to motion server"
+description = "Warning: unauthenticated. Allows emulators on other PCs on your local network to read controller input over DSU."
+details = "Anyone on your local network can read controller input while enabled. Use only on trusted networks. Requires a restart."
+inactive_hint = "Enable Controller input and Emulator motion server (DSU) to use this setting."
+control = { kind = "toggle" }
+visible_when = { all = [{ ref = "controllerOn" }, { on = "enable_dsu_server", default = false }] }
+caution_when = { when = { on = "dsu_server_lan", default = false }, message = "Unauthenticated: any device on your local network can read controller input." }
+rust_accessor = { kind = "bool", method = "dsu_server_lan", doc = "Whether the DSU motion server listens where other devices on the network can reach it (`dsu_server_lan`, off by default)." }
+
+[[setting]]
+key = "forward_rumble"
+search = ["rumble", "haptics", "force feedback"]
+part = "basics_io"
+type = "bool"
+default = true
+category = "input"
+group = "Controllers"
+label = "Controller vibration"
+description = "Send game rumble and vibration effects back to the client controller."
+inactive_hint = "Enable Controller input to use this setting. Paired devices also need Controllers permission."
+control = { kind = "toggle" }
+visible_when = { ref = "controllerOn" }
+
+[[setting]]
+key = "dualsense_rumble"
+part = "basics_io"
+type = "bool"
+default = true
+override_allowed = true
+category = "input"
+group = "Controllers"
+label = "DualSense vibration on other controllers"
+description = "Some games send their vibration only to a DualSense. Turns it into ordinary vibration for controllers that can't play it."
+inactive_hint = "Enable Controller input and Controller vibration to use this setting."
+control = { kind = "toggle" }
+visible_when = { ref = "rumbleOn" }
+
+[[setting]]
+key = "audio_haptics"
+part = "basics_io"
+type = "bool"
+default = false
+override_allowed = true
+category = "input"
+group = "Controllers"
+label = "Host audio-to-haptics"
+description = "Convert game bass and impacts into DualSense haptics when a game sends no rumble of its own; this host setting is separate from the client's audio-to-haptics. Applies immediately."
+details = "Requires a client supporting DualSense waveform haptics. Automatically pauses whenever the game sends native rumble and resumes one minute after."
+inactive_hint = "Enable Controller input and Controller vibration to use this setting."
+control = { kind = "toggle" }
+visible_when = { ref = "rumbleOn" }
+
+[[setting]]
+key = "audio_haptics_strength"
+part = "basics_io"
+type = "int"
+default = 100
+override_allowed = true
+category = "input"
+group = "Controllers"
+label = "Audio haptics strength"
+description = "Intensity of audio-driven haptics (0 disables). Values above 100% boost quiet effects but may clip loud hits."
+inactive_hint = "Enable Host audio-to-haptics to use this setting."
+validate = { kind = "host" }
+control = { kind = "number", min = 0, max = 200, step = 5, unit = "%" }
+visible_when = { ref = "audioHapticsOn" }
+
+[[setting]]
+key = "couch_menu"
+search = ["overlay menu", "pause menu", "in game menu"]
+part = "basics_io"
+type = "bool"
+default = true
+override_allowed = true
+category = "input"
+group = "Couch menu"
+label = "Couch menu"
+description = "On-screen overlay menu rendered by this PC so any client can change audio and stream options mid-game."
+details = "Triggered by the configured controller chord, keyboard shortcut, or top-left corner hold. Turn off if a game uses the same button combo."
+control = { kind = "toggle" }
+rust_accessor = { kind = "bool", method = "couch_menu", doc = "The host-drawn couch menu (on by default)." }
+
+[[setting]]
+key = "couch_menu_open_with"
+part = "basics_io"
+type = "string"
+default = "controller,keyboard,touch"
+override_allowed = true
+category = "input"
+group = "Couch menu"
+label = "Couch menu triggers"
+description = "Choose which inputs can open the Couch menu. Disable any trigger that conflicts with a game."
+inactive_hint = "Enable Couch menu to use this setting."
+validate = { kind = "host" }
+control = { kind = "flags", options = [{ value = "controller", label = "Controller shortcut" }, { value = "keyboard", label = "Keyboard shortcut" }, { value = "touch", label = "Top-left corner hold" }] }
+visible_when = { ref = "couchMenuOn" }
+doc_summary = "Enabled ways to open the couch menu (controller, keyboard, touch). Omit the setting to enable all three or use a lone comma to disable all three."
+
+[[setting]]
+key = "couch_menu_controller_chord"
+part = "basics_io"
+type = "string"
+default = "l3+r3"
+override_allowed = true
+category = "input"
+group = "Couch menu"
+label = "Controller shortcut"
+description = "Buttons to hold together to open the Couch menu, joined with + (for example, l3+r3 or select)."
+details = "Supported buttons: select, l3, r3, l1, r1, guide, x, y, paddle1 to paddle4, touchpad, misc."
+inactive_hint = "Enable Controller shortcut under Couch menu triggers."
+control = { kind = "text", placeholder = "l3+r3", mono = true }
+visible_when = { ref = "couchMenuController" }
+doc_summary = "Controller buttons held together to open the couch menu, joined with `+` (default `l3+r3`)."
+
+[[setting]]
+key = "couch_menu_hold_ms"
+part = "basics_io"
+type = "int"
+default = 1000
+override_allowed = true
+category = "input"
+group = "Couch menu"
+label = "Controller hold duration"
+description = "How long to hold the controller shortcut before opening the Couch menu (300 to 3000 ms)."
+inactive_hint = "Enable Controller shortcut under Couch menu triggers."
+validate = { kind = "host" }
+control = { kind = "number", min = 300, max = 3000, step = 100, unit = "ms" }
+visible_when = { ref = "couchMenuController" }
+
+[[setting]]
+key = "couch_menu_corner_hold_ms"
+part = "basics_io"
+type = "int"
+default = 1500
+override_allowed = true
+category = "input"
+group = "Couch menu"
+label = "Corner hold duration"
+description = "How long to hold the top-left corner with touch, pen, or mouse before opening the Couch menu (500 to 3000 ms)."
+inactive_hint = "Enable Top-left corner hold under Couch menu triggers."
+validate = { kind = "host" }
+control = { kind = "number", min = 500, max = 3000, step = 100, unit = "ms" }
+visible_when = { ref = "couchMenuCorner" }
+
+[[setting]]
+key = "couch_menu_keyboard_chord"
+part = "basics_io"
+type = "enum"
+default = "ctrl+alt+backspace"
+override_allowed = true
+category = "input"
+group = "Couch menu"
+label = "Keyboard shortcut"
+description = "Keyboard combination that opens the Couch menu."
+inactive_hint = "Enable Keyboard shortcut under Couch menu triggers."
+validate = { kind = "host" }
+control = { kind = "select", options = [{ value = "ctrl+alt+backspace", label = "Ctrl + Alt + Backspace" }, { value = "ctrl+alt+home", label = "Ctrl + Alt + Home" }, { value = "ctrl+alt+end", label = "Ctrl + Alt + End" }, { value = "ctrl+alt+insert", label = "Ctrl + Alt + Insert" }] }
+visible_when = { ref = "couchMenuKeyboard" }
+doc_default = "`ctrl+alt+backspace`"
+doc_summary = "Keyboard shortcut for the couch menu (`ctrl+alt+backspace`, `ctrl+alt+home`, `ctrl+alt+end`, or `ctrl+alt+insert`)."
+
+[[setting]]
+key = "couch_menu_text_scale"
+part = "basics_io"
+type = "enum"
+default = "auto"
+override_allowed = true
+category = "input"
+group = "Couch menu"
+label = "Couch menu text size"
+description = "Size of the Couch menu's text: Automatic follows the stream size, and Small, Normal and Large force a fixed step (the menu still steps down when the stream cannot fit it)."
+details = "Changes apply when the Couch menu opens again. Custom settings for a game apply from the next stream."
+inactive_hint = "Enable Couch menu to use this setting."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "small", label = "Small" }, { value = "normal", label = "Normal" }, { value = "large", label = "Large" }] }
+visible_when = { ref = "couchMenuOn" }
+doc_summary = "Couch menu text size (`auto`, `small`, `normal` or `large`); Automatic follows the stream size."
+
+[[setting]]
+key = "steam_deck_controller"
+part = "basics_io"
+type = "enum"
+default = "auto"
+override_allowed = true
+category = "input"
+group = "Steam Deck and back grips"
+label = "Steam Deck controller mode"
+description = "Automatic passes a Steam Deck through natively when Steam is running so Steam Input works, and uses a virtual controller otherwise."
+details = "Native Steam Deck passthrough requires usbip-win2 and exposes trackpads, gyro, and back grips to Steam. Without it, Rubylight falls back to a virtual controller."
+inactive_hint = "Enable Controller input to use this setting. Paired devices also need Controllers permission."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "steam_deck", label = "Native Steam Deck" }, { value = "virtual_pad", label = "Virtual controller" }] }
+visible_when = { ref = "controllerOn" }
+
+[[setting]]
+key = "back_grip_l4"
+part = "basics_io"
+type = "enum"
+default = "none"
+override_allowed = true
+category = "input"
+group = "Steam Deck and back grips"
+label = "Back grip L4"
+description = "Button mapped to the upper-left back paddle on Steam Deck, Xbox Elite, or DualSense Edge controllers."
+details = "Standard virtual controllers lack back paddles, so paddles do nothing until mapped. Native Steam Deck passthrough keeps its own Steam Input bindings."
+inactive_hint = "Enable Controller input to use this setting. Paired devices also need Controllers permission."
+validate = { kind = "select" }
+control = { kind = "select", options_ref = "gripOptions" }
+visible_when = { ref = "controllerOn" }
+
+[[setting]]
+key = "back_grip_r4"
+part = "basics_io"
+type = "enum"
+default = "none"
+override_allowed = true
+category = "input"
+group = "Steam Deck and back grips"
+label = "Back grip R4"
+description = "Button mapped to the upper-right back paddle on Steam Deck, Xbox Elite, or DualSense Edge controllers."
+details = "Standard virtual controllers lack back paddles, so paddles do nothing until mapped. Native Steam Deck passthrough keeps its own Steam Input bindings."
+inactive_hint = "Enable Controller input to use this setting. Paired devices also need Controllers permission."
+validate = { kind = "select" }
+control = { kind = "select", options_ref = "gripOptions" }
+visible_when = { ref = "controllerOn" }
+
+[[setting]]
+key = "back_grip_l5"
+part = "basics_io"
+type = "enum"
+default = "none"
+override_allowed = true
+category = "input"
+group = "Steam Deck and back grips"
+label = "Back grip L5"
+description = "Button mapped to the lower-left back paddle on Steam Deck, Xbox Elite, or DualSense Edge controllers."
+details = "Standard virtual controllers lack back paddles, so paddles do nothing until mapped. Native Steam Deck passthrough keeps its own Steam Input bindings."
+inactive_hint = "Enable Controller input to use this setting. Paired devices also need Controllers permission."
+validate = { kind = "select" }
+control = { kind = "select", options_ref = "gripOptions" }
+visible_when = { ref = "controllerOn" }
+
+[[setting]]
+key = "back_grip_r5"
+part = "basics_io"
+type = "enum"
+default = "none"
+override_allowed = true
+category = "input"
+group = "Steam Deck and back grips"
+label = "Back grip R5"
+description = "Button mapped to the lower-right back paddle on Steam Deck, Xbox Elite, or DualSense Edge controllers."
+details = "Standard virtual controllers lack back paddles, so paddles do nothing until mapped. Native Steam Deck passthrough keeps its own Steam Input bindings."
+inactive_hint = "Enable Controller input to use this setting. Paired devices also need Controllers permission."
+validate = { kind = "select" }
+control = { kind = "select", options_ref = "gripOptions" }
+visible_when = { ref = "controllerOn" }
+
+[[setting]]
+key = "global_prep_cmd"
+search = ["scripts", "run before game", "batch file"]
+part = "basics_io"
+type = "list"
+default = []
+category = "commands"
+group = "Commands around every app"
+label = "Global prep commands"
+description = "Commands run before any app starts (do) and after it exits (undo). If a do command fails, the app will not launch."
+control = { kind = "commands" }
+
+[[setting]]
+key = "global_state_cmd"
+part = "basics_io"
+type = "list"
+default = []
+category = "commands"
+group = "Commands around every app"
+label = "Global pause/resume commands"
+description = "Commands run whenever any stream resumes (do) or pauses (undo), before the app's own state commands."
+control = { kind = "commands" }
+
+[[setting]]
+key = "server_cmd"
+search = ["shutdown pc", "restart pc", "scripts"]
+part = "basics_io"
+type = "list"
+default = []
+category = "commands"
+group = "Commands from devices"
+label = "Quick PC commands"
+description = "Custom commands that permitted devices can trigger on this PC from their in-stream menu."
+control = { kind = "server-commands" }
+doc_summary = "Custom commands devices with PC commands permission can run from their stream menu ([stream menu commands](configuration.md#stream-menu-commands))."

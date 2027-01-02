@@ -22,9 +22,11 @@ import argparse, importlib.util, json, pathlib, re, shutil, subprocess, sys, tom
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DRIVER = 'rubylight-generated'
 SETTINGS_TOML = 'rust/core/config/settings.toml'
-HOST_SETTINGS_INPUTS = (SETTINGS_TOML, 'tools/generated_docs.py')
+HOST_SETTINGS_DIR = 'rust/core/config/settings.d/'
+HOST_SETTINGS_INPUTS = (SETTINGS_TOML, HOST_SETTINGS_DIR, 'tools/generated_docs.py')
 NIGHTJAR_SETTINGS_TOML = 'client/protocol/policy/settings.toml'
-NIGHTJAR_SETTINGS_INPUTS = (NIGHTJAR_SETTINGS_TOML, 'client/scripts/generate-settings.py')
+NIGHTJAR_SETTINGS_DIR = 'client/protocol/policy/settings.d/'
+NIGHTJAR_SETTINGS_INPUTS = (NIGHTJAR_SETTINGS_TOML, NIGHTJAR_SETTINGS_DIR, 'client/scripts/generate-settings.py')
 NIGHTJAR_DESIGN_TOKENS_INPUTS = ('client/design/tokens.json', 'client/site/assets/nightjar.svg',
                                  'client/scripts/gen_design_tokens.py')
 SETTINGS_MARKERS = ('<!-- BEGIN GENERATED SETTINGS -->', '<!-- END GENERATED SETTINGS -->')
@@ -43,10 +45,56 @@ class Doc:
 
 # ---------- Host settings catalog loader & helpers ----------
 
+def read_split_toml(base_path):
+    """Load a base TOML catalog plus any sorted `settings.d/*.toml` topic fragments."""
+    parts = [base_path.read_text(encoding='utf-8')]
+    split_dir = base_path.with_name('settings.d')
+    if split_dir.is_dir():
+        parts.extend(p.read_text(encoding='utf-8') for p in sorted(split_dir.glob('*.toml')))
+    return tomllib.loads('\n'.join(parts))
+
+
+def ordered_flagged_keys(cat, order_key, flag_key):
+    """Preserve legacy order from `[rust].<order_key>` and auto-append any newly flagged settings."""
+    by_key = cat['_by_key']
+    keys = []
+    for key in cat['rust'][order_key]:
+        if not by_key[key].get(flag_key):
+            raise ValueError(f'{key} in {order_key} but {flag_key} is false')
+        keys.append(key)
+    seen = set(keys)
+    for entry in cat.get('setting', []):
+        if entry.get(flag_key) and entry['key'] not in seen:
+            keys.append(entry['key'])
+            seen.add(entry['key'])
+    return keys
+
+
 def validate_docs_sections(cat):
-    """Ensure every setting in settings.toml is accounted for in docs.sections or docs.outside_console."""
+    """Ensure every setting in settings.toml + settings.d/ is placed in docs.sections or outside_console.
+
+    New settings may declare `doc_section = "### Heading"` (or `part = "outside_console"`) directly
+    in their topic file so adding a setting never has to edit base settings.toml.
+    """
     by_key = cat['_by_key']
     docs = cat['docs']
+    sections_by_heading = {sec['heading']: sec for sec in docs['sections']}
+    listed_in_sections = {key for sec in docs['sections'] for key in sec['keys']}
+    outside_set = set(docs.get('outside_console', []))
+    for entry in cat.get('setting', []):
+        key = entry['key']
+        if key in listed_in_sections or key in outside_set:
+            continue
+        sec_heading = entry.get('doc_section')
+        if sec_heading:
+            if sec_heading not in sections_by_heading:
+                raise ValueError(f'Unknown doc_section {sec_heading!r} on setting {key!r}')
+            sections_by_heading[sec_heading]['keys'].append(key)
+            listed_in_sections.add(key)
+        elif entry.get('part') == 'outside_console':
+            docs.setdefault('outside_console', []).append(key)
+            outside_set.add(key)
+
     section_keys = []
     for sec in docs['sections']:
         for key in sec['keys']:
@@ -79,10 +127,10 @@ def validate_docs_sections(cat):
 
 
 def load_catalog(root=ROOT):
-    data = tomllib.loads((root / SETTINGS_TOML).read_text(encoding='utf-8'))
+    data = read_split_toml(root / SETTINGS_TOML)
     by_key = {entry['key']: entry for entry in data['setting']}
     data['_by_key'] = by_key
-    data['_search_filler'] = tomllib.loads((root / NIGHTJAR_SETTINGS_TOML).read_text(encoding='utf-8'))['search']['filler']
+    data['_search_filler'] = read_split_toml(root / NIGHTJAR_SETTINGS_TOML)['search']['filler']
     validate_docs_sections(data)
     return data
 
@@ -398,8 +446,7 @@ def render_web_overrides(cat, _existing):
         '/** Keys a device or an app may override (`override_allowed`), in the order the host lists them. */',
         'export const OVERRIDE_ALLOWED: readonly string[] = [',
     ]
-    for key in cat['rust']['override_order']:
-        assert by_key[key].get('override_allowed'), f'{key} in override_order but override_allowed is false'
+    for key in ordered_flagged_keys(cat, 'override_order', 'override_allowed'):
         lines.append(f'  {ts_str(key)},')
     lines.extend(['];', ''])
     return '\n'.join(lines)
@@ -641,7 +688,7 @@ def render_config_doc(cat, existing):
 DOCS = [
     Doc('client/docs/settings.md', [sys.executable, 'scripts/generate-settings.py', '--target', 'docs/settings.md'], 'client',
         SETTINGS_MARKERS,
-        (NIGHTJAR_SETTINGS_TOML, 'client/scripts/generate-settings.py', 'client/app/src/main/res/', 'client/app/src/main/java/')),
+        (NIGHTJAR_SETTINGS_TOML, NIGHTJAR_SETTINGS_DIR, 'client/scripts/generate-settings.py', 'client/app/src/main/res/', 'client/app/src/main/java/')),
     Doc('client/docs/devices.md', ['node', 'scripts/device-docs.mjs'], 'client',
         ('<!-- device-results:start -->', '<!-- device-results:end -->'),
         ('client/scripts/device-docs.mjs', 'client/site/data/device-results.json'),
@@ -654,7 +701,7 @@ DOCS = [
     Doc('rust/web/src/lib/schema/rules.gen.ts', inputs=HOST_SETTINGS_INPUTS, render=render_web_rules),
     Doc('rust/web/src/lib/schema/tiers.gen.ts', inputs=HOST_SETTINGS_INPUTS, render=render_web_tiers),
     Doc('rust/web/src/lib/schema/overrides.gen.ts', inputs=HOST_SETTINGS_INPUTS, render=render_web_overrides),
-    Doc('rust/web/src/lib/schema/search.gen.ts', inputs=(*HOST_SETTINGS_INPUTS, NIGHTJAR_SETTINGS_TOML),
+    Doc('rust/web/src/lib/schema/search.gen.ts', inputs=(*HOST_SETTINGS_INPUTS, NIGHTJAR_SETTINGS_TOML, NIGHTJAR_SETTINGS_DIR),
         render=render_web_search),
     Doc('rust/web/src/lib/schema/basics_core.gen.ts', inputs=HOST_SETTINGS_INPUTS, render=render_web_part('basics_core')),
     Doc('rust/web/src/lib/schema/basics_io.gen.ts', inputs=HOST_SETTINGS_INPUTS, render=render_web_part('basics_io')),

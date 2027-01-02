@@ -1,0 +1,717 @@
+# Encoder host settings: AMF, NVENC, Quick Sync, PyroWave (`part = "video_encoders"`).
+# Part of the host settings catalog loaded alongside ../settings.toml.
+
+[[setting]]
+key = "encoder"
+search = ["gpu encoding", "quicksync", "software encoding", "cpu encoding"]
+part = "video_encoders"
+type = "enum"
+default = "auto"
+override_allowed = true
+restart = true
+category = "encoders"
+group = "Encoder"
+label = "Video encoder"
+description = "Warning: selecting an encoder your GPU lacks causes all streams to fail. Automatic picks your GPU's native encoder (AMD AMF, NVIDIA NVENC or Intel Quick Sync)."
+details = "Automatic picks the native encoder of the chosen or only GPU, preferring AMD AMF or NVIDIA NVENC over Intel Quick Sync on hybrid PCs. Intel Quick Sync uses native hardware encoding (not FFmpeg) with D3D11 and 4:2:0; its codecs are determined by the GPU probe. PyroWave uses its own encoder. Streams fail visibly rather than falling back silently."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "amf", label = "AMD AMF" }, { value = "nvenc", label = "NVIDIA NVENC" }, { value = "qsv", label = "Intel Quick Sync" }, { value = "pyrowave", label = "PyroWave (auto for other codecs)" }] }
+aliases = { spellings = { amdvce = "amf", amdvce_experimental = "amf", amdvce_ffmpeg = "amf", amdvce_legacy = "amf", nvenc_experimental = "nvenc", nvenc_legacy = "nvenc", quicksync = "qsv" } }
+
+[[setting]]
+key = "adapter_name"
+search = ["gpu", "integrated graphics", "dedicated gpu", "laptop graphics"]
+part = "video_encoders"
+type = "string"
+default = ""
+override_allowed = true
+restart = true
+category = "encoders"
+group = "Encoder"
+label = "Graphics card"
+description = "GPU used for capture and video encoding. Automatic uses the GPU driving the streamed display."
+details = "Lists all hardware GPUs even without monitors attached. Virtual displays render on the chosen GPU. Identical GPUs are distinguished automatically by their Windows device ID."
+control = { kind = "adapter", pnp = "adapter_pnp_id" }
+
+[[setting]]
+key = "adapter_pnp_id"
+part = "video_encoders"
+type = "string"
+default = ""
+override_allowed = true
+restart = true
+advanced = true
+category = "encoders"
+group = "Encoder"
+label = "Graphics card device ID"
+description = "A Windows device ID distinguishes identical GPUs and takes priority over Graphics card."
+part_of = "adapter_name"
+control = { kind = "text", placeholder = "PCI\\VEN_1002&DEV_744C&...", mono = true }
+doc_summary = "Windows device instance ID for picking between identical GPUs; takes precedence over Graphics card name."
+
+[[setting]]
+key = "capture_gpu_priority"
+part = "video_encoders"
+type = "bool"
+default = true
+advanced = true
+category = "encoders"
+group = "Encoder"
+label = "High GPU priority for capture"
+description = "Lets capture and colour conversion go ahead of a game that fills the GPU. Turn it off if the GPU is busy or the picture flickers while a still desktop is streamed."
+details = "Applies to NVIDIA, AMD and Intel GPUs from the next stream. It sets the priority of capture's Direct3D 11 work only: colour conversion usually runs on the GPU's compute queue, which keeps its own high priority. While it is off, capture can wait behind a demanding game, so frames can arrive late. The realtime GPU priority settings for AMD and NVIDIA are separate. On an NVIDIA card it also lets the display driver copy a virtual display's picture first, from the next time that display is created. A game that fills the card can lose some frames to this."
+control = { kind = "toggle" }
+
+[[setting]]
+key = "stream_gpu_priority"
+search = ["busy gpu", "stutter under load"]
+part = "video_encoders"
+type = "enum"
+default = "auto"
+advanced = true
+category = "encoders"
+group = "Encoder"
+label = "GPU priority of the stream"
+description = "Automatic lets a PyroWave stream keep up while a game fills the graphics card; the game then draws fewer frames. Choose Normal if the game matters more."
+details = "High also asks for it when Rubylight converts pictures itself, with every codec, if the graphics driver allows that. The hardware encoders keep their own priority. A change counts from the next stream."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "normal", label = "Normal" }, { value = "high", label = "High" }] }
+doc_summary = "Linux: lets a PyroWave stream keep up while a game fills the graphics card; the game then draws fewer frames. Choose Normal if the game matters more. It counts from the next stream. See [Linux setup](linux.md#picture-and-latency)."
+
+[[setting]]
+key = "encoder_focus"
+search = ["sharpen image", "blurry text"]
+part = "video_encoders"
+type = "enum"
+default = "off"
+override_allowed = true
+category = "encoders"
+group = "Encoder"
+label = "Static area sharpening"
+description = "Allocates more bitrate to static text and HUDs and less to motion. Increases scene-cut frame sizes; best for text-heavy desktop work."
+details = "Works on H.264, HEVC, and AV1 when supported by the GPU. Static and center mode also prioritizes the middle of the screen and cursor. Scene cuts can roughly double in size."
+inactive_hint = "Applies when AMD AMF or NVIDIA NVENC encodes, as Automatic does on AMD and NVIDIA graphics cards."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "off", label = "Off" }, { value = "static", label = "Static areas" }, { value = "centre", label = "Static areas and center" }] }
+aliases = { match = "case", spellings = { center = "centre" } }
+visible_when = { any = [{ ref = "amf" }, { ref = "nvenc" }] }
+doc_summary = "Allocate extra bitrate to static regions such as text and HUDs. See [Encoder focus](configuration.md#encoder-focus)."
+
+[[setting]]
+key = "quicksync_d3d12_conversion"
+part = "video_encoders"
+type = "bool"
+default = false
+advanced = true
+category = "encoders"
+group = "Encoder"
+label = "Prepare Intel pictures beside the game"
+description = "Lets an Intel graphics card convert pictures for Quick Sync apart from the game's own graphics work. Leave it off unless the stream stutters while a game fills an Intel card."
+details = "Costs one more copy of each picture. Turn it off again if colors look wrong or the picture stutters more. Applies when the next stream starts. The first pictures are converted in the usual way until this is ready. If the graphics card or its driver cannot do it, or fails later, the same stream goes on in the usual way and shows the reason. Pictures that go through main memory are always converted in the usual way."
+inactive_hint = "Applies when Intel Quick Sync encodes, as Automatic does on PCs with Intel graphics only."
+control = { kind = "toggle" }
+visible_when = { ref = "qsv" }
+doc_summary = "Converts pictures for Quick Sync apart from the game's graphics work. See [Conversion beside the game](quick-sync.md#conversion-beside-the-game)."
+
+[[setting]]
+key = "amd_usage"
+part = "video_encoders"
+type = "enum"
+default = "ultralowlatency"
+override_allowed = true
+category = "encoders"
+group = "AMD AMF"
+label = "Encoding profile"
+description = "Ultra low latency keeps the encoder queue short. Other profiles can improve quality at the cost of extra delay."
+details = "In 4K60 tests, Transcoding, Low latency, and High quality added 7-20 ms of encode delay compared to Ultra low latency. Driver default uses Transcoding."
+inactive_hint = "Applies when encoding with AMD AMF."
+control = { kind = "select", options = [{ value = "ultralowlatency", label = "Ultra low latency" }, { value = "lowlatency", label = "Low latency" }, { value = "lowlatency_high_quality", label = "Low latency, high quality" }, { value = "high_quality", label = "High quality" }, { value = "webcam", label = "Webcam" }, { value = "transcoding", label = "Transcoding" }, { value = "auto", label = "Driver default" }] }
+visible_when = { ref = "amf" }
+caution_when = { ref = "amfUsageCaution" }
+validate = { kind = "select" }
+
+[[setting]]
+key = "amd_quality"
+part = "video_encoders"
+type = "enum"
+default = "speed"
+override_allowed = true
+category = "encoders"
+group = "AMD AMF"
+label = "Quality preset"
+description = "Balances encode speed against image quality. Speed gives lowest latency; Quality slows 4K encoding significantly, especially on AV1."
+details = "Balanced matched Speed in 4K60 benchmarks, while Quality added ~1 ms on HEVC and ~12 ms on AV1. Driver default follows the encoding profile."
+inactive_hint = "Applies when encoding with AMD AMF."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "speed", label = "Speed" }, { value = "balanced", label = "Balanced" }, { value = "quality", label = "Quality" }, { value = "auto", label = "Driver default" }] }
+visible_when = { ref = "amf" }
+caution_when = { when = { read_eq = "amd_quality", default = "speed", value = "quality" }, message = "Adds encode latency at 4K (especially on AV1) compared to Speed." }
+
+[[setting]]
+key = "amd_rc"
+part = "video_encoders"
+type = "enum"
+default = "vbr_latency"
+override_allowed = true
+category = "encoders"
+group = "AMD AMF"
+label = "Rate control"
+description = "Unsupported modes can prevent a stream from starting. Leave this on Latency-constrained VBR for low delay."
+details = "Quality VBR, High-quality VBR and High-quality CBR enable pre-analysis for 8-bit SDR. HDR and 10-bit SDR use Peak-constrained VBR in those modes. Constant QP ignores the bitrate target."
+inactive_hint = "Applies when encoding with AMD AMF."
+control = { kind = "select", options = [{ value = "vbr_latency", label = "Latency-constrained VBR" }, { value = "vbr_peak", label = "Peak-constrained VBR" }, { value = "cbr", label = "Constant bitrate" }, { value = "qvbr", label = "Quality VBR" }, { value = "hqvbr", label = "High-quality VBR" }, { value = "hqcbr", label = "High-quality CBR" }, { value = "cqp", label = "Constant QP" }, { value = "auto", label = "Driver default" }] }
+visible_when = { ref = "amf" }
+caution_when = { when = { read_in = "amd_rc", default = "vbr_latency", values = ["qvbr", "hqvbr", "hqcbr"] }, message = "Enables pre-analysis, adding ~20 ms of latency on 4K SDR streams." }
+validate = { kind = "select" }
+
+[[setting]]
+key = "amd_peak_bitrate_ratio"
+part = "video_encoders"
+type = "enum"
+default = 0
+override_allowed = true
+advanced = true
+category = "encoders"
+group = "AMD AMF"
+label = "Peak bitrate multiplier"
+description = "An unsupported peak can prevent streaming. Allow a higher bitrate for busy scenes only if your network has room for bursts."
+details = "Driver default leaves the peak unchanged. The maximum size of a single recovery frame is a separate setting."
+inactive_hint = "Applies when encoding with AMD AMF."
+validate = { kind = "host" }
+control = { kind = "select", options = [{ value = "0", label = "Driver default" }, { value = "1", label = "1× stream bitrate" }, { value = "1.5", label = "1.5× stream bitrate" }, { value = "2", label = "2× stream bitrate" }] }
+visible_when = { ref = "amf" }
+
+[[setting]]
+key = "amd_vbv_buffer_frames"
+part = "video_encoders"
+type = "enum"
+default = 0
+override_allowed = true
+advanced = true
+category = "encoders"
+group = "AMD AMF"
+label = "Rate-control buffer (VBV)"
+description = "An unsupported buffer size can prevent streaming. A smaller buffer reduces bitrate spikes at the cost of picture quality."
+details = "Each frame represents one frame’s share of the requested bitrate. Driver default leaves the buffer size unchanged."
+inactive_hint = "Applies when encoding with AMD AMF."
+validate = { kind = "host" }
+control = { kind = "select", options = [{ value = "0", label = "Driver default" }, { value = "0.5", label = "Half a frame" }, { value = "1", label = "One frame" }, { value = "2", label = "Two frames" }] }
+visible_when = { ref = "amf" }
+
+[[setting]]
+key = "amd_max_frame_size"
+part = "video_encoders"
+type = "enum"
+default = "auto"
+override_allowed = true
+advanced = true
+category = "encoders"
+group = "AMD AMF"
+label = "Max frame size"
+description = "Limit the size of individual frames, including recovery keyframes. Tighter limits reduce bursts and can soften busy scenes."
+details = "Automatic scales with network pacing (2x-8x frame budget) while staying within Moonlight's 4-block FEC limit. 0 uses the driver default. Unsupported caps warn and continue."
+inactive_hint = "Applies when encoding with AMD AMF."
+validate = { kind = "host" }
+control = { kind = "select", options = [{ value = "auto", label = "Automatic (follow network)" }, { value = "0", label = "Driver default" }, { value = "1", label = "1× frame budget" }, { value = "2", label = "2× frame budget" }, { value = "4", label = "4× frame budget" }, { value = "8", label = "8× frame budget" }] }
+visible_when = { ref = "amf" }
+caution_when = { when = { read_eq = "amd_max_frame_size", default = "auto", value = "0" }, message = "Uncapped keyframes can exceed error correction limits and break the picture on packet loss." }
+
+[[setting]]
+key = "amd_qvbr_quality_level"
+part = "video_encoders"
+type = "int"
+default = 0
+override_allowed = true
+category = "encoders"
+group = "AMD AMF"
+label = "Quality VBR target"
+description = "Target quality level for Quality VBR from 1 (lowest) to 51 (highest). Set to 0 for driver default."
+inactive_hint = "Applies to AMD AMF when Rate control is set to Quality VBR (SDR only)."
+control = { kind = "number", min = 0, max = 51, step = 1 }
+visible_when = { all = [{ ref = "amf" }, { read_eq = "amd_rc", default = "vbr_latency", value = "qvbr" }] }
+validate = { kind = "int_range", min = 0, max = 51, error = "amd_qvbr_quality_level must be between 0 and 51" }
+
+[[setting]]
+key = "amd_preanalysis"
+part = "video_encoders"
+type = "bool"
+default = false
+override_allowed = true
+category = "encoders"
+group = "AMD AMF"
+label = "Pre-analysis"
+description = "Unsupported drivers can refuse the stream. Pre-analysis can improve bitrate allocation but adds delay on 8-bit SDR streams."
+details = "Quality rate-control modes enable this automatically. HDR and 10-bit SDR always skip pre-analysis."
+inactive_hint = "Applies when encoding with AMD AMF."
+control = { kind = "toggle" }
+visible_when = { all = [{ ref = "amf" }, { read_not_in = "amd_rc", default = "vbr_latency", values = ["qvbr", "hqvbr", "hqcbr"] }] }
+caution_when = { when = { on = "amd_preanalysis", default = false }, message = "Adds ~20 ms of latency on 4K SDR streams." }
+validate = { kind = "bool", error = "amd_preanalysis must be true or false" }
+
+[[setting]]
+key = "amd_vbaq"
+part = "video_encoders"
+type = "enum"
+default = ""
+default_text = "Off for H.264, on for HEVC and AV1"
+override_allowed = true
+category = "encoders"
+group = "AMD AMF"
+label = "Adaptive quantization (VBAQ)"
+description = "Gives smooth areas more bits to reduce blocking. Default enables it for HEVC/AV1 and disables it for H.264."
+details = "Disabled under Constant QP. Benchmarks showed lower H.264 quality when forced on."
+inactive_hint = "Applies when encoding with AMD AMF."
+control = { kind = "select", options = [{ value = "", label = "Default (HEVC/AV1 on, H.264 off)" }, { value = "auto", label = "Driver default" }, { value = "enabled", label = "On" }, { value = "disabled", label = "Off" }] }
+aliases_ref = "switchWords"
+visible_when = { all = [{ ref = "amf" }, { read_neq = "amd_rc", default = "vbr_latency", value = "cqp" }] }
+validate = { kind = "tristate" }
+
+[[setting]]
+key = "amd_enforce_hrd"
+part = "video_encoders"
+type = "enum"
+default = "auto"
+override_allowed = true
+category = "encoders"
+group = "AMD AMF"
+label = "Strict buffer limits (HRD)"
+description = "Default limits bitrate spikes in constant bitrate modes only. This can reduce picture quality in busy scenes."
+inactive_hint = "Applies when encoding with AMD AMF."
+control = { kind = "select", options = [{ value = "auto", label = "Default" }, { value = "enabled", label = "On" }, { value = "disabled", label = "Off" }] }
+aliases_ref = "switchWords"
+visible_when = { ref = "amf" }
+validate = { kind = "tristate" }
+
+[[setting]]
+key = "amd_ltr_frames"
+part = "video_encoders"
+type = "int"
+default = 4
+override_allowed = true
+category = "encoders"
+group = "AMD AMF"
+label = "Long-term reference frames"
+description = "Keep older frames to recover from packet loss with less data. Set this to 0 if a device freezes during recovery."
+details = "Applies to H.264, HEVC, and AV1 (default 4). Choose a custom value for each device under Devices."
+inactive_hint = "Applies when encoding with AMD AMF."
+control = { kind = "number", min = 0, max = 4, step = 1, unit = "frames" }
+visible_when = { ref = "amf" }
+validate = { kind = "int_range", min = 0, max = 4, error = "amd_ltr_frames must be between 0 and 4" }
+
+[[setting]]
+key = "amd_high_motion_quality_boost"
+part = "video_encoders"
+type = "enum"
+default = "auto"
+override_allowed = true
+category = "encoders"
+group = "AMD AMF"
+label = "High-motion quality boost"
+description = "Asks the AMD driver to improve detail during fast motion where supported."
+details = "If unsupported by the driver, encoding continues with the driver default and logs a warning."
+inactive_hint = "Applies when encoding with AMD AMF."
+control = { kind = "select", options_ref = "tristate" }
+aliases_ref = "switchWords"
+visible_when = { ref = "amf" }
+validate = { kind = "tristate" }
+
+[[setting]]
+key = "amd_smart_access_video"
+part = "video_encoders"
+type = "enum"
+default = "auto"
+override_allowed = true
+category = "encoders"
+group = "AMD AMF"
+label = "SmartAccess Video"
+description = "Forcing this on can prevent streaming on unsupported systems. Compatible AMD GPUs can share the encoding work."
+details = "Leave this on Driver default unless your PC has both integrated and discrete AMD graphics."
+inactive_hint = "Applies when encoding with AMD AMF."
+control = { kind = "select", options_ref = "tristate" }
+aliases_ref = "switchWords"
+visible_when = { ref = "amf" }
+validate = { kind = "tristate" }
+
+[[setting]]
+key = "amd_split_frame"
+part = "video_encoders"
+type = "enum"
+default = "auto"
+override_allowed = true
+category = "encoders"
+group = "AMD AMF"
+label = "Split-frame encoding"
+description = "Split HEVC and AV1 frames across dual encoder engines on supported AMD GPUs."
+details = "Automatic enables it when the driver leaves it off. Ignored for H.264 and single-engine GPUs."
+inactive_hint = "Applies when encoding with AMD AMF (HEVC, AV1)."
+control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "enabled", label = "On" }, { value = "disabled", label = "Off" }] }
+aliases_ref = "switchWords"
+visible_when = { all = [{ ref = "amf" }, { any = [{ read_neq = "hevc_mode", default = "0", value = "1" }, { read_neq = "av1_mode", default = "0", value = "1" }] }] }
+validate = { kind = "tristate" }
+
+[[setting]]
+key = "amd_av1_latency_mode"
+part = "video_encoders"
+type = "enum"
+default = "auto"
+override_allowed = true
+category = "encoders"
+group = "AMD AMF"
+label = "AV1 latency mode"
+description = "Lower latency can increase power use. Leave this on Driver default unless AV1 encoding falls behind."
+details = "The Ultra low latency profile already requests low delay. Driver default leaves the AV1 latency setting untouched."
+inactive_hint = "Applies when encoding with AMD AMF (AV1)."
+control = { kind = "select", options = [{ value = "auto", label = "Driver default" }, { value = "none", label = "Balance latency and power" }, { value = "power_saving", label = "Real time, power saving" }, { value = "realtime", label = "Real time" }, { value = "lowest", label = "Lowest latency" }] }
+visible_when = { all = [{ ref = "amf" }, { read_neq = "av1_mode", default = "0", value = "1" }] }
+caution_when = { when = { read_eq = "amd_av1_latency_mode", default = "auto", value = "none" }, message = "Adds ~1.3 ms per AV1 frame compared to Lowest latency." }
+validate = { kind = "select" }
+
+[[setting]]
+key = "amd_av1_screen_content"
+part = "video_encoders"
+type = "enum"
+default = "auto"
+override_allowed = true
+category = "encoders"
+group = "AMD AMF"
+label = "AV1 screen content tools"
+description = "An unsupported choice can prevent AV1 streaming. Turn on screen content tools to improve text and desktop detail."
+inactive_hint = "Applies when encoding with AMD AMF (AV1)."
+control = { kind = "select", options_ref = "tristate" }
+aliases_ref = "switchWords"
+visible_when = { all = [{ ref = "amf" }, { read_neq = "av1_mode", default = "0", value = "1" }] }
+validate = { kind = "tristate" }
+
+[[setting]]
+key = "amd_av1_tiles"
+part = "video_encoders"
+type = "enum"
+default = 0
+advanced = true
+category = "encoders"
+group = "AMD AMF"
+label = "AV1 tiles"
+description = "An unsupported tile count can prevent AV1 streaming. Automatic follows the client request up to four tiles per frame."
+details = "Automatic falls back to the driver's tile count if rejected; manual values are strictly enforced."
+inactive_hint = "Applies when encoding with AMD AMF (AV1)."
+control = { kind = "select", options = [{ value = "0", label = "Automatic" }, { value = "1", label = "1" }, { value = "2", label = "2" }, { value = "4", label = "4" }] }
+visible_when = { all = [{ ref = "amf" }, { read_neq = "av1_mode", default = "0", value = "1" }] }
+validate = { kind = "select" }
+
+[[setting]]
+key = "amd_realtime_gpu_priority"
+part = "video_encoders"
+type = "bool"
+default = false
+override_allowed = true
+advanced = true
+category = "encoders"
+group = "AMD AMF"
+label = "Realtime GPU priority"
+description = "Request realtime WDDM process priority and global-realtime D3D12/Vulkan queues on AMD GPUs. Off by default (high priority)."
+details = "High priority already stays ahead of normal game work. Turning realtime priority on requires administrator rights and can slow 4K HDR capture, colour conversion, and encoding on some AMD GPUs (for example RX 9070 XT on Adrenalin 26.11.2). Takes effect on the next stream."
+inactive_hint = "Applies when encoding with AMD AMF."
+control = { kind = "toggle" }
+visible_when = { ref = "amf" }
+caution_when = { when = { on = "amd_realtime_gpu_priority", default = false }, message = "Can slow 4K HDR encoding or cause driver timeouts on some AMD GPUs (for example RX 9070 XT)." }
+
+[[setting]]
+key = "nvenc_preset"
+part = "video_encoders"
+type = "enum"
+default = "1"
+override_allowed = true
+category = "encoders"
+group = "NVIDIA NVENC"
+label = "Quality preset"
+description = "Higher presets (P1-P7) improve compression at the same bitrate but add encode latency. P1 is fastest."
+details = "Rubylight automatically uses a faster preset if frames would miss the frame rate."
+inactive_hint = "Applies when encoding with NVIDIA NVENC."
+validate = { kind = "int_range", min = 1, max = 7, error = "nvenc_preset must be between 1 and 7" }
+control = { kind = "select", options = [{ value = "1", label = "P1 (fastest)" }, { value = "2", label = "P2" }, { value = "3", label = "P3" }, { value = "4", label = "P4" }, { value = "5", label = "P5" }, { value = "6", label = "P6" }, { value = "7", label = "P7 (slowest)" }] }
+visible_when = { ref = "nvenc" }
+
+[[setting]]
+key = "nvenc_rate_control"
+part = "video_encoders"
+type = "enum"
+default = "cbr"
+override_allowed = true
+category = "encoders"
+group = "NVIDIA NVENC"
+label = "Rate control"
+description = "Constant bitrate (CBR) keeps network traffic steady. Variable bitrate (VBR) lets complex scenes burst higher, which can drop packets on weak links."
+details = "Variable bitrate uses Target quality and Peak bitrate multiplier below to govern quality and burst ceilings."
+inactive_hint = "Applies when encoding with NVIDIA NVENC."
+control = { kind = "select", options = [{ value = "cbr", label = "Constant bitrate" }, { value = "vbr", label = "Variable bitrate" }] }
+visible_when = { ref = "nvenc" }
+validate = { kind = "select" }
+
+[[setting]]
+key = "nvenc_target_quality"
+part = "video_encoders"
+type = "int"
+default = 0
+override_allowed = true
+category = "encoders"
+group = "NVIDIA NVENC"
+label = "VBR target quality"
+description = "Target quality for Variable bitrate (lower is sharper and uses more bandwidth). Set to 0 for automatic."
+details = "Range 0-51 for H.264/HEVC and 0-63 for AV1."
+inactive_hint = "Applies to NVIDIA NVENC when Rate control is set to Variable bitrate."
+control = { kind = "number", min = 0, max = 63, step = 1 }
+visible_when = { all = [{ ref = "nvenc" }, { read_eq = "nvenc_rate_control", default = "cbr", value = "vbr" }] }
+validate = { kind = "int_range", min = 0, max = 63, error = "nvenc_target_quality must be between 0 and 63" }
+
+[[setting]]
+key = "nvenc_peak_bitrate_ratio"
+part = "video_encoders"
+type = "enum"
+default = "1.5"
+override_allowed = true
+category = "encoders"
+group = "NVIDIA NVENC"
+label = "Peak bitrate multiplier"
+description = "Maximum bitrate burst allowed in Variable bitrate mode. Higher values improve busy scenes but create larger network bursts."
+inactive_hint = "Applies to NVIDIA NVENC when Rate control is set to Variable bitrate."
+control = { kind = "select", options = [{ value = "1", label = "1× stream bitrate" }, { value = "1.25", label = "1.25× stream bitrate" }, { value = "1.5", label = "1.5× stream bitrate" }, { value = "2", label = "2× stream bitrate" }, { value = "3", label = "3× stream bitrate" }] }
+visible_when = { all = [{ ref = "nvenc" }, { read_eq = "nvenc_rate_control", default = "cbr", value = "vbr" }] }
+validate = { kind = "select" }
+
+[[setting]]
+key = "nvenc_twopass"
+search = ["high refresh", "120 fps", "single pass"]
+part = "video_encoders"
+type = "enum"
+default = "quarter_res"
+override_allowed = true
+category = "encoders"
+group = "NVIDIA NVENC"
+label = "Multi-pass encoding"
+description = "A second pass helps control bitrate spikes but uses more GPU time. Try Off or Quarter resolution below 120 fps if the encoder falls behind."
+details = "Quarter resolution below 120 fps uses single-pass encoding for HEVC and AV1 streams at 119.88 fps or higher while keeping two-pass at lower rates and on H.264."
+inactive_hint = "Applies when encoding with NVIDIA NVENC."
+control = { kind = "select", options = [{ value = "disabled", label = "Off" }, { value = "below_120", label = "Quarter resolution below 120 fps" }, { value = "quarter_res", label = "Quarter resolution" }, { value = "full_res", label = "Full resolution" }] }
+visible_when = { ref = "nvenc" }
+validate = { kind = "select" }
+
+[[setting]]
+key = "nvenc_spatial_aq"
+part = "video_encoders"
+type = "bool"
+default = true
+override_allowed = true
+category = "encoders"
+group = "NVIDIA NVENC"
+label = "Spatial adaptive quantization"
+description = "Give smooth areas more bits to reduce visible blocking. Turn this off if you need more detail in textured areas."
+inactive_hint = "Applies when encoding with NVIDIA NVENC."
+control = { kind = "toggle" }
+visible_when = { ref = "nvenc" }
+validate = { kind = "bool", error = "nvenc_spatial_aq must be true or false" }
+
+[[setting]]
+key = "nvenc_temporal_aq"
+part = "video_encoders"
+type = "bool"
+default = false
+override_allowed = true
+category = "encoders"
+group = "NVIDIA NVENC"
+label = "Temporal adaptive quantization"
+description = "Allocates extra bits to parts of the picture that stay static across frames. Unsupported GPUs ignore it with a warning."
+inactive_hint = "Applies when encoding with NVIDIA NVENC."
+control = { kind = "toggle" }
+visible_when = { ref = "nvenc" }
+validate = { kind = "bool", error = "nvenc_temporal_aq must be true or false" }
+
+[[setting]]
+key = "nvenc_split_encode"
+part = "video_encoders"
+type = "enum"
+default = "auto"
+override_allowed = true
+category = "encoders"
+group = "NVIDIA NVENC"
+label = "Split-frame encoding"
+description = "Splits HEVC and AV1 frames across multiple NVENC engines for higher throughput. Turn off if visible seams appear at low bitrates."
+details = "Automatic lets the driver split frames and can force a split at high pixel rates or when one engine would miss the frame deadline. Driver decides leaves the choice to NVIDIA. Requires HEVC or AV1 and NVENC API 12.2 or newer."
+inactive_hint = "Applies when encoding with NVIDIA NVENC (HEVC, AV1)."
+control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "driver_decides", label = "Driver decides" }, { value = "enabled", label = "On" }, { value = "disabled", label = "Off" }, { value = "two_strips", label = "2 strips" }, { value = "three_strips", label = "3 strips" }, { value = "four_strips", label = "4 strips" }] }
+aliases = { spellings = { true = "enabled", forced = "enabled", false = "disabled" } }
+visible_when = { all = [{ ref = "nvenc" }, { any = [{ read_neq = "hevc_mode", default = "0", value = "1" }, { read_neq = "av1_mode", default = "0", value = "1" }] }] }
+doc_summary = "Splits HEVC and AV1 frames across multiple NVENC engines for higher speed. Turn off or use Driver decides if seams appear at low bitrates."
+validate = { kind = "select" }
+
+[[setting]]
+key = "nvenc_latency_over_power"
+part = "video_encoders"
+type = "bool"
+default = true
+restart = true
+advanced = true
+category = "encoders"
+group = "NVIDIA NVENC"
+label = "Maximum GPU clocks while streaming"
+description = "Keep GPU clocks high for Rubylight when the GPU is lightly loaded. This can increase power use."
+details = "Changes the Rubylight driver profile only. Restart the host to apply the change."
+inactive_hint = "Applies when encoding with NVIDIA NVENC."
+control = { kind = "toggle" }
+visible_when = { ref = "nvenc" }
+validate = { kind = "bool", error = "nvenc_latency_over_power must be true or false" }
+
+[[setting]]
+key = "nvidia_virtual_display_vsync"
+search = ["screen tearing", "gsync"]
+part = "video_encoders"
+type = "bool"
+default = false
+advanced = true
+category = "encoders"
+group = "NVIDIA NVENC"
+label = "Force VSync on virtual display"
+description = "Temporarily enables NVIDIA global VSync during virtual display streams to fix skipped frames (such as with DLSS frame generation). Restart running games."
+details = "Restores your original VSync setting when the stream ends. Per-game driver profiles and custom values are left untouched."
+inactive_hint = "Applies when encoding with NVIDIA NVENC."
+control = { kind = "toggle" }
+visible_when = { ref = "nvenc" }
+validate = { kind = "bool", error = "nvidia_virtual_display_vsync must be true or false" }
+
+[[setting]]
+key = "nvenc_vbv_increase"
+part = "video_encoders"
+type = "int"
+default = 0
+override_allowed = true
+advanced = true
+category = "encoders"
+group = "NVIDIA NVENC"
+label = "Frame size headroom (%)"
+description = "Allows single frames to exceed the average bitrate budget by this percentage. Improves busy scenes but can cause packet loss on weaker networks."
+details = "400 allows frames up to 5x the average size. Ignored by drivers that do not support custom VBV sizes."
+inactive_hint = "Applies when encoding with NVIDIA NVENC."
+control = { kind = "number", min = 0, max = 400, step = 1, unit = "%" }
+visible_when = { ref = "nvenc" }
+validate = { kind = "int_range", min = 0, max = 400, error = "nvenc_vbv_increase must be between 0 and 400" }
+
+[[setting]]
+key = "nvenc_weighted_prediction"
+part = "video_encoders"
+type = "bool"
+default = false
+override_allowed = true
+advanced = true
+category = "encoders"
+group = "NVIDIA NVENC"
+label = "Weighted prediction"
+description = "Improve fades and lighting transitions on supported GPUs. Requires Direct3D 11 and can prevent split-frame encoding."
+details = "With Direct3D 12 the host logs a warning and continues without weighted prediction."
+inactive_hint = "Applies when encoding with NVIDIA NVENC."
+control = { kind = "toggle" }
+visible_when = { ref = "nvenc" }
+validate = { kind = "bool", error = "nvenc_weighted_prediction must be true or false" }
+
+[[setting]]
+key = "nvenc_insert_filler_data"
+part = "video_encoders"
+type = "bool"
+default = false
+override_allowed = true
+advanced = true
+category = "encoders"
+group = "NVIDIA NVENC"
+label = "Insert filler data"
+description = "Pad simple frames to keep a constant bitrate. Leave this off to save bandwidth when the picture barely changes."
+inactive_hint = "Applies to NVIDIA NVENC when Rate control is set to Constant bitrate."
+control = { kind = "toggle" }
+visible_when = { all = [{ ref = "nvenc" }, { read_eq = "nvenc_rate_control", default = "cbr", value = "cbr" }] }
+validate = { kind = "bool", error = "nvenc_insert_filler_data must be true or false" }
+
+[[setting]]
+key = "nvenc_min_qp_h264"
+part = "video_encoders"
+type = "int"
+default = 0
+override_allowed = true
+advanced = true
+category = "encoders"
+group = "NVIDIA NVENC"
+label = "H.264 minimum QP"
+description = "Caps maximum H.264 quality (0-51) so easy scenes save bits for complex ones. Set to 0 to disable."
+details = "Higher values cap quality sooner, keeping extra bitrate headroom for demanding scenes."
+inactive_hint = "Applies when encoding with NVIDIA NVENC."
+control = { kind = "number", min = 0, max = 51, step = 1 }
+visible_when = { ref = "nvenc" }
+doc_default = "`0` (off)"
+doc_summary = "Minimum quantization parameter for H.264 (0-51; 0 disables)."
+validate = { kind = "int_range", min = 0, max = 51, error = "nvenc_min_qp_h264 must be between 0 and 51" }
+
+[[setting]]
+key = "nvenc_min_qp_hevc"
+part = "video_encoders"
+type = "int"
+default = 0
+override_allowed = true
+advanced = true
+category = "encoders"
+group = "NVIDIA NVENC"
+label = "HEVC minimum QP"
+description = "Caps maximum HEVC quality (0-51) so easy scenes save bits for complex ones. Set to 0 to disable."
+details = "Higher values cap quality sooner, keeping extra bitrate headroom for demanding scenes."
+inactive_hint = "Applies when encoding with NVIDIA NVENC (HEVC)."
+control = { kind = "number", min = 0, max = 51, step = 1 }
+visible_when = { all = [{ ref = "nvenc" }, { read_neq = "hevc_mode", default = "0", value = "1" }] }
+doc_default = "`0` (off)"
+doc_summary = "Minimum quantization parameter for HEVC (0-51; 0 disables)."
+validate = { kind = "int_range", min = 0, max = 51, error = "nvenc_min_qp_hevc must be between 0 and 51" }
+
+[[setting]]
+key = "nvenc_min_qp_av1"
+part = "video_encoders"
+type = "int"
+default = 0
+override_allowed = true
+advanced = true
+category = "encoders"
+group = "NVIDIA NVENC"
+label = "AV1 minimum QP"
+description = "Caps maximum AV1 quality (0-255) so easy scenes save bits for complex ones. Set to 0 to disable."
+details = "Higher values cap quality sooner, keeping extra bitrate headroom for demanding scenes."
+inactive_hint = "Applies when encoding with NVIDIA NVENC (AV1)."
+control = { kind = "number", min = 0, max = 255, step = 1 }
+visible_when = { all = [{ ref = "nvenc" }, { read_neq = "av1_mode", default = "0", value = "1" }] }
+doc_default = "`0` (off)"
+doc_summary = "Minimum quantization parameter for AV1 (0-255; 0 disables)."
+validate = { kind = "int_range", min = 0, max = 255, error = "nvenc_min_qp_av1 must be between 0 and 255" }
+
+[[setting]]
+key = "nvenc_realtime_hags"
+part = "video_encoders"
+type = "bool"
+default = true
+override_allowed = true
+advanced = true
+category = "encoders"
+group = "NVIDIA NVENC"
+label = "Realtime GPU priority (HAGS)"
+description = "Keeps the stream fast and even beside a game that fills the GPU, with hardware GPU scheduling (HAGS) on. It can cost the game a few fps and make other programs stutter or freeze."
+details = "Turn it off if that matters more to you: each picture then takes longer to encode while a game fills the GPU, and motion can be less even. If Windows refuses realtime, the host runs at high priority and logs a warning. Without HAGS, NVIDIA always runs at realtime priority."
+inactive_hint = "Applies when encoding with NVIDIA NVENC."
+control = { kind = "toggle" }
+visible_when = { ref = "nvenc" }
+
+[[setting]]
+key = "nvenc_cuda_444_compute"
+part = "video_encoders"
+type = "bool"
+default = true
+advanced = true
+category = "encoders"
+group = "NVIDIA NVENC"
+label = "Prepare NVIDIA 10-bit 4:4:4 beside the game"
+description = "Lets an NVIDIA card convert 10-bit 4:4:4 pictures apart from the game's own graphics work. Turn it off if it adds delay or stutter."
+details = "Only HEVC streams with native 4:4:4 color in HDR or 10-bit use it. The encoder waits for each picture to be ready, which can add delay. Turn it off if colors look wrong or the picture stutters more. Applies when the next stream starts. If the graphics card or its driver cannot do it, or fails later, the same stream goes on in the usual way and shows the reason."
+inactive_hint = "Applies when encoding with NVIDIA NVENC."
+control = { kind = "toggle" }
+visible_when = { ref = "nvenc" }
+doc_summary = "Converts native 10-bit 4:4:4 pictures apart from the game's graphics work. See [10-bit 4:4:4 beside the game](nvenc.md#10-bit-444-beside-the-game)."

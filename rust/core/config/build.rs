@@ -231,6 +231,30 @@ fn select_choices<'a>(cat: &'a Table, entry: &'a Table) -> (Vec<&'a str>, bool) 
     (choices, letters)
 }
 
+fn ordered_flagged_keys<'a>(
+    rust: &'a Table,
+    settings: &[&'a Table],
+    by_key: &BTreeMap<&'a str, &'a Table>,
+    order_key: &str,
+    flag_key: &str,
+) -> Vec<&'a str> {
+    let mut keys = Vec::new();
+    for key in req_str_vec(rust, order_key) {
+        assert!(
+            bool_or(by_key[key], flag_key, false),
+            "{key} in {order_key} but {flag_key} is false"
+        );
+        keys.push(key);
+    }
+    for s in settings {
+        let key = req_str(s, "key");
+        if bool_or(s, flag_key, false) && !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    keys
+}
+
 fn render_catalog(cat: &Table) -> String {
     let settings = req_tables(cat, "setting");
     let mut by_key: BTreeMap<&str, &Table> = BTreeMap::new();
@@ -267,22 +291,15 @@ fn render_catalog(cat: &Table) -> String {
     lines.push("];".to_owned());
 
     lines.push("pub const OVERRIDE_ALLOWED: &[&str] = &[".to_owned());
-    for key in req_str_vec(rust, "override_order") {
-        assert!(
-            bool_or(by_key[key], "override_allowed", false),
-            "{key} in override_order but override_allowed is false"
-        );
+    for key in ordered_flagged_keys(rust, &settings, &by_key, "override_order", "override_allowed")
+    {
         lines.push(format!("    {},", rs_str(key)));
     }
     lines.push("];".to_owned());
 
-    let restart_order = req_str_vec(rust, "restart_order");
+    let restart_order = ordered_flagged_keys(rust, &settings, &by_key, "restart_order", "restart");
     lines.push("pub const RESTART_KEYS: &[&str] = &[".to_owned());
     for key in &restart_order {
-        assert!(
-            bool_or(by_key[key], "restart", false),
-            "{key} in restart_order but restart is false"
-        );
         lines.push(format!("    {},", rs_str(key)));
     }
     lines.push("];".to_owned());
@@ -295,12 +312,8 @@ fn render_catalog(cat: &Table) -> String {
     lines.push("];".to_owned());
 
     lines.push("pub const SETTINGS_30: &[(&str, &str)] = &[".to_owned());
-    for key in req_str_vec(rust, "settings_30_order") {
+    for key in ordered_flagged_keys(rust, &settings, &by_key, "settings_30_order", "settings_30") {
         let entry = by_key[key];
-        assert!(
-            bool_or(entry, "settings_30", false),
-            "{key} in settings_30_order but settings_30 is false"
-        );
         lines.push(format!(
             "    ({}, {}),",
             rs_str(key),

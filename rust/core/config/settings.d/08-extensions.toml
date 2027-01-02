@@ -1,0 +1,185 @@
+# Extensions, file transfer, USB & workstation host settings (`part = "extensions"`).
+# Part of the host settings catalog loaded alongside ../settings.toml.
+
+[[setting]]
+key = "pen_barrel_roll"
+search = ["apple pencil", "s pen", "drawing"]
+part = "extensions"
+type = "bool"
+default = true
+settings_30 = true
+settings_30_default = "true"
+category = "input"
+group = "Mouse, pen and touch"
+label = "Stylus barrel roll"
+description = "Forward stylus rotation angle for pens and devices that report barrel roll. Requires Native pen and touch."
+inactive_hint = "Enable Native pen and touch to use this setting."
+control = { kind = "toggle" }
+visible_when = { all = [{ ref = "mouseOn" }, { on = "native_pen_touch", default = true }] }
+rust_accessor = { kind = "bool", method = "pen_barrel_roll", doc = "Stylus barrel roll, 0x5500000B (on by default)." }
+
+[[setting]]
+key = "touch_mode"
+part = "extensions"
+type = "enum"
+default = "client"
+override_allowed = true
+settings_30 = true
+settings_30_default = "client"
+category = "input"
+group = "Mouse, pen and touch"
+label = "Touch input mode"
+description = "Send client touch input directly to Windows, or emulate a mouse or trackpad for games that lack touch support. Requires Native pen and touch."
+details = "Mouse mode moves the cursor and holds left-click on touch. Trackpad mode swipes to move and taps to click. Ignored when Native pen and touch is off."
+validate = { kind = "select" }
+inactive_hint = "Enable Native pen and touch to use this setting."
+control = { kind = "select", options = [{ value = "client", label = "Native touch" }, { value = "mouse", label = "Mouse" }, { value = "trackpad", label = "Trackpad" }] }
+visible_when = { all = [{ ref = "mouseOn" }, { on = "native_pen_touch", default = true }] }
+rust_accessor = { kind = "enum_ci", method = "touch_mode", ret = "TouchMode", variants = [["client", "TouchMode::Client"], ["mouse", "TouchMode::Mouse"], ["trackpad", "TouchMode::Trackpad"]], doc = "`touch_mode`: `client` (the default), `mouse` or `trackpad`." }
+
+[[setting]]
+key = "touch_sensitivity"
+part = "extensions"
+type = "int"
+default = 100
+override_allowed = true
+settings_30 = true
+settings_30_default = "100"
+category = "input"
+group = "Mouse, pen and touch"
+label = "Touch sensitivity"
+description = "How fast two fingers scroll in Mouse and Trackpad mode, and how fast a swipe moves the pointer in Trackpad mode."
+inactive_hint = "Set Touch input mode to Mouse or Trackpad to use this setting."
+control = { kind = "number", min = 25, max = 400, step = 1, unit = "%" }
+validate = { kind = "int_range", min = 25, max = 400, error = "touch_sensitivity must be between 25 and 400" }
+visible_when = { all = [{ ref = "mouseOn" }, { on = "native_pen_touch", default = true }, { raw_neq = "touch_mode", default = "client", value = "client" }] }
+rust_accessor = { kind = "ranged_int", method = "touch_sensitivity", ret = "u16", min = 25, max = 400, doc = "Pointer movement for a swipe in mouse or trackpad mode, in percent (25 to 400, 100 by default)." }
+
+[[setting]]
+key = "touch_gestures"
+part = "extensions"
+type = "bool"
+default = true
+override_allowed = true
+settings_30 = true
+settings_30_default = "true"
+category = "input"
+group = "Mouse, pen and touch"
+label = "Touch gestures"
+description = "In Mouse or Trackpad touch mode, use two fingers to scroll and two-finger tap to right-click."
+inactive_hint = "Set Touch input mode to Mouse or Trackpad to use this setting."
+control = { kind = "toggle" }
+visible_when = { all = [{ ref = "mouseOn" }, { on = "native_pen_touch", default = true }, { raw_neq = "touch_mode", default = "client", value = "client" }] }
+rust_accessor = { kind = "bool", method = "touch_gestures", doc = "Multi-finger touch gestures as scrolling and clicks (on by default)." }
+
+[[setting]]
+key = "client_cursor"
+part = "extensions"
+type = "bool"
+default = true
+override_allowed = true
+settings_30 = true
+settings_30_default = "true"
+category = "input"
+group = "Mouse, pen and touch"
+label = "Client-rendered cursor"
+description = "Let the client draw the mouse cursor locally for zero cursor lag. Works on Rubylight's virtual displays and with Desktop Duplication; otherwise the cursor stays in the video."
+control = { kind = "toggle" }
+rust_accessor = { kind = "bool", method = "client_cursor", doc = "Let a device draw the cursor itself (on by default)." }
+
+[[setting]]
+key = "webhooks"
+part = "extensions"
+type = "string"
+default = "[]"
+pending = true
+settings_30 = true
+settings_30_default = "[]"
+category = "general"
+group = "Webhooks"
+label = "Webhooks"
+description = "URLs notified when devices pair, apps start or stop, and streams begin or end."
+control = { kind = "text", placeholder = "[{\"url\": \"https://…\", \"events\": [\"app.started\"], \"secret\": \"…\"}]", mono = true }
+
+[[setting]]
+key = "dd_rotation_option"
+part = "extensions"
+type = "enum"
+default = "disabled"
+override_allowed = true
+settings_30 = true
+settings_30_default = "disabled"
+category = "display"
+group = "Streamed display"
+label = "Display rotation"
+description = "Match device rotates the streamed display to match portrait or landscape clients automatically. Restores physical monitors after streaming."
+details = "Creates portrait/landscape virtual displays automatically or rotates physical monitors (requires Windows Graphics Capture while rotated)."
+validate = { kind = "select" }
+control = { kind = "select", fixed = { value = "manual", key = "dd_manual_rotation" }, options_ref = "adjust" }
+rust_accessor = { kind = "enum_ci", method = "dd_rotation_option", ret = "DisplayAdjust", variants = [["disabled", "DisplayAdjust::Disabled"], ["auto", "DisplayAdjust::Auto"], ["manual", "DisplayAdjust::Manual"]], doc = "`dd_rotation_option`: `disabled` (the default), `auto` or `manual`." }
+
+[[setting]]
+key = "dd_manual_rotation"
+part = "extensions"
+type = "enum"
+default = 0
+override_allowed = true
+settings_30 = true
+settings_30_default = "0"
+category = "display"
+group = "Streamed display"
+label = "Fixed rotation angle"
+description = "Clockwise rotation angle applied to the streamed display when Display rotation is set to Choose below."
+inactive_hint = "Set Display rotation to Choose below to use this setting."
+part_of = "dd_rotation_option"
+validate = { kind = "host" }
+control = { kind = "select", options_ref = "rotations" }
+visible_when = { str_trim_eq = "dd_rotation_option", default = "", value = "manual" }
+rust_accessor = { kind = "set_int", method = "dd_manual_rotation", ret = "u16", allowed = [0, 90, 180, 270], doc = "`dd_manual_rotation`: 0 (the default), 90, 180 or 270 degrees clockwise." }
+
+[[setting]]
+key = "background_mode"
+part = "extensions"
+type = "string"
+default = "workstation"
+settings_30 = true
+settings_30_default = "workstation"
+category = "library"
+group = "Play together"
+label = "Background game mode"
+description = "How a game plays for a device while someone else uses this PC. Second desktop runs it in a Windows session of its own once set up; Co-op helper plays the games it supports."
+details = "Applies to the next background launch. Second desktop needs Games in the background in its setup. Co-op games always use the helper. Background gaming grants no access to the second desktop."
+validate = { kind = "host" }
+control = { kind = "select", options = [{ value = "workstation", label = "Second desktop" }, { value = "coop_helper", label = "Co-op helper" }] }
+
+[[setting]]
+key = "nucleus_path"
+search = ["split screen", "local coop", "two instances"]
+part = "extensions"
+type = "string"
+default = ""
+settings_30 = true
+settings_30_default = ""
+category = "library"
+group = "Play together"
+label = "Co-op helper folder"
+description = "Folder containing the unpacked co-op helper 2.4.2 (under C:\\Program Files) required for multi-instance co-op and for background games when you select Co-op helper."
+details = "Validated on save; folders that cannot launch the helper are rejected with the reason."
+control = { kind = "text", placeholder = "C:\\Program Files\\Co-op helper", mono = true, browse = "directory" }
+rust_accessor = { kind = "opt_path", method = "nucleus_path", doc = "The Nucleus Co-op folder: `nucleus_path`, or None for an earlier Rubylight's install, if any." }
+
+[[setting]]
+key = "nucleus_coop_players"
+part = "extensions"
+type = "int"
+default = 4
+settings_30 = true
+settings_30_default = "4"
+category = "library"
+group = "Play together"
+label = "Max co-op players"
+description = "Maximum players in a co-op session (1 to 4). The PC starts one copy of the game per player, even if fewer devices join, so choose as many as play."
+details = "The game handler and the available controllers can lower this number."
+control = { kind = "number", min = 1, max = 4, step = 1 }
+rust_accessor = { kind = "ranged_int", method = "nucleus_coop_players", ret = "u32", min = 1, max = 4, doc = "The most players a co-op session gets (1 to 4, 4 by default)." }
+validate = { kind = "int_range", min = 1, max = 4, error = "nucleus_coop_players must be between 1 and 4" }

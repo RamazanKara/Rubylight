@@ -74,10 +74,13 @@ class HostSettingsCodegen(unittest.TestCase):
     def test_check_detects_staleness_without_mutating_and_regen_fixes_it(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            # Copy both settings.toml files and all generated targets into temp worktree.
+            # Copy both settings.toml files (+ settings.d/) and all generated targets into temp worktree.
             for toml in (generated_docs.SETTINGS_TOML, generated_docs.NIGHTJAR_SETTINGS_TOML):
                 (root / toml).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / toml, root / toml)
+                src_dir = (ROOT / toml).with_name('settings.d')
+                if src_dir.is_dir():
+                    shutil.copytree(src_dir, (root / toml).with_name('settings.d'))
             for doc in HOST_DOCS:
                 dst = root / doc.path
                 dst.parent.mkdir(parents=True, exist_ok=True)
@@ -175,8 +178,7 @@ class HostSettingsCodegen(unittest.TestCase):
                     self.assertTrue(default == '' or default in choices, 'the default is no choice')
 
     def test_catalog_parses_with_stdlib_tomllib_directly(self):
-        raw = (ROOT / generated_docs.SETTINGS_TOML).read_text(encoding='utf-8')
-        parsed = tomllib.loads(raw)
+        parsed = generated_docs.read_split_toml(ROOT / generated_docs.SETTINGS_TOML)
         self.assertIn('setting', parsed)
         self.assertIn('retired', parsed)
         self.assertIn('web', parsed)
@@ -326,6 +328,43 @@ class ListMergeAndFragmentFolding(unittest.TestCase):
             # Now `--check` passes with exit 0.
             with mock.patch.object(generated_docs, 'ROOT', root):
                 self.assertEqual(generated_docs.main(['fold-fragments', '--check']), 0)
+
+    def test_single_topic_file_setting_needs_no_base_settings_toml_edit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            for toml in (generated_docs.SETTINGS_TOML, generated_docs.NIGHTJAR_SETTINGS_TOML):
+                (root / toml).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / toml, root / toml)
+                src_dir = (ROOT / toml).with_name('settings.d')
+                if src_dir.is_dir():
+                    shutil.copytree(src_dir, (root / toml).with_name('settings.d'))
+            topic = root / 'rust/core/config/settings.d/03-video-stream.toml'
+            topic.write_text(
+                topic.read_text(encoding='utf-8')
+                + '\n[[setting]]\n'
+                'key = "demo_single_file_setting"\n'
+                'part = "video_stream"\n'
+                'category = "video"\n'
+                'group = "Picture"\n'
+                'type = "bool"\n'
+                'default = false\n'
+                'label = "Demo setting"\n'
+                'description = "Added in one topic file."\n'
+                'override_allowed = true\n'
+                'restart = true\n'
+                'doc_section = "### Picture"\n'
+                '[setting.control]\n'
+                'kind = "toggle"\n',
+                encoding='utf-8',
+                newline='\n',
+            )
+            cat = generated_docs.load_catalog(root)
+            self.assertIn('demo_single_file_setting', generated_docs.ordered_flagged_keys(cat, 'override_order', 'override_allowed'))
+            self.assertIn('demo_single_file_setting', generated_docs.ordered_flagged_keys(cat, 'restart_order', 'restart'))
+            overrides_ts = generated_docs.render_web_overrides(cat, None)
+            self.assertIn("'demo_single_file_setting'", overrides_ts)
+            doc_md = generated_docs.render_config_doc(cat, (ROOT / 'docs/settings.md').read_text(encoding='utf-8'))
+            self.assertIn('`demo_single_file_setting`', doc_md)
 
 
 if __name__ == '__main__':

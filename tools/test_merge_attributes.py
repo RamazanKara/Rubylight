@@ -199,6 +199,10 @@ class GeneratedDocs(unittest.TestCase):
         toml_targets = [d.path for d in generated_docs.affected(['rust/core/config/settings.toml'])]
         self.assertIn('rust/web/src/lib/schema/rules.gen.ts', toml_targets)
         self.assertIn('docs/settings.md', toml_targets)
+        self.assertEqual(
+            [d.path for d in generated_docs.affected(['rust/core/config/settings.d/03-video-stream.toml'])],
+            toml_targets,
+        )
         nj_targets = [d.path for d in generated_docs.affected(['client/protocol/policy/settings.toml'])]
         self.assertEqual(
             set(nj_targets),

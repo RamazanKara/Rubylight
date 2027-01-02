@@ -2,15 +2,51 @@
 #[path = "src/assist/keys.rs"]
 mod keys;
 
-use std::{env, fmt::Write, fs, path::PathBuf};
+use std::{
+    env,
+    fmt::Write,
+    fs,
+    path::{Path, PathBuf},
+};
 use toml::Value;
 
+fn load_host_settings() -> Vec<Value> {
+    let base = Path::new("../config/settings.toml");
+    println!("cargo:rerun-if-changed={}", base.display());
+    let mut raw = fs::read_to_string(base).expect("read ../config/settings.toml");
+    let split_dir = Path::new("../config/settings.d");
+    if split_dir.is_dir() {
+        println!("cargo:rerun-if-changed={}", split_dir.display());
+        let mut parts: Vec<PathBuf> = fs::read_dir(split_dir)
+            .expect("read ../config/settings.d")
+            .map(|e| e.expect("read settings.d entry").path())
+            .filter(|p| p.is_file() && p.extension().is_some_and(|e| e == "toml"))
+            .collect();
+        parts.sort();
+        for part in parts {
+            println!("cargo:rerun-if-changed={}", part.display());
+            raw.push('\n');
+            raw.push_str(
+                &fs::read_to_string(&part)
+                    .unwrap_or_else(|e| panic!("read {}: {e}", part.display())),
+            );
+        }
+    }
+    let catalog: toml::Table = raw.parse().expect("parse host settings catalog");
+    catalog["setting"].as_array().unwrap().clone()
+}
+
+fn write_if_changed(path: &Path, content: &str) {
+    if fs::read(path).is_ok_and(|existing| existing == content.as_bytes()) {
+        return;
+    }
+    fs::write(path, content).unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
+}
+
 fn main() {
-    println!("cargo:rerun-if-changed=../config/settings.toml");
     println!("cargo:rerun-if-changed=src/assist/keys.rs");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    let catalog: toml::Table = include_str!("../config/settings.toml").parse().unwrap();
-    let settings = catalog["setting"].as_array().unwrap();
+    let settings = load_host_settings();
     let fields: Vec<_> = settings
         .iter()
         .map(|s| {
@@ -25,7 +61,7 @@ fn main() {
             )
         })
         .collect();
-    fs::write(out.join("settings.rs"), format!("&{fields:?}")).unwrap();
+    write_if_changed(&out.join("settings.rs"), &format!("&{fields:?}"));
 
     let mut defs = String::from("&[\n");
     for key in keys::KEYS {
@@ -53,5 +89,5 @@ fn main() {
         writeln!(defs, "Definition {{ setting: {key:?}, kind: {kind:?}, label: {label:?}, about: {about:?}, default: {default:?}, options: &{options:?} }},").unwrap();
     }
     defs.push(']');
-    fs::write(out.join("tunables.rs"), defs).unwrap();
+    write_if_changed(&out.join("tunables.rs"), &defs);
 }

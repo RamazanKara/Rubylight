@@ -34,6 +34,7 @@ HOST_TEXTS_PREFIXES = (
 )
 GENERATED_DOC_MARKERS = (
     'settings.toml',
+    'settings.d/',
     'tokens.json',
     'nightjar.svg',
     'gen_design_tokens.py',

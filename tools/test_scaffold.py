@@ -170,7 +170,8 @@ class ScaffoldTests(unittest.TestCase):
         self.assertEqual(entry['control'], {'kind': 'toggle'})
         self.assertNotIn('console', entry)
         self.assertEqual(entry['rust_accessor']['kind'], 'bool')
-        self.assertIn('[[docs.sections]] entry "### This PC"', out)
+        self.assertEqual(entry['doc_section'], '### This PC')
+        self.assertIn('rust/core/config/settings.d/', out)
         self.assertNotIn('catalog_parity.rs', out)
         self.assertIn('python tools/generated_docs.py', out)
         self.assertIn('rust/assets/locale/en.json', out)
@@ -206,11 +207,8 @@ class ScaffoldTests(unittest.TestCase):
         self.assertEqual(entry['settings_30_default'], 'false')
         self.assertTrue(entry['settings_30'] and entry['override_allowed'] and entry['restart'])
         self.assertNotIn('console', entry)
-        for order in ('settings_30_order', 'override_order', 'restart_order'):
-            self.assertIn(f'Add "ext_flag" to [rust] {order}', out)
-        self.assertIn('butterpollo_config::config::RESTART_KEYS', out)
+        self.assertEqual(entry['doc_section'], '### Sound & controls')
         self.assertIn('settings30.rs', out)
-        self.assertIn('[[docs.sections]] entry "### Sound & controls"', out)
 
         # --group is required
         with self.assertRaises(SystemExit):
@@ -226,7 +224,7 @@ class ScaffoldTests(unittest.TestCase):
             scaffold.generate_setting_stub('x', 'bool', 'true', 'X', 'Y', group='G', extension=True)
         rendered, _ = scaffold.generate_setting_stub('x', 'bool', 'true', 'X', 'Y', group='G', settings_30=True)
         self.assertIn('pending = true', rendered)
-        self.assertIn('pending.length', rendered)
+        self.assertIn('SettingsSchema.test.mjs', rendered)
         self.assertNotIn('parts.length', rendered)
         rc, _, _ = run_cli([
             '--root', str(self.root), 'setting', 'BadKey',
@@ -240,8 +238,12 @@ class ScaffoldTests(unittest.TestCase):
         self.assertEqual(rc, 1)
 
     def test_setting_entry_uses_only_catalog_fields(self):
-        catalog = tomllib.loads((ROOT / 'rust/core/config/settings.toml').read_text(encoding='utf-8'))
-        used = {}
+        parts = [(ROOT / 'rust/core/config/settings.toml').read_text(encoding='utf-8')]
+        split_dir = ROOT / 'rust/core/config/settings.d'
+        if split_dir.is_dir():
+            parts.extend(p.read_text(encoding='utf-8') for p in sorted(split_dir.glob('*.toml')))
+        catalog = tomllib.loads('\n'.join(parts))
+        used = {'doc_section': set()}
         for existing in catalog['setting']:
             for field, value in existing.items():
                 used.setdefault(field, set())

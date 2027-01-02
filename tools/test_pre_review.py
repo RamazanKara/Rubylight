@@ -94,6 +94,8 @@ class PreReviewTests(unittest.TestCase):
 
         cmds_gen = [name for name, _, _ in pre_review.select_commands(['rust/core/config/settings.toml'])]
         self.assertIn('generated-docs', cmds_gen)
+        cmds_split = [name for name, _, _ in pre_review.select_commands(['rust/core/config/settings.d/03-video-stream.toml'])]
+        self.assertIn('generated-docs', cmds_split)
 
     def test_run_commands_reports_nonzero_and_timeout(self):
         def fake_run(cmd, **kwargs):

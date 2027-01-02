@@ -1,0 +1,279 @@
+# Display extras & virtual display host settings (`part = "display_extras"`).
+# Part of the host settings catalog loaded alongside ../settings.toml.
+
+[[setting]]
+key = "remote_takeover_confirm"
+part = "display_extras"
+type = "enum"
+default = "always"
+category = "library"
+group = "App behavior"
+label = "Confirm takeover from other devices"
+description = "Require a second confirmation within 60 seconds before another paired device can quit or replace the running game."
+details = "Choose which actions need confirmation. Other actions take effect immediately. Remote Monitor and Remote Input still attach without warning."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "always", label = "Always (quit and replace)" }, { value = "quit_only", label = "Only when quitting" }, { value = "replace_only", label = "Only when replacing app" }, { value = "never", label = "Never (allow instant takeover)" }] }
+rust_accessor = { kind = "enum_ci", method = "remote_takeover_confirm", ret = "RemoteTakeoverConfirm", variants = [["always", "RemoteTakeoverConfirm::Always"], ["quit_only", "RemoteTakeoverConfirm::QuitOnly"], ["replace_only", "RemoteTakeoverConfirm::ReplaceOnly"], ["never", "RemoteTakeoverConfirm::Never"]], doc = "Confirmation before another device quits or replaces the running app (`always` by default, `quit_only`, `replace_only`, or `never`)." }
+
+[[setting]]
+key = "frame_limiter_enable"
+search = ["fps cap", "limit fps", "rivatuner"]
+part = "display_extras"
+type = "enum"
+default = "auto"
+override_allowed = true
+category = "frame-limiting"
+group = "Frame limiter"
+label = "Frame limiter"
+description = "Caps games at the stream's frame rate with RivaTuner Statistics Server (RTSS). Automatic does this on virtual displays only."
+details = "Where RTSS is missing, Rubylight sets the NVIDIA driver's frame limit. The NVIDIA driver's limit counts whole frames, applies to every program during the stream, and a game that is already open may need a restart. Your own limit comes back afterwards. AMD and Intel cards need RTSS. In Automatic mode, RTSS stops capping if the display refresh is below 1.5x the cap to avoid periodic stutter."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "auto", label = "Automatic (virtual displays)" }, { value = "always", label = "Always (physical and virtual)" }, { value = "off", label = "Off (never limit games)" }] }
+aliases = { match = "letters", spellings = { true = "always", 1 = "always", yes = "always", on = "always", enabled = "always", enable = "always", false = "off", 0 = "off", no = "off", disabled = "off", disable = "off", none = "off", automatic = "auto" } }
+
+[[setting]]
+key = "frame_limiter_fps_limit"
+part = "display_extras"
+type = "int"
+default = 0
+override_allowed = true
+category = "frame-limiting"
+group = "Frame limiter"
+label = "Custom frame rate limit"
+description = "Fixed frame rate limit applied while streaming. Set to 0 to match the stream's frame rate automatically (supports decimals like 59.94)."
+validate = { kind = "host" }
+inactive_hint = "Enable Frame limiter to use this setting."
+control = { kind = "number", min = 0, max = 1000, step = 0.001, unit = "fps" }
+visible_when = { text_neq = "frame_limiter_enable", default = "auto", value = "off" }
+
+[[setting]]
+key = "virtual_display_refresh"
+search = ["120 fps", "144 hz", "vrr"]
+part = "display_extras"
+type = "enum"
+default = "legacy"
+override_allowed = true
+category = "frame-limiting"
+group = "Frame limiter"
+label = "Virtual display refresh rate"
+description = "Runs the virtual display at a multiple of the stream rate or a fixed ceiling for smoother pacing. Leave on 2× unless tuning frame pacing; use Off to match the stream rate."
+doc_summary = "Virtual display refresh mode: `legacy` (2× stream rate, default), `enabled` (4×), `480hz` (fixed 480 Hz), `vrr` (fixed 1000 Hz), or `disabled` (match stream rate and turn off automatic FPS capping). Arbitrary Hz values such as `120hz` are unsupported; use `disabled` to match the stream rate or `legacy` for 2×."
+details = "All choices except Off cap the frame rate when Frame limiter is set to Automatic, and use 1000 Hz for VRR devices. Falls back to the highest supported rate if a mode is rejected. Off is for a game that insists on 60 Hz, for example one that does not start in fullscreen: start it from a 60 fps stream. Other games run smoother without it."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "legacy", label = "2× stream rate" }, { value = "enabled", label = "4× stream rate" }, { value = "480hz", label = "480 Hz" }, { value = "vrr", label = "1000 Hz" }, { value = "disabled", label = "Off (match stream rate)" }] }
+visible_when = { ref = "virtualDisplayOs" }
+host_gated = "virtual_display_os"
+aliases = { match = "letters", spellings = { 0 = "disabled", 1 = "enabled", 480 = "480hz", 1000 = "vrr", 2x = "legacy", fixed-2x = "legacy", 8x = "480hz", fixed-480hz = "480hz", enable = "enabled", true = "enabled", yes = "enabled", on = "enabled", smooth = "enabled", smoother = "enabled", fixed-1000hz = "vrr", 1000hz = "vrr", disable = "disabled", false = "disabled", no = "disabled", off = "disabled" } }
+
+[[setting]]
+key = "rtss_install_path"
+part = "display_extras"
+type = "string"
+default = ""
+category = "frame-limiting"
+group = "RTSS"
+label = "RTSS install folder"
+description = "Folder where RivaTuner Statistics Server (RTSS) is installed. Leave empty to auto-detect in Program Files."
+control = { kind = "text", placeholder = "C:\\Program Files (x86)\\RivaTuner Statistics Server", mono = true, browse = "directory" }
+
+[[setting]]
+key = "rtss_frame_limit_type"
+part = "display_extras"
+type = "enum"
+default = "auto"
+override_allowed = true
+category = "frame-limiting"
+group = "RTSS"
+label = "RTSS sync mode"
+description = "Automatic chooses how RTSS limits the frame rate for this display and game."
+details = "Automatic uses NVIDIA Reflex on NVIDIA virtual displays and frame-generation games, Front edge sync on other GPUs, and Asynchronous on physical displays. Custom settings here or for a device or game take priority."
+validate = { kind = "select" }
+inactive_hint = "Enable Frame limiter to use this setting."
+control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "async", label = "Asynchronous" }, { value = "front edge sync", label = "Front edge sync" }, { value = "back edge sync", label = "Back edge sync" }, { value = "nvidia reflex", label = "NVIDIA Reflex (NVIDIA only)" }] }
+visible_when = { text_neq = "frame_limiter_enable", default = "auto", value = "off" }
+aliases = { match = "letters", spellings = { reflex = "nvidia reflex" } }
+caution_when = { ref = "rtssReflexCaution" }
+doc_summary = "RTSS frame-limiting timing mode (`auto` picks NVIDIA Reflex on NVIDIA virtual displays, Front edge sync on other virtual displays, and Asynchronous on physical displays; explicit choices override it)."
+
+[[setting]]
+key = "dd_hdr_option"
+search = ["turn on hdr", "washed out colors", "auto hdr"]
+part = "display_extras"
+type = "enum"
+default = "auto"
+override_allowed = true
+tier = "home"
+category = "hdr"
+group = "HDR"
+label = "Windows HDR mode"
+description = "Match stream automatically toggles Windows HDR on for HDR streams and restores it afterward. Force on/off for misbehaving games or devices."
+details = "Force on/off changes the PC display only; stream format still follows the client. Do not change skips HDR switching. Displays stay in SDR while RTX HDR is active."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "auto", label = "Match stream" }, { value = "force_on", label = "Always on" }, { value = "force_off", label = "Always off" }, { value = "disabled", label = "Do not change" }] }
+doc_summary = "Controls Windows HDR switching on the streamed display: `auto` (match stream), `force_on`, `force_off`, or `disabled` (do not change)."
+
+[[setting]]
+key = "vulkan_hdr_layer"
+part = "display_extras"
+type = "bool"
+default = true
+advanced = true
+category = "hdr"
+group = "HDR"
+label = "Vulkan HDR on virtual displays"
+description = "Registers a Vulkan layer so Vulkan games can output HDR on virtual displays."
+control = { kind = "toggle" }
+visible_when = { ref = "virtualDisplayOs" }
+host_gated = "virtual_display_os"
+
+[[setting]]
+key = "virtual_display_hdr_calibration"
+search = ["hdr too dark", "washed out colors"]
+part = "display_extras"
+type = "bool"
+default = false
+advanced = true
+category = "hdr"
+group = "HDR"
+label = "Use PC HDR calibration on virtual display"
+description = "Apply your physical monitor's Windows HDR Calibration profile to virtual displays. Leave off since client screens differ from your PC monitor."
+details = "Restored after streaming. Per-device calibration profiles take priority when configured."
+control = { kind = "toggle" }
+visible_when = { ref = "virtualDisplayOs" }
+host_gated = "virtual_display_os"
+
+[[setting]]
+key = "hdr_peak_brightness"
+search = ["hdr too dark", "nits", "dim screen"]
+part = "display_extras"
+type = "int"
+default = 1000
+override_allowed = true
+category = "hdr"
+group = "HDR"
+label = "Virtual display peak brightness"
+description = "HDR peak brightness (in nits) reported by virtual displays. Match your client screen's maximum brightness."
+details = "Overridden by a client's HDR color profile unless set per device or app. Also used as the target peak for RTX HDR."
+control = { kind = "number", min = 400, max = 2000, step = 1, unit = "nits" }
+validate = { kind = "int_range", min = 400, max = 2000, error = "hdr_peak_brightness must be between 400 and 2000" }
+
+[[setting]]
+key = "rtx_hdr"
+part = "display_extras"
+type = "bool"
+default = false
+override_allowed = true
+category = "hdr"
+group = "RTX HDR"
+label = "RTX HDR"
+description = "Convert SDR games into HDR using NVIDIA RTX HDR (adds GPU load). Devices, games and streams can have their own settings."
+details = "Activates only when the client requests HDR. Keeps the PC display in SDR and uses Virtual display peak brightness."
+inactive_hint = "Requires NVIDIA components (Settings › Picture › Integrations) and a supported NVIDIA GPU driver."
+control = { kind = "toggle" }
+visible_when = { ref = "rtxHdr" }
+host_gated = "nvidia"
+host_reason = "rtx_hdr"
+doc_summary = "Convert SDR games to HDR via NVIDIA RTX HDR by default unless overridden per device, app, or stream."
+
+[[setting]]
+key = "rtx_hdr_sdr_brightness"
+part = "display_extras"
+type = "int"
+default = 0
+override_allowed = true
+category = "hdr"
+group = "RTX HDR"
+label = "RTX HDR brightness"
+description = "Boost SDR white level in RTX HDR streams (0 to 100). Raise if converted games look too dark."
+details = "Adds 1 nit per step above the 100-nit SDR white baseline (up to 200 nits at 100)."
+inactive_hint = "Turn on RTX HDR."
+control = { kind = "number", min = 0, max = 100, step = 1 }
+visible_when = { all = [{ ref = "rtxHdr" }, { on = "rtx_hdr", default = false }] }
+host_gated = "nvidia"
+host_reason = "rtx_hdr"
+doc_summary = "Boost SDR brightness in RTX HDR streams (0-100)."
+validate = { kind = "int_range", min = 0, max = 100, error = "rtx_hdr_sdr_brightness must be between 0 and 100" }
+
+[[setting]]
+key = "rtx_hdr_contrast"
+part = "display_extras"
+type = "int"
+default = 0
+override_allowed = true
+category = "hdr"
+group = "RTX HDR"
+label = "RTX HDR contrast"
+description = "Contrast adjustment for RTX HDR (-100 to 100; 0 is neutral). NVIDIA game profiles take priority over the desktop value of 0."
+inactive_hint = "Turn on RTX HDR."
+control = { kind = "number", min = -100, max = 100, step = 1 }
+visible_when = { all = [{ ref = "rtxHdr" }, { on = "rtx_hdr", default = false }] }
+host_gated = "nvidia"
+host_reason = "rtx_hdr"
+doc_summary = "RTX HDR contrast (-100 to 100; per-game NVIDIA profile overrides)."
+validate = { kind = "int_range", min = -100, max = 100, error = "rtx_hdr_contrast must be between -100 and 100" }
+
+[[setting]]
+key = "rtx_hdr_saturation"
+part = "display_extras"
+type = "int"
+default = 0
+override_allowed = true
+category = "hdr"
+group = "RTX HDR"
+label = "RTX HDR saturation"
+description = "Color saturation for RTX HDR (-100 to 100; 0 is neutral). NVIDIA game profiles take priority over the desktop value of 0."
+inactive_hint = "Turn on RTX HDR."
+control = { kind = "number", min = -100, max = 100, step = 1 }
+visible_when = { all = [{ ref = "rtxHdr" }, { on = "rtx_hdr", default = false }] }
+host_gated = "nvidia"
+host_reason = "rtx_hdr"
+doc_summary = "RTX HDR saturation (-100 to 100; per-game NVIDIA profile overrides)."
+validate = { kind = "int_range", min = -100, max = 100, error = "rtx_hdr_saturation must be between -100 and 100" }
+
+[[setting]]
+key = "rtx_hdr_middle_gray"
+part = "display_extras"
+type = "int"
+default = 50
+override_allowed = true
+category = "hdr"
+group = "RTX HDR"
+label = "RTX HDR mid-tones"
+description = "Mid-tone brightness for RTX HDR (10 to 100; higher is brighter). NVIDIA game profiles take priority over the desktop value of 50."
+inactive_hint = "Turn on RTX HDR."
+control = { kind = "number", min = 10, max = 100, step = 1 }
+visible_when = { all = [{ ref = "rtxHdr" }, { on = "rtx_hdr", default = false }] }
+host_gated = "nvidia"
+host_reason = "rtx_hdr"
+doc_summary = "RTX HDR mid-tone brightness (10-100; per-game NVIDIA profile overrides)."
+validate = { kind = "int_range", min = 10, max = 100, error = "rtx_hdr_middle_gray must be between 10 and 100" }
+
+[[setting]]
+key = "fallback_mode"
+part = "display_extras"
+type = "string"
+default = "1920x1080x60"
+advanced = true
+category = "display"
+group = "Resolution and refresh rate"
+label = "Fallback stream mode"
+description = "Resolution and frame rate used if a client connects without requesting one. Clients normally specify their own."
+details = "Enter width × height × frame rate, such as 1920 × 1080 × 60."
+control = { kind = "text", placeholder = "1920 × 1080 × 60", mono = true, presets = [{ value = "1280x720x60", label = "1280 × 720 at 60 fps" }, { value = "1920x1080x60", label = "1920 × 1080 at 60 fps" }, { value = "1920x1080x120", label = "1920 × 1080 at 120 fps" }, { value = "2560x1440x60", label = "2560 × 1440 at 60 fps" }, { value = "2560x1440x120", label = "2560 × 1440 at 120 fps" }, { value = "3840x2160x60", label = "3840 × 2160 at 60 fps" }] }
+doc_summary = "Fallback resolution and FPS (WIDTHxHEIGHTxFPS) when a client omits them."
+
+[[setting]]
+key = "max_stream_resolution"
+search = ["4k", "limit resolution"]
+part = "display_extras"
+type = "string"
+default = "native"
+advanced = true
+category = "display"
+group = "Resolution and refresh rate"
+label = "Max encode resolution"
+description = "Caps the encoded video resolution for all streams. Clients upscale the smaller image, trading sharpness for lower bandwidth."
+details = "Native encodes at the requested size. A cap (320 × 200 to 7680 × 4320) keeps aspect ratio with black bars while the PC display stays at the requested resolution. Applies on the next connection."
+control = { kind = "text", placeholder = "native", mono = true, presets = [{ value = "native", label = "Native (what each device asks for)" }, { value = "1920x1080", label = "1920 × 1080" }, { value = "2560x1440", label = "2560 × 1440" }, { value = "3840x2160", label = "3840 × 2160" }] }
+doc_summary = "Cap encoded video resolution (`native` or WIDTHxHEIGHT from 320x200 to 7680x4320)."
+validate = { kind = "max_stream_resolution" }

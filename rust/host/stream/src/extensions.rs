@@ -14,24 +14,20 @@ use crate::state::{Launch, Shared};
 /// configuration. Its AC3 and E-AC3 bits are FFmpeg's stereo probes as last
 /// run: [`probe_serverinfo_audio`] runs them first.
 pub fn offered(h: &Shared, config: &Config) -> Offered {
+    let dolby = if cfg!(target_os = "macos") {
+        0
+    } else {
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| crate::stream::audio_encoder::dolby_codecs_probed(exe.parent()?, 2))
+            .unwrap_or_default()
+    };
+    let offered = offer(h, config, dolby);
     if cfg!(target_os = "macos") {
-        return Offered {
-            bandwidth_probe: bandwidth_probe(h, config),
-            pake_pairing: config.boolean("enable_pairing", true),
-            stream_dvr: true,
-            access_notice: true,
-            guests_changed: true,
-            quick_suspend: quick_suspend(config),
-            text_input: text_input(h, config),
-            // `rlDisplayScale` is read on every virtual display launch here too.
-            display_scale: true,
-            ..Offered::default()
-        };
+        what_a_mac_has(offered)
+    } else {
+        offered
     }
-    let dolby = std::env::current_exe()
-        .ok()
-        .and_then(|exe| crate::stream::audio_encoder::dolby_codecs_probed(exe.parent()?, 2));
-    offer(h, config, dolby.unwrap_or_default())
 }
 
 /// Runs the FFmpeg probes serverinfo's [`offered`] reads, off the async task,
@@ -63,13 +59,15 @@ pub fn stream_offered(h: &Shared, config: &Config, dolby: u8, launch: &Launch) -
     }
 }
 
-/// Without what only the Windows and Linux hosts can do: a device that was offered it and took it
-/// would lose the stream at its start, or wait for something that never comes. Serverinfo's
-/// [`offered`] lists none of it on a Mac either.
+/// Without what only the Windows and Linux hosts can do (or what is unproven on a Mac): a device
+/// that was offered it and took it would lose the stream at its start, or wait for something that
+/// never comes. Both serverinfo ([`offered`]) and each stream ([`stream_offered`]) pass through
+/// here so they cannot drift apart.
 fn what_a_mac_has(offered: Offered) -> Offered {
     Offered {
-        // HDR10 needs no offer, and VideoToolbox writes no other format.
+        // HDR10 needs no offer, and VideoToolbox writes no other format or dynamic metadata.
         hdr_formats: 0,
+        hdr_dynamic_control: false,
         packed_hdr10_plus: false,
         usb: false,
         // Stereo Opus. `hires_pcm` stays: it also offers repeated packets on a bad connection.
@@ -80,14 +78,20 @@ fn what_a_mac_has(offered: Offered) -> Offered {
         keyboard_layout: false,
         pen_barrel_roll: false,
         cursor_shape: false,
+        // Dual screen (two displays for one device) is unproven on macOS.
+        second_screen: false,
         frame_warp: false,
         motion_cover: false,
         motion_cover_stream: false,
+        // Every controller is a USB DualSense on a Mac; controller identities are unused.
+        controller_identity: false,
         nvidia_enhancements: 0,
         hdr_calibration: false,
         gamepad_override: false,
         launch_curtain: false,
         launch_curtain_stream: false,
+        // Play over the internet and away wake relay are not offered on macOS yet.
+        away_wake_relay: false,
         ..offered
     }
 }
@@ -633,15 +637,7 @@ fn rate_change(choice: butterpollo_media_policy::extensions::LaunchSwitch) -> bo
 /// `GET /capabilities`. The caller holds the host configuration's read lock:
 /// don't take `h.config` again.
 pub fn native_features(h: &Shared, config: &Config) -> Vec<&'static str> {
-    if cfg!(target_os = "macos") {
-        let mut features = folders_features(h, config);
-        features.push(feature::STREAM_DVR);
-        if quick_suspend(config) {
-            features.extend([feature::QUICK_SUSPEND, feature::PAUSE_AND_PLAY]);
-        }
-        return features;
-    }
-    [
+    let features = [
         usb_feature(h, config),
         clipboard_image_feature(h, config),
         folders_features(h, config),
@@ -659,7 +655,25 @@ pub fn native_features(h: &Shared, config: &Config) -> Vec<&'static str> {
         ],
         wake_relay_feature(config),
     ]
-    .concat()
+    .concat();
+    if cfg!(target_os = "macos") {
+        what_a_mac_has_features(features)
+    } else {
+        features
+    }
+}
+
+/// Native extension features a Mac host does not support yet, matching [`what_a_mac_has`].
+fn what_a_mac_has_features(features: Vec<&'static str>) -> Vec<&'static str> {
+    features
+        .into_iter()
+        .filter(|name| {
+            !matches!(
+                *name,
+                feature::USB | feature::LAUNCH_CURTAIN | feature::AUDIO_PARTY | feature::WAKE_RELAY
+            )
+        })
+        .collect()
 }
 
 /// Quick Suspend (0x554B, `QuickSuspendVersion` and `session.quick_suspend`),
@@ -724,9 +738,20 @@ mod tests {
             assert_eq!(offer.quick_suspend, enabled);
             let features = native_features(&f.host, &config);
             assert!(features.contains(&feature::STREAM_DVR));
+            assert!(features.contains(&feature::CLIPBOARD_IMAGE));
             assert_eq!(features.contains(&feature::QUICK_SUSPEND), enabled);
             assert_eq!(features.contains(&feature::PAUSE_AND_PLAY), enabled);
+            for excluded in [
+                feature::USB,
+                feature::LAUNCH_CURTAIN,
+                feature::AUDIO_PARTY,
+                feature::WAKE_RELAY,
+            ] {
+                assert!(!features.contains(&excluded), "{excluded}: {features:?}");
+            }
         }
+        let no_images = Config::parse("clipboard_image = false\n").unwrap();
+        assert!(!native_features(&f.host, &no_images).contains(&feature::CLIPBOARD_IMAGE));
     }
 
     #[cfg(target_os = "macos")]
@@ -743,35 +768,191 @@ mod tests {
         }
     }
 
-    /// Everything turned on and asked for, on an encoder with 10-bit HEVC.
+    /// Serverinfo and the stream's offer share one source of truth on macOS: every non-per-stream
+    /// field of `Offered` agrees identically, and every newly-added field fails to compile here
+    /// until classified.
     #[cfg(target_os = "macos")]
     #[test]
-    fn a_mac_stream_is_offered_nothing_that_serverinfo_leaves_out() {
+    fn a_mac_serverinfo_and_stream_offer_agree_on_every_field() {
         use rubylight_protocol::{audio_ext, hdr};
         let f = crate::state::test_support::Fixture::new();
         f.host
             .codecs
             .store(0x301, std::sync::atomic::Ordering::Release);
-        let config = Config::parse("capture = ddx\n").unwrap();
+        f.host
+            .vdisplay_second_size
+            .store(true, std::sync::atomic::Ordering::Release);
+        let config = Config::parse(
+            "capture = ddx\n\
+             quick_suspend = manual\n\
+             congestion_control = true\n\
+             internet_play = true\n\
+             away_wake_relay = true\n",
+        )
+        .unwrap();
         let mut launch = f.launch(
             f.client(u32::MAX),
             butterpollo_session::session::Role::Stream,
         );
+        launch.options.rate_change = butterpollo_media_policy::extensions::LaunchSwitch::On;
         launch.options.extensions.party_audio = true;
         launch.options.extensions.motion_cover = true;
         launch.options.extensions.clipboard_sync = true;
-        let listed = offered(&f.host, &config);
+        launch.options.extensions.input_repeat = true;
+        launch.options.extensions.ltr_ack = true;
+        launch.options.extensions.launch_curtain = true;
+        launch.options.extensions.access_notice = true;
+        launch.options.extensions.guests_changed = true;
+        launch.options.extensions.running_game = true;
+
         let dolby = audio_ext::CODEC_AC3 | audio_ext::CODEC_EAC3;
         assert_ne!(offer(&f.host, &config, dolby).hdr_formats & hdr::HLG, 0);
+
+        let listed = offered(&f.host, &config);
         let stream = stream_offered(&f.host, &config, dolby, &launch);
-        let features = |o: &Offered| {
-            let (hdr, sound, nvidia) = (o.hdr_formats, o.audio_codecs, o.nvidia_enhancements);
-            let input = [o.text_input, o.keyboard_layout, o.pen_barrel_roll, o.usb];
-            let picture = [o.cursor_shape, o.frame_warp, o.motion_cover];
-            let party = [o.surround_714, o.party_audio, o.party_audio_stream];
-            (hdr, sound, nvidia, input, picture, party)
-        };
-        assert_eq!(features(&stream), features(&listed));
+
+        // Exhaustive destructuring: adding any new field to `Offered` fails to compile here.
+        let Offered {
+            hdr_formats,
+            client_fec,
+            bandwidth_probe,
+            usb,
+            audio_codecs,
+            surround_714,
+            text_input,
+            keyboard_layout,
+            pen_barrel_roll,
+            cursor_shape,
+            cursor_position,
+            pipeline_rates,
+            display_scale,
+            scroll_points,
+            second_screen,
+            frame_warp,
+            motion_cover,
+            motion_cover_stream,
+            controller_identity,
+            rate_change,
+            clipboard_sync,
+            transport_feedback,
+            quick_suspend,
+            stream_dvr,
+            launch_curtain,
+            launch_curtain_stream,
+            nvidia_enhancements,
+            max_video_packet,
+            hdr_dynamic_control,
+            packed_hdr10_plus,
+            away_wake_relay,
+            party_audio,
+            party_audio_stream,
+            fec_gf16,
+            hires_pcm,
+            pake_pairing,
+            session_ciphers,
+            ltr_ack,
+            input_repeat,
+            input_repeat_stream,
+            hdr_calibration,
+            gamepad_override,
+            wifi_keepawake,
+            screen_change,
+            screen_change_stream,
+            access_notice,
+            access_notice_stream,
+            guests_changed,
+            guests_changed_stream,
+            running_game_stream,
+        } = listed;
+
+        // Every non-per-stream field matches identically between serverinfo and the stream.
+        assert_eq!(hdr_formats, stream.hdr_formats);
+        assert_eq!(client_fec, stream.client_fec);
+        assert_eq!(bandwidth_probe, stream.bandwidth_probe);
+        assert_eq!(usb, stream.usb);
+        assert_eq!(audio_codecs, stream.audio_codecs);
+        assert_eq!(surround_714, stream.surround_714);
+        assert_eq!(text_input, stream.text_input);
+        assert_eq!(keyboard_layout, stream.keyboard_layout);
+        assert_eq!(pen_barrel_roll, stream.pen_barrel_roll);
+        assert_eq!(cursor_shape, stream.cursor_shape);
+        assert_eq!(cursor_position, stream.cursor_position);
+        assert_eq!(pipeline_rates, stream.pipeline_rates);
+        assert_eq!(display_scale, stream.display_scale);
+        assert_eq!(scroll_points, stream.scroll_points);
+        assert_eq!(second_screen, stream.second_screen);
+        assert_eq!(frame_warp, stream.frame_warp);
+        assert_eq!(motion_cover, stream.motion_cover);
+        assert_eq!(controller_identity, stream.controller_identity);
+        assert_eq!(transport_feedback, stream.transport_feedback);
+        assert_eq!(quick_suspend, stream.quick_suspend);
+        assert_eq!(stream_dvr, stream.stream_dvr);
+        assert_eq!(launch_curtain, stream.launch_curtain);
+        assert_eq!(nvidia_enhancements, stream.nvidia_enhancements);
+        assert_eq!(hdr_dynamic_control, stream.hdr_dynamic_control);
+        assert_eq!(away_wake_relay, stream.away_wake_relay);
+        assert_eq!(party_audio, stream.party_audio);
+        assert_eq!(fec_gf16, stream.fec_gf16);
+        assert_eq!(hires_pcm, stream.hires_pcm);
+        assert_eq!(pake_pairing, stream.pake_pairing);
+        assert_eq!(session_ciphers, stream.session_ciphers);
+        assert_eq!(ltr_ack, stream.ltr_ack);
+        assert_eq!(input_repeat, stream.input_repeat);
+        assert_eq!(hdr_calibration, stream.hdr_calibration);
+        assert_eq!(gamepad_override, stream.gamepad_override);
+        assert_eq!(wifi_keepawake, stream.wifi_keepawake);
+        assert_eq!(screen_change, stream.screen_change);
+        assert_eq!(access_notice, stream.access_notice);
+        assert_eq!(guests_changed, stream.guests_changed);
+
+        // Per-stream fields stay false in serverinfo and follow the launch in stream_offered.
+        assert_eq!(
+            max_video_packet,
+            rubylight_protocol::video_packet::MAX_VIDEO_PACKET
+        );
+        assert_eq!(stream.max_video_packet, 0); // loopback peer in Fixture
+        assert!(!rate_change && stream.rate_change);
+        assert!(!clipboard_sync && stream.clipboard_sync);
+        assert!(!packed_hdr10_plus && !stream.packed_hdr10_plus);
+        assert!(!motion_cover_stream && !stream.motion_cover_stream);
+        assert!(!party_audio_stream && !stream.party_audio_stream);
+        assert!(!launch_curtain_stream && !stream.launch_curtain_stream);
+        assert!(!input_repeat_stream && stream.input_repeat_stream);
+        assert!(!screen_change_stream && !stream.screen_change_stream);
+        assert!(!access_notice_stream && stream.access_notice_stream);
+        assert!(!guests_changed_stream && stream.guests_changed_stream);
+        assert!(!running_game_stream && stream.running_game_stream);
+
+        // Expected newly-announced Mac capabilities are on.
+        assert_eq!(
+            scroll_points,
+            butterpollo_win_io::input::PIXELS_PER_NOTCH as u16
+        );
+        assert!(client_fec && input_repeat && ltr_ack && pipeline_rates);
+        assert!(wifi_keepawake && screen_change && hires_pcm.is_some());
+        assert_ne!(session_ciphers, 0);
+
+        // Unsupported/unproven capabilities stay off.
+        assert_eq!(hdr_formats, 0);
+        assert_eq!(audio_codecs, 0);
+        assert_eq!(nvidia_enhancements, 0);
+        assert!(
+            !usb && !surround_714
+                && !party_audio
+                && !keyboard_layout
+                && !pen_barrel_roll
+                && !cursor_shape
+                && !second_screen
+                && !frame_warp
+                && !motion_cover
+                && !controller_identity
+                && !hdr_dynamic_control
+                && !away_wake_relay
+                && !hdr_calibration
+                && !gamepad_override
+                && !launch_curtain
+        );
+
         let lines = stream.describe_lines();
         for attribute in [
             hdr::DESCRIBE_ATTRIBUTE,
@@ -780,12 +961,20 @@ mod tests {
         ] {
             assert!(!lines.contains(attribute), "{lines}");
         }
-        assert!(stream.clipboard_sync && stream.hires_pcm.is_some());
-        assert!(!listed.launch_curtain && !stream.launch_curtain && !stream.launch_curtain_stream);
         // Where the pointer is, but not its shape: it stays in the video.
         let ids = stream.control_ids();
         assert!(ids.contains(&0x5542) && !ids.contains(&0x5540), "{ids:x?}");
-        assert!(!cursor_position(&Config::parse("mouse = false\n").unwrap()));
+        assert!(
+            ids.contains(&rubylight_protocol::input_repeat::INPUT_REPEAT_MESSAGE_TYPE),
+            "{ids:x?}"
+        );
+        assert!(
+            ids.contains(&rubylight_protocol::fec_report::FEC_REPORT_MESSAGE_TYPE),
+            "{ids:x?}"
+        );
+        assert!(!super::cursor_position(
+            &Config::parse("mouse = false\n").unwrap()
+        ));
         // Refused with its reason before the encoder starts.
         let mut wanted = butterpollo_media_policy::rtsp::Negotiated {
             codec: 1,
@@ -798,6 +987,123 @@ mod tests {
         wanted.hdr_format = 0;
         wanted.audio_channels = audio_ext::CHANNELS_714;
         assert!(stream.check_announce(&wanted).is_err());
+    }
+
+    /// Mac request-path check for FEC choice, repeated input (`0x5554`), and LTR ACKs (`0x0350`).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_stream_accepts_client_fec_input_repeat_and_ltr_ack_on_real_paths() {
+        use butterpollo_media_policy::{extensions::LaunchFec, rtsp::Negotiated};
+        use butterpollo_session::session::Role;
+        use rubylight_protocol::{
+            fec_report::{FEC_REPORT_MESSAGE_TYPE, FecChoice, FecReport},
+            input_repeat::{INPUT_REPEAT_MESSAGE_TYPE, Receiver, Sender},
+        };
+
+        let f = crate::state::test_support::Fixture::new();
+        let config = Config::default();
+        let mut launch = f.launch(f.client(u32::MAX), Role::Stream);
+        launch.options.extensions.fec = LaunchFec::Chosen(FecChoice::Auto);
+        launch.options.extensions.input_repeat = true;
+        launch.options.extensions.ltr_ack = true;
+
+        let stream = stream_offered(&f.host, &config, 0, &launch);
+        let ids = stream.control_ids();
+        assert!(ids.contains(&FEC_REPORT_MESSAGE_TYPE), "{ids:x?}");
+        assert!(ids.contains(&INPUT_REPEAT_MESSAGE_TYPE), "{ids:x?}");
+
+        // 1) Client FEC choice + 0x5539 report.
+        let session = crate::state::Session::new(
+            launch,
+            Negotiated {
+                codec: 1,
+                references: 1,
+                ..Default::default()
+            },
+        );
+        session.configure_fec_choice(FecChoice::Auto, 20, 80);
+        let report = FecReport {
+            seq: 1,
+            data_shards: 20,
+            parity_shards: 4,
+            missing_shards: 1,
+            unrecovered_blocks: 0,
+            interval_ms: 500,
+        };
+        let (decoded, used) = session.record_fec_report(&report.encode()).unwrap();
+        assert_eq!(decoded.seq, 1);
+        assert!(used);
+
+        // 2) LTR ACK: rlLtrAck=1 enables LTR marking even when `references == 1`, and 0x0350
+        // records confirmed frames for VideoToolbox's `for_repair`.
+        assert!(session.ltr_ack_enabled());
+        let now = std::time::Instant::now();
+        session.ltr_acks.lock().unwrap().on_loss(now);
+        session.acknowledge_reference(&42u32.to_le_bytes());
+        let repair = session.ltr_acks.lock().unwrap().for_repair(now);
+        assert!(repair.engaged);
+        assert_eq!(repair.confirmed, vec![42]);
+
+        // 3) Repeated input: control channel activates PeerRepeat for this launch.
+        let mut sender = Sender::default();
+        sender.motion(3, -1);
+        let mut body = Vec::new();
+        assert!(sender.write(1, &mut body));
+        let mut receiver = Receiver::default();
+        let mut applied = 0usize;
+        receiver
+            .datagram(1, &body, |_| applied += 1)
+            .expect("valid numbered input datagram");
+        assert!(applied > 0);
+        assert_eq!(receiver.confirmed(), 1);
+        assert!(input_repeat_stream(&session.launch));
+    }
+
+    /// Windows and Linux serverinfo offers and native extension features stay byte-for-byte
+    /// identical after unifying the Mac path.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn windows_and_linux_serverinfo_offer_and_native_features_are_unchanged() {
+        let f = crate::state::test_support::Fixture::new();
+        f.host
+            .codecs
+            .store(0x301, std::sync::atomic::Ordering::Release);
+        #[cfg(windows)]
+        let folder = r#"C:\\Games"#;
+        #[cfg(not(windows))]
+        let folder = "/tmp/games";
+        let config = Config::parse(&format!(
+            "quick_suspend = manual\n\
+             shared_folders = [{{\"id\":\"games\",\"name\":\"Games\",\"path\":\"{folder}\"}}]\n\
+             launch_curtain = true\n\
+             internet_play = true\n\
+             away_wake_relay = true\n\
+             clipboard_image = true\n"
+        ))
+        .unwrap();
+        let actual = offered(&f.host, &config);
+        let expected = offer(&f.host, &config, 0);
+        assert_eq!(actual, expected);
+        let xml = |o: &Offered| {
+            o.serverinfo_fields()
+                .into_iter()
+                .map(|(k, v)| format!("<{k}>{v}</{k}>"))
+                .collect::<String>()
+        };
+        assert_eq!(xml(&actual).as_bytes(), xml(&expected).as_bytes());
+        assert_eq!(
+            native_features(&f.host, &config),
+            vec![
+                feature::CLIPBOARD_IMAGE,
+                feature::FOLDERS,
+                feature::QUICK_SUSPEND,
+                feature::PAUSE_AND_PLAY,
+                feature::LAUNCH_CURTAIN,
+                feature::STREAM_DVR,
+                feature::AUDIO_PARTY,
+                feature::WAKE_RELAY,
+            ]
+        );
     }
 
     /// Pen barrel roll is offered while the setting and native pen input are on.

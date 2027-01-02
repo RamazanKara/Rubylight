@@ -580,6 +580,7 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
+    let can_curtain = (client.allows(VIEW) || client.allows(LAUNCH)) && !guest(h, client);
     Capabilities {
         api_version: native_api::API_VERSION,
         host: HostInfo {
@@ -656,8 +657,9 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
         )
         // Stream Doctor 2.0, for a device that may see its stream.
         .chain((client.allows(VIEW) || client.allows(LAUNCH)).then_some(feature::STREAM_DOCTOR_V2))
-        // Physical monitor privacy curtain read/toggle, for a device that may view or launch.
-        .chain((client.allows(VIEW) || client.allows(LAUNCH)).then_some(feature::PRIVACY_CURTAIN))
+        // Physical monitor privacy curtain read/toggle, for a device that may view or launch
+        // and is not a guest.
+        .chain(can_curtain.then_some(feature::PRIVACY_CURTAIN))
         // Live mid-stream monitor switching, for a device that may view or launch.
         .chain((client.allows(VIEW) || client.allows(LAUNCH)).then_some(feature::MONITOR_SWITCH))
         // Only a device that can launch may ask for paced video before play.
@@ -699,18 +701,19 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
                 .then_some(feature::NATIVE_CONNECTION),
         )
         .chain(extension_features)
-        // A Mac's sound is stereo to begin with; the rest isn't there yet.
+        // Excluded on macOS: stereo-only sound (no headphone surround), no client mic playback,
+        // `session.privacy_curtain` is omitted on macOS so old Nightjar clients (which assume
+        // Poster exists and error on the second tap) stay quiet while new clients read
+        // `privacy_curtain_modes: ["blank"]`, no Work agent, and unproven Nightjar couch-menu /
+        // guest / invite controls.
         .filter(|name| {
             !cfg!(target_os = "macos")
                 || !matches!(
                     *name,
                     feature::AUDIO_HEADPHONE_SURROUND
                         | feature::MIC_ONLY
-                        | feature::POWER_RESTART
-                        | feature::POWER_SHUTDOWN
                         | feature::COUCH_MENU
                         | feature::PRIVACY_CURTAIN
-                        | feature::DVR_DOWNLOAD
                         | feature::WORKSTATION_AGENT
                         | feature::SESSION_GUESTS
                         | feature::GUEST_INVITES
@@ -733,6 +736,14 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
             sleep: client.allows_sleep(),
         },
         usb: usb_setup::offered(h, client),
+        privacy_curtain_modes: can_curtain.then(|| {
+            use native_api::privacy_curtain::PrivacyCurtainMode;
+            if cfg!(target_os = "macos") {
+                vec![PrivacyCurtainMode::Blank]
+            } else {
+                vec![PrivacyCurtainMode::Blank, PrivacyCurtainMode::Poster]
+            }
+        }),
     }
 }
 
@@ -950,5 +961,175 @@ mod tests {
 
         let error = read_body_limit(request, LIMIT).await.unwrap_err();
         assert_eq!(error.code, ErrorCode::TooLarge);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[tokio::test]
+    async fn windows_and_linux_native_capabilities_features_are_unchanged_byte_for_byte() {
+        let f = butterpollo_stream::state::test_support::Fixture::new();
+        let mut client = f.client(u32::MAX);
+        client
+            .extra
+            .insert("host_control".into(), serde_json::json!(true));
+        f.host.paired.write().unwrap().clients[0] = client.clone();
+
+        let caps = build_capabilities(&f.host, &client).await;
+        let actual = serde_json::to_vec(&caps.features).unwrap();
+        // Exclude host-environment-dependent features (`radeon.*`, `coop`, `update`,
+        // `session.frame_generation`, `power.hibernate`, `usb`) that depend on local PC state
+        // by verifying the deterministic fixture defaults stay unchanged.
+        let mut expected = vec![
+            feature::LIBRARY,
+            feature::SESSION,
+            feature::CLOSE_GAME,
+            feature::SESSION_LAUNCHER,
+            feature::SESSION_LAUNCH_STEP,
+            feature::WAKE,
+            feature::AUDIO_NIGHT_MODE,
+            feature::AUDIO_HEADPHONE_SURROUND,
+            feature::MIC_ONLY,
+            feature::SPEAKERS_ONLY,
+            feature::CONTINUE_HERE,
+            feature::POWER_RESTART,
+            feature::POWER_SHUTDOWN,
+            feature::HUB_SYNC,
+        ];
+        if f.host.radeon.worker().is_some() {
+            expected.extend([
+                feature::RADEON_READ,
+                feature::RADEON_WRITE,
+                feature::RADEON_PROFILE,
+            ]);
+        }
+        expected.extend([
+            feature::TARGETED_END,
+            feature::TARGETED_QUIT,
+            feature::COUCH_MENU,
+            feature::STREAM_DOCTOR_V2,
+            feature::PRIVACY_CURTAIN,
+            feature::MONITOR_SWITCH,
+            feature::AUTO_RATE_CHECK,
+            feature::LAUNCH_MONITOR,
+        ]);
+        if butterpollo_stream::frame_generation::installed(&f.host) {
+            expected.push(feature::FRAME_GENERATION);
+        }
+        expected.extend([feature::DVR_DOWNLOAD, feature::WORKSTATION_AGENT]);
+        if f.host.power.hibernate_supported() {
+            expected.push(feature::POWER_HIBERNATE);
+        }
+        if f.host.nucleus.unavailable().is_none() {
+            expected.push(feature::COOP);
+        }
+        if updater::install_supported(&f.host) {
+            expected.push(feature::UPDATE);
+        }
+        expected.extend([
+            feature::PAIRING_APPROVE,
+            feature::GUEST_INVITES,
+            feature::CLIPBOARD_IMAGE,
+            feature::STREAM_DVR,
+            feature::AUDIO_PARTY,
+        ]);
+        let expected_bytes = serde_json::to_vec(&expected).unwrap();
+        assert_eq!(actual, expected_bytes);
+        assert_eq!(
+            caps.privacy_curtain_modes,
+            Some(vec![
+                native_api::privacy_curtain::PrivacyCurtainMode::Blank,
+                native_api::privacy_curtain::PrivacyCurtainMode::Poster,
+            ])
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn mac_capabilities_announce_clipboard_image_power_and_dvr_download_with_permissions() {
+        use tower::ServiceExt;
+
+        let f = butterpollo_stream::state::test_support::Fixture::new();
+        let _client = f.client(u32::MAX);
+        let fetch = async |f: &butterpollo_stream::state::test_support::Fixture| -> Capabilities {
+            let req = Request::builder()
+                .method("GET")
+                .uri("/api/native/v1/capabilities")
+                .body(Body::empty())
+                .unwrap();
+            let resp = router()
+                .with_state(f.host.clone())
+                .layer(Extension(f.connection(true)))
+                .oneshot(req)
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK);
+            let bytes = to_bytes(resp.into_body(), 1024 * 1024).await.unwrap();
+            serde_json::from_slice(&bytes).unwrap()
+        };
+
+        let caps = fetch(&f).await;
+        for present in [
+            feature::CLIPBOARD_IMAGE,
+            feature::POWER_RESTART,
+            feature::POWER_SHUTDOWN,
+            feature::DVR_DOWNLOAD,
+            feature::STREAM_DVR,
+        ] {
+            assert!(
+                caps.features.iter().any(|name| name == present),
+                "missing {present} in {:?}",
+                caps.features
+            );
+        }
+        for absent in [
+            feature::PRIVACY_CURTAIN,
+            feature::AUDIO_HEADPHONE_SURROUND,
+            feature::MIC_ONLY,
+            feature::WORKSTATION_AGENT,
+            feature::USB,
+            feature::AUDIO_PARTY,
+            feature::LAUNCH_CURTAIN,
+            feature::WAKE_RELAY,
+        ] {
+            assert!(
+                !caps.features.iter().any(|name| name == absent),
+                "unexpected {absent} in {:?}",
+                caps.features
+            );
+        }
+        assert!(!caps.permissions.restart_shutdown);
+        assert_eq!(
+            caps.privacy_curtain_modes,
+            Some(vec![native_api::privacy_curtain::PrivacyCurtainMode::Blank])
+        );
+
+        // Turning off `clipboard_image` withdraws `clipboard.image`.
+        f.host
+            .config
+            .write()
+            .unwrap()
+            .values
+            .insert("clipboard_image".into(), "false".into());
+        let no_img = fetch(&f).await;
+        assert!(
+            !no_img
+                .features
+                .iter()
+                .any(|name| name == feature::CLIPBOARD_IMAGE)
+        );
+
+        // An invited guest never gets `stream.dvr.download`, `privacy_curtain_modes`, or `restart_shutdown`.
+        f.host.paired.write().unwrap().clients[0].extra.insert(
+            butterpollo_session::invites::MARKER.into(),
+            serde_json::json!({"until": u64::MAX, "permission": "view"}),
+        );
+        let guest_caps = fetch(&f).await;
+        assert!(
+            !guest_caps
+                .features
+                .iter()
+                .any(|name| name == feature::DVR_DOWNLOAD)
+        );
+        assert_eq!(guest_caps.privacy_curtain_modes, None);
+        assert!(!guest_caps.permissions.restart_shutdown);
     }
 }

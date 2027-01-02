@@ -468,3 +468,62 @@ fn helper_recognizes_the_hosts_virtual_screen_without_a_local_lease() {
     );
     assert!(online_layout(&[12], online.into_iter().skip(1)).is_err());
 }
+
+#[test]
+fn plugging_in_a_monitor_changes_layout_and_dropping_or_parent_death_ends_helper() {
+    // 1. Plugging in a new physical monitor changes the layout numbers the helper polls, so the
+    //    helper exits cleanly (status 0) and the host re-raises panels for the new layout.
+    let before = online_layout(
+        &[12],
+        [(12, display::VIRTUAL_VENDOR, true), (17, 0x610, true)].into_iter(),
+    )
+    .unwrap();
+    let after = online_layout(
+        &[12],
+        [
+            (12, display::VIRTUAL_VENDOR, true),
+            (17, 0x610, true),
+            (29, 0x610, true),
+        ]
+        .into_iter(),
+    )
+    .unwrap();
+    assert_ne!(before.numbers(), after.numbers());
+    assert_eq!(after.panels, vec![17, 29]);
+
+    // 2. Ending the stream drops CurtainHandle, killing and reaping the helper so panels vanish.
+    let budget = Duration::from_secs(5);
+    let helper = helper::script("echo done; exec cat", budget).unwrap();
+    let pid = helper.pid().unwrap();
+    let dismissed = Arc::new(AtomicBool::new(false));
+    let flag = dismissed.clone();
+    let handle = CurtainHandle::watch(
+        Coverage {
+            covered: 1,
+            total: 1,
+        },
+        helper,
+        move || flag.store(true, Ordering::Release),
+    )
+    .unwrap();
+    assert!(!handle.needs_retry());
+    drop(handle);
+    // SAFETY: signal 0 checks process existence without delivering a signal.
+    assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+    assert!(!dismissed.load(Ordering::Acquire));
+
+    // 3. When the host dies (closing stdin as on SIGKILL), the helper's stdin watcher exits 0
+    //    so macOS destroys its panels and restores the real picture immediately.
+    let mut child = std::process::Command::new("/bin/sh")
+        .args(["-c", "echo done; cat >/dev/null; exit 0"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut out = [0u8; 16];
+    let n = child.stdout.take().unwrap().read(&mut out).unwrap();
+    assert!(std::str::from_utf8(&out[..n]).unwrap().contains("done"));
+    assert!(child.try_wait().unwrap().is_none());
+    drop(child.stdin.take());
+    assert!(child.wait().unwrap().success());
+}

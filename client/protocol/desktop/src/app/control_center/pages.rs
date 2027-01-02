@@ -654,12 +654,15 @@ impl Host<'_> {
                         self.s.set_stream_muted(false);
                     }
                 }
-                let current = self.next_sound_destination.or(self.saved_sound_destination).unwrap_or_else(|| {
-                    nightjar_policy::choices::SoundDestination::from_saved(
-                        self.s.settings.play_audio_on_host,
-                        self.s.settings.mute_audio,
-                    )
-                });
+                let current = self
+                    .next_sound_destination
+                    .or(self.saved_sound_destination)
+                    .unwrap_or_else(|| {
+                        nightjar_policy::choices::SoundDestination::from_saved(
+                            self.s.settings.play_audio_on_host,
+                            self.s.settings.mute_audio,
+                        )
+                    });
                 if let Some(next) = draw_sound_destination(ui, current) {
                     *self.next_sound_destination = Some(next);
                 }
@@ -867,11 +870,12 @@ impl Host<'_> {
                     let muted = !s.stream_muted();
                     s.set_stream_muted(muted);
                 }
-                // Off, blank and poster in turn; without an answer yet it asks the PC again.
+                // Cycles through the host's supported curtain modes; without an answer yet it asks the PC again.
                 PRIVACY_CURTAIN => {
                     if let Some(client) = s.host_client() {
                         if self.privacy_curtain.status.is_some() {
-                            self.privacy_curtain.cycle(client, s.shared.waker());
+                            let modes = s.plan.info.capabilities.privacy_curtain_modes();
+                            self.privacy_curtain.cycle(client, s.shared.waker(), &modes);
                         } else {
                             self.privacy_curtain.refresh(client, s.shared.waker());
                         }

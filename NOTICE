@@ -1,3 +1,32 @@
+2027-01-02 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight,
+formerly Butterpollo) includes a test-only reference model (`DeckPulseRef`) in
+rust/core/input-policy/src/dualsense/tests.rs ported from DeckPulse's waveform-to-rumble
+conversion rule shared by otrivert (@otrivert) under GPL-3.0 in
+https://github.com/RamazanKara/Rubylight/issues/580#issuecomment-8301674599.
+
+2027-01-02 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight,
+formerly Butterpollo) added opt-in OpenXR headset support in client/openxr/ and
+client/app/src/openxr/ (excluded from default builds and Apple targets). The EGL3
+pbuffer and SurfaceTexture OES-to-2D blit fallback in
+client/app/src/openxr/java/com/limelight/xr/GlSurfaceTextureFallback.java, the GLES
+swapchain format selection in client/openxr/src/gles_fallback.rs, the display refresh
+rate policy in client/openxr/src/rate.rs, the controller-to-gamepad/pointer logic
+in client/openxr/src/input.rs, and the Horizon OS v77+ / Quest /
+Android XR manifest declarations in client/app/src/openxr/AndroidManifest.xml are ported
+from Moonlight XR (https://github.com/Gilleece/moonlight-android-xr, commit c5f4d08,
+app/src/main/java/com/limelight/binding/video/GlPassthroughRenderer.java,
+app/src/main/jni/xr-renderer/{xr_session.c,xr_rate.c,xr_rate.h,xr_gamepad.c,xr_gamepad.h},
+and app/src/main/AndroidManifest.xml; Copyright (c) Sean Gilleece
+and Moonlight Android contributors, GPL-3.0-only).
+The XR_FB_passthrough underlay lifecycle in client/openxr/src/passthrough.rs is ported
+from ALVR (https://github.com/alvr-org/ALVR, commit d20d507,
+alvr/client_openxr/src/extra_extensions/passthrough_fb.rs, MIT License, Copyright (c) ALVR
+contributors) and WiVRn (https://github.com/WiVRn/WiVRn, commit acfb0a1,
+client/xr/passthrough.cpp, GPL-3.0-or-later, Copyright (C) 2022 Guillaume Meunier and
+Patrick Nicolas).
+The opt-in -Popenxr=true Gradle build loads the Khronos OpenXR Android Loader
+(org.khronos.openxr:openxr_loader_for_android:1.1.49, Apache-2.0, The Khronos Group Inc.).
+
 2027-01-02 — RamazanKara's Rubylight (formerly Butterpollo,
 https://github.com/RamazanKara/Rubylight) adapted `getAvailableApis` feature
 detection in client/tizen/app/tizen-tv-quirks.js and EMSS/socket error mappings

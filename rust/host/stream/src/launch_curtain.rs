@@ -419,6 +419,14 @@ pub fn tick(h: &Shared) {
     tick_with(h, &mut desktop);
 }
 
+/// What Windows' secure desktop shows: nothing, an administrator's prompt, or the lock screen.
+#[derive(PartialEq)]
+enum SecureDesktop {
+    Hidden,
+    Prompt,
+    Locked,
+}
+
 /// One look using a shared per-tick desktop snapshot.
 pub(crate) fn tick_with<R: crate::launch_focus::DesktopReader>(
     h: &Shared,
@@ -431,10 +439,11 @@ pub(crate) fn tick_with<R: crate::launch_focus::DesktopReader>(
         |desktop, pids| desktop.curtain_windows(pids),
         |desktop, pid| desktop.is_store_client(pid),
         crate::launch_focus::foreground_size,
-        (
-            |desktop| desktop.secure_desktop_shown(),
-            |desktop| desktop.session_locked(),
-        ),
+        |desktop| match desktop.secure_desktop_shown() {
+            true if desktop.session_locked() => SecureDesktop::Locked,
+            true => SecureDesktop::Prompt,
+            false => SecureDesktop::Hidden,
+        },
     );
 }
 
@@ -456,7 +465,10 @@ fn look(
         |(), pids| read(pids),
         |(), pid| store_client(pid),
         foreground_size,
-        (|()| secure_desktop(), |()| false),
+        |()| match secure_desktop() {
+            true => SecureDesktop::Prompt,
+            false => SecureDesktop::Hidden,
+        },
     );
 }
 
@@ -467,7 +479,7 @@ fn look_with<Ctx>(
     read: impl FnOnce(&mut Ctx, &BTreeSet<u32>) -> (Vec<(u32, bool)>, Option<ForegroundWindow>),
     store_client: impl Fn(&mut Ctx, u32) -> bool,
     foreground_size: impl FnOnce(&str, Option<ForegroundWindow>, u32) -> ForegroundSize,
-    (secure_desktop, session_locked): (impl FnOnce(&mut Ctx) -> bool, impl FnOnce(&mut Ctx) -> bool),
+    secure_desktop: impl FnOnce(&mut Ctx) -> SecureDesktop,
 ) {
     let Some((generation, started, display)) = h.curtain.waiting() else {
         return;
@@ -512,8 +524,11 @@ fn look_with<Ctx>(
             }
         }
     }
-    look.secure_desktop = look.app_running && secure_desktop(ctx);
-    look.session_locked = look.secure_desktop && session_locked(ctx);
+    if look.app_running {
+        let shown = secure_desktop(ctx);
+        look.secure_desktop = shown != SecureDesktop::Hidden;
+        look.session_locked = shown == SecureDesktop::Locked;
+    }
     look.launcher = seen
         .as_ref()
         .and_then(|(_, owner)| h.notes.launcher_notice(owner));

@@ -675,4 +675,61 @@ mod tests {
             }
         }
     }
+
+    /// Issue #614 point 8: real `GET /api/native/v1/dvr/clips/{id}/content` path on macOS serves
+    /// full and byte-range clip downloads to permitted devices and refuses guests.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn mac_clip_download_serves_full_and_ranged_mp4_and_refuses_guests() {
+        use tower::ServiceExt;
+
+        let f = Fixture::new();
+        f.client(butterpollo_session::native::VIEW);
+        let dir = f.host.directory.join("clips");
+        f.host
+            .config
+            .write()
+            .unwrap()
+            .values
+            .insert("dvr_directory".into(), dir.display().to_string());
+        let id = "20261220-123000-replay-beef";
+        let payload = b"mac-clip-mp4-content";
+        write_test_clip(&dir, id, payload);
+
+        let fetch = |range: Option<&str>| {
+            let mut builder = Request::builder()
+                .method("GET")
+                .uri(format!("/api/native/v1/dvr/clips/{id}/content"));
+            if let Some(range) = range {
+                builder = builder.header(header::RANGE, range);
+            }
+            let req = builder.body(Body::empty()).unwrap();
+            crate::native_api::router()
+                .with_state(f.host.clone())
+                .layer(Extension(f.connection(true)))
+                .oneshot(req)
+        };
+
+        let full = fetch(None).await.unwrap();
+        assert_eq!(full.status(), StatusCode::OK);
+        assert_eq!(
+            to_bytes(full.into_body(), 1024).await.unwrap().as_ref(),
+            payload
+        );
+
+        let partial = fetch(Some("bytes=0-7")).await.unwrap();
+        assert_eq!(partial.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            to_bytes(partial.into_body(), 1024).await.unwrap().as_ref(),
+            &payload[..8]
+        );
+
+        // Guests cannot download clips on macOS either.
+        f.host.paired.write().unwrap().clients[0].extra.insert(
+            butterpollo_session::invites::MARKER.into(),
+            serde_json::json!({"until": u64::MAX, "permission": "view"}),
+        );
+        let refused = fetch(None).await.unwrap();
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    }
 }

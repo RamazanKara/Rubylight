@@ -46,6 +46,10 @@ pub trait Backend: Send + Sync {
     /// Asks Windows to restart or shut down, without closing apps by force.
     /// Returns once Windows took the request or refused it.
     fn power_off(&self, action: Action) -> Result<()>;
+    /// Why `action` cannot run on this system at all, checked before accepting a request.
+    fn power_off_unavailable(&self, _action: Action) -> Option<&'static str> {
+        None
+    }
     /// Whether this backend reaches Windows; only the one outside tests does.
     fn native(&self) -> bool {
         false
@@ -67,6 +71,17 @@ impl Backend for Native {
             Action::Shutdown => butterpollo_win_io::power::power_off(false),
             Action::Hibernate => butterpollo_win_io::power::hibernate(),
         }
+    }
+    fn power_off_unavailable(&self, action: Action) -> Option<&'static str> {
+        #[cfg(target_os = "macos")]
+        if matches!(action, Action::Restart | Action::Shutdown) {
+            return butterpollo_win_io::power::power_off_unavailable(matches!(
+                action,
+                Action::Restart
+            ));
+        }
+        let _ = action;
+        None
     }
     #[cfg(target_os = "macos")]
     fn lock_screen(&self) -> Result<()> {

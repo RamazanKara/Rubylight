@@ -169,6 +169,11 @@ impl Helper {
             .as_mut()
             .is_none_or(|child| !matches!(child.try_wait(), Ok(None)))
     }
+
+    #[cfg(test)]
+    pub(crate) fn pid(&self) -> Option<i32> {
+        self.0.as_ref().map(|child| child.id() as i32)
+    }
 }
 
 impl Drop for Helper {

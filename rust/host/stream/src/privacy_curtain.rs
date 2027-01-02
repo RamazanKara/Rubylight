@@ -64,20 +64,21 @@ enum ActiveCurtain {
         #[cfg(not(target_os = "macos"))]
         shortcut: shortcut::Binding,
     },
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     Fake(FakeCurtain),
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 struct FakeCurtain {
     monitors: u32,
     total: u32,
     /// Like Linux and macOS: another target needs new surfaces.
     fixed: bool,
+    exited: Option<Arc<std::sync::atomic::AtomicBool>>,
     on_drop: Option<Box<dyn FnOnce() + Send>>,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl Drop for FakeCurtain {
     fn drop(&mut self) {
         if let Some(cb) = self.on_drop.take() {
@@ -96,7 +97,7 @@ impl ActiveCurtain {
             }
             #[cfg(not(windows))]
             Self::Platform { .. } => false,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             Self::Fake(fake) => !fake.fixed,
         }
     }
@@ -107,7 +108,7 @@ impl ActiveCurtain {
             Self::Platform { handle, .. } => handle.repaint(_mode, _image),
             #[cfg(target_os = "macos")]
             Self::Platform { .. } => {}
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             Self::Fake(_) => {}
         }
     }
@@ -125,17 +126,20 @@ impl ActiveCurtain {
                 }
                 handle.needs_retry()
             }
-            #[cfg(test)]
-            Self::Fake(_) => false,
+            #[cfg(any(test, feature = "test-support"))]
+            Self::Fake(fake) => fake
+                .exited
+                .as_ref()
+                .is_some_and(|e| e.load(std::sync::atomic::Ordering::Acquire)),
         }
     }
 
     fn coverage(&self) -> Coverage {
         match self {
             Self::Platform { handle, .. } => handle.coverage(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             Self::Fake(f) => Coverage {
-                covered: f.monitors,
+                covered: if self.needs_retry() { 0 } else { f.monitors },
                 total: f.total,
             },
         }
@@ -153,7 +157,11 @@ impl Backend for PlatformBackend {
         _cancelled: &dyn Fn() -> bool,
     ) -> anyhow::Result<ActiveCurtain> {
         let spec = CurtainSpec {
-            mode: PrivacyCurtainMode::Blank,
+            mode: if cfg!(target_os = "macos") {
+                desired.mode
+            } else {
+                PrivacyCurtainMode::Blank
+            },
             captured_output: desired.captured_output.clone(),
             poster: None,
         };
@@ -408,7 +416,7 @@ pub struct PrivacyCurtain {
     reconcile: Arc<Worker>,
     writer: Arc<Worker>,
     painter: Arc<Worker>,
-    backend: Arc<dyn Backend>,
+    backend: Arc<std::sync::RwLock<Arc<dyn Backend>>>,
     #[cfg(not(target_os = "macos"))]
     pub(crate) shortcuts: Arc<shortcut::Shortcuts>,
 }
@@ -436,10 +444,43 @@ impl PrivacyCurtain {
             reconcile: Arc::default(),
             writer: Arc::default(),
             painter: Arc::default(),
-            backend,
+            backend: Arc::new(std::sync::RwLock::new(backend)),
             #[cfg(not(target_os = "macos"))]
             shortcuts: Arc::default(),
         }
+    }
+
+    fn backend(&self) -> Arc<dyn Backend> {
+        self.backend
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Replaces the curtain backend with a display-free fake for tests (never opens windows or
+    /// changes displays).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn use_fake_monitors(&self, monitors: u32) {
+        struct StaticFake(u32);
+        impl Backend for StaticFake {
+            fn raise(
+                &self,
+                _coordinator: &PrivacyCurtain,
+                _desired: &DesiredCurtain,
+                _on_emergency: Arc<dyn Fn() + Send + Sync>,
+                _cancelled: &dyn Fn() -> bool,
+            ) -> anyhow::Result<ActiveCurtain> {
+                Ok(ActiveCurtain::Fake(FakeCurtain {
+                    monitors: self.0,
+                    total: self.0,
+                    fixed: true,
+                    exited: None,
+                    on_drop: None,
+                }))
+            }
+        }
+        *self.backend.write().unwrap_or_else(PoisonError::into_inner) =
+            Arc::new(StaticFake(monitors));
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -652,7 +693,7 @@ impl PrivacyCurtain {
                             stop();
                         }
                     }
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     Some(ActiveCurtain::Fake(_)) => {}
                 }
             }
@@ -784,7 +825,7 @@ impl PrivacyCurtain {
     /// decode cannot repaint a newer request or retain its windows.
     fn paint(&self, key: Key, generation: u64) {
         let inner = Arc::downgrade(&self.inner);
-        let backend = self.backend.clone();
+        let backend = self.backend();
         self.painter.submit("curtain-paint", move || {
             let image = (key.0 == PrivacyCurtainMode::Poster)
                 .then(|| backend.poster(key.1.as_deref()))
@@ -866,7 +907,7 @@ impl PrivacyCurtain {
             }
         });
 
-        match self.backend.raise(self, &desired, on_emergency, &|| {
+        match self.backend().raise(self, &desired, on_emergency, &|| {
             self.lock().generation != raise_gen
         }) {
             Ok(handle) => {
@@ -993,6 +1034,7 @@ mod tests {
                 monitors: self.monitors,
                 total: self.monitors,
                 fixed: false,
+                exited: None,
                 on_drop: None,
             }))
         }
@@ -1125,6 +1167,7 @@ mod tests {
                     monitors: 1,
                     total: 1,
                     fixed: false,
+                    exited: None,
                     on_drop: None,
                 }))
             }
@@ -1410,6 +1453,7 @@ mod tests {
                     monitors: 1,
                     total: 1,
                     fixed: true,
+                    exited: None,
                     on_drop: None,
                 }))
             }
@@ -1492,6 +1536,7 @@ mod tests {
                     monitors: (n + 1) as u32,
                     total: (n + 1) as u32,
                     fixed: false,
+                    exited: None,
                     on_drop: Some(Box::new(move || {
                         // Must not deadlock / fail try_lock when replaced.
                         let _guard = inner_arc
@@ -1569,5 +1614,119 @@ mod tests {
         curtain.enqueue(dir.path());
         settled(&curtain);
         assert_eq!(curtain.snapshot(true).monitors_covered, before);
+    }
+
+    /// Simulates macOS helper behavior when a physical monitor is plugged in mid-stream and when
+    /// the stream ends (without touching real displays):
+    /// 1. Monitor plug-in causes the helper to exit cleanly (`exited = true`, not emergency-dismissed),
+    ///    immediately dropping covered count to 0; the next tick re-raises for the new monitor layout.
+    /// 2. Ending the stream drops the active handle immediately so the real picture always returns.
+    #[test]
+    fn monitor_plug_in_re_raises_for_new_layout_and_stream_end_restores_picture() {
+        use crate::state::test_support::Fixture;
+        use butterpollo_session::session::Role;
+        use std::sync::atomic::AtomicBool;
+
+        struct PlugInBackend {
+            raises: AtomicUsize,
+            drops: Arc<AtomicUsize>,
+            monitors_now: Mutex<u32>,
+            exited_flags: Mutex<Vec<Arc<AtomicBool>>>,
+            fail_raises: AtomicBool,
+        }
+
+        impl Backend for PlugInBackend {
+            fn raise(
+                &self,
+                _coordinator: &PrivacyCurtain,
+                _desired: &DesiredCurtain,
+                _on_emergency: Arc<dyn Fn() + Send + Sync>,
+                _cancelled: &dyn Fn() -> bool,
+            ) -> anyhow::Result<ActiveCurtain> {
+                self.raises.fetch_add(1, Ordering::SeqCst);
+                anyhow::ensure!(
+                    !self.fail_raises.load(Ordering::Acquire),
+                    "new monitor could not be covered"
+                );
+                let count = *self.monitors_now.lock().unwrap();
+                let exited = Arc::new(AtomicBool::new(false));
+                self.exited_flags.lock().unwrap().push(exited.clone());
+                let drops = Arc::clone(&self.drops);
+                Ok(ActiveCurtain::Fake(FakeCurtain {
+                    monitors: count,
+                    total: count,
+                    fixed: true,
+                    exited: Some(exited),
+                    on_drop: Some(Box::new(move || {
+                        drops.fetch_add(1, Ordering::SeqCst);
+                    })),
+                }))
+            }
+        }
+
+        let f = Fixture::new();
+        let drops = Arc::new(AtomicUsize::new(0));
+        let backend = Arc::new(PlugInBackend {
+            raises: AtomicUsize::new(0),
+            drops: Arc::clone(&drops),
+            monitors_now: Mutex::new(1),
+            exited_flags: Mutex::new(Vec::new()),
+            fail_raises: AtomicBool::new(false),
+        });
+        let curtain = PrivacyCurtain::with_backend(backend.clone());
+        let config =
+            Config::parse("privacy_curtain_mode = blank\nprivacy_curtain_required = true\n")
+                .unwrap();
+        let session = f.session(f.client(u32::MAX), Role::Stream);
+        let guard = curtain
+            .begin_stream(
+                session.launch.id.clone(),
+                &config,
+                Some("display-1".into()),
+                &f.host.directory,
+            )
+            .watch(&session, true);
+        settled(&curtain);
+
+        let before = curtain.snapshot(true);
+        assert!(before.active && before.coverage_complete);
+        assert_eq!((before.monitors_covered, before.monitors_total), (1, 1));
+
+        // A second physical monitor is plugged in: the Mac helper exits cleanly (status 0),
+        // dropping its panels without marking an emergency dismiss.
+        *backend.monitors_now.lock().unwrap() = 2;
+        backend.exited_flags.lock().unwrap()[0].store(true, Ordering::Release);
+        let mid = curtain.snapshot(true);
+        assert!(!mid.active && !mid.emergency_dismissed);
+        assert_eq!(mid.monitors_covered, 0);
+
+        // Next host tick notices `needs_retry()` and re-raises covering both physical monitors.
+        let t0 = Instant::now();
+        curtain.tick_at(&f.host, t0);
+        settled(&curtain);
+        assert_eq!(backend.raises.load(Ordering::SeqCst), 2);
+        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        let after = curtain.snapshot(true);
+        assert!(after.active && after.coverage_complete);
+        assert_eq!((after.monitors_covered, after.monitors_total), (2, 2));
+        assert!(!session.stopping());
+
+        // If another layout change cannot be covered for 3 s under required coverage, the stream
+        // stops and dropping the stream guard tears down the curtain so the real picture returns.
+        backend.fail_raises.store(true, Ordering::Release);
+        backend.exited_flags.lock().unwrap()[1].store(true, Ordering::Release);
+        curtain.tick_at(&f.host, t0 + Duration::from_secs(2));
+        settled(&curtain);
+        assert!(!session.stopping());
+        curtain.tick_at(&f.host, t0 + Duration::from_secs(6));
+        settled(&curtain);
+        assert!(session.stopping());
+
+        drop(guard);
+        settled(&curtain);
+        assert_eq!(drops.load(Ordering::SeqCst), 2);
+        let ended = curtain.snapshot(true);
+        assert_eq!(ended.mode, PrivacyCurtainMode::Off);
+        assert!(!ended.active && ended.monitors_covered == 0);
     }
 }

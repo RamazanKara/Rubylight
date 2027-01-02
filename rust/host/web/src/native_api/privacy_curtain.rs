@@ -39,8 +39,20 @@ fn to_wire_status(snap: CurtainSnapshot) -> PrivacyCurtainStatus {
     }
 }
 
+/// Guests may never read or change the physical monitors' privacy curtain.
+fn require_not_guest(h: &Shared, client: &Client) -> Result<(), Failure> {
+    if super::guest(h, client) {
+        return Err(Failure::new(
+            ErrorCode::PermissionRequired,
+            "Guests cannot view or change the privacy curtain.",
+        ));
+    }
+    Ok(())
+}
+
 /// The second screen belongs to the same paired device as the first.
 fn require_toggle(h: &Shared, client: &Client) -> Result<(), Failure> {
+    require_not_guest(h, client)?;
     require(client, LAUNCH, "Launch apps")?;
     if host_control(client)
         || h.session_snapshot().owner.as_deref().is_some_and(|owner| {
@@ -59,6 +71,7 @@ fn require_toggle(h: &Shared, client: &Client) -> Result<(), Failure> {
 /// `GET /session/privacy-curtain`.
 pub async fn read(State(h): State<Shared>, Extension(c): Extension<Connection>) -> Reply {
     let client = caller(&h, &c)?;
+    require_not_guest(&h, &client)?;
     require_view_or_launch(&client)?;
     let can_toggle = require_toggle(&h, &client).is_ok();
     let snap = h.privacy_curtain.snapshot(can_toggle);
@@ -72,6 +85,7 @@ pub async fn toggle(
     request: Request,
 ) -> Reply {
     let client = caller(&h, &c)?;
+    require_not_guest(&h, &client)?;
     require(&client, LAUNCH, "Launch apps")?;
     let bytes = read_body(request).await?;
     let req: PrivacyCurtainToggleRequest = serde_json::from_slice(&bytes).map_err(|error| {
@@ -83,6 +97,13 @@ pub async fn toggle(
     let mode = match req.mode {
         WireMode::Off => HostMode::Off,
         WireMode::Blank => HostMode::Blank,
+        WireMode::Poster if cfg!(target_os = "macos") => {
+            return Err(Failure::new(
+                ErrorCode::InvalidRequest,
+                "This Mac only supports off and blank for the privacy curtain.",
+            )
+            .into());
+        }
         WireMode::Poster => HostMode::Poster,
         WireMode::Unknown => {
             return Err(Failure::new(
@@ -199,5 +220,111 @@ mod tests {
         let err = task.await.unwrap().unwrap_err();
         assert_eq!(err.0.code, ErrorCode::NotSessionOwner);
         assert_eq!(f.host.privacy_curtain.snapshot(true).mode, HostMode::Off);
+    }
+
+    #[tokio::test]
+    async fn guests_never_read_or_toggle_privacy_curtain() {
+        let f = Fixture::new();
+        f.host.privacy_curtain.use_fake_monitors(1);
+        let client = f.client(butterpollo_session::native::VIEW | LAUNCH);
+        f.host.paired.write().unwrap().clients[0].extra.insert(
+            butterpollo_session::invites::MARKER.into(),
+            serde_json::json!({"until": u64::MAX, "permission": "view"}),
+        );
+        let read_err = read(State(f.host.clone()), Extension(f.connection(true)))
+            .await
+            .unwrap_err();
+        assert_eq!(read_err.0.code, ErrorCode::PermissionRequired);
+
+        let req = Request::builder()
+            .method("POST")
+            .uri("/api/native/v1/session/privacy-curtain")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"mode":"blank"}"#))
+            .unwrap();
+        let toggle_err = toggle(State(f.host.clone()), Extension(f.connection(true)), req)
+            .await
+            .unwrap_err();
+        assert_eq!(toggle_err.0.code, ErrorCode::PermissionRequired);
+
+        // Joined stream guest (even on an all-permissions pairing) is also refused.
+        let f2 = Fixture::new();
+        f2.host.privacy_curtain.use_fake_monitors(1);
+        let c2 = f2.client(u32::MAX);
+        f2.host.paired.write().unwrap().clients[0]
+            .extra
+            .insert("host_control".into(), serde_json::json!(true));
+        let _guest = f2.guest_stream(c2);
+        let guest_read = read(State(f2.host.clone()), Extension(f2.connection(true)))
+            .await
+            .unwrap_err();
+        assert_eq!(guest_read.0.code, ErrorCode::PermissionRequired);
+        let _ = client;
+    }
+
+    /// Issue #614 point 7: real `/session/privacy-curtain` path on macOS toggles `Off -> Blank -> Off`
+    /// with a fake backend (no display change), rejects `poster`, and enforces Windows permissions.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn mac_privacy_curtain_toggles_blank_and_rejects_poster_with_fake_backend() {
+        use axum::body::to_bytes;
+        use butterpollo_session::session::Role;
+        use tower::ServiceExt;
+
+        let f = Fixture::new();
+        f.host.privacy_curtain.use_fake_monitors(1);
+        let client = f.client(butterpollo_session::native::VIEW | LAUNCH);
+        let _session = f.session(client, Role::Stream);
+        let _guard = f.host.privacy_curtain.begin_stream(
+            _session.launch.id.clone(),
+            &f.host.config.read().unwrap(),
+            Some("display-1".into()),
+            &f.host.directory,
+        );
+
+        let ask = |method: &str, body: &str| {
+            let req = Request::builder()
+                .method(method)
+                .uri("/api/native/v1/session/privacy-curtain")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_owned()))
+                .unwrap();
+            crate::native_api::router()
+                .with_state(f.host.clone())
+                .layer(Extension(f.connection(true)))
+                .oneshot(req)
+        };
+
+        let initial = ask("GET", "").await.unwrap();
+        assert_eq!(initial.status(), StatusCode::OK);
+        let status: PrivacyCurtainStatus =
+            serde_json::from_slice(&to_bytes(initial.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(status.mode, WireMode::Off);
+        assert!(status.can_toggle);
+
+        // Blank turns on and reports full coverage from the fake backend.
+        let blank_resp = ask("POST", r#"{"mode":"blank"}"#).await.unwrap();
+        assert_eq!(blank_resp.status(), StatusCode::OK);
+        let blank: PrivacyCurtainStatus =
+            serde_json::from_slice(&to_bytes(blank_resp.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(blank.mode, WireMode::Blank);
+        assert!(blank.active);
+        assert_eq!(blank.monitors_covered, 1);
+        assert_eq!(blank.monitors_total, Some(1));
+        assert_eq!(blank.coverage_complete, Some(true));
+
+        // Poster is refused cleanly on macOS without clobbering Blank.
+        let poster_resp = ask("POST", r#"{"mode":"poster"}"#).await.unwrap();
+        assert_eq!(poster_resp.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(f.host.privacy_curtain.snapshot(true).mode, HostMode::Blank);
+
+        // Off clears the curtain back to the real picture.
+        let off_resp = ask("POST", r#"{"mode":"off"}"#).await.unwrap();
+        assert_eq!(off_resp.status(), StatusCode::OK);
+        let off: PrivacyCurtainStatus =
+            serde_json::from_slice(&to_bytes(off_resp.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(off.mode, WireMode::Off);
+        assert!(!off.active);
+        assert_eq!(off.monitors_covered, 0);
     }
 }

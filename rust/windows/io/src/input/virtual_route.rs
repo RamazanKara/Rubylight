@@ -415,11 +415,9 @@ impl Injector {
     }
 }
 
-const VHF_TOUCHPAD_RECOVERY_GRACE: Duration = Duration::from_secs(3);
-
-/// Keeps `vhf_touchpad` active while VHF PnP restarts (e.g. sleep/resume) instead of
-/// immediately downgrading to `usbip-win2`, falling back only on first-open failure or
-/// after [`VHF_TOUCHPAD_RECOVERY_GRACE`] expires.
+/// Keeps `vhf_touchpad` active while VHF PnP restarts (e.g. sleep/resume or a driver
+/// process restart) instead of immediately downgrading to `usbip-win2`, falling back
+/// only on first-open failure or after [`vhf_input::REOPEN_WINDOW`] expires.
 fn should_wait_for_vhf_touchpad_recovery(
     reported: bool,
     recovery_since: &mut Option<Instant>,
@@ -430,7 +428,7 @@ fn should_wait_for_vhf_touchpad_recovery(
         return false;
     }
     let started = *recovery_since.get_or_insert(now);
-    if now.saturating_duration_since(started) < VHF_TOUCHPAD_RECOVERY_GRACE {
+    if now.saturating_duration_since(started) < vhf_input::REOPEN_WINDOW {
         return true;
     }
     *recovery_since = None;
@@ -1362,7 +1360,9 @@ mod tests {
         ));
         assert!(recovery.is_none());
 
-        // Mid-stream loss after VHF was active: waits inside 3 s grace window.
+        // Mid-stream loss after VHF was active: waits through slow driver restarts (e.g. 5 s,
+        // past the old 3 s grace window) and stays on VHF for the same REOPEN_WINDOW (60 s) as
+        // keyboard and mouse.
         assert!(should_wait_for_vhf_touchpad_recovery(
             true,
             &mut recovery,
@@ -1372,13 +1372,18 @@ mod tests {
         assert!(should_wait_for_vhf_touchpad_recovery(
             true,
             &mut recovery,
-            t0 + Duration::from_secs(2)
+            t0 + Duration::from_millis(5065)
         ));
-        // Once the 3 s grace window expires, falls back cleanly.
+        assert!(should_wait_for_vhf_touchpad_recovery(
+            true,
+            &mut recovery,
+            t0 + Duration::from_secs(30)
+        ));
+        // Once REOPEN_WINDOW expires, falls back cleanly.
         assert!(!should_wait_for_vhf_touchpad_recovery(
             true,
             &mut recovery,
-            t0 + VHF_TOUCHPAD_RECOVERY_GRACE
+            t0 + vhf_input::REOPEN_WINDOW
         ));
         assert!(recovery.is_none());
     }

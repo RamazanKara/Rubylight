@@ -1979,7 +1979,13 @@ async fn native_stream_roam_twenty_quick_flips_on_lossy_line() {
     until(
         "settled on .2 after 12 rapid flips",
         Duration::from_secs(6),
-        || run.link.peer().ip() == std::net::IpAddr::from([127, 0, 0, 2]),
+        || {
+            run.link.peer().ip() == std::net::IpAddr::from([127, 0, 0, 2])
+                && matches!(
+                    run.out.roam_events.lock().unwrap().last(),
+                    Some(RoamEvent::Roamed { .. } | RoamEvent::Unneeded { .. })
+                )
+        },
     )
     .await;
 
@@ -1987,11 +1993,30 @@ async fn native_stream_roam_twenty_quick_flips_on_lossy_line() {
     let sequential = [3u8, 4, 1, 2, 3, 4, 1, 2];
     for octet in sequential {
         let target = std::net::IpAddr::from([127, 0, 0, octet]);
+        let roamed_before = run
+            .out
+            .roam_events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| matches!(e, RoamEvent::Roamed { .. }))
+            .count();
         play.roam_to(Some(target)).unwrap();
         until(
             "completed sequential lossy flip",
             Duration::from_secs(6),
-            || run.link.peer().ip() == target,
+            || {
+                run.link.peer().ip() == target
+                    && run
+                        .out
+                        .roam_events
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .filter(|e| matches!(e, RoamEvent::Roamed { .. }))
+                        .count()
+                        > roamed_before
+            },
         )
         .await;
     }

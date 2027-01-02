@@ -248,6 +248,25 @@ test('a driver that stayed behind after an update has its own title, and Updates
   assert.match(panel, /Run the installer of this version from the release page on this PC\./);
 });
 
+test('actionable host warnings link straight to their settings or troubleshoot page', () => {
+  const linked = [
+    ['dsu_server_port', '/settings/sound?setting=dsu_server_port', 'Motion server port'],
+    ['steamgriddb_key_refused', '/settings/games?setting=steamgriddb_api_key', 'SteamGridDB API key'],
+    ['guest_port', '/settings/network?setting=webrtc_port', 'WebRTC signaling port'],
+    ['update_failed', '/settings/pc#updates', 'Updates'],
+    ['settings_restore', '/troubleshoot#backup', 'Settings backup'],
+    ['work_encoder', '/workstations', 'Second desktop'],
+  ];
+  for (const [code, href, settings] of linked) {
+    const [found] = problems({ ...ready, warnings: [{ code, message: 'Warning.' }] });
+    assert.equal(found.href, href, code);
+    assert.equal(found.settings, settings, code);
+  }
+  const [gamescope] = notes({ ...ready, warnings: [{ code: 'gamescope_older', message: 'Older.' }] });
+  assert.equal(gamescope.href, '/settings/pc#updates');
+  assert.equal(gamescope.settings, 'Updates');
+});
+
 // A PC whose checks all pass, for the tests below to break one thing at a time.
 const ready = {
   paired_devices: 1,

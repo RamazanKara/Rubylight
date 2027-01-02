@@ -7390,5 +7390,14 @@
 "“{streamPreset}” is not a stream preset, so the host ignores it. Choose one.": "“{streamPreset}”不是串流预设，因此主机会忽略它。请选择一个。",
 "“{text}” is not a time of day. Enter one as HH:MM on the 24-hour clock, for example 03:00.": "“{text}”不是有效的时间。请按 24 小时制输入 HH:MM，例如 03:00。",
 "−100 to 100 (0 is neutral).": "−100 至 100（0 为中性）。",
-"≤ {fps} fps": "≤ {fps} 帧/秒"
+"≤ {fps} fps": "≤ {fps} 帧/秒",
+"Play over the internet could not reach the address directory": "“通过互联网游玩”无法访问地址目录",
+"The PC could not publish its address for Play over the internet, usually because the router or firewall blocks outgoing UDP traffic.": "电脑无法发布用于“通过互联网游玩”的地址，通常是因为路由器或防火墙阻止了出站 UDP 流量。",
+"Check that your router and firewall allow outgoing UDP traffic, or use Tailscale in Settings, Network on the PC.": "请检查路由器和防火墙是否允许出站 UDP 流量，或在电脑的“设置 › 网络”中使用 Tailscale。",
+"Gamescope is not installed": "未安装 Gamescope",
+"The game is set to run in a private Gamescope display, but Rubylight could not find Gamescope on this PC.": "该游戏已设为在独立 Gamescope 显示器中运行，但 Rubylight 在此电脑上找不到 Gamescope。",
+"Install Gamescope with your distribution's package manager, or turn off Run in a private Gamescope display on the game's page.": "请使用发行版的包管理器安装 Gamescope，或在游戏页面关闭“在独立 Gamescope 显示器中运行”。",
+"This Windows has no driver for the chosen Xbox controller": "此 Windows 缺少所选 Xbox 手柄的驱动程序",
+"The chosen Xbox One or Xbox Series virtual controller needs a Windows driver that Windows Server does not include, so games cannot see the controller.": "所选的 Xbox One 或 Xbox Series 虚拟手柄需要 Windows Server 未包含的 Windows 驱动程序，因此游戏无法识别该手柄。",
+"Choose Automatic or Xbox 360 (works without focus) under Virtual controller type in Settings, Sound & controls on the PC.": "请在电脑的“设置 › 声音与控制”的“虚拟手柄类型”下选择“自动”或“Xbox 360（无需焦点即可工作）”。"
 }

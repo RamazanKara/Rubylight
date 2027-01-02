@@ -678,7 +678,7 @@ def _rust_starts_call(code, start):
 
 
 def _scan_desktop_sources(root):
-    """Scan Desktop Rust sources + package-ios.py for marked translation literals.
+    """Scan Desktop Rust sources, the Samsung app and package-ios.py for marked translation literals.
 
     Returns (marked_map, ios_keys) where marked_map maps literal -> first 'file:line' location.
     Returns (None, set()) if client/protocol sources are not present in `root`.
@@ -731,6 +731,13 @@ def _scan_desktop_sources(root):
                         if parsed is not None and parsed[0]:
                             line = code.count('\n', 0, at) + 1
                             marked.setdefault(parsed[0], f'{rel}:{line}')
+    # The Samsung app takes its texts from the same tables (client/tizen/tools/build.mjs).
+    tizen = root / 'client/tizen/app/tv-app.js'
+    if tizen.is_file():
+        code = tizen.read_text(encoding='utf-8')
+        for found in re.finditer(r'''\bt\(\s*(['"])((?:\\.|(?!\1).)+)\1''', code):
+            line = code.count('\n', 0, found.start()) + 1
+            marked.setdefault(re.sub(r'\\(.)', r'\1', found[2]), f'tizen/app/tv-app.js:{line}')
     ios_keys = set()
     ios_pkg = proto / 'desktop/package-ios.py'
     if ios_pkg.is_file():

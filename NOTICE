@@ -1839,19 +1839,18 @@ its virtual machine test (packaging/nix/module.nix and test.nix) follow services
 https://github.com/NixOS/nixpkgs
 
 2027-01-02 — RamazanKara's Rubylight (formerly Butterpollo,
-https://github.com/RamazanKara/Rubylight) adapted the Kodi systemd display handoff and
-shared-library bundling scripts in the standalone client/kodi/ workspace (never linked into
-iOS, iPadOS or Apple TV targets): client/kodi/bundle.sh,
-client/kodi/addon/script.nightjar/session.sh, and audio_device / systemd-run handoff in
-client/kodi/addon/script.nightjar/default.py.
+https://github.com/RamazanKara/Rubylight) adapted the Kodi systemd display handoff
+scripts in the standalone client/kodi/ workspace (never linked into iOS, iPadOS or Apple TV
+targets): client/kodi/addon/script.nightjar/session.sh, and audio_device / systemd-run
+handoff in client/kodi/addon/script.nightjar/default.py.
 Adapted from Punktfunk (https://github.com/punktfunk/punktfunk, upstream
-https://git.unom.io/unom/punktfunk), packaging/kodi/bundle.sh,
-packaging/kodi/script.punktfunk/session.sh and packaging/kodi/script.punktfunk/default.py.
+https://git.unom.io/unom/punktfunk), packaging/kodi/script.punktfunk/session.sh and
+packaging/kodi/script.punktfunk/default.py.
 Copyright (c) 2026 unom - Enrico Bühler, MIT OR Apache-2.0 (used under MIT; full text in
 third-party/licenses/punktfunk-LICENSE-MIT.txt and bundled inside script.nightjar zips under
 licenses/punktfunk-LICENSE-MIT.txt). Changed by Rubylight, 2027-01-02: native Kodi plugin
-flow, nightjar-core pairing helper, shared NIGHTJAR_CONFIG_DIR, guarded sysfs restore order,
-decoupled eventlircd restart, and LibreELEC companion library packaging.
+flow, nightjar-core pairing and discovery helper, shared NIGHTJAR_CONFIG_DIR, guarded sysfs
+restore order, and decoupled eventlircd restart.
 
 2027-01-02 — RamazanKara's Rubylight (formerly Butterpollo,
 https://github.com/RamazanKara/Rubylight) packages companion shared libraries for the

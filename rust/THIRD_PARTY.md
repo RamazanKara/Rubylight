@@ -387,7 +387,7 @@ Rubylight 7.4's parity work ([design](../docs/designs/30-r71-parity.md)) ports o
 | Deterministic bitrate and pacing simulator | `crates/core/punktfunk-core/src/abr/sim/` | `rust/core/media-policy/src/abr_sim/` |
 | Post-loss recovery gate, client-acknowledged long-term references | `crates/core/punktfunk-core/src/reanchor.rs`, `crates/client/punktfunk-ffi/src/reanchor.rs`, `crates/host/pf-encode-core` | `client/protocol/policy/src/reanchor_gate.rs`, `rust/core/media-policy/src/ltr.rs` |
 | Reopening an AMD encoder before its unspent rate budget overflows (2026-12-28) | `crates/host/pf-encode-core/src/unspent.rs`, `crates/host/pf-encode-win/src/windows/amf.rs` | `rust/windows/graphics/src/amf/unspent.rs`, `amf.rs`, `amf/create.rs`, `amf/output.rs`, `amf/submit.rs` |
-| Standalone Kodi/LibreELEC systemd handoff & zip bundler (2027-01-02; never linked into Apple targets) | `packaging/kodi/bundle.sh`, `packaging/kodi/script.punktfunk/{session.sh,default.py}` | `client/kodi/bundle.sh`, `client/kodi/addon/script.nightjar/{session.sh,default.py}` (MIT text bundled in `licenses/punktfunk-LICENSE-MIT.txt`) |
+| Standalone Kodi/LibreELEC systemd handoff (2027-01-02; never linked into Apple targets) | `packaging/kodi/script.punktfunk/{session.sh,default.py}` | `client/kodi/addon/script.nightjar/{session.sh,default.py}` (MIT text bundled in `licenses/punktfunk-LICENSE-MIT.txt`) |
 
 ## Kodi / LibreELEC companion shared libraries
 

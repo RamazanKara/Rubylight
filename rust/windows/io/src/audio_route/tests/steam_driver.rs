@@ -1480,3 +1480,110 @@ fn created_steam_speakers_record_skips_preexisting_or_unreadable_and_keeps_when_
     assert!(steam_used_speakers_in_logs(&roots, Some(0)));
     assert!(!steam_used_speakers_in_logs(&roots, Some(u64::MAX)));
 }
+
+#[test]
+fn prepare_workstation_speakers_primes_only_virtual_sink_before_quiet_and_tolerates_failure() {
+    use butterpollo_session::workstation::supervisor::SoundSettle;
+    use std::cell::{Cell, RefCell};
+
+    let mk = |id: &str, name: &str, virtual_sink: bool| Endpoint {
+        id: id.into(),
+        name: name.into(),
+        description: "Speakers".into(),
+        adapter: if virtual_sink {
+            "Steam Streaming Speakers"
+        } else {
+            "High Definition Audio Device"
+        }
+        .into(),
+        default: !virtual_sink,
+        virtual_sink,
+    };
+    let physical = mk("hda-1", "Speakers (High Definition Audio Device)", false);
+    let headset = mk("usb-1", "Headset Earphone", false);
+    let virtual_speakers = mk("steam-1", "Speakers (Steam Streaming Speakers)", true);
+
+    // 1. Own devices are never selected for priming; only our virtual sink is.
+    assert_eq!(
+        virtual_sink_to_prime(&[physical.clone(), headset.clone()]),
+        None
+    );
+    assert_eq!(
+        virtual_sink_to_prime(&[physical.clone(), virtual_speakers.clone(), headset.clone()]),
+        Some("steam-1")
+    );
+
+    // 2. Order (install -> prime virtual sink once -> quiet -> password/check) and
+    //    counter-proof: first activation of a freshly-installed endpoint emits lazy
+    //    property writes (e.g. OEMFormat / cached mix format). Priming drains that
+    //    first-open stir BEFORE the quiet wait so the subsequent check sees 0 stirs.
+    let order = RefCell::new(Vec::<&'static str>::new());
+    let primed_once = Cell::new(false);
+    let open_emits_first_open_stir = |id: &str| -> bool {
+        assert_eq!(id, "steam-1", "must never open the player's own device");
+        !primed_once.replace(true)
+    };
+    let installed = RefCell::new(vec![physical.clone()]);
+    let outcome = prepare_workstation_speakers_with(
+        || true,
+        || {
+            order.borrow_mut().push("install");
+            installed.borrow_mut().push(virtual_speakers.clone());
+            Ok(())
+        },
+        || virtual_sink_to_prime(&installed.borrow()).map(str::to_owned),
+        |id| {
+            order.borrow_mut().push("prime");
+            assert!(
+                open_emits_first_open_stir(id),
+                "priming must be the very first open so lazy property writes happen before settle"
+            );
+            Ok(())
+        },
+        || {
+            order.borrow_mut().push("quiet");
+            SoundSettle::Still
+        },
+    );
+    order.borrow_mut().push("password_and_check");
+    assert_eq!(outcome, SoundSettle::Still);
+    assert_eq!(
+        *order.borrow(),
+        vec!["install", "prime", "quiet", "password_and_check"]
+    );
+    assert!(
+        !open_emits_first_open_stir("steam-1"),
+        "after priming, the check's open must not trigger first-open property churn"
+    );
+
+    // 3. When no virtual sink exists, priming is skipped and the player's own
+    //    device is untouched.
+    let mut primed = false;
+    let outcome = prepare_workstation_speakers_with(
+        || true,
+        || Ok(()),
+        || virtual_sink_to_prime(&[physical.clone(), headset.clone()]).map(str::to_owned),
+        |_| {
+            primed = true;
+            Ok(())
+        },
+        || SoundSettle::Still,
+    );
+    assert!(!primed);
+    assert_eq!(outcome, SoundSettle::Still);
+
+    // 4. A priming failure is logged and non-fatal: settle still runs as today.
+    let mut waited = false;
+    let outcome = prepare_workstation_speakers_with(
+        || true,
+        || Ok(()),
+        || Some("steam-1".into()),
+        |_| Err(anyhow::anyhow!("device busy")),
+        || {
+            waited = true;
+            SoundSettle::Still
+        },
+    );
+    assert!(waited);
+    assert_eq!(outcome, SoundSettle::Still);
+}

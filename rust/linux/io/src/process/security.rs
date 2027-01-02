@@ -74,6 +74,16 @@ impl Hold {
     }
 }
 
+/// Prevent same-UID processes from inspecting `/proc/self/{mem,environ,fd}` or attaching `ptrace`
+/// (Linux multi-seat host hardening).
+pub fn disable_dumpable() -> Result<()> {
+    // SAFETY: `PR_SET_DUMPABLE` takes a plain integer flag (0 = non-dumpable).
+    if unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) } != 0 {
+        return Err(std::io::Error::last_os_error()).context("prctl(PR_SET_DUMPABLE, 0)");
+    }
+    Ok(())
+}
+
 /// The people with an account on this PC, as domain (none here) and user name, for leaving their
 /// names out of a report.
 pub fn profile_accounts() -> Vec<(String, String)> {

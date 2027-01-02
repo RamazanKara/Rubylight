@@ -300,12 +300,56 @@ fn surface_service_restart_limit(h: &state::Shared) {
     delete_restart_limit_marker(&marker);
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn validate_seat_contract_port(port: Option<u16>) -> Result<u16> {
+    let port = port.ok_or_else(|| {
+        anyhow::anyhow!("--seat-contract requires a seat port in 48100..=48800 (stride 100)")
+    })?;
+    anyhow::ensure!(
+        (48100..=48800).contains(&port) && port.is_multiple_of(100),
+        "seat port {port} outside managed seat block 48100..=48800 (stride 100)"
+    );
+    Ok(port)
+}
+
+#[cfg(target_os = "linux")]
+fn apply_seat_contract_args(args: &mut crate::cli::Args) -> Result<Option<String>> {
+    if !args.seat_contract {
+        return Ok(None);
+    }
+    butterpollo_win_io::process::disable_dumpable()?;
+    butterpollo_win_io::input::enable_seat_contract();
+    args.no_tray = true;
+    if args.config_dir.is_none()
+        && let Ok(dir) = std::env::var("RUBYLIGHT_CONFIG_DIR")
+        && !dir.is_empty()
+    {
+        args.config_dir = Some(PathBuf::from(dir));
+    }
+    if let Ok(port_str) = std::env::var("RUBYLIGHT_SEAT_BASE_PORT") {
+        let port: u16 = port_str
+            .parse()
+            .context("RUBYLIGHT_SEAT_BASE_PORT must be a valid port")?;
+        args.port = Some(port);
+    }
+    args.port = Some(validate_seat_contract_port(args.port)?);
+    let seat_name = std::env::var("RUBYLIGHT_SEAT_NAME")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    Ok(seat_name)
+}
+
 pub(crate) async fn run(args: crate::cli::Args, assets: PathBuf) -> Result<()> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     anyhow::ensure!(
         !butterpollo_win_io::process::elevated()?,
         "Start Rubylight as your desktop user. The host cannot run as root."
     );
+    #[cfg(target_os = "linux")]
+    let mut args = args;
+    #[cfg(target_os = "linux")]
+    let seat_contract_name = apply_seat_contract_args(&mut args)?;
     let supervised = args.service_stop_source.is_some();
     anyhow::ensure!(
         !cfg!(target_os = "macos") || !supervised,
@@ -352,6 +396,22 @@ pub(crate) async fn run(args: crate::cli::Args, assets: PathBuf) -> Result<()> {
             .init();
     }
     let h = state::Host::load(directory, assets, args.port)?;
+    #[cfg(target_os = "linux")]
+    if args.seat_contract {
+        // Seats live in an isolated pasta netns; the owner's host announces seats on mDNS.
+        let mut config = h.config.write().unwrap();
+        config
+            .values
+            .insert("enable_discovery".into(), "false".into());
+        if let Some(seat_name) = &seat_contract_name
+            && config.get("sunshine_name", "").trim().is_empty()
+        {
+            let pc = butterpollo_win_io::net::host_name().unwrap_or_else(|| "Rubylight".into());
+            config
+                .values
+                .insert("sunshine_name".into(), format!("{pc} \u{2013} {seat_name}"));
+        }
+    }
     #[cfg(target_os = "linux")]
     {
         use butterpollo_win_graphics::encoder::interrupted;
@@ -762,6 +822,10 @@ async fn run_logged(
     h.probe_codecs();
     let webrtc_service: Arc<dyn WebRtcWebService> =
         Arc::new(WebRtcRuntime::install(&h, Some(media.clone())));
+    #[cfg(target_os = "linux")]
+    let seat_contract = args.seat_contract;
+    #[cfg(not(target_os = "linux"))]
+    let seat_contract = false;
     let mut tasks = tokio::task::JoinSet::new();
     let gamestream = GamestreamState::new(h.clone());
     for (port, https, web) in [
@@ -769,6 +833,10 @@ async fn run_logged(
         (ports.https, true, false),
         (ports.web, true, true),
     ] {
+        // F1 / D6: Managed seats NEVER expose the web console.
+        if web && seat_contract {
+            continue;
+        }
         let router = if web {
             web::router_with(h.clone(), Some(webrtc_service.clone()))
         } else if https {
@@ -778,6 +846,16 @@ async fn run_logged(
             )
         } else {
             nvhttp::http_router(gamestream.clone())
+        };
+        #[cfg(target_os = "linux")]
+        let router = if seat_contract {
+            if https {
+                paired_https::harden_seat_https_router(router)
+            } else {
+                paired_https::harden_seat_http_router(router)
+            }
+        } else {
+            router
         };
         let acceptor = if web {
             Some(tls::console_acceptor(&h.console)?)
@@ -794,14 +872,15 @@ async fn run_logged(
         h.clone(),
         media.clone(),
     ));
-    // The guest page's own port, which serves the play page too: a port that is taken costs the
-    // guests and the play page alone, and says so.
-    let guest_listener = {
+    // The guest page's own port, which serves the play page too: disabled inside managed seats (F1).
+    let guest_listener = if seat_contract {
+        None
+    } else {
         let address: std::net::SocketAddr = (bind, ports.guest).into();
         let h = h.clone();
         let acceptor = tls::console_acceptor(&h.console)?;
         let router = web::guest_router_with(h.clone(), Some(webrtc_service.clone()));
-        tokio::spawn(async move {
+        Some(tokio::spawn(async move {
             if let Err(error) = tls::serve_guest(address, router, acceptor, &h.guest_net).await {
                 let error = format!("{error:#}");
                 tracing::error!(%error, %address, "the guest page's listener failed");
@@ -813,18 +892,25 @@ async fn run_logged(
                     ),
                 );
             }
-        })
+        }))
     };
-    // None when the setting is off or the port is taken; the console says which.
-    let webrtc = butterpollo_webrtc::server::start(h.clone(), bind, Some(media.clone()));
-    butterpollo_stream::workstation::services::start(
-        &h,
-        bind,
-        Arc::new(butterpollo_webrtc::workstation::Peers::new(bind)),
-    );
-    // Start the local MCP bridge when opted in via CLI flags or host config,
-    // and follow config_version so guard settings apply live without restart.
-    let mcp_watcher = {
+    // None when the setting is off, the port is taken, or inside a managed seat (F1).
+    let webrtc = if seat_contract {
+        None
+    } else {
+        butterpollo_webrtc::server::start(h.clone(), bind, Some(media.clone()))
+    };
+    if !seat_contract {
+        butterpollo_stream::workstation::services::start(
+            &h,
+            bind,
+            Arc::new(butterpollo_webrtc::workstation::Peers::new(bind)),
+        );
+    }
+    // Start the local MCP bridge when opted in via CLI flags or host config (disabled in seats).
+    let mcp_watcher = if seat_contract {
+        None
+    } else {
         let start = mcp_bridge::BridgeStart {
             force: args.enable_mcp_bridge,
             control: args.mcp_allow_control,
@@ -837,7 +923,7 @@ async fn run_logged(
             tracing::error!(%err, "host MCP bridge failed to start");
         }
         let host_watch = h.clone();
-        tokio::spawn(async move {
+        Some(tokio::spawn(async move {
             while changes.changed().await.is_ok() && !host_watch.stop.load(Ordering::Acquire) {
                 let (host, start) = (host_watch.clone(), start.clone());
                 let synced =
@@ -846,7 +932,7 @@ async fn run_logged(
                     tracing::error!(%err, "host MCP bridge failed to start after config update");
                 }
             }
-        })
+        }))
     };
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
@@ -1062,7 +1148,9 @@ async fn run_logged(
         port_forward.stop();
     }
     // Nothing waits on a monitor's wake on the way out; the next start puts back what is left.
-    mcp_watcher.abort();
+    if let Some(mcp_watcher) = mcp_watcher {
+        mcp_watcher.abort();
+    }
     if let Some(bridge) = mcp_bridge::remove_bridge(&h) {
         let _ = within(
             left(session_end.time_for(session_end::Step::McpBridge)),
@@ -1128,7 +1216,9 @@ async fn run_logged(
     // Every step has been taken, or its time ran out: the session's end, if it waits, may go on.
     session_end.ready();
     drop(webrtc);
-    guest_listener.abort();
+    if let Some(guest_listener) = guest_listener {
+        guest_listener.abort();
+    }
     tasks.abort_all();
     // Bounded drain: a listener task that ignores its abort must not hold
     // the shutdown past the service's 20 s kill window. What is left is
@@ -1946,5 +2036,218 @@ mod private_profile_tests {
             "{result:?}"
         );
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn seat_contract_enforces_managed_port_range_f1() {
+        assert!(super::validate_seat_contract_port(None).is_err());
+        assert!(super::validate_seat_contract_port(Some(47989)).is_err());
+        assert!(super::validate_seat_contract_port(Some(48101)).is_err());
+        assert_eq!(
+            super::validate_seat_contract_port(Some(48100)).unwrap(),
+            48100
+        );
+        assert_eq!(
+            super::validate_seat_contract_port(Some(48800)).unwrap(),
+            48800
+        );
+    }
+
+    /// Walks EVERY `.route(...)` registered across `nvhttp.rs`, `paired_https.rs`,
+    /// `power_action.rs`, and `native_api.rs` and hits the real hardened seat HTTP and HTTPS
+    /// routers. Any route not on the strict allowlist — including any route added in the future —
+    /// MUST be refused with `403` (`SEAT_DISABLED_BODY`). Also asserts WebRTC is skipped in seats.
+    #[tokio::test]
+    async fn every_registered_host_route_is_either_seat_allowed_or_403_f1() {
+        fn extract_routes(src: &str, file: &str) -> Vec<String> {
+            let code = src.split("#[cfg(test)]\nmod tests").next().unwrap_or(src);
+            let mut out = Vec::new();
+            let mut rest = code;
+            while let Some(idx) = rest.find(".route(") {
+                rest = &rest[idx + ".route(".len()..];
+                let arg = rest
+                    .split(',')
+                    .next()
+                    .expect("route first arg")
+                    .trim()
+                    .to_owned();
+                let resolved = if let Some(s) =
+                    arg.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
+                {
+                    s.to_owned()
+                } else if let Some(inner) = arg
+                    .strip_prefix("&path(\"")
+                    .and_then(|s| s.strip_suffix("\")"))
+                {
+                    format!("/api/native/v1{inner}")
+                } else if let Some(c) = arg.strip_prefix("&path(").and_then(|s| s.strip_suffix(')'))
+                {
+                    let suffix = match c.trim() {
+                        "native_api::workstation_workspaces::PATH" => "/workstation/workspaces",
+                        "native_api::workstation::STATUS_PATH" => "/workstation/status",
+                        "native_api::workstation::SESSION_PATH" => "/workstation/session",
+                        "native_api::workstation::VIEWERS_PATH" => "/workstation/viewers",
+                        "native_api::workstation::DISPLAYS_PATH" => "/workstation/displays",
+                        "native_api::workstation::APPS_PATH" => "/workstation/apps",
+                        "native_api::workstation::FILES_PATH" => "/workstation/files",
+                        "native_api::workstation::MANAGE_PATH" => "/workstation/manage",
+                        "native_api::workstation::BROWSER_PATH" => "/workstation/browser",
+                        "native_api::workstation_agent::PATH" => "/workstation/agent",
+                        "native_api::usb::TUNNEL_PATH" => "/usb/tunnel",
+                        "native_api::usb::SETUP_PATH" => "/usb/setup",
+                        "native_api::usb::ATTACH_PATH" => "/usb/attach",
+                        other => panic!("unmapped native_api route constant in {file}: {other}"),
+                    };
+                    format!("/api/native/v1{suffix}")
+                } else {
+                    match arg.as_str() {
+                        "crate::internet_play::ROUTE" => "/internet-play/v1".into(),
+                        "butterpollo_media_policy::bandwidth_probe::ROUTE" => {
+                            butterpollo_media_policy::bandwidth_probe::ROUTE.into()
+                        }
+                        "PAKE_START_PATH" => "/access/v1/pake/start".into(),
+                        "PAKE_FINISH_PATH" => "/access/v1/pake/finish".into(),
+                        "native_api::PREFIX" => "/api/native/v1".into(),
+                        other => panic!("unmapped .route(...) path in {file}: {other}"),
+                    }
+                };
+                let concrete = resolved
+                    .replace("{id}", "x")
+                    .replace("{index}", "0")
+                    .replace("{ticket}", "x")
+                    .replace("{app_id}", "1")
+                    .replace("{*rest}", "future-route");
+                out.push(concrete);
+            }
+            out
+        }
+
+        let mut routes = Vec::new();
+        for (file, src) in [
+            ("nvhttp.rs", include_str!("../gamestream/src/nvhttp.rs")),
+            (
+                "paired_https.rs",
+                include_str!("../stream/src/paired_https.rs"),
+            ),
+            (
+                "power_action.rs",
+                include_str!("../stream/src/power_action.rs"),
+            ),
+            ("native_api.rs", include_str!("../web/src/native_api.rs")),
+        ] {
+            routes.extend(extract_routes(src, file));
+        }
+        // Synthetic future routes must also fail closed with 403.
+        routes.push("/brand-new-root-route".into());
+        routes.push("/api/native/v1/brand-new-admin".into());
+        routes.sort();
+        routes.dedup();
+        assert!(
+            routes.len() >= 70,
+            "expected all registered host routes, got {}",
+            routes.len()
+        );
+
+        let f = butterpollo_stream::state::test_support::Fixture::new();
+        let gs = super::GamestreamState::new(f.host.clone());
+        let http =
+            super::paired_https::harden_seat_http_router(super::nvhttp::http_router(gs.clone()));
+        let https = super::paired_https::harden_seat_https_router(super::paired_https::router(
+            f.host.clone(),
+            super::native_api::router().merge(super::nvhttp::https_routes(gs)),
+        ));
+
+        for path in &routes {
+            for method in ["GET", "POST"] {
+                let (http_status, http_body) =
+                    super::paired_https::test_seat_route_response(http.clone(), method, path).await;
+                if super::paired_https::seat_http_allows_path(path) {
+                    assert_ne!(
+                        http_body,
+                        super::paired_https::SEAT_DISABLED_BODY,
+                        "HTTP allowlisted {method} {path} must not be seat-blocked"
+                    );
+                } else {
+                    assert_eq!(
+                        (http_status, http_body.as_str()),
+                        (403, super::paired_https::SEAT_DISABLED_BODY),
+                        "HTTP non-allowlisted {method} {path} must fail closed with 403"
+                    );
+                }
+
+                let (https_status, https_body) =
+                    super::paired_https::test_seat_route_response(https.clone(), method, path)
+                        .await;
+                if super::paired_https::seat_https_allows_path(path) {
+                    assert_ne!(
+                        https_body,
+                        super::paired_https::SEAT_DISABLED_BODY,
+                        "HTTPS allowlisted {method} {path} must not be seat-blocked"
+                    );
+                } else {
+                    assert_eq!(
+                        (https_status, https_body.as_str()),
+                        (403, super::paired_https::SEAT_DISABLED_BODY),
+                        "HTTPS non-allowlisted {method} {path} must fail closed with 403"
+                    );
+                }
+            }
+        }
+
+        // Spot-check that every sensitive route named in Round 2 is refused on HTTPS.
+        for must_block in [
+            "/pair",
+            "/pair/",
+            "/unpair",
+            "/access/v1/pake/start",
+            "/access/v1/pake/finish",
+            "/internet-play/v1",
+            "/power-actions/v1",
+            "/power-actions/v1/sleep",
+            "/api/native/v1/session/switch-user",
+            "/api/native/v1/session/restore-pc",
+            "/api/native/v1/session/guests",
+            "/api/native/v1/files",
+            "/api/native/v1/folders",
+            "/api/native/v1/usb/setup",
+            "/api/native/v1/usb/attach",
+            "/api/native/v1/usb/tunnel",
+            "/api/native/v1/radeon",
+            "/api/native/v1/stream/doctor",
+            "/api/native/v1/dvr",
+            "/api/native/v1/audio",
+            "/api/native/v1/hub/snapshot",
+            "/api/native/v1/coop",
+            "/api/native/v1/library/update",
+            "/api/native/v1/session/displays",
+            "/api/native/v1/session/privacy-curtain",
+            "/api/native/v1/power",
+            "/api/native/v1/update",
+            "/api/native/v1/wake",
+            "/api/native/v1/pairing/requests",
+            "/api/native/v1/workstation/status",
+            "/api/v1/file-transfer/x/0",
+            "/api/v1/file-transfer/chunk/x",
+        ] {
+            assert!(
+                routes.iter().any(|r| r == must_block),
+                "audit walker must cover {must_block}"
+            );
+            assert!(
+                !super::paired_https::seat_https_allows_path(must_block),
+                "{must_block} must NOT be on the seat allowlist"
+            );
+        }
+
+        // WebRTC server must not start under `--seat-contract`.
+        let server_src = include_str!("server.rs");
+        let webrtc_idx = server_src
+            .find("butterpollo_webrtc::server::start(")
+            .expect("webrtc start call");
+        let prefix = &server_src[webrtc_idx.saturating_sub(120)..webrtc_idx];
+        assert!(
+            prefix.contains("if seat_contract") && prefix.contains("None"),
+            "butterpollo_webrtc::server::start must be skipped under --seat-contract"
+        );
     }
 }

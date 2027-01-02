@@ -41,10 +41,12 @@ use windows::{
         },
         Foundation::{DEVPROPKEY, S_OK},
         Media::Audio::{
-            AudioSessionStateActive, IAudioSessionControl2, IAudioSessionManager2, eCapture,
-            eRender,
+            AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,
+            AUDCLNT_STREAMFLAGS_NOPERSIST, AudioSessionStateActive, IAudioCaptureClient,
+            IAudioClient, IAudioRenderClient, IAudioSessionControl, IAudioSessionControl2,
+            IAudioSessionManager2, WAVEFORMATEX, eCapture, eRender,
         },
-        System::Com::CLSCTX_ALL,
+        System::Com::{CLSCTX_ALL, CoTaskMemFree},
     },
     core::{Interface, PCWSTR},
 };
@@ -543,10 +545,163 @@ fn sample_sound_state(directory: &Path, events: &AtomicU64) -> Option<SoundSnaps
     })
 }
 
+/// Frees a `WAVEFORMATEX` buffer returned by `IAudioClient::GetMixFormat`.
+struct MixFormat(*mut WAVEFORMATEX);
+
+impl Drop for MixFormat {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: `GetMixFormat` allocated this pointer with COM task memory.
+            unsafe { CoTaskMemFree(Some(self.0.cast())) };
+        }
+    }
+}
+
+/// Picks only a Rubylight/Steam virtual speaker endpoint for silent first-open
+/// priming; never returns the player's own physical or non-virtual output device.
+pub(super) fn virtual_sink_to_prime(available: &[Endpoint]) -> Option<&str> {
+    available
+        .iter()
+        .find(|endpoint| endpoint.virtual_sink)
+        .map(|endpoint| endpoint.id.as_str())
+}
+
+/// Opens our virtual speaker endpoint once silently (shared-mode render with a
+/// silent buffer + shared-mode loopback) and closes it without playing audio or
+/// changing any default role, so Windows Audio Service writes its lazy
+/// first-open properties (`OEMFormat`, cached mix format) before the quiet
+/// settle window runs.
+fn prime_virtual_speakers(id: &str) -> Result<()> {
+    ensure!(!id.is_empty() && !id.contains('\0'));
+    let wide: Vec<u16> = id.encode_utf16().chain([0]).collect();
+    let enumerator = super::policy::enumerator().context("audio enumerator")?;
+    // SAFETY: caller holds COM (`ComGuard`), `wide` is NUL-terminated, and
+    // `MixFormat` frees every `GetMixFormat` allocation on drop.
+    unsafe {
+        let device = enumerator
+            .GetDevice(PCWSTR(wide.as_ptr()))
+            .context("get virtual speaker endpoint")?;
+        ensure!(
+            super::policy::device_id(&device)?.eq_ignore_ascii_case(id),
+            "virtual speaker endpoint id mismatch"
+        );
+        // 1. Shared-mode render open (matches workstation/silence.rs & first_sound.rs).
+        let render_client: IAudioClient = device
+            .Activate(CLSCTX_ALL, None)
+            .context("activate render IAudioClient")?;
+        let format = MixFormat(
+            render_client
+                .GetMixFormat()
+                .context("render GetMixFormat")?,
+        );
+        ensure!(!format.0.is_null(), "render GetMixFormat returned null");
+        render_client
+            .Initialize(
+                AUDCLNT_SHAREMODE_SHARED,
+                AUDCLNT_STREAMFLAGS_NOPERSIST,
+                0,
+                0,
+                format.0,
+                None,
+            )
+            .context("render Initialize")?;
+        let _session: IAudioSessionControl = render_client
+            .GetService()
+            .context("render IAudioSessionControl")?;
+        let render: IAudioRenderClient = render_client
+            .GetService()
+            .context("render IAudioRenderClient")?;
+        let frames = render_client
+            .GetBufferSize()
+            .context("render GetBufferSize")?;
+        if frames > 0 {
+            render.GetBuffer(frames).context("render GetBuffer")?;
+            render
+                .ReleaseBuffer(frames, AUDCLNT_BUFFERFLAGS_SILENT.0 as u32)
+                .context("render ReleaseBuffer(SILENT)")?;
+        }
+        render_client.Start().context("render Start")?;
+        let _ = render_client.Stop();
+        drop((render, _session, render_client));
+
+        // 2. Shared-mode loopback open (matches audio.rs loopback capture).
+        let loopback_client: IAudioClient = device
+            .Activate(CLSCTX_ALL, None)
+            .context("activate loopback IAudioClient")?;
+        let format = MixFormat(
+            loopback_client
+                .GetMixFormat()
+                .context("loopback GetMixFormat")?,
+        );
+        ensure!(!format.0.is_null(), "loopback GetMixFormat returned null");
+        loopback_client
+            .Initialize(
+                AUDCLNT_SHAREMODE_SHARED,
+                AUDCLNT_STREAMFLAGS_LOOPBACK,
+                100_000,
+                0,
+                format.0,
+                None,
+            )
+            .context("loopback Initialize")?;
+        let _capture: IAudioCaptureClient = loopback_client
+            .GetService()
+            .context("loopback IAudioCaptureClient")?;
+        loopback_client.Start().context("loopback Start")?;
+        let _ = loopback_client.Stop();
+        drop((_capture, loopback_client));
+    }
+    Ok(())
+}
+
+/// Pure ordering seam for [`prepare_workstation_speakers`]:
+/// install (when missing) -> open virtual speakers once silently -> wait for quiet.
+/// Any failure to install or prime is logged and non-fatal.
+pub(super) fn prepare_workstation_speakers_with(
+    live: impl Fn() -> bool,
+    install_if_missing: impl FnOnce() -> Result<()>,
+    find_virtual_sink: impl FnOnce() -> Option<String>,
+    prime: impl FnOnce(&str) -> Result<()>,
+    wait_quiet: impl FnOnce() -> SoundSettle,
+) -> SoundSettle {
+    if !live() {
+        return SoundSettle::Stopped;
+    }
+    if let Err(error) = install_if_missing() {
+        tracing::warn!(
+            error = %format!("{error:#}"),
+            "Steam Streaming Speakers preparation before second desktop check failed"
+        );
+    }
+    if !live() {
+        return SoundSettle::Stopped;
+    }
+    if let Some(id) = find_virtual_sink() {
+        let prime_started = Instant::now();
+        match prime(&id) {
+            Ok(()) => tracing::info!(
+                elapsed_ms = prime_started.elapsed().as_millis() as u64,
+                "primed Steam Streaming Speakers silently before second desktop settle"
+            ),
+            Err(error) => tracing::warn!(
+                error = %format!("{error:#}"),
+                elapsed_ms = prime_started.elapsed().as_millis() as u64,
+                "Steam Streaming Speakers silent prime before second desktop check failed; continuing"
+            ),
+        }
+    }
+    if !live() {
+        return SoundSettle::Stopped;
+    }
+    wait_quiet()
+}
+
 /// Ensures Steam Streaming Speakers are installed (when allowed and idle,
-/// without leaving defaults changed) and waits for devices and default roles
-/// to stay still for ~3 s (at most 20 s total) before a second desktop check
-/// asks Windows for the user's password.
+/// without leaving defaults changed), opens our virtual speakers once silently
+/// so Windows persists lazy first-open endpoint properties beforehand, and
+/// waits for devices, default roles and properties to stay still for ~3 s
+/// (at most 20 s total) before a second desktop check asks Windows for the
+/// user's password.
 pub fn prepare_workstation_speakers(
     config: &Config,
     directory: &Path,
@@ -560,22 +715,10 @@ pub fn prepare_workstation_speakers(
         tracing::warn!("Steam Streaming Speakers prepare could not initialize COM");
         return SoundSettle::TimedOut;
     };
-    if config.boolean("install_steam_audio_drivers", true)
-        && idle()
-        && let Ok(available) = endpoints()
-        && !available.iter().any(|endpoint| endpoint.virtual_sink)
-        && !has_disabled_virtual_sink(&disabled_endpoints().unwrap_or_default())
-        && steam_inf().is_some()
-        && let Err(error) = steam_speakers_without_active(directory, config, None, available)
-    {
-        tracing::warn!(
-            error = %format!("{error:#}"),
-            "Steam Streaming Speakers preparation before second desktop check failed"
-        );
-    }
     let events = Arc::new(AtomicU64::new(0));
     let topology = Arc::clone(&events);
     let defaults_wake = Arc::clone(&events);
+    let properties_wake = Arc::clone(&events);
     let _watch = super::notify::EndpointWatch::diagnostic(
         Arc::new(move || {
             topology.fetch_add(1, Ordering::AcqRel);
@@ -583,18 +726,45 @@ pub fn prepare_workstation_speakers(
         Arc::new(move || {
             defaults_wake.fetch_add(1, Ordering::AcqRel);
         }),
-        super::notify::PropertyWake::observe(|_, _| {}),
+        super::notify::PropertyWake::observe(move |_id, key| {
+            if *key != super::workstation::VOLUME_APO_DEFAULT {
+                properties_wake.fetch_add(1, Ordering::AcqRel);
+            }
+        }),
     )
     .ok();
-    let outcome = wait_until_sound_still(
-        started,
-        SOUND_STILL,
-        SOUND_SETTLE_MAX,
-        SOUND_SETTLE_POLL,
-        Instant::now,
-        std::thread::sleep,
-        live,
-        || sample_sound_state(directory, &events),
+    let outcome = prepare_workstation_speakers_with(
+        &live,
+        || {
+            if config.boolean("install_steam_audio_drivers", true)
+                && idle()
+                && let Ok(available) = endpoints()
+                && !available.iter().any(|endpoint| endpoint.virtual_sink)
+                && !has_disabled_virtual_sink(&disabled_endpoints().unwrap_or_default())
+                && steam_inf().is_some()
+            {
+                steam_speakers_without_active(directory, config, None, available)?;
+            }
+            Ok(())
+        },
+        || {
+            endpoints()
+                .ok()
+                .and_then(|available| virtual_sink_to_prime(&available).map(str::to_owned))
+        },
+        prime_virtual_speakers,
+        || {
+            wait_until_sound_still(
+                started,
+                SOUND_STILL,
+                SOUND_SETTLE_MAX,
+                SOUND_SETTLE_POLL,
+                Instant::now,
+                std::thread::sleep,
+                &live,
+                || sample_sound_state(directory, &events),
+            )
+        },
     );
     tracing::info!(
         ?outcome,

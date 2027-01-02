@@ -81,73 +81,11 @@ Webhooks have their own console page; see [Webhooks](webhooks.md).
 
 <a id="defaults-in-300"></a><a id="defaults-worth-knowing"></a>
 
-Each default below is what a fresh install uses, checked against the host code. The set was chosen for 3.0.0. The stream preset **Balanced** is exactly this set; nothing in the table needs changing for a normal setup.
+The exact default for every setting is listed in [All settings](settings.md). The stream preset **Balanced** is the fresh-install default; nothing needs changing for a normal setup. The defaults worth knowing before changing them:
 
-| Setting — key | Default | Why |
-| --- | --- | --- |
-| **Capture and encoding** | | |
-| Capture method — `capture` | `auto` | On a virtual display Rubylight created, each frame comes straight from Rubylight's display driver, with no capture copy. Elsewhere Windows Graphics Capture (WGC), with Desktop Duplication (DDX) when WGC is unavailable — or, on Automatic only, when an exclusive-fullscreen app freezes WGC's picture. |
-| Video encoder — `encoder` | `auto` | The graphics card's own encoder for H.264, HEVC and AV1 (AMD AMF on Radeon, NVIDIA NVENC on GeForce), and PyroWave's own encoder for PyroWave. There is no software encoder and no fallback, so a failure is reported instead of hidden. |
-| Stream preset — `stream_preset` | `balanced` | Balanced is every default in this table. See [Stream presets](#stream-presets). |
-| Quality preset — `amd_quality` | `speed` | The lowest encode time. With these two defaults the encode stage of a 1080p60 AV1 stream took a median 2.26 ms, and the whole path from capture to the client's present 5.89 ms, on loopback ([October 26](../rust/performance/2026-10.md#october-26-300-rc2-against-the-published-numbers)). |
-| Static area sharpening — `encoder_focus` | `off` | Favouring still areas makes scene cuts larger, so it is a choice for text-heavy desktops, not a default. See [Static area sharpening](#encoder-focus). |
-| HEVC (H.265) codec, AV1 codec — `hevc_mode`, `av1_mode` | `0` (Enabled) | Profiles the encoder fails at host start are never offered. |
-| **Frame rate and pacing** | | |
-| Frame pacing — `frame_pacing` | `arrival` | Each new frame is encoded as soon as it is captured and sent as soon as it finishes encoding, limited to the requested stream rate. |
-| Display phase lock — `phase_lock` | `true` | Times captures to a Nightjar device's display refresh when the stream matches the screen refresh. Turn off globally, per device or per app to keep fixed-interval host pacing. |
-| Packet pacing — `packet_pacing` | `auto` | `auto`: a device that says it is on Wi-Fi or cellular gets adaptive pacing from the first frame on H.264, HEVC and AV1 (on a real laptop over Wi-Fi this cut unrecoverable frames from 61 to 15.7, [October 25](../rust/performance/2026-10.md#october-25-wi-fi-pacing-hint-on-a-real-laptop)); the rest keep the route policy: fast wired pacing, the higher of three times the encoder bitrate and 1.25 times wire demand on a host Wi-Fi route, capped by a device's reported link speed. `always`: adaptive pacing for every stream, PyroWave included. `off` (**Slower on Wi-Fi only** in the console): route policy only. `none` (**Off** in the console): as fast as the network ports carry, over Wi-Fi too. With both, neither a small receive buffer nor lost pictures slow it. A number is a fixed rate in kbps. |
-| Adaptive bitrate — `bitrate_adaptation` | `on` | On acts only on loss error correction cannot repair, so a healthy link never changes. On (packet loss and latency) (`delay`) is not the default and is not armed at the default setting, until its A/B on our Wi-Fi devices (the Retroid Pocket 6 and the 780M laptop) shows lower latency without fewer frames or more drops. See [Adaptive bitrate](#adaptive-bitrate). |
-| Prioritize stream traffic (DSCP) — `dscp_tagging` | `true` | Marked video and audio go first on Wi-Fi; turn it off for a router that mishandles marked packets. |
-| Virtual display refresh rate — `virtual_display_refresh` | `legacy` | Accepted values are `legacy` (2× stream rate, default), `enabled` (4× stream rate), `480hz` (fixed 480 Hz without 1000 Hz desktop side effects), `vrr` (fixed 1000 Hz, spacing a capped game's frames more evenly — [November 16](../rust/PERFORMANCE.md#november-16-virtual-display-refresh-and-a-capped-games-frame-spacing); an October run measured it about 1 ms slower than twice the stream rate at 60 fps), and `disabled` (match stream rate and turn off automatic frame limiting). Arbitrary Hz strings such as `120hz` are unsupported: use `disabled` to match the stream rate or `legacy` for 2×. A display that refuses its refresh uses the fastest one Windows accepts below it. |
-| Frame limiter — `frame_limiter_enable` | `auto` | **Automatic (virtual displays)**: physical monitors keep the game's own frame rate; virtual displays are limited automatically. The automatic limit switches off while the stream's display refreshes below one and a half times the limit (60 Hz under a 60 fps limit: a game in exclusive fullscreen set its own mode, or the display could not get a faster one), where the display's refresh paces the game, and comes back when the display is fast again; the host log names both changes. |
-| **Displays and HDR** | | |
-| Virtual display — `virtual_display_mode` | `per_client` on Windows 11 23H2 or later, `disabled` on earlier Windows | Each device gets a display at its own resolution and refresh; only Stream here too shares the display the running game is on. Earlier Windows lacks the driver interface the virtual display needs. |
-| Monitor layout while streaming — `virtual_display_layout` | `exclusive` | The other monitors turn off while you stream, so games open on the streamed display. See [Displays and RTSS](#displays-and-rtss). |
-| Physical monitor action — `dd_configuration_option` | `verify_only` | A physical monitor is only checked to be on, and no monitor is switched on or off. Its resolution, refresh rate and HDR still follow their settings; only `disabled` leaves those alone too. |
-| Windows HDR mode — `dd_hdr_option` | `auto` | The streamed display's HDR follows the stream. |
-| Display rotation — `dd_rotation_option` | `disabled` | A monitor keeps its orientation unless you ask it to follow the device. A device's own virtual display that started upright turns with the device; one that started in landscape stays. |
-| HDR dynamic metadata — `hdr_dynamic_metadata` | `true` | HDR10+ and HDR Vivid let a capable display tone-map scene by scene; others ignore it. |
-| Use PC HDR calibration on virtual display — `virtual_display_hdr_calibration` | `false` | That profile describes your monitor, not the device you stream to. |
-| **Sound and input** | | |
-| Stream audio — `stream_audio` | `true` | The host's sound goes to the device. |
-| Audio source — `audio_capture_mode` | `system` | The selected playback device. [Game only and Display app](#game-only-audio) isolate application sound. |
-| [Leave voice chat out](#leave-voice-chat-out) — `voice_chat_exclusion` | `false` | Keep selected chat apps on the PC while streaming System audio on Windows. |
-| Device microphone — `stream_mic` | `true` | A device sends its microphone only when you turn it on there. |
-| Virtual microphone — `microphone_device` | `auto` | Windows uses Steam Streaming Microphone when available, otherwise Rubylight Microphone with USB audio and haptics support installed. Choose `steam` or `rubylight` to use only that input. |
-| Controller input — `controller` | `true` | Devices can use game controllers on the host. |
-| Host audio-to-haptics — `audio_haptics` | `false` | A matter of taste, so you turn it on. |
-| Auto-open device keyboard — `keyboard_follows_focus` | `true` | The device's keyboard opens when a text field on the PC gets the focus. |
-| Keyboard layout — `keyboard_layout` | `client` | Keys map with the layout the device reports. |
-| Touch input mode — `touch_mode` | `client` | Touches arrive as the device sends them. |
-| Client-rendered cursor — `client_cursor` | `true` | A device that can draw the cursor itself moves it without waiting for video. |
-| **Network, pairing and access** | | |
-| Allow pairing — `enable_pairing` | `true` | New devices can pair. Turn it off once yours are paired. |
-| Local network encryption — `lan_encryption_mode` | `0` (Off) | Encryption costs performance on slower devices; the local network is yours. |
-| Internet encryption — `wan_encryption_mode` | `1` (Optional (when supported)) | Streams leaving your network are encrypted whenever the device can; a device that cannot encrypt still streams, with a warning in the console. A system Tailscale VPN counts as local. [In-app private networks](internet-play.md#private-networks) use the internet setting inside an encrypted tunnel. |
-| Web console access — `origin_web_ui_allowed` | `lan` | The console and its API answer only on your local network. |
-| **Permissions and sharing** | | |
-| USB devices — `usb_forwarding` | `false` | A USB device on the PC is a real device, so nothing happens until you press **Set up** once. After that, your own devices with **Keyboard** and **Mouse** may use it. See [Clipboard, files and USB](#clipboard-files-and-usb). |
-| File transfer — `file_transfer` | `false` | Off until you turn it on; each device also needs its own permission. |
-| Shared folders — `shared_folders` | none | Nothing is shared until you add a folder and give it to a device. |
-| Clipboard images — `clipboard_image` | `true` | Devices you allow to use the clipboard get images as well as text. |
-| Host control, Sleep PC, files and clipboard, per device | off | Granted per device under **Devices**; pairing never grants them. |
-| USB devices, per device | follows **Keyboard** and **Mouse** | A device of yours that types and clicks on this PC already controls it. Your yes or no for a device wins; guests, invited devices and browsers need your yes. |
-| [Access ends](#time-limited-device-access), per device | Never | Choose four hours, one day or seven days for a visit. |
-| Approve new devices, per device | first paired device only, if it uses a certificate and has more than **Watch only** | Allows this device to approve pairing requests. If a browser paired first, grant this permission separately under **Devices**. Existing devices keep their permissions. |
-| Can join co-op games, per device — `coop_join` | follows **Launch apps** | Joining a co-op game launches it, so a device that may launch apps may join until you take it away. |
-| WebRTC server — `webrtc_server` | `false` | Only TVs and browsers that speak the Moonlight WebRTC protocol need it. |
-| **Games, power and updates** | | |
-| Quit game when everyone leaves — `terminate_on_pause` | `false` | The game keeps running so you can reconnect. |
-| Steam library — `steam_enabled` | `true` | Steam games appear with their covers. Every other launcher you install adds its games the same way. |
-| Max co-op players — `nucleus_coop_players` | `4` | The game's handler and the free controller slots can allow fewer. |
-| When another device joins the running game — `guest_join` | `off` | Your own devices join or resume the running game as before; choose Ask the player to let guests in yourself. |
-| Default guest permissions — `guest_permission` | `controller` | A guest plays with its own controller; the keyboard and mouse stay yours until you hand them over. |
-| Sleep after idle — `sleep_after_idle_minutes` | `0` (off) | The PC sleeps only when you ask it to. |
-| Lock PC after streaming — `lock_on_last_disconnect` | `false` | Locking changes what you find at the PC after a stream, so it waits for you to ask. |
-| Automatic updates — `updates` | `tell_me` | The host checks for a new release and tells you; you install it when you choose. |
-| Update check frequency — `update_check_interval` | `86400` seconds | Once a day: a new version comes out every week. |
-| Daily check time — `update_check_time` | empty | The interval decides when the host checks, not a time of day. |
-| Beta releases — `notify_pre_releases` | `false` | You get the weekly version; beta releases are offered only when you ask for them. |
+- **Capture, encoding and presets.** Virtual displays feed frames straight from Rubylight's display driver without a capture copy; elsewhere Windows Graphics Capture (WGC) runs first, with Desktop Duplication when WGC is unavailable or when an exclusive-fullscreen app freezes WGC's picture on Automatic. There is no software encoder and no silent fallback. `amd_quality = speed` gives the lowest encode time (2.26 ms median encode and 5.89 ms capture-to-present on 1080p60 AV1 loopback, [October 26](../rust/performance/2026-10.md#october-26-300-rc2-against-the-published-numbers)). Static area sharpening (`encoder_focus`) starts off because favouring still areas enlarges scene cuts.
+- **Frame rate, pacing and bitrate.** `frame_pacing = arrival` encodes and sends each frame as soon as it arrives; `phase_lock = true` aligns captures to a Nightjar display when rates match. `packet_pacing = auto` enables adaptive pacing from the first frame for Wi-Fi and cellular clients (cutting unrecoverable frames on a real laptop over Wi-Fi from 61 to 15.7, [October 25](../rust/performance/2026-10.md#october-25-wi-fi-pacing-hint-on-a-real-laptop)) while keeping fast wired pacing elsewhere; `always` applies it to every stream, `off` uses the route policy only, and `none` sends as fast as the ports carry. `bitrate_adaptation = on` reacts only to loss error correction cannot repair; `delay` stays opt-in. `virtual_display_refresh = legacy` runs virtual displays at 2× stream rate (`enabled` 4×, `480hz` fixed 480 Hz, `vrr` fixed 1000 Hz for steadier capped-game spacing — [November 16](../rust/PERFORMANCE.md#november-16-virtual-display-refresh-and-a-capped-games-frame-spacing), `disabled` matches stream rate and turns off automatic frame limiting). `frame_limiter_enable = auto` limits virtual displays automatically and suspends the limit whenever the display refreshes below 1.5× the cap.
+- **Displays, sound, input and sharing.** On Windows 11 23H2+, `virtual_display_mode` defaults to a per-client virtual display in `exclusive` layout (`dd_configuration_option = verify_only` leaves physical monitor power alone; `dd_hdr_option = auto` follows the stream; `virtual_display_hdr_calibration = false` avoids applying your desktop monitor's profile to a streamed device). Audio streams system sound by default (`voice_chat_exclusion` and `audio_haptics` stay off until chosen; `microphone_device = auto` prefers Steam Streaming Microphone then Rubylight Microphone). Local encryption defaults off for performance on your LAN while internet encryption defaults optional (a system Tailscale VPN counts as local; [in-app private networks](internet-play.md#private-networks) use the internet setting inside an encrypted tunnel). Sensitive features (`usb_forwarding`, `file_transfer`, `shared_folders`, `webrtc_server`, `terminate_on_pause`, `sleep_after_idle_minutes`, `lock_on_last_disconnect`, `guest_join`, `notify_pre_releases`) stay off until you turn them on, and per-device permissions (Host control, Sleep PC, files, clipboard, shared folders) are never granted automatically on pairing (`Approve new devices` goes to the first paired certificate device with more than Watch only; `USB devices` follows Keyboard and Mouse for your own devices; `coop_join` follows Launch apps; [Access ends](#time-limited-device-access) defaults to Never).
 
 These are defaults for **unset** keys, not a list of values you must copy into a configuration file.
 
@@ -674,14 +612,7 @@ The subwoofer's channel of 5.1 and 7.1 reaches the device at the level the game 
 
 A device with fewer speakers than the PC's playback device hears the missing ones from its nearest speakers, 3 dB lower, while the front channels keep their full level. Stereo leaves out the subwoofer's channel. Rubylight turns the mix down only for moments that would exceed full scale.
 
-Two sound options work on the host's audio before it is encoded, and change nothing while they are off:
-
-| Key | Default | What it does |
-| --- | --- | --- |
-| `audio_night_mode` | `false` | Evens out loud and quiet passages, so explosions stay bearable and voices stay clear at low volume. |
-| `audio_headphone_surround` | `false` | For a stereo device, captures the PC's surround channels and renders them for headphones, so sound keeps its direction. |
-
-Both are under Sound & controls › Sound in the console. They can be set per device or app, and switched during a stream from the Couch menu or a native client.
+Two sound options (`audio_night_mode` and `audio_headphone_surround`, both off by default; see [All settings — Sound & controls](settings.md#sound--controls)) work on the host's audio before it is encoded and change nothing while off. Both are under Sound & controls › Sound in the console, can be set per device or app, and can be switched during a stream from the Couch menu or a native client.
 
 ## Keyboard, touch, pen and cursor
 
@@ -808,16 +739,7 @@ If controls do nothing, check the paired device's **Controllers** permission und
 
 ## Couch menu
 
-The PC draws the **Couch menu** into the stream so Moonlight players can reach it ([design](couch-menu-design.md)). Hold **L3+R3** on a controller, press **Ctrl+Alt+Backspace** or hold the top-left corner. In Nightjar, choose **More → PC → Couch menu** from the Control Center. The following settings under **Settings → Sound & controls → Couch menu** choose how it opens. You can also set them in the configuration file or per device or app.
-
-| Setting | Default | Values |
-| --- | --- | --- |
-| `couch_menu` | `true` | Off means no menu: no chord is watched and native clients are not offered it. |
-| `couch_menu_open_with` | `controller,keyboard,touch` | Which ways open it; leave one out to turn that way off. |
-| `couch_menu_controller_chord` | `l3+r3` | The buttons one pad holds, joined by `+`: `select`, `l3`, `r3`, `l1`, `r1`, `guide`, `x`, `y`, `paddle1` to `paddle4`, `touchpad`, `misc`. One button alone works, such as `select`. |
-| `couch_menu_hold_ms` | `1000` | How long the pad holds the chord, 300 to 3000 ms. |
-| `couch_menu_corner_hold_ms` | `1500` | How long a touch, pen or mouse button holds the top-left corner, 500 to 3000 ms. |
-| `couch_menu_keyboard_chord` | `ctrl+alt+backspace` | `ctrl+alt+backspace`, `ctrl+alt+home`, `ctrl+alt+end` or `ctrl+alt+insert`. |
+The PC draws the **Couch menu** into the stream so Moonlight players can reach it ([design](couch-menu-design.md)). Hold **L3+R3** on a controller, press **Ctrl+Alt+Backspace** or hold the top-left corner. In Nightjar, choose **More → PC → Couch menu** from the Control Center. Its settings (`couch_menu`, `couch_menu_open_with`, `couch_menu_controller_chord`, `couch_menu_hold_ms`, `couch_menu_corner_hold_ms`, `couch_menu_keyboard_chord`) live under **Settings → Sound & controls → Couch menu** ([All settings — Sound & controls](settings.md#sound--controls)) and can also be set per device or app. Valid controller buttons are `select`, `l3`, `r3`, `l1`, `r1`, `guide`, `x`, `y`, `paddle1`–`paddle4`, `touchpad` and `misc`, joined by `+` (or a single button).
 
 The pad must hold exactly the chord's buttons; sticks and triggers do not count, another button cancels the hold, and the same chord closes the menu. The game sees the chord's presses before the menu opens.
 
@@ -1343,14 +1265,7 @@ The clipboard, files and folders need a permission you give a device on **Device
 
 ## File transfer
 
-Off by default. With **File transfer** (`file_transfer`) on, paired devices can send files to this PC and download them again over the streaming HTTPS port ([Native API, Files](native-api.md#files)). Each device also needs **Upload files** or **Download files** under its permissions on **Devices**; no device has them until you tick them, and **Everything** leaves them as they are. Files are written as the Windows user who is signed in; with nobody signed in, transfers are refused.
-
-| Key | Default | What it means |
-| --- | --- | --- |
-| `file_transfer` | `false` | Turns file transfer on. Applies to the next request. |
-| `file_transfer_dir` | empty | The folder uploads go to and downloads come from, as an absolute path. Empty means `Downloads\Rubylight` of the signed-in user. |
-| `file_transfer_max_mb` | `4096` | The largest upload in MiB, refused before it starts. |
-| `file_transfer_stream_mbps` | `50` | While a stream runs or starts, uploads and downloads including shared folders and clipboard pictures and files over HTTPS share this many Mbit/s. `0` lets them run at full speed. Applies to running transfers within a second. Nightjar 8.2 and earlier can time out after 35 seconds, about 4.4 MB per Mbit/s for a single picture or file range. A 25 MB picture needs at least 6 Mbit/s with those clients, more if other transfers share the limit. |
+Off by default. With **File transfer** (`file_transfer`) on, paired devices can send files to this PC and download them again over the streaming HTTPS port ([Native API, Files](native-api.md#files)). Each device also needs **Upload files** or **Download files** under its permissions on **Devices**; no device has them until you tick them, and **Everything** leaves them as they are. Files are written as the Windows user who is signed in; with nobody signed in, transfers are refused. Keys and defaults (`file_transfer`, `file_transfer_dir`, `file_transfer_max_mb`, `file_transfer_stream_mbps`) are in [All settings — Network](settings.md#network). Note that `file_transfer_stream_mbps` applies to running transfers within a second (shared with shared folders and HTTPS clipboard transfers; `0` is unlimited), and Nightjar 8.2 and earlier can time out after 35 seconds (~4.4 MB per Mbit/s for a single file or picture, so a 25 MB picture needs at least 6 Mbit/s with those clients).
 
 ## Shared folders
 
@@ -1362,13 +1277,7 @@ A device sees a folder only once you share it with that device: on **Devices**, 
 
 ## WebRTC server
 
-Off by default. With **WebRTC server** (`webrtc_server`) on, Rubylight listens for TVs and browsers that speak the Moonlight WebRTC protocol (version 2). They can find the PC, pair, sign in, list its apps and stream. [WebRTC server](webrtc.md) has the setup, what streams and the protocol extensions for client authors.
-
-| Key | Default | What it means |
-| --- | --- | --- |
-| `webrtc_server` | `false` | Turns the server on. Needs a restart; **Turn on** on the console's **Stream in the browser** page saves it and restarts in one step. |
-| `webrtc_port` | `8000` | TCP port of the WebSocket, announced in the discovery reply. 1024 to 65535. Discovery itself always listens on UDP 8000, where TVs send their broadcast. |
-| `webrtc_media_port` | `8001` | UDP port for WebRTC video, audio and input. 1024 to 65535. Guests of the console's stream use the next four ports ([guests](browser-guests.md#what-must-be-reachable)). |
+Off by default. With **WebRTC server** (`webrtc_server`) on, Rubylight listens for TVs and browsers that speak the Moonlight WebRTC protocol (version 2). They can find the PC, pair, sign in, list its apps and stream. [WebRTC server](webrtc.md) has the setup, what streams and the protocol extensions for client authors; keys and default ports (`webrtc_server`, `webrtc_port` TCP 8000 / UDP 8000 discovery, `webrtc_media_port` UDP 8001, plus the next four UDP ports for [browser guests](browser-guests.md#what-must-be-reachable)) are in [All settings — Network](settings.md#network).
 
 - Pairing: the TV shows a four-digit PIN and the request appears on **Devices** next to Moonlight's, with a WebRTC badge. Enter the PIN there. The TV then holds a client ID and a secret; the secret is stored in `sunshine_state.json` and is never shown in the console. Paired TVs are listed on **Devices** with a WebRTC badge, where you can disable or unpair them. A disabled or unpaired TV is disconnected at once. At most 32 TVs stay paired; the oldest go first.
 - Signalling is plain `ws://`, not encrypted. Signing in keeps other devices from using or interrupting a stream; it does not hide what is sent on the network. Only peers on the local network are served: loopback, private (RFC 1918), link-local, unique-local IPv6 and carrier-grade NAT (100.64.0.0/10) addresses. Anything else is closed before its first message and logged. Do not forward these ports on your router.
@@ -1384,13 +1293,7 @@ Away from home, Nightjar tries the PC's own addresses, including IPv6 and a forw
 
 **Play over the internet** (`internet_play`) lets Nightjar reach the PC without forwarding ports. Connect once at home or through a VPN so the paired device gets its key. For a direct path, the host finds its public address through STUN and exchanges encrypted notes with the device through a public directory (OpenDHT). Neither service carries the stream ([Privacy](privacy.md#third-party-services)). Even with the setting off, an [invite to a friend](multiclient.md#invite-a-friend-over-the-internet) starts this exchange for unused invites and the devices paired from them until they expire.
 
-If both routers change ports per destination, the direct punch fails. IPv6, a forwarded port or a VPN can still work. With **Play over the internet** on, you can also [join Tailscale or ZeroTier in both apps](internet-play.md#private-networks). Nightjar tries that network alongside the direct punch. The provider can relay the encrypted stream. Turning the setting off suspends memberships and keeps their identities until you remove them.
-
-| Key | Default | What it means |
-| --- | --- | --- |
-| `upnp` | `false` | Automatic port forwarding through UPnP, PCP or NAT-PMP, and IPv6 pinholes. Browser guests' ports follow their invite links instead. |
-| `internet_play` | `false` | Play over the internet for paired Nightjar devices. Needs a restart. |
-| `internet_play_stun_servers` | empty | STUN servers for the public address, `host:port` separated by commas or spaces. Empty uses `stun.moonlight-stream.org:3478` and `stun.cloudflare.com:3478`. Needs a restart. |
+If both routers change ports per destination, the direct punch fails. IPv6, a forwarded port or a VPN can still work. With **Play over the internet** on, you can also [join Tailscale or ZeroTier in both apps](internet-play.md#private-networks). Nightjar tries that network alongside the direct punch. The provider can relay the encrypted stream. Turning the setting off suspends memberships and keeps their identities until you remove them. Keys and defaults (`upnp`, `internet_play`, `internet_play_stun_servers`) are in [All settings — Network](settings.md#network).
 
 <a id="away-wake-relay"></a>
 
@@ -1398,11 +1301,7 @@ If both routers change ports per destination, the direct punch fails. IPv6, a fo
 
 A sleeping PC cannot answer from the internet, so a device that is away cannot wake it by itself. **Remote wake relay** (`away_wake_relay`, **Settings → Network → Discovery and internet**, needs Play over the internet) lets an always-on paired device on the PC's network do it: a Nightjar desktop client left running on a mini PC or a home server enrolls as a relay while the PC is awake, and when a paired device that is away taps **Wake**, it asks that relay over the same direct path as Play over the internet, and the relay sends the PC's Wake-on-LAN packets on the local network.
 
-The PC gives each relay only what it needs: the network adapters' MAC addresses and broadcast addresses to wake, and a key per paired device that may wake it. A relay sends a wake only for a device paired with this PC that may start games, only to those MAC addresses on its own network, at most one short burst per request and one every ten seconds per PC, and never twice for a repeated request. Enrolling needs Host control from a device on the PC's network. Unpairing a device, revoking a relay or rotating the keys in **Settings → Network → Remote wake relay** stops it within five minutes, as soon as each relay refreshes while the PC is awake.
-
-| Key | Default | What it means |
-| --- | --- | --- |
-| `away_wake_relay` | `false` | Paired devices on this network may enroll as wake relays, and paired devices that are away may ask them to wake this PC. Needs Play over the internet and Wake-on-LAN. |
+The PC gives each relay only what it needs: the network adapters' MAC addresses and broadcast addresses to wake, and a key per paired device that may wake it. A relay sends a wake only for a device paired with this PC that may start games, only to those MAC addresses on its own network, at most one short burst per request and one every ten seconds per PC, and never twice for a repeated request. Enrolling needs Host control from a device on the PC's network. Unpairing a device, revoking a relay or rotating the keys in **Settings → Network → Remote wake relay** stops it within five minutes, as soon as each relay refreshes while the PC is awake. See [All settings — Network](settings.md#network) for the key and default.
 
 ## Multiple instances
 

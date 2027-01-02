@@ -1,0 +1,15 @@
+# Short-lived privileged prepare/teardown helper for one seat (serialized via PrepareLock).
+# Connects the seat's netns with unprivileged `pasta` (user `rl-pasta`), installs `table inet
+# rubylight_seats` output hook, and atomically mounts ONLY `steamapps/common` + manifests RO
+# (idmapped) in 0700 stage. Fails closed on missing/old `pasta`, `nft`, or unsupported idmap.
+[Unit]
+Description=Prepare Rubylight multi-seat %i (pasta netns + RO idmapped mounts)
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_NET_ADMIN CAP_SYS_PTRACE CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_KILL CAP_SETUID CAP_SETGID
+NoNewPrivileges=yes
+ExecStart=/usr/libexec/rubylight/rubylight-seats prepare --user %i
+ExecStop=/usr/libexec/rubylight/rubylight-seats teardown --user %i

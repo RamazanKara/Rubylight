@@ -205,7 +205,27 @@ fn toml_inline_table_count(toml: &str, section: &str, key: &str) -> usize {
 
 #[test]
 fn generated_tables_match_settings_toml_counts_and_uniqueness() {
-    let toml = include_str!("../../../settings.toml").replace("\r\n", "\n");
+    let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let mut toml = std::fs::read_to_string(manifest.join("settings.toml"))
+        .expect("read settings.toml")
+        .replace("\r\n", "\n");
+    let split_dir = manifest.join("settings.d");
+    if split_dir.is_dir() {
+        let mut parts: Vec<_> = std::fs::read_dir(&split_dir)
+            .expect("read settings.d")
+            .map(|e| e.expect("dir entry").path())
+            .filter(|p| p.extension().is_some_and(|e| e == "toml"))
+            .collect();
+        parts.sort();
+        for part in parts {
+            toml.push('\n');
+            toml.push_str(
+                &std::fs::read_to_string(&part)
+                    .expect("read settings.d fragment")
+                    .replace("\r\n", "\n"),
+            );
+        }
+    }
     let mut toml_keys = BTreeSet::new();
     let mut toml_overrides = BTreeSet::new();
     let mut toml_restarts = BTreeSet::new();

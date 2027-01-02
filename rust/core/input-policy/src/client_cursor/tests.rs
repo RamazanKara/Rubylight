@@ -1807,3 +1807,107 @@ fn end_reports_whether_an_active_session_ended_for_video_wake() {
     assert!(cursor.needs_frame());
     assert!(!cursor.end(1));
 }
+
+/// A host that keeps the pointer in the video (a Mac) says only where it is.
+#[test]
+fn positions_alone_leave_the_pointer_in_the_video_and_send_no_shape() {
+    let cursor = ClientCursor::default();
+    let now = Instant::now();
+    let at = |position, showing| OsCursor {
+        showing,
+        position,
+        clip: None,
+    };
+    let positions = |enabled, want_state| {
+        CursorShapeRequest {
+            enabled,
+            max_edge: 96,
+            want_position: enabled,
+            want_state,
+        }
+        .encode_bytes()
+    };
+    let sent = || {
+        CursorPosition::decode(&cursor.take_position(1)?).map(|p| (p.visible, p.x_norm, p.y_norm))
+    };
+
+    // Shapes alone are not offered, and nothing is noted without a session.
+    assert_eq!(cursor.on_position_request(&request(true, 96), 1), None);
+    cursor.note_position(1, at(Some((1, 2)), true), now);
+    assert!(!cursor.pos_queued() && !cursor.position_session());
+
+    assert_eq!(
+        cursor.on_position_request(&positions(true, true), 1),
+        Some(true)
+    );
+    assert!(cursor.position_session());
+    assert!(!cursor.active() && !cursor.state_session());
+    let arrow = solid(1, 1, [1, 1, 1, 255]);
+    assert!(!cursor.note(Some(pointer(&arrow, 1, 1)), "D1"));
+    assert!(!cursor.queued());
+
+    cursor.note_position(2, at(Some((1, 2)), true), now);
+    assert_eq!(sent(), None, "another peer's pointer");
+    cursor.note_position(1, at(Some((100, 200)), true), now);
+    assert_eq!(sent(), Some((true, 100, 200)));
+    cursor.note_position(1, at(Some((100, 200)), true), now);
+    assert_eq!(sent(), None, "nothing moved");
+    cursor.note_position(1, at(Some((300, 200)), false), now);
+    assert_eq!(
+        sent(),
+        Some((true, 300, 200)),
+        "macOS calls a pointer hidden that it draws"
+    );
+    cursor.note_position(1, at(None, true), now);
+    assert_eq!(sent(), Some((false, 300, 200)), "on another display");
+
+    assert_eq!(
+        cursor.on_position_request(&positions(false, false), 1),
+        Some(false)
+    );
+    assert!(!cursor.position_session());
+    // A session with shapes afterwards is a whole one.
+    assert_eq!(cursor.on_request(&request(true, 96), true, 1), Some(true));
+    assert!(cursor.active() && !cursor.position_session());
+}
+
+/// The last position of a movement may get lost, so it goes twice more once the pointer rests.
+#[test]
+fn a_resting_pointers_position_goes_twice_more() {
+    let cursor = ClientCursor::default();
+    let ask = CursorShapeRequest {
+        enabled: true,
+        max_edge: 96,
+        want_position: true,
+        want_state: false,
+    };
+    assert_eq!(
+        cursor.on_position_request(&ask.encode_bytes(), 1),
+        Some(true)
+    );
+    let start = Instant::now();
+    let pass = |ms, x| {
+        let os = OsCursor {
+            showing: true,
+            position: Some((x, 5)),
+            clip: None,
+        };
+        cursor.note_position(1, os, start + Duration::from_millis(ms));
+        CursorPosition::decode(&cursor.take_position(1)?).map(|p| (p.x_norm, p.seq))
+    };
+
+    let (x, first) = pass(0, 10).unwrap();
+    assert_eq!(x, 10);
+    assert_eq!(pass(49, 10), None);
+    // It moves on: the wait starts anew.
+    assert_eq!(pass(50, 20), Some((20, first + 1)));
+    assert_eq!(pass(99, 20), None);
+    // Each has its own sequence number, as a client drops one it has had.
+    assert_eq!(pass(100, 20), Some((20, first + 2)));
+    assert_eq!(pass(108, 20), None);
+    assert_eq!(pass(299, 20), None);
+    assert_eq!(pass(300, 20), Some((20, first + 3)));
+    for ms in [308, 1_000, 60_000] {
+        assert_eq!(pass(ms, 20), None, "nothing more while it rests");
+    }
+}

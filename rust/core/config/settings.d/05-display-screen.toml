@@ -1,0 +1,316 @@
+# Display & screen host settings (`part = "display_screen"`).
+# Part of the host settings catalog loaded alongside ../settings.toml.
+
+[[setting]]
+key = "output_name"
+search = ["second monitor", "wrong monitor", "which screen", "multi monitor"]
+part = "display_screen"
+type = "string"
+default = ""
+restart = true
+category = "display"
+group = "Streamed display"
+label = "Physical display"
+description = "Monitor to stream when not using a virtual display. Automatic is your primary monitor."
+details = "Streams fail to start if the selected monitor is unplugged or powered off (unless Physical monitor action is set to turn it on)."
+control = { kind = "display" }
+doc_summary = "Physical monitor to stream when not using a virtual display (empty uses primary). Supports `window:<hwnd>/<pid>@<display>` for automated testing."
+
+[[setting]]
+key = "virtual_display_mode"
+search = ["ultrawide", "black bars", "headless", "dummy plug", "second monitor", "no monitor"]
+part = "display_screen"
+type = "enum"
+default = ""
+default_text = "One for each device on Windows 11 23H2 or later, otherwise a monitor"
+override_allowed = true
+tier = "home"
+category = "display"
+group = "Streamed display"
+label = "Virtual display"
+description = "Stream a virtual display in your device's resolution and refresh rate instead of one of this PC's monitors."
+details = "Automatic creates one virtual display per device on Windows 11 23H2+ and uses a physical monitor on older Windows. Shared uses a single virtual display for all clients. Headless PCs with no active monitors always use a virtual display."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "", label = "Automatic (per device on Win 11 23H2+)" }, { value = "disabled", label = "Off (use physical monitor)" }, { value = "per_client", label = "One per device" }, { value = "shared", label = "Shared across devices" }] }
+
+[[setting]]
+key = "virtual_display_layout"
+search = ["monitors while streaming", "turn off monitor", "black screen on pc", "privacy", "extended desktop"]
+part = "display_screen"
+type = "enum"
+default = "exclusive"
+tier = "home"
+category = "display"
+group = "Streamed display"
+label = "Monitor layout while streaming"
+description = "Exclusive turns physical monitors off during the stream so games open on the virtual display. Extend keeps your monitors on."
+details = "Games launch on the primary display. Isolate places the virtual display away from physical monitors so the mouse cannot drift onto it. Remote Monitor streams always keep physical monitors active."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "exclusive", label = "Exclusive (monitors off)" }, { value = "extended", label = "Extend (keep PC primary)" }, { value = "extended_primary", label = "Extend (make stream primary)" }, { value = "extended_isolated", label = "Isolate (keep PC primary)" }, { value = "extended_primary_isolated", label = "Isolate (make stream primary)" }] }
+aliases = { match = "dash", spellings = { ensure_active = "extended", ensure_primary = "extended_primary", ensure_only_display = "exclusive" } }
+
+[[setting]]
+key = "dd_virtual_display_scale"
+search = ["small text", "dpi", "text size"]
+part = "display_screen"
+type = "enum"
+default = 0
+override_allowed = true
+category = "display"
+group = "Streamed display"
+label = "Virtual display scaling"
+description = "Windows text and app scaling for virtual displays. Client display scaling requests take priority (set Nightjar to \"PC's own\" to use this)."
+details = "Keep uses Windows' remembered scale. Recommended picks a scale for the resolution (e.g., 125% at 1080p). Client display scaling requests take priority. Choosing a scale Windows does not support at that resolution prevents streams from starting. A physical monitor keeps its own scale unless you set one for a single device."
+validate = { kind = "select" }
+control = { kind = "select", options_ref = "scales" }
+visible_when = { ref = "virtualDisplayOs" }
+host_gated = "virtual_display_os"
+
+[[setting]]
+key = "virtual_display_sizes"
+search = ["custom resolution", "1280x1024", "640x480", "older games", "add resolution"]
+part = "display_screen"
+type = "list"
+default = []
+category = "display"
+group = "Streamed display"
+label = "Your own virtual display sizes"
+description = "Add sizes a game can choose on the virtual display, such as 1280 × 1024 for an older game. They count from the next stream."
+details = "Choose the size in the game's own display settings. The picture keeps its shape, with black bars where it does not fill your screen. A stream leaves out sizes larger than its own picture, so games still start in the size of your device. Up to 8 sizes. Leave the refresh rate empty unless the game needs a certain one: the size then runs as fast as the virtual display."
+control = { kind = "display-sizes" }
+visible_when = { ref = "virtualDisplayOs" }
+host_gated = "virtual_display_os"
+caution_when = { ref = "ownSizesCaution" }
+validate = { kind = "display_sizes" }
+
+[[setting]]
+key = "virtual_display_d3d12"
+search = ["stutter", "gpu load", "compute queue", "direct conversion", "nv12", "p010"]
+part = "display_screen"
+type = "enum"
+default = "auto"
+override_allowed = true
+advanced = true
+category = "encoders"
+group = "Capture"
+label = "D3D12 for virtual displays"
+description = "Keeps a stream smoother while a game uses the whole graphics card. If streams with a virtual display stutter or stay black, try D3D12, copy only first, then D3D11."
+details = "Automatic tries D3D12 with direct conversion when supported. With direct conversion, the display driver prepares the picture for the encoder itself, which is meant to save AMD Radeon cards work at high resolutions. It is not available on Intel cards. It needs a single viewer; otherwise the stream uses the copy, and Stream details says why. D3D12 needs Windows 11 24H2 or later. A change applies when the next virtual display is created. If D3D12 has trouble on this PC, Rubylight uses D3D11 until it restarts."
+# "enable" is direct conversion and "enabled" the copy: core/config/src/config/swap_chain.rs says why.
+control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "enable", label = "D3D12, direct conversion" }, { value = "enabled", label = "D3D12, copy only" }, { value = "disabled", label = "D3D11" }] }
+aliases_ref = "swapChainWords"
+visible_when = { ref = "virtualDisplayOs" }
+host_gated = "virtual_display_os"
+caution_when = { when = { read_eq = "virtual_display_d3d12", default = "auto", value = "enabled" }, message = "If 4K HDR feels slower, try D3D11." }
+validate = { kind = "swap_chain" }
+
+[[setting]]
+key = "dd_configuration_option"
+search = ["kscreen doctor", "enable monitor", "switch display", "edid"]
+part = "display_screen"
+type = "enum"
+default = "verify_only"
+override_allowed = true
+category = "display"
+group = "Streamed display"
+label = "Physical monitor action"
+description = "Controls how Rubylight adjusts physical monitors when streaming one directly. Changes revert when the stream ends."
+details = "Verify only fails if the chosen monitor is off. Turn on enables it; Make primary moves the taskbar there; Only display disables other monitors. Do nothing skips monitor, resolution, refresh, and HDR changes."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "verify_only", label = "Verify monitor is on" }, { value = "ensure_active", label = "Turn monitor on" }, { value = "ensure_primary", label = "Turn on and make primary" }, { value = "ensure_only_display", label = "Turn on and disable others" }, { value = "disabled", label = "Do nothing" }] }
+caution_when = { when = { read_eq = "dd_configuration_option", default = "verify_only", value = "ensure_only_display" }, message = "Other physical monitors will turn off while streaming a physical monitor." }
+
+[[setting]]
+key = "dd_resolution_option"
+search = ["wrong resolution", "4k", "black bars", "aspect ratio", "stream resolution", "ultrawide"]
+part = "display_screen"
+type = "enum"
+default = "auto"
+override_allowed = true
+tier = "home"
+category = "display"
+group = "Resolution and refresh rate"
+label = "Display resolution"
+description = "Match device switches the streamed display to the device's resolution and restores it afterward."
+details = "If a physical monitor lacks the requested resolution, Rubylight keeps its native mode and scales the video. Virtual displays always match the client unless Fixed resolution is chosen."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "auto", label = "Match device" }, { value = "disabled", label = "Keep current" }, { value = "manual", label = "Fixed resolution" }], fixed = { value = "manual", key = "dd_manual_resolution" } }
+
+[[setting]]
+key = "dd_manual_resolution"
+part = "display_screen"
+type = "string"
+default = ""
+override_allowed = true
+category = "display"
+group = "Resolution and refresh rate"
+label = "Fixed resolution"
+description = "Enter a resolution such as 2560 × 1440 to use Fixed resolution."
+details = "Range 320 × 200 to 7680 × 4320. The encoded picture is scaled to fit the client's requested size. Physical monitors lacking the mode keep their current resolution."
+inactive_hint = "Set Display resolution to Fixed resolution to use this setting."
+part_of = "dd_resolution_option"
+control = { kind = "text", placeholder = "2560 × 1440", mono = true, presets = [{ value = "1280x720", label = "1280 × 720" }, { value = "1920x1080", label = "1920 × 1080" }, { value = "2560x1440", label = "2560 × 1440" }, { value = "3840x2160", label = "3840 × 2160" }] }
+visible_when = { read_eq = "dd_resolution_option", default = "auto", value = "manual" }
+required_when = { read_eq = "dd_resolution_option", default = "auto", value = "manual" }
+doc_summary = "WIDTHxHEIGHT, for example 2560x1440. The width can be 320 to 7680 and the height 200 to 4320."
+
+[[setting]]
+key = "dd_refresh_rate_option"
+search = ["120 fps", "120 hz", "60 hz", "144 hz"]
+part = "display_screen"
+type = "enum"
+default = "auto"
+override_allowed = true
+category = "display"
+group = "Resolution and refresh rate"
+label = "Display refresh rate"
+description = "Match stream sets the streamed display to the client's requested frame rate and restores it afterward."
+details = "Highest available and Keep current apply to physical monitors only. Virtual displays follow Virtual display refresh rate under Frame limiter."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "auto", label = "Match stream" }, { value = "prefer_highest", label = "Highest available" }, { value = "disabled", label = "Keep current" }, { value = "manual", label = "Fixed refresh rate" }], fixed = { value = "manual", key = "dd_manual_refresh_rate" } }
+
+[[setting]]
+key = "dd_manual_refresh_rate"
+part = "display_screen"
+type = "int"
+default = ""
+override_allowed = true
+category = "display"
+group = "Resolution and refresh rate"
+label = "Fixed refresh rate"
+description = "Required when Display refresh rate is set to Fixed refresh rate (empty fails streams). Enter Hz, such as 60 or 59.94."
+details = "Range 1 to 1000 Hz (up to 3 decimals). Takes priority over automatic high-Hz virtual display refresh. Physical monitors lacking this rate keep their current refresh."
+inactive_hint = "Set Display refresh rate to Fixed refresh rate to use this setting."
+part_of = "dd_refresh_rate_option"
+validate = { kind = "host" }
+control = { kind = "number", min = 1, max = 1000, step = 0.001, unit = "Hz" }
+visible_when = { read_eq = "dd_refresh_rate_option", default = "auto", value = "manual" }
+required_when = { read_eq = "dd_refresh_rate_option", default = "auto", value = "manual" }
+doc_default = "empty"
+
+[[setting]]
+key = "dd_disconnect_behavior"
+search = ["resolution not restored", "monitor stays off"]
+part = "display_screen"
+type = "enum"
+default = "restore"
+override_allowed = true
+category = "display"
+group = "After a stream"
+label = "On device disconnect"
+description = "Restore displays puts your monitors back after the restore delay. Keep while paused leaves the virtual display active for quick reconnects."
+details = "With Keep while paused, Exclusive layouts still restore monitors after the restore delay unless Keep monitors off while paused is enabled."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "restore", label = "Restore after delay" }, { value = "keep_while_paused", label = "Keep while paused" }] }
+doc_default = "`restore`"
+doc_summary = "Restore displays after the delay (`restore`) or keep the stream display active while paused (`keep_while_paused`)."
+
+[[setting]]
+key = "dd_config_revert_delay"
+part = "display_screen"
+type = "int"
+default = 3000
+default_text = "Automatic"
+override_allowed = true
+category = "display"
+group = "After a stream"
+label = "Display restore delay"
+description = "Wait time after disconnect before restoring your monitors, allowing quick reconnects without screen flicker."
+details = "While nothing is chosen here, a lost connection keeps the display for up to a minute so the device can come back. Under Exclusive layout, physical monitors stay off meanwhile; using this PC's mouse or keyboard brings them back at once, a controller doesn't. Custom values are in milliseconds and apply to both. The longest is 30 days."
+validate = { kind = "host" }
+control = { kind = "number", min = 0, max = 2592000000, step = 100, unit = "ms", presets = [{ value = 0, label = "Right away" }, { value = 1000, label = "1 second" }, { value = 3000, label = "3 seconds" }, { value = 10000, label = "10 seconds" }, { value = 30000, label = "30 seconds" }] }
+
+[[setting]]
+key = "dd_paused_virtual_display_timeout_secs"
+part = "display_screen"
+type = "int"
+default = 7200
+override_allowed = true
+category = "display"
+group = "After a stream"
+label = "Paused display timeout"
+description = "How long to keep a disconnected device's virtual display alive while its app stays running, before restoring monitors."
+details = "Custom values are in seconds (0 keeps it until the app exits). Exclusive layouts still use Display restore delay unless Keep monitors off while paused is on."
+validate = { kind = "int_range", min = 0, max = 9223372036854775807, error = "dd_paused_virtual_display_timeout_secs must be 0 or more" }
+control = { kind = "number", min = 0, step = 1, unit = "s", presets = [{ value = 600, label = "10 minutes" }, { value = 1800, label = "30 minutes" }, { value = 7200, label = "2 hours" }, { value = 28800, label = "8 hours" }, { value = 0, label = "Until the app closes" }] }
+doc_summary = "Seconds to keep a disconnected virtual display active while paused (0 keeps until app exits)."
+
+[[setting]]
+key = "dd_hold_layout_while_paused"
+part = "display_screen"
+type = "bool"
+default = false
+override_allowed = true
+category = "display"
+group = "After a stream"
+label = "Keep monitors off while paused"
+description = "With Exclusive layout, keep physical monitors off during disconnects so waking monitors cannot steal the game. Win+P is blocked; use the Restore hotkey."
+details = "Monitors remain off until the device reconnects or the restore/paused timeout expires. Helpful for HDMI displays that re-announce themselves while asleep."
+control = { kind = "toggle" }
+doc_summary = "With Exclusive layout, keep physical monitors off while a device is disconnected until reconnect or timeout."
+
+[[setting]]
+key = "dd_snapshot_exclude_devices"
+part = "display_screen"
+type = "list"
+default = []
+advanced = true
+category = "display"
+group = "After a stream"
+label = "Excluded displays"
+description = "Display device IDs to skip when restoring your saved monitor layout (for example, a hardware dummy plug)."
+control = { kind = "list", placeholder = "Display device ID" }
+doc_summary = "JSON list of display device IDs skipped when restoring the saved layout."
+
+[[setting]]
+key = "dd_snapshot_restore_hotkey"
+search = ["monitor stays off", "resolution not restored", "reset displays"]
+part = "display_screen"
+type = "string"
+default = ""
+category = "display"
+group = "After a stream"
+label = "Emergency restore hotkey"
+description = "Keyboard shortcut (for example, Ctrl+Alt+Shift+F9) that ends all streams and restores your monitors if displays ever get stuck."
+details = "Combines modifiers (Ctrl, Alt, Shift, Win) and a key (F1-F24, letter, digit, or hex virtual-key code such as 0x2E) joined with +. A bare key defaults to Ctrl+Alt+Shift; prefix with None+ for a single-key trigger. Leave empty or set to off to disable."
+control = { kind = "text", placeholder = "Off (e.g. Ctrl+Alt+Shift+F9)", mono = true }
+
+[[setting]]
+key = "enable_remote_monitor"
+search = ["extra display", "view only"]
+part = "display_screen"
+type = "bool"
+default = true
+category = "display"
+group = "Remote monitors"
+label = "Remote Monitor app entry"
+description = "Show Remote Monitor in the app list so a device can act as an extra, view-only display. Turn it off to remove the entry and refuse new Remote Monitor sessions."
+details = "A device that still has a remote monitor can resume or disconnect it."
+control = { kind = "toggle" }
+rust_accessor = { kind = "bool", method = "enable_remote_monitor", doc = "Whether devices are offered Remote Monitor and may start one (`enable_remote_monitor`, on by default)." }
+
+[[setting]]
+key = "remote_monitor_mute_audio"
+part = "display_screen"
+type = "bool"
+default = false
+category = "display"
+group = "Remote monitors"
+label = "Mute remote monitors"
+description = "Send video and input without audio when a device connects as an extra remote monitor."
+control = { kind = "toggle" }
+
+[[setting]]
+key = "remove_remote_monitor"
+part = "display_screen"
+type = "enum"
+default = "never"
+category = "display"
+group = "Remote monitors"
+label = "Remove remote monitor"
+description = "Choose when to remove a remote monitor from Windows: never, when the stream ends, or immediately on disconnect."
+details = "When stream ends allows brief resumes without leaving stray displays behind. Never keeps the monitor in Windows so the device can resume where it was."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "never", label = "Never" }, { value = "stream_end", label = "When stream ends" }, { value = "disconnect", label = "On disconnect" }] }
+doc_default = "`never`"
+rust_accessor = { kind = "enum_ci", method = "remove_remote_monitor", ret = "RemoveRemoteMonitor", variants = [["never", "RemoveRemoteMonitor::Never"], ["stream_end", "RemoveRemoteMonitor::StreamEnd"], ["disconnect", "RemoveRemoteMonitor::Disconnect"]], doc = "When a remote monitor is removed from Windows: `never` (default), `stream_end` or `disconnect`." }

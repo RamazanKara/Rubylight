@@ -1,0 +1,8 @@
+// Managed by rubylight-seats: default-deny ALL Polkit actions for managed seats (F5 / D4).
+// Numbered 00- so no distro rule can grant YES to rl-seat-1..8 before this runs.
+polkit.addRule(function(action, subject) {
+    if (/^rl-seat-[1-8]$/.test(subject.user)) {
+        return polkit.Result.NO;
+    }
+    return undefined;
+});

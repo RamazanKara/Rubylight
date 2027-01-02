@@ -231,7 +231,7 @@ impl Injector {
         }
         self.stream = next;
         if let Some(worker) = &self.desktop {
-            worker.update(move |i| i.set_stream_size(width, height));
+            worker.update_state(|state| state.stream_size = Some((width, height)));
         }
     }
 
@@ -302,7 +302,7 @@ impl Injector {
         {
             output.clone_into(&mut worker.output);
             let owned = output.to_owned();
-            worker.update(move |i| i.set_output(&owned));
+            worker.update_state(|state| state.output = Some(owned));
         }
         if self
             .lookup
@@ -339,7 +339,12 @@ impl Injector {
         }
         self.resizing = hold;
         if let Some(worker) = &self.desktop {
-            worker.update(move |i| i.hold_positions(hold));
+            worker.update_state(|state| {
+                if hold {
+                    state.release_mouse_on_hold = true;
+                }
+                state.hold_positions = Some(hold);
+            });
         }
         if hold {
             if self.desktop.is_none() {

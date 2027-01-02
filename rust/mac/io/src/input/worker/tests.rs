@@ -210,16 +210,18 @@ fn slow_driver_queue_coalesces_without_crossing_click_edges() {
                         }],
                         received: Some(now),
                         queued: now,
+                        token: 0,
                     })));
                 }
                 assert!(queue.push(Work::Input(Input {
                     events: vec![Event::Relative { x: 1, y: 0 }],
                     received: Some(now),
                     queued: now,
+                    token: 0,
                 })));
             }
             if tick % delay == 0
-                && let Some((Some(Work::Input(batch)), _)) = queue.next(Some(now))
+                && let Some((_, Some(Work::Input(batch)), _)) = queue.next(Some(now))
             {
                 let done = now + Duration::from_millis(delay);
                 assert!(done - batch.received.unwrap() <= Duration::from_millis(2 * delay));
@@ -353,4 +355,443 @@ fn handoff_revokes_pending_presses_and_orders_release_before_next_peer() {
         "peer A's revoked right button press must not be posted: {a_events:?}"
     );
     assert_eq!(sink_b.events().len(), 1);
+}
+
+#[test]
+fn in_flight_batch_refuses_presses_after_revoke() {
+    let (sink, gate) = SlowSink::new((100.0, 100.0), Duration::ZERO);
+    let (front_sink, fg) = SlowSink::new((100.0, 100.0), Duration::ZERO);
+    *fg.0.lock().unwrap() = true;
+    let worker_sink = sink.clone();
+
+    let mut injector = Injector::new_control_with(
+        "display-1",
+        "disabled",
+        &Config::default(),
+        Default::default(),
+        || true,
+        move || Ok(Box::new(SharedSink(front_sink))),
+        move || Ok(Box::new(SharedSink(worker_sink))),
+        single_display,
+        Duration::from_millis(500),
+        Instant::now,
+        Duration::ZERO,
+        |_, _, _| {},
+    )
+    .expect("injector");
+
+    // Single batch: move stalls in sink.post, followed by a left mouse down.
+    injector.apply_all(&[
+        Event::Relative { x: 1, y: 0 },
+        Event::MouseButton {
+            button: 1,
+            down: true,
+        },
+    ]);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !sink.first_entered.load(Ordering::Acquire) {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+
+    // Revoke and drop while the move is still in flight.
+    injector.revoke_all();
+    drop(injector);
+
+    {
+        let (lock, cvar) = &*gate;
+        *lock.lock().unwrap() = true;
+        cvar.notify_all();
+    }
+    std::thread::sleep(Duration::from_millis(40));
+
+    let events = sink.events();
+    assert!(
+        !events.iter().any(|e| matches!(
+            e,
+            PostedEvent::MouseButton {
+                button: 0,
+                down: true,
+                ..
+            }
+        )),
+        "revoked client must not post remaining presses in an in-flight batch: {events:?}"
+    );
+}
+
+#[test]
+fn touch_mouse_mode_release_survives_250ms_stall() {
+    let mut batch = Input {
+        events: vec![
+            Event::Touch {
+                event: 1,
+                id: 1,
+                x: 0.5,
+                y: 0.5,
+                pressure: 0.5,
+                major: 0.0,
+                minor: 0.0,
+                rotation: 0,
+            },
+            Event::Touch {
+                event: 2,
+                id: 1,
+                x: 0.5,
+                y: 0.5,
+                pressure: 0.0,
+                major: 0.0,
+                minor: 0.0,
+                rotation: 0,
+            },
+            Event::Touch {
+                event: 4,
+                id: 2,
+                x: 0.5,
+                y: 0.5,
+                pressure: 0.0,
+                major: 0.0,
+                minor: 0.0,
+                rotation: 0,
+            },
+        ],
+        received: None,
+        queued: Instant::now(),
+        token: 0,
+    };
+    let dropped = batch.retain_releases();
+    assert_eq!(dropped.events, 1);
+    assert_eq!(
+        batch.events.len(),
+        2,
+        "touch lifts must survive stall: {:?}",
+        batch.events
+    );
+}
+
+#[test]
+fn update_overflow_preserves_hold_positions_false_and_handoff_finish() {
+    let (sink, gate) = SlowSink::new((100.0, 100.0), Duration::ZERO);
+    let (front_sink, fg) = SlowSink::new((100.0, 100.0), Duration::ZERO);
+    *fg.0.lock().unwrap() = true;
+    let worker_sink = sink.clone();
+
+    let (done_tx, done_rx) = mpsc::channel();
+    let mut injector = Injector::new_control_with(
+        "display-1",
+        "disabled",
+        &Config::default(),
+        Default::default(),
+        || true,
+        move || Ok(Box::new(SharedSink(front_sink))),
+        move || Ok(Box::new(SharedSink(worker_sink))),
+        single_display,
+        Duration::from_millis(500),
+        Instant::now,
+        Duration::ZERO,
+        move |events, _, _| {
+            let _ = done_tx.send(events.len());
+        },
+    )
+    .expect("injector");
+
+    // Stall the worker on an initial move.
+    injector.apply_all(&[Event::Relative { x: 1, y: 0 }]);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !sink.first_entered.load(Ordering::Acquire) {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+
+    // Toggle hold_positions(true) -> hold_positions(false), then flood >256 stream-size updates.
+    injector.hold_positions(true);
+    injector.hold_positions(false);
+    for step in 0..270u32 {
+        injector.set_stream_size(1920 + (step % 2) * 2, 1080);
+    }
+
+    // Also verify a handoff release still runs cleanly after 270 state updates.
+    let (sink_b, gate_b) = SlowSink::new((100.0, 100.0), Duration::ZERO);
+    *gate_b.0.lock().unwrap() = true;
+    let (front_b, fg_b) = SlowSink::new((100.0, 100.0), Duration::ZERO);
+    *fg_b.0.lock().unwrap() = true;
+    let worker_b = sink_b.clone();
+    let b_done = Arc::new(AtomicUsize::new(0));
+    let b_done_cb = b_done.clone();
+    let mut peer_b = Injector::new_control_with(
+        "display-1",
+        "disabled",
+        &Config::default(),
+        Default::default(),
+        || true,
+        move || Ok(Box::new(SharedSink(front_b))),
+        move || Ok(Box::new(SharedSink(worker_b))),
+        single_display,
+        Duration::from_millis(500),
+        Instant::now,
+        Duration::ZERO,
+        move |_, _, _| {
+            b_done_cb.fetch_add(1, Ordering::AcqRel);
+        },
+    )
+    .expect("peer_b");
+
+    injector.release_for_handoff(false);
+    peer_b.apply_all(&[Event::MouseButton {
+        button: 3,
+        down: true,
+    }]);
+
+    // Unblock worker A; Peer B must wake well under the 100 ms handoff timeout.
+    let unblocked = Instant::now();
+    {
+        let (lock, cvar) = &*gate;
+        *lock.lock().unwrap() = true;
+        cvar.notify_all();
+    }
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while b_done.load(Ordering::Acquire) == 0 {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(
+        unblocked.elapsed() < Duration::from_millis(80),
+        "handoff release must not be dropped on state update overflow: {:?}",
+        unblocked.elapsed()
+    );
+
+    // Wait briefly for display lookup on worker A to settle, then verify absolute click works
+    // (worker must NOT be stuck in resizing=true).
+    std::thread::sleep(Duration::from_millis(30));
+    injector.apply_all(&[
+        Event::Absolute {
+            x: 960,
+            y: 540,
+            width: 1920,
+            height: 1080,
+        },
+        Event::MouseButton {
+            button: 1,
+            down: true,
+        },
+    ]);
+    let wait_click = Instant::now();
+    while !sink.events().iter().any(|e| {
+        matches!(
+            e,
+            PostedEvent::MouseButton {
+                button: 0,
+                down: true,
+                ..
+            }
+        )
+    }) {
+        assert!(
+            wait_click.elapsed() < Duration::from_secs(2),
+            "worker stuck in resizing=true after update overflow; events={:?}",
+            sink.events()
+        );
+        let _ = done_rx.recv_timeout(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn text_queue_bounded_while_worker_makes_slow_progress() {
+    let queue = queue::Queue::default();
+    let now = Instant::now();
+    for i in 0..2_000 {
+        assert!(queue.push(Work::Input(Input {
+            events: vec![Event::Text("abcdefghij".into())],
+            received: Some(now),
+            queued: now,
+            token: 0,
+        })));
+        if i % 20 == 0 {
+            let _ = queue.next(Some(now));
+        }
+    }
+    let (_, dropped) = queue.refresh(false);
+    assert!(
+        dropped.characters > 0,
+        "20,000 queued text characters must hit hard text cap and account drops"
+    );
+}
+
+#[test]
+fn new_control_fails_synchronously_when_worker_sink_open_fails() {
+    let (front_sink, fg) = SlowSink::new((0.0, 0.0), Duration::ZERO);
+    *fg.0.lock().unwrap() = true;
+    let opened = Injector::new_control_with(
+        "display-1",
+        "disabled",
+        &Config::default(),
+        Default::default(),
+        || true,
+        move || Ok(Box::new(SharedSink(front_sink))),
+        || anyhow::bail!("worker sink unavailable"),
+        single_display,
+        Duration::from_millis(500),
+        Instant::now,
+        Duration::ZERO,
+        |_, _, _| {},
+    );
+    assert!(
+        opened.is_err(),
+        "new_control must fail synchronously when the worker sink cannot open"
+    );
+}
+
+#[test]
+fn external_input_gate_refuses_queued_presses_text_and_moves_but_allows_releases() {
+    let (sink, gate) = SlowSink::new((100.0, 100.0), Duration::ZERO);
+    let (front_sink, fg) = SlowSink::new((100.0, 100.0), Duration::ZERO);
+    *fg.0.lock().unwrap() = true;
+    let worker_sink = sink.clone();
+
+    let (done_tx, done_rx) = mpsc::channel();
+    let mut injector = Injector::new_control_with(
+        "display-1",
+        "disabled",
+        &Config::default(),
+        Default::default(),
+        || true,
+        move || Ok(Box::new(SharedSink(front_sink))),
+        move || Ok(Box::new(SharedSink(worker_sink))),
+        single_display,
+        Duration::from_millis(500),
+        Instant::now,
+        Duration::ZERO,
+        move |events, _, _| {
+            let _ = done_tx.send(events.len());
+        },
+    )
+    .expect("injector");
+
+    let session_gate = InputGate::new();
+    injector.set_input_gate(session_gate.clone());
+
+    // First batch holds left button down and stalls inside `sink.post`.
+    injector.apply_all(&[Event::MouseButton {
+        button: 1,
+        down: true,
+    }]);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !sink.first_entered.load(Ordering::Acquire) {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+
+    // Queue a second batch containing a move, text, key press, AND the release of button 1.
+    injector.apply_all(&[
+        Event::Relative { x: 20, y: 0 },
+        Event::Text("hi".into()),
+        Event::Keyboard {
+            key: 0x41,
+            down: true,
+            flags: 0,
+            modifiers: 0,
+        },
+        Event::MouseButton {
+            button: 1,
+            down: false,
+        },
+    ]);
+
+    // Trip the session gate directly (simulating kick/revoke/expiry/Leave/stop before
+    // the control loop ever wakes up).
+    session_gate.stop();
+
+    {
+        let (lock, cvar) = &*gate;
+        *lock.lock().unwrap() = true;
+        cvar.notify_all();
+    }
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut batches = 0;
+    while batches < 2 && Instant::now() < deadline {
+        if done_rx.recv_timeout(Duration::from_millis(50)).is_ok() {
+            batches += 1;
+        }
+    }
+
+    let events = sink.events();
+    assert!(
+        !events.iter().any(|e| matches!(
+            e,
+            PostedEvent::MouseMove { .. }
+                | PostedEvent::Unicode { down: true, .. }
+                | PostedEvent::Key { down: true, .. }
+        )),
+        "stopped gate must refuse queued moves, text, and key presses: {events:?}"
+    );
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            PostedEvent::MouseButton {
+                button: 0,
+                down: false,
+                ..
+            }
+        )),
+        "releases must still pass after revocation so held buttons never stick: {events:?}"
+    );
+}
+
+#[test]
+fn idle_handover_median_stays_well_below_one_millisecond() {
+    let (sink, gate) = SlowSink::new((500.0, 500.0), Duration::ZERO);
+    *gate.0.lock().unwrap() = true;
+    let (front_sink, fg) = SlowSink::new((500.0, 500.0), Duration::ZERO);
+    *fg.0.lock().unwrap() = true;
+    let worker_sink = sink.clone();
+
+    let (done_tx, done_rx) = mpsc::channel();
+    let mut injector = Injector::new_control_with(
+        "display-1",
+        "disabled",
+        &Config::default(),
+        Default::default(),
+        || true,
+        move || Ok(Box::new(SharedSink(front_sink))),
+        move || Ok(Box::new(SharedSink(worker_sink))),
+        single_display,
+        Duration::from_millis(500),
+        Instant::now,
+        Duration::ZERO,
+        move |_, received, injected| {
+            if let Some(sent) = received {
+                let _ = done_tx.send(injected.saturating_duration_since(sent));
+            }
+        },
+    )
+    .expect("injector");
+
+    // Warm up the worker thread before measuring.
+    injector.begin_input_pass(Some(Instant::now()));
+    injector.apply_all(&[Event::Relative { x: 1, y: 0 }]);
+    let _ = done_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+
+    const SAMPLES: usize = 200;
+    let mut worker_us = Vec::with_capacity(SAMPLES);
+    for _ in 0..SAMPLES {
+        std::thread::sleep(Duration::from_millis(2));
+        let sent = Instant::now();
+        injector.begin_input_pass(Some(sent));
+        assert!(
+            injector
+                .apply_all(&[Event::Relative { x: 1, y: 0 }])
+                .is_empty()
+        );
+        let latency = done_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        worker_us.push(latency.as_secs_f64() * 1e6);
+    }
+    worker_us.sort_by(f64::total_cmp);
+    let p50 = worker_us[SAMPLES / 2];
+    let p95 = worker_us[(SAMPLES * 95) / 100];
+    let p99 = worker_us[(SAMPLES * 99) / 100];
+    let max = *worker_us.last().unwrap();
+    eprintln!("idle_handover_us: p50={p50:.1} p95={p95:.1} p99={p99:.1} max={max:.1}");
+    assert!(
+        p50 < 1000.0,
+        "idle hand-over median must stay far below 1 ms: p50={p50:.1}us p95={p95:.1}us p99={p99:.1}us"
+    );
 }

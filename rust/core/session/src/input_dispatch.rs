@@ -67,6 +67,113 @@ impl Record {
             down,
         }
     }
+
+    /// True for key, button, and unicode releases, which always pass revocation
+    /// gates so held controls never stay stuck down.
+    pub fn is_release(self) -> bool {
+        matches!(
+            self,
+            Self::Key { down: false, .. }
+                | Self::Button { down: false, .. }
+                | Self::Unicode { down: false, .. }
+        )
+    }
+
+    /// True for keyboard and text records, which survive mouse-only pointer handoffs.
+    pub fn is_keyboard(self) -> bool {
+        matches!(self, Self::Key { .. } | Self::Unicode { .. })
+    }
+}
+
+/// Per-client atomic revocation gate read directly by a desktop input worker
+/// before every non-release press, text unit, scroll, or move. Releases always
+/// pass so held controls never stay stuck down.
+///
+/// Packing of `epoch`: high 32 bits = keyboard+mouse epoch, low 32 bits = mouse-only epoch.
+#[derive(Clone, Default)]
+pub struct InputGate {
+    inner: Arc<InputGateInner>,
+}
+
+#[derive(Default)]
+struct InputGateInner {
+    epoch: std::sync::atomic::AtomicU64,
+    stopped: std::sync::atomic::AtomicBool,
+    access_end: std::sync::atomic::AtomicU64,
+}
+
+impl InputGate {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Captures the current epoch when a desktop batch is queued.
+    pub fn snapshot(&self) -> u64 {
+        self.inner.epoch.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Revokes queued and in-flight input (`keyboard == true`: keyboard and mouse;
+    /// `keyboard == false`: pointer/mouse only).
+    pub fn revoke(&self, keyboard: bool) {
+        use std::sync::atomic::Ordering;
+        let _ = self
+            .inner
+            .epoch
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |cur| {
+                let kbm = (cur >> 32) as u32;
+                let mouse = cur as u32;
+                let (next_kbm, next_mouse) = if keyboard {
+                    (kbm.wrapping_add(1), mouse.wrapping_add(1))
+                } else {
+                    (kbm, mouse.wrapping_add(1))
+                };
+                Some((u64::from(next_kbm) << 32) | u64::from(next_mouse))
+            });
+    }
+
+    /// Permanently stops non-release input delivery (kick, revoke, expiry, Leave,
+    /// session stop, close, or drop).
+    pub fn stop(&self) {
+        use std::sync::atomic::Ordering;
+        self.inner.stopped.store(true, Ordering::Release);
+        self.revoke(true);
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        use std::sync::atomic::Ordering;
+        if self.inner.stopped.load(Ordering::Acquire) {
+            return true;
+        }
+        let end = self.inner.access_end.load(Ordering::Acquire);
+        end != 0 && crate::state::access::now() >= end
+    }
+
+    /// Mirrors `Session::access_end` (`None` or `Some(0)` clears the deadline).
+    pub fn set_access_end(&self, end: Option<u64>) {
+        use std::sync::atomic::Ordering;
+        self.inner
+            .access_end
+            .store(end.map_or(0, |e| e.max(1)), Ordering::Release);
+    }
+
+    /// Returns whether `record` queued under `token` is permitted right now.
+    /// Releases always return `true`.
+    pub fn allows_record(&self, token: u64, record: Record) -> bool {
+        if record.is_release() {
+            return true;
+        }
+        if self.is_stopped() {
+            return false;
+        }
+        let current = self.inner.epoch.load(std::sync::atomic::Ordering::Acquire);
+        if (current >> 32) != (token >> 32) {
+            return false;
+        }
+        if !record.is_keyboard() && (current as u32) != (token as u32) {
+            return false;
+        }
+        true
+    }
 }
 
 /// Native input surfaces. Control owns one state per stream. Targets supply

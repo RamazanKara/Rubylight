@@ -95,6 +95,14 @@ struct ConsoleCache {
     refreshed_at: Mutex<Option<Instant>>,
 }
 
+struct RefreshGuard(&'static AtomicBool);
+
+impl Drop for RefreshGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 impl ConsoleCache {
     const fn new() -> Self {
         Self {
@@ -127,10 +135,10 @@ impl ConsoleCache {
         encoded
     }
 
-    /// Reads the cached console state without ever blocking on WindowServer once
-    /// initialized. When `SeatWatch` is running it keeps the cache fresh via
-    /// `SCDynamicStore` notifications (or its own 500 ms poll); without a watch,
-    /// stale reads kick off a single asynchronous refresh on a background queue.
+    /// Reads the cached console state without blocking on WindowServer once
+    /// initialized. Even while `SeatWatch` is subscribed, any sample older than
+    /// [`FRESH`] schedules a single background refresh so a missed notification
+    /// cannot leave the cache stale indefinitely.
     fn read(
         &'static self,
         fetch: fn() -> Option<Login>,
@@ -140,19 +148,35 @@ impl ConsoleCache {
         if current == CONSOLE_UNKNOWN {
             return self.store(fetch());
         }
-        if self.watches.load(Ordering::Acquire) > 0 {
-            return current;
-        }
         let stale = self
             .refreshed_at
             .try_lock()
             .map(|at| at.is_none_or(|t| t.elapsed() >= FRESH))
             .unwrap_or(false);
         if stale && !self.refreshing.swap(true, Ordering::AcqRel) {
+            let guard = RefreshGuard(&self.refreshing);
             schedule(Box::new(move || {
+                let _guard = guard;
                 self.store(fetch());
-                self.refreshing.store(false, Ordering::Release);
             }));
+        }
+        current
+    }
+
+    /// Reads the console state with a hard [`FRESH`] (500 ms) upper bound.
+    /// Used off the control thread (on the `desktop-input` worker) before
+    /// discrete clicks, keys, text, or scrolls so they never act on a seat
+    /// answer older than 500 ms, even if a `SeatWatch` notification was missed.
+    fn read_fresh(&'static self, fetch: fn() -> Option<Login>) -> u8 {
+        let current = self.state.load(Ordering::Acquire);
+        let stale = current == CONSOLE_UNKNOWN
+            || self
+                .refreshed_at
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_none_or(|t| t.elapsed() >= FRESH);
+        if stale {
+            return self.store(fetch());
         }
         current
     }
@@ -180,8 +204,16 @@ fn cached_console() -> u8 {
 }
 
 /// Another user was switched to. A host without a graphical login has none to lose.
+/// Returns the last cached answer without blocking and refreshes in the background once
+/// the sample is 500 ms old.
 pub fn console_moved_on() -> bool {
     cached_console() == CONSOLE_AWAY
+}
+/// Same as [`console_moved_on`], but synchronously refreshes from WindowServer whenever
+/// the cached answer is 500 ms or older. Used by the `desktop-input` worker before
+/// discrete clicks, keys, text, or scrolls.
+pub(crate) fn console_moved_on_fresh() -> bool {
+    CONSOLE_CACHE.read_fresh(login) == CONSOLE_AWAY
 }
 pub fn is_console_session_for_virtual_hid_quiet() -> bool {
     cached_console() == CONSOLE_HERE
@@ -471,6 +503,95 @@ mod tests {
                 "fresh cache must not re-schedule"
             )),
             CONSOLE_AWAY
+        );
+    }
+
+    #[test]
+    fn watch_active_still_refreshes_stale_cache_when_notification_missed() {
+        static TEST_CACHE: ConsoleCache = ConsoleCache::new();
+        fn away() -> Option<Login> {
+            Some(Login {
+                on_console: false,
+                locked: false,
+            })
+        }
+
+        TEST_CACHE.store(Some(Login {
+            on_console: true,
+            locked: false,
+        }));
+        TEST_CACHE.watches.store(1, Ordering::Release);
+        *TEST_CACHE.refreshed_at.lock().unwrap() = Some(Instant::now() - Duration::from_secs(60));
+
+        let scheduled = Arc::new(AtomicBool::new(false));
+        let flag = scheduled.clone();
+        let _ = TEST_CACHE.read(away, move |task| {
+            flag.store(true, Ordering::Release);
+            task();
+        });
+        assert!(
+            scheduled.load(Ordering::Acquire),
+            "stale cache must refresh even while SeatWatch is subscribed"
+        );
+        assert_eq!(TEST_CACHE.state.load(Ordering::Acquire), CONSOLE_AWAY);
+    }
+
+    #[test]
+    fn refreshing_flag_resets_if_async_refresh_panics() {
+        static TEST_CACHE: ConsoleCache = ConsoleCache::new();
+        fn panicking() -> Option<Login> {
+            panic!("simulated seat fetch panic");
+        }
+        fn away() -> Option<Login> {
+            Some(Login {
+                on_console: false,
+                locked: false,
+            })
+        }
+
+        TEST_CACHE.store(Some(Login {
+            on_console: true,
+            locked: false,
+        }));
+        *TEST_CACHE.refreshed_at.lock().unwrap() = Some(Instant::now() - Duration::from_secs(5));
+
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = TEST_CACHE.read(panicking, |task| task());
+        }));
+        let scheduled = Arc::new(AtomicBool::new(false));
+        let flag = scheduled.clone();
+        let _ = TEST_CACHE.read(away, move |task| {
+            flag.store(true, Ordering::Release);
+            task();
+        });
+        assert!(
+            scheduled.load(Ordering::Acquire),
+            "refreshing flag must recover after a panic"
+        );
+        assert_eq!(TEST_CACHE.state.load(Ordering::Acquire), CONSOLE_AWAY);
+    }
+
+    #[test]
+    fn stale_console_cache_refuses_click_after_500ms_and_with_watch_active() {
+        static TEST_CACHE: ConsoleCache = ConsoleCache::new();
+        fn away() -> Option<Login> {
+            Some(Login {
+                on_console: false,
+                locked: false,
+            })
+        }
+
+        TEST_CACHE.store(Some(Login {
+            on_console: true,
+            locked: false,
+        }));
+        TEST_CACHE.watches.store(1, Ordering::Release);
+        *TEST_CACHE.refreshed_at.lock().unwrap() = Some(Instant::now() - Duration::from_secs(10));
+
+        assert_eq!(
+            TEST_CACHE.read_fresh(away),
+            CONSOLE_AWAY,
+            "discrete clicks/keys must refresh synchronously once the seat answer is >= 500 ms old"
         );
     }
 }

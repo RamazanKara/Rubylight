@@ -5,10 +5,26 @@ use super::*;
 use std::cell::RefCell;
 use std::sync::{Condvar, Mutex, PoisonError};
 
-struct Release {
+pub(super) struct Release {
     deadline: Instant,
     done: Mutex<bool>,
     wake: Condvar,
+}
+
+/// Ensures waiting peers wake immediately even if a worker panics or drops
+/// before executing its handoff release.
+pub(super) struct ReleaseGuard(Arc<Release>);
+
+impl ReleaseGuard {
+    pub(super) fn finish(self) {
+        self.0.finish();
+    }
+}
+
+impl Drop for ReleaseGuard {
+    fn drop(&mut self) {
+        self.0.finish();
+    }
 }
 
 #[derive(Default)]
@@ -41,7 +57,7 @@ impl Release {
         self.wake.notify_all();
     }
 
-    fn wait(&self) -> bool {
+    pub(super) fn wait(&self) -> bool {
         let left = self.deadline.saturating_duration_since(Instant::now());
         let (done, _) = self
             .wake
@@ -62,12 +78,11 @@ impl Desktop {
                 return;
             }
             self.generation = list.generation;
+            let Some(queue) = self.queue.upgrade() else {
+                return;
+            };
             for release in list.waiting.iter().filter_map(Weak::upgrade) {
-                self.update(move |_| {
-                    if !release.wait() {
-                        tracing::warn!("previous input holder did not release within 100 ms");
-                    }
-                });
+                queue.push(Work::WaitRelease(release));
             }
         });
     }
@@ -86,17 +101,12 @@ impl Injector {
             release(self);
             return;
         };
+        worker.gate.revoke(keyboard);
         let Some(queue) = worker.queue.upgrade() else {
             return;
         };
-        let notice = Release::register();
-        queue.revoke(
-            keyboard,
-            Work::Update(Box::new(move |device| {
-                release(device);
-                notice.finish();
-            })),
-        );
+        let notice = ReleaseGuard(Release::register());
+        queue.revoke(keyboard, Some(notice));
     }
 }
 
@@ -114,5 +124,28 @@ mod tests {
         assert!(!release.wait());
         release.finish();
         assert!(release.wait());
+    }
+
+    #[test]
+    fn dropped_handoff_release_wakes_waiter_immediately() {
+        let release = Arc::new(Release {
+            deadline: Instant::now() + Duration::from_millis(100),
+            done: Mutex::new(false),
+            wake: Condvar::new(),
+        });
+        let guard = ReleaseGuard(release.clone());
+        let waiter = std::thread::spawn(move || {
+            let started = Instant::now();
+            let finished = release.wait();
+            (finished, started.elapsed())
+        });
+        std::thread::sleep(Duration::from_millis(5));
+        drop(guard);
+        let (finished, elapsed) = waiter.join().unwrap();
+        assert!(finished);
+        assert!(
+            elapsed < Duration::from_millis(50),
+            "dropped ReleaseGuard must wake waiter immediately instead of timing out: {elapsed:?}"
+        );
     }
 }

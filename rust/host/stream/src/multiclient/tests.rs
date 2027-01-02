@@ -598,3 +598,87 @@ fn guest_rights_apply_to_input_on_an_earlier_remote_session() {
             .admits(&guest, Permission::Controller.input_mask())
     );
 }
+
+#[test]
+fn kick_revoke_expiry_permission_drop_and_stop_trip_input_gate_immediately() {
+    use butterpollo_session::input_dispatch::{Key, Record};
+
+    let f = Fixture::new();
+    let guests = &f.host.device_guests;
+    let press_mouse = Record::Button {
+        button: 1,
+        down: true,
+    };
+    let release_mouse = Record::Button {
+        button: 1,
+        down: false,
+    };
+    let press_key = Record::Key {
+        code: Key::Virtual(0x41),
+        extended: false,
+        down: true,
+    };
+    let release_key = Record::Key {
+        code: Key::Virtual(0x41),
+        extended: false,
+        down: false,
+    };
+
+    // 1. Permission downgrade to View immediately trips the registered guest gate
+    //    before the control loop ever calls take_release().
+    let (id1, g1) = guest_session(&f, "g-perm", Permission::ControllerKeyboardMouse);
+    guests.register_input_gate(&g1.launch.id, Source::Guest(id1), g1.input_gate.clone());
+    let tok1 = g1.input_gate.snapshot();
+    assert!(g1.input_gate.allows_record(tok1, press_key));
+    guests
+        .set_permission(&f.host, id1, Permission::View)
+        .unwrap();
+    assert!(!g1.input_gate.allows_record(tok1, press_key));
+    assert!(!g1.input_gate.allows_record(tok1, press_mouse));
+    assert!(g1.input_gate.allows_record(tok1, release_key));
+    assert!(g1.input_gate.allows_record(tok1, release_mouse));
+
+    // 2. Pointer handoff revokes mouse/pointer immediately while keeping keyboard allowed.
+    let (id2, g2) = guest_session(&f, "g-handoff", Permission::ControllerKeyboardMouse);
+    guests.register_input_gate(&g2.launch.id, Source::Guest(id2), g2.input_gate.clone());
+    guests.give_keyboard_mouse(Some(id2)).unwrap();
+    let tok2 = g2.input_gate.snapshot();
+    guests.give_keyboard_mouse(None).unwrap();
+    assert!(!g2.input_gate.allows_record(tok2, press_mouse));
+    assert!(g2.input_gate.allows_record(tok2, press_key));
+    assert!(g2.input_gate.allows_record(tok2, release_mouse));
+
+    // 3. Kick and revoke stop the session's gate immediately.
+    let (id3, g3) = guest_session(&f, "g-kick", Permission::ControllerKeyboardMouse);
+    guests.register_input_gate(&g3.launch.id, Source::Guest(id3), g3.input_gate.clone());
+    let tok3 = g3.input_gate.snapshot();
+    guests.kick(&f.host, id3).unwrap();
+    assert!(g3.input_gate.is_stopped());
+    assert!(!g3.input_gate.allows_record(tok3, press_key));
+    assert!(g3.input_gate.allows_record(tok3, release_key));
+
+    let (id4, g4) = guest_session(&f, "g-revoke", Permission::ControllerKeyboardMouse);
+    guests.register_input_gate(&g4.launch.id, Source::Guest(id4), g4.input_gate.clone());
+    let tok4 = g4.input_gate.snapshot();
+    guests.revoke(&f.host, id4).unwrap();
+    assert!(g4.input_gate.is_stopped());
+    assert!(!g4.input_gate.allows_record(tok4, press_mouse));
+
+    // 4. Expired::end and direct Session::stop (Leave / fast user switch) stop immediately.
+    let (id5, g5) = guest_session(&f, "g-expire", Permission::ControllerKeyboardMouse);
+    guests.register_input_gate(&g5.launch.id, Source::Guest(id5), g5.input_gate.clone());
+    let over = Expired {
+        devices: vec!["g-expire".into()],
+        launches: vec![g5.launch.id.clone()],
+    };
+    over.end(&f.host);
+    assert!(g5.input_gate.is_stopped());
+
+    let owner = f.session(f.client(u32::MAX), Role::Stream);
+    let tok_owner = owner.input_gate.snapshot();
+    assert!(owner.input_gate.allows_record(tok_owner, press_mouse));
+    owner.stop();
+    assert!(owner.input_gate.is_stopped());
+    assert!(!owner.input_gate.allows_record(tok_owner, press_mouse));
+    assert!(owner.input_gate.allows_record(tok_owner, release_mouse));
+}

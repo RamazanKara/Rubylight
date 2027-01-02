@@ -393,23 +393,27 @@ unsafe impl Send for LatencyActivity {}
 
 impl LatencyActivity {
     fn begin() -> Self {
-        use objc2_foundation::{NSActivityOptions, NSProcessInfo, ns_string};
-        let options = NSActivityOptions::UserInitiated | NSActivityOptions::LatencyCritical;
-        let token = NSProcessInfo::processInfo().beginActivityWithOptions_reason(
-            options,
-            ns_string!("Low-latency game streaming and input delivery"),
-        );
-        Self(token)
+        objc2::rc::autoreleasepool(|_| {
+            use objc2_foundation::{NSActivityOptions, NSProcessInfo, ns_string};
+            let options = NSActivityOptions::UserInitiated | NSActivityOptions::LatencyCritical;
+            let token = NSProcessInfo::processInfo().beginActivityWithOptions_reason(
+                options,
+                ns_string!("Low-latency game streaming and input delivery"),
+            );
+            Self(token)
+        })
     }
 }
 
 impl Drop for LatencyActivity {
     fn drop(&mut self) {
-        use objc2_foundation::NSProcessInfo;
-        // SAFETY: `self.0` is the activity token returned by `beginActivityWithOptions:reason:`.
-        unsafe {
-            NSProcessInfo::processInfo().endActivity(&self.0);
-        }
+        objc2::rc::autoreleasepool(|_| {
+            use objc2_foundation::NSProcessInfo;
+            // SAFETY: `self.0` is the activity token returned by `beginActivityWithOptions:reason:`.
+            unsafe {
+                NSProcessInfo::processInfo().endActivity(&self.0);
+            }
+        });
     }
 }
 
@@ -426,10 +430,10 @@ impl ProcessPriorityScope {
         let mut activity = LATENCY_ACTIVITY
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let prev = PROCESS_PRIORITY.fetch_add(1, Ordering::AcqRel);
-        if prev == 0 && activity.is_none() {
+        if PROCESS_PRIORITY.load(Ordering::Acquire) == 0 && activity.is_none() {
             *activity = Some(LatencyActivity::begin());
         }
+        PROCESS_PRIORITY.fetch_add(1, Ordering::AcqRel);
         Self(())
     }
 

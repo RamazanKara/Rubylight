@@ -611,6 +611,151 @@ fn relative_mouse_clamps_to_streamed_display_and_preserves_raw_deltas() {
 }
 
 #[test]
+fn absolute_then_click_lands_at_new_target_after_prior_move() {
+    let _guard = lock_tests();
+    let now = Instant::now();
+    set_test_clock(now);
+
+    let sink = MockSink::new((100.0, 100.0));
+    let mut injector = make_injector(
+        "display-1",
+        "",
+        sink.clone(),
+        dual_displays,
+        Duration::from_millis(500),
+    );
+    injector.set_stream_size(1920, 1080);
+
+    // Populate `posted_trail` with a prior relative move.
+    injector.apply(&Event::Relative { x: 10, y: 5 }).unwrap();
+    let _ = sink.take_events();
+
+    // Local cursor moves elsewhere and WindowServer lags behind the next absolute move.
+    sink.set_cursor((300.0, 400.0));
+    sink.set_pinned(true);
+
+    set_test_clock(now + Duration::from_millis(50));
+    injector
+        .apply(&Event::Absolute {
+            x: 960,
+            y: 540,
+            width: 1920,
+            height: 1080,
+        })
+        .unwrap();
+
+    set_test_clock(now + Duration::from_millis(52));
+    injector
+        .apply(&Event::MouseButton {
+            button: 1,
+            down: true,
+        })
+        .unwrap();
+
+    let events = sink.take_events();
+    assert_eq!(events.len(), 2, "{events:?}");
+    match (&events[0], &events[1]) {
+        (
+            PostedEvent::MouseMove {
+                position: moved, ..
+            },
+            PostedEvent::MouseButton {
+                position: clicked,
+                down: true,
+                ..
+            },
+        ) => {
+            assert_eq!(
+                *clicked, *moved,
+                "click must land at the absolute target, not stale cursor"
+            );
+            assert!((clicked.0 - 960.0).abs() <= 1.0 && (clicked.1 - 540.0).abs() <= 1.0);
+        }
+        other => panic!("unexpected events: {other:?}"),
+    }
+    clear_test_clock();
+}
+
+#[test]
+fn geometry_change_clears_posted_trail_and_game_warp_resyncs() {
+    let _guard = lock_tests();
+    let now = Instant::now();
+    set_test_clock(now);
+
+    // 1. Game warping cursor back to center on every move must not run away.
+    let sink = MockSink::new((960.0, 540.0));
+    sink.set_pinned(true);
+    let mut injector = make_injector(
+        "display-1",
+        "",
+        sink.clone(),
+        dual_displays,
+        Duration::from_millis(500),
+    );
+    for step in 0..10u64 {
+        set_test_clock(now + Duration::from_millis(step * 2));
+        injector.apply(&Event::Relative { x: 10, y: 0 }).unwrap();
+    }
+    let events = sink.take_events();
+    let max_x = events
+        .iter()
+        .filter_map(|e| match e {
+            PostedEvent::MouseMove { position, .. } => Some(position.0),
+            _ => None,
+        })
+        .fold(0.0f64, f64::max);
+    assert!(
+        max_x <= 1010.0,
+        "game-centered pointer must resync instead of running away: max_x={max_x}, events={events:?}"
+    );
+
+    // 2. Display geometry change clears stale trail so new display coordinates adopt immediately.
+    let t_geom = now + Duration::from_millis(100);
+    set_test_clock(t_geom);
+    let sink2 = MockSink::new((500.0, 500.0));
+    sink2.set_pinned(true);
+    let mut injector2 = make_injector(
+        "display-1",
+        "",
+        sink2.clone(),
+        dual_displays,
+        Duration::from_millis(500),
+    );
+    injector2.apply(&Event::Relative { x: 10, y: 0 }).unwrap();
+    let _ = sink2.take_events();
+    // Geometry updates to a new rect; stale (500, 500) must no longer suppress live resync.
+    injector2.backend.set_geometry(
+        Rect {
+            left: 0,
+            top: 0,
+            right: 2560,
+            bottom: 1440,
+        },
+        Rect {
+            left: 0,
+            top: 0,
+            right: 2560,
+            bottom: 1440,
+        },
+    );
+    set_test_clock(t_geom + Duration::from_millis(2));
+    injector2.apply(&Event::Relative { x: 5, y: 0 }).unwrap();
+    let geom_events = sink2.take_events();
+    assert_eq!(geom_events.len(), 1);
+    match &geom_events[0] {
+        PostedEvent::MouseMove { position, .. } => {
+            assert_eq!(
+                *position,
+                (505.0, 500.0),
+                "geometry change must clear stale posted_trail"
+            );
+        }
+        other => panic!("unexpected event: {other:?}"),
+    }
+    clear_test_clock();
+}
+
+#[test]
 fn absolute_mouse_maps_hidpi_pixels_to_display_points_and_handles_negative_origin_and_letterbox() {
     let _guard = lock_tests();
     clear_test_clock();

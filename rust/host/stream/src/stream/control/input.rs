@@ -321,6 +321,18 @@ pub(super) fn ensure_input_ready(
         );
         match injector {
             Ok(mut i) => {
+                #[cfg(target_os = "macos")]
+                {
+                    let source = s
+                        .launch
+                        .guest()
+                        .map_or(butterpollo_session::multiclient::Source::Owner, |id| {
+                            butterpollo_session::multiclient::Source::Guest(id)
+                        });
+                    h.device_guests
+                        .register_input_gate(&s.launch.id, source, s.input_gate.clone());
+                    i.set_input_gate(s.input_gate.clone());
+                }
                 i.set_feedback_waker(control_wake.clone());
                 i.set_client_controller_allowed(
                     s.launch

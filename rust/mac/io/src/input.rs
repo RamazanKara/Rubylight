@@ -203,14 +203,14 @@ impl Injector {
             && worker.allowed != allowed
         {
             worker.allowed = allowed;
-            worker.update(move |i| i.set_client_controller_allowed(allowed));
+            worker.update_state(|state| state.allowed = Some(allowed));
         }
         self.input.set_client_controller_allowed(allowed)
     }
 
     pub fn set_keyboard_layout(&mut self, layout: Option<crate::keylayout::Layout>) {
         if let Some(worker) = &self.desktop {
-            worker.update(move |i| i.set_keyboard_layout(layout));
+            worker.update_state(|state| state.layout = Some(layout));
         } else {
             self.input.set_keyboard_layout(layout);
         }
@@ -267,7 +267,7 @@ impl Injector {
             && self.input.policy.guide_button_hotkey.is_some()
         {
             let pads = Arc::downgrade(&gamepads);
-            worker.update(move |i| i.input.share_for_guide(pads));
+            worker.update_state(|state| state.guide_pads = Some(pads));
         }
         self.input.use_gamepads(gamepads)
     }
@@ -278,7 +278,7 @@ impl Injector {
 
     pub fn release_mouse(&mut self) {
         if let Some(worker) = &self.desktop {
-            worker.update(Injector::release_mouse);
+            worker.enqueue_release(false);
             return;
         }
         self.finish_unmapped();
@@ -287,7 +287,7 @@ impl Injector {
 
     pub fn release_keyboard_mouse(&mut self) {
         if let Some(worker) = &self.desktop {
-            worker.update(Injector::release_keyboard_mouse);
+            worker.enqueue_release(true);
             return;
         }
         self.discard_positions();
@@ -296,7 +296,7 @@ impl Injector {
 
     pub fn release_all(&mut self) {
         if let Some(worker) = &self.desktop {
-            worker.update(Injector::release_keyboard_mouse);
+            worker.enqueue_release(true);
             self.input.release_gamepads();
             return;
         }
@@ -347,7 +347,8 @@ impl Injector {
 
 impl Drop for Injector {
     fn drop(&mut self) {
-        if self.desktop.is_some() {
+        if let Some(worker) = &self.desktop {
+            worker.gate.stop();
             self.release_for_handoff(true);
             return;
         }

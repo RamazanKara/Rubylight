@@ -4,6 +4,7 @@
 //! block control packet reads or ACKs.
 
 use super::*;
+use butterpollo_session::input_dispatch::InputGate;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 mod handoff;
@@ -11,7 +12,7 @@ mod queue;
 #[cfg(test)]
 mod tests;
 
-use queue::{Input, Queue, Work};
+use queue::{Input, Queue, StateSlots, Work};
 
 #[derive(Default)]
 pub(super) struct DeliveryErrors {
@@ -61,6 +62,7 @@ impl Peaks {
 
 pub(super) struct Desktop {
     queue: Weak<Queue>,
+    pub(super) gate: InputGate,
     generation: u64,
     peaks: Arc<Peaks>,
     pub(super) output: String,
@@ -72,9 +74,11 @@ pub(super) struct Desktop {
 impl Desktop {
     fn start(
         output: String,
-        open: impl FnOnce() -> Result<Injector> + Send + 'static,
+        gate: InputGate,
+        mut device: Injector,
         delivered: impl Fn(&[Event], Option<Instant>, Instant) + Send + 'static,
     ) -> Result<Self> {
+        device.backend.set_gate(gate.clone());
         let receive = Arc::new(Queue::opening());
         let queue = Arc::downgrade(&receive);
         let peaks = Arc::new(Peaks::default());
@@ -89,20 +93,31 @@ impl Desktop {
                         0,
                     );
                 }
-                let mut device = match open() {
-                    Ok(device) => device,
-                    Err(error) => {
-                        tracing::warn!(%error, "macOS desktop input worker failed to open");
-                        return;
-                    }
-                };
                 let mut progress = queue::Progress::opened();
-                while let Some((next, refresh)) = receive.next(device.worker_next_due()) {
+                while let Some((state, next, refresh)) = receive.next(device.worker_next_due()) {
                     let started = Instant::now();
+                    state.apply(&mut device);
                     match next {
-                        Some(Work::Update(update)) => update(&mut device),
+                        Some(Work::Release { keyboard, notice }) => {
+                            if keyboard {
+                                device.release_keyboard_mouse();
+                            } else {
+                                device.release_mouse();
+                            }
+                            if let Some(notice) = notice {
+                                notice.finish();
+                            }
+                        }
+                        Some(Work::WaitRelease(release)) => {
+                            if !release.wait() {
+                                tracing::warn!(
+                                    "previous input holder did not release within 100 ms"
+                                );
+                            }
+                        }
                         Some(Work::Input(mut batch)) => {
                             device.follow_keyboard_layout();
+                            device.backend.set_batch_token(batch.token);
                             let errors = device
                                 .apply_positions_if_current(&batch.events, || {
                                     progress.current(batch.queued, Instant::now())
@@ -124,7 +139,9 @@ impl Desktop {
                                 delivered(&batch.events, batch.received, injected);
                             }
                             for error in errors {
-                                device.warn_delivery(error);
+                                if error.to_string() != backend::REVOKED_INPUT_ERROR {
+                                    device.warn_delivery(error);
+                                }
                             }
                         }
                         None => {}
@@ -135,7 +152,9 @@ impl Desktop {
                         None => device.due(),
                     };
                     progress.finished(started, Instant::now());
-                    if let Err(error) = tick {
+                    if let Err(error) = tick
+                        && error.to_string() != backend::REVOKED_INPUT_ERROR
+                    {
                         device.warn_delivery(error);
                     }
                 }
@@ -143,6 +162,7 @@ impl Desktop {
             })?;
         Ok(Self {
             queue,
+            gate,
             generation: 0,
             peaks,
             output,
@@ -152,9 +172,18 @@ impl Desktop {
         })
     }
 
-    pub(super) fn update(&self, op: impl FnOnce(&mut Injector) + Send + 'static) {
+    pub(super) fn update_state(&self, op: impl FnOnce(&mut StateSlots)) {
         if let Some(queue) = self.queue.upgrade() {
-            queue.push(Work::Update(Box::new(op)));
+            queue.update_state(op);
+        }
+    }
+
+    pub(super) fn enqueue_release(&self, keyboard: bool) {
+        if let Some(queue) = self.queue.upgrade() {
+            queue.push(Work::Release {
+                keyboard,
+                notice: None,
+            });
         }
     }
 
@@ -190,6 +219,7 @@ impl Desktop {
 
 impl Drop for Desktop {
     fn drop(&mut self) {
+        self.gate.stop();
         if let Some(queue) = self.queue.upgrade() {
             queue.close();
         }
@@ -232,7 +262,7 @@ impl Injector {
         warnings: Arc<butterpollo_session::session::Warnings>,
         has_permission: fn() -> bool,
         make_front_sink: impl FnOnce() -> Result<Box<dyn EventSink>>,
-        make_worker_sink: impl FnOnce() -> Result<Box<dyn EventSink>> + Send + 'static,
+        make_worker_sink: impl FnOnce() -> Result<Box<dyn EventSink>>,
         enumerate: DisplayEnumerator,
         double_click_interval: Duration,
         now: fn() -> Instant,
@@ -251,32 +281,37 @@ impl Injector {
             now,
             synthetic_tap_hold,
         )?;
-        let worker_output = output.to_owned();
-        let worker_profile = profile.to_owned();
-        let worker_config = config.clone();
-        front.desktop = Some(Desktop::start(
-            output.to_owned(),
-            move || {
-                let mut device = Self::open_with(
-                    &worker_output,
-                    &worker_profile,
-                    &worker_config,
-                    warnings,
-                    has_permission,
-                    make_worker_sink,
-                    enumerate,
-                    double_click_interval,
-                    now,
-                    synthetic_tap_hold,
-                )?;
-                // The control peer owns controller acquisition; a shortcut during
-                // opening must not spawn a second transport.
-                device.input.share_for_guide(Weak::new());
-                Ok(device)
-            },
-            delivered,
-        )?);
+        // Open the worker's injector synchronously so sink creation errors fail
+        // `new_control` immediately instead of leaving a silently dead worker.
+        let mut device = Self::open_with(
+            output,
+            profile,
+            config,
+            warnings,
+            has_permission,
+            make_worker_sink,
+            enumerate,
+            double_click_interval,
+            now,
+            synthetic_tap_hold,
+        )?;
+        // The control peer owns controller acquisition; a shortcut during
+        // opening must not spawn a second transport.
+        device.input.share_for_guide(Weak::new());
+        let gate = InputGate::new();
+        front.backend.set_gate(gate.clone());
+        front.desktop = Some(Desktop::start(output.to_owned(), gate, device, delivered)?);
         Ok(front)
+    }
+
+    /// Installs the session's shared atomic revocation gate so kick, revoke,
+    /// expiry, Leave, permission loss, and session stop refuse worker delivery at once.
+    pub fn set_input_gate(&mut self, gate: InputGate) {
+        self.backend.set_gate(gate.clone());
+        if let Some(worker) = &mut self.desktop {
+            worker.gate = gate.clone();
+            worker.update_state(|state| state.gate = Some(gate));
+        }
     }
 
     /// Longest enqueue-to-worker wait and longest injection in this window.
@@ -326,11 +361,13 @@ impl Injector {
             .cloned()
             .partition(input_dispatch::is_gamepad_event);
         worker.follow_transfers();
+        let token = worker.gate.snapshot();
         let accepted = worker.queue.upgrade().is_some_and(|queue| {
             queue.push(Work::Input(Input {
                 events: desktop,
                 received: worker.received.take(),
                 queued: Instant::now(),
+                token,
             }))
         });
         worker.queued = accepted;

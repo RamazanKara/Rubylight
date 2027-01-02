@@ -113,9 +113,13 @@ impl Target for &mut Injector {
         let (sent, result) = self.backend.inject(inputs);
         (
             sent,
-            result
-                .err()
-                .map(|error| format!("macOS input injection failed: {error:#}")),
+            result.err().map(|error| {
+                if error.to_string() == backend::REVOKED_INPUT_ERROR {
+                    backend::REVOKED_INPUT_ERROR.to_owned()
+                } else {
+                    format!("macOS input injection failed: {error:#}")
+                }
+            }),
         )
     }
 }

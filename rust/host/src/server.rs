@@ -534,6 +534,8 @@ fn stop_inactive_login(h: &state::Shared) -> impl Fn() + Send + 'static {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .request_stop(None);
             drop(canceled);
+            #[cfg(target_os = "macos")]
+            host.device_guests.notify_wake();
             tracing::info!("the graphical login became inactive, stopping its streams");
         }
     }

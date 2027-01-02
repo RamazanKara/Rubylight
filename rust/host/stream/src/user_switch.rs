@@ -27,6 +27,11 @@ pub const ACCEPTED_TEXT: &str = "Opening Windows' sign-in screen. Sign in with t
 pub const EXPIRED_TEXT: &str =
     "Nobody signed in within five minutes. The PC is back on the normal sign-in screen.";
 
+/// Off until the switch was seen with two accounts on a real Windows: every caller, the console
+/// too, is told that it is not available. Advertise `feature::SWITCH_USER` together with this.
+#[cfg(not(any(test, feature = "test-support")))]
+const ENABLED: bool = false;
+
 /// How long the PC desk must have had no local input before a non-streaming remote caller
 /// may disconnect the console to the sign-in screen.
 const DESK_IDLE_GRACE_SECS: u32 = 60;
@@ -75,6 +80,9 @@ struct Native;
 #[cfg(not(any(test, feature = "test-support")))]
 impl Backend for Native {
     fn unavailable(&self) -> Option<String> {
+        if !ENABLED {
+            return Some("This version cannot switch the Windows user yet.".into());
+        }
         butterpollo_win_io::process::fast_user_switching_unavailable()
     }
     fn disconnect_to_signin(&self) -> Result<()> {

@@ -2727,4 +2727,170 @@ mod review_m5_tests {
             host.shutdown().await;
         }
     }
+
+    #[tokio::test]
+    async fn poll_input_and_expire_never_deadlock() {
+        use butterpollo_stream::stream::native::Sink;
+
+        let f = Fixture::new();
+        let client = f.client(u32::MAX);
+        let recorder = Arc::new(reconnect_harness::Fixture {
+            record_inputs: AtomicBool::new(true),
+            ..Default::default()
+        });
+        f.host.set_reconnect_fixture(recorder);
+        let media = Media::loopback().unwrap();
+        let host = crate::listen_on(
+            f.host.clone(),
+            std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+            Arc::new(()),
+            axum::Router::new(),
+            false,
+            Some(media.clone()),
+        )
+        .unwrap();
+        let mut ep = rubylight_native::endpoint(
+            std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+            None,
+            Arc::new(()),
+        )
+        .unwrap();
+        ep.set_default_client_config(
+            rubylight_native::client_config(
+                crate::identity(&f.host).unwrap(),
+                Some(&f.host.identity.der),
+                false,
+            )
+            .unwrap(),
+        );
+        let conn = rubylight_native::Connection::new(
+            ep.connect(host.endpoint.local_addr().unwrap(), "localhost")
+                .unwrap()
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let mut urgent = conn
+            .open(rubylight_native::wire::stream::URGENT)
+            .await
+            .unwrap();
+        let (ciphers, fastest) = rubylight_wire::native_media::ciphers();
+        let mut buf = Vec::new();
+        ClientHello {
+            version: VERSION,
+            role: role::PLAY,
+            ciphers,
+            fastest,
+            picture_tracks: 1,
+            sound_tracks: 1,
+            kinds: vec![
+                kind::PICTURE,
+                kind::SOUND,
+                kind::FEEDBACK,
+                kind::CLOCK,
+                kind::INPUT,
+            ],
+            codecs: vec![rubylight_native::wire::hello::CodecOffer {
+                codec: codec::H264,
+                width: 1280,
+                height: 720,
+                rate: 60000,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+        .encode_into(&mut buf);
+        urgent.write_record(&buf).await.unwrap();
+        let _ = urgent.read_record(&mut buf).await.unwrap();
+        let link = host
+            .service
+            .hub
+            .as_ref()
+            .unwrap()
+            .routes
+            .read()
+            .unwrap()
+            .peers
+            .values()
+            .find_map(Weak::upgrade)
+            .unwrap();
+        let answer = Answer {
+            plan: Plan {
+                revision: 1,
+                pictures: vec![Picture {
+                    id: 1,
+                    width: 1280,
+                    height: 720,
+                    rate_millihz: 60_000,
+                    bitrate_kbps: 8000,
+                    codec: codec::H264,
+                    bits: 8,
+                    chroma: chroma::YUV420,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let (active, _) = host
+            .service
+            .sessions
+            .begin(
+                &host.service,
+                [1; 32],
+                &link,
+                answer,
+                &Options::default(),
+                None,
+            )
+            .unwrap();
+        let mut launch = f.launch(client, Role::Stream);
+        launch.transport = Transport::Native;
+        let session = Session::new(launch, Default::default());
+        let id = session.launch.id.clone();
+        f.host
+            .sessions
+            .lock()
+            .unwrap()
+            .active
+            .insert(id.clone(), session.clone());
+        active.clone().attached(&session);
+        media.register_native(&id, active.clone());
+
+        // Hammer the exact Book::expire lock order (state -> devices) against
+        // Active::poll_input (which refreshes desktop/access notices).
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let expire_barrier = barrier.clone();
+        let expire_active = active.clone();
+        let t_expire = std::thread::spawn(move || {
+            expire_barrier.wait();
+            for _ in 0..500 {
+                let _state = expire_active.state.lock().unwrap();
+                std::thread::yield_now();
+                let _focus = expire_active.devices.lock().unwrap().focus();
+            }
+        });
+        let poll_media = media.clone();
+        let poll_host = f.host.clone();
+        let t_poll = std::thread::spawn(move || {
+            let mut poll = poll_media.recorded_input(&poll_host);
+            barrier.wait();
+            for _ in 0..500 {
+                poll();
+            }
+        });
+        std::thread::spawn(move || {
+            let _ = t_expire.join();
+            let _ = t_poll.join();
+            let _ = done_tx.send(());
+        });
+        assert!(
+            done_rx.recv_timeout(Duration::from_secs(5)).is_ok(),
+            "AB-BA deadlock between Book::expire (state -> devices) and Active::poll_input"
+        );
+
+        media.remove_native(&id, false);
+        host.shutdown().await;
+    }
 }

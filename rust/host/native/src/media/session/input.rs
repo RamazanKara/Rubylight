@@ -366,6 +366,15 @@ impl Active {
         }
     }
     pub(super) fn poll_input(&self, desk: &mut InputDesk<'_>) {
+        // Lock order is `Book.sessions` -> `active.state` -> `active.devices`
+        // (`Book::expire`). Release `self.devices` before `poll_access_notice`
+        // locks `self.state` so expiration and input polling never AB-BA deadlock.
+        if let Some(link) = self.poll_input_locked(desk) {
+            let _ = self.poll_access_notice(&link, false);
+        }
+    }
+
+    fn poll_input_locked(&self, desk: &mut InputDesk<'_>) -> Option<Arc<Link>> {
         let mut receiver = self.devices.lock().unwrap();
         let receiver = &mut *receiver;
         let route = self.input_route.lock().unwrap().clone();
@@ -376,7 +385,7 @@ impl Active {
                 link.desktop.clear();
             }
             desk.pause_clipboard();
-            return;
+            return None;
         };
         let epoch = screen.observe();
         let locked = screen.locked();
@@ -389,10 +398,10 @@ impl Active {
             let revoke = epoch_changed || (screen_blocked && !receiver.locked);
             receiver.locked = screen_blocked;
             receiver.release(desk, revoke, None);
-            return;
+            return None;
         };
         let Some(picture) = route.picture else {
-            return;
+            return None;
         };
         let inbox = &link.inbox;
         let changed = receiver.attachment != route.attachment.id;
@@ -425,10 +434,12 @@ impl Active {
             }
         }
         let desktop_due = desk.desktop_due();
-        if desktop_due && !blocked {
-            let _ = self.poll_access_notice(&link, false);
+        let poll_access = if desktop_due && !blocked {
             self.session_state(&link, desk, away);
-        }
+            Some(link.clone())
+        } else {
+            None
+        };
         let private = blocked || silent || screen_blocked || desktop_due && screen.private();
         if private {
             link.desktop.clear();
@@ -439,7 +450,7 @@ impl Active {
         // another user's session.
         if blocked || silent || away || locking && !changed {
             inbox.discard();
-            return;
+            return poll_access;
         }
         let mut apply = Apply {
             target: Inject { desk, link: &link },
@@ -545,5 +556,6 @@ impl Active {
                 desk.feedback(|kind, data| receiver.motors.report(&link, kind, data));
             }
         }
+        poll_access
     }
 }

@@ -30,7 +30,9 @@ impl Line {
             let mut replies = tokio::task::JoinSet::new();
             let mut data = vec![0; 65536];
             loop {
-                let (n, client) = local.recv_from(&mut data).await.unwrap();
+                let Ok((n, client)) = local.recv_from(&mut data).await else {
+                    continue;
+                };
                 let path = generation.load(Ordering::Acquire);
                 if path == usize::MAX {
                     continue;
@@ -518,7 +520,9 @@ impl DualRelay {
             }
             let mut data = vec![0; 65536];
             loop {
-                let (n, client) = local.recv_from(&mut data).await.unwrap();
+                let Ok((n, client)) = local.recv_from(&mut data).await else {
+                    continue;
+                };
                 *client_addr.lock().unwrap() = Some(client);
                 if current.load(Ordering::Acquire) == 0 {
                     let _ = a.send(&data[..n]).await;

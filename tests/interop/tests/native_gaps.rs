@@ -20,6 +20,12 @@ use nightjar_core::{
 use nightjar_policy::connection::Mode;
 use rubylight_protocol::access::Notice;
 use std::{net::UdpSocket, sync::Arc};
+use tokio::sync::Mutex;
+
+/// Native interop tests touch process-global singletons (`connect::stream::native`'s
+/// pending launch slot, `SESSION_SWITCHING`, and `host_page`). Serialize the tests
+/// when `cargo test` runs them in one process (`nextest` already isolates processes).
+static SERIAL: Mutex<()> = Mutex::const_new(());
 
 /// Bind a loopback native Play listener for `h`, paired with its real media pipeline and router.
 fn bind_native_play(h: &Harness) -> Result<(Listener, HostClient)> {
@@ -150,6 +156,7 @@ async fn start_native(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn temporary_access_countdown_and_ended_match_moonlight_and_native() -> Result<()> {
+    let _serial = SERIAL.lock().await;
     for native in [false, true] {
         let h = Harness::configured_with(10_000, 1, "", Some(native_api::router())).await?;
         let (listener, https_pc, native_pc) = if native {
@@ -230,6 +237,7 @@ async fn temporary_access_countdown_and_ended_match_moonlight_and_native() -> Re
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn launch_curtain_with_steam_download_progress_matches_moonlight_and_native() -> Result<()> {
+    let _serial = SERIAL.lock().await;
     use rubylight_protocol::launch_curtain::{
         Download, DownloadState, LAUNCH_CURTAIN_STATE_MESSAGE_TYPE, Phase,
     };
@@ -333,6 +341,7 @@ async fn launch_curtain_with_steam_download_progress_matches_moonlight_and_nativ
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn running_game_guests_changed_and_session_switch_match_moonlight_and_native() -> Result<()> {
+    let _serial = SERIAL.lock().await;
     use nightjar_policy::recovery::SESSION_SWITCH;
     use rubylight_protocol::{
         guests_changed::GUESTS_CHANGED_MESSAGE_TYPE, running_game::RUNNING_GAME_MESSAGE_TYPE,
@@ -453,6 +462,7 @@ async fn running_game_guests_changed_and_session_switch_match_moonlight_and_nati
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn files_folders_and_clips_routes_match_https_over_native_route_and_file() -> Result<()> {
+    let _serial = SERIAL.lock().await;
     use axum::{
         extract::Request as HttpRequest,
         middleware::{Next, from_fn},
@@ -643,6 +653,7 @@ async fn files_folders_and_clips_routes_match_https_over_native_route_and_file()
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reference_frame_invalidation_negotiation_matches_moonlight_and_native() -> Result<()> {
+    let _serial = SERIAL.lock().await;
     use nightjar_core::sdp::CAPABILITY_REFERENCE_FRAME_INVALIDATION_AVC;
 
     for (client_rfi, offers_rfi, backend) in [

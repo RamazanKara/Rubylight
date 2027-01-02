@@ -845,15 +845,11 @@ fn record_video_frame_sent_matches_legacy_gamestream_sequence() {
             } else {
                 performance.record_timing(sent_at, timing, sent_bytes);
             }
-            if !abandoned
-                && let Some(stamps) = stamps.as_ref()
-            {
+            if !abandoned && let Some(stamps) = stamps.as_ref() {
                 performance.record_stages(stamps, moonlight_host_us);
             }
         }
-        if !abandoned
-            && let Some(stamps) = stamps.as_ref()
-        {
+        if !abandoned && let Some(stamps) = stamps.as_ref() {
             legacy.record_sent(wire_frame, rtp_ts, stamps, epoch);
         }
 

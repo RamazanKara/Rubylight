@@ -495,9 +495,10 @@ pub fn check_attachment(h: &Shared, launch: &Launch, phase: &'static str) -> Res
     super::check_streaming_session(h, phase)?;
     crate::session_return::allowed(h, launch)?;
     if launch.speakers_only() {
+        let mut client = launch.client.clone();
         super::recheck_launch_client(
             &h.paired.read().unwrap().clients,
-            &launch.client,
+            &mut client,
             super::SPEAKERS_PERMISSION,
         )?;
         crate::stream::check_speakers(&crate::stream::effective_config(h, launch)?)?;

@@ -244,7 +244,7 @@ pub enum Feature {
 }
 
 impl Feature {
-    pub const ALL: [Feature; 94] = [
+    pub const ALL: [Feature; 95] = [
         Feature::Permissions,
         Feature::OtpPairing,
         Feature::Clipboard,

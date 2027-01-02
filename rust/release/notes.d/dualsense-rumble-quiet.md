@@ -1,0 +1,1 @@
+- Short, quiet DualSense audio vibration pulses (like releasing aim in Battlefield 6) now stay strong enough to feel on the Steam Deck and Xbox controllers, with pauses kept clear between fast presses.

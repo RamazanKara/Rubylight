@@ -1342,3 +1342,507 @@ fn output_and_feature_diagnostics_record_mode_counts_peaks_and_stalls() {
     assert!(logged[5].contains("actuator_peak=8500"));
     assert!(logged[5].contains("speaker_peak=1200"));
 }
+
+struct PulseCase {
+    press_amp: f32,
+    press_ms: u64,
+    pause_ms: u64,
+    release_amp: f32,
+    release_ms: u64,
+    hz: f32,
+    sides: [i16; 2],
+    period_ms: u64,
+    cycles: u64,
+    poll_ms: u64,
+    min_pause_want: u64,
+}
+
+struct PulseRun {
+    pulses: Vec<(u64, u64, u16)>,
+    pauses: Vec<u64>,
+    events: Vec<(u64, [u16; 2])>,
+}
+
+fn simulate_press_release(case: &PulseCase) -> PulseRun {
+    let start = Instant::now();
+    let mut pad = DualSense::new(0, 0);
+    let mut events: Vec<(u64, [u16; 2])> = vec![];
+    let total_ms = case.period_ms * case.cycles + 200;
+    let active_end = case.period_ms * case.cycles;
+    let silent = actuator_packet(0, case.hz, 0., case.sides);
+    for ms in 0..total_ms {
+        let at = start + Duration::from_millis(ms);
+        let phase = ms % case.period_ms;
+        let packet = if ms >= active_end {
+            None
+        } else if phase < case.press_ms {
+            Some(actuator_packet(
+                ms as usize,
+                case.hz,
+                case.press_amp * 32_767.,
+                case.sides,
+            ))
+        } else if phase >= case.press_ms + case.pause_ms
+            && phase < case.press_ms + case.pause_ms + case.release_ms
+        {
+            Some(actuator_packet(
+                ms as usize,
+                case.hz,
+                case.release_amp * 32_767.,
+                case.sides,
+            ))
+        } else {
+            None
+        };
+        pad.fallback.push(packet.as_deref().unwrap_or(&silent), at);
+        if ms % case.poll_ms == case.poll_ms - 1 {
+            for (kind, data) in pad.feedback_at(at, true, true) {
+                assert_eq!(kind, 0x010b);
+                events.push((ms, motors_from(&data)));
+            }
+        }
+    }
+    collect_pulses(events)
+}
+
+fn collect_pulses(events: Vec<(u64, [u16; 2])>) -> PulseRun {
+    let mut pulses = vec![];
+    let mut pauses = vec![];
+    let mut current: Option<(u64, u16)> = None;
+    let mut last_off: Option<u64> = None;
+    for &(t, motors) in &events {
+        let peak = motors[0].max(motors[1]);
+        if peak != 0 {
+            match &mut current {
+                Some((_, best)) => *best = (*best).max(peak),
+                None => {
+                    if let Some(off) = last_off {
+                        pauses.push(t - off);
+                    }
+                    current = Some((t, peak));
+                }
+            }
+        } else if let Some((on, best)) = current.take() {
+            pulses.push((on, t - on, best));
+            last_off = Some(t);
+        }
+    }
+    PulseRun {
+        pulses,
+        pauses,
+        events,
+    }
+}
+
+/// Test-only reference model of DeckPulse's converter shared by @otrivert under GPL-3.0
+/// (https://github.com/RamazanKara/Rubylight/issues/580#issuecomment-8301674599).
+struct DeckPulseRef {
+    dc: [f64; 2],
+    low: [f64; 2],
+    dc_alpha: f64,
+    split_alpha: f64,
+    bass: f64,
+    high: f64,
+    frames: usize,
+    window: usize,
+    heavy: u8,
+    light: u8,
+    active: bool,
+    previous: i64,
+    last_sound: i64,
+    last_lo: u8,
+    last_hi: u8,
+}
+
+impl DeckPulseRef {
+    fn new(rate: f64) -> Self {
+        Self {
+            dc: [0.; 2],
+            low: [0.; 2],
+            dc_alpha: 1. - (-std::f64::consts::TAU * 20. / rate).exp(),
+            split_alpha: 1. - (-std::f64::consts::TAU * 150. / rate).exp(),
+            bass: 0.,
+            high: 0.,
+            frames: 0,
+            window: (rate / 200.).max(1.) as usize,
+            heavy: 0,
+            light: 0,
+            active: false,
+            previous: -100,
+            last_sound: -100,
+            last_lo: 0,
+            last_hi: 0,
+        }
+    }
+
+    fn level(energy: f64, frames: usize) -> u8 {
+        let v = (energy / (2. * frames as f64)).sqrt();
+        if v > 0.012 {
+            (v.min(1.) * 255.).round() as u8
+        } else {
+            0
+        }
+    }
+
+    fn push(&mut self, data: &[u8]) {
+        for frame in data.as_chunks::<8>().0 {
+            for ch in 0..2 {
+                let raw = i16::from_le_bytes([frame[4 + ch * 2], frame[5 + ch * 2]]);
+                let mut x = f64::from(raw) / 32_768.;
+                self.dc[ch] += self.dc_alpha * (x - self.dc[ch]);
+                x -= self.dc[ch];
+                self.low[ch] += self.split_alpha * (x - self.low[ch]);
+                self.bass += self.low[ch] * self.low[ch];
+                let hp = x - self.low[ch];
+                self.high += hp * hp;
+            }
+            self.frames += 1;
+            if self.frames >= self.window {
+                self.heavy = self.heavy.max(Self::level(self.bass, self.frames));
+                self.light = self.light.max(Self::level(self.high, self.frames));
+                self.frames = 0;
+                self.bass = 0.;
+                self.high = 0.;
+            }
+        }
+    }
+
+    fn poll(&mut self, now_ms: i64) -> Option<[u16; 2]> {
+        let lo = self.heavy;
+        let hi = self.light;
+        self.heavy = 0;
+        self.light = 0;
+        if lo as u16 + hi as u16 > 0 {
+            self.last_sound = now_ms;
+            let delta = lo.abs_diff(self.last_lo) as u16 + hi.abs_diff(self.last_hi) as u16;
+            if !self.active || delta > 3 || now_ms - self.previous >= 100 {
+                self.active = true;
+                self.last_lo = lo;
+                self.last_hi = hi;
+                self.previous = now_ms;
+                return Some([u16::from(lo) * 257, u16::from(hi) * 257]);
+            }
+        } else if self.active && now_ms - self.last_sound >= 42 {
+            self.active = false;
+            self.last_lo = 0;
+            self.last_hi = 0;
+            return Some([0, 0]);
+        }
+        None
+    }
+}
+
+#[test]
+fn actuator_quiet_release_pulses_stay_separate_and_above_motor_floor() {
+    let cases = [
+        PulseCase {
+            press_amp: 0.9,
+            press_ms: 60,
+            pause_ms: 40,
+            release_amp: 0.114,
+            release_ms: 90,
+            hz: 60.,
+            sides: [1, 1],
+            period_ms: 333,
+            cycles: 20,
+            poll_ms: 4,
+            min_pause_want: 24,
+        },
+        PulseCase {
+            press_amp: 0.9,
+            press_ms: 60,
+            pause_ms: 40,
+            release_amp: 0.114,
+            release_ms: 90,
+            hz: 60.,
+            sides: [1, 1],
+            period_ms: 333,
+            cycles: 20,
+            poll_ms: 8,
+            min_pause_want: 20,
+        },
+        PulseCase {
+            press_amp: 0.9,
+            press_ms: 60,
+            pause_ms: 100,
+            release_amp: 0.114,
+            release_ms: 90,
+            hz: 60.,
+            sides: [1, 1],
+            period_ms: 333,
+            cycles: 20,
+            poll_ms: 4,
+            min_pause_want: 40,
+        },
+        PulseCase {
+            press_amp: 0.9,
+            press_ms: 60,
+            pause_ms: 100,
+            release_amp: 0.342,
+            release_ms: 120,
+            hz: 60.,
+            sides: [1, 1],
+            period_ms: 333,
+            cycles: 20,
+            poll_ms: 4,
+            min_pause_want: 36,
+        },
+        PulseCase {
+            press_amp: 0.9,
+            press_ms: 60,
+            pause_ms: 200,
+            release_amp: 0.114,
+            release_ms: 90,
+            hz: 60.,
+            sides: [1, 1],
+            period_ms: 400,
+            cycles: 20,
+            poll_ms: 4,
+            min_pause_want: 36,
+        },
+        PulseCase {
+            press_amp: 0.9,
+            press_ms: 60,
+            pause_ms: 40,
+            release_amp: 0.114,
+            release_ms: 90,
+            hz: 150.,
+            sides: [1, 1],
+            period_ms: 333,
+            cycles: 20,
+            poll_ms: 4,
+            min_pause_want: 24,
+        },
+        PulseCase {
+            press_amp: 0.9,
+            press_ms: 60,
+            pause_ms: 40,
+            release_amp: 0.114,
+            release_ms: 90,
+            hz: 150.,
+            sides: [1, 0],
+            period_ms: 333,
+            cycles: 20,
+            poll_ms: 4,
+            min_pause_want: 24,
+        },
+        PulseCase {
+            press_amp: 0.9,
+            press_ms: 60,
+            pause_ms: 40,
+            release_amp: 0.114,
+            release_ms: 90,
+            hz: 300.,
+            sides: [1, 1],
+            period_ms: 333,
+            cycles: 20,
+            poll_ms: 4,
+            min_pause_want: 24,
+        },
+        PulseCase {
+            press_amp: 0.9,
+            press_ms: 60,
+            pause_ms: 40,
+            release_amp: 0.114,
+            release_ms: 90,
+            hz: 60.,
+            sides: [1, 1],
+            period_ms: 250,
+            cycles: 20,
+            poll_ms: 4,
+            min_pause_want: 24,
+        },
+        PulseCase {
+            press_amp: 0.9,
+            press_ms: 60,
+            pause_ms: 40,
+            release_amp: 0.342,
+            release_ms: 120,
+            hz: 150.,
+            sides: [1, 0],
+            period_ms: 250,
+            cycles: 20,
+            poll_ms: 4,
+            min_pause_want: 16,
+        },
+        PulseCase {
+            press_amp: 0.9,
+            press_ms: 40,
+            pause_ms: 40,
+            release_amp: 0.114,
+            release_ms: 60,
+            hz: 60.,
+            sides: [1, 1],
+            period_ms: 166,
+            cycles: 20,
+            poll_ms: 4,
+            min_pause_want: 20,
+        },
+        // 0.34 press / 0.11 release comparison waveforms (60 Hz and 200 Hz).
+        PulseCase {
+            press_amp: 0.34,
+            press_ms: 90,
+            pause_ms: 40,
+            release_amp: 0.11,
+            release_ms: 90,
+            hz: 60.,
+            sides: [1, 1],
+            period_ms: 333,
+            cycles: 6,
+            poll_ms: 4,
+            min_pause_want: 24,
+        },
+        PulseCase {
+            press_amp: 0.34,
+            press_ms: 90,
+            pause_ms: 40,
+            release_amp: 0.11,
+            release_ms: 90,
+            hz: 200.,
+            sides: [1, 1],
+            period_ms: 333,
+            cycles: 6,
+            poll_ms: 4,
+            min_pause_want: 24,
+        },
+        PulseCase {
+            press_amp: 0.34,
+            press_ms: 60,
+            pause_ms: 30,
+            release_amp: 0.11,
+            release_ms: 60,
+            hz: 60.,
+            sides: [1, 1],
+            period_ms: 200,
+            cycles: 10,
+            poll_ms: 4,
+            min_pause_want: 20,
+        },
+        PulseCase {
+            press_amp: 0.34,
+            press_ms: 60,
+            pause_ms: 30,
+            release_amp: 0.11,
+            release_ms: 60,
+            hz: 200.,
+            sides: [1, 1],
+            period_ms: 200,
+            cycles: 10,
+            poll_ms: 4,
+            min_pause_want: 20,
+        },
+    ];
+    for case in &cases {
+        let run = simulate_press_release(case);
+        let expected = (case.cycles * 2) as usize;
+        assert_eq!(
+            run.pulses.len(),
+            expected,
+            "case ({}+{}+{}, amp={}/{}, {}Hz, sides={:?}, T={}ms, poll={}ms): got {} pulses: {:?}",
+            case.press_ms,
+            case.pause_ms,
+            case.release_ms,
+            case.press_amp,
+            case.release_amp,
+            case.hz,
+            case.sides,
+            case.period_ms,
+            case.poll_ms,
+            run.pulses.len(),
+            &run.pulses[..run.pulses.len().min(8)]
+        );
+        for (idx, &(_, _, peak)) in run.pulses.iter().enumerate() {
+            assert!(
+                peak >= 0x4000,
+                "pulse {idx} fell below 0x4000 motor floor (got {peak:#x})"
+            );
+            assert_eq!(peak & 0x0fff, 0, "step must stay 0x1000: {peak:#x}");
+        }
+        let min_pause = run.pauses.iter().copied().min().unwrap_or(0);
+        assert!(
+            min_pause >= case.min_pause_want,
+            "case ({}+{}+{}, amp={}/{}, {}Hz, T={}ms): pause collapsed to {min_pause} ms (want >= {} ms)",
+            case.press_ms,
+            case.pause_ms,
+            case.release_ms,
+            case.press_amp,
+            case.release_amp,
+            case.hz,
+            case.period_ms,
+            case.min_pause_want
+        );
+        assert_eq!(
+            run.events.last().map(|&(_, m)| m),
+            Some([0, 0]),
+            "must end in silence"
+        );
+        for (i, &(t, _)) in run.events.iter().enumerate() {
+            let in_window = run.events[i..]
+                .iter()
+                .take_while(|&&(t2, _)| t2 < t + 1000)
+                .count();
+            assert!(
+                in_window <= 30,
+                "1 s window at {t} ms exceeded 30 reliable messages ({in_window})"
+            );
+        }
+    }
+
+    // 30 s of fast press/release pulses without drift, dropped pulses or runaway traffic.
+    let long_run = simulate_press_release(&PulseCase {
+        press_amp: 0.9,
+        press_ms: 60,
+        pause_ms: 40,
+        release_amp: 0.114,
+        release_ms: 90,
+        hz: 60.,
+        sides: [1, 1],
+        period_ms: 250,
+        cycles: 120,
+        poll_ms: 4,
+        min_pause_want: 24,
+    });
+    assert_eq!(long_run.pulses.len(), 240);
+    assert!(long_run.pulses.iter().all(|&(_, _, peak)| peak >= 0x4000));
+    assert!(long_run.pauses.iter().all(|&gap| gap >= 24));
+    assert_eq!(long_run.events.last().map(|&(_, m)| m), Some([0, 0]));
+    for (i, &(t, _)) in long_run.events.iter().enumerate() {
+        let in_window = long_run.events[i..]
+            .iter()
+            .take_while(|&&(t2, _)| t2 < t + 1000)
+            .count();
+        assert!(
+            in_window <= 30,
+            "30 s run exceeded 30 messages/s at {t} ms ({in_window})"
+        );
+    }
+
+    // Verify DeckPulse reference stays silent on noise and merges 3/s 40 ms pauses due to its 42 ms hold.
+    let mut dp = DeckPulseRef::new(48_000.);
+    let silent = actuator_packet(0, 60., 0., [1, 1]);
+    let mut dp_events = vec![];
+    for ms in 0..2200u64 {
+        let phase = ms % 333;
+        let packet = if ms >= 1998 {
+            None
+        } else if phase < 90 {
+            Some(actuator_packet(ms as usize, 60., 0.34 * 32_767., [1, 1]))
+        } else if (130..220).contains(&phase) {
+            Some(actuator_packet(ms as usize, 60., 0.11 * 32_767., [1, 1]))
+        } else {
+            None
+        };
+        dp.push(packet.as_deref().unwrap_or(&silent));
+        if ms % 16 == 15
+            && let Some(m) = dp.poll(ms as i64)
+        {
+            dp_events.push((ms, m));
+        }
+    }
+    let dp_run = collect_pulses(dp_events);
+    assert_eq!(
+        dp_run.pulses.len(),
+        6,
+        "DeckPulse 42 ms hold merges 40 ms pauses"
+    );
+}

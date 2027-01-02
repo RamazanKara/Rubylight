@@ -548,6 +548,7 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
+    let can_curtain = (client.allows(VIEW) || client.allows(LAUNCH)) && !guest(h, client);
     Capabilities {
         api_version: native_api::API_VERSION,
         host: HostInfo {
@@ -624,8 +625,9 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
         )
         // Stream Doctor 2.0, for a device that may see its stream.
         .chain((client.allows(VIEW) || client.allows(LAUNCH)).then_some(feature::STREAM_DOCTOR_V2))
-        // Physical monitor privacy curtain read/toggle, for a device that may view or launch.
-        .chain((client.allows(VIEW) || client.allows(LAUNCH)).then_some(feature::PRIVACY_CURTAIN))
+        // Physical monitor privacy curtain read/toggle, for a device that may view or launch
+        // and is not a guest.
+        .chain(can_curtain.then_some(feature::PRIVACY_CURTAIN))
         // Live mid-stream monitor switching, for a device that may view or launch.
         .chain((client.allows(VIEW) || client.allows(LAUNCH)).then_some(feature::MONITOR_SWITCH))
         // Only a device that can launch may ask for paced video before play.
@@ -663,8 +665,10 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
         .chain(pairing.then_some(feature::GUEST_INVITES))
         .chain(extension_features)
         // Excluded on macOS: stereo-only sound (no headphone surround), no client mic playback,
-        // no poster mode for Nightjar's Off/Blank/Poster privacy curtain cycle, no Work agent,
-        // and unproven Nightjar couch-menu / guest / invite controls.
+        // `session.privacy_curtain` is omitted on macOS so old Nightjar clients (which assume
+        // Poster exists and error on the second tap) stay quiet while new clients read
+        // `privacy_curtain_modes: ["blank"]`, no Work agent, and unproven Nightjar couch-menu /
+        // guest / invite controls.
         .filter(|name| {
             !cfg!(target_os = "macos")
                 || !matches!(
@@ -695,6 +699,14 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
             sleep: client.allows_sleep(),
         },
         usb: usb_setup::offered(h, client),
+        privacy_curtain_modes: can_curtain.then(|| {
+            use native_api::privacy_curtain::PrivacyCurtainMode;
+            if cfg!(target_os = "macos") {
+                vec![PrivacyCurtainMode::Blank]
+            } else {
+                vec![PrivacyCurtainMode::Blank, PrivacyCurtainMode::Poster]
+            }
+        }),
     }
 }
 
@@ -984,6 +996,13 @@ mod tests {
         ]);
         let expected_bytes = serde_json::to_vec(&expected).unwrap();
         assert_eq!(actual, expected_bytes);
+        assert_eq!(
+            caps.privacy_curtain_modes,
+            Some(vec![
+                native_api::privacy_curtain::PrivacyCurtainMode::Blank,
+                native_api::privacy_curtain::PrivacyCurtainMode::Poster,
+            ])
+        );
     }
 
     #[cfg(target_os = "macos")]
@@ -1041,6 +1060,10 @@ mod tests {
             );
         }
         assert!(!caps.permissions.restart_shutdown);
+        assert_eq!(
+            caps.privacy_curtain_modes,
+            Some(vec![native_api::privacy_curtain::PrivacyCurtainMode::Blank])
+        );
 
         // Turning off `clipboard_image` withdraws `clipboard.image`.
         f.host
@@ -1057,7 +1080,7 @@ mod tests {
                 .any(|name| name == feature::CLIPBOARD_IMAGE)
         );
 
-        // An invited guest never gets `stream.dvr.download` or `restart_shutdown`.
+        // An invited guest never gets `stream.dvr.download`, `privacy_curtain_modes`, or `restart_shutdown`.
         f.host.paired.write().unwrap().clients[0].extra.insert(
             butterpollo_session::invites::MARKER.into(),
             serde_json::json!({"until": u64::MAX, "permission": "view"}),
@@ -1069,6 +1092,7 @@ mod tests {
                 .iter()
                 .any(|name| name == feature::DVR_DOWNLOAD)
         );
+        assert_eq!(guest_caps.privacy_curtain_modes, None);
         assert!(!guest_caps.permissions.restart_shutdown);
     }
 }

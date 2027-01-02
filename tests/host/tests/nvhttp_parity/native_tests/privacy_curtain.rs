@@ -22,6 +22,7 @@ async fn privacy_curtain_status_matches_fixture_and_enforces_permissions() {
     let caps: Capabilities =
         serde_json::from_slice(&list_only.get("/capabilities").await.body).unwrap();
     assert!(!caps.features.iter().any(|f| f == "session.privacy_curtain"));
+    assert_eq!(caps.privacy_curtain_modes, None);
     list_only
         .get("/session/privacy-curtain")
         .await
@@ -33,6 +34,10 @@ async fn privacy_curtain_status_matches_fixture_and_enforces_permissions() {
     let caps: Capabilities =
         serde_json::from_slice(&viewer.get("/capabilities").await.body).unwrap();
     assert!(caps.features.iter().any(|f| f == "session.privacy_curtain"));
+    assert_eq!(
+        caps.privacy_curtain_modes,
+        Some(vec![PrivacyCurtainMode::Blank, PrivacyCurtainMode::Poster])
+    );
 
     let reply = viewer.get("/session/privacy-curtain").await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());

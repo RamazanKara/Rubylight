@@ -340,12 +340,14 @@ fn apply_seat_contract_args(args: &mut crate::cli::Args) -> Result<Option<String
     Ok(seat_name)
 }
 
-pub(crate) async fn run(mut args: crate::cli::Args, assets: PathBuf) -> Result<()> {
+pub(crate) async fn run(args: crate::cli::Args, assets: PathBuf) -> Result<()> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     anyhow::ensure!(
         !butterpollo_win_io::process::elevated()?,
         "Start Rubylight as your desktop user. The host cannot run as root."
     );
+    #[cfg(target_os = "linux")]
+    let mut args = args;
     #[cfg(target_os = "linux")]
     let seat_contract_name = apply_seat_contract_args(&mut args)?;
     let supervised = args.service_stop_source.is_some();

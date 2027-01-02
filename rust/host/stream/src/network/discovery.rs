@@ -34,6 +34,7 @@ struct DiscoverySpec {
     bind: IpAddr,
     only_v6: bool,
     hostname: String,
+    #[cfg(target_os = "linux")]
     host_display_name: String,
     instance: String,
     http_port: u16,
@@ -664,6 +665,7 @@ impl Discovery {
             bind,
             only_v6: !super::listens_ipv4(bind),
             hostname,
+            #[cfg(target_os = "linux")]
             host_display_name,
             instance: instance.clone(),
             http_port: config.ports()?.http,

@@ -132,7 +132,7 @@ fn capabilities_with(
 /// native touch surface to the login desktop as a substitute.
 pub fn pointing_fallback() -> &'static str {
     if gamescope::reserved() {
-        "Headless gamescope accepts mouse input. Use the client's mouse mode for touch, pen and touchpad gestures."
+        "Headless gamescope accepts mouse input; touch, pen and touchpad gestures arrive as mouse input."
     } else {
         "Touch, pen and touchpad gestures use mouse mode. For native input, load the uinput module and give the host user access to /dev/uinput, then reconnect."
     }

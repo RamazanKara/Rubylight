@@ -11,6 +11,25 @@ if command -v dbus-daemon >/dev/null 2>&1; then
     export DBUS_SESSION_BUS_ADDRESS="$(printf '%s\n' "$BUS_OUT" | head -n1)"
 fi
 
+# Seat units hide /run/dbus/system_bus_socket and physical audio/BT/camera devices; provide a
+# headless WirePlumber profile under XDG_CONFIG_HOME so per-seat PipeWire links cleanly.
+export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$XDG_RUNTIME_DIR/xdg-config}"
+mkdir -p "$XDG_CONFIG_HOME/wireplumber/wireplumber.conf.d"
+cat >"$XDG_CONFIG_HOME/wireplumber/wireplumber.conf.d/10-seat-headless.conf" <<'WPCONF'
+wireplumber.profiles = {
+  main = {
+    support.system-dbus = disabled
+    support.logind = disabled
+    support.reserve-device = disabled
+    monitor.alsa = disabled
+    monitor.alsa-midi = disabled
+    monitor.bluez = disabled
+    monitor.v4l2 = disabled
+    monitor.libcamera = disabled
+  }
+}
+WPCONF
+
 exec /usr/lib/rubylight/butterpollo \
     --seat-contract \
     --config-dir "${RUBYLIGHT_CONFIG_DIR:?}" \

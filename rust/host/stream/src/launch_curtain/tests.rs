@@ -554,8 +554,7 @@ fn launch_curtain_forgets_stale_samples_and_clears_a_completed_update_at_once() 
 }
 
 #[test]
-fn launch_curtain_locked_session_lifts_instead_of_showing_uac_and_skips_lock_check_when_unlocked() {
-    // Unlocked desktop: session_locked must not be queried when secure_desktop is false.
+fn launch_curtain_locked_session_lifts_instead_of_showing_uac() {
     let f = Fixture::new();
     curtained(&f);
     let mut ctx = ();
@@ -566,8 +565,7 @@ fn launch_curtain_locked_session_lifts_instead_of_showing_uac_and_skips_lock_che
         |(), _| (vec![], None),
         |(), _| false,
         |_, _, _| ForegroundSize::Fullscreen,
-        |()| false,
-        |()| panic!("session_locked must not be queried when secure_desktop is false"),
+        |()| SecureDesktop::Hidden,
     );
     assert!(f.host.curtain.up());
 
@@ -579,8 +577,7 @@ fn launch_curtain_locked_session_lifts_instead_of_showing_uac_and_skips_lock_che
         |(), _| (vec![], None),
         |(), _| false,
         |_, _, _| ForegroundSize::Fullscreen,
-        |()| true,
-        |()| true,
+        |()| SecureDesktop::Locked,
     );
     assert!(!f.host.curtain.up());
     let state = f.host.curtain.state_for("launch-1");

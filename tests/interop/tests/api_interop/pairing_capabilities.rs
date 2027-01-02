@@ -568,6 +568,8 @@ fn expected(feature: Feature) -> Availability {
         Feature::StreamDvr => Supported,
         // Listed to a device with View or Launch, which every permission includes.
         Feature::StreamDoctorV2 => Supported,
+        // Advertised only when the caller asks for `capabilities?timing_v1=1`.
+        Feature::TimingReport => Unsupported(None),
         // Not listed: Steam takes the request for an installed game and does nothing with it.
         Feature::GameUpdates => Unsupported(None),
         // Following a foldable's screens needs a virtual display driver that takes a pair of

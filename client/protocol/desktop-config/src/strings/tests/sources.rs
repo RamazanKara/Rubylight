@@ -722,6 +722,10 @@ pub(super) const SOURCES: [(&str, &str); 225] = [
         include_str!("../../../../desktop-ui/src/ui/party_audio.rs"),
     ),
     (
+        "ui/timing.rs",
+        include_str!("../../../../desktop-ui/src/ui/timing.rs"),
+    ),
+    (
         "ui/numpad.rs",
         include_str!("../../../../desktop-ui/src/ui/numpad.rs"),
     ),

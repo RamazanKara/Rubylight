@@ -4,12 +4,13 @@
 //! `cargo run -p rubylight-interop --example tizen_test_host`.
 
 use std::io::{self, BufRead, Write};
-use std::net::UdpSocket;
+use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use butterpollo_gamestream::reconnect_harness::Harness;
+use butterpollo_stream::stream::Media;
 
 /// Genuine RFC 6716 5 ms 48 kHz stereo Opus frame (440 Hz tone, 61 bytes).
 const OPUS_STEREO_5MS: &[u8] = &[
@@ -25,7 +26,87 @@ async fn main() -> anyhow::Result<()> {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(15_000);
-    let harness = Harness::new(timeout_ms, 0).await?;
+    let bind_ip: IpAddr = std::env::var("NIGHTJAR_TEST_BIND_IP")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_else(|| IpAddr::from([127, 0, 0, 1]));
+    let custom_http_port: Option<u16> = std::env::var("NIGHTJAR_TEST_HTTP_PORT")
+        .ok()
+        .and_then(|s| s.parse().ok());
+    let extra_conf = if let Some(port) = custom_http_port {
+        format!("port={port}\nbind_address={bind_ip}\n")
+    } else if bind_ip != IpAddr::from([127, 0, 0, 1]) {
+        format!("bind_address={bind_ip}\n")
+    } else {
+        String::new()
+    };
+    let harness = Harness::configured(timeout_ms, 0, &extra_conf).await?;
+
+    // When testing discovery on another loopback IP (e.g., 127.0.0.42:47989), bind
+    // HTTP, HTTPS, RTSP, and UDP media/control listeners directly on `bind_ip` + the
+    // configured ports so the client reaches the real Rubylight host on that address.
+    let (http_port, https_port, rtsp_port, video_port, audio_port, control_port, media_for_audio, _extra_listeners) =
+        if bind_ip != IpAddr::from([127, 0, 0, 1]) || custom_http_port.is_some() {
+            {
+                let mut cfg = harness.h.config.write().unwrap();
+                if let Some(p) = custom_http_port {
+                    cfg.values.insert("port".into(), p.to_string());
+                }
+                cfg.values.insert("bind_address".into(), bind_ip.to_string());
+            }
+            let ports = harness.h.config.read().unwrap().ports()?;
+            let extra_media = Media::new(harness.h.clone(), bind_ip)?;
+            let acceptor = butterpollo_stream::tls::acceptor(&harness.h.identity, true)?;
+            let gamestream = butterpollo_gamestream::nvhttp::GamestreamState::new(harness.h.clone());
+            let extra_listeners = vec![
+                tokio::spawn(butterpollo_stream::tls::serve(
+                    SocketAddr::new(bind_ip, ports.http),
+                    butterpollo_gamestream::nvhttp::http_router(gamestream.clone()),
+                    None,
+                )),
+                tokio::spawn(butterpollo_stream::tls::serve(
+                    SocketAddr::new(bind_ip, ports.https),
+                    butterpollo_gamestream::nvhttp::router_with(gamestream, true, None),
+                    Some(acceptor),
+                )),
+                tokio::spawn(butterpollo_gamestream::rtsp_server::serve(
+                    SocketAddr::new(bind_ip, ports.rtsp),
+                    harness.h.clone(),
+                    extra_media.clone(),
+                )),
+            ];
+            // Wait briefly until HTTP listener accepts connections.
+            for _ in 0..40 {
+                if tokio::net::TcpStream::connect(SocketAddr::new(bind_ip, ports.http))
+                    .await
+                    .is_ok()
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            (
+                ports.http,
+                ports.https,
+                ports.rtsp,
+                ports.video,
+                ports.audio,
+                ports.control,
+                extra_media,
+                extra_listeners,
+            )
+        } else {
+            (
+                harness.ports.http,
+                harness.ports.https,
+                harness.ports.rtsp,
+                harness.ports.video,
+                harness.ports.audio,
+                harness.ports.control,
+                harness.media.clone().expect("harness media"),
+                Vec::new(),
+            )
+        };
 
     // Auto-approve any incoming pairing request with the configured test PIN.
     let host_for_pin = harness.h.clone();
@@ -38,25 +119,28 @@ async fn main() -> anyhow::Result<()> {
                 key.and_then(|k| map.remove(&k))
             };
             if let Some(entry) = pending {
-                // Grant full standard client permissions (`None` uses default paired perms).
-                let _ = entry
-                    .sender
-                    .send((pin_copy.clone(), "Samsung TV".to_owned(), None, None, None));
+                // Grant full standard client permissions so tests can launch, resume, and cancel.
+                let _ = entry.sender.send((
+                    pin_copy.clone(),
+                    "Samsung TV".to_owned(),
+                    Some(u32::MAX),
+                    None,
+                    None,
+                ));
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     });
 
     // Real 5 ms 48 kHz stereo Opus RTP sender targeting the audio UDP peer learned
-    // by `harness.media` from the client's audio ping.
-    let audio_udp = UdpSocket::bind("127.0.0.1:0")?;
+    // by `media_for_audio` from the client's audio ping.
+    let audio_udp = UdpSocket::bind(SocketAddr::new(bind_ip, 0))?;
     let audio_sender_port = audio_udp.local_addr()?.port();
     let audio_sent = Arc::new(AtomicU64::new(0));
     let audio_stop = Arc::new(AtomicBool::new(false));
     let audio_sent_bg = audio_sent.clone();
     let audio_stop_bg = audio_stop.clone();
     let host_for_audio = harness.h.clone();
-    let media_for_audio = harness.media.clone().expect("harness media");
     let audio_thread = std::thread::spawn(move || {
         let mut seq: u16 = 0;
         let mut ts: u32 = 0;
@@ -97,13 +181,14 @@ async fn main() -> anyhow::Result<()> {
         .unwrap_or(0);
 
     let ready = serde_json::json!({
-        "httpPort": harness.ports.http,
-        "httpsPort": harness.ports.https,
-        "rtspPort": harness.ports.rtsp,
-        "videoPort": harness.ports.video,
-        "audioPort": harness.ports.audio,
+        "bindIp": bind_ip.to_string(),
+        "httpPort": http_port,
+        "httpsPort": https_port,
+        "rtspPort": rtsp_port,
+        "videoPort": video_port,
+        "audioPort": audio_port,
         "audioSenderPort": audio_sender_port,
-        "controlPort": harness.ports.control,
+        "controlPort": control_port,
         "pin": pin,
         "appId": app_id,
     });

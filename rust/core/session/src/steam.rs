@@ -3,7 +3,7 @@
 //! Only local files are read: `libraryfolders.vdf`, `appmanifest_*.acf`,
 //! `userdata/*/config/localconfig.vdf`, `userdata/*/config/shortcuts.vdf`,
 //! `userdata/*/config/cloudstorage` (the collections, read only),
-//! `appcache/appinfo.vdf` and the library cache artwork. Apps the sync adds
+//! `appcache/appinfo/appinfo_*.vdf`, `appcache/appinfo.vdf` and the library cache artwork. Apps the sync adds
 //! carry `steam-managed: "auto"`, a UUID derived from the Steam app ID and
 //! `synced-by: steam`; only the stamp makes an app the sync's own, since
 //! Vibepollo writes the rest too.
@@ -41,7 +41,7 @@ pub use sync::{
 };
 pub use tracker::{Process, Tracked, Tracker};
 pub use updates::{ManifestUnavailable, add_updates, apps_of, launch_update, updates};
-use vdf::appinfo_entries;
+use vdf::{AppInfoError, appinfo_shard, appinfo_shard_file_name, parse_appinfo_entries};
 pub use vdf::{Vdf, appinfo};
 
 /// Outcome of scanning configured Steam roots, preserving which libraries and
@@ -243,9 +243,12 @@ pub fn discover_checked_with(roots: &[PathBuf], include_shortcuts: bool) -> Disc
     for root in &steam_roots {
         apply_history(root, &mut games);
     }
-    let wanted: BTreeSet<u32> = games.keys().copied().collect();
-    for root in &steam_roots {
-        if let Some(found) = app_names(&root.join("appcache").join("appinfo.vdf"), &wanted) {
+    let mut remaining: BTreeSet<u32> = games.keys().copied().collect();
+    for root in &local_roots {
+        if remaining.is_empty() {
+            break;
+        }
+        if let Some(found) = app_names_in_root(root, &remaining) {
             for (appid, (name, kind)) in found {
                 let game = games.get_mut(&appid).unwrap();
                 if !name.is_empty() {
@@ -254,8 +257,8 @@ pub fn discover_checked_with(roots: &[PathBuf], include_shortcuts: bool) -> Disc
                 if !kind.is_empty() {
                     game.app_type = kind.to_ascii_lowercase();
                 }
+                remaining.remove(&appid);
             }
-            break;
         }
     }
     if include_shortcuts {
@@ -294,12 +297,46 @@ type AppNamesKey = (PathBuf, u64, std::time::SystemTime, BTreeSet<u32>);
 /// The last app cache read. The file runs to tens of megabytes and the library checks read it
 /// every few minutes, mostly unchanged.
 static APP_NAMES: std::sync::Mutex<Option<(AppNamesKey, AppNames)>> = std::sync::Mutex::new(None);
+const MAX_CACHED_NAME_FILES: usize = 256;
+type ShardAppNamesCache = BTreeMap<PathBuf, ((u64, SystemTime, BTreeSet<u32>), AppNames)>;
+static SHARD_APP_NAMES: LazyLock<Mutex<ShardAppNamesCache>> = LazyLock::new(Default::default);
 /// The names and types of `wanted` in the app cache at `path`, `None` when it cannot be read. The
 /// file is read again only when its size, its time or `wanted` changed since the last read.
 pub(super) const MAX_APPINFO_BYTES: u64 = 256 * 1024 * 1024;
 
-pub(super) fn read_appinfo_capped(path: &Path) -> Option<Vec<u8>> {
+/// Why an app cache file could not be read into memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ReadAppInfoError {
+    Missing,
+    ReparsePoint,
+    NotAFile,
+    TooLarge,
+    Io,
+}
+
+pub(super) fn is_plain_dir(path: &Path) -> bool {
+    std::fs::symlink_metadata(path)
+        .is_ok_and(|meta| !shortcuts::is_reparse_point(&meta) && meta.is_dir())
+}
+
+pub(super) fn read_appinfo_checked(path: &Path) -> Result<Vec<u8>, ReadAppInfoError> {
     use std::io::Read;
+    let meta = std::fs::symlink_metadata(path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            ReadAppInfoError::Missing
+        } else {
+            ReadAppInfoError::Io
+        }
+    })?;
+    if shortcuts::is_reparse_point(&meta) {
+        return Err(ReadAppInfoError::ReparsePoint);
+    }
+    if !meta.is_file() {
+        return Err(ReadAppInfoError::NotAFile);
+    }
+    if meta.len() > MAX_APPINFO_BYTES {
+        return Err(ReadAppInfoError::TooLarge);
+    }
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(windows)]
@@ -307,16 +344,31 @@ pub(super) fn read_appinfo_capped(path: &Path) -> Option<Vec<u8>> {
         use std::os::windows::fs::OpenOptionsExt;
         options.custom_flags(0x0020_0000);
     }
-    let file = options.open(path).ok()?;
-    let meta = file.metadata().ok()?;
-    if shortcuts::is_reparse_point(&meta) || !meta.is_file() || meta.len() > MAX_APPINFO_BYTES {
-        return None;
+    let file = options.open(path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            ReadAppInfoError::Missing
+        } else {
+            ReadAppInfoError::Io
+        }
+    })?;
+    let meta = file.metadata().map_err(|_| ReadAppInfoError::Io)?;
+    if shortcuts::is_reparse_point(&meta) {
+        return Err(ReadAppInfoError::ReparsePoint);
+    }
+    if !meta.is_file() {
+        return Err(ReadAppInfoError::NotAFile);
+    }
+    if meta.len() > MAX_APPINFO_BYTES {
+        return Err(ReadAppInfoError::TooLarge);
     }
     let mut data = Vec::with_capacity((meta.len() as usize).min(4 * 1024 * 1024));
     file.take(MAX_APPINFO_BYTES + 1)
         .read_to_end(&mut data)
-        .ok()?;
-    (data.len() as u64 <= MAX_APPINFO_BYTES).then_some(data)
+        .map_err(|_| ReadAppInfoError::Io)?;
+    if data.len() as u64 > MAX_APPINFO_BYTES {
+        return Err(ReadAppInfoError::TooLarge);
+    }
+    Ok(data)
 }
 
 fn app_names(path: &Path, wanted: &BTreeSet<u32>) -> Option<AppNames> {
@@ -332,11 +384,97 @@ fn app_names(path: &Path, wanted: &BTreeSet<u32>) -> Option<AppNames> {
     {
         return Some(found.clone());
     }
-    let found = appinfo(&read_appinfo_capped(path)?, wanted);
+    let found = appinfo(&read_appinfo_checked(path).ok()?, wanted);
     if let Some(key) = key {
         *APP_NAMES.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, found.clone()));
     }
     Some(found)
+}
+
+fn shard_app_names(path: &Path, wanted: &BTreeSet<u32>) -> Option<AppNames> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if shortcuts::is_reparse_point(&meta) || !meta.is_file() || meta.len() > MAX_APPINFO_BYTES {
+        return None;
+    }
+    let stamp = meta
+        .modified()
+        .ok()
+        .map(|modified| (meta.len(), modified, wanted.clone()));
+    if let Some(stamp) = &stamp
+        && let Some((last, found)) = SHARD_APP_NAMES
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(path)
+        && last == stamp
+    {
+        return Some(found.clone());
+    }
+    let data = read_appinfo_checked(path).ok()?;
+    let parsed = parse_appinfo_entries(&data, wanted).ok()?;
+    let found: AppNames = parsed
+        .into_iter()
+        .map(|(app, info)| {
+            let common = |key: &str| {
+                info.at(&["common", key])
+                    .and_then(Vdf::text)
+                    .unwrap_or("")
+                    .to_owned()
+            };
+            (app, (common("name"), common("type")))
+        })
+        .collect();
+    if let Some(stamp) = stamp {
+        let mut cache = SHARD_APP_NAMES
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if cache.len() >= MAX_CACHED_NAME_FILES && !cache.contains_key(path) {
+            cache.clear();
+        }
+        cache.insert(path.to_owned(), (stamp, found.clone()));
+    }
+    Some(found)
+}
+
+fn app_names_in_root(root: &Path, wanted: &BTreeSet<u32>) -> Option<AppNames> {
+    if wanted.is_empty() {
+        return Some(AppNames::new());
+    }
+    let appcache = root.join("appcache");
+    if !is_plain_dir(&appcache) {
+        return None;
+    }
+    let sharded_dir = appcache.join("appinfo");
+    if is_plain_dir(&sharded_dir) {
+        let mut by_shard: BTreeMap<u8, BTreeSet<u32>> = BTreeMap::new();
+        for &appid in wanted {
+            by_shard
+                .entry(appinfo_shard(appid))
+                .or_default()
+                .insert(appid);
+        }
+        let mut merged = AppNames::new();
+        let mut read_any = false;
+        for (shard, shard_wanted) in by_shard {
+            let shard_path = sharded_dir.join(format!("appinfo_{shard:02x}.vdf"));
+            if let Some(found) = shard_app_names(&shard_path, &shard_wanted) {
+                read_any = true;
+                merged.extend(found);
+            }
+        }
+        let unresolved: BTreeSet<u32> = wanted
+            .iter()
+            .copied()
+            .filter(|id| !merged.contains_key(id))
+            .collect();
+        if !unresolved.is_empty()
+            && let Some(found) = app_names(&appcache.join("appinfo.vdf"), &unresolved)
+        {
+            read_any = true;
+            merged.extend(found);
+        }
+        return read_any.then_some(merged);
+    }
+    app_names(&appcache.join("appinfo.vdf"), wanted)
 }
 /// The most this reads of one of Steam's text files. Any user can write to Steam's folder and the
 /// host reads it as SYSTEM: a huge file must not make it allocate until it aborts.

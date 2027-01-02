@@ -6,7 +6,8 @@
 param(
     [switch]$Uninstall,
     [switch]$TrustDevCert,
-    [string]$PackageDir = ''
+    [string]$PackageDir = '',
+    [string]$CertPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -14,7 +15,8 @@ $vhidDir = $PSScriptRoot
 $wsDir = Split-Path -Parent $vhidDir
 $package = if ($PackageDir) { $PackageDir } else { Join-Path $wsDir 'target\vhid-package' }
 $inf = Join-Path $package 'rubylight_vhid.inf'
-$cer = Join-Path $package 'rubylight_vhid_dev.cer'
+$cer = if ($CertPath) { $CertPath } else { Join-Path $wsDir 'target\vhid-signing\rubylight-vhid-test.cer' }
+$stateKey = 'HKLM:\SOFTWARE\Rubylight\VirtualHid'
 
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
@@ -22,7 +24,7 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 }
 
 function Remove-RubylightVhidDevices {
-    $devices = Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object {
+    $devices = Get-PnpDevice -PresentOnly:$false -ErrorAction SilentlyContinue | Where-Object {
         $_.InstanceId -like 'SWD\RubylightVhid\*'
     }
     foreach ($dev in $devices) {
@@ -31,28 +33,40 @@ function Remove-RubylightVhidDevices {
     }
 }
 
+# Locale-independent lookup: never parse translated pnputil /enum-drivers text.
+function Get-RubylightVhidPackages {
+    Get-ChildItem "$env:SystemRoot\INF\oem*.inf" -ErrorAction SilentlyContinue | Where-Object {
+        Select-String -LiteralPath $_.FullName -Pattern '^\s*CatalogFile\s*=\s*rubylight_vhid\.cat\s*$' -Quiet
+    } | ForEach-Object Name
+}
+
 function Remove-RubylightVhidPackages {
-    $out = & pnputil /enum-drivers
-    $currentOem = $null
-    $oems = @()
-    foreach ($line in $out) {
-        if ($line -match 'Published Name\s*:\s*(oem\d+\.inf)') {
-            $currentOem = $Matches[1]
-        } elseif ($currentOem -and $line -match 'Original Name\s*:\s*rubylight_vhid\.inf') {
-            $oems += $currentOem
-            $currentOem = $null
-        }
-    }
-    foreach ($oem in ($oems | Select-Object -Unique)) {
+    foreach ($oem in (Get-RubylightVhidPackages | Select-Object -Unique)) {
         Write-Host "Deleting driver package $oem..."
         & pnputil /delete-driver $oem /uninstall /force | Out-Null
     }
 }
 
+function Remove-DevCertTrust {
+    $recorded = Get-ItemProperty $stateKey -ErrorAction SilentlyContinue
+    $thumbprint = if ($recorded) { $recorded.DevCertThumbprint } else { $null }
+    foreach ($store in 'Root', 'TrustedPublisher') {
+        if ($thumbprint) {
+            Get-Item "Cert:\LocalMachine\$store\$thumbprint" -ErrorAction SilentlyContinue | Remove-Item
+        }
+        Get-ChildItem "Cert:\LocalMachine\$store" -ErrorAction SilentlyContinue | Where-Object {
+            $_.Subject -like 'CN=Rubylight Virtual HID Test Signing*' -or
+            $_.Subject -eq 'CN=Rubylight Virtual Gamepad Dev'
+        } | Remove-Item
+    }
+    Remove-Item $stateKey -ErrorAction SilentlyContinue
+}
+
 if ($Uninstall) {
     Remove-RubylightVhidDevices
     Remove-RubylightVhidPackages
-    Write-Host 'Uninstalled rubylight_vhid and cleaned SWD\RubylightVhid\* devnodes.'
+    Remove-DevCertTrust
+    Write-Host 'Uninstalled rubylight_vhid, removed SWD\RubylightVhid\* devnodes and dev certificate.'
     exit 0
 }
 
@@ -61,10 +75,15 @@ if (-not (Test-Path $inf)) {
 }
 
 if ($TrustDevCert) {
-    if (-not (Test-Path $cer)) { throw "Dev certificate not found: $cer" }
+    if (-not (Test-Path $cer)) {
+        throw "Dev certificate not found: $cer (pass -CertPath <path\to\rubylight-vhid-test.cer>)."
+    }
+    $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($cer)
     Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
     Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
-    Write-Host "Trusted dev certificate from $cer in LocalMachine\Root and TrustedPublisher."
+    if (-not (Test-Path $stateKey)) { New-Item $stateKey -Force | Out-Null }
+    Set-ItemProperty $stateKey DevCertThumbprint $cert.Thumbprint
+    Write-Host "Trusted dev certificate $($cert.Thumbprint) from $cer in LocalMachine\Root and TrustedPublisher."
 }
 
 Remove-RubylightVhidDevices

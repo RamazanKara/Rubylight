@@ -624,6 +624,9 @@ impl Gamepads {
         let Some(opener) = self.vhid_opener.clone() else {
             return false;
         };
+        // Wait for any earlier SwDeviceClose on this slot so reused `{Kind}_{slot}` instance IDs
+        // never collide with ERROR_ALREADY_EXISTS during rapid unplug/replug.
+        self.wait_detach_before_plug(id);
         if let Err(error) = self.spawn_attach(AttachKind::Vhid, id, move |cancel| {
             if cancel.load(std::sync::atomic::Ordering::Acquire) {
                 return AttachOutcome::Vhid {
@@ -631,7 +634,7 @@ impl Gamepads {
                     result: Err(anyhow::anyhow!("rubylight_vhid attachment cancelled")),
                 };
             }
-            let result = vhid_pad::VhidPad::open(&opener, kind, id as u8);
+            let result = vhid_pad::VhidPad::open(&opener, kind, id as u8, &cancel);
             if cancel.load(std::sync::atomic::Ordering::Acquire) {
                 drop(result);
                 return AttachOutcome::Vhid {

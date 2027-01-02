@@ -52,6 +52,13 @@ impl Request {
         self.output_len
     }
 
+    /// Opaque handle key from `WdfRequestGetFileObject` (`0` if `mshidumdf` omitted a file object).
+    pub fn file_object_key(&self) -> usize {
+        // SAFETY: `self.raw` is a live callback request.
+        let file = unsafe { call_unsafe_wdf_function_binding!(WdfRequestGetFileObject, self.raw) };
+        file as usize
+    }
+
     /// Complete the request with `status` and zero information bytes.
     pub fn complete(self, status: NTSTATUS) {
         // SAFETY: `self.raw` is incomplete and uniquely owned by `self`.

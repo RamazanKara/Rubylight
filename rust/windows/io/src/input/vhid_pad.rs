@@ -17,7 +17,7 @@ use rubylight_vgamepad_proto::vhid_pad::{
     DUALSENSE_NEUTRAL, EDGE_BTN_BACK_LEFT, EDGE_BTN_BACK_RIGHT, EDGE_BTN_FN_LEFT,
     EDGE_BTN_FN_RIGHT, PadKind,
 };
-use std::sync::Arc;
+use std::sync::{Arc, atomic::AtomicBool};
 
 /// Transport abstraction behind [`VhidPad`]: implemented by the Windows `SwDeviceCreate` +
 /// `PadShm` driver bridge on Windows and by [`fake::FakeVhidTransport`] in tests.
@@ -30,9 +30,9 @@ pub trait VhidTransport: Send {
     fn is_alive(&mut self) -> bool;
 }
 
-/// Factory opening one virtual HID pad for `(kind, slot_index)`.
+/// Factory opening one virtual HID pad for `(kind, slot_index, cancel)`.
 pub type VhidOpener =
-    Arc<dyn Fn(PadKind, u8) -> Result<Box<dyn VhidTransport>> + Send + Sync>;
+    Arc<dyn Fn(PadKind, u8, &AtomicBool) -> Result<Box<dyn VhidTransport>> + Send + Sync>;
 
 /// Read-only check whether the `rubylight_vhid` UMDF2 package is staged/registered on this PC.
 /// Never installs, modifies, or loads any driver.
@@ -53,9 +53,13 @@ pub fn default_opener() -> Option<VhidOpener> {
     #[cfg(windows)]
     {
         driver_present().then(|| {
-            Arc::new(|kind: PadKind, slot: u8| -> Result<Box<dyn VhidTransport>> {
-                Ok(Box::new(win_transport::WinVhidTransport::open(kind, slot)?))
-            }) as VhidOpener
+            Arc::new(
+                |kind: PadKind, slot: u8, cancel: &AtomicBool| -> Result<Box<dyn VhidTransport>> {
+                    Ok(Box::new(win_transport::WinVhidTransport::open(
+                        kind, slot, cancel,
+                    )?))
+                },
+            ) as VhidOpener
         })
     }
     #[cfg(not(windows))]
@@ -81,8 +85,8 @@ pub struct VhidPad {
 }
 
 impl VhidPad {
-    pub fn open(opener: &VhidOpener, kind: PadKind, slot: u8) -> Result<Self> {
-        let mut transport = opener(kind, slot)?;
+    pub fn open(opener: &VhidOpener, kind: PadKind, slot: u8, cancel: &AtomicBool) -> Result<Self> {
+        let mut transport = opener(kind, slot, cancel)?;
         transport.publish_input(kind.neutral_report());
         let mut pad = Self {
             encoder: PadEncoder::new(kind),
@@ -446,9 +450,9 @@ mod win_transport {
     use anyhow::{Context, Result, anyhow, bail};
     use rubylight_vgamepad_proto::vhid_pad::{
         BOOT_MAGIC, ChannelProof, DECK_PROOF_CMD, HID_FEATURE_REPORT_CHANNEL_PROOF,
-        MAILBOX_SUFFIX_PROPKEY_GUID, MAILBOX_SUFFIX_PROPKEY_PID, OUT_RING_LEN, PAD_BOOTSTRAP_SIZE,
-        PAD_MAGIC, PAD_SHM_SIZE, PadKind, VHID_PROTO_VERSION, clamp_report_len, encode_suffix_hex,
-        format_mailbox_name, offsets,
+        HeartbeatMonitor, MAILBOX_SUFFIX_PROPKEY_GUID, MAILBOX_SUFFIX_PROPKEY_PID,
+        MAX_PROOF_ATTEMPTS, OUT_RING_LEN, PAD_BOOTSTRAP_SIZE, PAD_MAGIC, PAD_SHM_SIZE, PadKind,
+        VHID_PROTO_VERSION, clamp_report_len, encode_suffix_hex, format_mailbox_name, offsets,
     };
     use std::{
         ffi::c_void,
@@ -456,7 +460,7 @@ mod win_transport {
         os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
         sync::{
             Arc, Mutex,
-            atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering, fence},
+            atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering, fence},
         },
         time::{Duration, Instant},
     };
@@ -518,8 +522,8 @@ mod win_transport {
     };
 
     const ATTACH_TIMEOUT: Duration = Duration::from_millis(2500);
-    /// Consider a `WUDFHost` wedged if its 8 ms heartbeat stops advancing for over 1 s.
-    const HEARTBEAT_STALE: Duration = Duration::from_secs(1);
+    const MAX_TOKEN_USER_BYTES: usize = 4096;
+    const MAX_FEATURE_REPORT_BYTES: usize = 4096;
     static PRESENT_CACHE: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
     static NEXT_HANDLE_SEQ: AtomicU32 = AtomicU32::new(1);
 
@@ -531,10 +535,9 @@ mod win_transport {
         {
             return present;
         }
-        let present = reg_key_exists(r"SYSTEM\DriverDatabase\DeviceIds\rl_dualsense")
-            || reg_key_exists(
-                r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\WUDF\Services\rubylight_vhid",
-            );
+        // Check DriverDatabase only so a leftover WUDF\Services key after partial uninstall
+        // cannot false-positive.
+        let present = reg_key_exists(r"SYSTEM\DriverDatabase\DeviceIds\rl_dualsense");
         *cache = Some((Instant::now(), present));
         present
     }
@@ -818,8 +821,11 @@ mod win_transport {
             }
         }
 
-        fn wait_instance(&self, deadline: Instant) -> Result<String> {
+        fn wait_instance(&self, deadline: Instant, cancel: &AtomicBool) -> Result<String> {
             while Instant::now() < deadline {
+                if cancel.load(Ordering::Acquire) {
+                    bail!("rubylight_vhid SwDeviceCreate cancelled");
+                }
                 if let Some(res) = self
                     .created
                     .lock()
@@ -868,14 +874,26 @@ mod win_transport {
         kind: PadKind,
         input_gen: u32,
         ring_tail: u32,
-        last_heartbeat: u32,
-        heartbeat_at: Instant,
+        heartbeat: HeartbeatMonitor,
+        last_poll_at: Instant,
+    }
+
+    fn stamp_challenge(boot: &MappedSection, seq: &mut u32, challenge: &[u8; 16]) {
+        *seq = seq.wrapping_add(1) | 1;
+        boot.atomic_u32(offsets::BOOT_CHALLENGE_SEQ)
+            .store(*seq, Ordering::Release);
+        fence(Ordering::Release);
+        boot.write_bytes(offsets::BOOT_PROOF_CHALLENGE, challenge);
+        fence(Ordering::Release);
+        *seq = seq.wrapping_add(1);
+        boot.atomic_u32(offsets::BOOT_CHALLENGE_SEQ)
+            .store(*seq, Ordering::Release);
     }
 
     impl WinVhidTransport {
-        pub(super) fn open(kind: PadKind, slot: u8) -> Result<Self> {
+        pub(super) fn open(kind: PadKind, slot: u8, cancel: &AtomicBool) -> Result<Self> {
             let suffix_bytes = random_16_nonzero()?;
-            let challenge = random_16_nonzero()?;
+            let mut challenge = random_16_nonzero()?;
             let suffix_hex_bytes = encode_suffix_hex(&suffix_bytes);
             let suffix_hex = core::str::from_utf8(&suffix_hex_bytes)
                 .expect("hex is ASCII")
@@ -900,18 +918,28 @@ mod win_transport {
             let boot = MappedSection::create_named_fresh_readonly_ls(&mailbox, PAD_BOOTSTRAP_SIZE)?;
             boot.atomic_u32(offsets::BOOT_HOST_PROTO)
                 .store(VHID_PROTO_VERSION, Ordering::Relaxed);
-            boot.write_bytes(offsets::BOOT_PROOF_CHALLENGE, &challenge);
+            let mut challenge_seq = 0u32;
+            stamp_challenge(&boot, &mut challenge_seq, &challenge);
             fence(Ordering::Release);
             boot.atomic_u32(offsets::BOOT_MAGIC)
                 .store(BOOT_MAGIC, Ordering::Release);
 
             let deadline = Instant::now() + ATTACH_TIMEOUT;
             let sw = SwDeviceGuard::create(kind, slot, &suffix_hex)?;
-            let instance_id = sw.wait_instance(deadline)?;
+            let instance_id = sw.wait_instance(deadline, cancel)?;
 
-            // Authenticate via mailbox challenge-response over HID feature reports.
-            let wudf_pid =
-                wait_channel_proof(&instance_id, kind, u32::from(slot), &challenge, deadline)?;
+            // Authenticate via mailbox challenge-response over HID feature reports (rotating to a
+            // fresh 128-bit challenge up to MAX_PROOF_ATTEMPTS if a rival GET raced in between).
+            let wudf_pid = wait_channel_proof(
+                &boot,
+                &mut challenge_seq,
+                &mut challenge,
+                &instance_id,
+                kind,
+                u32::from(slot),
+                deadline,
+                cancel,
+            )?;
 
             // Single OpenProcess with exact `%SystemRoot%\System32\WUDFHost.exe` + LocalService
             // SID verification; reuse this exact handle for DuplicateHandle and liveness checks.
@@ -929,6 +957,9 @@ mod win_transport {
                 .store(seq, Ordering::Release);
 
             while Instant::now() < deadline {
+                if cancel.load(Ordering::Acquire) {
+                    bail!("rubylight_vhid adoption wait cancelled");
+                }
                 if data
                     .atomic_u32(offsets::SHM_DRIVER_PROTO)
                     .load(Ordering::Acquire)
@@ -945,8 +976,8 @@ mod win_transport {
                         kind,
                         input_gen: 0,
                         ring_tail: 0,
-                        last_heartbeat: hb,
-                        heartbeat_at: Instant::now(),
+                        heartbeat: HeartbeatMonitor::new(hb),
+                        last_poll_at: Instant::now(),
                     });
                 }
                 std::thread::sleep(Duration::from_millis(5));
@@ -1032,7 +1063,7 @@ mod win_transport {
             {
                 return false;
             }
-            // 2. Verify driver protocol stamp and heartbeat progress (detects wedged tick loop).
+            // 2. Verify driver protocol stamp and sleep-safe heartbeat progress.
             if self
                 .data
                 .atomic_u32(offsets::SHM_DRIVER_PROTO)
@@ -1041,32 +1072,58 @@ mod win_transport {
             {
                 return false;
             }
+            let now = Instant::now();
+            let poll_gap_ms = now.saturating_duration_since(self.last_poll_at).as_millis() as u64;
+            self.last_poll_at = now;
             let hb = self
                 .data
                 .atomic_u32(offsets::SHM_DRIVER_HEARTBEAT)
                 .load(Ordering::Acquire);
-            if hb != self.last_heartbeat {
-                self.last_heartbeat = hb;
-                self.heartbeat_at = Instant::now();
-                true
-            } else {
-                self.heartbeat_at.elapsed() <= HEARTBEAT_STALE
-            }
+            self.heartbeat.observe(hb, poll_gap_ms)
         }
     }
 
+    enum ProofAttempt {
+        Proved(u32),
+        /// `SET_FEATURE` armed proof on a live HID interface, but `GET_FEATURE` missed (e.g.
+        /// Steam raced on an unnumbered Steam Deck handle when `WDFFILEOBJECT` was stripped).
+        MissedAfterArm(anyhow::Error),
+        /// HID interface not enumerated/ready yet or `SET_FEATURE` rejected.
+        NotReady(anyhow::Error),
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn wait_channel_proof(
+        boot: &MappedSection,
+        challenge_seq: &mut u32,
+        challenge: &mut [u8; 16],
         instance_id: &str,
         kind: PadKind,
         expect_slot: u32,
-        challenge: &[u8; 16],
         deadline: Instant,
+        cancel: &AtomicBool,
     ) -> Result<u32> {
         let mut last_err = anyhow!("no HID child interface enumerated yet");
+        let mut armed_misses = 0u32;
         while Instant::now() < deadline {
+            if cancel.load(Ordering::Acquire) {
+                bail!("rubylight_vhid channel proof cancelled");
+            }
             match query_channel_proof(instance_id, kind, expect_slot, challenge) {
-                Ok(pid) => return Ok(pid),
-                Err(e) => last_err = e,
+                ProofAttempt::Proved(pid) => return Ok(pid),
+                ProofAttempt::MissedAfterArm(e) => {
+                    armed_misses += 1;
+                    last_err = e;
+                    if armed_misses >= MAX_PROOF_ATTEMPTS {
+                        return Err(last_err.context(format!(
+                            "channel proof did not complete after {MAX_PROOF_ATTEMPTS} fresh challenges"
+                        )));
+                    }
+                    // Rotate to a brand-new 128-bit challenge under the mailbox seqlock.
+                    *challenge = random_16_nonzero()?;
+                    stamp_challenge(boot, challenge_seq, challenge);
+                }
+                ProofAttempt::NotReady(e) => last_err = e,
             }
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -1078,18 +1135,36 @@ mod win_transport {
         kind: PadKind,
         expect_slot: u32,
         challenge: &[u8; 16],
-    ) -> Result<u32> {
-        let children = child_device_ids(instance_id)?;
+    ) -> ProofAttempt {
+        let children = match child_device_ids(instance_id) {
+            Ok(c) => c,
+            Err(e) => return ProofAttempt::NotReady(e),
+        };
+        let mut last_miss = None;
         let mut last_err = None;
         for child in &children {
-            for path in hid_interfaces(child)? {
+            let paths = match hid_interfaces(child) {
+                Ok(p) => p,
+                Err(e) => {
+                    last_err = Some(e);
+                    continue;
+                }
+            };
+            for path in paths {
                 match ask_hid_proof(&path, kind, expect_slot, challenge) {
-                    Ok(pid) => return Ok(pid),
-                    Err(e) => last_err = Some(e),
+                    ProofAttempt::Proved(pid) => return ProofAttempt::Proved(pid),
+                    ProofAttempt::MissedAfterArm(e) => last_miss = Some(e),
+                    ProofAttempt::NotReady(e) => last_err = Some(e),
                 }
             }
         }
-        Err(last_err.unwrap_or_else(|| anyhow!("no HID interface answered channel proof")))
+        if let Some(e) = last_miss {
+            ProofAttempt::MissedAfterArm(e)
+        } else {
+            ProofAttempt::NotReady(
+                last_err.unwrap_or_else(|| anyhow!("no HID interface answered channel proof")),
+            )
+        }
     }
 
     fn ask_hid_proof(
@@ -1097,10 +1172,10 @@ mod win_transport {
         kind: PadKind,
         expect_slot: u32,
         challenge: &[u8; 16],
-    ) -> Result<u32> {
+    ) -> ProofAttempt {
         let wide = HSTRING::from(path);
         // SAFETY: zero-access open suffices for `HidD_SetFeature` / `HidD_GetFeature`.
-        let raw = unsafe {
+        let raw = match unsafe {
             CreateFileW(
                 PCWSTR(wide.as_ptr()),
                 0,
@@ -1109,20 +1184,31 @@ mod win_transport {
                 OPEN_EXISTING,
                 FILE_FLAGS_AND_ATTRIBUTES(0),
                 None,
-            )?
+            )
+        } {
+            Ok(h) => h,
+            Err(e) => return ProofAttempt::NotReady(e.into()),
         };
         // SAFETY: freshly opened handle uniquely owned here.
         let handle = unsafe { OwnedHandle::from_raw_handle(raw.0) };
         let h = HANDLE(handle.as_raw_handle());
-        let buf_len = feature_report_len(h).unwrap_or(64).max(64);
+        let raw_len = feature_report_len(h).unwrap_or(64);
+        if raw_len > MAX_FEATURE_REPORT_BYTES {
+            return ProofAttempt::NotReady(anyhow!(
+                "HID FeatureReportByteLength {raw_len} exceeds limit {MAX_FEATURE_REPORT_BYTES}"
+            ));
+        }
 
         if kind.is_dualsense_family() {
+            let buf_len = raw_len.max(64);
             let mut req = vec![0u8; buf_len];
             req[0] = HID_FEATURE_REPORT_CHANNEL_PROOF;
             req[1..17].copy_from_slice(challenge);
             // SAFETY: `h` is live and `req` holds `buf_len` readable bytes.
             if !unsafe { HidD_SetFeature(h, req.as_mut_ptr().cast(), buf_len as u32) } {
-                bail!("DualSense feature 0x84 SET_FEATURE challenge failed");
+                return ProofAttempt::NotReady(anyhow!(
+                    "DualSense feature 0x84 SET_FEATURE challenge failed"
+                ));
             }
             let mut reply = vec![0u8; buf_len];
             reply[0] = HID_FEATURE_REPORT_CHANNEL_PROOF;
@@ -1130,26 +1216,35 @@ mod win_transport {
             if unsafe { HidD_GetFeature(h, reply.as_mut_ptr().cast(), buf_len as u32) }
                 && let Some(proof) = ChannelProof::from_ps_feature_report(&reply)
             {
-                return proof.check(expect_slot).map_err(|e| anyhow!("{e}"));
+                return match proof.check(expect_slot) {
+                    Ok(pid) => ProofAttempt::Proved(pid),
+                    Err(e) => ProofAttempt::MissedAfterArm(anyhow!("{e}")),
+                };
             }
-            bail!("DualSense feature 0x84 GET_FEATURE channel proof failed");
+            return ProofAttempt::MissedAfterArm(anyhow!(
+                "DualSense feature 0x84 GET_FEATURE channel proof failed"
+            ));
         }
 
-        let mut cmd = vec![0u8; buf_len.max(65)];
+        let deck_len = raw_len.max(65);
+        let mut cmd = vec![0u8; deck_len];
         cmd[1..3].copy_from_slice(&DECK_PROOF_CMD);
         cmd[3..19].copy_from_slice(challenge);
-        // SAFETY: `h` is live and `cmd` holds `buf_len` readable bytes.
-        if !unsafe { HidD_SetFeature(h, cmd.as_mut_ptr().cast(), buf_len as u32) } {
-            bail!("Steam Deck SET_FEATURE channel proof failed");
+        // SAFETY: `h` is live and `cmd` holds `deck_len` readable bytes.
+        if !unsafe { HidD_SetFeature(h, cmd.as_mut_ptr().cast(), deck_len as u32) } {
+            return ProofAttempt::NotReady(anyhow!("Steam Deck SET_FEATURE channel proof failed"));
         }
-        let mut reply = vec![0u8; buf_len];
-        // SAFETY: `h` is live and `reply` holds `buf_len` writable bytes.
-        if unsafe { HidD_GetFeature(h, reply.as_mut_ptr().cast(), buf_len as u32) }
+        let mut reply = vec![0u8; deck_len];
+        // SAFETY: `h` is live and `reply` holds `deck_len` writable bytes.
+        if unsafe { HidD_GetFeature(h, reply.as_mut_ptr().cast(), deck_len as u32) }
             && let Some(proof) = ChannelProof::from_deck_feature_reply(&reply)
         {
-            return proof.check(expect_slot).map_err(|e| anyhow!("{e}"));
+            return match proof.check(expect_slot) {
+                Ok(pid) => ProofAttempt::Proved(pid),
+                Err(e) => ProofAttempt::MissedAfterArm(anyhow!("{e}")),
+            };
         }
-        bail!("Steam Deck GET_FEATURE channel proof did not match")
+        ProofAttempt::MissedAfterArm(anyhow!("Steam Deck GET_FEATURE channel proof did not match"))
     }
 
     fn feature_report_len(h: HANDLE) -> Option<usize> {
@@ -1229,24 +1324,27 @@ mod win_transport {
                 &mut tok_len,
             )
         };
-        if (tok_len as usize) < size_of::<TOKEN_USER>() {
+        let tok_bytes = tok_len as usize;
+        if tok_bytes < size_of::<TOKEN_USER>() || tok_bytes > MAX_TOKEN_USER_BYTES {
             bail!("GetTokenInformation(TokenUser) returned invalid length {tok_len}");
         }
-        let mut tok_buf = vec![0u8; tok_len as usize];
-        // SAFETY: `tok_buf` has `tok_len` writable bytes.
+        // 8-byte aligned backing storage guarantees valid `&TOKEN_USER` alignment.
+        let mut tok_buf = vec![0u64; tok_bytes.div_ceil(size_of::<u64>())];
+        let cap_bytes = (tok_buf.len() * size_of::<u64>()) as u32;
+        // SAFETY: `tok_buf` is 8-byte aligned and holds `cap_bytes >= tok_len` writable bytes.
         unsafe {
             GetTokenInformation(
                 HANDLE(token.as_raw_handle()),
                 TokenUser,
                 Some(tok_buf.as_mut_ptr().cast()),
-                tok_len,
+                cap_bytes,
                 &mut tok_len,
             )?;
         }
-        if (tok_len as usize) < size_of::<TOKEN_USER>() {
-            bail!("TokenUser buffer shorter than TOKEN_USER");
+        if (tok_len as usize) < size_of::<TOKEN_USER>() || tok_len > cap_bytes {
+            bail!("TokenUser buffer length {tok_len} out of bounds");
         }
-        // SAFETY: `tok_buf` holds an OS-populated `TOKEN_USER` with valid SID pointer inside it.
+        // SAFETY: `tok_buf` is `u64`-aligned (`>= align_of::<TOKEN_USER>()`) and populated by OS.
         let user = unsafe { &*tok_buf.as_ptr().cast::<TOKEN_USER>() };
         // SAFETY: `user.User.Sid` points inside `tok_buf`, which outlives this check.
         if !unsafe { IsWellKnownSid(user.User.Sid, WinLocalServiceSid) }.as_bool() {
@@ -1404,7 +1502,7 @@ pub(crate) mod fake {
                 .features
                 .lock()
                 .unwrap()
-                .on_set_feature(true, None, self.kind, raw);
+                .on_set_feature(0xBEEF, true, None, self.kind, raw);
             if let SetFeatureAction::ForwardToHost { len, report, .. } = action {
                 self.inject_game_output(&report[..len]);
             }
@@ -1414,6 +1512,7 @@ pub(crate) mod fake {
         /// Simulate a process calling `GET_FEATURE` after adoption (proof permanently off).
         pub(crate) fn query_get_feature(&self, report_id: u8) -> GetFeatureAction {
             self.features.lock().unwrap().on_get_feature(
+                0xCAFE,
                 true,
                 self.kind,
                 report_id,
@@ -1453,7 +1552,10 @@ pub(crate) mod fake {
             let opened = Arc::clone(&self.opened);
             let fail_next = Arc::clone(&self.fail_next);
             let next_nonce = Arc::clone(&self.next_nonce);
-            Arc::new(move |kind: PadKind, slot: u8| {
+            Arc::new(move |kind: PadKind, slot: u8, cancel: &AtomicBool| {
+                if cancel.load(Ordering::Acquire) {
+                    bail!("fake rubylight_vhid attach cancelled");
+                }
                 if fail_next.swap(false, Ordering::AcqRel) {
                     bail!("simulated rubylight_vhid open failure");
                 }
@@ -1473,15 +1575,17 @@ pub(crate) mod fake {
 
                 // Run the real challenge-response ChannelProof + MailboxState handshake in-process!
                 let mut features = FeatureState::new();
+                const HOST_FILE: usize = 0xDEAD_0001;
                 let proved_pid = if kind.is_dualsense_family() {
                     let mut req = [0u8; 64];
                     req[0] = HID_FEATURE_REPORT_CHANNEL_PROOF;
                     req[1..17].copy_from_slice(&challenge);
                     assert!(matches!(
-                        features.on_set_feature(false, Some(challenge), kind, &req),
+                        features.on_set_feature(HOST_FILE, false, Some(challenge), kind, &req),
                         SetFeatureAction::ArmedProof { .. }
                     ));
                     match features.on_get_feature(
+                        HOST_FILE,
                         false,
                         kind,
                         HID_FEATURE_REPORT_CHANNEL_PROOF,
@@ -1500,10 +1604,10 @@ pub(crate) mod fake {
                     cmd[1..3].copy_from_slice(&DECK_PROOF_CMD);
                     cmd[3..19].copy_from_slice(&challenge);
                     assert!(matches!(
-                        features.on_set_feature(false, Some(challenge), kind, &cmd),
+                        features.on_set_feature(HOST_FILE, false, Some(challenge), kind, &cmd),
                         SetFeatureAction::ArmedProof { written: 65 }
                     ));
-                    match features.on_get_feature(false, kind, 0, slot, wudf_pid) {
+                    match features.on_get_feature(HOST_FILE, false, kind, 0, slot, wudf_pid) {
                         GetFeatureAction::Reply { reply, .. } => {
                             ChannelProof::from_deck_feature_reply(&reply)
                                 .and_then(|p| p.check(u32::from(slot)).ok())
@@ -1522,6 +1626,8 @@ pub(crate) mod fake {
                     handle_pid: proved_pid,
                     handle_seq: 1,
                     proof_challenge: challenge,
+                    challenge_seq: 2,
+                    _reserved: 0,
                 };
                 let mut mbox = MailboxState::new(u32::from(slot), proved_pid);
                 assert!(matches!(

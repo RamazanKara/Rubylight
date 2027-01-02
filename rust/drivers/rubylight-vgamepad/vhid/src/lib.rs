@@ -549,10 +549,11 @@ fn on_set_feature(request: Request, kind: PadKind) {
         CHANNEL.read_challenge()
     };
 
+    let file_key = request.file_object_key();
     let action = FEATURES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .on_set_feature(is_adopted, boot_challenge, kind, slice);
+        .on_set_feature(file_key, is_adopted, boot_challenge, kind, slice);
     match action {
         SetFeatureAction::Ack { written } | SetFeatureAction::ArmedProof { written } => {
             request.complete_with_info(STATUS_SUCCESS, written);
@@ -593,10 +594,18 @@ fn on_get_feature(request: Request, kind: PadKind) {
     let is_adopted = CHANNEL.is_adopted();
     let pad_index = PAD_INDEX.load(Ordering::Acquire);
 
+    let file_key = request.file_object_key();
     let action = FEATURES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .on_get_feature(is_adopted, kind, report_id, pad_index, std::process::id());
+        .on_get_feature(
+            file_key,
+            is_adopted,
+            kind,
+            report_id,
+            pad_index,
+            std::process::id(),
+        );
     match action {
         GetFeatureAction::Reply { len, reply } => {
             let out_cap = request.output_len();

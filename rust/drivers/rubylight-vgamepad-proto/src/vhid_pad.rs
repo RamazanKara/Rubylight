@@ -81,10 +81,20 @@ pub const OUTPUT_WINDOW_US: u64 = REPORT_PERIOD_US;
 pub const OUT_RING_LEN: u32 = 56;
 pub const OUT_RING_LEN_USIZE: usize = OUT_RING_LEN as usize;
 
+/// Maximum proof challenge-response rounds after the HID interface responds before failing cleanly.
+pub const MAX_PROOF_ATTEMPTS: u32 = 4;
+
+/// Maximum inter-poll gap (ms) counted as continuous awake polling for heartbeat liveness.
+/// Larger gaps (such as S0ix/S3 sleep or a paused host) are not counted as driver hang time.
+pub const MAX_AWAKE_POLL_GAP_MS: u64 = 500;
+
+/// Continuous awake time (ms) without a driver heartbeat increment before declaring wedged.
+pub const HEARTBEAT_STALE_MS: u64 = 1_000;
+
 /// Exact byte size of [`PadShm`] (one 4 KiB page).
 pub const PAD_SHM_SIZE: usize = 4096;
 /// Exact byte size of [`PadBootstrap`].
-pub const PAD_BOOTSTRAP_SIZE: usize = 40;
+pub const PAD_BOOTSTRAP_SIZE: usize = 48;
 
 /// NTSTATUS `STATUS_DEVICE_CONFIGURATION_ERROR` returned on unknown HWID.
 pub const STATUS_NO_PAD_IDENTITY: i32 = 0xC000_0182u32 as i32;
@@ -680,8 +690,9 @@ impl ChannelProof {
     }
 }
 
-/// 40-byte per-pad bootstrap mailbox (`Global\rlvhid-boot-<32hex>`, DACL `SY:GA, LS:GR`).
+/// 48-byte per-pad bootstrap mailbox (`Global\rlvhid-boot-<32hex>`, DACL `SY:GA, LS:GR`).
 /// Read-only for `LocalService` (`WUDFHost.exe`); written exclusively by the `LocalSystem` host.
+/// `challenge_seq` is an even/odd seqlock protecting `proof_challenge` across host retries.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PadBootstrap {
@@ -691,6 +702,8 @@ pub struct PadBootstrap {
     pub handle_pid: u32,
     pub handle_seq: u32,
     pub proof_challenge: [u8; 16],
+    pub challenge_seq: u32,
+    pub _reserved: u32,
 }
 
 /// One 68-byte output-report slot in [`PadShm::out_ring`].
@@ -746,6 +759,7 @@ const _: () = {
     assert!(offset_of!(PadBootstrap, handle_pid) == 16);
     assert!(offset_of!(PadBootstrap, handle_seq) == 20);
     assert!(offset_of!(PadBootstrap, proof_challenge) == 24);
+    assert!(offset_of!(PadBootstrap, challenge_seq) == 40);
 
     assert!(size_of::<OutSlot>() == 68);
     assert!(size_of::<PadShm>() == PAD_SHM_SIZE);
@@ -773,6 +787,7 @@ pub mod offsets {
     pub const BOOT_HANDLE_PID: usize = offset_of!(PadBootstrap, handle_pid);
     pub const BOOT_HANDLE_SEQ: usize = offset_of!(PadBootstrap, handle_seq);
     pub const BOOT_PROOF_CHALLENGE: usize = offset_of!(PadBootstrap, proof_challenge);
+    pub const BOOT_CHALLENGE_SEQ: usize = offset_of!(PadBootstrap, challenge_seq);
 
     pub const SHM_MAGIC: usize = offset_of!(PadShm, magic);
     pub const SHM_INPUT: usize = offset_of!(PadShm, input);
@@ -988,16 +1003,23 @@ fn is_nonzero_16(b: &[u8; 16]) -> bool {
 
 /// Feature-report handler and challenge-authenticated [`ChannelProof`] latch.
 ///
-/// Works identically even when `mshidumdf` strips `WDFFILEOBJECT` or runs without impersonation:
 /// - Only the `LocalSystem` host knows the random 128-bit `proof_challenge` in the read-only
 ///   `boot` mailbox (`D:P(A;;GA;;;SY)(A;;GR;;;LS)`).
-/// - Standard-user games / Steam cannot read `boot`, cannot forge the challenge, and normal
-///   Steam `SET_FEATURE` commands (`0x83`/`0xAE`/`0xEB`) NEVER clear `proof_armed`.
+/// - When `mshidumdf` preserves a non-zero `WDFFILEOBJECT` (`file_key != 0`), the armed proof is
+///   strictly bound to that caller handle so another program or Steam calling `GET_FEATURE` in
+///   between `SET_FEATURE` and `GET_FEATURE` cannot steal or spoil it.
+/// - When `mshidumdf` strips `WDFFILEOBJECT` (`file_key == 0`):
+///   - DualSense / Edge (`0x84`, unused by games/SDL/Steam) keeps proof armed until `is_adopted`
+///     so a spinning `GET_FEATURE(0x84)` attacker cannot DoS attachment.
+///   - Steam Deck (shared unnumbered `GET_FEATURE`) stays one-shot; if Steam races in that ~1 ms
+///     window it ignores the mismatched `0xF9 0x50` command byte and retries its query, while the
+///     host rotates to a fresh 128-bit challenge (up to [`MAX_PROOF_ATTEMPTS`]).
 /// - Once `PadShm` is adopted (`is_adopted == true`), proof arming and replies are permanently
 ///   disabled for the remainder of the pad's lifetime.
 #[derive(Clone, Copy, Debug)]
 pub struct FeatureState {
-    proof_armed: bool,
+    /// `Some(file_key)` when proof is armed (`0` means `WDFFILEOBJECT` was unavailable).
+    proof_armed: Option<usize>,
     last_steam_set: [u8; 64],
 }
 
@@ -1010,7 +1032,7 @@ impl Default for FeatureState {
 impl FeatureState {
     pub const fn new() -> Self {
         Self {
-            proof_armed: false,
+            proof_armed: None,
             last_steam_set: [0; 64],
         }
     }
@@ -1033,18 +1055,22 @@ impl FeatureState {
     /// 64 bytes for numbered DualSense/Edge reports).
     pub fn on_set_feature(
         &mut self,
+        file_key: usize,
         is_adopted: bool,
         boot_challenge: Option<[u8; 16]>,
         kind: PadKind,
         raw_bytes: &[u8],
     ) -> SetFeatureAction {
+        if is_adopted {
+            self.proof_armed = None;
+        }
         if kind != PadKind::SteamDeck {
             let clamped_len = clamp_report_len(raw_bytes.len());
             let bytes = &raw_bytes[..clamped_len];
             if bytes.first() == Some(&HID_FEATURE_REPORT_CHANNEL_PROOF) {
                 let submitted = bytes.get(1..17).unwrap_or(&[]);
                 if Self::verify_challenge(is_adopted, boot_challenge, submitted) {
-                    self.proof_armed = true;
+                    self.proof_armed = Some(file_key);
                     return SetFeatureAction::ArmedProof {
                         written: clamped_len,
                     };
@@ -1071,7 +1097,7 @@ impl FeatureState {
         if body.starts_with(&DECK_PROOF_CMD) {
             let submitted = body.get(2..18).unwrap_or(&[]);
             if Self::verify_challenge(is_adopted, boot_challenge, submitted) {
-                self.proof_armed = true;
+                self.proof_armed = Some(file_key);
                 return SetFeatureAction::ArmedProof { written };
             }
             return SetFeatureAction::DeniedProof;
@@ -1099,6 +1125,7 @@ impl FeatureState {
     /// Process a `GET_FEATURE` request.
     pub fn on_get_feature(
         &mut self,
+        file_key: usize,
         is_adopted: bool,
         kind: PadKind,
         report_id: u8,
@@ -1106,14 +1133,23 @@ impl FeatureState {
         wudf_pid: u32,
     ) -> GetFeatureAction {
         if is_adopted {
-            self.proof_armed = false;
+            self.proof_armed = None;
         }
         match kind {
             PadKind::DualSense | PadKind::DualSenseEdge => match report_id {
                 HID_FEATURE_REPORT_CHANNEL_PROOF => {
-                    if !core::mem::replace(&mut self.proof_armed, false) {
+                    let Some(armed_file) = self.proof_armed else {
+                        return GetFeatureAction::AccessDenied;
+                    };
+                    if armed_file != 0 && file_key != 0 && armed_file != file_key {
+                        // Distinct non-zero handle mismatch: refuse without spoiling host's arm.
                         return GetFeatureAction::AccessDenied;
                     }
+                    if armed_file != 0 && file_key == armed_file {
+                        self.proof_armed = None;
+                    }
+                    // When `mshidumdf` strips `WDFFILEOBJECT` (`0`), keep `0x84` armed until
+                    // `is_adopted == true` so a spinner cannot steal and DoS host attachment.
                     let proof = ChannelProof::new(u32::from(pad_index), wudf_pid);
                     let mut reply = [0u8; 64];
                     reply[0] = HID_FEATURE_REPORT_CHANNEL_PROOF;
@@ -1145,7 +1181,10 @@ impl FeatureState {
                 _ => GetFeatureAction::NotImplemented,
             },
             PadKind::SteamDeck => {
-                if core::mem::replace(&mut self.proof_armed, false) {
+                if let Some(armed_file) = self.proof_armed
+                    && (armed_file == 0 || file_key == 0 || armed_file == file_key)
+                {
+                    self.proof_armed = None;
                     let proof = ChannelProof::new(u32::from(pad_index), wudf_pid);
                     let mut reply = [0u8; 64];
                     reply[..2].copy_from_slice(&DECK_PROOF_CMD);
@@ -1158,6 +1197,44 @@ impl FeatureState {
                 GetFeatureAction::Reply { len: 64, reply }
             }
         }
+    }
+}
+
+/// Sleep-aware driver heartbeat monitor.
+///
+/// Counts staleness ONLY across continuous awake polling intervals (`poll_gap_ms <=
+/// MAX_AWAKE_POLL_GAP_MS`). A gap longer than that (such as S0ix/S3 system sleep while the
+/// driver's `tick_loop` is suspended) resets the awake staleness accumulator so waking from
+/// sleep never false-trips dead-driver fallback before `EvtDeviceSelfManagedIoRestart` runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeartbeatMonitor {
+    last_heartbeat: u32,
+    stale_awake_ms: u64,
+}
+
+impl HeartbeatMonitor {
+    pub const fn new(initial_heartbeat: u32) -> Self {
+        Self {
+            last_heartbeat: initial_heartbeat,
+            stale_awake_ms: 0,
+        }
+    }
+
+    /// Observe `heartbeat` after `poll_gap_ms` elapsed since the previous poll.
+    /// Returns `true` while the driver is healthy or within the awake grace window.
+    pub fn observe(&mut self, heartbeat: u32, poll_gap_ms: u64) -> bool {
+        if heartbeat != self.last_heartbeat {
+            self.last_heartbeat = heartbeat;
+            self.stale_awake_ms = 0;
+            return true;
+        }
+        if poll_gap_ms > MAX_AWAKE_POLL_GAP_MS {
+            // System slept or polling paused: do not count sleep time toward hang detection.
+            self.stale_awake_ms = 0;
+            return true;
+        }
+        self.stale_awake_ms = self.stale_awake_ms.saturating_add(poll_gap_ms);
+        self.stale_awake_ms <= HEARTBEAT_STALE_MS
     }
 }
 

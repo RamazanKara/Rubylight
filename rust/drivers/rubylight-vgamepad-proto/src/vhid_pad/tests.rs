@@ -193,123 +193,171 @@ fn mailbox_enforces_local_system_security_one_shot_and_close_policy() {
     assert!(!second.should_close_handle());
 }
 
-/// Blocker #4 + Med #16: Challenge-based ChannelProof (no WDFFILEOBJECT / no impersonation),
+/// Blocker #4 + Recheck #2 + Med #16: Caller-bound challenge-based ChannelProof (handles both
+/// non-zero `WDFFILEOBJECT` isolation AND stripped `file_key == 0` fallback without DoS),
 /// Steam Deck 65-byte SET_FEATURE handling, and `0xEB`-only forwarding.
 #[test]
-fn challenge_proof_authenticates_host_and_ignores_concurrent_game_features() {
+fn challenge_proof_binds_caller_handles_zero_fallback_and_ignores_game_features() {
     let mut state = FeatureState::new();
     let challenge = [
         0xA1, 0xB2, 0xC3, 0xD4, 0xE5, 0xF6, 0x07, 0x18, 0x29, 0x3A, 0x4B, 0x5C, 0x6D, 0x7E, 0x8F,
         0x90,
     ];
     let wrong = [0xFFu8; 16];
+    const HOST_FILE: usize = 0x1001;
+    const OTHER_FILE: usize = 0x2002;
 
-    // 1. DualSense / DualSense Edge: unauthenticated GET_FEATURE(0x84) is denied.
+    // 1. DualSense / DualSense Edge with distinct non-zero WDFFILEOBJECT handles.
     for kind in [PadKind::DualSense, PadKind::DualSenseEdge] {
         assert_eq!(
-            state.on_get_feature(false, kind, HID_FEATURE_REPORT_CHANNEL_PROOF, 2, 777),
+            state.on_get_feature(HOST_FILE, false, kind, HID_FEATURE_REPORT_CHANNEL_PROOF, 2, 777),
             GetFeatureAction::AccessDenied
         );
-        // Wrong challenge is denied.
         let mut bad_set = [0u8; 64];
         bad_set[0] = HID_FEATURE_REPORT_CHANNEL_PROOF;
         bad_set[1..17].copy_from_slice(&wrong);
         assert_eq!(
-            state.on_set_feature(false, Some(challenge), kind, &bad_set),
+            state.on_set_feature(OTHER_FILE, false, Some(challenge), kind, &bad_set),
             SetFeatureAction::DeniedProof
         );
-        // All-zero challenge in mailbox fails closed.
         let mut zero_set = [0u8; 64];
         zero_set[0] = HID_FEATURE_REPORT_CHANNEL_PROOF;
         assert_eq!(
-            state.on_set_feature(false, Some([0u8; 16]), kind, &zero_set),
+            state.on_set_feature(HOST_FILE, false, Some([0u8; 16]), kind, &zero_set),
             SetFeatureAction::DeniedProof
         );
-        // Valid 128-bit challenge arms proof, even with an interleaved wrong guess before GET.
         let mut ok_set = [0u8; 64];
         ok_set[0] = HID_FEATURE_REPORT_CHANNEL_PROOF;
         ok_set[1..17].copy_from_slice(&challenge);
         assert_eq!(
-            state.on_set_feature(false, Some(challenge), kind, &ok_set),
+            state.on_set_feature(HOST_FILE, false, Some(challenge), kind, &ok_set),
             SetFeatureAction::ArmedProof { written: 64 }
         );
+        // Another caller's GET_FEATURE(0x84) between SET and GET is refused WITHOUT spoiling host!
         assert_eq!(
-            state.on_set_feature(false, Some(challenge), kind, &bad_set),
+            state.on_get_feature(OTHER_FILE, false, kind, HID_FEATURE_REPORT_CHANNEL_PROOF, 2, 777),
+            GetFeatureAction::AccessDenied
+        );
+        assert_eq!(
+            state.on_set_feature(OTHER_FILE, false, Some(challenge), kind, &bad_set),
             SetFeatureAction::DeniedProof
         );
-        match state.on_get_feature(false, kind, HID_FEATURE_REPORT_CHANNEL_PROOF, 2, 777) {
+        match state.on_get_feature(HOST_FILE, false, kind, HID_FEATURE_REPORT_CHANNEL_PROOF, 2, 777)
+        {
             GetFeatureAction::Reply { len: 64, reply } => {
                 let proof = ChannelProof::from_ps_feature_report(&reply).unwrap();
                 assert_eq!(proof.check(2), Ok(777));
             }
             other => panic!("unexpected DualSense proof action: {other:?}"),
         }
-        // Proof is one-shot per arm, and permanently disabled once adopted.
+        // One-shot for bound handle.
         assert_eq!(
-            state.on_get_feature(false, kind, HID_FEATURE_REPORT_CHANNEL_PROOF, 2, 777),
+            state.on_get_feature(HOST_FILE, false, kind, HID_FEATURE_REPORT_CHANNEL_PROOF, 2, 777),
+            GetFeatureAction::AccessDenied
+        );
+
+        // When mshidumdf strips WDFFILEOBJECT (`0`), `0x84` stays armed until adoption so a
+        // spinner cannot DoS the host, and turns off immediately once adopted.
+        assert_eq!(
+            state.on_set_feature(0, false, Some(challenge), kind, &ok_set),
+            SetFeatureAction::ArmedProof { written: 64 }
+        );
+        for _ in 0..2 {
+            match state.on_get_feature(0, false, kind, HID_FEATURE_REPORT_CHANNEL_PROOF, 2, 777) {
+                GetFeatureAction::Reply { len: 64, reply } => {
+                    assert_eq!(ChannelProof::from_ps_feature_report(&reply).unwrap().check(2), Ok(777));
+                }
+                other => panic!("spinner DoS broke 0x84 fallback: {other:?}"),
+            }
+        }
+        assert_eq!(
+            state.on_get_feature(0, true, kind, HID_FEATURE_REPORT_CHANNEL_PROOF, 2, 777),
             GetFeatureAction::AccessDenied
         );
         assert_eq!(
-            state.on_set_feature(true, Some(challenge), kind, &ok_set),
+            state.on_set_feature(HOST_FILE, true, Some(challenge), kind, &ok_set),
             SetFeatureAction::DeniedProof
         );
     }
 
-    // 2. Steam Deck: 65-byte SET_FEATURE preserves all 64 payload bytes; normal Steam commands
-    //    do NOT clobber an armed proof; only 0xEB rumble is forwarded (not 0x8F / 0xEA).
+    // 2. Steam Deck: bound WDFFILEOBJECT keeps Steam completely isolated between SET and GET.
     let mut deck_proof = [0u8; 65];
     deck_proof[0] = 0x00;
     deck_proof[1..3].copy_from_slice(&DECK_PROOF_CMD);
     deck_proof[3..19].copy_from_slice(&challenge);
     assert_eq!(
-        state.on_set_feature(false, Some(challenge), PadKind::SteamDeck, &deck_proof),
+        state.on_set_feature(HOST_FILE, false, Some(challenge), PadKind::SteamDeck, &deck_proof),
         SetFeatureAction::ArmedProof { written: 65 }
     );
 
-    // Interleaved 65-byte Steam command (0x83) and ignored haptic commands (0x8F, 0xEA) must not
-    // clobber `proof_armed` and must not be forwarded.
+    // Interleaved 65-byte Steam command (0x83) and GET_FEATURE on OTHER_FILE must get normal
+    // Steam attributes and MUST NOT steal or spoil HOST_FILE's armed proof!
     let mut attr_cmd = [0u8; 65];
     attr_cmd[1] = 0x83;
-    attr_cmd[64] = 0x5A; // 64th payload byte must not be truncated!
+    attr_cmd[64] = 0x5A;
     assert_eq!(
-        state.on_set_feature(false, Some(challenge), PadKind::SteamDeck, &attr_cmd),
+        state.on_set_feature(OTHER_FILE, false, Some(challenge), PadKind::SteamDeck, &attr_cmd),
         SetFeatureAction::Ack { written: 65 }
     );
     assert_eq!(state.last_steam_set[63], 0x5A, "64th payload byte preserved");
+    match state.on_get_feature(OTHER_FILE, false, PadKind::SteamDeck, 0, 5, 888) {
+        GetFeatureAction::Reply { len: 64, reply } => {
+            assert_eq!(reply[0], 0x83, "Steam gets its normal 0x83 reply");
+            assert!(ChannelProof::from_deck_feature_reply(&reply).is_none());
+        }
+        other => panic!("unexpected Steam reply: {other:?}"),
+    }
 
     for ignored_cmd in [0x8Fu8, 0xEAu8] {
         let cmd = [0x00, ignored_cmd, 0x04, 0x10, 0x20];
         assert_eq!(
-            state.on_set_feature(false, Some(challenge), PadKind::SteamDeck, &cmd),
+            state.on_set_feature(OTHER_FILE, false, Some(challenge), PadKind::SteamDeck, &cmd),
             SetFeatureAction::Ack { written: 5 }
         );
     }
 
     let rumble_cmd = [0x00, 0xEB, 0x07, 0x00, 0x00, 0x00, 0x11, 0x22, 0x33, 0x44];
     assert!(matches!(
-        state.on_set_feature(false, Some(challenge), PadKind::SteamDeck, &rumble_cmd),
+        state.on_set_feature(OTHER_FILE, false, Some(challenge), PadKind::SteamDeck, &rumble_cmd),
         SetFeatureAction::ForwardToHost { written: 10, len: 64, .. }
     ));
 
-    // Host GET_FEATURE still receives intact ChannelProof!
-    match state.on_get_feature(false, PadKind::SteamDeck, 0, 5, 888) {
+    // Host GET_FEATURE on HOST_FILE still receives intact ChannelProof!
+    match state.on_get_feature(HOST_FILE, false, PadKind::SteamDeck, 0, 5, 888) {
         GetFeatureAction::Reply { len: 64, reply } => {
             let proof = ChannelProof::from_deck_feature_reply(&reply).unwrap();
             assert_eq!(proof.check(5), Ok(888));
         }
         other => panic!("host Steam Deck proof was clobbered: {other:?}"),
     }
-    // Follow-up GET_FEATURE returns normal Steam reply; once adopted, arming is refused.
-    match state.on_get_feature(false, PadKind::SteamDeck, 0, 5, 888) {
+    match state.on_get_feature(HOST_FILE, false, PadKind::SteamDeck, 0, 5, 888) {
         GetFeatureAction::Reply { reply, .. } => {
             assert!(ChannelProof::from_deck_feature_reply(&reply).is_none());
         }
         other => panic!("unexpected follow-up reply: {other:?}"),
     }
     assert_eq!(
-        state.on_set_feature(true, Some(challenge), PadKind::SteamDeck, &deck_proof),
+        state.on_set_feature(HOST_FILE, true, Some(challenge), PadKind::SteamDeck, &deck_proof),
         SetFeatureAction::DeniedProof
     );
+}
+
+#[test]
+fn heartbeat_monitor_ignores_sleep_gaps_but_catches_awake_hang() {
+    let mut mon = HeartbeatMonitor::new(10);
+    // Normal awake polls with advancing heartbeat stay alive.
+    assert!(mon.observe(11, 8));
+    assert!(mon.observe(12, 8));
+    // PC sleeps for 30 seconds while WUDFHost is suspended: MUST NOT trip dead on wake!
+    assert!(mon.observe(12, 30_000));
+    assert!(mon.observe(12, 100));
+    // Driver restarts tick_loop and bumps heartbeat.
+    assert!(mon.observe(13, 16));
+    // Driver actually wedges while awake (continuous 100 ms polls for > 1000 ms).
+    for _ in 0..10 {
+        assert!(mon.observe(13, 100));
+    }
+    assert!(!mon.observe(13, 100), "awake hang > 1 s must be detected");
 }
 
 /// Review C3: Clamped lengths + bounded per-window output rate limiting + coalesced stop flush.
@@ -502,7 +550,9 @@ fn fuzz_vhid_protocol_and_state_machines() {
         let payload = &scratch[..len];
 
         // 1. SET_FEATURE + GET_FEATURE invariants (unauthenticated attacker never arms proof).
-        let set_act = features.on_set_feature(is_adopted, Some(secret_challenge), kind, payload);
+        let file_key = (next_u64() % 4) as usize;
+        let set_act =
+            features.on_set_feature(file_key, is_adopted, Some(secret_challenge), kind, payload);
         match set_act {
             SetFeatureAction::Ack { written } => {
                 assert!(written <= MAX_SET_FEATURE_LEN);
@@ -528,7 +578,7 @@ fn fuzz_vhid_protocol_and_state_machines() {
         }
 
         let report_id = (next_u64() & 0xFF) as u8;
-        let get_act = features.on_get_feature(is_adopted, kind, report_id, 0, 1234);
+        let get_act = features.on_get_feature(file_key, is_adopted, kind, report_id, 0, 1234);
         if let GetFeatureAction::Reply { reply, .. } = get_act {
             let ps_valid = ChannelProof::from_ps_feature_report(&reply)
                 .and_then(|p| p.check(0).ok());
@@ -580,6 +630,8 @@ fn fuzz_vhid_protocol_and_state_machines() {
             },
             handle_seq: (next_u64() as u32).max(1),
             proof_challenge: secret_challenge,
+            challenge_seq: 2,
+            _reserved: 0,
         };
         let was_adopted = mailbox.is_adopted();
         if let MailboxVerdict::InspectHandle { seq, .. } = mailbox.evaluate(&boot) {

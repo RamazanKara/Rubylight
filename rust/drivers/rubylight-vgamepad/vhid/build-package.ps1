@@ -3,12 +3,14 @@
 #   rubylight_vhid.inf   stamped from rubylight_vhid.inx
 #   rubylight_vhid.cat   catalog built by Inf2Cat
 #
-# With -TestSign, signs the DLL and catalog with a self-signed Rubylight Dev certificate
-# (kept in CurrentUser\My; install-local.ps1 trusts it in a throw-away test VM only).
-# Release builds pass -Version <x.y.z.w> and omit -TestSign; CI signs with the release cert.
+# With -TestSign, generates an in-memory self-signed code-signing certificate written only to
+# target\vhid-signing\ (never imported into any store, never placed inside the package folder),
+# signs rubylight_vhid.dll BEFORE Inf2Cat so the catalog hashes the signed binary, and then
+# signs rubylight_vhid.cat. Release builds pass -Version <x.y.z.w> and omit -TestSign.
 param(
     [switch]$Debug,
     [switch]$TestSign,
+    [switch]$NewTestCertificate,
     [switch]$SkipBuild,
     [string]$Version = '',
     [string]$CertThumbprint = '',
@@ -19,6 +21,7 @@ $ErrorActionPreference = 'Stop'
 $vhidDir = $PSScriptRoot
 $wsDir = Split-Path -Parent $vhidDir
 $package = if ($OutDir) { $OutDir } else { Join-Path $wsDir 'target\vhid-package' }
+$signing = Join-Path $wsDir 'target\vhid-signing'
 $profile = if ($Debug) { 'debug' } else { 'release' }
 
 Push-Location $wsDir
@@ -31,21 +34,24 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "cargo build failed ($LASTEXITCODE)" }
     }
 
-    $dll = Join-Path $wsDir "target\x86_64-pc-windows-msvc\$profile\rubylight_vhid.dll"
-    if (-not (Test-Path $dll)) { throw "Built DLL not found: $dll" }
+    $dllSrc = Join-Path $wsDir "target\x86_64-pc-windows-msvc\$profile\rubylight_vhid.dll"
+    if (-not (Test-Path $dllSrc)) { throw "Built DLL not found: $dllSrc" }
 
     # Reject /INTEGRITYCHECK (IMAGE_DLLCHARACTERISTICS_FORCE_INTEGRITY = 0x80): WUDFHost
     # refuses locally-signed UMDF DLLs when that flag is set.
-    $bytes = [IO.File]::ReadAllBytes($dll)
+    $bytes = [IO.File]::ReadAllBytes($dllSrc)
     $pe = [BitConverter]::ToInt32($bytes, 0x3C)
     $dllChars = [BitConverter]::ToUInt16($bytes, $pe + 24 + 70)
     if ($dllChars -band 0x80) {
         throw "rubylight_vhid.dll has /INTEGRITYCHECK set (DllCharacteristics=0x$($dllChars.ToString('X4')))"
     }
 
+    # Always build into a clean package directory containing ONLY .dll, .inf, .cat.
+    if (Test-Path $package) { Remove-Item -Recurse -Force $package }
     New-Item -ItemType Directory -Force -Path $package | Out-Null
-    Copy-Item -Force $dll (Join-Path $package 'rubylight_vhid.dll')
+    $dllPkg = Join-Path $package 'rubylight_vhid.dll'
     $inf = Join-Path $package 'rubylight_vhid.inf'
+    Copy-Item -Force $dllSrc $dllPkg
     Copy-Item -Force (Join-Path $vhidDir 'rubylight_vhid.inx') $inf
 
     $kitsRoot = 'C:\Program Files (x86)\Windows Kits\10'
@@ -83,6 +89,62 @@ try {
     & $infverif.FullName /v $inf
     if ($LASTEXITCODE -ne 0) { throw "infverif /v failed ($LASTEXITCODE)" }
 
+    $signtool = $null
+    $pfx = Join-Path $signing 'rubylight-vhid-test.pfx'
+    $cer = Join-Path $signing 'rubylight-vhid-test.cer'
+    $secret = Join-Path $signing 'rubylight-vhid-test.password'
+    $password = $null
+    $expectedThumbprint = $null
+
+    if ($TestSign -or $CertThumbprint) {
+        $signtool = Get-ChildItem "$kitsRoot\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+            Sort-Object FullName -Descending | Select-Object -First 1
+        if (-not $signtool) { throw "signtool.exe not found under $kitsRoot\bin" }
+
+        if ($CertThumbprint) {
+            $expectedThumbprint = $CertThumbprint
+            # Sign DLL BEFORE Inf2Cat so the catalog hashes the signed binary.
+            & $signtool.FullName sign /q /fd SHA256 /sha1 $CertThumbprint /s My $dllPkg
+            if ($LASTEXITCODE -ne 0) { throw "signtool failed on $dllPkg ($LASTEXITCODE)" }
+        } else {
+            if ($NewTestCertificate -and (Test-Path $pfx)) {
+                $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+                foreach ($old in $pfx, $cer, $secret) {
+                    if (Test-Path $old) { Rename-Item -LiteralPath $old -NewName "$(Split-Path -Leaf $old).$stamp" }
+                }
+            }
+            if (-not (Test-Path $pfx)) {
+                New-Item -ItemType Directory -Force $signing | Out-Null
+                $rsa = [System.Security.Cryptography.RSA]::Create(2048)
+                $request = [System.Security.Cryptography.X509Certificates.CertificateRequest]::new(
+                    'CN=Rubylight Virtual HID Test Signing (not trusted)', $rsa,
+                    [System.Security.Cryptography.HashAlgorithmName]::SHA256,
+                    [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+                $request.CertificateExtensions.Add(
+                    [System.Security.Cryptography.X509Certificates.X509KeyUsageExtension]::new(
+                        [System.Security.Cryptography.X509Certificates.X509KeyUsageFlags]::DigitalSignature, $true))
+                $codeSigning = [System.Security.Cryptography.OidCollection]::new()
+                $codeSigning.Add([System.Security.Cryptography.Oid]::new('1.3.6.1.5.5.7.3.3')) | Out-Null
+                $request.CertificateExtensions.Add(
+                    [System.Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($codeSigning, $false))
+                $request.CertificateExtensions.Add(
+                    [System.Security.Cryptography.X509Certificates.X509SubjectKeyIdentifierExtension]::new($request.PublicKey, $false))
+                $now = [DateTimeOffset]::UtcNow
+                $cert = $request.CreateSelfSigned($now.AddDays(-1), $now.AddDays(90))
+                $password = [Convert]::ToBase64String([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(24))
+                [IO.File]::WriteAllBytes($pfx, $cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Pfx, $password))
+                [IO.File]::WriteAllBytes($cer, $cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
+                Set-Content -LiteralPath $secret -Value $password -NoNewline
+                Write-Host "Created test certificate $($cert.Thumbprint) in $signing (not imported anywhere)"
+            }
+            $password = Get-Content -LiteralPath $secret -Raw
+            $expectedThumbprint = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($cer).Thumbprint
+            # Sign DLL BEFORE Inf2Cat so the catalog hashes the signed binary.
+            & $signtool.FullName sign /q /fd SHA256 /f $pfx /p $password $dllPkg
+            if ($LASTEXITCODE -ne 0) { throw "signtool failed on $dllPkg ($LASTEXITCODE)" }
+        }
+    }
+
     $osList = '10_VB_X64,10_CO_X64,10_NI_X64,10_GE_X64'
     & $inf2cat.FullName "/driver:$package" "/os:$osList" /uselocaltime
     if ($LASTEXITCODE -ne 0) { throw "Inf2Cat failed ($LASTEXITCODE)" }
@@ -91,34 +153,20 @@ try {
     if (-not (Test-Path $cat)) { throw "Inf2Cat did not create $cat" }
 
     if ($TestSign -or $CertThumbprint) {
-        $signtool = Get-ChildItem "$kitsRoot\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
-            Sort-Object FullName -Descending | Select-Object -First 1
-        if (-not $signtool) { throw "signtool.exe not found under $kitsRoot\bin" }
-
-        $cert = if ($CertThumbprint) {
-            Get-ChildItem Cert:\CurrentUser\My\$CertThumbprint -ErrorAction Stop
+        if ($CertThumbprint) {
+            & $signtool.FullName sign /q /fd SHA256 /sha1 $CertThumbprint /s My $cat
         } else {
-            $existing = Get-ChildItem Cert:\CurrentUser\My | Where-Object {
-                $_.Subject -eq 'CN=Rubylight Virtual Gamepad Dev' -and
-                $_.HasPrivateKey -and
-                $_.NotAfter -gt (Get-Date).AddDays(7)
-            } | Sort-Object NotAfter -Descending | Select-Object -First 1
-            if ($existing) {
-                $existing
-            } else {
-                New-SelfSignedCertificate `
-                    -Type CodeSigningCert `
-                    -Subject 'CN=Rubylight Virtual Gamepad Dev' `
-                    -FriendlyName 'Rubylight Virtual Gamepad Dev' `
-                    -CertStoreLocation Cert:\CurrentUser\My `
-                    -NotAfter (Get-Date).AddYears(5)
-            }
+            & $signtool.FullName sign /q /fd SHA256 /f $pfx /p $password $cat
         }
-        $cerPath = Join-Path $package 'rubylight_vhid_dev.cer'
-        Export-Certificate -Cert $cert -FilePath $cerPath -Force | Out-Null
-        foreach ($target in @((Join-Path $package 'rubylight_vhid.dll'), $cat)) {
-            & $signtool.FullName sign /fd SHA256 /sha1 $cert.Thumbprint /s My $target
-            if ($LASTEXITCODE -ne 0) { throw "signtool failed on $target ($LASTEXITCODE)" }
+        if ($LASTEXITCODE -ne 0) { throw "signtool failed on $cat ($LASTEXITCODE)" }
+        foreach ($file in 'rubylight_vhid.dll', 'rubylight_vhid.cat') {
+            $sig = Get-AuthenticodeSignature -LiteralPath (Join-Path $package $file)
+            if (-not $sig.SignerCertificate -or $sig.SignerCertificate.Thumbprint -ne $expectedThumbprint) {
+                throw "$file is not signed by $expectedThumbprint"
+            }
+            if ($sig.Status -eq 'HashMismatch' -or $sig.Status -eq 'NotSigned') {
+                throw "$file signature is invalid: $($sig.StatusMessage)"
+            }
         }
     }
 

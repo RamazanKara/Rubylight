@@ -330,16 +330,28 @@ impl ChannelClient {
             return None;
         }
         let boot_view = inner.ensure_boot()?;
-        // Host writes `host_proto` and `proof_challenge` before releasing `magic`.
+        // Host writes `host_proto` and initial `proof_challenge` before releasing `magic`,
+        // and rotates `proof_challenge` under the `challenge_seq` seqlock on retries.
         if boot_view.load_u32(offsets::BOOT_MAGIC, Ordering::Acquire) != BOOT_MAGIC {
             return None;
         }
         if boot_view.load_u32(offsets::BOOT_HOST_PROTO, Ordering::Relaxed) != VHID_PROTO_VERSION {
             return None;
         }
-        let mut challenge = [0u8; 16];
-        boot_view.read_bytes(offsets::BOOT_PROOF_CHALLENGE, &mut challenge);
-        Some(challenge)
+        for _ in 0..2 {
+            let g1 = boot_view.load_u32(offsets::BOOT_CHALLENGE_SEQ, Ordering::Acquire);
+            if g1 & 1 != 0 {
+                continue;
+            }
+            let mut challenge = [0u8; 16];
+            boot_view.read_bytes(offsets::BOOT_PROOF_CHALLENGE, &mut challenge);
+            fence(Ordering::Acquire);
+            let g2 = boot_view.load_u32(offsets::BOOT_CHALLENGE_SEQ, Ordering::Acquire);
+            if g1 == g2 {
+                return Some(challenge);
+            }
+        }
+        None
     }
 
     /// Pump the read-only bootstrap mailbox until the single `LocalSystem`-only `PadShm` is
@@ -384,6 +396,8 @@ impl ChannelClient {
             handle_pid,
             handle_seq,
             proof_challenge: [0u8; 16],
+            challenge_seq: 0,
+            _reserved: 0,
         };
 
         match inner.state.evaluate(&snapshot) {

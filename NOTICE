@@ -6,8 +6,9 @@ rust/drivers/rubylight-vgamepad/vhid/{rubylight_vhid.inx,build-package.ps1,insta
 and rust/windows/io/src/input/vhid_pad.rs. The DualSense Edge report descriptor, Steam Deck
 feature replies, sealed-channel shared-memory layout, and UMDF2 HID minidriver structure
 were adapted from Punktfunk (https://git.unom.io/unom/punktfunk, Copyright (c) 2026 unom -
-Enrico Bühler, MIT OR Apache-2.0, crates/host/pf-gamepad and crates/driver/pf-gamepad;
-license in third-party/licenses/punktfunk-LICENSE-MIT.txt), built on Microsoft's
+Enrico Bühler, MIT OR Apache-2.0, packaging/windows/drivers/{pf-gamepad,pf-umdf-util},
+crates/host/pf-driver-proto, and crates/host/pf-inject; license in
+third-party/licenses/punktfunk-LICENSE-MIT.txt), built on Microsoft's
 windows-drivers-rs (https://github.com/microsoft/windows-drivers-rs, Copyright (c) Microsoft
 Corporation, MIT OR Apache-2.0; license in third-party/licenses/windows-drivers-rs-LICENSE-MIT.txt)
 against the public Windows mshidumdf UMDF2 HID ABI (no MS-PL sample code from

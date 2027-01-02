@@ -741,9 +741,16 @@ fn retry_and_adoption_leave_another_windows_users_swap_untouched() {
 
     let f = Fixture::new();
     let (app, file, environment) = game(&f);
-    let swap = launching_for(&f.host, &app, &args("tv"), &environment, Some(USER_A), false)
-        .unwrap()
-        .unwrap();
+    let swap = launching_for(
+        &f.host,
+        &app,
+        &args("tv"),
+        &environment,
+        Some(USER_A),
+        false,
+    )
+    .unwrap()
+    .unwrap();
     let id = swap.id().to_owned();
     // Simulate User A's host crashing while User A's game process is still listed.
     locked(&RUNNING).insert((7310, 140));
@@ -821,14 +828,25 @@ fn single_user_crash_restart_at_winlogon_then_sign_in_recovers_settings_and_skip
     // Legacy untagged swap (windows_sid: None) also MUST NOT run under defaultuser0.
     let legacy_f = Fixture::new();
     let (legacy_app, legacy_file, legacy_env) = game(&legacy_f);
-    let legacy_swap = launching_for(&legacy_f.host, &legacy_app, &args("tv"), &legacy_env, None, false)
-        .unwrap()
-        .unwrap();
+    let legacy_swap = launching_for(
+        &legacy_f.host,
+        &legacy_app,
+        &args("tv"),
+        &legacy_env,
+        None,
+        false,
+    )
+    .unwrap()
+    .unwrap();
     crashed(legacy_swap, &[]);
     std::fs::write(&legacy_file, "legacy-tv").unwrap();
     assert!(retrier_step_for(&legacy_f.host, &Owner::Windows, true));
     assert_eq!(read(&legacy_file), "legacy-tv");
-    assert!(!retrier_step_for(&legacy_f.host, &Owner::Account(USER_A.into()), true));
+    assert!(!retrier_step_for(
+        &legacy_f.host,
+        &Owner::Account(USER_A.into()),
+        true
+    ));
     assert_eq!(read(&legacy_file), "pc");
 
     // User A signs in to the console session: settings come back and retrier parks cleanly.

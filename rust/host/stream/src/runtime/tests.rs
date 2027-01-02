@@ -295,10 +295,12 @@ fn run_deferred_launch_refuses_and_stops_when_windows_user_changed_before_launch
         (None, ANN, Owner::Windows),
     ] {
         let fixture = Fixture::new();
-        let app: butterpollo_session::state::App =
-            serde_json::from_value(serde_json::json!({"name": "DeferredGame", "cmd": "notepad.exe"}))
-                .unwrap();
-        let running = crate::process::RunningApp::with_environment(&app, Default::default()).unwrap();
+        let app: butterpollo_session::state::App = serde_json::from_value(
+            serde_json::json!({"name": "DeferredGame", "cmd": "notepad.exe"}),
+        )
+        .unwrap();
+        let running =
+            crate::process::RunningApp::with_environment(&app, Default::default()).unwrap();
         let generation = running.generation.clone();
         *fixture.host.current_app.lock().unwrap() = Some(running);
         let phone = fixture.client(u32::MAX);

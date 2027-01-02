@@ -1148,7 +1148,12 @@ fn recovery_and_conflicts_respect_windows_user_sid() {
     assert_eq!(store.journal().unwrap().swaps.len(), 1);
 
     // Nobody signed in (None) also leaves SID-tagged swaps untouched.
-    assert!(store.recover_for(None, &|| NONE.clone()).unwrap().is_empty());
+    assert!(
+        store
+            .recover_for(None, &|| NONE.clone())
+            .unwrap()
+            .is_empty()
+    );
 
     // User B starting a game that touches the SAME shared file refuses rather than running
     // finish_in on User A's swap under User B's token.

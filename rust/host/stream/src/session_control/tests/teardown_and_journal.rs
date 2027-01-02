@@ -662,9 +662,11 @@ fn winlogon_restart_marks_pending_recovery_and_recovers_when_user_signs_in() {
     .unwrap();
     std::fs::write(directory.join(JOURNAL), journal_a.to_bytes()).unwrap();
     assert!(f.host.recover_session_for(Some(USER_A)).is_some());
-    assert!(!directory
-        .join(format!("session-interrupted-{USER_A}.json"))
-        .exists());
+    assert!(
+        !directory
+            .join(format!("session-interrupted-{USER_A}.json"))
+            .exists()
+    );
 }
 
 #[test]
@@ -722,7 +724,9 @@ fn recover_stashed_session_preserves_live_session_json_and_other_users_stash() {
     std::fs::write(directory.join(JOURNAL), &live_bytes).unwrap();
 
     let f = Fixture::load(directory.clone());
-    f.host.pending_session_recovery.store(true, Ordering::Release);
+    f.host
+        .pending_session_recovery
+        .store(true, Ordering::Release);
 
     // User A signs in through an active stream: recover_stashed_session_for recovers ONLY
     // User A's stash, leaves the live session.json byte-for-byte identical, leaves User B's

@@ -217,7 +217,8 @@ fn run_deferred_launch(
     // bound SID (or the SID observed when `take_ready_deferred` fired) so a user switch
     // before `process::launch` never runs the app under the wrong account.
     let target = expected_sid.unwrap_or(observed_sid);
-    if current_owner() != butterpollo_session::session::session_return::Owner::Account(target.into())
+    if current_owner()
+        != butterpollo_session::session::session_return::Owner::Account(target.into())
     {
         tracing::info!(
             app = %app.name,
@@ -233,9 +234,7 @@ fn run_deferred_launch(
     // while it prepares is cancelled and its undo commands run.
     let _started = h.launch_started(&owner);
     match crate::process::launch(h, app, args) {
-        Ok(started)
-            if h.launch_stopped() || h.stop.load(std::sync::atomic::Ordering::Acquire) =>
-        {
+        Ok(started) if h.launch_stopped() || h.stop.load(std::sync::atomic::Ordering::Acquire) => {
             // The game this launch started is closed again, and nothing of
             // it is kept; the placeholder the deferred app left goes too.
             drop(started);

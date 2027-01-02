@@ -730,9 +730,9 @@ fn retrier_step_for(
     if let Ok(_transition) = h.launch_transition.try_lock() {
         let left = retry_for(h, sid.as_deref());
         drop(_transition);
-        left || store(&h.directory)
-            .journal()
-            .map_or(true, |j| j.swaps.iter().any(|s| s.belongs_to(sid.as_deref())))
+        left || store(&h.directory).journal().map_or(true, |j| {
+            j.swaps.iter().any(|s| s.belongs_to(sid.as_deref()))
+        })
     } else {
         // A launch is in progress; retry on the next tick instead of adopting
         // or racing recovery while `launch_transition` is held.

@@ -377,9 +377,9 @@ impl RunningApp {
         self.returned
             .as_ref()
             .is_some_and(|(_, returned)| returned.ends_for(owner))
-            || self.deferred_sid.as_deref().is_some_and(|expected| {
-                matches!(owner, Owner::Account(actual) if actual != expected)
-            })
+            || self.deferred_sid.as_deref().is_some_and(
+                |expected| matches!(owner, Owner::Account(actual) if actual != expected),
+            )
     }
     /// The Windows user SID this deferred launch is bound to, if any (from [`Self::deferred_sid`]
     /// or [`Self::returned`]).

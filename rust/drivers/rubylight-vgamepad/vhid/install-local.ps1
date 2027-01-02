@@ -41,23 +41,43 @@ function Get-RubylightVhidPackages {
 }
 
 function Remove-RubylightVhidPackages {
-    foreach ($oem in (Get-RubylightVhidPackages | Select-Object -Unique)) {
-        Write-Host "Deleting driver package $oem..."
-        & pnputil /delete-driver $oem /uninstall /force | Out-Null
+    for ($attempt = 1; $attempt -le 2; $attempt++) {
+        $oems = @(Get-RubylightVhidPackages | Select-Object -Unique)
+        if ($oems.Count -eq 0) { return }
+        $failed = @()
+        foreach ($oem in $oems) {
+            Write-Host "Deleting driver package $oem..."
+            $out = & pnputil /delete-driver $oem /uninstall /force 2>&1
+            if ($LASTEXITCODE -ne 0) {
+                $failed += "$oem (exit $LASTEXITCODE): $(($out | Out-String).Trim())"
+            }
+        }
+        if ($failed.Count -eq 0) { return }
+        if ($attempt -eq 1) {
+            Start-Sleep -Seconds 2
+            Remove-RubylightVhidDevices
+        } else {
+            throw "Failed to delete driver package(s): $($failed -join '; ')"
+        }
     }
 }
 
 function Remove-DevCertTrust {
     $recorded = Get-ItemProperty $stateKey -ErrorAction SilentlyContinue
     $thumbprint = if ($recorded) { $recorded.DevCertThumbprint } else { $null }
-    foreach ($store in 'Root', 'TrustedPublisher') {
-        if ($thumbprint) {
-            Get-Item "Cert:\LocalMachine\$store\$thumbprint" -ErrorAction SilentlyContinue | Remove-Item
+    foreach ($storeName in 'Root', 'TrustedPublisher') {
+        $store = [System.Security.Cryptography.X509Certificates.X509Store]::new($storeName, 'LocalMachine')
+        $store.Open('ReadWrite')
+        try {
+            $toRemove = @($store.Certificates | Where-Object {
+                ($thumbprint -and $_.Thumbprint -eq $thumbprint) -or
+                $_.Subject -like 'CN=Rubylight Virtual HID Test Signing*' -or
+                $_.Subject -eq 'CN=Rubylight Virtual Gamepad Dev'
+            })
+            foreach ($c in $toRemove) { $store.Remove($c) }
+        } finally {
+            $store.Close()
         }
-        Get-ChildItem "Cert:\LocalMachine\$store" -ErrorAction SilentlyContinue | Where-Object {
-            $_.Subject -like 'CN=Rubylight Virtual HID Test Signing*' -or
-            $_.Subject -eq 'CN=Rubylight Virtual Gamepad Dev'
-        } | Remove-Item
     }
     Remove-Item $stateKey -ErrorAction SilentlyContinue
 }
@@ -79,8 +99,12 @@ if ($TrustDevCert) {
         throw "Dev certificate not found: $cer (pass -CertPath <path\to\rubylight-vhid-test.cer>)."
     }
     $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($cer)
-    Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
-    Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
+    $public = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($cert.RawData)
+    foreach ($storeName in 'Root', 'TrustedPublisher') {
+        $store = [System.Security.Cryptography.X509Certificates.X509Store]::new($storeName, 'LocalMachine')
+        $store.Open('ReadWrite')
+        try { $store.Add($public) } finally { $store.Close() }
+    }
     if (-not (Test-Path $stateKey)) { New-Item $stateKey -Force | Out-Null }
     Set-ItemProperty $stateKey DevCertThumbprint $cert.Thumbprint
     Write-Host "Trusted dev certificate $($cert.Thumbprint) from $cer in LocalMachine\Root and TrustedPublisher."

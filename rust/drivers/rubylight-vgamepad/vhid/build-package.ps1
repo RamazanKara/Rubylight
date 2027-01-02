@@ -20,7 +20,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $vhidDir = $PSScriptRoot
 $wsDir = Split-Path -Parent $vhidDir
-$package = if ($OutDir) { $OutDir } else { Join-Path $wsDir 'target\vhid-package' }
+$package = if ($OutDir) { if ([IO.Path]::IsPathRooted($OutDir)) { $OutDir } else { [IO.Path]::GetFullPath((Join-Path (Get-Location).ProviderPath $OutDir)) } } else { Join-Path $wsDir 'target\vhid-package' }
 $signing = Join-Path $wsDir 'target\vhid-signing'
 $profile = if ($Debug) { 'debug' } else { 'release' }
 
@@ -131,7 +131,10 @@ try {
                     [System.Security.Cryptography.X509Certificates.X509SubjectKeyIdentifierExtension]::new($request.PublicKey, $false))
                 $now = [DateTimeOffset]::UtcNow
                 $cert = $request.CreateSelfSigned($now.AddDays(-1), $now.AddDays(90))
-                $password = [Convert]::ToBase64String([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(24))
+                $pwBytes = New-Object byte[] 24
+                $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+                try { $rng.GetBytes($pwBytes) } finally { $rng.Dispose() }
+                $password = [Convert]::ToBase64String($pwBytes)
                 [IO.File]::WriteAllBytes($pfx, $cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Pfx, $password))
                 [IO.File]::WriteAllBytes($cer, $cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
                 Set-Content -LiteralPath $secret -Value $password -NoNewline
@@ -160,12 +163,34 @@ try {
         }
         if ($LASTEXITCODE -ne 0) { throw "signtool failed on $cat ($LASTEXITCODE)" }
         foreach ($file in 'rubylight_vhid.dll', 'rubylight_vhid.cat') {
-            $sig = Get-AuthenticodeSignature -LiteralPath (Join-Path $package $file)
-            if (-not $sig.SignerCertificate -or $sig.SignerCertificate.Thumbprint -ne $expectedThumbprint) {
-                throw "$file is not signed by $expectedThumbprint"
+            $full = Join-Path $package $file
+            $sig = $null
+            try {
+                $sig = Get-AuthenticodeSignature -LiteralPath $full -ErrorAction Stop
+            } catch {
+                $sig = $null
             }
-            if ($sig.Status -eq 'HashMismatch' -or $sig.Status -eq 'NotSigned') {
-                throw "$file signature is invalid: $($sig.StatusMessage)"
+            if ($sig) {
+                if (-not $sig.SignerCertificate -or $sig.SignerCertificate.Thumbprint -ne $expectedThumbprint) {
+                    throw "$file is not signed by $expectedThumbprint"
+                }
+                if ($sig.Status -eq 'HashMismatch' -or $sig.Status -eq 'NotSigned') {
+                    throw "$file signature is invalid: $($sig.StatusMessage)"
+                }
+            } else {
+                $prevEap = $ErrorActionPreference
+                $ErrorActionPreference = 'Continue'
+                try {
+                    $vout = (& $signtool.FullName verify /pa /v $full 2>&1 | Out-String)
+                } finally {
+                    $ErrorActionPreference = $prevEap
+                }
+                if ($vout -notmatch [regex]::Escape($expectedThumbprint)) {
+                    throw "$file is not signed by $expectedThumbprint (signtool verify output:`n$vout)"
+                }
+                if ($vout -match '0x80096010|0x800B0100|No signature found') {
+                    throw "$file signature hash invalid (signtool verify output:`n$vout)"
+                }
             }
         }
     }

@@ -216,6 +216,17 @@ impl Sockets {
         self.cids.lock().unwrap().available(connection)
     }
 
+    #[cfg(test)]
+    pub(in crate::play) fn set_spare_cids_for_test(
+        &self,
+        connection: Option<&Connection>,
+        spares: u64,
+    ) {
+        let mut cids = self.cids.lock().unwrap();
+        cids.sync(connection);
+        cids.spares = spares;
+    }
+
     pub fn stop(&self) {
         if let Some(inputs) = &self.inputs {
             inputs.closed.store(true, Ordering::Release);

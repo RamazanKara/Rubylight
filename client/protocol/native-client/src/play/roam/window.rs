@@ -125,6 +125,11 @@ impl Route {
         self.checking_fast.store(false, Ordering::Release);
         self.checking.send_replace(false);
     }
+
+    #[cfg(test)]
+    pub(in crate::play) fn checking_fast(&self) -> bool {
+        self.checking_fast.load(Ordering::Acquire)
+    }
 }
 
 struct Factory(Arc<Route>, bool);

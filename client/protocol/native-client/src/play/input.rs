@@ -29,6 +29,11 @@ impl Signal {
             thread.unpark();
         }
     }
+
+    #[cfg(test)]
+    pub(in crate::play) fn register_wake_for_test(&self, thread: thread::Thread) {
+        let _ = self.wake.set(thread);
+    }
     pub fn ack(&self, round: u16, number: u32) {
         if round == 0 {
             return;

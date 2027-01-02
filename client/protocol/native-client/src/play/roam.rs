@@ -203,6 +203,29 @@ impl Live {
     }
 }
 
+struct RouteGuard<'a> {
+    route: &'a Route,
+    live: &'a Live,
+}
+
+impl<'a> RouteGuard<'a> {
+    fn start(route: &'a Route, live: &'a Live, silent: bool) -> Self {
+        route.start(silent);
+        Self { route, live }
+    }
+
+    fn restart(&mut self, silent: bool) {
+        self.route.start(silent);
+    }
+}
+
+impl Drop for RouteGuard<'_> {
+    fn drop(&mut self) {
+        self.route.finish();
+        self.live.input.wake();
+    }
+}
+
 impl Watch {
     // A hint can wake us just before another one replaces the target.
     // Once we have taken that target, its pending wake is harmless.
@@ -242,6 +265,16 @@ impl Watch {
             if spares >= want {
                 return spares;
             }
+            if stop_on_hold {
+                let state = self.state.lock().unwrap();
+                if state.held
+                    || !state.config.enabled
+                    || state.return_to_old
+                    || state.target.is_some()
+                {
+                    return spares;
+                }
+            }
             let now = tokio::time::Instant::now();
             if now >= deadline {
                 return spares;
@@ -251,13 +284,43 @@ impl Watch {
                 biased;
                 _ = self.changed.notified(), if stop_on_hold => {
                     let state = self.state.lock().unwrap();
-                    if state.held || !state.config.enabled {
+                    if state.held
+                        || !state.config.enabled
+                        || state.return_to_old
+                        || state.target.is_some()
+                    {
                         return sockets.spare_cids(Some(connection));
                     }
                 }
                 _ = tokio::time::sleep_until(wait) => {}
             }
         }
+    }
+
+    async fn restore_old(
+        &self,
+        endpoint: &Endpoint,
+        connection: &Connection,
+        sockets: &Sockets,
+        remote: SocketAddr,
+        checking: &mut Option<RouteGuard<'_>>,
+    ) -> bool {
+        if sockets.on_old() {
+            checking.take();
+            return true;
+        }
+        if self
+            .wait_for_spare_cid(connection, sockets, 1, 300, false)
+            .await
+            == 0
+        {
+            return false;
+        }
+        if sockets.restore(endpoint, Some(connection), remote).is_ok() {
+            checking.take();
+            return true;
+        }
+        false
     }
 
     pub(super) async fn monitor(
@@ -277,19 +340,9 @@ impl Watch {
         let mut last_picture = 0u64;
         let mut burst_started: Option<Instant> = None;
         let mut settle_until: Option<Instant> = None;
+        let mut checking: Option<RouteGuard<'_>> = None;
         let mut tick = tokio::time::interval(Duration::from_millis(50));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        let restore_if_probing = || -> bool {
-            if sockets.on_old() {
-                return true;
-            }
-            if sockets.restore(endpoint, Some(connection), remote).is_ok() {
-                sockets.route.finish();
-                live.input.wake();
-                return true;
-            }
-            false
-        };
         loop {
             if let Some(deadline) = settle_until {
                 let stop_settling = {
@@ -322,7 +375,10 @@ impl Watch {
                 }
             }
             if live.listener().is_none() {
-                if !restore_if_probing() {
+                if !self
+                    .restore_old(endpoint, connection, sockets, remote, &mut checking)
+                    .await
+                {
                     return None;
                 }
                 since = now_us();
@@ -335,13 +391,11 @@ impl Watch {
                 let back = std::mem::take(&mut state.return_to_old);
                 (state.target.take(), back)
             };
-            if return_to_old && !sockets.on_old() {
+            if return_to_old && (!sockets.on_old() || checking.is_some()) {
                 burst_started = None;
-                if self
-                    .wait_for_spare_cid(connection, sockets, 1, 300, false)
+                if !self
+                    .restore_old(endpoint, connection, sockets, remote, &mut checking)
                     .await
-                    == 0
-                    || !restore_if_probing()
                 {
                     return None;
                 }
@@ -381,13 +435,19 @@ impl Watch {
                 picture > since.max(parked) && now.saturating_sub(picture) >= 900_000;
             let quiet = now.saturating_sub(last) >= 650_000 || picture_stalled;
             if requested.is_none() && Instant::now() < retry {
-                if !restore_if_probing() {
+                if !self
+                    .restore_old(endpoint, connection, sockets, remote, &mut checking)
+                    .await
+                {
                     return None;
                 }
                 continue;
             }
             if requested.is_none() && !quiet && Instant::now() < poll {
-                if !restore_if_probing() {
+                if !self
+                    .restore_old(endpoint, connection, sockets, remote, &mut checking)
+                    .await
+                {
                     return None;
                 }
                 continue;
@@ -408,7 +468,10 @@ impl Watch {
                     return None;
                 }
                 _ => {
-                    if !restore_if_probing() {
+                    if !self
+                        .restore_old(endpoint, connection, sockets, remote, &mut checking)
+                        .await
+                    {
                         return None;
                     }
                     continue;
@@ -426,7 +489,10 @@ impl Watch {
                 (allowed, state.held)
             };
             if !allowed {
-                if !restore_if_probing() {
+                if !self
+                    .restore_old(endpoint, connection, sockets, remote, &mut checking)
+                    .await
+                {
                     return None;
                 }
                 if now.saturating_sub(last.max(sockets.route.last_ack.load(Ordering::Acquire)))
@@ -444,21 +510,63 @@ impl Watch {
             // still has a fresh CID left to restore the old path without DCID reuse.
             let want = if !quiet && sockets.on_old() { 3 } else { 1 };
             let budget_ms = if want > 1 { 500 } else { 300 };
-            if self
+            let spares = self
                 .wait_for_spare_cid(connection, sockets, want, budget_ms, true)
-                .await
-                == 0
-            {
-                if self.state.lock().unwrap().held
-                    && self
-                        .wait_for_spare_cid(connection, sockets, 1, 300, false)
+                .await;
+            let changed_while_waiting = {
+                let mut state = self.state.lock().unwrap();
+                if state.held || !state.config.enabled {
+                    state.return_to_old = false;
+                    Some(Interrupt::HeldOrDisabled)
+                } else if state.return_to_old {
+                    state.return_to_old = false;
+                    Some(Interrupt::ReturnToOld)
+                } else if state.target.is_some() {
+                    Some(Interrupt::Superseded)
+                } else {
+                    None
+                }
+            };
+            match changed_while_waiting {
+                Some(Interrupt::HeldOrDisabled) => {
+                    burst_started = None;
+                    settle_until = None;
+                    if !self
+                        .restore_old(endpoint, connection, sockets, remote, &mut checking)
                         .await
-                        > 0
-                    && restore_if_probing()
-                {
+                    {
+                        return None;
+                    }
                     since = now_us();
                     continue;
                 }
+                Some(Interrupt::ReturnToOld) => {
+                    let was_off_old = !sockets.on_old();
+                    burst_started = None;
+                    settle_until = None;
+                    if !self
+                        .restore_old(endpoint, connection, sockets, remote, &mut checking)
+                        .await
+                    {
+                        return None;
+                    }
+                    if was_off_old {
+                        live.event(RoamEvent::Unneeded {
+                            elapsed: Duration::ZERO,
+                        });
+                    }
+                    since = now_us();
+                    continue;
+                }
+                Some(Interrupt::Superseded) => {
+                    // Re-arm notify so the top of the loop consumes the new target
+                    // immediately instead of sleeping until the next 50 ms tick.
+                    self.changed.notify_one();
+                    continue;
+                }
+                None => {}
+            }
+            if spares == 0 {
                 // No spare QUIC CID is available; fall back to RESUME on a fresh
                 // connection instead of reusing a DCID across addresses.
                 return None;
@@ -478,7 +586,11 @@ impl Watch {
             }
             let probing_guard = Probing(&self.state);
             let started = Instant::now();
-            sockets.route.start(quiet);
+            if let Some(guard) = checking.as_mut() {
+                guard.restart(quiet);
+            } else {
+                checking = Some(RouteGuard::start(&sockets.route, live, quiet));
+            }
             live.event(RoamEvent::Started { trigger });
             enum Outcome {
                 Moved,
@@ -515,8 +627,7 @@ impl Watch {
                 Outcome::Moved => {
                     burst_started = None;
                     settle_until = None;
-                    sockets.route.finish();
-                    live.input.wake();
+                    checking.take();
                     restore_backoff = Duration::from_secs(2);
                     if let Some(session) = live.listener()
                         && !stays_on(local, target)
@@ -529,11 +640,9 @@ impl Watch {
                 Outcome::Interrupted(Interrupt::HeldOrDisabled) => {
                     burst_started = None;
                     settle_until = None;
-                    if self
-                        .wait_for_spare_cid(connection, sockets, 1, 300, false)
+                    if !self
+                        .restore_old(endpoint, connection, sockets, remote, &mut checking)
                         .await
-                        == 0
-                        || !restore_if_probing()
                     {
                         return None;
                     }
@@ -542,11 +651,9 @@ impl Watch {
                 Outcome::Interrupted(Interrupt::ReturnToOld) => {
                     burst_started = None;
                     settle_until = None;
-                    if self
-                        .wait_for_spare_cid(connection, sockets, 1, 300, false)
+                    if !self
+                        .restore_old(endpoint, connection, sockets, remote, &mut checking)
                         .await
-                        == 0
-                        || !restore_if_probing()
                     {
                         return None;
                     }
@@ -557,16 +664,17 @@ impl Watch {
                     if self.state.lock().unwrap().target.is_none() {
                         burst_started = None;
                         settle_until = None;
-                        if self
-                            .wait_for_spare_cid(connection, sockets, 1, 300, false)
+                        if !self
+                            .restore_old(endpoint, connection, sockets, remote, &mut checking)
                             .await
-                            == 0
-                            || !restore_if_probing()
                         {
                             return None;
                         }
                         since = now_us();
                     } else {
+                        if sockets.on_old() {
+                            checking.take();
+                        }
                         let now_inst = Instant::now();
                         let first = *burst_started.get_or_insert(now_inst);
                         let cap = first + Duration::from_millis(100);
@@ -579,13 +687,9 @@ impl Watch {
                     let old_heard = sockets.receive.lock().unwrap().last_us > now;
                     let restored = old_heard
                         && self
-                            .wait_for_spare_cid(connection, sockets, 1, 300, false)
-                            .await
-                            > 0
-                        && sockets.restore(endpoint, Some(connection), remote).is_ok();
+                            .restore_old(endpoint, connection, sockets, remote, &mut checking)
+                            .await;
                     if restored {
-                        sockets.route.finish();
-                        live.input.wake();
                         live.event(RoamEvent::Unneeded { elapsed });
                         since = now_us();
                         retry = Instant::now() + restore_backoff;
@@ -596,6 +700,8 @@ impl Watch {
                             rejected: Default::default(),
                         });
                         return None;
+                    } else if sockets.on_old() {
+                        checking.take();
                     }
                 }
             }
@@ -934,4 +1040,398 @@ fn review_m7_roam_to_none_preserves_ipv6_scope_id() {
     assert_eq!(v6.ip(), &Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1));
     assert_eq!(v6.port(), 0);
     assert_eq!(v6.scope_id(), 7);
+}
+
+#[cfg(test)]
+struct MonitorHarness {
+    live: Arc<Live>,
+    _shared: Arc<nightjar_engine::session::Shared>,
+    endpoint: Endpoint,
+    connection: Connection,
+    sockets: Arc<Sockets>,
+    events: tokio::sync::mpsc::UnboundedReceiver<RoamEvent>,
+    _server: Endpoint,
+    _server_conn: rubylight_native::quinn::Connection,
+}
+
+#[cfg(test)]
+async fn monitor_harness() -> MonitorHarness {
+    use nightjar_engine::{
+        http::identity::tests::{fixture, fixture_host},
+        session::{Listener, Shared},
+    };
+    use rubylight_native::server_config;
+    use rubylight_native_api::stream::{Answer, Attachment, Plan, Tracks};
+    use rustls::{RootCertStore, server::WebPkiClientVerifier};
+
+    struct Events(tokio::sync::mpsc::UnboundedSender<RoamEvent>);
+    impl Listener for Events {
+        fn control_event(&self, event: ControlEvent) {
+            if let ControlEvent::Roam(ev) = event {
+                let _ = self.0.send(ev);
+            }
+        }
+    }
+
+    let host = fixture_host();
+    let client = fixture();
+    let mut roots = RootCertStore::empty();
+    roots.add(identity(&client).certificate).unwrap();
+    let verifier = WebPkiClientVerifier::builder_with_provider(
+        Arc::new(roots),
+        Arc::new(rustls::crypto::ring::default_provider()),
+    )
+    .build()
+    .unwrap();
+    let server_cfg = server_config(identity(&host), verifier).unwrap();
+    let server_udp = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let remote = server_udp.local_addr().unwrap();
+    let server = endpoint(server_udp, Some(server_cfg), Arc::new(())).unwrap();
+
+    let client_udp = UdpSocket::bind("127.0.0.1:0").unwrap();
+    client_udp.set_nonblocking(true).unwrap();
+    let client_ep = endpoint(client_udp.try_clone().unwrap(), None, Arc::new(())).unwrap();
+    let client_cfg = client_config(
+        identity(&client),
+        Some(host.certificate_der()),
+        rubylight_wire::aead_media::current_target_prefers_chacha20(),
+    )
+    .unwrap();
+    let connecting = client_ep
+        .connect_with(client_cfg, remote, "127.0.0.1")
+        .unwrap();
+    let (client_conn, server_conn) = tokio::join!(connecting, async {
+        server.accept().await.unwrap().await.unwrap()
+    });
+    let connection = Connection::new(client_conn.unwrap()).unwrap();
+    let sockets = Sockets::for_test(client_udp, remote);
+    let active = Active::new(
+        connection.clone(),
+        sockets.clone(),
+        Answer {
+            plan: Plan::default(),
+            attachment: Attachment {
+                run: [1; 16],
+                session: 1,
+                id: 1,
+                owner_revision: 1,
+            },
+            tracks: Tracks::default(),
+            ..Default::default()
+        },
+    );
+    let (tx, events) = tokio::sync::mpsc::unbounded_channel();
+    let shared = Arc::new(Shared::new(Arc::new(Events(tx)), false, false));
+    let live = Arc::new(Live {
+        active: RwLock::new(active),
+        termination: OnceLock::new(),
+        input: Default::default(),
+        roam: Default::default(),
+        shared: OnceLock::new(),
+        rate_change: false,
+        clipboard: false,
+    });
+    let _ = live.shared.set(Arc::downgrade(&shared));
+    MonitorHarness {
+        live,
+        _shared: shared,
+        endpoint: client_ep,
+        connection,
+        sockets,
+        events,
+        _server: server,
+        _server_conn: server_conn,
+    }
+}
+
+#[tokio::test]
+async fn review_r1_interrupt_before_rebind_clears_quiet_and_keeps_stream_on_zero_cids() {
+    let h = monitor_harness().await;
+    // RFC 5737 TEST-NET-2 is unassigned locally, so bind() retries on AddrNotAvailable
+    // inside migrate() before rebind(1) runs, keeping sockets.on_old() == true.
+    let unassigned = SocketAddr::from(([198, 51, 100, 1], 0));
+    let (_paused_tx, paused_rx) = watch::channel(false);
+    let mut checking_rx = h.sockets.route.checking.subscribe();
+    h.live.roam.state.lock().unwrap().config.enabled = false;
+
+    // Register a parked helper thread to prove live.input.wake() fires on every exit.
+    let woken = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let stop_helper = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let woken_t = woken.clone();
+    let stop_t = stop_helper.clone();
+    let live_t = h.live.clone();
+    let helper = std::thread::spawn(move || {
+        live_t.input.register_wake_for_test(std::thread::current());
+        ready_tx.send(()).unwrap();
+        while !stop_t.load(Ordering::Acquire) {
+            std::thread::park();
+            if !stop_t.load(Ordering::Acquire) {
+                woken_t.fetch_add(1, Ordering::AcqRel);
+            }
+        }
+    });
+    ready_rx.recv().unwrap();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+
+    h.sockets.set_spare_cids_for_test(Some(&h.connection), 1);
+    let live = h.live.clone();
+    let endpoint = h.endpoint.clone();
+    let connection = h.connection.clone();
+    let sockets = h.sockets.clone();
+    let mut monitor = tokio::spawn(async move {
+        live.roam
+            .monitor(&live, &endpoint, &connection, &sockets, paused_rx)
+            .await
+    });
+
+    // Wait past the 650 ms quiet threshold so route.start(true) sets silent=true too.
+    tokio::time::sleep(Duration::from_millis(700)).await;
+
+    // Part A: HeldOrDisabled before rebind(1) with 0 spare CIDs must not tear down
+    // the stream and must clear checking, checking_fast, silent, and wake input.
+    {
+        let mut state = h.live.roam.state.lock().unwrap();
+        state.config = RoamingConfig {
+            enabled: true,
+            metered: false,
+            platform_hints: false,
+        };
+        state.target = Some(unassigned);
+    }
+    h.live.roam.changed.notify_one();
+
+    timeout(Duration::from_secs(2), checking_rx.changed())
+        .await
+        .expect("monitor should enter route.start")
+        .unwrap();
+    assert!(
+        *checking_rx.borrow(),
+        "checking must be true during migrate"
+    );
+    assert!(
+        h.sockets.route.silent.load(Ordering::Acquire),
+        "quiet migrate must set route.silent"
+    );
+    assert!(
+        h.sockets.on_old(),
+        "bind retry should keep sockets.on_old() true before rebind(1)"
+    );
+
+    let wakes_before = woken.load(Ordering::Acquire);
+    h.sockets.set_spare_cids_for_test(Some(&h.connection), 0);
+    {
+        let mut state = h.live.roam.state.lock().unwrap();
+        state.held = true;
+        state.target = None;
+    }
+    h.live.roam.changed.notify_one();
+
+    timeout(Duration::from_secs(1), checking_rx.changed())
+        .await
+        .expect("HeldOrDisabled before rebind(1) left route.checking stuck true")
+        .unwrap();
+    assert!(!*checking_rx.borrow(), "route.checking must clear");
+    assert!(
+        !h.sockets.route.checking_fast(),
+        "route.checking_fast must clear so uploads resume"
+    );
+    assert!(
+        !h.sockets.route.silent.load(Ordering::Acquire),
+        "route.silent must clear so input and datagrams resume"
+    );
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    assert!(
+        !monitor.is_finished(),
+        "healthy stream must not be torn down when on_old() is true and spares == 0"
+    );
+    assert!(
+        woken.load(Ordering::Acquire) > wakes_before,
+        "input worker must be woken when quiet phase ends"
+    );
+
+    // Part B: ReturnToOld before rebind(1) with 0 spare CIDs also clears quiet state.
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    h.sockets.set_spare_cids_for_test(Some(&h.connection), 1);
+    {
+        let mut state = h.live.roam.state.lock().unwrap();
+        state.held = false;
+        state.target = Some(unassigned);
+    }
+    h.live.roam.changed.notify_one();
+    timeout(Duration::from_secs(2), checking_rx.changed())
+        .await
+        .expect("monitor should re-enter route.start")
+        .unwrap();
+    assert!(*checking_rx.borrow());
+    assert!(h.sockets.route.silent.load(Ordering::Acquire));
+    assert!(h.sockets.on_old());
+
+    h.sockets.set_spare_cids_for_test(Some(&h.connection), 0);
+    {
+        let mut state = h.live.roam.state.lock().unwrap();
+        state.return_to_old = true;
+    }
+    h.live.roam.changed.notify_one();
+
+    timeout(Duration::from_secs(1), checking_rx.changed())
+        .await
+        .expect("ReturnToOld before rebind(1) left route.checking stuck true")
+        .unwrap();
+    assert!(!*checking_rx.borrow());
+    assert!(!h.sockets.route.checking_fast());
+    assert!(!h.sockets.route.silent.load(Ordering::Acquire));
+    assert!(
+        !monitor.is_finished(),
+        "ReturnToOld on_old() must not tear down stream on 0 spare CIDs"
+    );
+
+    // Part C: Cancelling/dropping monitor mid-quiet-phase still finishes route and wakes input.
+    h.live.roam.state.lock().unwrap().config.enabled = false;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    h.sockets.set_spare_cids_for_test(Some(&h.connection), 1);
+    {
+        let mut state = h.live.roam.state.lock().unwrap();
+        state.config.enabled = true;
+        state.target = Some(unassigned);
+    }
+    h.live.roam.changed.notify_one();
+    timeout(Duration::from_secs(2), checking_rx.changed())
+        .await
+        .expect("monitor should enter quiet route.start before cancel")
+        .unwrap();
+    assert!(*checking_rx.borrow());
+    assert!(h.sockets.route.silent.load(Ordering::Acquire));
+    let wakes_before_drop = woken.load(Ordering::Acquire);
+
+    monitor.abort();
+    let _ = (&mut monitor).await;
+    assert!(!*checking_rx.borrow(), "drop guard must clear checking");
+    assert!(
+        !h.sockets.route.checking_fast(),
+        "drop guard must clear checking_fast"
+    );
+    assert!(
+        !h.sockets.route.silent.load(Ordering::Acquire),
+        "drop guard must clear silent"
+    );
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    assert!(
+        woken.load(Ordering::Acquire) > wakes_before_drop,
+        "drop guard must wake input worker"
+    );
+
+    stop_helper.store(true, Ordering::Release);
+    h.live.input.wake();
+    helper.join().unwrap();
+}
+
+#[tokio::test]
+async fn review_r2_wait_for_spare_cid_rechecks_hold_disable_and_superseded_target() {
+    let mut h = monitor_harness().await;
+    let target_a = SocketAddr::from(([198, 51, 100, 1], 0));
+    let target_b = SocketAddr::from(([198, 51, 100, 2], 0));
+    let (_paused_tx, paused_rx) = watch::channel(false);
+    let mut checking_rx = h.sockets.route.checking.subscribe();
+
+    {
+        let mut state = h.live.roam.state.lock().unwrap();
+        state.config = RoamingConfig {
+            enabled: true,
+            metered: false,
+            platform_hints: false,
+        };
+    }
+
+    let live = h.live.clone();
+    let endpoint = h.endpoint.clone();
+    let connection = h.connection.clone();
+    let sockets = h.sockets.clone();
+    let monitor = tokio::spawn(async move {
+        live.roam
+            .monitor(&live, &endpoint, &connection, &sockets, paused_rx)
+            .await
+    });
+
+    // Subcase A: Metered hold during wait_for_spare_cid (spares == 1 < want == 3)
+    // must abort the pending roam instead of migrating onto the disallowed network.
+    h.sockets.receive.lock().unwrap().last_us = now_us();
+    h.sockets.set_spare_cids_for_test(Some(&h.connection), 1);
+    h.live.roam.state.lock().unwrap().target = Some(target_a);
+    h.live.roam.changed.notify_one();
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    {
+        let mut state = h.live.roam.state.lock().unwrap();
+        state.held = true;
+        state.target = None;
+    }
+    h.live.roam.changed.notify_one();
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert!(
+        !*checking_rx.borrow(),
+        "monitor must not start migrate after metered hold during wait_for_spare_cid"
+    );
+    assert!(
+        h.events.try_recv().is_err(),
+        "metered hold during wait_for_spare_cid must not emit RoamEvent::Started"
+    );
+    assert!(!monitor.is_finished());
+
+    // Subcase B: Disabling roaming during wait_for_spare_cid must abort the roam.
+    h.sockets.receive.lock().unwrap().last_us = now_us();
+    h.sockets.set_spare_cids_for_test(Some(&h.connection), 1);
+    {
+        let mut state = h.live.roam.state.lock().unwrap();
+        state.held = false;
+        state.config.enabled = true;
+        state.target = Some(target_a);
+    }
+    h.live.roam.changed.notify_one();
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    {
+        let mut state = h.live.roam.state.lock().unwrap();
+        state.config.enabled = false;
+        state.target = None;
+    }
+    h.live.roam.changed.notify_one();
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert!(
+        !*checking_rx.borrow(),
+        "monitor must not start migrate after roaming disabled during wait_for_spare_cid"
+    );
+    assert!(
+        h.events.try_recv().is_err(),
+        "disabling roaming during wait_for_spare_cid must not emit RoamEvent::Started"
+    );
+    assert!(!monitor.is_finished());
+
+    // Subcase C: A superseding target arriving during wait_for_spare_cid must replace
+    // the stale target instead of probing target_a first.
+    h.sockets.receive.lock().unwrap().last_us = now_us();
+    h.sockets.set_spare_cids_for_test(Some(&h.connection), 1);
+    {
+        let mut state = h.live.roam.state.lock().unwrap();
+        state.config.enabled = true;
+        state.target = Some(target_a);
+    }
+    h.live.roam.changed.notify_one();
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    h.live.roam.state.lock().unwrap().target = Some(target_b);
+    h.live.roam.changed.notify_one();
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    h.sockets.set_spare_cids_for_test(Some(&h.connection), 3);
+
+    timeout(Duration::from_secs(2), checking_rx.changed())
+        .await
+        .expect("monitor should migrate to superseding target_b")
+        .unwrap();
+    let probing = h.live.roam.state.lock().unwrap().probing;
+    assert_eq!(
+        probing,
+        Some(target_b),
+        "monitor migrated to stale target {probing:?} instead of superseding {target_b:?}"
+    );
+
+    monitor.abort();
+    let _ = monitor.await;
 }

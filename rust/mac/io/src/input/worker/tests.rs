@@ -843,7 +843,11 @@ fn a_reconnect_in_the_same_session_still_types() {
     let (old, _) = connect();
     let (mut new, new_sink) = connect();
     drop(old);
-    assert!(types(&mut new, &new_sink), "the second connection is mute");
+    assert!(
+        types(&mut new, &new_sink),
+        "the second connection is mute: {:?}",
+        new_sink.events()
+    );
     drop(new);
     let (mut third, third_sink) = connect();
     assert!(

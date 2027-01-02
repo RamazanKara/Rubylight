@@ -348,8 +348,9 @@ impl Injector {
 impl Drop for Injector {
     fn drop(&mut self) {
         if let Some(worker) = &self.desktop {
-            worker.gate.stop();
-            self.release_for_handoff(true);
+            // The session may go on with a connection that came back: only this worker ends.
+            worker.gate.close();
+            self.hand_over(true);
             return;
         }
         if let Err(error) = Dispatch(&mut *self).release_pointers() {

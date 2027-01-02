@@ -102,6 +102,14 @@ impl Injector {
             return;
         };
         worker.gate.revoke(keyboard);
+        self.hand_over(keyboard);
+    }
+
+    /// Drops what this worker still has queued and lets the next holder wait for its releases.
+    pub(in crate::input) fn hand_over(&self, keyboard: bool) {
+        let Some(worker) = &self.desktop else {
+            return;
+        };
         let Some(queue) = worker.queue.upgrade() else {
             return;
         };

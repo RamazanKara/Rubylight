@@ -1838,28 +1838,20 @@ its virtual machine test (packaging/nix/module.nix and test.nix) follow services
 (nixpkgs contributors, MIT, nixos/modules/services/networking/sunshine.nix and nixos/tests/sunshine.nix).
 https://github.com/NixOS/nixpkgs
 
-2027-01-01 — RamazanKara's Rubylight (formerly Butterpollo,
-https://github.com/RamazanKara/Rubylight) ported the Amlogic CoreELEC hardware decoder
-interface into the standalone client/kodi/ crate (never linked into iOS, iPadOS or Apple TV
-targets): client/kodi/src/amcodec/{mod.rs,profile.rs,decoder.rs}.
-Ported from Punktfunk (https://github.com/punktfunk/punktfunk, upstream
-https://git.unom.io/unom/punktfunk), crates/codec/pf-amcodec/src/{lib.rs,profile.rs,decoder.rs}
-and crates/codec/pf-v4l2dec/src/uapi.rs (V4l2Buffer, VIDIOC_QBUF, VIDIOC_DQBUF).
+2027-01-02 — RamazanKara's Rubylight (formerly Butterpollo,
+https://github.com/RamazanKara/Rubylight) adapted the Kodi systemd display handoff and
+shared-library bundling scripts in the standalone client/kodi/ workspace (never linked into
+iOS, iPadOS or Apple TV targets): client/kodi/bundle.sh,
+client/kodi/addon/script.nightjar/session.sh, and audio_device / systemd-run handoff in
+client/kodi/addon/script.nightjar/default.py.
+Adapted from Punktfunk (https://github.com/punktfunk/punktfunk, upstream
+https://git.unom.io/unom/punktfunk), packaging/kodi/bundle.sh,
+packaging/kodi/script.punktfunk/session.sh and packaging/kodi/script.punktfunk/default.py.
 Copyright (c) 2026 unom - Enrico Bühler, MIT OR Apache-2.0 (used under MIT; full text in
-third-party/licenses/punktfunk-LICENSE-MIT.txt). Changed by Rubylight, 2027-01-01: removed
-external crate dependencies, added default-on TV-stick multi-slice HEVC guard and temp-root
-Knobs testing.
-
-2027-01-01 — RamazanKara's Rubylight (formerly Butterpollo,
-https://github.com/RamazanKara/Rubylight) ported the raw evdev keyboard, mouse and remote
-input handler with EVIOCGRAB ownership into the standalone client/kodi/ crate (never linked
-into iOS, iPadOS or Apple TV targets): client/kodi/src/keys.rs.
-Ported from Punktfunk (https://github.com/punktfunk/punktfunk, upstream
-https://git.unom.io/unom/punktfunk), clients/kodi/src/keys.rs and evdev_to_vk in
-crates/core/punktfunk-core/src/input.rs. Copyright (c) 2026 unom - Enrico Bühler, MIT OR
-Apache-2.0 (used under MIT; full text in third-party/licenses/punktfunk-LICENSE-MIT.txt).
-Changed by Rubylight, 2027-01-01: removed external crate dependencies and added explicit
-EVIOCGRAB release on Drop, disconnect, panic unwind/hook, and termination signal stop flag.
+third-party/licenses/punktfunk-LICENSE-MIT.txt and bundled inside script.nightjar zips under
+licenses/punktfunk-LICENSE-MIT.txt). Changed by Rubylight, 2027-01-02: native Kodi plugin
+flow, nightjar-core pairing helper, shared NIGHTJAR_CONFIG_DIR, guarded sysfs restore order,
+decoupled eventlircd restart, and LibreELEC companion library packaging.
 
 2027-01-02 — RamazanKara's Rubylight (formerly Butterpollo,
 https://github.com/RamazanKara/Rubylight) packages companion shared libraries for the
@@ -1867,4 +1859,4 @@ LibreELEC Kodi add-on (client/kodi/companion_libs.json, loaded only for Nightjar
 Kodi): libopus0 1.3.1-3 (Xiph.Org Foundation and contributors, BSD-3-Clause), libva2 2.17.0-1
 and libva-drm2 2.17.0-1 (Intel Corporation and libva contributors, MIT), from Debian 12
 (bookworm) with pinned SHA-256 checksums. Full license texts are bundled in
-client/kodi/addon/script.nightjar/licenses/{libopus0,libva2,libva-drm2}-copyright.txt.
+client/kodi/addon/script.nightjar/licenses/{libopus0,libva2}-copyright.txt.

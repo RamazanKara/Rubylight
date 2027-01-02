@@ -387,16 +387,14 @@ Rubylight 7.4's parity work ([design](../docs/designs/30-r71-parity.md)) ports o
 | Deterministic bitrate and pacing simulator | `crates/core/punktfunk-core/src/abr/sim/` | `rust/core/media-policy/src/abr_sim/` |
 | Post-loss recovery gate, client-acknowledged long-term references | `crates/core/punktfunk-core/src/reanchor.rs`, `crates/client/punktfunk-ffi/src/reanchor.rs`, `crates/host/pf-encode-core` | `client/protocol/policy/src/reanchor_gate.rs`, `rust/core/media-policy/src/ltr.rs` |
 | Reopening an AMD encoder before its unspent rate budget overflows (2026-12-28) | `crates/host/pf-encode-core/src/unspent.rs`, `crates/host/pf-encode-win/src/windows/amf.rs` | `rust/windows/graphics/src/amf/unspent.rs`, `amf.rs`, `amf/create.rs`, `amf/output.rs`, `amf/submit.rs` |
-| Standalone Kodi/CoreELEC Amlogic decoder (2027-01-01; never linked into Apple targets) | `crates/codec/pf-amcodec/src/{lib.rs,profile.rs,decoder.rs}`, `crates/codec/pf-v4l2dec/src/uapi.rs` | `client/kodi/src/amcodec/{mod.rs,profile.rs,decoder.rs}` |
-| Standalone Kodi/CoreELEC evdev input & `EVIOCGRAB` (2027-01-01; never linked into Apple targets) | `clients/kodi/src/keys.rs`, `crates/core/punktfunk-core/src/input.rs` (`evdev_to_vk`) | `client/kodi/src/keys.rs` |
+| Standalone Kodi/LibreELEC systemd handoff & zip bundler (2027-01-02; never linked into Apple targets) | `packaging/kodi/bundle.sh`, `packaging/kodi/script.punktfunk/{session.sh,default.py}` | `client/kodi/bundle.sh`, `client/kodi/addon/script.nightjar/{session.sh,default.py}` (MIT text bundled in `licenses/punktfunk-LICENSE-MIT.txt`) |
 
 ## Kodi / LibreELEC companion shared libraries
 
 The standalone `script.nightjar` add-on (`client/kodi/companion_libs.json`, fetched by `client/kodi/scripts/fetch_companion_libs.py` with pinned SHA-256 checksums and loaded only by Nightjar via `LD_LIBRARY_PATH`, never by Kodi) packages Debian 12 (bookworm) binaries for libraries absent from stock LibreELEC 12.2.1:
 
 - `libopus0` 1.3.1-3 (`libopus.so.0`, `aarch64` and `x86_64`) — Xiph.Org Foundation and contributors, BSD-3-Clause (`client/kodi/addon/script.nightjar/licenses/libopus0-copyright.txt`).
-- `libva2` 2.17.0-1 (`libva.so.2`, `aarch64`) — Intel Corporation and contributors, MIT (`client/kodi/addon/script.nightjar/licenses/libva2-copyright.txt`).
-- `libva-drm2` 2.17.0-1 (`libva-drm.so.2`, `aarch64`) — Intel Corporation and contributors, MIT (`client/kodi/addon/script.nightjar/licenses/libva-drm2-copyright.txt`).
+- `libva2` 2.17.0-1 (`libva.so.2`, `aarch64`) and `libva-drm2` 2.17.0-1 (`libva-drm.so.2`, `aarch64`) — Intel Corporation and contributors, MIT (`client/kodi/addon/script.nightjar/licenses/libva2-copyright.txt`, identical upstream copyright file for both packages).
 
 On `x86_64`, LibreELEC 12.2.1 already ships `libva.so.2` and `libva-drm.so.2` matching its video drivers, so the `x86_64` add-on folder ships only `libopus.so.0` to avoid shadowing system `libva`. All bundled libraries require at most `GLIBC_2.34` (LibreELEC 12.2.1 ships `glibc 2.38`) and have no `libstdc++` dependency.
 

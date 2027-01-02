@@ -399,6 +399,7 @@ impl Host {
     pub fn record_native_play_bind(&self, port: u16) {
         use std::sync::atomic::Ordering;
         if self.native_play_port.swap(port, Ordering::AcqRel) != port {
+            tracing::info!(port, "Native Play UDP listener bound");
             self.guest_net.notify_mapping_changed();
         }
     }

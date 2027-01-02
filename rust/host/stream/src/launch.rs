@@ -1282,10 +1282,16 @@ pub fn launch_back_half(
     drop(preparing);
     let mode = args.mode.as_ref().map_or("", String::as_str);
     let hdr = args.hdr == Some(true);
-    if launch.transport == Transport::WebRtc {
-        tracing::info!(client = %launch.client.name, app_id, role = ?role, mode, hdr, resume, "WebRTC session launched");
-    } else {
-        tracing::info!(client = %launch.client.name, app_id, role = ?role, mode, hdr, resume, "Moonlight session launched");
+    match launch.transport {
+        Transport::WebRtc => {
+            tracing::info!(client = %launch.client.name, app_id, role = ?role, mode, hdr, resume, "WebRTC session launched");
+        }
+        Transport::Native => {
+            tracing::info!(client = %launch.client.name, app_id, role = ?role, mode, hdr, resume, "Native session launched");
+        }
+        Transport::GameStream => {
+            tracing::info!(client = %launch.client.name, app_id, role = ?role, mode, hdr, resume, "Moonlight session launched");
+        }
     }
     log_parameters(&launch, resume, mode);
     if let Some(session) = &mut session {

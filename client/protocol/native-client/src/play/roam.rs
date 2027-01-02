@@ -1128,6 +1128,7 @@ async fn monitor_harness() -> MonitorHarness {
         input: Default::default(),
         roam: Default::default(),
         shared: OnceLock::new(),
+        clock_sync_seq: AtomicU32::new(1),
         rate_change: false,
         clipboard: false,
     });

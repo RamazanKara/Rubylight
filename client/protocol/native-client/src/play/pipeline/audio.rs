@@ -4,7 +4,7 @@ use super::*;
 use crate::media::Audio;
 use nightjar_engine::{audio::AudioOutput, session::audio::AudioPipeline};
 use rubylight_native::wire::datagram::CLOCK_ANSWER;
-use rubylight_protocol::capture_latency::CaptureClockReply;
+use rubylight_protocol::{capture_latency::CaptureClockReply, control::ClockSyncReply};
 
 pub(super) fn receive(
     live: Arc<Live>,
@@ -60,11 +60,12 @@ pub(super) fn receive(
                 // Recheck stopping, attachment and controller generations without resetting sound.
                 Ok(d) if d.size == 0 => continue,
                 Ok(mut d) if now.saturating_sub(d.at) <= 50_000 => {
-                    let opened = sockets
-                        .receive
-                        .lock()
-                        .unwrap()
-                        .open(&mut d.bytes[..d.size], d.at);
+                    let (opened, clock_sync_seq) = {
+                        let mut receive = sockets.receive.lock().unwrap();
+                        let opened = receive.open(&mut d.bytes[..d.size], d.at);
+                        let seq = receive.take_clock_sync_seq();
+                        (opened, seq)
+                    };
                     match opened {
                         Some((_, Part::Feedback(report)))
                             if Arc::ptr_eq(sockets, &live.current().sockets) =>
@@ -85,14 +86,27 @@ pub(super) fn receive(
                         {
                             let received = Instant::now();
                             let queued = Duration::from_micros(now_us().saturating_sub(d.at));
-                            shared.listener.control_event(ControlEvent::CaptureClock {
-                                reply: CaptureClockReply {
-                                    client_us: c.asked_us,
-                                    host_receive_us: c.received_us,
-                                    host_send_us: c.answered_us,
+                            let at = received.checked_sub(queued).unwrap_or(received);
+                            let event = match clock_sync_seq {
+                                Some(sequence) => ControlEvent::ClockSync {
+                                    reply: ClockSyncReply {
+                                        sequence,
+                                        client_us: c.asked_us,
+                                        host_receive_us: c.received_us,
+                                        host_send_us: c.answered_us,
+                                    },
+                                    received: at,
                                 },
-                                received: received.checked_sub(queued).unwrap_or(received),
-                            });
+                                None => ControlEvent::CaptureClock {
+                                    reply: CaptureClockReply {
+                                        client_us: c.asked_us,
+                                        host_receive_us: c.received_us,
+                                        host_send_us: c.answered_us,
+                                    },
+                                    received: at,
+                                },
+                            };
+                            shared.listener.control_event(event);
                         }
                         _ => {}
                     }

@@ -22,25 +22,10 @@ use windows::{
 // Audio driver INFs call this endpoint volume property PKEY_VolumeAPO_DefaultVol.
 // It has no constant in the SDK bindings. Match the exact pair, never the
 // entire property set. A callback alone cannot establish a live level change.
-const VOLUME_APO_DEFAULT: PROPERTYKEY = PROPERTYKEY {
+pub(in crate::audio_route) const VOLUME_APO_DEFAULT: PROPERTYKEY = PROPERTYKEY {
     fmtid: GUID::from_u128(0x9855c4cd_df8c_449c_a181_8191b68bd06c),
     pid: 0,
 };
-
-// Windows Audio Service lazily writes these two cached shared-mode engine mix-format
-// blobs (`WAVEFORMATEXTENSIBLE`) under `MMDevices\Audio\Render\*\Properties` on the
-// very first activation of a newly-installed endpoint. Real user format changes still
-// write `PKEY_AudioEngine_DeviceFormat` / `PKEY_AudioEngine_OEMFormat` and retire the check.
-const ENGINE_CACHED_MIX_FORMAT_PIDS: [PROPERTYKEY; 2] = [
-    PROPERTYKEY {
-        fmtid: GUID::from_u128(0x3d6e1656_2e50_4c4c_8d85_d0acae3c6c68),
-        pid: 2,
-    },
-    PROPERTYKEY {
-        fmtid: GUID::from_u128(0x3d6e1656_2e50_4c4c_8d85_d0acae3c6c68),
-        pid: 3,
-    },
-];
 
 // Every category stays latched, including a startup default-volume callback.
 const CATEGORIES: [(&str, &[PROPERTYKEY]); 6] = [
@@ -108,9 +93,7 @@ impl PlaybackProperties {
                 matches!(unsafe { endpoint_scope(pinned, id) }, Scope::Pinned)
             });
         match pinned {
-            true if *key == VOLUME_APO_DEFAULT || ENGINE_CACHED_MIX_FORMAT_PIDS.contains(key) => {
-                None
-            }
+            true if *key == VOLUME_APO_DEFAULT => None,
             true => Some(Retired::Speakers(key.fmtid.data1)),
             false => Some(Retired::Other),
         }
@@ -459,8 +442,17 @@ mod tests {
                 CONTAINER,
                 ADAPTER,
                 PKEY_AudioEngine_DeviceFormat,
+                PKEY_AudioEngine_OEMFormat,
                 PKEY_AudioEndpoint_GUID,
                 PROPERTYKEY::default(),
+                PROPERTYKEY {
+                    fmtid: GUID::from_u128(0x3d6e1656_2e50_4c4c_8d85_d0acae3c6c68),
+                    pid: 2,
+                },
+                PROPERTYKEY {
+                    fmtid: GUID::from_u128(0x3d6e1656_2e50_4c4c_8d85_d0acae3c6c68),
+                    pid: 3,
+                },
                 PROPERTYKEY {
                     pid: 1,
                     ..VOLUME_APO_DEFAULT
@@ -471,47 +463,6 @@ mod tests {
             }
         }
         assert!(active.bind("other").is_err());
-    }
-
-    #[test]
-    fn first_open_cached_mix_format_pids_do_not_retire_while_device_format_changes_still_do() {
-        let active = PlaybackProperties::default();
-        let id = w!("render");
-        let other = Some(Retired::Other);
-        let base_guid = GUID::from_u128(0x3d6e1656_2e50_4c4c_8d85_d0acae3c6c68);
-        // SAFETY: all test strings are static NUL-terminated UTF-16 literals or null.
-        unsafe {
-            // Before binding, even the cached mix format PIDs retire as Other.
-            for key in ENGINE_CACHED_MIX_FORMAT_PIDS {
-                assert_eq!(active.retires(id, &key), other);
-            }
-            active.bind("RENDER").unwrap();
-            // First activation of newly-installed speakers writes PID 2 and 3: check goes on.
-            for key in ENGINE_CACHED_MIX_FORMAT_PIDS {
-                assert_eq!(active.retires(id, &key), None);
-                for elsewhere in [PCWSTR::null(), w!("other"), w!("render2"), w!("")] {
-                    assert_eq!(active.retires(elsewhere, &key), other);
-                }
-            }
-            // Nothing wider in the same GUID is exempted (PID 0, 1, 4 still retire).
-            for pid in [0, 1, 4] {
-                let key = PROPERTYKEY {
-                    fmtid: base_guid,
-                    pid,
-                };
-                assert_eq!(
-                    active.retires(id, &key),
-                    Some(Retired::Speakers(base_guid.data1))
-                );
-            }
-            // A real device/OEM format change still stops the check.
-            for key in [PKEY_AudioEngine_DeviceFormat, PKEY_AudioEngine_OEMFormat] {
-                assert_eq!(
-                    active.retires(id, &key),
-                    Some(Retired::Speakers(key.fmtid.data1))
-                );
-            }
-        }
     }
 
     #[test]

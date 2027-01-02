@@ -18,9 +18,9 @@ use super::steam_driver::{
     CREATED_SPEAKERS_FILE, CreatedSteamSpeakers, INSTALL_DATE_GRACE_TICKS, STEAM_ENDPOINT_WAIT,
     SteamInf, SteamInstall, finalize_created_devnode, has_disabled_virtual_sink,
     install_settling_with, keep_steam_speakers_reason, multi_sz_utf16_bytes,
-    needs_steam_speakers_install_with, read_created_steam_speakers, steam_install_due,
-    steam_install_running, steam_speakers_with, steam_used_speakers_in_logs, switch_on_with,
-    wants_virtual_speakers,
+    needs_steam_speakers_install_with, prepare_workstation_speakers_with,
+    read_created_steam_speakers, steam_install_due, steam_install_running, steam_speakers_with,
+    steam_used_speakers_in_logs, switch_on_with, virtual_sink_to_prime, wants_virtual_speakers,
 };
 use super::*;
 use std::time::Duration;

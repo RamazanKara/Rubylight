@@ -13,6 +13,7 @@ pub(super) mod adapter;
 mod child;
 mod first_sound;
 mod properties;
+pub(super) use properties::VOLUME_APO_DEFAULT;
 mod readback;
 mod silence;
 mod volume;

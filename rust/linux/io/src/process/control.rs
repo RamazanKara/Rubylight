@@ -153,6 +153,9 @@ impl Process {
     pub fn detach_job(&self) -> Result<()> {
         Ok(())
     }
+    pub fn rearm_job(&self) -> Result<()> {
+        Ok(())
+    }
     pub fn terminate(&self) -> Result<()> {
         self.job.kill();
         let _ = signal(&self.handle, libc::SIGKILL);

@@ -260,6 +260,27 @@ impl Process {
         }
         Ok(())
     }
+    /// Re-arms `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` if an intentional Windows user switch
+    /// failed before disconnecting the console.
+    pub fn rearm_job(&self) -> Result<()> {
+        let limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
+            BasicLimitInformation: JOBOBJECT_BASIC_LIMIT_INFORMATION {
+                LimitFlags: JOB_OBJECT_LIMIT_BREAKAWAY_OK | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        // SAFETY: `self.job` is an owned job handle and `limits` is a live local matching its size.
+        unsafe {
+            SetInformationJobObject(
+                raw(&self.job),
+                JobObjectExtendedLimitInformation,
+                (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )?;
+        }
+        Ok(())
+    }
     pub fn terminate(&self) -> Result<()> {
         // SAFETY: `self.job` is an owned job handle that stays open while `self` lives.
         unsafe { TerminateJobObject(raw(&self.job), 0)? };

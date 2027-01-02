@@ -55,18 +55,21 @@ pub async fn trigger(
 ) -> Reply {
     let client = caller(&h, &c)?;
     expect_empty_body(request).await?;
-    let accepted = tokio::task::spawn_blocking(move || {
-        user_switch::trigger(&h, switch_caller(&h, &client))
-    })
-    .await
-    .map_err(|error| Failure::internal("switch Windows user", error))?
-    .map_err(|refusal| match refusal {
-        Refusal::Forbidden(msg) => Failure::new(ErrorCode::HostControlRequired, msg),
-        Refusal::Unavailable(msg) => Failure::new(ErrorCode::TemporarilyUnavailable, msg),
-        Refusal::Busy(msg) => Failure::new(ErrorCode::HostInUse, msg),
-    })?;
-    let expires_in_s = u32::try_from(accepted.until_uptime_s.saturating_sub(accepted.boot_uptime_s))
-        .unwrap_or(SWITCH_LIFE.as_secs() as u32);
+    let accepted =
+        tokio::task::spawn_blocking(move || user_switch::trigger(&h, switch_caller(&h, &client)))
+            .await
+            .map_err(|error| Failure::internal("switch Windows user", error))?
+            .map_err(|refusal| match refusal {
+                Refusal::Forbidden(msg) => Failure::new(ErrorCode::HostControlRequired, msg),
+                Refusal::Unavailable(msg) => Failure::new(ErrorCode::TemporarilyUnavailable, msg),
+                Refusal::Busy(msg) => Failure::new(ErrorCode::HostInUse, msg),
+            })?;
+    let expires_in_s = u32::try_from(
+        accepted
+            .until_uptime_s
+            .saturating_sub(accepted.boot_uptime_s),
+    )
+    .unwrap_or(SWITCH_LIFE.as_secs() as u32);
     Ok(json(
         StatusCode::ACCEPTED,
         &SwitchUserAccepted {
@@ -135,14 +138,20 @@ mod tests {
 
         // Without host_control: not advertised in capabilities, and POST returns 403.
         let caps = super::super::build_capabilities(&f.host, &plain).await;
-        assert!(!caps.features.iter().any(|feat| feat == feature::SWITCH_USER));
+        assert!(
+            !caps
+                .features
+                .iter()
+                .any(|feat| feat == feature::SWITCH_USER)
+        );
         let err = trigger(State(f.host.clone()), Extension(conn.clone()), empty_post())
             .await
             .unwrap_err();
         assert_eq!(err.0.code, ErrorCode::HostControlRequired);
         assert_eq!(backend.disconnects.load(Ordering::Acquire), 0);
 
-        // Grant host_control + LAUNCH: advertised in capabilities, GET available=true, POST 202.
+        // Grant host_control + LAUNCH: capability stays unadvertised until VM verification
+        // completes, while GET available=true and POST returns 202.
         {
             let mut paired = f.host.paired.write().unwrap();
             paired.clients[0].perm |= LAUNCH;
@@ -152,7 +161,12 @@ mod tests {
         }
         let admin = f.host.paired.read().unwrap().clients[0].clone();
         let caps = super::super::build_capabilities(&f.host, &admin).await;
-        assert!(caps.features.iter().any(|feat| feat == feature::SWITCH_USER));
+        assert!(
+            !caps
+                .features
+                .iter()
+                .any(|feat| feat == feature::SWITCH_USER)
+        );
 
         let resp = read(State(f.host.clone()), Extension(conn.clone()))
             .await
@@ -201,6 +215,11 @@ mod tests {
             disconnects: AtomicUsize::new(0),
         }));
         let caps = super::super::build_capabilities(&f.host, &admin).await;
-        assert!(!caps.features.iter().any(|feat| feat == feature::SWITCH_USER));
+        assert!(
+            !caps
+                .features
+                .iter()
+                .any(|feat| feat == feature::SWITCH_USER)
+        );
     }
 }

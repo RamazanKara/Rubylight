@@ -615,15 +615,8 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
             (client.allows(LAUNCH) && native::host_control(client))
                 .then_some(feature::TARGETED_QUIT),
         )
-        // Switch user needs the same right as quitting games + host control, never a guest,
-        // and only when Windows Fast User Switching is available.
-        .chain(
-            (client.allows(LAUNCH)
-                && native::host_control(client)
-                && !guest(h, client)
-                && h.user_switch.unavailable().is_none())
-            .then_some(feature::SWITCH_USER),
-        )
+        // `feature::SWITCH_USER` stays unadvertised until the two-account Windows VM
+        // verification passes and the UI sheet is approved.
         // The couch menu, for a device that may see its sessions.
         .chain(
             (couch_menu && (client.allows(VIEW) || client.allows(LAUNCH)))

@@ -841,7 +841,9 @@ pub async fn maintain(
                         return;
                     }
                     h.reap_paused_display();
-                    if let Some(reason) = application_finished(&h) {
+                    if !h.user_switch.is_switching()
+                        && let Some(reason) = application_finished(&h)
+                    {
                         let canceled = h.sessions.lock().unwrap().stop_host_streams();
                         drop(canceled);
                         h.stop_app(reason);
@@ -1050,10 +1052,7 @@ pub async fn maintain(
             h.pending_session_recovery
                 .load(Ordering::Acquire)
                 .then_some(session_recovery_at),
-            h.session_return
-                .note
-                .has_switch_file()
-                .then_some(owner_at),
+            h.session_return.note.has_switch_file().then_some(owner_at),
             display_recovery.due(butterpollo_win_display::display_recovery::has_pending()),
         ];
         let at = idle_until(Instant::now(), timers.into_iter().flatten());

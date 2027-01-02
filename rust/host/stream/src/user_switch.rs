@@ -169,17 +169,18 @@ impl UserSwitch {
     }
 }
 
-/// Whether `caller_device` currently holds an active stream on this host.
+/// Whether `caller_device` currently holds an active video stream (`Role::Stream`) on this host.
 fn caller_is_streaming(h: &Shared, caller_device: Option<&str>) -> bool {
     let Some(caller) = caller_device else {
         return false;
     };
     let caller = device_uuid(caller);
     let sessions = h.sessions.lock().unwrap();
-    sessions
-        .active
-        .values()
-        .any(|s| !s.stopping() && device_uuid(&s.launch.client.uuid) == caller)
+    sessions.active.values().any(|s| {
+        !s.stopping()
+            && s.launch.role == butterpollo_session::session::Role::Stream
+            && device_uuid(&s.launch.client.uuid) == caller
+    })
 }
 
 /// Checks whether Switch user is currently allowed for `caller`. Does not take
@@ -254,9 +255,7 @@ pub fn check(h: &Shared, caller: Caller<'_>) -> std::result::Result<(), Refusal>
         match h.user_switch.cached_desk_idle() {
             Some(idle) if idle >= DESK_IDLE_GRACE_SECS => {}
             _ => {
-                return Err(Refusal::Busy(
-                    "Someone is using this PC right now.".into(),
-                ));
+                return Err(Refusal::Busy("Someone is using this PC right now.".into()));
             }
         }
     }
@@ -271,7 +270,9 @@ pub fn check(h: &Shared, caller: Caller<'_>) -> std::result::Result<(), Refusal>
 /// to Windows' sign-in screen.
 pub fn trigger(h: &Shared, caller: Caller<'_>) -> std::result::Result<IntentionalSwitch, Refusal> {
     let _gate = h.launch_transition.try_lock().map_err(|_| {
-        Refusal::Busy("Another session change is already in progress. Try again in a moment.".into())
+        Refusal::Busy(
+            "Another session change is already in progress. Try again in a moment.".into(),
+        )
     })?;
     check(h, caller)?;
     let backend = h.user_switch.backend();
@@ -315,16 +316,40 @@ pub fn trigger(h: &Shared, caller: Caller<'_>) -> std::result::Result<Intentiona
     h.with_session(|machine, _, now| machine.reset(now));
     h.session_flush();
 
+    // Prepare the running app BEFORE asking Windows to disconnect (still under `_gate`):
+    // record live PIDs, clear `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, and flush the
+    // `game_settings` journal so even an immediate/early service kill leaves the game alive.
+    if let Some(app) = h.current_app.lock().unwrap().as_mut() {
+        app.prepare_detach_for_user_switch();
+    }
+
     h.user_switch.mark_switching(true);
     if let Err(error) = backend.disconnect_to_signin() {
         h.user_switch.mark_switching(false);
+        butterpollo_session::session::clear_session_switch();
         h.session_return.note.clear_switch();
+        if let Some(app) = h.current_app.lock().unwrap().as_ref() {
+            app.rearm_job_after_failed_switch();
+        }
         return Err(Refusal::Unavailable(format!(
-            "Windows did not open the sign-in screen: {error:#}"
+            "Windows refused to open the sign-in screen ({error:#}). Your stream ended and monitors and sound are back on the PC; open apps stayed running."
         )));
     }
+    // Release `current_app` immediately (still under `_gate`) so close-on-disconnect
+    // (`terminate_on_pause` + `close_delay = 0`) or housekeeping cannot stop the game before
+    // `ApolloService` shuts this host down.
+    if let Some(mut app) = h.current_app.lock().unwrap().take() {
+        app.detach_for_user_switch();
+        drop(app);
+    }
+    h.notes.end_launch();
+    h.curtain.end_app();
     tracing::info!(
-        initiator = if initiator.is_empty() { "console" } else { "device" },
+        initiator = if initiator.is_empty() {
+            "console"
+        } else {
+            "device"
+        },
         expires_in_s = SWITCH_LIFE.as_secs(),
         "intentional Windows user switch requested"
     );
@@ -471,6 +496,53 @@ mod tests {
             Err(Refusal::Busy(m)) if m.contains("already in progress")
         ));
         f.host.session_return.note.clear_switch();
+
+        // Non-Stream roles (InputOnly / RemoteMonitor) do NOT skip the desk-idle guard.
+        f.host.user_switch.use_backend(Arc::new(FakeBackend {
+            desk_idle: Some(5),
+            ..FakeBackend::raw()
+        }));
+        for role in [Role::InputOnly, Role::RemoteMonitor] {
+            let mut tv = f.client(u32::MAX);
+            tv.uuid = "tv".into();
+            let _non_stream = f.session(tv, role);
+            assert!(
+                matches!(
+                    check(&f.host, device_caller("tv")),
+                    Err(Refusal::Busy(m)) if m.contains("using this PC")
+                ),
+                "{role:?} must not skip desk-idle guard"
+            );
+            f.host.sessions.lock().unwrap().active.clear();
+        }
+    }
+
+    #[test]
+    fn failed_disconnect_clears_session_switching_keeps_app_and_explains_state() {
+        let f = Fixture::new();
+        let backend = Arc::new(FakeBackend {
+            fail_disconnect: true,
+            ..FakeBackend::raw()
+        });
+        f.host.user_switch.use_backend(backend.clone());
+        let app: butterpollo_session::state::App =
+            serde_json::from_value(json!({"name": "StillOpen"})).unwrap();
+        *f.host.current_app.lock().unwrap() =
+            Some(crate::process::RunningApp::with_environment(&app, Default::default()).unwrap());
+
+        let err = trigger(&f.host, device_caller("tv")).unwrap_err();
+        let Refusal::Unavailable(msg) = err else {
+            panic!("expected Unavailable, got {err:?}");
+        };
+        assert!(msg.contains("stream ended"), "{msg}");
+        assert!(msg.contains("monitors and sound are back"), "{msg}");
+        assert!(!butterpollo_session::session::session_switching());
+        assert!(!f.host.user_switch.is_switching());
+        assert!(!f.host.session_return.note.has_switch_file());
+        assert!(
+            f.host.current_app.lock().unwrap().is_some(),
+            "running app stays intact on failed disconnect"
+        );
     }
 
     #[test]
@@ -494,6 +566,7 @@ mod tests {
         let mut app: butterpollo_session::state::App = serde_json::from_value(json!({
             "name": "KeepAliveGame",
             "uuid": "keep-alive-1",
+            "terminate-on-pause": true,
             "game-settings-files": ["%GameDir%\\settings.ini"]
         }))
         .unwrap();
@@ -509,16 +582,10 @@ mod tests {
         args.insert("clientUuid".into(), "tv".into());
         args.insert("clientName".into(), "TV".into());
 
-        let swap = crate::game_settings::launching_for(
-            &f.host,
-            &app,
-            &args,
-            &env,
-            Some(USER_A),
-            true,
-        )
-        .unwrap()
-        .unwrap();
+        let swap =
+            crate::game_settings::launching_for(&f.host, &app, &args, &env, Some(USER_A), true)
+                .unwrap()
+                .unwrap();
         std::fs::write(&settings_file, "tv-swapped").unwrap();
 
         let mut running = crate::process::RunningApp::with_environment(&app, env).unwrap();
@@ -533,7 +600,22 @@ mod tests {
         assert_eq!(sw.initiator, "tv");
         assert!(tv_stream.stopping());
         assert_eq!(backend.disconnects.load(Ordering::Acquire), 1);
-        assert!(!f.host.directory.join(crate::session_control::JOURNAL).exists());
+        assert!(
+            !f.host
+                .directory
+                .join(crate::session_control::JOURNAL)
+                .exists()
+        );
+        // `current_app` is ALREADY detached and released inside `trigger`, so close-on-disconnect
+        // (`terminate_on_pause` + `close_delay = 0`) cannot kill the game before shutdown.
+        assert!(
+            f.host.current_app.lock().unwrap().is_none(),
+            "current_app must be detached before trigger releases launch_transition"
+        );
+        assert!(
+            !undo_marker.exists(),
+            "detaching inside trigger must not run undo commands"
+        );
 
         // Now run the REAL host shutdown app path (`server.rs` calls `stop_app_for_shutdown`).
         f.host

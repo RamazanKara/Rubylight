@@ -120,8 +120,10 @@ impl IntentionalSwitch {
     pub fn rebooted_at(&self, uptime_s: u64) -> bool {
         uptime_s < self.boot_uptime_s
     }
+    /// Only the requesting device may stream Winlogon; a console-initiated switch
+    /// (`initiator.is_empty()`) opens Winlogon to NO remote device.
     pub fn allows_device(&self, device: &str) -> bool {
-        self.initiator.is_empty() || self.initiator == device
+        !self.initiator.is_empty() && self.initiator == device
     }
     pub fn remaining_secs(&self, uptime_s: u64) -> u64 {
         self.until_uptime_s.saturating_sub(uptime_s)
@@ -345,7 +347,7 @@ mod tests {
 
     #[test]
     fn an_intentional_switch_clears_stale_returns_reserves_initiator_and_expires_after_five_minutes()
-    {
+     {
         let directory = tempfile::tempdir().unwrap();
         let note = Note::new(directory.path());
         note.leave_at("old-device", Some("S-1-5-21-1"), 1000)
@@ -362,6 +364,14 @@ mod tests {
         );
         assert!(sw.allows_device("tv"));
         assert!(!sw.allows_device("old-device"));
+        // A switch started from the PC's console (empty initiator) allows NO remote device.
+        let console_sw = IntentionalSwitch {
+            initiator: String::new(),
+            boot_uptime_s: 1010,
+            until_uptime_s: 1310,
+        };
+        assert!(!console_sw.allows_device("tv"));
+        assert!(!console_sw.allows_device(""));
         assert_eq!(note.active_switch_at(1010), Some(sw.clone()));
         assert_eq!(note.active_switch_at(1309), Some(sw.clone()));
         assert_eq!(note.take_ended_switch_at(1309), None);

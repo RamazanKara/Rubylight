@@ -204,6 +204,12 @@ pub fn note_session_switch() {
     SESSION_SWITCHING.store(true, Ordering::Release);
 }
 
+/// Clears [`SESSION_SWITCHING`] if an intentional Switch user failed before Windows moved
+/// the console away, so later normal disconnects are not reported as session switches.
+pub fn clear_session_switch() {
+    SESSION_SWITCHING.store(false, Ordering::Release);
+}
+
 /// Whether [`note_session_switch`] was called.
 pub fn session_switching() -> bool {
     SESSION_SWITCHING.load(Ordering::Acquire)

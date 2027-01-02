@@ -285,6 +285,11 @@ impl Swap {
     pub fn released(&mut self) {
         self.finished = true;
     }
+    /// Flushes any newly recorded game PIDs for this swap into `game-settings/journal.json`
+    /// without detaching or finishing the swap yet.
+    pub fn flush_pending(&self) {
+        flush(Some(&self.id));
+    }
     /// Detaches this swap for an intentional Windows user switch: flushes all recorded game
     /// PIDs to `game-settings/journal.json` (under the user's SID) and prevents `Drop` from
     /// restoring files under the still-running game. When the user signs back in, `adopt` and

@@ -7,6 +7,10 @@ license.workspace = true
 rust-version.workspace = true
 publish = false
 
+[features]
+# Opt-in build switch for native-first-run testing only; never enabled by default or in releases.
+native-connection = ["nightjar-core/native-connection", "rubylight-protocol/native-test-enable"]
+
 [lib]
 name = "nightjar_core"
 # cdylib for the app; rlib so the unit tests link on the host.

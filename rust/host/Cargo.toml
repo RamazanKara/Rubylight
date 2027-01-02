@@ -5,6 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+# Opt-in build switch for native-first-run testing only; never enabled by default or in releases.
+native-test-enable = ["butterpollo-native/native-test-enable"]
+
 [dependencies]
 anyhow.workspace = true
 serde_json.workspace = true

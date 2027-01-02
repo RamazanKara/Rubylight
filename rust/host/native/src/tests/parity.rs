@@ -293,20 +293,69 @@ async fn hub_conditions_and_the_conflicting_revision_round_trip() {
     ));
     let (h, client) = setup_with(&f, routes);
     let addr = h.endpoint.local_addr().unwrap();
-    let (c, _urgent, _) = connect(addr, &client).await;
-    for target in [
-        "/api/native/v1/hub/snapshot".into(),
-        format!("/api/native/v1/hub/covers/{app}"),
-    ] {
-        let get = request("GET", &target, vec![], 0);
-        let first = c.request(&get, 1 << 20).await.unwrap();
-        assert_eq!(first.status, 200, "{target}");
-        assert!(!first.body.is_empty());
-        let cached = conditional(get, "if-none-match", &header(&first, "etag"));
-        let same = c.request(&cached, 1 << 20).await.unwrap();
-        assert_eq!(same.status, 304, "{target}");
-        assert!(same.body.is_empty());
+    let (c, _urgent, hello) = connect(addr, &client).await;
+    let snapshot = request("GET", "/api/native/v1/hub/snapshot", vec![], 0);
+    let first = c.request(&snapshot, 1 << 20).await.unwrap();
+    assert_eq!(first.status, 200);
+    assert!(!first.body.is_empty());
+    let cached = conditional(snapshot, "if-none-match", &header(&first, "etag"));
+    let same = c.request(&cached, 1 << 20).await.unwrap();
+    assert_eq!(same.status, 304);
+    assert!(same.body.is_empty());
+
+    // Covers now travel on the bulk FILE stream rather than ordinary ROUTE.
+    let cover_target = format!("/api/native/v1/hub/covers/{app}");
+    assert!(
+        c.request(&request("GET", &cover_target, vec![], 0), 1 << 20)
+            .await
+            .is_err()
+    );
+    let bulk_conn =
+        Connection::new(client.connect(addr, "localhost").unwrap().await.unwrap()).unwrap();
+    let _bulk_urgent = bulk_conn.bind_bulk(&c, hello.run).await.unwrap();
+    let mut cover = bulk_conn
+        .file(&RouteRequest {
+            verb: "GET".into(),
+            target: cover_target.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let rubylight_native::file::Response::Answer(status, answer) = cover.response().await.unwrap()
+    else {
+        panic!("expected cover answer");
+    };
+    assert_eq!(status, 200);
+    let etag = answer
+        .headers
+        .into_iter()
+        .find(|(key, _)| *key == "etag")
+        .unwrap()
+        .1;
+    let mut buf = [0u8; 4096];
+    let mut total = 0usize;
+    while let Some(n) = cover.read(&mut buf).await.unwrap() {
+        total += n;
     }
+    assert!(total > 0);
+    let mut cached_cover = bulk_conn
+        .file(&RouteRequest {
+            verb: "GET".into(),
+            target: cover_target,
+            headers: vec![("if-none-match".into(), etag)],
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let rubylight_native::file::Response::Answer(status, _) =
+        cached_cover.response().await.unwrap()
+    else {
+        panic!("expected 304 cover answer");
+    };
+    assert_eq!(status, 304);
+    assert!(cached_cover.read(&mut buf).await.unwrap().is_none());
+    drop(_bulk_urgent);
+    drop(bulk_conn);
     let save = |name: &str, revision: u64, operation: u64| {
         conditional(
             request(

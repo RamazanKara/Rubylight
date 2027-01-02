@@ -12,9 +12,9 @@ pub fn show_error(error: &str) {
     }
 }
 
-fn answers(port: u16) -> bool {
+fn answers(port: u16, bind: Option<std::net::IpAddr>) -> bool {
     TcpStream::connect_timeout(
-        &SocketAddr::from(([127, 0, 0, 1], port)),
+        &SocketAddr::new(bind.unwrap_or(std::net::IpAddr::from([127, 0, 0, 1])), port),
         Duration::from_millis(300),
     )
     .is_ok()
@@ -22,11 +22,13 @@ fn answers(port: u16) -> bool {
 
 pub fn run() -> Result<()> {
     let config = butterpollo_session::paths::portable_profile()?;
-    let port = butterpollo_config::config::Config::load(&config.join("sunshine.conf"))
-        .and_then(|c| c.port())
-        .unwrap_or(47989);
+    let loaded = butterpollo_config::config::Config::load(&config.join("sunshine.conf")).ok();
+    let port = loaded.as_ref().and_then(|c| c.port().ok()).unwrap_or(47989);
+    let bind = loaded
+        .as_ref()
+        .and_then(|c| butterpollo_config::config::parse_console_bind(c.get("bind_address", "")));
     let console = port.checked_add(1).context("invalid console port")?;
-    if !answers(console) {
+    if !answers(console, bind) {
         let program = std::env::current_exe()?.with_file_name("butterpollo");
         crate::process::Process::spawn_detached(
             &program,
@@ -35,7 +37,7 @@ pub fn run() -> Result<()> {
         )
         .context("start butterpollo")?;
         let end = Instant::now() + Duration::from_secs(20);
-        while !answers(console) {
+        while !answers(console, bind) {
             anyhow::ensure!(
                 Instant::now() < end,
                 "the host did not answer on port {console}; see its log in {}",
@@ -44,5 +46,5 @@ pub fn run() -> Result<()> {
             std::thread::sleep(Duration::from_millis(100));
         }
     }
-    crate::tray::open_web(console)
+    crate::tray::open_web(console, bind)
 }

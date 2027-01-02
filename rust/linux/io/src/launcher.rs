@@ -22,9 +22,9 @@ pub fn show_error(error: &str) {
     }
 }
 
-fn answers(port: u16) -> bool {
+fn answers(port: u16, bind: Option<std::net::IpAddr>) -> bool {
     TcpStream::connect_timeout(
-        &SocketAddr::from(([127, 0, 0, 1], port)),
+        &SocketAddr::new(bind.unwrap_or(std::net::IpAddr::from([127, 0, 0, 1])), port),
         Duration::from_millis(300),
     )
     .is_ok()
@@ -33,7 +33,7 @@ fn answers(port: u16) -> bool {
 fn check_available(ports: &butterpollo_config::config::Ports) -> Result<()> {
     for busy in [ports.web, ports.https, ports.http, ports.rtsp] {
         anyhow::ensure!(
-            !answers(busy),
+            !answers(busy, None),
             "TCP port {busy} is already in use. Run ss -ltnp 'sport = :{busy}', stop the other host, then run rubylight-start."
         );
     }
@@ -97,9 +97,11 @@ fn start_service(first: bool) -> bool {
 
 pub fn run() -> Result<()> {
     let config = butterpollo_session::paths::portable_profile()?;
-    let mut port = butterpollo_config::config::Config::load(&config.join("sunshine.conf"))
-        .and_then(|c| c.port())
-        .unwrap_or(47989);
+    let loaded = butterpollo_config::config::Config::load(&config.join("sunshine.conf")).ok();
+    let mut port = loaded.as_ref().and_then(|c| c.port().ok()).unwrap_or(47989);
+    let bind = loaded
+        .as_ref()
+        .and_then(|c| butterpollo_config::config::parse_console_bind(c.get("bind_address", "")));
     let first = !config.exists();
     let mut notice = BROWSER_WARNS.to_owned();
     // On first use a listener cannot be ours. Opening another host's setup
@@ -112,12 +114,13 @@ pub fn run() -> Result<()> {
             .with_context(|| format!("could not write to {}", config.display()))?;
         port = beside;
         notice = format!(
-            "Another streaming host runs on this PC, so Rubylight uses its own ports. Its console is https://localhost:{}/. {BROWSER_WARNS}",
+            "Another streaming host runs on this PC, so Rubylight uses its own ports. Its console is https://{}:{}/. {BROWSER_WARNS}",
+            butterpollo_config::config::console_host(bind),
             port + 1
         );
     }
     let console = port.checked_add(1).context("invalid console port")?;
-    if first || !answers(console) {
+    if first || !answers(console, bind) {
         let program = std::env::current_exe()?.with_file_name("butterpollo");
         // A portable copy with its own profile must never start the installed service.
         let unit = crate::service::is_installed_host(&config) && start_service(first);
@@ -132,7 +135,7 @@ pub fn run() -> Result<()> {
             )?;
         }
         let end = Instant::now() + Duration::from_secs(20);
-        while !answers(console) {
+        while !answers(console, bind) {
             if Instant::now() >= end {
                 if unit {
                     anyhow::bail!(
@@ -151,8 +154,11 @@ pub fn run() -> Result<()> {
         use std::io::Write;
         let _ = writeln!(std::io::stdout(), "{notice}");
     }
-    crate::tray::open_web(console).with_context(|| {
-        format!("Rubylight is running. Open https://localhost:{console}/ in a browser on this PC")
+    crate::tray::open_web(console, bind).with_context(|| {
+        format!(
+            "Rubylight is running. Open {} in a browser on this PC",
+            butterpollo_config::config::console_url(bind, console, crate::tray::PAGE_HOME)
+        )
     })
 }
 

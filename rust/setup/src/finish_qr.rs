@@ -105,6 +105,7 @@ pub fn show_if_interactive(
     quiet: bool,
     started: bool,
     not_ready: Option<&str>,
+    console_host: &str,
     web_port: u16,
     summary: &str,
 ) {
@@ -131,7 +132,7 @@ pub fn show_if_interactive(
         true,
         Some(OPEN_CONSOLE),
     ) {
-        crate::open(&format!("https://localhost:{web_port}"));
+        crate::open(&format!("https://{console_host}:{web_port}"));
     }
 }
 

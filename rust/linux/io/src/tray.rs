@@ -536,15 +536,15 @@ pub const PAGE_HOME: &str = "/";
 /// The console's Settings page at Updates: what a check found, and installing it.
 pub const PAGE_UPDATES: &str = "/settings/pc#updates";
 
-fn console_url(port: u16, page: &str) -> String {
-    format!("https://localhost:{port}{page}")
+fn console_url(port: u16, page: &str, bind: Option<std::net::IpAddr>) -> String {
+    butterpollo_config::config::console_url(bind, port, page)
 }
-pub fn open_web(port: u16) -> Result<()> {
-    open_web_page(port, PAGE_HOME)
+pub fn open_web(port: u16, bind: Option<std::net::IpAddr>) -> Result<()> {
+    open_web_page(port, PAGE_HOME, bind)
 }
 /// Open a page of the console in the signed-in user's browser. `page` is one of the `PAGE_`
 /// paths.
-pub fn open_web_page(port: u16, page: &str) -> Result<()> {
+pub fn open_web_page(port: u16, page: &str, bind: Option<std::net::IpAddr>) -> Result<()> {
     let pages = [
         PAGE_HOME,
         PAGE_ENTER_PIN,
@@ -559,7 +559,7 @@ pub fn open_web_page(port: u16, page: &str) -> Result<()> {
         .context("xdg-open is needed to open the web interface")?;
     crate::process::Process::spawn_detached(
         &program,
-        &[console_url(port, page).into()],
+        &[console_url(port, page, bind).into()],
         crate::process::Target::User { elevated: false },
     )
 }
@@ -567,6 +567,26 @@ pub fn open_web_page(port: u16, page: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn console_url_uses_configured_bind_address() {
+        assert_eq!(
+            console_url(47990, PAGE_HOME, None),
+            "https://localhost:47990/"
+        );
+        assert_eq!(
+            console_url(47990, PAGE_PAIR_QR, Some("192.168.1.5".parse().unwrap())),
+            "https://192.168.1.5:47990/devices?pair=qr"
+        );
+        assert_eq!(
+            console_url(47990, PAGE_HOME, Some("fd00::5".parse().unwrap())),
+            "https://[fd00::5]:47990/"
+        );
+        assert_eq!(
+            console_url(47990, PAGE_HOME, Some("::".parse().unwrap())),
+            "https://localhost:47990/"
+        );
+    }
 
     #[test]
     fn menu_ids_name_the_lines_shown() {

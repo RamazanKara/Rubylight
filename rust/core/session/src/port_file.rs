@@ -3,12 +3,21 @@
 use crate::private_files::PORT_FILE as FILE;
 use anyhow::{Result, ensure};
 use butterpollo_config::config::{Config, Ports};
-use std::path::Path;
+use std::{
+    net::{IpAddr, Ipv4Addr},
+    path::Path,
+};
 
-/// Says which ports the installed host of `profile` uses, each time it starts. In the profile,
-/// which users may read; spelled as in the settings, `port = 47989`.
-pub fn write(profile: &Path, ports: &Ports) -> Result<()> {
-    let text = format!("port = {}\n", ports.http);
+/// Says which ports and optional fixed listen address the installed host of `profile` uses, each
+/// time it starts. In the profile, which users may read; spelled as in the settings, `port = 47989`
+/// and (when bound to a specific non-`127.0.0.1` IP) `bind_address = 192.168.1.5`.
+pub fn write(profile: &Path, ports: &Ports, bind: Option<IpAddr>) -> Result<()> {
+    let mut text = format!("port = {}\n", ports.http);
+    if let Some(ip) =
+        bind.filter(|ip| !ip.is_unspecified() && *ip != IpAddr::V4(Ipv4Addr::LOCALHOST))
+    {
+        text.push_str(&format!("bind_address = {ip}\n"));
+    }
     crate::state::atomic_write(&profile.join(FILE), text.as_bytes())
 }
 
@@ -45,7 +54,12 @@ mod tests {
         std::fs::write(&settings, "port = 48123\nsunshine_name = Den\n").unwrap();
         assert_eq!(base(&read(profile).unwrap()), 48123);
 
-        write(profile, &Config::load(&settings).unwrap().ports().unwrap()).unwrap();
+        write(
+            profile,
+            &Config::load(&settings).unwrap().ports().unwrap(),
+            None,
+        )
+        .unwrap();
         assert_eq!(
             std::fs::read_to_string(profile.join(FILE)).unwrap(),
             "port = 48123\n"
@@ -53,13 +67,42 @@ mod tests {
         // What the host uses counts, until it starts with another port.
         std::fs::write(&settings, "port = 48323\n").unwrap();
         assert_eq!(base(&read(profile).unwrap()), 48123);
+        // An older port file without bind_address still reads cleanly as localhost.
+        assert_eq!(read(profile).unwrap().get("bind_address", ""), "");
         for damaged in ["", "port = \n", "port = 48\u{fffd}23\n", "port = 0\n"] {
             std::fs::write(profile.join(FILE), damaged).unwrap();
             assert!(read(profile).is_err(), "{damaged:?}");
         }
-        write(profile, &Ports::from_base(48323)).unwrap();
+        write(profile, &Ports::from_base(48323), None).unwrap();
         std::fs::remove_file(&settings).unwrap();
         assert_eq!(base(&read(profile).unwrap()), 48323);
         assert!(!crate::private_files::is_private(&profile.join(FILE)));
+        // Unspecified and 127.0.0.1 are omitted; a fixed IP is saved and read back.
+        for local in ["0.0.0.0", "::", "127.0.0.1"] {
+            write(
+                profile,
+                &Ports::from_base(48323),
+                Some(local.parse().unwrap()),
+            )
+            .unwrap();
+            assert_eq!(
+                std::fs::read_to_string(profile.join(FILE)).unwrap(),
+                "port = 48323\n",
+                "{local}"
+            );
+        }
+        let lan: IpAddr = "192.168.1.5".parse().unwrap();
+        write(profile, &Ports::from_base(48323), Some(lan)).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(profile.join(FILE)).unwrap(),
+            "port = 48323\nbind_address = 192.168.1.5\n"
+        );
+        assert_eq!(
+            read(profile).unwrap().get("bind_address", ""),
+            "192.168.1.5"
+        );
+        let v6: IpAddr = "fd00::5".parse().unwrap();
+        write(profile, &Ports::from_base(48323), Some(v6)).unwrap();
+        assert_eq!(read(profile).unwrap().get("bind_address", ""), "fd00::5");
     }
 }

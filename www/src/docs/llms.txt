@@ -30,7 +30,7 @@ What to know before you answer a question about them:
 - **Coming from Sunshine, Apollo or Vibepollo.** Setup can replace them and take over settings, apps, covers and paired devices. It can also install Rubylight next to them; then nothing is taken over and you pair again.
 - **Away from home.** Tailscale or another VPN is the recommended way, for Nightjar and Moonlight. Without a VPN there is Play over the internet: off by default on the PC, only with Nightjar, and Nightjar has to have been opened at home once. With it turned on, Tailscale and ZeroTier also run inside Rubylight and Nightjar themselves, without a separate VPN app: join the same network under Private networks in both. This is a second way for when the direct one is blocked; a relay of the provider can add delay. Over the built-in Tailscale a PC can be added and paired by its name or address, without a first visit at home. Both apps can join up to eight networks in total, several ZeroTier networks among them. TCP port 47990 is the PC's settings page and must never be forwarded to the internet.
 - **In a browser.** Off by default. Once the WebRTC server is turned on in Rubylight's settings, a browser on the home network or over Tailscale plays at `https://<address of the PC>:47991/play`. It shows a certificate warning, because the page comes straight from the PC. Up to four friends can watch or play along there by link.
-- **Working on the PC while somebody else uses it.** Work runs programs you approved in a Windows session of their own. It needs Windows Pro, Education or Enterprise and the installed version of Rubylight. On Linux, Work is one private desktop without internet access, with one device in control at a time. It isn't available on SteamOS.
+- **Working on the PC while somebody else uses it.** The second desktop runs programs you approved in a Windows session of their own. It needs Windows Pro, Education or Enterprise and the installed version of Rubylight. On Linux, it is one private desktop without internet access, with one device in control at a time. It isn't available on SteamOS.
 - **AI assistants.** Rubylight itself contacts no AI service. An assistant can read a stream's measurements, or see and control the PC, through the MCP server that comes with it. Both are off by default, and by default a person has to allow each access.
 - **Names.** Rubylight was called Butterpollo until October 2026. The program file `butterpollo.exe`, the folder `%ProgramData%\Butterpollo` and the variables that start with `BUTTERPOLLO_` keep that name. Nightjar was called Butterpollo and then Rubylight Android; its Android package is still `com.butterpollo.client`.
 - **Origin and license.** Rubylight began as a fork of Vibepollo. Thanks to Nonary for Vibepollo, ClassicOldSong for Apollo, and LizardByte and the Sunshine contributors. Nightjar is a fork of Moonlight Android by Cameron Gutman, Diego Waxemberg, Aaron Neyer, Andrew Hennessy and contributors. Both are independent projects by RamazanKara under GPL-3.0. If you reuse the code: Keep the copyright and license notices and credit RamazanKara as the original author, as the GPL-3.0 requires for notices and modifications.
@@ -58,7 +58,7 @@ Every guide is there as plain Markdown, too: take its address and put `.md` in p
 - [All guides](https://rubylight.de/docs/): sorted by what you want to do
 - [Stream from a Mac](https://rubylight.de/docs/macos/): installation, permissions, updates, displays and controllers
 - [Install on Linux](https://rubylight.de/docs/linux-install/): the line for the terminal, packages, updates and removing it
-- [Stream from Linux](https://rubylight.de/docs/linux/): desktops, Gamescope, SteamOS' Game Mode, Work, picture, input and sound
+- [Stream from Linux](https://rubylight.de/docs/linux/): desktops, Gamescope, SteamOS' Game Mode, second desktop, picture, input and sound
 - [Install and first stream](https://rubylight.de/docs/getting-started/): requirements, setup, pairing, coming from another program, install commands and updates
 - [Games, devices and sharing](https://rubylight.de/docs/everyday-use/): the settings page, the game list, what each device may do, sleep and wake
 - [Problems and fixes](https://rubylight.de/docs/troubleshooting/): symptoms with their cause and fix
@@ -68,7 +68,7 @@ Every guide is there as plain Markdown, too: take its address and put `.md` in p
 - [Play together](https://rubylight.de/docs/play-together/): friends on their own devices or in a browser
 - [Codec, HDR and displays](https://rubylight.de/docs/picture-and-smoothness/): what makes the picture better and steadier
 - [Controllers, keyboard, mouse](https://rubylight.de/docs/controllers/): which controller games see, touch and pen
-- [Work](https://rubylight.de/docs/workstation-mode/): setup, requirements and rights for each device
+- [Second desktop](https://rubylight.de/docs/workstation-mode/): setup, requirements and rights for each device
 - [Browser and Samsung TV](https://rubylight.de/docs/webrtc/): playing without an app
 - [AI troubleshooting](https://rubylight.de/docs/ai-troubleshooting/): let an AI assistant find out why a stream stutters
 - [MCP server](https://rubylight.de/docs/mcp-computer-use/): let an AI assistant see and control the PC, with approval

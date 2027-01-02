@@ -300,6 +300,18 @@ fn surface_service_restart_limit(h: &state::Shared) {
     delete_restart_limit_marker(&marker);
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn validate_seat_contract_port(port: Option<u16>) -> Result<u16> {
+    let port = port.ok_or_else(|| {
+        anyhow::anyhow!("--seat-contract requires a seat port in 48100..=48800 (stride 100)")
+    })?;
+    anyhow::ensure!(
+        (48100..=48800).contains(&port) && port.is_multiple_of(100),
+        "seat port {port} outside managed seat block 48100..=48800 (stride 100)"
+    );
+    Ok(port)
+}
+
 #[cfg(target_os = "linux")]
 fn apply_seat_contract_args(args: &mut crate::cli::Args) -> Result<Option<String>> {
     if !args.seat_contract {
@@ -317,12 +329,9 @@ fn apply_seat_contract_args(args: &mut crate::cli::Args) -> Result<Option<String
         let port: u16 = port_str
             .parse()
             .context("RUBYLIGHT_SEAT_BASE_PORT must be a valid port")?;
-        anyhow::ensure!(
-            (48100..=48800).contains(&port) && port.is_multiple_of(100),
-            "RUBYLIGHT_SEAT_BASE_PORT {port} outside managed seat block 48100..=48800"
-        );
         args.port = Some(port);
     }
+    args.port = Some(validate_seat_contract_port(args.port)?);
     let seat_name = std::env::var("RUBYLIGHT_SEAT_NAME")
         .ok()
         .map(|s| s.trim().to_owned())
@@ -810,6 +819,10 @@ async fn run_logged(
     h.probe_codecs();
     let webrtc_service: Arc<dyn WebRtcWebService> =
         Arc::new(WebRtcRuntime::install(&h, Some(media.clone())));
+    #[cfg(target_os = "linux")]
+    let seat_contract = args.seat_contract;
+    #[cfg(not(target_os = "linux"))]
+    let seat_contract = false;
     let mut tasks = tokio::task::JoinSet::new();
     let gamestream = GamestreamState::new(h.clone());
     for (port, https, web) in [
@@ -817,6 +830,10 @@ async fn run_logged(
         (ports.https, true, false),
         (ports.web, true, true),
     ] {
+        // F1 / D6: Managed seats NEVER expose the web console.
+        if web && seat_contract {
+            continue;
+        }
         let router = if web {
             web::router_with(h.clone(), Some(webrtc_service.clone()))
         } else if https {
@@ -826,6 +843,12 @@ async fn run_logged(
             )
         } else {
             nvhttp::http_router(gamestream.clone())
+        };
+        #[cfg(target_os = "linux")]
+        let router = if seat_contract {
+            paired_https::harden_seat_router(router)
+        } else {
+            router
         };
         let acceptor = if web {
             Some(tls::console_acceptor(&h.console)?)
@@ -842,14 +865,15 @@ async fn run_logged(
         h.clone(),
         media.clone(),
     ));
-    // The guest page's own port, which serves the play page too: a port that is taken costs the
-    // guests and the play page alone, and says so.
-    let guest_listener = {
+    // The guest page's own port, which serves the play page too: disabled inside managed seats (F1).
+    let guest_listener = if seat_contract {
+        None
+    } else {
         let address: std::net::SocketAddr = (bind, ports.guest).into();
         let h = h.clone();
         let acceptor = tls::console_acceptor(&h.console)?;
         let router = web::guest_router_with(h.clone(), Some(webrtc_service.clone()));
-        tokio::spawn(async move {
+        Some(tokio::spawn(async move {
             if let Err(error) = tls::serve_guest(address, router, acceptor, &h.guest_net).await {
                 let error = format!("{error:#}");
                 tracing::error!(%error, %address, "the guest page's listener failed");
@@ -861,18 +885,21 @@ async fn run_logged(
                     ),
                 );
             }
-        })
+        }))
     };
     // None when the setting is off or the port is taken; the console says which.
     let webrtc = butterpollo_webrtc::server::start(h.clone(), bind, Some(media.clone()));
-    butterpollo_stream::workstation::services::start(
-        &h,
-        bind,
-        Arc::new(butterpollo_webrtc::workstation::Peers::new(bind)),
-    );
-    // Start the local MCP bridge when opted in via CLI flags or host config,
-    // and follow config_version so guard settings apply live without restart.
-    let mcp_watcher = {
+    if !seat_contract {
+        butterpollo_stream::workstation::services::start(
+            &h,
+            bind,
+            Arc::new(butterpollo_webrtc::workstation::Peers::new(bind)),
+        );
+    }
+    // Start the local MCP bridge when opted in via CLI flags or host config (disabled in seats).
+    let mcp_watcher = if seat_contract {
+        None
+    } else {
         let start = mcp_bridge::BridgeStart {
             force: args.enable_mcp_bridge,
             control: args.mcp_allow_control,
@@ -885,7 +912,7 @@ async fn run_logged(
             tracing::error!(%err, "host MCP bridge failed to start");
         }
         let host_watch = h.clone();
-        tokio::spawn(async move {
+        Some(tokio::spawn(async move {
             while changes.changed().await.is_ok() && !host_watch.stop.load(Ordering::Acquire) {
                 let (host, start) = (host_watch.clone(), start.clone());
                 let synced =
@@ -894,7 +921,7 @@ async fn run_logged(
                     tracing::error!(%err, "host MCP bridge failed to start after config update");
                 }
             }
-        })
+        }))
     };
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
@@ -1110,7 +1137,9 @@ async fn run_logged(
         port_forward.stop();
     }
     // Nothing waits on a monitor's wake on the way out; the next start puts back what is left.
-    mcp_watcher.abort();
+    if let Some(mcp_watcher) = mcp_watcher {
+        mcp_watcher.abort();
+    }
     if let Some(bridge) = mcp_bridge::remove_bridge(&h) {
         let _ = within(
             left(session_end.time_for(session_end::Step::McpBridge)),
@@ -1176,7 +1205,9 @@ async fn run_logged(
     // Every step has been taken, or its time ran out: the session's end, if it waits, may go on.
     session_end.ready();
     drop(webrtc);
-    guest_listener.abort();
+    if let Some(guest_listener) = guest_listener {
+        guest_listener.abort();
+    }
     tasks.abort_all();
     // Bounded drain: a listener task that ignores its abort must not hold
     // the shutdown past the service's 20 s kill window. What is left is
@@ -1994,5 +2025,20 @@ mod private_profile_tests {
             "{result:?}"
         );
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn seat_contract_enforces_managed_port_range_f1() {
+        assert!(super::validate_seat_contract_port(None).is_err());
+        assert!(super::validate_seat_contract_port(Some(47989)).is_err());
+        assert!(super::validate_seat_contract_port(Some(48101)).is_err());
+        assert_eq!(
+            super::validate_seat_contract_port(Some(48100)).unwrap(),
+            48100
+        );
+        assert_eq!(
+            super::validate_seat_contract_port(Some(48800)).unwrap(),
+            48800
+        );
     }
 }

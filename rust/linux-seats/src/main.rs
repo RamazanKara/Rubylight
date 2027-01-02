@@ -2,7 +2,7 @@
 
 #![deny(unsafe_code)]
 
-use rubylight_seats::cleanup::SeatPaths;
+use rubylight_seats::model::SeatPaths;
 use rubylight_seats::systemd;
 use std::env;
 use std::path::{Path, PathBuf};
@@ -35,62 +35,42 @@ fn run() -> Result<(), String> {
         return Err("usage: rubylight-seats <serve|enable|create|start|stop|delete|list|doctor|prepare|teardown|seat-reap|vouch-pad|node-owner|copy-trust|cleanup|uninstall>".into());
     };
     match cmd {
-        "serve" => systemd::run_serve(&paths).map_err(|e| e.0)?,
+        "serve" => systemd::run_serve(&paths).map_err(|e| e.0),
         "enable" => {
-            let ledger =
-                systemd::enable_owner(&paths, &flag_val(&args, "--owner")?).map_err(|e| e.0)?;
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&ledger).map_err(|e| e.to_string())?
-            );
+            print_json(&systemd::enable_owner(&paths, &flag(&args, "--owner")?).map_err(|e| e.0)?)
         }
-        "create" => {
-            let rec = systemd::create_seat(&paths, args.get(1).ok_or("create requires <name>")?)
-                .map_err(|e| e.0)?;
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&rec).map_err(|e| e.to_string())?
-            );
-        }
-        "list" => {
-            let ledger = systemd::load_ledger(&paths).map_err(|e| e.to_string())?;
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&ledger).map_err(|e| e.to_string())?
-            );
-        }
+        "create" => print_json(
+            &systemd::create_seat(&paths, args.get(1).ok_or("create requires <name>")?)
+                .map_err(|e| e.0)?,
+        ),
+        "list" => print_json(&systemd::load_ledger(&paths).map_err(|e| e.to_string())?),
         "start" => systemd::start_seat(&paths, args.get(1).ok_or("start requires <seat-id>")?)
-            .map_err(|e| e.0)?,
+            .map_err(|e| e.0),
         "stop" => systemd::stop_seat(&paths, args.get(1).ok_or("stop requires <seat-id>")?)
-            .map_err(|e| e.0)?,
+            .map_err(|e| e.0),
         "delete" => systemd::delete_seat(&paths, args.get(1).ok_or("delete requires <seat-id>")?)
-            .map_err(|e| e.0)?,
-        "prepare" => systemd::run_prepare(&paths, &flag_val(&args, "--user")?).map_err(|e| e.0)?,
-        "teardown" => {
-            systemd::run_teardown(&paths, &flag_val(&args, "--user")?).map_err(|e| e.0)?
-        }
-        "seat-reap" => systemd::run_seat_reap(&flag_val(&args, "--user")?).map_err(|e| e.0)?,
+            .map_err(|e| e.0),
+        "prepare" => systemd::run_prepare(&paths, &flag(&args, "--user")?).map_err(|e| e.0),
+        "teardown" => systemd::run_teardown(&paths, &flag(&args, "--user")?).map_err(|e| e.0),
+        "seat-reap" => systemd::run_seat_reap(&flag(&args, "--user")?).map_err(|e| e.0),
         "vouch-pad" => {
-            let p = systemd::vouch_pad(
-                &paths,
-                &flag_val(&args, "--seat")?,
-                &flag_val(&args, "--phys")?,
-            )
-            .map_err(|e| e.0)?;
+            let p = systemd::vouch_pad(&paths, &flag(&args, "--seat")?, &flag(&args, "--phys")?)
+                .map_err(|e| e.0)?;
             println!("{}", p.display());
+            Ok(())
         }
-        "copy-trust" => {
-            let src = PathBuf::from(flag_val(&args, "--src")?);
-            let dst = PathBuf::from(flag_val(&args, "--dst")?);
-            let file = flag_val(&args, "--file")?;
-            let owner_uid: u32 = flag_val(&args, "--owner-uid")?
+        "copy-trust" => systemd::copy_trust_file(
+            Path::new(&flag(&args, "--src")?),
+            Path::new(&flag(&args, "--dst")?),
+            &flag(&args, "--file")?,
+            flag(&args, "--owner-uid")?
                 .parse()
-                .map_err(|_| "bad --owner-uid")?;
-            let seat_gid: u32 = flag_val(&args, "--seat-gid")?
+                .map_err(|_| "bad --owner-uid")?,
+            flag(&args, "--seat-gid")?
                 .parse()
-                .map_err(|_| "bad --seat-gid")?;
-            systemd::copy_trust_file(&src, &dst, &file, owner_uid, seat_gid).map_err(|e| e.0)?;
-        }
+                .map_err(|_| "bad --seat-gid")?,
+        )
+        .map_err(|e| e.0),
         "node-owner" => {
             let devpath = env::var("DEVPATH").unwrap_or_default();
             let is_kbd = env::var("ID_INPUT_KEYBOARD").as_deref() == Ok("1")
@@ -99,24 +79,26 @@ fn run() -> Result<(), String> {
                 "{}",
                 systemd::run_node_owner(&paths, Path::new("/sys"), &devpath, is_kbd)
             );
+            Ok(())
         }
-        "cleanup" => systemd::run_cleanup(&paths, false).map_err(|e| e.0)?,
-        "uninstall" => systemd::run_cleanup(&paths, true).map_err(|e| e.0)?,
-        "doctor" => {
-            let checks = systemd::run_doctor(&paths);
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&checks).map_err(|e| e.to_string())?
-            );
-        }
-        other => return Err(format!("unknown subcommand: {other}")),
+        "cleanup" => systemd::run_cleanup(&paths, false).map_err(|e| e.0),
+        "uninstall" => systemd::run_cleanup(&paths, true).map_err(|e| e.0),
+        "doctor" => print_json(&systemd::run_doctor(&paths)),
+        other => Err(format!("unknown subcommand: {other}")),
     }
+}
+
+fn print_json<T: serde::Serialize>(v: &T) -> Result<(), String> {
+    println!(
+        "{}",
+        serde_json::to_string_pretty(v).map_err(|e| e.to_string())?
+    );
     Ok(())
 }
 
-fn flag_val(args: &[String], flag: &str) -> Result<String, String> {
+fn flag(args: &[String], name: &str) -> Result<String, String> {
     args.windows(2)
-        .find(|w| w[0] == flag)
+        .find(|w| w[0] == name)
         .map(|w| w[1].clone())
-        .ok_or_else(|| format!("missing required flag {flag}"))
+        .ok_or_else(|| format!("missing required flag {name}"))
 }

@@ -1,14 +1,10 @@
-//! Linux multi-seat supervisor rules, security policy, and thin systemd adapter.
-//!
-//! This standalone workspace is completely separate from Rubylight's main workspace so an
-//! ordinary single-player Linux host does not change at all.
+//! Standalone Linux multi-seat core (`pasta` + `output` nftables + fail-closed idmapped RO
+//! game mounts + gamepad-only `pads.sock` broker). Zero changes to single-seat hosts.
 
 #![deny(unsafe_code)]
 
-pub mod cleanup;
 pub mod model;
 pub mod mounts;
 pub mod network;
 pub mod pads;
 pub mod systemd;
-pub mod units;

@@ -1,0 +1,20 @@
+# Rubylight multi-seat device ownership (F2 / D5): opt-in package only, numbered 95- to run after
+# distro 70-*/90-* rules. Isolates seat virtual gamepads and strips world access from host input/hidraw.
+ACTION=="remove", GOTO="rubylight_seats_end"
+
+SUBSYSTEM=="input", KERNEL=="event*|js*", ATTRS{phys}=="rubylight-seat:*", \
+    IMPORT{program}="/usr/libexec/rubylight/rubylight-seats node-owner"
+
+SUBSYSTEM=="input", ENV{RL_SEAT_USER}=="?*", \
+    OWNER:="$env{RL_SEAT_USER}", GROUP:="root", MODE:="0600", TAG-="uaccess", \
+    ENV{ID_SEAT}="$env{RL_SEAT}", ENV{LIBINPUT_IGNORE_DEVICE}="1"
+
+SUBSYSTEM=="input", ENV{RL_SEAT_REFUSED}=="1", \
+    OWNER:="root", GROUP:="root", MODE:="0600", TAG-="uaccess", \
+    ENV{ID_SEAT}="seat-rubylight-refused", ENV{LIBINPUT_IGNORE_DEVICE}="1"
+
+# While seats run, strip world access from host hidraw/event/js nodes while keeping seat0 uaccess ACL.
+SUBSYSTEM=="hidraw|input", KERNEL=="hidraw*|event*|js[0-9]*", ENV{RL_SEAT_USER}!="?*", \
+    TEST=="/run/rubylight/pads.sock", MODE:="0660"
+
+LABEL="rubylight_seats_end"

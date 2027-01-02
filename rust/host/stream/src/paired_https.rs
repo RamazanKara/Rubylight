@@ -59,6 +59,44 @@ pub fn served(h: Shared, routes: Router<Shared>) -> Router {
         .with_state(h)
 }
 
+/// Returns true for HTTP/HTTPS paths that are hard-disabled inside a managed Linux seat (D6 / F1):
+/// pairing happens only through the owner host, and privileged host-wide Native API / power actions
+/// are forbidden inside a seat.
+#[cfg(any(target_os = "linux", test))]
+pub fn seat_contract_blocks_path(path: &str) -> bool {
+    const BLOCKED: &[&str] = &[
+        "/pair",
+        "/unpair",
+        "/pin",
+        "/power-actions/v1",
+        "/api/native/v1/power",
+        "/api/native/v1/update",
+        "/api/native/v1/wake",
+        "/api/native/v1/workstation",
+        "/api/native/v1/pairing",
+        "/api/native/v1/seats",
+    ];
+    BLOCKED
+        .iter()
+        .any(|p| path == *p || path.starts_with(&format!("{p}/")))
+}
+
+/// Wraps a seat's HTTP/HTTPS router so pairing and privileged host routes return `403 Forbidden`.
+#[cfg(any(target_os = "linux", test))]
+pub fn harden_seat_router(router: Router) -> Router {
+    router.layer(axum::middleware::from_fn(
+        |req: axum::extract::Request, next: axum::middleware::Next| async move {
+            if seat_contract_blocks_path(req.uri().path()) {
+                return axum::response::IntoResponse::into_response((
+                    axum::http::StatusCode::FORBIDDEN,
+                    "disabled inside a managed seat",
+                ));
+            }
+            next.run(req).await
+        },
+    ))
+}
+
 /// Request parameter of Nightjar's Dual screen mode: `1` on every HTTPS request of a device's
 /// second screen, its `/launch` and `/resume` included.
 const SECOND_SCREEN: &str = "rlSecondScreen";
@@ -84,6 +122,68 @@ mod routes_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn seat_contract_router_returns_403_for_pairing_and_privileged_routes_f1() {
+        use tower::ServiceExt;
+        let base = Router::new()
+            .route("/serverinfo", get(|| async { "ok" }))
+            .route("/pair", get(|| async { "pair" }))
+            .route("/unpair", get(|| async { "unpair" }))
+            .route("/power-actions/v1/sleep", get(|| async { "sleep" }))
+            .route("/api/native/v1/power", get(|| async { "power" }))
+            .route("/api/native/v1/update", get(|| async { "update" }))
+            .route("/api/native/v1/wake", get(|| async { "wake" }))
+            .route("/api/native/v1/workstation", get(|| async { "ws" }))
+            .route("/api/native/v1/pairing", get(|| async { "pairing" }))
+            .route("/api/native/v1/seats", get(|| async { "seats" }))
+            .route("/api/native/v1/apps", get(|| async { "apps" }));
+        let app = harden_seat_router(base);
+        for blocked in [
+            "/pair",
+            "/unpair",
+            "/power-actions/v1/sleep",
+            "/api/native/v1/power",
+            "/api/native/v1/update",
+            "/api/native/v1/wake",
+            "/api/native/v1/workstation",
+            "/api/native/v1/pairing",
+            "/api/native/v1/seats",
+        ] {
+            let res = app
+                .clone()
+                .oneshot(
+                    axum::http::Request::builder()
+                        .uri(blocked)
+                        .body(axum::body::Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                res.status(),
+                axum::http::StatusCode::FORBIDDEN,
+                "{blocked} must return 403"
+            );
+        }
+        for allowed in ["/serverinfo", "/api/native/v1/apps"] {
+            let res = app
+                .clone()
+                .oneshot(
+                    axum::http::Request::builder()
+                        .uri(allowed)
+                        .body(axum::body::Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                res.status(),
+                axum::http::StatusCode::OK,
+                "{allowed} must remain 200"
+            );
+        }
+    }
 
     #[test]
     fn only_rl_second_screen_1_marks_a_request_of_the_second_screen() {

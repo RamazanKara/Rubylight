@@ -63,6 +63,11 @@ struct Contents<T> {
     issued: u64,
     /// Tokens up to this one are void: what they make was let go before it was there.
     void: u64,
+    /// Token of a `"gpu-prepare"` thread currently resolving which GPU its display sits on,
+    /// before [`Shelf::begin`] announces `Slot::Making`. While set and non-void, a fast
+    /// stream (e.g. Native connecting 1 ms after display prep) waits for resolution instead
+    /// of missing the prepared devices and opening a competing D3D11/D3D12 pair.
+    resolving: Option<u64>,
     entry: Option<Entry<T>>,
 }
 /// The one pair of devices being made or waiting.
@@ -77,6 +82,7 @@ impl<T> Shelf<T> {
             contents: Mutex::new(Contents {
                 issued: 0,
                 void: 0,
+                resolving: None,
                 entry: None,
             }),
             changed: Condvar::new(),
@@ -87,10 +93,30 @@ impl<T> Shelf<T> {
     }
     /// A launch's place. Taken before its thread starts, so that a [`Self::clear`] meanwhile
     /// counts for it although it holds nothing yet.
+    #[cfg(test)]
     fn ticket(&self) -> u64 {
         let mut contents = self.lock();
         contents.issued += 1;
         contents.issued
+    }
+    /// Like [`Self::ticket`], and marks the token as actively resolving its GPU until
+    /// [`Self::begin`] or [`Self::cancel_resolving`] runs.
+    fn reserve(&self) -> u64 {
+        let mut contents = self.lock();
+        contents.issued += 1;
+        let token = contents.issued;
+        contents.resolving = Some(token);
+        token
+    }
+    /// Clears a pending GPU lookup when `prepare` could not resolve the GPU or failed to spawn,
+    /// waking any capture waiting in [`Self::take`].
+    fn cancel_resolving(&self, token: u64) {
+        let mut contents = self.lock();
+        if contents.resolving == Some(token) {
+            contents.resolving = None;
+            drop(contents);
+            self.changed.notify_all();
+        }
     }
     /// Capture taking its device is the usual handoff, not cancellation.
     /// It still needs this queue's shaders when the first image arrives.
@@ -102,8 +128,16 @@ impl<T> Shelf<T> {
     /// a later launch came first, and nothing need be made.
     fn begin(&self, gpu: Luid, token: u64) -> bool {
         let mut contents = self.lock();
+        let was_resolving = contents.resolving == Some(token);
+        if was_resolving {
+            contents.resolving = None;
+        }
         let late = contents.entry.as_ref().is_some_and(|e| e.token > token);
         if token <= contents.void || late {
+            drop(contents);
+            if was_resolving {
+                self.changed.notify_all();
+            }
             return false;
         }
         let earlier = contents.entry.replace(Entry {
@@ -152,12 +186,13 @@ impl<T> Shelf<T> {
         drop(contents);
         drop(left);
     }
-    /// The devices for `gpu`, waiting up to `finish` for those being made.
+    /// The devices for `gpu`, waiting up to `finish` for those being resolved or made.
     fn take(&self, gpu: Luid, finish: Duration) -> Option<T> {
         let (mut contents, _) = self
             .changed
             .wait_timeout_while(self.lock(), finish, |contents| {
-                matches!(&contents.entry, Some(Entry { gpu: of, slot: Slot::Making, .. }) if *of == gpu)
+                contents.resolving.is_some_and(|t| t > contents.void)
+                    || matches!(&contents.entry, Some(Entry { gpu: of, slot: Slot::Making, .. }) if *of == gpu)
             })
             .unwrap_or_else(PoisonError::into_inner);
         let taken = contents
@@ -174,6 +209,7 @@ impl<T> Shelf<T> {
     fn clear(&self) {
         let mut contents = self.lock();
         contents.void = contents.issued;
+        contents.resolving = None;
         let left = contents.entry.take();
         drop(contents);
         self.changed.notify_all();
@@ -222,10 +258,18 @@ pub fn prepare(
         return preparing;
     }
     let (output, config) = (output.to_owned(), config.clone());
-    let token = SHELF.ticket();
+    struct ResolveGuard(u64);
+    impl Drop for ResolveGuard {
+        fn drop(&mut self) {
+            SHELF.cancel_resolving(self.0);
+        }
+    }
+    let token = SHELF.reserve();
+    let resolving = ResolveGuard(token);
     let spawned = std::thread::Builder::new()
         .name("gpu-prepare".into())
         .spawn(move || {
+            let _resolving = resolving;
             let began = Instant::now();
             let luid = match super::stream_gpu(
                 &output,
@@ -241,6 +285,7 @@ pub fn prepare(
             if !SHELF.begin(luid, token) {
                 return;
             }
+            drop(_resolving);
             let made = make(luid, &config, ten_bit);
             match &made {
                 Ok(_) => done(began, began.elapsed()),
@@ -520,5 +565,47 @@ mod tests {
         let (older, newer) = (shelf.ticket(), shelf.ticket());
         assert!(shelf.begin(GPU, newer));
         assert!(!shelf.begin(GPU, older));
+    }
+
+    #[test]
+    fn a_capture_waits_for_a_launch_still_resolving_its_gpu_before_begin() {
+        let dropped = AtomicU32::new(0);
+        let shelf = Shelf::new();
+        // Simulates `prepare()` reserving a slot before `"gpu-prepare"` finishes `stream_gpu()`,
+        // while a fast stream (Native at +1 ms) already calls `take()`.
+        let token = shelf.reserve();
+        std::thread::scope(|scope| {
+            let capture = scope.spawn(|| shelf.take(GPU, STUCK));
+            std::thread::sleep(Duration::from_millis(15));
+            assert!(shelf.begin(GPU, token));
+            shelf.offer(token, Some(Pair(&dropped)), STUCK, || {});
+            let taken = capture.join().unwrap();
+            assert!(
+                taken.is_some(),
+                "capture must wait for gpu-prepare instead of racing to create a second device"
+            );
+            assert_eq!(dropped.load(Ordering::Acquire), 0);
+        });
+    }
+
+    #[test]
+    fn a_failed_gpu_lookup_or_other_gpu_wakes_capture_immediately() {
+        let shelf = Shelf::<u32>::new();
+        // Failed stream_gpu() drops its reservation and wakes take() with None.
+        let token = shelf.reserve();
+        std::thread::scope(|scope| {
+            let capture = scope.spawn(|| shelf.take(GPU, STUCK));
+            std::thread::sleep(Duration::from_millis(10));
+            shelf.cancel_resolving(token);
+            assert!(capture.join().unwrap().is_none());
+        });
+        // Resolving to a different GPU wakes capture immediately with None.
+        let token = shelf.reserve();
+        std::thread::scope(|scope| {
+            let capture = scope.spawn(|| shelf.take(GPU, STUCK));
+            std::thread::sleep(Duration::from_millis(10));
+            assert!(shelf.begin((99, 0), token));
+            assert!(capture.join().unwrap().is_none());
+        });
     }
 }

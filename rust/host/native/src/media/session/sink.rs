@@ -553,6 +553,7 @@ impl Sink for Active {
             }
             if !state.ready {
                 state.ready = true;
+                butterpollo_stream::stream::first_picture::sent(s);
                 link.notify(Urgent::TrackReady {
                     track: track.id,
                     epoch: track.epoch,

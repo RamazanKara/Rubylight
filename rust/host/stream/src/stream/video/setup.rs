@@ -20,6 +20,81 @@ pub(super) struct StreamDisplay {
     pub(super) prepared: Arc<crate::display_session::Ready>,
 }
 
+/// Upper limit for waiting on a newly prepared virtual display's swap chain to
+/// finish mode settlement before opening capture and the encoder.
+pub(super) const DISPLAY_READY_LIMIT: Duration = Duration::from_millis(250);
+const DISPLAY_READY_POLL: Duration = Duration::from_millis(5);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct DisplayReadyWait {
+    pub(super) ready: bool,
+    pub(super) waited: Duration,
+    pub(super) polls: u32,
+}
+
+/// Wait by condition (never a fixed sleep) until `is_ready` reports that the
+/// stream's display has completed mode settlement and acquired a swap-chain
+/// frame, bounded by `limit` and cancelled immediately when `stopped` is true.
+/// Returns immediately with zero sleep when the display is already ready.
+pub(super) fn wait_for_display_ready(
+    mut is_ready: impl FnMut() -> bool,
+    stopped: impl Fn() -> bool,
+    limit: Duration,
+    poll: Duration,
+) -> DisplayReadyWait {
+    if stopped() {
+        return DisplayReadyWait {
+            ready: false,
+            waited: Duration::ZERO,
+            polls: 0,
+        };
+    }
+    let mut polls = 1u32;
+    if is_ready() {
+        return DisplayReadyWait {
+            ready: true,
+            waited: Duration::ZERO,
+            polls,
+        };
+    }
+    let started = Instant::now();
+    let deadline = started + limit;
+    let step = poll.max(Duration::from_millis(1));
+    loop {
+        if stopped() {
+            return DisplayReadyWait {
+                ready: false,
+                waited: started.elapsed(),
+                polls,
+            };
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return DisplayReadyWait {
+                ready: false,
+                waited: started.elapsed(),
+                polls,
+            };
+        }
+        thread::sleep(step.min(deadline - now));
+        if stopped() {
+            return DisplayReadyWait {
+                ready: false,
+                waited: started.elapsed(),
+                polls,
+            };
+        }
+        polls += 1;
+        if is_ready() {
+            return DisplayReadyWait {
+                ready: true,
+                waited: started.elapsed(),
+                polls,
+            };
+        }
+    }
+}
+
 /// The open capture and the encoder's focus. Fields in reverse order of creation, as in
 /// [`Configured`].
 pub(super) struct Captured<'a> {
@@ -311,6 +386,27 @@ impl SessionThread<'_> {
         if s.stopping() || h.stop.load(Ordering::Acquire) {
             return Ok(None);
         }
+        // A fast transport (Native, or a fast RTSP client) can enter capture 1 ms
+        // after display preparation while the virtual display's swap chain is still
+        // finishing its mode transition. Wait on the driver's readiness signal
+        // (zero wait when already ready), capped to a short upper bound.
+        let display_wait = wait_for_display_ready(
+            || prepared.display_ready(),
+            || s.stopping() || h.stop.load(Ordering::Acquire),
+            DISPLAY_READY_LIMIT,
+            DISPLAY_READY_POLL,
+        );
+        if display_wait.waited > Duration::ZERO || !display_wait.ready {
+            tracing::info!(
+                waited_ms = display_wait.waited.as_millis() as u64,
+                polls = display_wait.polls,
+                ready = display_wait.ready,
+                "waited for the stream's display before opening capture"
+            );
+        }
+        if s.stopping() || h.stop.load(Ordering::Acquire) {
+            return Ok(None);
+        }
         let first_wait = Instant::now();
         let (latest, capture_wake) = m.open_session_capture(&h, &s, &c, &prepared, latest)?;
         s.launch.timeline.took("capture", first_wait, first_wait.elapsed());
@@ -560,6 +656,113 @@ mod tests {
             .is_none()
         );
         assert!(latest.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn wait_for_display_ready_waits_by_condition_with_no_overhead_when_ready() {
+        // Already ready: returns immediately with zero sleep and a single check.
+        let immediate = wait_for_display_ready(
+            || true,
+            || false,
+            Duration::from_millis(250),
+            Duration::from_millis(5),
+        );
+        assert_eq!(immediate.ready, true);
+        assert_eq!(immediate.waited, Duration::ZERO);
+        assert_eq!(immediate.polls, 1);
+
+        // Fake display that becomes ready on the 4th check: waits until ready, well under limit.
+        let checks = std::cell::Cell::new(0u32);
+        let delayed = wait_for_display_ready(
+            || {
+                let n = checks.get() + 1;
+                checks.set(n);
+                n >= 4
+            },
+            || false,
+            Duration::from_millis(250),
+            Duration::from_millis(2),
+        );
+        assert!(delayed.ready);
+        assert_eq!(delayed.polls, 4);
+        assert!(delayed.waited < Duration::from_millis(150));
+
+        // Never ready: stops at the short upper bound.
+        let timed_out = wait_for_display_ready(
+            || false,
+            || false,
+            Duration::from_millis(20),
+            Duration::from_millis(5),
+        );
+        assert!(!timed_out.ready);
+        assert!(timed_out.waited >= Duration::from_millis(15));
+        assert!(timed_out.waited < Duration::from_millis(150));
+
+        // Stopped before wait: exits with zero polls.
+        let stopped = wait_for_display_ready(
+            || unreachable!("stopped check runs first"),
+            || true,
+            Duration::from_millis(250),
+            Duration::from_millis(5),
+        );
+        assert!(!stopped.ready);
+        assert_eq!(stopped.polls, 0);
+    }
+
+    #[test]
+    fn start_capture_waits_for_fake_display_ready_later_before_opening_capture() -> Result<()> {
+        use std::sync::atomic::AtomicBool;
+        let fixture = Fixture::new();
+        let session = fixture.session(fixture.client(u32::MAX), Role::Stream);
+        let media = Media::loopback()?;
+        let config = Config::default();
+        let timer = butterpollo_win_graphics::timing::Timer::new()?;
+        let prepared = crate::display_session::test_support::retained_output(
+            &fixture.host,
+            &config,
+            r"\\.\DISPLAY1",
+        );
+        let display_ready = Arc::new(AtomicBool::new(false));
+        let ready_observed = Arc::new(AtomicBool::new(false));
+        let probe_ready = display_ready.clone();
+        let probe_observed = ready_observed.clone();
+        let probe_session = session.clone();
+        prepared.set_display_ready_probe(move || {
+            if probe_ready.load(Ordering::Acquire) {
+                probe_observed.store(true, Ordering::Release);
+                // Stop the session right after reporting ready so start_capture returns
+                // cleanly without attempting real OS display capture in headless CI.
+                probe_session.stop();
+                true
+            } else {
+                false
+            }
+        });
+        let flip = display_ready.clone();
+        let flipper = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(25));
+            flip.store(true, Ordering::Release);
+        });
+        let started = Instant::now();
+        let mut latest = None;
+        let mut encoder = None;
+        let result = SessionThread {
+            m: &media,
+            h: &fixture.host,
+            s: &session,
+        }
+        .start_capture(&config, &timer, &prepared, &mut latest, &mut encoder)?;
+        flipper.join().unwrap();
+        assert!(result.is_none());
+        assert!(
+            ready_observed.load(Ordering::Acquire),
+            "start_capture must wait until the fake display becomes ready"
+        );
+        assert!(
+            started.elapsed() >= Duration::from_millis(20),
+            "start_capture returned before the fake display finished its mode change"
+        );
         Ok(())
     }
 }

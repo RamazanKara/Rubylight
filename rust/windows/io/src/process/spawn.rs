@@ -338,6 +338,7 @@ impl Process {
             mode,
             false,
             false,
+            true,
             None,
             before_resume,
         )
@@ -373,6 +374,7 @@ impl Process {
             target,
             &BTreeMap::new(),
             window,
+            true,
             true,
             true,
             None,
@@ -436,9 +438,89 @@ impl Process {
             WindowMode::NoConsole,
             detached,
             breakaway,
+            true,
             None,
             |_| {},
         )
+    }
+    /// Start a contained hook process as the signed-in user with their ordinary
+    /// rights (never SYSTEM, never elevated) inside a kill-on-close job with
+    /// breakaway disabled. Pipes stdin when `CreateProcessAsUserW` is used;
+    /// falls back to `stdin: None` when running through the desktop shell token.
+    pub fn spawn_hook(
+        program: &Path,
+        args: &[OsString],
+        directory: Option<&Path>,
+        extras: &BTreeMap<String, String>,
+    ) -> Result<PipedChild> {
+        use windows::Win32::Storage::FileSystem::{
+            CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_GENERIC_WRITE, FILE_SHARE_READ,
+            FILE_SHARE_WRITE, OPEN_EXISTING,
+        };
+        let command = command_line(program, args)?;
+        let target = Target::User { elevated: false };
+        let token = target_token(&target)?;
+        let shell_token = token.is_some() && !is_system();
+        if shell_token {
+            let process = Self::spawn_command_with(
+                program,
+                &command,
+                directory,
+                target,
+                extras,
+                WindowMode::Hidden,
+                false,
+                false,
+                false,
+                None,
+                |_| {},
+            )?;
+            return Ok(PipedChild {
+                process,
+                stdin: None,
+                stdout: None,
+                stderr: None,
+            });
+        }
+        let (stdin_read, stdin_write) = pipe_pair(PipeEnd::Read)?;
+        let nul_path = wide(std::ffi::OsStr::new("NUL"))?;
+        let open_nul = || -> Result<OwnedHandle> {
+            // SAFETY: `nul_path` is NUL-terminated; each returned handle is owned once.
+            Ok(owned(unsafe {
+                CreateFileW(
+                    PCWSTR(nul_path.as_ptr()),
+                    FILE_GENERIC_WRITE.0,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    None,
+                    OPEN_EXISTING,
+                    FILE_ATTRIBUTE_NORMAL,
+                    None,
+                )?
+            }))
+        };
+        // PROC_THREAD_ATTRIBUTE_HANDLE_LIST rejects duplicate handles (ERROR_INVALID_PARAMETER).
+        let nul_out = open_nul()?;
+        let nul_err = open_nul()?;
+        let process = Self::spawn_command_with(
+            program,
+            &command,
+            directory,
+            target,
+            extras,
+            WindowMode::Hidden,
+            false,
+            false,
+            false,
+            Some([raw(&stdin_read), raw(&nul_out), raw(&nul_err)]),
+            |_| {},
+        )?;
+        drop((stdin_read, nul_out, nul_err));
+        Ok(PipedChild {
+            process,
+            stdin: Some(std::fs::File::from(stdin_write)),
+            stdout: None,
+            stderr: None,
+        })
     }
     /// Start `program` as `target` (inside the usual job, so it dies with the owner) with its
     /// standard input, output and error on pipes. A SYSTEM host uses this to run a program as the
@@ -460,6 +542,7 @@ impl Process {
             WindowMode::Hidden,
             false,
             false,
+            true,
             Some([raw(&stdin_read), raw(&stdout_write), raw(&stderr_write)]),
             |_| {},
         )?;
@@ -491,6 +574,7 @@ impl Process {
             WindowMode::from_hidden(hidden),
             detached,
             detached,
+            true,
             None,
             |_| {},
         )
@@ -508,6 +592,7 @@ impl Process {
         window: WindowMode,
         detached: bool,
         breakaway: bool,
+        allow_breakaway: bool,
         stdio: Option<[HANDLE; 3]>,
         before_resume: impl FnOnce(u32),
     ) -> Result<Self> {
@@ -530,12 +615,15 @@ impl Process {
         let mut line = wide(std::ffi::OsStr::new(line))?;
         let env = environment_block(environment(token.as_ref())?, extras)?;
         let job = job_object(
-            JOB_OBJECT_LIMIT_BREAKAWAY_OK
-                | if detached {
-                    JOB_OBJECT_LIMIT(0)
-                } else {
-                    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-                },
+            (if allow_breakaway {
+                JOB_OBJECT_LIMIT_BREAKAWAY_OK
+            } else {
+                JOB_OBJECT_LIMIT(0)
+            }) | if detached {
+                JOB_OBJECT_LIMIT(0)
+            } else {
+                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            },
         )?;
         // SAFETY: the strings given to CreateProcess are NUL-terminated locals, and each new
         // handle is owned once.

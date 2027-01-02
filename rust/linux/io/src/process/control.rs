@@ -125,10 +125,7 @@ impl Process {
                 Ok(None)
             }
             Some(_) => self.code_after_exit().map(Some),
-            None => {
-                let _ = self.stop();
-                bail!("process timed out after {} ms", timeout.as_millis())
-            }
+            None => bail!("process timed out after {} ms", timeout.as_millis()),
         }
     }
     /// Linux has no way to ask whether a program pumps its window's messages.

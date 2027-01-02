@@ -274,6 +274,15 @@ impl Config {
             {
                 bail!("log_path must name a file, not a folder");
             }
+            if matches!(
+                key,
+                "log_path" | "file_state" | "credentials_file" | "file_apps" | "cert" | "pkey"
+            ) && Path::new(value)
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("hooks.json"))
+            {
+                bail!("{key} cannot point to hooks.json");
+            }
             extra_check(key, value)?;
         }
         Ok(())
@@ -288,5 +297,28 @@ impl Config {
     #[cfg(test)]
     pub(crate) fn check_saved<'a>(&self, keys: impl IntoIterator<Item = &'a String>) -> Result<()> {
         self.check_saved_with(keys, |_, _| Ok(()))
+    }
+}
+
+#[cfg(test)]
+mod hooks_guard_tests {
+    use super::*;
+
+    #[test]
+    fn config_refuses_location_keys_pointing_to_hooks_json() {
+        let mut cfg = Config::default();
+        for key in [
+            "log_path",
+            "file_state",
+            "credentials_file",
+            "file_apps",
+            "cert",
+            "pkey",
+        ] {
+            cfg.values.insert(key.into(), "hooks.json".into());
+            let err = cfg.check_saved([&key.to_owned()]).unwrap_err();
+            assert!(err.to_string().contains("hooks.json"), "{key}: {err}");
+            cfg.values.remove(key);
+        }
     }
 }

@@ -29,12 +29,23 @@ use std::{
 /// How often the PC is looked at while a curtain is up.
 pub const EVERY: Duration = butterpollo_session::launch_curtain::FAST_EVERY;
 
+/// Waiting banner scoped strictly to one launching device while a `hold: true` hook runs.
+struct HoldBanner {
+    launch_id: String,
+    owner: String,
+    reason: String,
+    sequence: u32,
+    release: Arc<dyn Fn() + Send + Sync>,
+}
+
 /// The launch with a curtain, if any: one at a time, as one app runs.
 #[derive(Default)]
 pub struct Tracker {
     inner: Mutex<Option<Active>>,
-    /// Waiting text set while a `hold: true` command hook pauses a launch.
-    hold_reason: Mutex<Option<String>>,
+    /// Waiting banner scoped to the single launch that asked for a hold.
+    hold_banner: Mutex<Option<HoldBanner>>,
+    /// Monotonic sequence shared across hold banners and curtains so numbers never regress.
+    sequence: std::sync::atomic::AtomicU32,
     /// Grows with every change, so a control peer reads the state only when it changed.
     revision: AtomicU64,
 }
@@ -114,7 +125,10 @@ impl Tracker {
         bypass: bool,
         display: Option<Weak<crate::display_session::Ready>>,
     ) {
-        let curtain = Curtain::new(bypass);
+        let mut curtain = Curtain::new(bypass);
+        curtain.ensure_sequence_above(self.sequence.load(Ordering::Acquire));
+        self.sequence
+            .fetch_max(curtain.state().sequence, Ordering::AcqRel);
         *self.locked() = Some(Active {
             launch_id: launch_id.to_owned(),
             owner: device(owner).to_owned(),
@@ -183,35 +197,75 @@ impl Tracker {
         }
     }
 
-    /// Sets or clears the waiting text shown while a `hold: true` hook pauses a launch.
-    pub fn set_hold_reason(&self, reason: Option<String>) {
+    fn next_sequence(&self) -> u32 {
+        self.sequence
+            .fetch_add(1, Ordering::AcqRel)
+            .wrapping_add(1)
+            .max(1)
+    }
+
+    /// Shows a launch-scoped waiting banner while a `hold: true` hook runs.
+    /// Other devices never see it; calling `dismiss(owner)` invokes `release`.
+    pub fn set_hold(
+        &self,
+        launch_id: &str,
+        owner: &str,
+        reason: String,
+        release: Arc<dyn Fn() + Send + Sync>,
+    ) {
+        let sequence = self.next_sequence();
+        *self
+            .hold_banner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(HoldBanner {
+            launch_id: launch_id.to_owned(),
+            owner: device(owner).to_owned(),
+            reason,
+            sequence,
+            release,
+        });
+        self.bump();
+    }
+
+    /// Clears the hold banner belonging to `launch_id` (no-op if another launch replaced it).
+    pub fn clear_hold(&self, launch_id: &str) {
         let mut slot = self
-            .hold_reason
+            .hold_banner
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if *slot != reason {
-            *slot = reason;
+        if slot.as_ref().is_some_and(|b| b.launch_id == launch_id) {
+            *slot = None;
             drop(slot);
             self.bump();
         }
     }
 
-    /// Current waiting text while a `hold: true` hook pauses a launch, if any.
-    pub fn hold_reason(&self) -> Option<String> {
-        self.hold_reason
+    /// Current waiting reason for `owner`, if any.
+    pub fn hold_reason_for(&self, owner: &str) -> Option<String> {
+        let owner = device(owner);
+        self.hold_banner
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+            .as_ref()
+            .filter(|b| b.owner == owner)
+            .map(|b| b.reason.clone())
     }
 
-    /// The state for `launch_id`'s stream: its curtain's, or a lifted one for a launch without
-    /// a curtain (a resume, a curtain replaced by a newer launch).
+    /// The state for `launch_id`'s stream: its hold banner (only for that launch),
+    /// its curtain's, or a lifted one for a launch without a curtain.
     pub fn state_for(&self, launch_id: &str) -> CurtainState {
-        if let Some(reason) = self.hold_reason() {
+        if let Some(banner) = self
+            .hold_banner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .filter(|b| b.launch_id == launch_id)
+        {
             return CurtainState {
                 phase: Phase::StartingApp,
-                reason,
-                sequence: self.revision().max(1) as u32,
+                flags: flags::DISMISSIBLE,
+                reason: banner.reason.clone(),
+                sequence: banner.sequence,
                 ..Default::default()
             };
         }
@@ -258,6 +312,8 @@ impl Tracker {
         let before = active.curtain.state().phase;
         look.download = active.recent_download(Instant::now());
         if active.curtain.look(&look) {
+            self.sequence
+                .fetch_max(active.curtain.state().sequence, Ordering::AcqRel);
             let after = active.curtain.state().phase;
             if !active.curtain.active() {
                 active.display = None;
@@ -278,8 +334,30 @@ impl Tracker {
         }
     }
 
-    /// `device` lifts the curtain for everyone; only the device that launched the game may.
+    /// `device` lifts the curtain or skips an active launch hold; only the launching device may.
     pub fn dismiss(&self, uuid: &str) -> Result<LaunchCurtainSnapshot, DismissRefused> {
+        let caller = device(uuid);
+        {
+            let mut banner = self
+                .hold_banner
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if let Some(active) = banner.as_ref() {
+                if active.owner == caller {
+                    let release = Arc::clone(&active.release);
+                    *banner = None;
+                    drop(banner);
+                    release();
+                    self.bump();
+                    return Ok(LaunchCurtainSnapshot {
+                        revision: self.revision(),
+                        active: false,
+                        phase: rubylight_native_api::curtain::CurtainPhase::Dismissed,
+                        ..Default::default()
+                    });
+                }
+            }
+        }
         let mut inner = self.locked();
         let active = inner.as_mut().ok_or(DismissRefused::NoCurtain)?;
         if active.owner != device(uuid) {
@@ -299,12 +377,20 @@ impl Tracker {
     /// `GET /session/curtain` for `uuid`.
     pub fn snapshot(&self, uuid: &str) -> LaunchCurtainSnapshot {
         let revision = self.revision();
-        if let Some(reason) = self.hold_reason() {
+        let caller = device(uuid);
+        if let Some(banner) = self
+            .hold_banner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .filter(|b| b.owner == caller)
+        {
             return LaunchCurtainSnapshot {
                 revision,
                 active: true,
                 phase: rubylight_native_api::curtain::CurtainPhase::StartingApp,
-                reason: Some(reason),
+                dismissible: true,
+                reason: Some(banner.reason.clone()),
                 ..Default::default()
             };
         }

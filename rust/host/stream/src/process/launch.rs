@@ -583,38 +583,54 @@ fn launch_in(
     let baseline = lossless
         .as_ref()
         .map(|_| butterpollo_win_io::process::processes().unwrap_or_default());
-    // Emit `game.launching` and wait for any `hold: true` command hooks before swapping game
-    // files or running prep commands, so a cancelled launch leaves nothing to undo.
+    // Emit `game.launching` (real client name, not shell-sanitized) and wait for any
+    // `hold: true` command hooks before swapping game files or running prep commands,
+    // so a cancelled or skipped launch leaves nothing to undo.
     let cancellation = h.launch_cancellation();
+    let owner_uuid = environment
+        .get("SUNSHINE_CLIENT_UUID")
+        .map(String::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let raw_client_name = args
+        .get("clientName")
+        .map(String::as_str)
+        .unwrap_or_default();
+    let hold_launch_id = format!("hook-launch-{}", uuid::Uuid::new_v4());
     let launch_event = h.hooks.emit(
         "game.launching",
         serde_json::json!({
             "app": {"id": app.id(), "name": app.name},
             "device": {
-                "name": environment.get("SUNSHINE_CLIENT_NAME").map(String::as_str).unwrap_or_default(),
-                "uuid": environment.get("SUNSHINE_CLIENT_UUID").map(String::as_str).unwrap_or_default(),
+                "name": raw_client_name,
+                "uuid": owner_uuid,
             }
         }),
     );
     {
-        struct ClearHoldReason<'a>(&'a crate::launch_curtain::Tracker);
-        impl Drop for ClearHoldReason<'_> {
+        struct ClearHold<'a> {
+            curtain: &'a crate::launch_curtain::Tracker,
+            launch_id: String,
+        }
+        impl Drop for ClearHold<'_> {
             fn drop(&mut self) {
-                self.0.set_hold_reason(None);
+                self.curtain.clear_hold(&self.launch_id);
             }
         }
-        let _clear = ClearHoldReason(&h.curtain);
-        let outcomes = h
+        let _clear = ClearHold {
+            curtain: &h.curtain,
+            launch_id: hold_launch_id.clone(),
+        };
+        let _outcomes = h
             .hooks
-            .run_holds(&launch_event, cancellation.as_deref(), |msg| {
-                h.curtain.set_hold_reason(Some(msg.to_owned()));
+            .run_holds(&launch_event, cancellation.as_deref(), |msg, skip| {
+                h.curtain
+                    .set_hold(&hold_launch_id, &owner_uuid, msg.to_owned(), skip);
             });
+        // Dismiss skips only the hold (HoldResult::Released); only a real launch cancel stops launch.
         if cancellation
             .as_deref()
             .is_some_and(butterpollo_win_io::process::CommandCancellation::requested)
-            || outcomes
-                .iter()
-                .any(|o| matches!(o.result, butterpollo_session::hooks::HoldResult::Cancelled))
         {
             anyhow::bail!(LAUNCH_STOPPED);
         }

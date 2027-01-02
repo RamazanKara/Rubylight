@@ -158,6 +158,14 @@ impl Curtain {
         !self.state.phase.lifts()
     }
 
+    /// Ensures this curtain's sequence starts strictly above `min` so sequence
+    /// numbers never go back after a pre-stream hold banner.
+    pub fn ensure_sequence_above(&mut self, min: u32) {
+        if self.state.sequence <= min {
+            self.state.sequence = min.saturating_add(1).max(1);
+        }
+    }
+
     /// One look at the PC. Returns whether the state changed or is due again, with a new
     /// sequence; a lifted curtain never changes.
     pub fn look(&mut self, look: &Look) -> bool {

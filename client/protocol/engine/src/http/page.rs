@@ -92,7 +92,11 @@ impl<P> Client<P> {
     ) -> Option<Result<Response, Error>> {
         let path = request.target.split('?').next().unwrap_or_default();
         let clipboard = path == "actions/clipboard"
-            && (method == "GET"
+            && ((method == "GET"
+                && request
+                    .target
+                    .split_once('?')
+                    .is_none_or(|(_, query)| query.split('&').next() != Some("type=text")))
                 || body.is_some_and(|b| {
                     b.bytes.len() > rubylight_protocol::clipboard_sync::MAX_PAYLOAD_BYTES
                 }));
@@ -139,5 +143,83 @@ impl<P> Client<P> {
             .unwrap_or_else(|| {
                 super::transport::send_request(method, request, &self.cancel, headers, body)
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::http::{HostClient, transport::Timeouts};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    struct CountingBulk(Arc<AtomicUsize>);
+
+    impl file::Transport for CountingBulk {
+        fn send(&self, _call: file::Call<'_, '_>) -> Result<Response, Error> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Ok(Response {
+                status: 200,
+                reason: "OK".into(),
+                content_type: None,
+                headers: vec![],
+                body: vec![],
+            })
+        }
+    }
+
+    #[test]
+    fn clipboard_text_get_stays_on_request_while_image_uses_bulk() {
+        let identity = Arc::new(crate::http::identity::tests::fixture());
+        let cert = identity.certificate_der().to_vec();
+        let client = HostClient::new("127.0.0.1", 47989, identity).unwrap();
+        {
+            let mut state = client.state.lock().unwrap();
+            state.server_certificate = Some(cert);
+            state.https_port = 47984;
+        }
+        let peer = Arc::new(client.page_peer().unwrap());
+        let bulk_calls = Arc::new(AtomicUsize::new(0));
+        let _guard = file::register(peer, false, Arc::new(CountingBulk(bulk_calls.clone())));
+        let tls = client.tls().unwrap();
+        let make = |target: &'static str| Request {
+            host: &client.host,
+            port: 47984,
+            target,
+            tls: Some(tls.clone()),
+            timeouts: Timeouts {
+                connect: std::time::Duration::from_secs(1),
+                read: Some(std::time::Duration::from_secs(1)),
+            },
+            body_limit: 1024,
+        };
+
+        // GET /actions/clipboard?type=text stays off the bulk transport (goes to REQUEST).
+        let text_get = make("actions/clipboard?type=text&uniqueid=abc");
+        let _ = client.page_request("GET", &text_get, &[], None);
+        assert_eq!(bulk_calls.load(Ordering::Relaxed), 0);
+
+        // GET /actions/clipboard?type=image uses the bulk transport.
+        let image_get = make("actions/clipboard?type=image&uniqueid=abc");
+        assert!(client.page_request("GET", &image_get, &[], None).is_some());
+        assert_eq!(bulk_calls.load(Ordering::Relaxed), 1);
+
+        // Small POST /actions/clipboard stays off bulk; oversized POST uses bulk.
+        let small = Body {
+            content_type: "text/plain",
+            bytes: b"hello",
+        };
+        let _ = client.page_request("POST", &text_get, &[], Some(small));
+        assert_eq!(bulk_calls.load(Ordering::Relaxed), 1);
+
+        let large_bytes = vec![b'a'; rubylight_protocol::clipboard_sync::MAX_PAYLOAD_BYTES + 1];
+        let large = Body {
+            content_type: "text/plain",
+            bytes: &large_bytes,
+        };
+        assert!(client.page_request("POST", &text_get, &[], Some(large)).is_some());
+        assert_eq!(bulk_calls.load(Ordering::Relaxed), 2);
     }
 }

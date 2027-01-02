@@ -71,6 +71,12 @@ impl Link {
         false
     }
 
+    /// Page navigation stops accepting control work while active transfers
+    /// drain. The page task owns the connection until the last caller exits.
+    pub fn detach(&self) {
+        *self.phase.lock().unwrap() = Phase::Closed;
+        self.changed.notify_all();
+    }
     pub fn close(&self) {
         let old = std::mem::replace(&mut *self.phase.lock().unwrap(), Phase::Closed);
         self.changed.notify_all();

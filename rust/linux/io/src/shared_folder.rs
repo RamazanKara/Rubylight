@@ -35,7 +35,7 @@ impl SharedFolder {
         if !root.is_absolute() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                format!("the shared folder {} is not absolute", root.display()),
+                "the shared folder must be absolute",
             )
             .into());
         }
@@ -76,11 +76,7 @@ impl SharedFolder {
         }
         open_below(&self.handle, names, flags).map_err(|error| match error.raw_os_error() {
             Some(libc::ELOOP | libc::EXDEV) => {
-                tracing::warn!(
-                    "Shared folders refused {} in {}: it goes through a link",
-                    names.join("/"),
-                    self.root.display()
-                );
+                tracing::warn!("Shared folders refused a path outside the selected folder");
                 UserFolderError::OutsideFolder
             }
             _ => error.into(),

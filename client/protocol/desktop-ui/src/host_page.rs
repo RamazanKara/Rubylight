@@ -404,14 +404,33 @@ pub(crate) fn request_error(error: std::io::Error) -> String {
     trf("Could not start the request: {}", &[&error])
 }
 
-/// Bytes transferred and total bytes, shared with the worker.
-#[derive(Default)]
+/// Bytes transferred and total bytes, shared with the worker. Waiting state
+/// comes directly from [`nightjar_policy::http::TransferCancel::waiting_since`].
 pub struct Progress {
+    cancel: Arc<nightjar_policy::http::TransferCancel>,
     done: AtomicU64,
     total: AtomicU64,
 }
 
+impl Default for Progress {
+    fn default() -> Self {
+        Self::with_cancel(Arc::new(nightjar_policy::http::TransferCancel::new()))
+    }
+}
+
 impl Progress {
+    pub fn with_cancel(cancel: Arc<nightjar_policy::http::TransferCancel>) -> Self {
+        Self {
+            cancel,
+            done: AtomicU64::new(0),
+            total: AtomicU64::new(0),
+        }
+    }
+
+    pub fn cancel(&self) -> &Arc<nightjar_policy::http::TransferCancel> {
+        &self.cancel
+    }
+
     pub fn get(&self) -> (u64, u64) {
         (
             self.done.load(Ordering::Relaxed),
@@ -419,9 +438,15 @@ impl Progress {
         )
     }
 
+    pub fn waiting(&self) -> bool {
+        self.cancel.waiting_since().is_some()
+    }
+
     pub fn set(&self, done: u64, total: u64) {
         self.done.store(done, Ordering::Relaxed);
-        self.total.store(total, Ordering::Relaxed);
+        if total != 0 || done != 0 {
+            self.total.store(total, Ordering::Relaxed);
+        }
     }
 }
 

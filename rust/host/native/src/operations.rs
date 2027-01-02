@@ -68,6 +68,14 @@ pub(super) fn device_key(device: &Device) -> Result<Hash> {
 }
 
 pub(super) fn grant(device: &Device) -> Result<Hash> {
+    grant_with(device, false)
+}
+
+pub(super) fn file_grant(device: &Device) -> Result<Hash> {
+    grant_with(device, true)
+}
+
+fn grant_with(device: &Device, file: bool) -> Result<Hash> {
     ensure!(device.authorized());
     let peer = device.peer();
     let mut client = butterpollo_web::native_api::caller(&device.service.h, &peer)
@@ -87,14 +95,28 @@ pub(super) fn grant(device: &Device) -> Result<Hash> {
         butterpollo_stream::network::Reach::Wan => 2u8,
     };
     let config = device.service.h.config.read().unwrap();
-    Ok(Sha256::digest(serde_json::to_vec(&(
-        client,
-        device.peer.second_screen,
-        reach,
-        outside_home,
-        &config.values,
-    ))?)
-    .into())
+    let caller = (client, device.peer.second_screen, reach, outside_home);
+    let bytes = if file {
+        // Changes to unrelated encoder, display or UI options do not
+        // revoke a running transfer. Keep the operation cache independent.
+        let access = [
+            "file_transfer",
+            "file_transfer_dir",
+            "file_transfer_max_mb",
+            "shared_folders",
+            "clipboard_image",
+            "clipboard_image_max_mb",
+            "dvr_enabled",
+            "dvr_directory",
+            "background_mode",
+            "workstation_enabled",
+        ]
+        .map(|key| config.values.get(key));
+        serde_json::to_vec(&(caller, access))?
+    } else {
+        serde_json::to_vec(&(caller, &config.values))?
+    };
+    Ok(Sha256::digest(bytes).into())
 }
 
 fn prune(saved: &mut VecDeque<Saved>) {

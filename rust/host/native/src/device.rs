@@ -47,6 +47,7 @@ pub(super) struct Device {
     pub peer: tls::Connection,
     id: Option<String>,
     pub link: Option<Arc<crate::media::Link>>,
+    bulk: bool,
 }
 
 /// Order access scope from least strict (`Pc`, at home) to strictest (`Wan`,
@@ -104,14 +105,33 @@ impl Device {
         peer.peer = effective_peer(self.peer.local, self.proven_peer(), observed);
         peer
     }
+    fn enabled(&self) -> bool {
+        self.id.is_some() && self.current(|c| Some(&c.uuid) == self.id.as_ref()) == Some(true)
+    }
+    fn address_valid(&self) -> bool {
+        let observed = butterpollo_stream::network::udp_peer(self.connection.remote_address());
+        if self.bulk
+            && let Some(link) = &self.link
+        {
+            let ip = crate::canonical(observed).ip();
+            return if self.playing() {
+                link.bulk_ip_allowed(ip)
+            } else {
+                crate::canonical(self.peer.peer) == crate::canonical(observed)
+                    && link.bulk_ip_allowed(ip)
+            };
+        }
+        self.playing() || crate::canonical(self.proven_peer()) == crate::canonical(observed)
+    }
+    pub(super) fn denial_code(&self) -> u32 {
+        if self.enabled() && !self.address_valid() {
+            close::AGAIN
+        } else {
+            close::REVOKED
+        }
+    }
     pub fn authorized(&self) -> bool {
-        self.id.is_some()
-            && self.current(|c| Some(&c.uuid) == self.id.as_ref()) == Some(true)
-            && (self.playing()
-                || crate::canonical(self.proven_peer())
-                    == crate::canonical(butterpollo_stream::network::udp_peer(
-                        self.connection.remote_address(),
-                    )))
+        self.enabled() && self.address_valid()
     }
 
     async fn invalidated(&self) -> u32 {
@@ -133,16 +153,15 @@ impl Device {
             }
             if self.playing() {
                 if !self.viewer() {
-                    return close::REVOKED;
+                    return self.denial_code();
                 }
                 continue;
             }
-            if let Some(code) = invalidation(
-                self.proven_peer(),
-                butterpollo_stream::network::udp_peer(self.connection.remote_address()),
-                self.id.is_none() || self.authorized(),
-            ) {
-                return code;
+            if self.id.is_some() && !self.enabled() {
+                return close::REVOKED;
+            }
+            if !self.address_valid() {
+                return close::AGAIN;
             }
         }
     }
@@ -231,22 +250,23 @@ impl Device {
                 }
             }
         };
+        let check_view = || -> Result<()> {
+            if self.link.is_some() && !self.viewer() {
+                // Commit the denial before serve sees the initial address
+                // again, even if the invalidation timer lost this race.
+                self.connection.close(close::REVOKED);
+                anyhow::bail!("view permission revoked");
+            }
+            Ok(())
+        };
         let write = async {
             let mut tick = interval(Duration::from_millis(200));
             loop {
                 tokio::select! {
-                    _=tick.tick(),if self.link.is_some()=>{
-                        if !self.viewer() {
-                            self.connection.close(close::REVOKED);
-                            anyhow::bail!("viewer revoked");
-                        }
-                    }
+                    _=tick.tick(),if self.link.is_some()=>check_view()?,
                     event=rx.recv()=>{
                         let Some(event)=event else {return Ok::<_,anyhow::Error>(())};
-                        if self.link.is_some() && !self.viewer() {
-                            self.connection.close(close::REVOKED);
-                            anyhow::bail!("viewer revoked");
-                        }
+                        check_view()?;
                         ensure!(event.expires>Instant::now());
                         timeout_at(event.expires,writer.write_record(&event.bytes)).await??;
                     }
@@ -280,11 +300,12 @@ impl Device {
             code=self.invalidated()=>{self.connection.close(code);return Ok(())},
         };
         let mut caller = self.clone();
-        if let bulk::Binding::Child(link) = binding {
-            caller.link = link.clone();
+        if let bulk::Binding::Child(link, receive_kib) = binding {
+            caller.bulk = true;
+            caller.link = link;
             return tokio::select! {
                 code=caller.invalidated()=>{self.connection.close(code);Ok(())},
-                result=bulk::serve(&caller, urgent, link)=>result,
+                result=bulk::serve(&caller, urgent, receive_kib)=>result,
             };
         }
         caller.link = media.as_ref().map(|guard| guard.link.clone());
@@ -377,7 +398,11 @@ impl Device {
         }
     }
 
-    pub(super) async fn grant_changed(&self, before: [u8; 32]) {
+    pub(super) async fn grant_changed(
+        &self,
+        before: [u8; 32],
+        check: fn(&Self) -> Result<[u8; 32]>,
+    ) {
         let mut roamed = self.link.as_ref().map(|link| link.roam_watch());
         loop {
             tokio::select! {
@@ -393,7 +418,7 @@ impl Device {
                     }
                 }
             }
-            if grant(self).ok() != Some(before) {
+            if check(self).ok() != Some(before) {
                 return;
             }
         }
@@ -507,7 +532,7 @@ impl Device {
                 tokio::select! {
                     biased;
                     _=cancelled=>Ok(None),
-                    _=device.grant_changed(before)=>Ok(None),
+                    _=device.grant_changed(before, grant)=>Ok(None),
                     answer=device.service.operations.dispatch(&device,request,notify)=>answer.map(Some),
                 }
             });
@@ -530,7 +555,7 @@ impl Device {
         let delivery = stream.delivery();
         let sent = tokio::select! {
             biased;
-            _ = caller.grant_changed(before) => false,
+            _ = caller.grant_changed(before, grant) => false,
             _ = tokio::time::sleep(Duration::from_secs(30)) => false,
             sent = async {stream.send_answer(method, &answer).await.is_ok() && delivery.await} => sent,
         };
@@ -600,6 +625,7 @@ pub(super) async fn serve(service: Arc<Service>, local: SocketAddr, connection: 
         peer,
         id: None,
         link: None,
+        bulk: false,
     };
     device.id = device.current(|c| c.uuid.clone());
     let code = tokio::select! {
@@ -607,17 +633,17 @@ pub(super) async fn serve(service: Arc<Service>, local: SocketAddr, connection: 
         _=device.connection.closed()=>return,
         _=device.run()=>invalidation(
             device.peer.peer,butterpollo_stream::network::udp_peer(device.connection.remote_address()),
-            device.id.is_none() || device.authorized(),
+            device.id.is_none() || device.enabled(),
         ).unwrap_or(close::DONE),
     };
     device.connection.close(code);
 }
 
 fn invalidation(initial: SocketAddr, current: SocketAddr, enabled: bool) -> Option<u32> {
-    if crate::canonical(initial) != crate::canonical(current) {
-        Some(close::AGAIN)
-    } else if !enabled {
+    if !enabled {
         Some(close::REVOKED)
+    } else if crate::canonical(initial) != crate::canonical(current) {
+        Some(close::AGAIN)
     } else {
         None
     }
@@ -627,6 +653,12 @@ fn invalidation(initial: SocketAddr, current: SocketAddr, enabled: bool) -> Opti
 mod tests {
     use super::*;
     #[test]
+    fn bulk_revocation_precedes_a_changed_address() {
+        let a = "127.0.0.1:1".parse().unwrap();
+        let b = "127.0.0.2:2".parse().unwrap();
+        assert_eq!(invalidation(a, b, false), Some(close::REVOKED));
+    }
+    #[test]
     fn address_changes_request_a_fresh_path_without_revoking_the_pairing() {
         let a = "127.0.0.1:1".parse().unwrap();
         let b = "127.0.0.1:2".parse().unwrap();
@@ -634,7 +666,7 @@ mod tests {
         assert_eq!(invalidation(a, mapped, true), None);
         let local = crate::local_address("[::]:1".parse().unwrap(), None, a).unwrap();
         assert_eq!(local, a);
-        assert_eq!(invalidation(a, b, false), Some(close::AGAIN));
+        assert_eq!(invalidation(a, b, true), Some(close::AGAIN));
         assert_eq!(invalidation(a, a, false), Some(close::REVOKED));
         assert_eq!(invalidation(a, a, true), None);
     }
@@ -744,6 +776,7 @@ mod tests {
                 },
                 id: Some(f.host.paired.read().unwrap().clients[0].uuid.clone()),
                 link: None,
+                bulk: false,
             }
         };
         let d_pc = make(Connection::new(accepted_pc).unwrap(), target_pc);

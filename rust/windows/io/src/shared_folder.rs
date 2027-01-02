@@ -72,7 +72,7 @@ impl SharedFolder {
         if !root.is_absolute() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                format!("the shared folder {} is not absolute", root.display()),
+                "the shared folder must be absolute",
             )
             .into());
         }
@@ -82,12 +82,12 @@ impl SharedFolder {
         if !handle.metadata()?.is_dir() {
             return Err(io::Error::new(
                 io::ErrorKind::NotADirectory,
-                format!("the shared folder {} is not a folder", root.display()),
+                "the shared root must be a directory",
             )
             .into());
         }
         let resolved = PathBuf::from(final_path(&handle)?);
-        local_root(root, &resolved)?;
+        local_root(&resolved)?;
         Ok(Self {
             root: resolved,
             token,
@@ -119,11 +119,7 @@ impl SharedFolder {
         if same_name(&actual, path.as_os_str()) {
             Ok(())
         } else {
-            tracing::warn!(
-                "Shared folders refused {}: Windows opened {}",
-                path.display(),
-                actual.display()
-            );
+            tracing::warn!("Shared folders refused a path outside the selected folder");
             Err(UserFolderError::OutsideFolder)
         }
     }
@@ -247,15 +243,11 @@ impl SharedFolder {
 
 /// Fails unless `resolved`, where Windows resolved the shared folder `root`,
 /// is a UTF-8 path on this PC rather than a network share.
-fn local_root(root: &Path, resolved: &Path) -> io::Result<()> {
+fn local_root(resolved: &Path) -> io::Result<()> {
     let Some(path) = resolved.to_str() else {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            format!(
-                "the shared folder {} resolves to {}, which is not valid Unicode",
-                root.display(),
-                resolved.display()
-            ),
+            "the shared folder requires a Unicode path",
         ));
     };
     if path
@@ -264,10 +256,7 @@ fn local_root(root: &Path, resolved: &Path) -> io::Result<()> {
     {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
-            format!(
-                "the shared folder {} leads to the network share {path}",
-                root.display()
-            ),
+            "network shares are not supported",
         ));
     }
     Ok(())

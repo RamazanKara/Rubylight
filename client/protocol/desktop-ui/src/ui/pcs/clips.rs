@@ -17,6 +17,16 @@ pub trait DvrClipSource: Send + Sync {
         dest: &std::path::Path,
         progress: &mut dyn FnMut(u64, u64),
     ) -> Result<(std::path::PathBuf, u64), String>;
+    fn download_with_cancel(
+        &self,
+        id: &str,
+        dest: &std::path::Path,
+        cancel: &nightjar_policy::http::TransferCancel,
+        progress: &mut dyn FnMut(u64, u64),
+    ) -> Result<(std::path::PathBuf, u64), String> {
+        let _ = cancel;
+        self.download(id, dest, progress)
+    }
     fn delete(&self, id: &str) -> Result<(), String>;
     fn cancel(&self);
 }
@@ -190,7 +200,8 @@ impl DvrClips {
                     progress.set(done, total);
                     waker();
                 };
-                let result = source.download(&id, &dest, &mut on_progress);
+                let result =
+                    source.download_with_cancel(&id, &dest, progress.cancel(), &mut on_progress);
                 ClipAnswer::Downloaded { id, result }
             })
         {

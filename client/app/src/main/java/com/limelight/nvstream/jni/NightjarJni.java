@@ -450,6 +450,8 @@ public final class NightjarJni {
 
     public static native boolean dvrDownloadCancel(long transferId);
 
+    public static native boolean dvrDownloadIsWaiting(long transferId);
+
     public static native String dvrDownloadRun(
             long transferId, String address, int httpPort, int httpsPort,
             String serverCertificatePem, String uniqueId,

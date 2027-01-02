@@ -317,7 +317,7 @@ async fn bulk_unknown_length_requires_clean_fin_and_drops_partial_on_error() {
         let (h, _) = setup_with(
             &f,
             Router::new().route(
-                "/api/native/v1/files/content",
+                "/api/native/v1/folders/{key}/content",
                 get(move || async move {
                     let mut response = axum::response::Response::new(Body::new(Generated::new(
                         CHUNK as u64,
@@ -338,9 +338,10 @@ async fn bulk_unknown_length_requires_clean_fin_and_drops_partial_on_error() {
         tokio::task::spawn_blocking(move || {
             let path = dir.join("result");
             let result = nightjar_engine::http::transfers::download_into(&path, |sink| {
-                client.download_file(
+                client.download_folder_file_stream(
                     "x",
-                    CHUNK as u64,
+                    "x",
+                    None,
                     sink,
                     &mut |_, _| {},
                     &TransferCancel::new(),
@@ -414,4 +415,141 @@ async fn bulk_clipboard_ranges_chunk_refusals_and_app_art() {
     })
     .await
     .unwrap();
+}
+
+async fn scripted_child(endpoint: &Endpoint, bulk: bool) -> (Connection, Stream) {
+    use rubylight_native::wire::hello::BulkHello;
+    let conn = Connection::new(endpoint.accept().await.unwrap().await.unwrap()).unwrap();
+    let mut urgent = conn.accept().await.unwrap();
+    let mut buf = Vec::new();
+    let hello = urgent.read_record(&mut buf).await.unwrap();
+    if bulk {
+        let proof = BulkHello::decode(hello).unwrap();
+        assert!(proof.receive_kib > 0);
+    } else {
+        assert!(ClientHello::decode(hello).is_some());
+    }
+    buf.clear();
+    assert!(
+        HostHello {
+            version: VERSION,
+            run: [1; 16],
+            ..Default::default()
+        }
+        .encode_into(&mut buf)
+    );
+    urgent.write_record(&buf).await.unwrap();
+    conn.paired();
+    (conn, urgent)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bulk_client_rejects_short_clean_fin_and_missing_listed_length() {
+    use rubylight_native::wire::route::FileAnswer;
+    let f = Fixture::new();
+    let config = server_config(identity(&f.host).unwrap(), tls::native_proof()).unwrap();
+    let server = endpoint(udp(), Some(config), Arc::new(())).unwrap();
+    let (page, (parent, _guard)) = tokio::join!(
+        open(&f, server.local_addr().unwrap().port()),
+        scripted_child(&server, false)
+    );
+    let (_page, client) = page;
+    let work = tokio::task::spawn_blocking(move || {
+        for expected in [Some(1), None, Some(2)] {
+            let mut sink = Vec::new();
+            let result =
+                client.download_file("x", 2, &mut sink, &mut |_, _| {}, &TransferCancel::new());
+            assert_eq!(sink.len(), expected.unwrap_or(0));
+            assert_eq!(result.is_ok(), expected == Some(2));
+        }
+    });
+    let (child, _channel) = scripted_child(&server, true).await;
+    assert_ne!(child.remote_address(), parent.remote_address());
+    for (bytes, n) in [(Some(2), 1), (None, 2), (Some(2), 2)] {
+        let mut file = File::new(child.accept().await.unwrap()).unwrap();
+        let _ = file.request().await.unwrap();
+        file.answer(
+            200,
+            &FileAnswer {
+                bytes,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        file.write(&[0; 2][..n]).await.unwrap();
+        file.finish().unwrap();
+    }
+    timeout(WAIT, work).await.unwrap().unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bulk_fifth_call_waits_and_drains_after_hide() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let f = Fixture::new();
+    f.client(u32::MAX);
+    let count = Arc::new(AtomicUsize::default());
+    let hold = Arc::new(tokio::sync::Semaphore::new(0));
+    let handler = {
+        let gate = hold.clone();
+        let calls = count.clone();
+        get(move || async move {
+            calls.fetch_add(1, Ordering::Relaxed);
+            gate.acquire().await.unwrap().forget();
+            [0u8; 1].to_vec()
+        })
+    };
+    let (host, _) = setup_with(
+        &f,
+        Router::new().route("/api/native/v1/files/content", handler),
+    );
+    let (pages, client) = open(&f, host.endpoint.local_addr().unwrap().port()).await;
+    let mut calls = vec![];
+    let cancel = Arc::new(TransferCancel::new());
+    for i in 0..5 {
+        let pc = client.clone();
+        let transfer = if i == 4 {
+            cancel.clone()
+        } else {
+            Arc::new(TransferCancel::new())
+        };
+        calls.push(tokio::task::spawn_blocking(move || {
+            pc.download_file("x", 1, &mut io::sink(), &mut |_, _| {}, &transfer)
+        }));
+        if i == 3 {
+            until("four active", WAIT, || count.load(Ordering::Relaxed) == 4).await;
+        }
+    }
+    until("fifth waiting", WAIT, || cancel.waiting_since().is_some()).await;
+    assert_eq!(count.load(Ordering::Relaxed), 4);
+    pages.hide();
+    hold.add_permits(5);
+    for call in calls {
+        assert_eq!(timeout(WAIT, call).await.unwrap().unwrap().unwrap(), 1);
+    }
+    assert_eq!(count.load(Ordering::Relaxed), 5);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bulk_cached_child_reconnects_after_child_close() {
+    let f = Fixture::new();
+    f.client(u32::MAX);
+    let (host, _) = setup_with(
+        &f,
+        Router::new().route("/api/native/v1/files/content", get(|| async { [7u8; 4].to_vec() })),
+    );
+    let (_pages, client) = open(&f, host.endpoint.local_addr().unwrap().port()).await;
+    let run = || {
+        let pc = client.clone();
+        tokio::task::spawn_blocking(move || {
+            pc.download_file("x", 4, &mut io::sink(), &mut |_, _| {}, &TransferCancel::new())
+        })
+    };
+    assert_eq!(timeout(WAIT, run()).await.unwrap().unwrap().unwrap(), 4);
+    // Close only the cached bulk child while keeping the parent open; once the
+    // close reaches the client, the pool must dial a replacement child and
+    // complete the next transfer.
+    host.service.parents.close_children();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(timeout(WAIT, run()).await.unwrap().unwrap().unwrap(), 4);
 }

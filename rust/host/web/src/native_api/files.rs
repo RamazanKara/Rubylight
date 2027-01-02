@@ -195,10 +195,15 @@ fn allowed(h: &Shared, c: &Connection, bit: u32, name: &str) -> Result<Client, F
 /// For file transfer it is [`allowed`], so turning File transfer off,
 /// revoking the bit or unpairing the device ends the transfer.
 pub(super) struct Recheck {
+    native: Option<butterpollo_stream::file_transfers::NativeFile>,
     allowed: Box<dyn FnMut() -> Result<(), Failure> + Send>,
     at: Instant,
 }
 impl Recheck {
+    pub(super) fn for_body(mut self, extensions: &axum::http::Extensions) -> Self {
+        self.native = extensions.get().cloned();
+        self
+    }
     fn new(h: &Shared, c: &Connection, bit: u32, name: &'static str) -> Self {
         let (h, c) = (h.clone(), c.clone());
         Self::with(move || allowed(&h, &c, bit, name).map(drop))
@@ -207,6 +212,7 @@ impl Recheck {
     pub(super) fn with(allowed: impl FnMut() -> Result<(), Failure> + Send + 'static) -> Self {
         Self {
             allowed: Box::new(allowed),
+            native: None,
             at: Instant::now(),
         }
     }
@@ -326,6 +332,7 @@ pub(super) fn failure(what: &str, error: UserFolderError) -> Failure {
                 "Another program on the PC has this file open. Close it and try again.",
             )
         }
+        UserFolderError::Io(error) => Failure::internal(what, error.kind()),
         error => Failure::internal(what, error),
     }
 }
@@ -408,7 +415,8 @@ pub(super) async fn content(
         }
         Err(error) => return Err(failure("open the file", error).into()),
     };
-    let mut recheck = Recheck::new(&h, &c, FILE_DOWNLOAD, "Download files");
+    let mut recheck =
+        Recheck::new(&h, &c, FILE_DOWNLOAD, "Download files").for_body(request.extensions());
     // Recheck after opening on the blocking pool in case permission was revoked meanwhile.
     recheck.force_check()?;
     Ok(send_file(h, slot, file, length, recheck))

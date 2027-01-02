@@ -123,7 +123,7 @@ struct Order {
     paths: path::Paths,
     settings: Option<(u32, Duration)>,
     reports: Reports,
-    files: files::Rate,
+
     stopped: bool,
     window: Option<Arc<super::window::Window>>,
     playing: bool,
@@ -236,6 +236,7 @@ pub(super) struct Output {
     heads: [AtomicUsize; CLASSES.len()],
     changed: Condvar,
     quic_bytes: AtomicUsize,
+    files: files::Signal,
 }
 
 impl Output {
@@ -256,7 +257,6 @@ impl Output {
                 paths: Default::default(),
                 settings: None,
                 reports: Reports::default(),
-                files: Default::default(),
                 stopped: false,
                 window: None,
                 playing: false,
@@ -264,6 +264,7 @@ impl Output {
             heads: Default::default(),
             changed: Condvar::new(),
             quic_bytes: AtomicUsize::new(0),
+            files: Default::default(),
         }
     }
 
@@ -276,6 +277,7 @@ impl Output {
     pub fn end_stream(&self) {
         let mut order = self.order.lock().unwrap();
         order.playing = false;
+        self.files.end();
         if let Some(window) = &order.window {
             window.clear();
         }
@@ -294,7 +296,7 @@ impl Output {
         order.budget = budget;
         order.reports = reports;
         order.settings = Some((rate_kbps, period));
-        order.files = Default::default();
+        self.files.start();
         order.playing = true;
         order.refresh(self.now());
     }
@@ -314,12 +316,12 @@ impl Output {
     ) -> bool {
         let mut order = self.order.lock().unwrap();
         let Order {
-            budget,
-            reports,
-            files,
-            ..
+            budget, reports, ..
         } = &mut *order;
-        let applied = reports.apply(budget, files, report, self.now(), rtt);
+        let applied = reports.apply(budget, report, self.now(), rtt);
+        if applied && reports.overusing {
+            self.files.delay(self.now());
+        }
         order.refresh(self.now());
         applied
     }
@@ -342,6 +344,7 @@ impl Output {
     pub fn stop(&self) {
         let mut order = self.order.lock().unwrap();
         order.stopped = true;
+        self.files.end();
         self.sealer.stop();
         self.changed.notify_all();
     }
@@ -395,10 +398,9 @@ impl Output {
         let bytes = self.quic_bytes.swap(0, Ordering::Relaxed);
         if bytes != 0 {
             let now = self.now();
-            let extra = order.files.unpaid(now, bytes as u64);
-            if extra != 0 {
-                order.budget.quic_sent(now, Class::Urgent, extra as u32);
-            }
+            // Only the control address is in Hub.peers. FILE sends,
+            // including headers and retransmissions, use another port.
+            order.budget.quic_sent(now, Class::Urgent, bytes as u32);
             order.refresh(now);
         }
     }
@@ -515,17 +517,6 @@ impl Output {
                 "control worker waited for a picture"
             );
         });
-    }
-    #[cfg(target_os = "linux")]
-    pub(super) fn high_guess(&self) {
-        self.order.lock().unwrap().files.high = true;
-    }
-    pub(super) fn close_file_window(&self, closed: bool) {
-        let mut order = self.order.lock().unwrap();
-        order.files.closed = closed;
-        if closed {
-            order.budget.bulk_delayed(self.now());
-        }
     }
     pub(super) fn batches(&self) -> [usize; 2] {
         self.order.lock().unwrap().batches

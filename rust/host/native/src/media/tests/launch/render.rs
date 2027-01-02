@@ -29,6 +29,8 @@ struct Output {
     times: Arc<std::sync::Mutex<[Vec<u64>; 2]>>,
     callbacks: Arc<std::sync::Mutex<[Vec<std::time::Instant>; 2]>>,
     roam_events: Arc<std::sync::Mutex<Vec<nightjar_engine::session::roam_types::RoamEvent>>>,
+    terminated: Arc<std::sync::OnceLock<i32>>,
+    failed_move: Arc<std::sync::OnceLock<std::time::Instant>>,
     video: Arc<AtomicUsize>,
     audio: Arc<AtomicUsize>,
 }
@@ -50,9 +52,16 @@ impl Output {
 }
 impl Listener for Output {
     fn control_event(&self, event: nightjar_engine::control::ControlEvent) {
-        if let nightjar_engine::control::ControlEvent::Roam(event) = event {
+        use nightjar_engine::{control::ControlEvent, session::roam_types::RoamEvent};
+        if let ControlEvent::Roam(event) = event {
+            if matches!(event, RoamEvent::Failed { .. }) {
+                let _ = self.failed_move.set(std::time::Instant::now());
+            }
             self.roam_events.lock().unwrap().push(event);
         }
+    }
+    fn connection_terminated(&self, error: i32) {
+        let _ = self.terminated.set(error);
     }
 }
 impl VideoDecoder for Output {

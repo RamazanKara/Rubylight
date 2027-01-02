@@ -155,10 +155,7 @@ fn listen_on(
             // Allow at least three chances to receive a QUIC acknowledgement.
             let timeout = butterpollo_stream::network::ping_timeout(&h.config.read().unwrap());
             let keep_alive = (timeout / 3).min(Duration::from_secs(5));
-            let mut transport = rubylight_native::server_transport();
-            transport.keep_alive_interval(Some(keep_alive));
-            transport.congestion_controller_factory(Arc::new(media::window::Factory::new()));
-            config.transport_config(Arc::new(transport));
+            config.transport_config(hub_transport(keep_alive));
             (hub.clone(), Some((config.clone(), keep_alive)))
         }
         None => (packets, None),
@@ -238,6 +235,16 @@ fn local_address(
     Ok(canonical(bound))
 }
 
+fn hub_transport(keep_alive: Duration) -> Arc<rubylight_native::quinn::TransportConfig> {
+    let mut transport = rubylight_native::server_transport();
+    transport.keep_alive_interval(Some(keep_alive));
+    let mut ack = rubylight_native::quinn::AckFrequencyConfig::default();
+    ack.max_ack_delay(Some(Duration::from_millis(2)));
+    transport.ack_frequency_config(Some(ack));
+    transport.congestion_controller_factory(Arc::new(media::window::Factory::new()));
+    Arc::new(transport)
+}
+
 fn accept_one(service: &Arc<Service>, bound: SocketAddr, incoming: Incoming) {
     let source = canonical(incoming.remote_address());
     let peer = network::udp_peer(source);
@@ -263,10 +270,7 @@ fn accept_one(service: &Arc<Service>, bound: SocketAddr, incoming: Incoming) {
     };
     let connecting = if let Some((base, keep_alive)) = &service.server_config {
         let mut config = base.clone();
-        let mut transport = rubylight_native::server_transport();
-        transport.keep_alive_interval(Some(*keep_alive));
-        transport.congestion_controller_factory(Arc::new(media::window::Factory::new()));
-        config.transport_config(Arc::new(transport));
+        config.transport_config(hub_transport(*keep_alive));
         incoming.accept_with(Arc::new(config))
     } else {
         incoming.accept()

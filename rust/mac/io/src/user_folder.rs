@@ -237,10 +237,7 @@ impl UserFolder {
             Some(path) if !path.is_absolute() => {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    format!(
-                        "the file transfer folder {} is not absolute",
-                        path.display()
-                    ),
+                    "the file transfer folder must be absolute",
                 )
                 .into());
             }
@@ -280,7 +277,7 @@ impl UserFolder {
             pin: Arc::new(pin),
         };
         if let Err(error) = folder.sweep() {
-            tracing::warn!(%error, "could not clean up stale Rubylight uploads");
+            tracing::warn!(kind = ?error.kind(), "could not clean up stale Rubylight uploads");
         }
         folder
     }
@@ -469,7 +466,7 @@ impl PartFile {
         }
         Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
-            format!("every numbered name of {} is taken", self.name),
+            "all numbered alternatives are taken",
         )
         .into())
     }
@@ -513,11 +510,8 @@ impl Write for PartFile {
 }
 impl Drop for PartFile {
     fn drop(&mut self) {
-        if let Err(error) = self.remove() {
-            tracing::warn!(
-                "File transfer could not delete the incomplete upload of {}: {error}",
-                self.name
-            );
+        if self.remove().is_err() {
+            tracing::warn!("Could not remove an incomplete upload");
         }
     }
 }
@@ -674,5 +668,12 @@ mod tests {
         assert_eq!(open(&["link", "file"]).unwrap_err(), Some(libc::ELOOP));
         assert_eq!(open(&["..", "secret"]).unwrap_err(), Some(libc::EXDEV));
         assert_eq!(open(&["/etc/hosts"]).unwrap_err(), Some(libc::EXDEV));
+    }
+
+    #[test]
+    fn errors_omit_folder_paths_and_file_names() {
+        let err = UserFolder::open(Some(Path::new("private-dir/secret"))).unwrap_err();
+        assert!(!err.to_string().contains("private-dir"));
+        assert!(!err.to_string().contains("secret"));
     }
 }

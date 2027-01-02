@@ -141,7 +141,7 @@ impl Running {
         }
     }
 
-    fn gaps(&self, name: &str) {
+    fn gaps(&self, name: &str) -> [u128; 2] {
         let gaps = self.out.callbacks.lock().unwrap().each_ref().map(|times| {
             times
                 .windows(2)
@@ -150,6 +150,7 @@ impl Running {
                 .unwrap()
         });
         eprintln!("{name} max callback intervals (picture, sound) us={gaps:?}");
+        gaps
     }
     fn signal(&self, last: u8) {
         let play = &self.started.playback.play;
@@ -419,9 +420,19 @@ impl Running {
 /// announces focus before any key is pressed and needs host polls throughout.
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn native_stream_roam_while_uploading() {
+    upload_across_move(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn bulk_punched_path_moves_while_uploading() {
+    upload_across_move(true).await;
+}
+
+async fn upload_across_move(punched: bool) {
     const SIZE: u64 = 16_000_000;
     let fixture = Fixture::new();
     let run = start(&fixture, SIZE, Output::default()).await;
+    run.started.playback.play.set_punched(punched);
     let old = run.started.playback.play.answer().attachment;
     let media = run.host.service.pipeline.clone().unwrap();
     let mut poll = media.recorded_input(&fixture.host);
@@ -454,105 +465,7 @@ async fn native_stream_roam_while_uploading() {
     run.stop().await;
 }
 
-/// Start with MTU 1500 on loopback. Shape traffic to and from .2 in a
-/// private namespace (20 Mbit/s each way, 30 ms each way, MTU 1280).
-/// Count bytes at the PC, independent of flow-control credit and buffering.
-#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
-#[ignore = "isolated shaped loopback, run alone after joining the upload credit window"]
-async fn native_stream_roam_with_upload() {
-    assert_eq!(std::env::var("RUBYLIGHT_LINE_MBPS").as_deref(), Ok("20"));
-    const SIZE: u64 = 500_000_000;
-    for upload in [false, true] {
-        let fixture = Fixture::new();
-        let run = start(&fixture, SIZE, Output::default()).await;
-        let old = run.started.playback.play.answer().attachment;
-        let read = || run.uploaded.load(Ordering::Acquire);
-        let media = run.host.service.pipeline.clone().unwrap();
-        let mut poll = media.recorded_input(&fixture.host);
-        let (driver, send) = run.keyboard();
-        let worker = upload.then(|| run.upload(SIZE));
-        // Leave at least 8 seconds of data for the slow leg. Finish the
-        // actual upload, including its response, before tearing down Play.
-        if upload {
-            let mut at = Instant::now();
-            until("fast upload", Duration::from_secs(120), || {
-                if at.elapsed() >= Duration::from_secs(5) {
-                    eprintln!("fast leg bytes={}", read());
-                    at = Instant::now();
-                }
-                // In the fixture this is the control worker, including
-                // acknowledgement of the input driver's initial focus.
-                poll();
-                assert!(
-                    !worker.as_ref().unwrap().is_finished(),
-                    "upload stopped before the change at {} bytes",
-                    read()
-                );
-                read() >= 470_000_000
-            })
-            .await;
-        }
-        run.retain_last_callback();
-        let start = Instant::now();
-        let mut n = read();
-        eprintln!("upload={upload} switch after {n} bytes");
-        run.signal(2);
-        let mut recovered = false;
-        for i in 0..8 {
-            let down = i % 2 == 0;
-            send.send(down).unwrap();
-            driver.waker().unpark();
-            let sent = Instant::now();
-            let mut applied = None;
-            while start.elapsed() < Duration::from_millis(500 * (i + 1)) {
-                poll();
-                if applied.is_none() && run.edges().len() > i as usize {
-                    applied = Some(sent.elapsed().as_millis());
-                }
-                tokio::time::sleep(Duration::from_millis(2)).await;
-            }
-            eprintln!("input edge {i} applied in ms={applied:?}");
-            let now = read();
-            let rate = (now - n) as f64 * 16e-6;
-            n = now;
-            eprintln!(
-                "upload={upload} t={} ms file={rate:.3} Mbit/s edges={:?}",
-                (i + 1) * 500,
-                run.edges()
-            );
-            // The first sample can include bytes already in flight
-            // on the fast link. Use complete slow-link intervals.
-            if (1..6).contains(&i) && rate >= 14.0 {
-                recovered = true;
-            }
-        }
-        run.gaps(if upload { "upload" } else { "idle" });
-        poll();
-        assert_eq!(run.started.playback.play.answer().attachment, old);
-        assert!(run.link.live());
-        assert_eq!(
-            run.edges(),
-            [true, false, true, false, true, false, true, false]
-        );
-        if let Some(worker) = worker {
-            // Complete the file even on a failed speed check without
-            // waiting for the remainder on a stalled or very slow line.
-            if !recovered {
-                run.signal(1);
-            }
-            until("complete response", Duration::from_secs(90), || {
-                poll();
-                worker.is_finished()
-            })
-            .await;
-            worker.await.unwrap();
-            assert_eq!(read(), SIZE as usize);
-            assert!(recovered, "did not reach 70% in three seconds");
-        }
-        drop(driver);
-        run.stop().await;
-    }
-}
+mod transfer;
 
 /// Relay that can forward client packets from a second address while optionally
 /// dropping all host replies on that address (no QUIC PATH_RESPONSE, no Part::Path).
@@ -2114,4 +2027,149 @@ async fn native_stream_roam_a_b_c_a_on_lossy_line() {
         "A-B-C-A on lossy line emitted RoamEvent::Failed: {events:?}"
     );
     run.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn bulk_play_child_requires_proven_ip_on_attach_and_during_transfer() {
+    use rubylight_native::{
+        Connection, Request,
+        file::Response,
+        quinn::{ConnectionError, ReadError},
+        wire::{
+            route::RouteRequest,
+            stream::{close, method},
+        },
+    };
+    let fixture = Fixture::new();
+    let _client = fixture.client(u32::MAX);
+    fixture.host.set_reconnect_fixture(Default::default());
+    let routes = butterpollo_stream::paired_https::router(
+        fixture.host.clone(),
+        axum::Router::new().route(
+            "/api/native/v1/files",
+            axum::routing::post(|body: axum::body::Body| async move {
+                let _ = axum::body::to_bytes(body, 1 << 20).await;
+            }),
+        ),
+    );
+    let (app, host) = super::super::super::desktop_with(&fixture, routes);
+    let host_addr = host.endpoint.local_addr().unwrap();
+    let (parent_relay, parent_addr) = DualRelay::listen(host_addr, "127.0.0.1:0", "127.0.0.2:0");
+    let peer = super::super::super::Peer::new(&fixture, parent_addr).await;
+    let _answer = peer
+        .change(method::LAUNCH, 1, super::super::super::launch(app.id()))
+        .await;
+    let link = host
+        .service
+        .hub
+        .as_ref()
+        .unwrap()
+        .player(&fixture.host.identity.der)
+        .unwrap();
+    assert_eq!(link.peer().ip(), std::net::IpAddr::from([127, 0, 0, 1]));
+
+    let dial = |bind: &str| {
+        let mut ep = rubylight_native::endpoint(
+            std::net::UdpSocket::bind(bind).unwrap(),
+            None,
+            Arc::new(()),
+        )
+        .unwrap();
+        ep.set_default_client_config(
+            rubylight_native::client_config(
+                crate::identity(&fixture.host).unwrap(),
+                Some(&fixture.host.identity.der),
+                false,
+            )
+            .unwrap(),
+        );
+        ep
+    };
+
+    // 1. Shift parent QUIC remote address to unproven 127.0.0.2 via one-way
+    // spoof (media proof stays on 127.0.0.1). A child from 127.0.0.2 must be
+    // rejected because Parents::attach binds to the proven link.peer().
+    parent_relay.mode.store(1, Ordering::Release);
+    let req = Request {
+        method: method::IDENTIFY,
+        operation: 2,
+        json: b"{}".to_vec(),
+        body: vec![],
+    };
+    let pconn = peer.conn.clone();
+    let _spoof = tokio::spawn(async move {
+        let _ = pconn.request(&req, 4096).await;
+    });
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    assert_eq!(link.peer().ip(), std::net::IpAddr::from([127, 0, 0, 1]));
+    let unproven = dial("127.0.0.2:0");
+    let bad_child = Connection::new(
+        unproven
+            .connect(host_addr, "localhost")
+            .unwrap()
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        bad_child
+            .bind_bulk(&peer.conn, host.service.run)
+            .await
+            .is_err(),
+        "Play bulk child from unproven IP must be rejected even when parent QUIC peer drifted"
+    );
+
+    // 2. Restore parent on proven 127.0.0.1, attach a valid child through a
+    // second DualRelay, then move ONLY the child to unproven 127.0.0.2.
+    parent_relay.mode.store(0, Ordering::Release);
+    let (child_relay, child_addr) = DualRelay::listen(host_addr, "127.0.0.1:0", "127.0.0.2:0");
+    let ep = dial("127.0.0.1:0");
+    let child_conn =
+        Connection::new(ep.connect(child_addr, "localhost").unwrap().await.unwrap()).unwrap();
+    let _urgent = child_conn
+        .bind_bulk(&peer.conn, host.service.run)
+        .await
+        .unwrap();
+    let mut file = child_conn
+        .file(&RouteRequest {
+            verb: "POST".into(),
+            target: "/api/native/v1/files".into(),
+            bytes: 4096,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        file.response().await.unwrap(),
+        Response::Credit(_)
+    ));
+
+    // Move the child to unproven 127.0.0.2 while Play stays proven on 127.0.0.1.
+    child_relay.mode.store(2, Ordering::Release);
+    let _ = file.write(&[7; 32]).await;
+    let err = tokio::time::timeout(Duration::from_secs(3), file.response())
+        .await
+        .expect("unproven child IP must terminate transfer")
+        .err()
+        .expect("transfer must fail when bulk child leaves proven Play IP");
+    let code = err
+        .get_ref()
+        .and_then(|e| e.downcast_ref::<ReadError>())
+        .and_then(|e| match e {
+            ReadError::Reset(code) => Some(code.into_inner()),
+            ReadError::ConnectionLost(ConnectionError::ApplicationClosed(c)) => {
+                Some(c.error_code.into_inner())
+            }
+            _ => None,
+        });
+    assert_eq!(
+        code,
+        Some(u64::from(close::AGAIN)),
+        "bulk child drifting off proven Play IP must close with AGAIN, got {err:?}"
+    );
+    tokio::time::timeout(Duration::from_secs(2), child_conn.closed())
+        .await
+        .unwrap();
+    drop(peer);
+    host.shutdown().await;
 }

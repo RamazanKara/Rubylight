@@ -1,106 +1,66 @@
-//! No clock or worker for an idle child. Once a transfer shares a path with
-//! a player, wait for its turns away from both the UDP and media workers.
+//! Download pacing follows the current child, including a QUIC migration.
+//! The client paces uploads with its own ACKs and the signal in each credit.
 use crate::{device::Device, media::window::Window};
-use rubylight_native::{file::STALL, wire::stream::close};
-use std::sync::{Arc, mpsc};
-use tokio::sync::oneshot;
-
-struct Pull {
-    limit: usize,
-    download: bool,
-    ready: oneshot::Sender<usize>,
-}
+use rubylight_native::{
+    file::{
+        STALL,
+        pace::{Pressure, Turns},
+    },
+    wire::stream::close,
+};
 
 pub(super) struct Pace {
-    window: Option<Arc<Window>>,
     peer: std::net::SocketAddr,
-    sender: Option<mpsc::Sender<Pull>>,
+    kib: u32,
+    turns: Option<Turns>,
 }
 
+pub(super) fn pressure(device: &Device) -> Pressure {
+    device
+        .service
+        .hub
+        .as_ref()
+        .map_or(Pressure::Idle, |h| h.pressure())
+}
 impl Pace {
-    pub fn new(device: &Device) -> Self {
+    pub fn new(device: &Device, kib: u32) -> Self {
         Self {
             peer: device.connection.remote_address(),
-            window: Window::of(&device.connection),
-            sender: None,
+            kib,
+            turns: None,
         }
     }
-
-    pub fn received(&self, n: usize) {
-        if let Some(window) = &self.window {
-            window.delivered(n as u64);
-        }
-    }
-
-    pub async fn take(
-        &mut self,
-        device: &Device,
-        limit: usize,
-        download: bool,
-    ) -> Result<usize, u32> {
+    pub async fn take(&mut self, device: &Device, limit: usize) -> Result<usize, u32> {
         let Some(hub) = &device.service.hub else {
             return Ok(limit);
         };
         let peer = device.connection.remote_address();
         if self.peer != peer {
-            // Quinn retains its controller on a port-only rebind but can
-            // replace it on a new IP. Refresh both pieces together.
+            // Quinn reuses the old controller on a port-only move. Its
+            // queue and delivery samples may describe a different line.
+            if let Some(window) = Window::of(&device.connection) {
+                window.files.reset();
+            }
+            self.turns = None;
             self.peer = peer;
-            self.window = Window::of(&device.connection);
-            self.sender = None;
         }
-        if self.sender.is_none() {
-            let certificate = device.peer.certificate.as_ref().ok_or(close::REVOKED)?;
-            if hub.player(certificate).is_none() {
-                if let Some(window) = &self.window {
-                    window.clear();
-                }
+        if self.turns.is_none() {
+            if hub.pressure() == Pressure::Idle {
                 return Ok(limit);
             }
-            let window = self.window.clone().ok_or(close::CANCELLED)?;
+            let window = Window::of(&device.connection).ok_or(close::CANCELLED)?;
             let hub = hub.clone();
-            let certificate = certificate.clone();
-            // The producer can have exactly one pull outstanding. Dropping
-            // the task releases both a blocked receiver and a waiting turn.
-            let (sender, pulls) = mpsc::channel::<Pull>();
-            std::thread::Builder::new()
-                .name("file pace".into())
-                .spawn(move || {
-                    while let Ok(pull) = pulls.recv() {
-                        while !pull.ready.is_closed() {
-                            let Some(player) = hub.player(&certificate) else {
-                                window.clear();
-                                let _ = pull.ready.send(pull.limit);
-                                break;
-                            };
-                            match player.file_turn(
-                                &window,
-                                pull.limit,
-                                pull.download.then_some(peer),
-                            ) {
-                                Ok(bytes) => {
-                                    let _ = pull.ready.send(bytes);
-                                    break;
-                                }
-                                Err(wait) => butterpollo_stream::stream::native::wait(wait),
-                            }
-                        }
-                    }
-                })
-                .map_err(|_| close::LIMIT)?;
-            self.sender = Some(sender);
+            self.turns = Some(
+                Turns::new(
+                    window.files.clone(),
+                    self.kib,
+                    move || hub.pressure(),
+                    butterpollo_stream::stream::native::wait,
+                )
+                .map_err(|_| close::LIMIT)?,
+            );
         }
-        let (ready, grant) = oneshot::channel();
-        self.sender
-            .as_ref()
-            .unwrap()
-            .send(Pull {
-                limit,
-                download,
-                ready,
-            })
-            .map_err(|_| close::CANCELLED)?;
-        tokio::time::timeout(STALL, grant)
+        tokio::time::timeout(STALL, self.turns.as_ref().unwrap().take(limit))
             .await
             .map_err(|_| close::TIME)?
             .map_err(|_| close::CANCELLED)

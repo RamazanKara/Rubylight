@@ -363,6 +363,19 @@ impl<P> crate::http::Client<P> {
         sink: &mut dyn Write,
         progress: &mut dyn FnMut(u64, u64),
     ) -> Result<u64, Error> {
+        let cancel = crate::http::files::TransferCancel::new();
+        self.download_dvr_clip_to_writer_with_cancel(id, sink, progress, &cancel)
+    }
+
+    /// Like [`Self::download_dvr_clip_to_writer`], sharing a caller-owned
+    /// [`crate::http::files::TransferCancel`] so cancellation and waiting state come from one clock.
+    pub fn download_dvr_clip_to_writer_with_cancel(
+        &self,
+        id: &str,
+        sink: &mut dyn Write,
+        progress: &mut dyn FnMut(u64, u64),
+        stop: &crate::http::files::TransferCancel,
+    ) -> Result<u64, Error> {
         validate_clip_id(id)?;
         let path = format!("{}/dvr/clips/{id}/content", PREFIX.trim_start_matches('/'));
         let target = self.url_target(&path, None);
@@ -378,8 +391,13 @@ impl<P> crate::http::Client<P> {
             body_limit: MAX_JSON_BYTES,
         };
         let mut counting = CountingSink::new(sink);
-        let transfer_cancel = transport::Cancel::default();
-        let res = self.bulk_download(&request, &mut counting, progress, &transfer_cancel);
+        let transfer_cancel = std::sync::Arc::new(transport::Cancel::for_transfer(stop));
+        let hook = stop.register_hook(std::sync::Arc::new({
+            let cancel = transfer_cancel.clone();
+            move || cancel.cancel()
+        }))?;
+        let res = self.bulk_download(&request, 0, &mut counting, progress, &transfer_cancel);
+        stop.unregister_hook(hook);
         match res {
             Ok(response) if response.status == 200 => Ok(counting.written),
             Ok(response) if (201..=299).contains(&response.status) => Err(Error::Status {
@@ -402,11 +420,28 @@ impl<P> crate::http::Client<P> {
         &self,
         id: &str,
         dest: &Path,
+        progress: impl FnMut(u64, u64),
+    ) -> Result<u64, Error> {
+        let cancel = crate::http::files::TransferCancel::new();
+        self.download_dvr_clip_with_cancel(id, dest, &cancel, progress)
+    }
+
+    /// Like [`Self::download_dvr_clip`], using `cancel` for cancellation and waiting state.
+    pub fn download_dvr_clip_with_cancel(
+        &self,
+        id: &str,
+        dest: &Path,
+        cancel: &crate::http::files::TransferCancel,
         mut progress: impl FnMut(u64, u64),
     ) -> Result<u64, Error> {
         validate_clip_id(id)?;
         let (part, mut file) = open_part_file(dest)?;
-        let written = match self.download_dvr_clip_to_writer(id, &mut file, &mut progress) {
+        let written = match self.download_dvr_clip_to_writer_with_cancel(
+            id,
+            &mut file,
+            &mut progress,
+            cancel,
+        ) {
             Ok(bytes) => bytes,
             Err(err) => {
                 drop(file);
@@ -434,11 +469,28 @@ impl<P> crate::http::Client<P> {
         &self,
         id: &str,
         dest: &Path,
+        progress: impl FnMut(u64, u64),
+    ) -> Result<(PathBuf, u64), Error> {
+        let cancel = crate::http::files::TransferCancel::new();
+        self.download_dvr_clip_unique_with_cancel(id, dest, &cancel, progress)
+    }
+
+    /// Like [`Self::download_dvr_clip_unique`], using `cancel` for cancellation and waiting state.
+    pub fn download_dvr_clip_unique_with_cancel(
+        &self,
+        id: &str,
+        dest: &Path,
+        cancel: &crate::http::files::TransferCancel,
         mut progress: impl FnMut(u64, u64),
     ) -> Result<(PathBuf, u64), Error> {
         validate_clip_id(id)?;
         let (part, mut file) = open_part_file(dest)?;
-        let written = match self.download_dvr_clip_to_writer(id, &mut file, &mut progress) {
+        let written = match self.download_dvr_clip_to_writer_with_cancel(
+            id,
+            &mut file,
+            &mut progress,
+            cancel,
+        ) {
             Ok(bytes) => bytes,
             Err(err) => {
                 drop(file);

@@ -488,6 +488,11 @@ impl Play {
     pub fn answer(&self) -> Answer {
         self.live.current().snapshot()
     }
+    /// Only the proven picture port can carry additional connections on
+    /// a hole-punched path.
+    pub fn set_punched(&self, punched: bool) {
+        self.live.current().sockets.route.set_punched(punched);
+    }
     pub fn remote_address(&self) -> SocketAddr {
         self.live.current().connection.remote_address()
     }
@@ -539,8 +544,8 @@ async fn drive(
     loop {
         let files = super::file::register(
             dial.peer.clone(),
-            Some(open.sockets.route.clone()),
-            &open.endpoint,
+            Some((open.sockets.route.clone(), open.sockets.files.clone())),
+            open.config.clone(),
             &open.connection,
             open.hello.run,
         );
@@ -690,6 +695,8 @@ async fn drive(
             if next.hello.run != attachment.run {
                 return Err(Failure::Stale);
             }
+            // END can no longer target the old owner once RESUME is sent.
+            old.connection.close(close::DONE);
             dispatched.set(true);
             let bytes = change(
                 &next.connection,
@@ -721,7 +728,10 @@ async fn drive(
             }
             next = &mut reconnect => match next {
                 Ok(next) => open=next,
-                Err(failure) => return Exit::Peer(failure.termination()),
+                Err(failure) => {
+                    old.connection.close(close::DONE);
+                    return Exit::Peer(failure.termination());
+                }
             },
         }
     }

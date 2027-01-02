@@ -7,7 +7,7 @@ use crate::{
     Service,
     device::Device,
     media,
-    operations::{device_key, grant},
+    operations::{device_key, file_grant},
 };
 use anyhow::{Context, Result, ensure};
 use rubylight_native::{
@@ -34,7 +34,7 @@ struct Parent {
 pub(super) enum Binding {
     Unpaired,
     Parent { _registration: Registration },
-    Child(Option<Arc<media::Link>>),
+    Child(Option<Arc<media::Link>>, u32),
 }
 
 pub(super) struct Registration(Weak<Service>, [u8; 32]);
@@ -71,32 +71,42 @@ impl Parents {
         let key = device_key(device)?;
         let mut table = self.0.lock().unwrap();
         let parent = table.get_mut(&hello.first).context("parent closed")?;
+        // Resolve the Play link first so a Play bulk child is bound to the
+        // proven media address rather than an unproven QUIC peer address.
+        let link = match &parent.media {
+            Some(m) => Some(m.upgrade().filter(|l| l.live()).context("media closed")?),
+            None => None,
+        };
+        let expected = link.as_ref().map_or_else(
+            || butterpollo_stream::network::udp_peer(parent.connection.remote_address()),
+            |l| l.peer(),
+        );
+        let observed = butterpollo_stream::network::udp_peer(device.connection.remote_address());
         ensure!(
             parent.key == key
                 && parent.connection.close_reason().is_none()
-                && parent.connection.remote_address() == device.connection.remote_address()
+                && expected.ip().to_canonical() == observed.ip().to_canonical()
                 && parent
                     .child
                     .as_ref()
                     .is_none_or(|child| child.close_reason().is_some())
         );
-        let link = match &parent.media {
-            Some(m) => Some(m.upgrade().filter(|l| l.live()).context("media closed")?),
-            None => None,
-        };
         parent.child = Some(device.connection.clone());
-        Ok(Binding::Child(link))
+        Ok(Binding::Child(link, hello.receive_kib))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn close_children(&self) {
+        for parent in self.0.lock().unwrap().values() {
+            if let Some(child) = &parent.child {
+                child.close(close::DONE);
+            }
+        }
     }
 }
 
-pub(super) async fn serve(
-    device: &Device,
-    mut urgent: Stream,
-    link: Option<Arc<media::Link>>,
-) -> Result<()> {
-    let mut device = device.clone();
-    device.link = link;
-    let key = device_key(&device)?;
+pub(super) async fn serve(device: &Device, mut urgent: Stream, receive_kib: u32) -> Result<()> {
+    let key = device_key(device)?;
     let mut tasks = JoinSet::new();
     let mut buf = vec![];
     let control = urgent.read_record(&mut buf);
@@ -114,7 +124,7 @@ pub(super) async fn serve(
                     let Ok(stream)=next.await else {return};
                     let Ok(mut file)=File::new(stream) else {return};
                     let Some(_slot)=slot else {file.reset(close::LIMIT);return};
-                    let result=transfer(caller,&mut file).await;
+                    let result=transfer(caller,&mut file,receive_kib).await;
                     if let Err(code)=result {file.reset(code);}
                 });
             }
@@ -122,15 +132,21 @@ pub(super) async fn serve(
     }
 }
 
-async fn transfer(mut caller: Device, file: &mut File) -> Result<(), u32> {
+async fn transfer(mut caller: Device, file: &mut File, receive_kib: u32) -> Result<(), u32> {
     let request = timeout(STALL, file.request())
         .await
         .map_err(|_| close::TIME)?
-        .map_err(|_| close::FORMAT)?;
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::PermissionDenied {
+                close::NOT_ALLOWED
+            } else {
+                close::FORMAT
+            }
+        })?;
     caller.peer.second_screen = butterpollo_stream::paired_https::second_screen_query(
         request.target.split_once('?').map(|(_, q)| q),
     );
-    let before = grant(&caller).map_err(|_| close::REVOKED)?;
+    let before = file_grant(&caller).map_err(|_| caller.denial_code())?;
     let end = butterpollo_stream::tls::ConnectionEnd::default();
     let cancelled = file.cancelled();
     let delivered = file.delivery();
@@ -138,10 +154,10 @@ async fn transfer(mut caller: Device, file: &mut File) -> Result<(), u32> {
         biased;
         _=cancelled=>Err(close::CANCELLED),
         _=caller.connection.closed()=>Err(close::CANCELLED),
-        _=caller.grant_changed(before)=>Err(close::REVOKED),
+        _=caller.grant_changed(before, file_grant)=>Err(caller.denial_code()),
         result=async {
-            body::dispatch(&caller,file,request,end.clone()).await?;
-            if grant(&caller).ok()!=Some(before) {return Err(close::REVOKED);}
+            body::dispatch(&caller,file,request,end.clone(),receive_kib).await?;
+            if file_grant(&caller).ok()!=Some(before) {return Err(caller.denial_code());}
             file.finish().map_err(|_|close::CANCELLED)?;
             timeout(STALL,delivered).await.map_err(|_|close::TIME)?
                 .then_some(()).ok_or(close::CANCELLED)

@@ -143,6 +143,7 @@ impl<P> Client<P> {
     pub(in crate::http) fn bulk_download(
         &self,
         request: &Request<'_>,
+        listed: u64,
         sink: &mut dyn Write,
         progress: &mut dyn FnMut(u64, u64),
         transfer: &Cancel,
@@ -150,21 +151,14 @@ impl<P> Client<P> {
         let Some(connection) = self.connection(request) else {
             return transport::download(request, &self.cancel, sink, progress, transfer);
         };
-        let response = connection.send(Call {
+        self.read_file(
+            connection,
             request,
-            cancel: &self.cancel,
-            method: "GET",
-            headers: &[],
+            sink,
+            &mut |n, t| progress(n, t.unwrap_or(listed)),
             transfer,
-            upload: None,
-            check: &mut |_, _| Ok(()),
-            chunk: Some(&mut |bytes| Ok(sink.write_all(bytes)?)),
-            progress: &mut |n, t| progress(n, t.unwrap_or_default()),
-        })?;
-        if (200..300).contains(&response.status) {
-            sink.flush()?;
-        }
-        Ok(response)
+            true,
+        )
     }
 
     pub(in crate::http) fn bulk_optional(
@@ -177,6 +171,18 @@ impl<P> Client<P> {
         let Some(connection) = self.connection(request) else {
             return transport::download_optional(request, &self.cancel, sink, progress, transfer);
         };
+        self.read_file(connection, request, sink, progress, transfer, false)
+    }
+
+    fn read_file(
+        &self,
+        connection: Arc<dyn Transport>,
+        request: &Request<'_>,
+        sink: &mut dyn Write,
+        progress: &mut dyn FnMut(u64, Option<u64>),
+        transfer: &Cancel,
+        listed: bool,
+    ) -> Result<Response, Error> {
         let response = connection.send(Call {
             request,
             cancel: &self.cancel,
@@ -184,7 +190,14 @@ impl<P> Client<P> {
             headers: &[],
             transfer,
             upload: None,
-            check: &mut |_, _| Ok(()),
+            check: &mut |r, len| {
+                if listed && (200..300).contains(&r.status) && len.is_none() {
+                    return Err(Error::Malformed(
+                        "a download without a Content-Length".into(),
+                    ));
+                }
+                Ok(())
+            },
             chunk: Some(&mut |bytes| Ok(sink.write_all(bytes)?)),
             progress,
         })?;
@@ -268,5 +281,73 @@ impl<P> Client<P> {
                 progress: &mut |_, _| {},
             })
             .map(drop)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::http::{HostClient, transport::Timeouts};
+
+    struct PreHeadTransport;
+
+    impl Transport for PreHeadTransport {
+        fn send(&self, call: Call<'_, '_>) -> Result<Response, Error> {
+            // Waiting progress fires before Head arrives (total = None).
+            (call.progress)(0, None);
+            (call.progress)(50, Some(100));
+            let response = Response {
+                status: 200,
+                reason: "OK".into(),
+                content_type: None,
+                headers: vec![],
+                body: vec![],
+            };
+            (call.check)(&response, Some(100))?;
+            if let Some(chunk) = call.chunk {
+                chunk(&[1u8; 4])?;
+            }
+            Ok(response)
+        }
+    }
+
+    #[test]
+    fn bulk_download_preserves_listed_total_before_head() {
+        let identity = Arc::new(crate::http::identity::tests::fixture());
+        let cert = identity.certificate_der().to_vec();
+        let client = HostClient::new("127.0.0.1", 47989, identity).unwrap();
+        {
+            let mut state = client.state.lock().unwrap();
+            state.server_certificate = Some(cert);
+            state.https_port = 47984;
+        }
+        let peer = Arc::new(client.page_peer().unwrap());
+        let _guard = register(peer, false, Arc::new(PreHeadTransport));
+        let tls = client.tls().unwrap();
+        let request = Request {
+            host: &client.host,
+            port: 47984,
+            target: "api/native/v1/files/content?name=a.bin",
+            tls: Some(tls),
+            timeouts: Timeouts {
+                connect: std::time::Duration::from_secs(1),
+                read: Some(std::time::Duration::from_secs(1)),
+            },
+            body_limit: 1024,
+        };
+        let mut sink = Vec::new();
+        let mut seen = Vec::new();
+        let cancel = Cancel::default();
+        let resp = client
+            .bulk_download(
+                &request,
+                100,
+                &mut sink,
+                &mut |done, total| seen.push((done, total)),
+                &cancel,
+            )
+            .unwrap();
+        assert_eq!(resp.status, 200);
+        assert_eq!(seen, [(0, 100), (50, 100)]);
     }
 }

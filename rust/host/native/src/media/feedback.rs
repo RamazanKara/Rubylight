@@ -12,6 +12,7 @@ pub(super) struct Reports {
     rtt: Duration,
     variation: Duration,
     pub sound_loss_until: u64,
+    pub overusing: bool,
 }
 
 impl Reports {
@@ -58,7 +59,7 @@ impl Reports {
     pub fn apply(
         &mut self,
         budget: &mut Budget,
-        files: &mut super::send::files::Rate,
+
         report: &Feedback,
         now: u64,
         rtt: Duration,
@@ -116,9 +117,9 @@ impl Reports {
             },
             report.encoded_len(),
         );
-        files.feedback(
+        self.overusing = c.usage() == Usage::Overusing;
+        budget.feedback(
             now,
-            budget,
             Path {
                 rtt_us: rtt.as_micros() as u64,
                 // acked_bps is total media over a sliding interval, not the
@@ -126,7 +127,7 @@ impl Reports {
                 // capacity makes even a quiet LAN look completely full.
                 delivery_bps: 0,
                 measured_bps: c.bottleneck_bps().unwrap_or_default(),
-                growing: c.usage() == Usage::Overusing,
+                growing: self.overusing,
                 ..Default::default()
             },
         );

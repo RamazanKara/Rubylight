@@ -103,6 +103,7 @@ public class FileTransferActivity extends NightjarActivity implements FileTransf
                 handler.post(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     manager = candidate;
+                    showHost();
                     if (work.uuid != null) {
                         ComputerDetails known = manager.getComputer(work.uuid);
                         if (known != null) onComputer(new ComputerDetails(known));
@@ -535,6 +536,7 @@ public class FileTransferActivity extends NightjarActivity implements FileTransf
         if (joinHeld(uuid)) return;
         ComputerDetails latest = work.computers.get(uuid);
         work.uuid = uuid;
+        showHost();
         work.computer = null;
         focusAfterPick = true;
         onComputer(latest != null ? latest : details);
@@ -566,6 +568,7 @@ public class FileTransferActivity extends NightjarActivity implements FileTransf
         share.end();
         new ViewModelProvider(this).get(Keeper.class).work = held;
         work = held;
+        showHost();
         held.screen = this;
         focusAfterPick = true;
         // Asks the PC again, then sends what waits (sendWaiting).
@@ -618,16 +621,24 @@ public class FileTransferActivity extends NightjarActivity implements FileTransf
         views.showFiles(list, downloadAccess, this::download);
     }
 
+    private void showHost() {
+        if (foreground && manager != null && work != null && work.uuid != null) {
+            ComputerManagerService.visibleHostPage(manager, work.uuid);
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
         foreground = true;
+        showHost();
         startPolling();
     }
 
     @Override
     protected void onPause() {
         foreground = false;
+        ComputerManagerService.visibleHostPage(null, null);
         stopPolling();
         super.onPause();
     }

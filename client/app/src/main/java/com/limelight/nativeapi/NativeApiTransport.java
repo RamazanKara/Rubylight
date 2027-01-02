@@ -16,6 +16,10 @@ public interface NativeApiTransport {
         void cancel();
 
         boolean isCancelled();
+
+        default boolean isWaiting() {
+            return false;
+        }
     }
 
     /** Returns the JSON envelope {"ok": ...} or {"error": {...}}; throws only when there is no answer. */

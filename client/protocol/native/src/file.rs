@@ -1,5 +1,6 @@
 //! One streaming ROUTE per FILE. Only a successful producer sends FIN. Dropping
 //! an unfinished producer must reset it, including on panic or task cancellation.
+pub mod pace;
 use crate::{
     Connection, Stream,
     wire::{
@@ -32,7 +33,8 @@ pub fn supported(verb: &str, target: &str) -> bool {
         ("POST", ["api", "native", "v1", "stream", "timing", "transfer"])
         | ("GET", ["appasset"] | ["api", "native", "v1", "files", "content"])
         | ("POST", ["api", "native", "v1", "files"] | ["api", "v1", "clipboard", "blob"])
-        | ("GET" | "POST", ["actions", "clipboard"]) => true,
+        | ("POST", ["actions", "clipboard"]) => true,
+        ("GET", ["actions", "clipboard"]) => crate::routes::lookup(verb, target).is_none(),
         ("GET" | "PUT", ["api", "native", "v1", "folders", key, "content"])
         | ("GET", ["api", "native", "v1", "dvr", "clips", key, "content"])
         | ("GET", ["api", "native", "v1", "hub", "covers", key])
@@ -55,17 +57,32 @@ impl Connection {
         self.0
             .export_keying_material(&mut first, b"EXPORTER-Rubylight-Bulk-v1", crate::wire::ALPN)
             .map_err(|_| invalid())?;
-        Ok(BulkHello { first })
+        Ok(BulkHello {
+            first,
+            receive_kib: 0,
+        })
     }
 
     pub async fn bind_bulk(&self, parent: &Self, run: [u8; 16]) -> io::Result<Stream> {
+        self.bind_bulk_sized(parent, run, 0).await
+    }
+    pub async fn bind_bulk_sized(
+        &self,
+        parent: &Self,
+        run: [u8; 16],
+        receive_kib: u32,
+    ) -> io::Result<Stream> {
         if self.peer_certificate()? != parent.peer_certificate()? || parent.close_reason().is_some()
         {
             return Err(invalid());
         }
         let mut stream = self.open(stream::URGENT).await?;
         let mut bytes = vec![];
-        parent.bulk_hello()?.encode_into(&mut bytes);
+        BulkHello {
+            receive_kib,
+            ..parent.bulk_hello()?
+        }
+        .encode_into(&mut bytes);
         stream.write_record(&bytes).await?;
         HostHello::decode(stream.read_record(&mut bytes).await?)
             .filter(|reply| {
@@ -77,8 +94,20 @@ impl Connection {
     }
 
     pub async fn file(&self, route: &RouteRequest) -> io::Result<File> {
+        let file = self.open_file().await?;
+        file.start(route).await
+    }
+    /// Opening a stream sends only its type. It is safe to retry this
+    /// part on an expired child, before committing any request bytes.
+    pub async fn open_file(&self) -> io::Result<File> {
+        File::new(self.open(stream::FILE).await?)
+    }
+}
+
+impl File {
+    pub async fn start(mut self, route: &RouteRequest) -> io::Result<Self> {
         let json = route.encode_file().map_err(|_| invalid())?;
-        let mut file = File::new(self.open(stream::FILE).await?)?;
+        let file = &mut self;
         let head = RequestHead {
             method: method::ROUTE,
             json: json.len() as u32,
@@ -89,7 +118,7 @@ impl Connection {
         if route.bytes == 0 {
             file.finish()?;
         }
-        Ok(file)
+        Ok(self)
     }
 }
 
@@ -138,7 +167,7 @@ impl File {
     pub async fn request(&mut self) -> io::Result<RouteRequest> {
         let mut raw = [0; stream::REQUEST_HEAD_BYTES];
         self.inner.read(&mut raw).await?;
-        let head = RequestHead::decode(&raw)
+        let head = RequestHead::decode_file(&raw)
             .filter(|h| h.flags == 0 && h.method == method::ROUTE && h.operation == 0)
             .ok_or_else(invalid)?;
         let json = self.inner.bytes(head.json as usize).await?;
@@ -149,8 +178,7 @@ impl File {
                 == Some("api/native/v1/stream/timing/transfer")
                 && route.bytes > 16384)
         {
-            self.reset(close::NOT_ALLOWED);
-            return Err(invalid());
+            return Err(io::ErrorKind::PermissionDenied.into());
         }
         if route.bytes == 0 {
             self.eof().await?;
@@ -159,6 +187,14 @@ impl File {
     }
 
     pub async fn credit(&mut self, offset: u64, bytes: u64) -> io::Result<()> {
+        self.credit_with(offset, bytes, pace::Pressure::Idle).await
+    }
+    pub async fn credit_with(
+        &mut self,
+        offset: u64,
+        bytes: u64,
+        pressure: pace::Pressure,
+    ) -> io::Result<()> {
         let mut data = [0; stream::ANSWER_HEAD_BYTES + stream::FILE_HEAD_BYTES];
         data[..stream::ANSWER_HEAD_BYTES].copy_from_slice(
             &AnswerHead {
@@ -170,7 +206,7 @@ impl File {
         );
         data[stream::ANSWER_HEAD_BYTES..].copy_from_slice(
             &FileHead {
-                transfer: 0,
+                transfer: pressure as u64,
                 offset,
                 bytes,
             }
@@ -200,7 +236,9 @@ impl File {
             let mut raw = [0; stream::FILE_HEAD_BYTES];
             self.inner.read(&mut raw).await?;
             let credit = FileHead::decode(&raw)
-                .filter(|h| h.transfer == 0 && (1..=CREDIT).contains(&h.bytes))
+                .filter(|h| {
+                    h.transfer <= pace::Pressure::Busy as u64 && (1..=CREDIT).contains(&h.bytes)
+                })
                 .ok_or_else(invalid)?;
             return Ok(Response::Credit(credit));
         }

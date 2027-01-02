@@ -205,3 +205,24 @@ mod properties {
         }
     }
 }
+
+#[test]
+fn bulk_user_ceiling_applies_to_both_transports_without_stacking_the_default() {
+    let f = butterpollo_stream::state::test_support::Fixture::new();
+    let h = &f.host;
+    f.session(f.client(0), butterpollo_session::session::Role::Stream);
+    assert!(h.file_transfers.pace_body(h, 16 << 20, true).is_zero());
+    assert!(!h.file_transfers.pace_body(h, 16 << 20, false).is_zero());
+    set(h, "file_transfer_stream_mbps", "1");
+    look_again(h);
+    assert!(
+        !h.file_transfers
+            .pace_body(h, 2 * PACE_BURST, true)
+            .is_zero()
+    );
+    assert!(
+        !h.file_transfers
+            .pace_body(h, 2 * PACE_BURST, false)
+            .is_zero()
+    );
+}

@@ -126,6 +126,9 @@ pub struct HostHello {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BulkHello {
     pub first: [u8; 32],
+    /// Granted receive buffer of the socket actually carrying this child.
+    /// Zero if the platform did not expose a size or the field is absent.
+    pub receive_kib: u32,
 }
 
 fn put_list<const N: usize>(out: &mut Vec<u8>, entries: impl ExactSizeIterator<Item = [u8; N]>) {
@@ -283,14 +286,23 @@ impl HostHello {
 impl BulkHello {
     pub fn encode_into(&self, out: &mut Vec<u8>) {
         append(out, kind::BULK_HELLO, MAX_HELLO, |out| {
-            out.extend_from_slice(&self.first)
+            out.extend_from_slice(&self.first);
+            if self.receive_kib != 0 {
+                out.extend_from_slice(&self.receive_kib.to_le_bytes());
+            }
         });
     }
 
     /// `None` for another record or a short one.
     pub fn decode(record: Record<'_>) -> Option<Self> {
-        let first = Fields(record.body).array()?;
-        (record.kind == kind::BULK_HELLO).then_some(Self { first })
+        let mut fields = Fields(record.body);
+        let first = fields.array()?;
+        let receive_kib = if fields.0.is_empty() {
+            0
+        } else {
+            fields.u32()?
+        };
+        (record.kind == kind::BULK_HELLO).then_some(Self { first, receive_kib })
     }
 }
 

@@ -286,7 +286,7 @@ pub(super) fn download_listed<P>(
         let stop_cancel = stop_cancel.clone();
         move || stop_cancel.cancel()
     }))?;
-    let res = client.bulk_download(request, &mut sink, &mut counted, &stop_cancel);
+    let res = client.bulk_download(request, listed, &mut sink, &mut counted, &stop_cancel);
     stop.unregister_hook(hook);
     match res {
         Ok(response) => downloaded(response, path, length),

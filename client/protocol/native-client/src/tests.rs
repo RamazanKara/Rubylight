@@ -806,7 +806,7 @@ async fn non_dns_name_uses_the_peer_ip_and_a_silent_first_family_cannot_block_ip
     })
     .await
     .unwrap();
-    let (_endpoint, conn, _urgent, _) = connected.unwrap();
+    let (_endpoint, conn, _urgent, _, _) = connected.unwrap();
     assert_eq!(conn.remote_address(), v4);
 }
 

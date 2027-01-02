@@ -20,7 +20,7 @@ use nightjar_core::http::native_api::dvr::{
     ClipList, ClipRequest, ClipSaved, DvrStatus, RecordAction, RecordRequest, RecordResult,
     valid_clip_id,
 };
-use nightjar_core::http::{Error, HostClient, HostClientCanceller};
+use nightjar_core::http::{Error, HostClient, HostClientCanceller, TransferCancel};
 
 const DEFAULT_CLIPS_PAGE: u32 = 50;
 const PROGRESS_THROTTLE_INTERVAL: Duration = Duration::from_millis(75);
@@ -28,6 +28,7 @@ const PROGRESS_MIN_STEP_BYTES: u64 = 64 * 1024;
 
 struct DownloadSlot {
     cancelled: Arc<AtomicBool>,
+    transfer: Arc<TransferCancel>,
     canceller: Option<HostClientCanceller>,
     started: bool,
 }
@@ -44,6 +45,7 @@ pub fn create_download() -> i64 {
         id,
         DownloadSlot {
             cancelled: Arc::new(AtomicBool::new(false)),
+            transfer: Arc::new(TransferCancel::new()),
             canceller: None,
             started: false,
         },
@@ -51,21 +53,30 @@ pub fn create_download() -> i64 {
     id
 }
 
+/// Whether the transfer is currently waiting for data on its shared `TransferCancel` clock.
+pub fn is_waiting_download(transfer_id: i64) -> bool {
+    let map = DOWNLOADS.lock().unwrap_or_else(|e| e.into_inner());
+    map.get(&transfer_id)
+        .is_some_and(|slot| slot.transfer.waiting_since().is_some())
+}
+
 /// Cancels a single pending or in-flight DVR clip download without affecting other transfers.
 pub fn cancel_download(transfer_id: i64) -> bool {
-    let canceller = {
+    let (canceller, transfer) = {
         let mut map = DOWNLOADS.lock().unwrap_or_else(|e| e.into_inner());
         let Some(slot) = map.get(&transfer_id) else {
             return false;
         };
         slot.cancelled.store(true, Ordering::SeqCst);
         let canceller = slot.canceller.clone();
+        let transfer = Arc::clone(&slot.transfer);
         if !slot.started {
             // Reclaim unstarted slots immediately so early-aborted callers never leak entries.
             map.remove(&transfer_id);
         }
-        canceller
+        (canceller, transfer)
     };
+    transfer.cancel();
     if let Some(canceller) = canceller {
         canceller.cancel();
     }
@@ -77,6 +88,7 @@ struct ProgressThrottle {
     last_emit: Option<Instant>,
     last_done: u64,
     last_pct: u8,
+    last_waiting: bool,
 }
 
 impl ProgressThrottle {
@@ -85,29 +97,36 @@ impl ProgressThrottle {
             last_emit: None,
             last_done: 0,
             last_pct: 0,
+            last_waiting: false,
         }
     }
 
     fn should_emit(&mut self, done: u64, total: u64, now: Instant) -> bool {
+        self.should_emit_waiting(done, total, false, now)
+    }
+
+    fn should_emit_waiting(&mut self, done: u64, total: u64, waiting: bool, now: Instant) -> bool {
         let pct = done
             .saturating_mul(100)
             .checked_div(total)
             .map_or(0, |v| v.min(100) as u8);
         let finished = total > 0 && done >= total;
-        let emit = match self.last_emit {
-            None => done > 0 || total > 0,
-            Some(prev) => {
-                finished
-                    || now.duration_since(prev) >= PROGRESS_THROTTLE_INTERVAL
-                    || (total > 0
-                        && pct != self.last_pct
-                        && done.saturating_sub(self.last_done) >= PROGRESS_MIN_STEP_BYTES)
-            }
-        };
+        let emit = waiting != self.last_waiting
+            || match self.last_emit {
+                None => done > 0 || total > 0,
+                Some(prev) => {
+                    finished
+                        || now.duration_since(prev) >= PROGRESS_THROTTLE_INTERVAL
+                        || (total > 0
+                            && pct != self.last_pct
+                            && done.saturating_sub(self.last_done) >= PROGRESS_MIN_STEP_BYTES)
+                }
+            };
         if emit {
             self.last_emit = Some(now);
             self.last_done = done;
             self.last_pct = pct;
+            self.last_waiting = waiting;
         }
         emit
     }
@@ -135,6 +154,18 @@ pub trait DvrDownloadHost {
         cancelled: &AtomicBool,
         progress: &mut dyn FnMut(u64, u64),
     ) -> Result<u64, Error>;
+
+    fn download_dvr_clip_with_cancel(
+        &self,
+        id: &str,
+        dest: &Path,
+        cancelled: &AtomicBool,
+        transfer: &TransferCancel,
+        progress: &mut dyn FnMut(u64, u64),
+    ) -> Result<u64, Error> {
+        let _ = transfer;
+        self.download_dvr_clip_with_progress(id, dest, cancelled, progress)
+    }
 }
 
 impl DvrDownloadHost for HostClient {
@@ -154,6 +185,20 @@ impl DvrDownloadHost for HostClient {
         }
         HostClient::download_dvr_clip(self, id, dest, progress)
     }
+
+    fn download_dvr_clip_with_cancel(
+        &self,
+        id: &str,
+        dest: &Path,
+        cancelled: &AtomicBool,
+        transfer: &TransferCancel,
+        progress: &mut dyn FnMut(u64, u64),
+    ) -> Result<u64, Error> {
+        if cancelled.load(Ordering::SeqCst) || transfer.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        HostClient::download_dvr_clip_with_cancel(self, id, dest, transfer, progress)
+    }
 }
 
 /// Runs one cancellable DVR clip download with throttled byte progress callbacks.
@@ -172,11 +217,11 @@ pub fn run_download<H: DvrDownloadHost>(
     if dest.is_empty() {
         return argument_error("dvr download: dest_path must not be empty".to_owned());
     }
-    let Some(cancelled) = ({
+    let Some((cancelled, transfer)) = ({
         let mut map = DOWNLOADS.lock().unwrap_or_else(|e| e.into_inner());
         map.get_mut(&transfer_id).map(|slot| {
             slot.started = true;
-            Arc::clone(&slot.cancelled)
+            (Arc::clone(&slot.cancelled), Arc::clone(&slot.transfer))
         })
     }) else {
         return error_envelope(&Error::Cancelled);
@@ -208,12 +253,13 @@ pub fn run_download<H: DvrDownloadHost>(
         if cancelled.load(Ordering::Relaxed) {
             return;
         }
-        if throttle.should_emit(done, total, Instant::now()) {
+        let waiting = transfer.waiting_since().is_some();
+        if throttle.should_emit_waiting(done, total, waiting, Instant::now()) {
             progress(done, total);
         }
     };
     let result = host
-        .download_dvr_clip_with_progress(id, Path::new(dest), &cancelled, &mut report)
+        .download_dvr_clip_with_cancel(id, Path::new(dest), &cancelled, &transfer, &mut report)
         .map_err(|err| {
             if cancelled.load(Ordering::SeqCst) {
                 Error::Cancelled
@@ -239,6 +285,19 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_dvrDownloadCa
     transfer_id: jlong,
 ) -> jboolean {
     if cancel_download(transfer_id) {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_dvrDownloadIsWaiting(
+    _: JNIEnv,
+    _: JClass,
+    transfer_id: jlong,
+) -> jboolean {
+    if is_waiting_download(transfer_id) {
         JNI_TRUE
     } else {
         JNI_FALSE

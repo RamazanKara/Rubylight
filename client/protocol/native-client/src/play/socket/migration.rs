@@ -204,16 +204,15 @@ impl Sockets {
                 true,
                 |_| {},
             )
-            .map(|p| p.0)
         };
         let (rest, pictures) = loop {
             let attempt = (|| -> io::Result<_> {
-                let rest = bind(256 << 10, Qos::Audio)?;
+                let (rest, _) = bind(256 << 10, Qos::Audio)?;
                 rest.set_nonblocking(true)?;
                 let pictures = if self.split {
-                    let video = bind(4 << 20, Qos::Video)?;
+                    let (video, buffer) = bind(4 << 20, Qos::Video)?;
                     video.set_nonblocking(true)?;
-                    Some((AsyncUdp::from_std(video.try_clone()?)?, video))
+                    Some((AsyncUdp::from_std(video.try_clone()?)?, video, buffer))
                 } else {
                     None
                 };
@@ -284,7 +283,7 @@ impl Sockets {
                     delay=(delay*2).min(Duration::from_millis(100));
                     let pair = self.seal.lock().unwrap();
                     control.send(&rest,&pair.0)?;
-                    if let (Some(check),Some((_,socket)))=(&video,&pictures) {
+                    if let (Some(check),Some((_,socket,_)))=(&video,&pictures) {
                         check.send(socket,&pair.0)?;
                     }
                 }
@@ -327,10 +326,10 @@ impl Sockets {
             }
         }
         let pictures = match pictures {
-            Some((reader, socket)) => {
+            Some((reader, socket, buffer)) => {
                 drop(reader);
                 socket.connect(remote)?;
-                Some(socket)
+                Some((socket, buffer))
             }
             None => None,
         };
@@ -344,7 +343,9 @@ impl Sockets {
         }
         self.on_old.store(true, Ordering::Release);
         self.receive.lock().unwrap().reset_path();
-        if let Some(socket) = pictures {
+        if let Some((socket, buffer)) = pictures {
+            self.files
+                .moved(&socket, buffer.map_or(0, |b| b.granted_kib()));
             self.picture_wake.set(socket);
         }
         drop(pair);
@@ -445,6 +446,7 @@ async fn review_m1_transient_udp_error_retries_within_window() {
         voice: Default::default(),
         motors: Default::default(),
         pictures: Mutex::new(Some(old_pic)),
+        files: Arc::new(crate::file::Pictures::new(None, 0).unwrap()),
         route: Arc::new(super::roam::Route::default()),
         location: StreamLocation::Local,
         split: true,
@@ -639,6 +641,7 @@ async fn review_l1_rapid_rebinds_never_reuse_quic_dcid() {
         voice: Default::default(),
         motors: Default::default(),
         pictures: Mutex::new(None),
+        files: Arc::new(crate::file::Pictures::new(None, 0).unwrap()),
         route: Arc::new(super::roam::Route::default()),
         location: StreamLocation::Local,
         split: false,

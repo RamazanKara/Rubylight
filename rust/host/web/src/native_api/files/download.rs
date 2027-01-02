@@ -68,7 +68,9 @@ pub(in crate::native_api) fn send_file(
         let refused =
             |refusal: Failure| io::Error::new(io::ErrorKind::PermissionDenied, refusal.message);
         let sent = read_exactly(&mut file, length, |chunk| {
-            let wait = h.file_transfers.pace(&h, chunk.len() as u64);
+            let wait = h
+                .file_transfers
+                .pace_body(&h, chunk.len() as u64, recheck.native.is_some());
             if !runtime.block_on(pace_wait(wait, &mut recheck, &tx))? {
                 return Ok(false);
             }
@@ -91,7 +93,7 @@ pub(in crate::native_api) fn send_file(
             Ok(true)
         });
         if let Err(error) = sent {
-            tracing::warn!("File transfer stopped a download: {error}");
+            tracing::warn!(kind=?error.kind(), "File transfer stopped a download");
             // Sent before `tx` drops, so the body ends with it after the queued chunks.
             let _ = fail.send(error);
         }

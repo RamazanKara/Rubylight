@@ -40,7 +40,7 @@ const RESERVED_NAMES: &[&str] = &[
 fn check_local_name(name: &str, windows: bool) -> Result<(), Error> {
     let refuse = |why: &str| {
         Err(Error::InvalidArgument(format!(
-            "not a file name here ({why}): {name:?}"
+            "Invalid local file name ({why})"
         )))
     };
     let mut components = Path::new(name).components();
@@ -87,7 +87,7 @@ fn create_part(dir: &Path, name: &str) -> std::io::Result<(PathBuf, PathBuf, std
         if target.parent() != Some(dir) || part.parent() != Some(dir) {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
-                format!("{candidate:?} is not a name in {}", dir.display()),
+                "The download would leave the chosen folder",
             ));
         }
         if target.exists() {
@@ -105,7 +105,7 @@ fn create_part(dir: &Path, name: &str) -> std::io::Result<(PathBuf, PathBuf, std
     }
     Err(std::io::Error::new(
         std::io::ErrorKind::AlreadyExists,
-        format!("no free name for {name} in {}", dir.display()),
+        "All numbered copies are taken",
     ))
 }
 
@@ -196,7 +196,7 @@ impl<P> crate::http::Client<P> {
     /// Downloads the file `path` of the folder `id` into the directory `dir`: into
     /// `<name>.part`, renamed to `name`, or `name (n)` when that is taken, once every byte
     /// arrived. A file that takes the name during the download is not replaced: the download
-    /// fails instead. On any failure the `.part` file is deleted; one that can't be is named in
+    /// fails instead. On any failure the `.part` file is deleted; one that can't be is reported in
     /// the error. A name that isn't a plain file name here (`C:x`, `a:b`, `CON` on Windows) is
     /// refused before anything is written. `listed` is the size the directory listed. Returns
     /// where the file is now.
@@ -246,9 +246,7 @@ impl<P> crate::http::Client<P> {
     ) -> Result<Uploaded, FileError> {
         let name = file_name(path);
         if name.is_empty() || has_part_suffix(name) {
-            return Err(
-                Error::InvalidArgument(format!("the host takes no upload named {name:?}")).into(),
-            );
+            return Err(Error::InvalidArgument("Invalid upload name".into()).into());
         }
         let (location, target) = self.folders_target(Some(id), "/content", Some(path))?;
         let request = self.files_request(&target, MAX_JSON_BYTES, TRANSFER_TIMEOUT)?;
@@ -508,7 +506,7 @@ mod tests {
     }
 
     #[test]
-    fn a_part_file_that_stays_is_named_in_the_error() {
+    fn a_part_file_that_stays_is_reported_without_its_name() {
         let dir =
             std::env::temp_dir().join(format!("nightjar-folders-part-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -531,11 +529,10 @@ mod tests {
         match discard_partial(&part, failed()) {
             FileError::Local(e) => {
                 let text = e.to_string();
-                assert!(
-                    text.contains("a.txt.part") && text.contains("could not be deleted"),
-                    "{text}"
-                );
-                assert!(text.contains(&Error::Cancelled.to_string()), "{text}");
+                assert!(!text.contains("a.txt"));
+                assert!(!text.contains(&dir.to_string_lossy()[..]));
+                assert!(text.contains("could not be deleted"));
+                assert!(text.contains(&Error::Cancelled.to_string()));
             }
             other => panic!("{other:?}"),
         }

@@ -101,7 +101,7 @@ fn a_part_file_is_stale_only_after_a_day() {
 }
 
 #[test]
-fn a_partial_file_that_cannot_be_deleted_is_named_in_the_error() {
+fn a_failed_cleanup_reports_both_errors_without_naming_the_file() {
     let dest = scratch("stays");
     let part = partial_path(&dest);
     let result = download_into(&dest, |_| {
@@ -113,10 +113,9 @@ fn a_partial_file_that_cannot_be_deleted_is_named_in_the_error() {
     match result {
         Err(FileError::Local(e)) => {
             let text = e.to_string();
-            assert!(
-                text.contains("saved.bin.part") && text.contains("could not be deleted"),
-                "{text}"
-            );
+            assert!(!text.contains("saved.bin"));
+            assert!(text.contains("could not be deleted"));
+            assert!(text.contains(&Error::Cancelled.to_string()));
         }
         other => panic!("{other:?}"),
     }

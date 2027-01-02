@@ -55,6 +55,19 @@ fn the_software_label_names_the_family_and_rubylights_version() {
 }
 
 #[test]
+fn progress_waiting_uses_transfer_cancel_clock_without_flickering() {
+    let cancel = Arc::new(nightjar_policy::http::TransferCancel::new());
+    let progress = Progress::with_cancel(cancel.clone());
+    progress.set(64, 1024);
+    assert_eq!(progress.get(), (64, 1024));
+    assert!(!progress.waiting());
+    *cancel.wait_state().lock().unwrap() = Some(std::time::Instant::now());
+    assert!(progress.waiting());
+    *cancel.wait_state().lock().unwrap() = None;
+    assert!(!progress.waiting());
+}
+
+#[test]
 fn the_web_ui_is_offered_only_by_a_pc_that_answers_and_has_one() {
     let rubylight = || {
         Some(info(

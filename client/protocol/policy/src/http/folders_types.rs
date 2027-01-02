@@ -57,9 +57,7 @@ pub fn check_id(id: &str) -> Result<(), Error> {
     if valid {
         Ok(())
     } else {
-        Err(Error::InvalidArgument(format!(
-            "not a shared folder id: {id:?}"
-        )))
+        Err(Error::InvalidArgument("Invalid shared folder ID".into()))
     }
 }
 
@@ -70,9 +68,7 @@ pub fn check_path(path: &str) -> Result<(), Error> {
     }
     let names = path.split('/');
     if names.clone().count() > MAX_FOLDER_DEPTH || names.clone().any(str::is_empty) {
-        return Err(Error::InvalidArgument(format!(
-            "not a shared folder path: {path:?}"
-        )));
+        return Err(Error::InvalidArgument("Invalid shared folder path".into()));
     }
     Ok(())
 }

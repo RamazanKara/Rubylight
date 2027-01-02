@@ -209,7 +209,10 @@ pub async fn content(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Reply {
-    may_see_clips(&h, &caller(&h, &c)?)?;
+    let client = caller(&h, &c)?;
+    may_see_clips(&h, &client)?;
+    let slot =
+        super::files::begin_download(&h, butterpollo_session::state::device_uuid(&client.uuid))?;
     if !butterpollo_media_policy::dvr::quota::valid_clip_id(&id) {
         return Err(Failure::new(ErrorCode::InvalidName, "The clip id is not valid.").into());
     }
@@ -242,7 +245,29 @@ pub async fn content(
         crate::web::dvr::stream_clip_file(file, meta.len(), &id, &headers, true, "attachment")
             .await
             .map_err(|error| Failure::internal("stream the clip", error))?;
-    Ok(response)
+    // Keep the reservation until completion, error or cancellation.
+    Ok(response.map(|body| axum::body::Body::new(ClipBody { body, _slot: slot })))
+}
+
+struct ClipBody {
+    body: axum::body::Body,
+    _slot: super::files::DownloadSlot,
+}
+impl axum::body::HttpBody for ClipBody {
+    type Data = axum::body::Bytes;
+    type Error = axum::Error;
+    fn poll_frame(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
+        std::pin::Pin::new(&mut self.body).poll_frame(cx)
+    }
+    fn size_hint(&self) -> hyper::body::SizeHint {
+        self.body.size_hint()
+    }
+    fn is_end_stream(&self) -> bool {
+        self.body.is_end_stream()
+    }
 }
 
 #[cfg(test)]

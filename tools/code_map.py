@@ -490,6 +490,33 @@ def stale(text, folder, root=None, extra_roots=()):
     return missing
 
 
+def check_code_map_fragments(root=ROOT):
+    """Validate any pending drop-in docs/code-map.d/*.toml rows against the live tree."""
+    import tomllib
+    frag_dir = root / 'docs/code-map.d'
+    if not frag_dir.is_dir():
+        return []
+    found = []
+    for path in sorted(frag_dir.glob('*.toml')):
+        rel = path.relative_to(root).as_posix()
+        try:
+            data = tomllib.loads(path.read_text(encoding='utf-8'))
+        except tomllib.TOMLDecodeError as exc:
+            found.append((rel, 1, rel, f'invalid TOML: {exc}'))
+            continue
+        target = data.get('target')
+        row = data.get('row')
+        if target not in CODE_MAPS or not isinstance(row, str):
+            found.append((rel, 1, str(target), 'invalid target or row'))
+            continue
+        if len(row.strip()) > LONGEST_ROW:
+            found.append((rel, 1, row.strip()[:40], f'a row of {len(row.strip())} characters, {LONGEST_ROW} at most'))
+        folder = (root / target).parent
+        for number, item, what in stale(row.strip() + '\n', folder):
+            found.append((rel, number, item, what))
+    return found
+
+
 def check_doc(name, root=ROOT):
     """Run `stale()` on a map or agent doc path relative to `root`."""
     path = root / name
@@ -573,6 +600,10 @@ def main(argv=None):
         found = 0
         for name in paths or default_checks(ROOT):
             for number, target, what in check_doc(name, ROOT):
+                found += 1
+                print(f'{name}:{number}: {target}: {what}')
+        if not paths:
+            for name, number, target, what in check_code_map_fragments(ROOT):
                 found += 1
                 print(f'{name}:{number}: {target}: {what}')
         print(f'{found} stale reference(s)' if found else 'the maps are current')

@@ -1111,6 +1111,7 @@ def static_gate_specs() -> list[tuple[str, list[str]]]:
     py = sys.executable
     return [
         ("i18n", [py, "tools/i18n.py", "check", "--cut"]),
+        ("unfolded_fragments", [py, "tools/generated_docs.py", "fold-fragments", "--check"]),
         ("arch_check", [py, "tools/arch_check.py"]),
         ("code_map", [py, "tools/code_map.py", "check"]),
         ("generated_docs", [py, "tools/generated_docs.py", "--check"]),

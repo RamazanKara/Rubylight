@@ -237,6 +237,9 @@ def render_rust_catalog(cat, _existing):
         'use anyhow::{Result, bail};',
         'use std::path::PathBuf;',
         '',
+        '/// Total number of `[[setting]]` entries in `rust/core/config/settings.toml`.',
+        f'pub const SETTING_COUNT: usize = {len(cat["setting"])};',
+        '',
         '/// Playback programs selected when voice chat routing is first enabled.',
         *rs_list('pub const DEFAULT_VOICE_CHAT_APPS: &[&str]', by_key['voice_chat_apps']['default']),
         '',
@@ -1304,14 +1307,14 @@ def install(root=ROOT):
     # This Python, else python on PATH; neither: git's own merge, markers included.
     script = 'tools/generated_docs.py'
     python = pathlib.Path(sys.executable).as_posix()
-    driver = (f'PY="{python}"; command -v "$PY" >/dev/null 2>&1 || PY=python; '
+    driver = (f'PY="{python}"; command -v "$PY" >/dev/null 2>&1 || PY=python3; '
               f'if test -f {script} && command -v "$PY" >/dev/null 2>&1; then "$PY" {script} merge %O %A %B %P; '
               'else git merge-file -L ours -L base -L theirs %A %O %B; fi')
     for key, value in ((f'merge.{DRIVER}.name', 'Rubylight generated docs (regenerate after merging)'),
                        (f'merge.{DRIVER}.driver', driver)):
         subprocess.run(['git', '-C', str(root), 'config', key, value], check=True)
     list_script = 'tools/list_merge.py'
-    list_driver = (f'PY="{python}"; command -v "$PY" >/dev/null 2>&1 || PY=python; '
+    list_driver = (f'PY="{python}"; command -v "$PY" >/dev/null 2>&1 || PY=python3; '
                    f'if test -f {list_script} && command -v "$PY" >/dev/null 2>&1; then "$PY" {list_script} %O %A %B %P; '
                    'else git merge-file -L ours -L base -L theirs %A %O %B; fi')
     for key, value in (('merge.rubylight-list.name', 'Rubylight list and table merge driver'),
@@ -1360,6 +1363,33 @@ def validate_fragments(root=ROOT):
     return errors
 
 
+def unfolded_fragments(root=ROOT):
+    """Return sorted repo-relative paths of any pending drop-in credit/code-map fragments."""
+    pending = []
+    for rel in (CREDITS_D, CODE_MAP_D):
+        d = root / rel
+        if d.is_dir():
+            pending.extend(p.relative_to(root).as_posix() for p in sorted(d.glob('*.toml')))
+    return pending
+
+
+def _unique_new_blocks(blocks, existing_text):
+    """Return stripped blocks not already present in existing_text or earlier in blocks."""
+    seen = set()
+    norm_existing = ' '.join(existing_text.split())
+    out = []
+    for block in blocks:
+        stripped = block.strip()
+        if not stripped:
+            continue
+        norm = ' '.join(stripped.split())
+        if norm in seen or stripped in existing_text or norm in norm_existing:
+            continue
+        seen.add(norm)
+        out.append(stripped)
+    return out
+
+
 def fold_fragments(root=ROOT, remove=True):
     """Fold drop-in docs/credits.d/*.toml and docs/code-map.d/*.toml into NOTICE, THIRD_PARTY.md and code maps."""
     errs = validate_fragments(root)
@@ -1378,21 +1408,22 @@ def fold_fragments(root=ROOT, remove=True):
             items.sort(key=lambda pair: (pair[1]['date'], pair[0].name), reverse=True)
             notice_path = root / 'NOTICE'
             notice_txt = notice_path.read_text(encoding='utf-8')
-            notice_blocks = [data['notice'].strip() for _, data in items]
-            new_notice = '\n\n'.join(notice_blocks) + '\n\n' + notice_txt.lstrip('\n')
-            if new_notice != notice_txt:
+            notice_blocks = _unique_new_blocks([data['notice'] for _, data in items], notice_txt)
+            if notice_blocks:
+                new_notice = '\n\n'.join(notice_blocks) + '\n\n' + notice_txt.lstrip('\n')
                 notice_path.write_text(new_notice, encoding='utf-8', newline='\n')
                 changed.append('NOTICE')
-            tp_blocks = [data['third_party'].strip() for _, data in items if data.get('third_party')]
-            if tp_blocks:
+            raw_tp = [data['third_party'] for _, data in items if data.get('third_party')]
+            if raw_tp:
                 tp_path = root / 'rust/THIRD_PARTY.md'
                 tp_txt = tp_path.read_text(encoding='utf-8')
-                heading_end = tp_txt.find('\n\n')
-                if heading_end != -1 and tp_txt.startswith('# '):
-                    new_tp = tp_txt[:heading_end + 2] + '\n\n'.join(tp_blocks) + '\n\n' + tp_txt[heading_end + 2:].lstrip('\n')
-                else:
-                    new_tp = '\n\n'.join(tp_blocks) + '\n\n' + tp_txt.lstrip('\n')
-                if new_tp != tp_txt:
+                tp_blocks = _unique_new_blocks(raw_tp, tp_txt)
+                if tp_blocks:
+                    heading_end = tp_txt.find('\n\n')
+                    if heading_end != -1 and tp_txt.startswith('# '):
+                        new_tp = tp_txt[:heading_end + 2] + '\n\n'.join(tp_blocks) + '\n\n' + tp_txt[heading_end + 2:].lstrip('\n')
+                    else:
+                        new_tp = '\n\n'.join(tp_blocks) + '\n\n' + tp_txt.lstrip('\n')
                     tp_path.write_text(new_tp, encoding='utf-8', newline='\n')
                     changed.append('rust/THIRD_PARTY.md')
             consumed.extend(p for p, _ in items)
@@ -1451,8 +1482,23 @@ def main(argv=None):
         install()
         return 0
     if args.action == 'fold-fragments':
+        if args.check:
+            errs = validate_fragments(ROOT)
+            if errs:
+                print('Invalid fragments:\n  ' + '\n  '.join(errs), file=sys.stderr)
+                return 1
+            pending = unfolded_fragments(ROOT)
+            if pending:
+                print(
+                    'Unfolded fragments remain: ' + ', '.join(pending)
+                    + '. Run `python tools/generated_docs.py fold-fragments` before release.',
+                    file=sys.stderr,
+                )
+                return 1
+            print('No unfolded fragments.')
+            return 0
         try:
-            changed, consumed = fold_fragments(ROOT, remove=not args.check)
+            changed, consumed = fold_fragments(ROOT, remove=True)
         except RuntimeError as error:
             print(error, file=sys.stderr)
             return 1

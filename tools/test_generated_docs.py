@@ -253,7 +253,17 @@ class ListMergeAndFragmentFolding(unittest.TestCase):
             self.assertEqual(list_merge.merge_files(str(base), str(ours), str(theirs), name='docs/code-map.md'), 1)
             self.assertIn('<<<<<<< ours', ours.read_text(encoding='utf-8'))
 
-    def test_fold_fragments_merges_credits_and_code_map_dropins(self):
+            # 4. Overlapping credit edit (same URL/path, different date) conflicts instead of silently duplicating.
+            base.write_text('Existing notice.\n', encoding='utf-8', newline='\n')
+            ours.write_text('2027-01-01 — Port from https://example.org/proj (`a.rs`).\n\nExisting notice.\n', encoding='utf-8', newline='\n')
+            theirs.write_text('2027-01-02 — Port from https://example.org/proj (`a.rs`).\n\nExisting notice.\n', encoding='utf-8', newline='\n')
+            self.assertEqual(list_merge.merge_files(str(base), str(ours), str(theirs), name='NOTICE'), 1)
+            self.assertIn('<<<<<<< ours', ours.read_text(encoding='utf-8'))
+
+            # 5. Escaped pipe in first column is not split by _row_key.
+            self.assertEqual(list_merge._row_key('| `a\\|b` | summary |'), '`a\\|b`')
+
+    def test_fold_fragments_check_is_read_only_and_deduplicates_credits(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             (root / 'NOTICE').write_text('Old notice.\n', encoding='utf-8', newline='\n')
@@ -278,6 +288,16 @@ class ListMergeAndFragmentFolding(unittest.TestCase):
                 newline='\n',
             )
             self.assertEqual(generated_docs.validate_fragments(root), [])
+            self.assertEqual(len(generated_docs.unfolded_fragments(root)), 2)
+
+            # `fold-fragments --check` MUST fail when unfolded fragments exist AND MUST NOT write to NOTICE!
+            with mock.patch.object(generated_docs, 'ROOT', root):
+                rc = generated_docs.main(['fold-fragments', '--check'])
+            self.assertEqual(rc, 1)
+            self.assertEqual((root / 'NOTICE').read_text(encoding='utf-8'), 'Old notice.\n')
+            self.assertEqual((root / 'rust/THIRD_PARTY.md').read_text(encoding='utf-8'), '# Third-party code\n\nOld credit.\n')
+
+            # Folding writes once and deletes fragments; folding a duplicate credit skips it cleanly.
             changed, consumed = generated_docs.fold_fragments(root, remove=True)
             self.assertEqual(sorted(changed), ['NOTICE', 'docs/code-map.md', 'rust/THIRD_PARTY.md'])
             self.assertEqual(len(consumed), 2)
@@ -285,6 +305,20 @@ class ListMergeAndFragmentFolding(unittest.TestCase):
             self.assertIn('On 2027-01-02 new credit.', (root / 'rust/THIRD_PARTY.md').read_text(encoding='utf-8'))
             self.assertIn('| New | new.rs |', (root / 'docs/code-map.md').read_text(encoding='utf-8'))
             self.assertFalse((root / 'docs/credits.d/feat.toml').exists())
+
+            # Re-adding the same credit block does not duplicate it in NOTICE.
+            (root / 'docs/credits.d/dup.toml').write_text(
+                'date = "2027-01-02"\nnotice = "2027-01-02 — New notice."\n',
+                encoding='utf-8',
+                newline='\n',
+            )
+            changed2, _ = generated_docs.fold_fragments(root, remove=True)
+            self.assertEqual(changed2, [])
+            self.assertEqual((root / 'NOTICE').read_text(encoding='utf-8').count('2027-01-02 — New notice.'), 1)
+
+            # Now `--check` passes with exit 0.
+            with mock.patch.object(generated_docs, 'ROOT', root):
+                self.assertEqual(generated_docs.main(['fold-fragments', '--check']), 0)
 
 
 if __name__ == '__main__':

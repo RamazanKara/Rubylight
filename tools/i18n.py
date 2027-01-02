@@ -477,7 +477,272 @@ def validate_desktop_pair(lang, english, translated, same_in_english):
     return errs
 
 
-def check_desktop(root):
+_DESKTOP_SCAN_CRATES = (
+    'desktop-ui',
+    'desktop',
+    'desktop-media',
+    'desktop-config',
+    'webos',
+    'policy',
+    'traverse',
+)
+
+_DESKTOP_HELPERS = (
+    ('plain_button(', 1),
+    ('quiet_button(', 1),
+    ('danger_button(', 1),
+    ('rows.section(', 1),
+    ('rows.group(', 1),
+    ('primary_button(', 1),
+    ('text_button(', 1),
+    ('header_button(', 1),
+    ('chip(', 1),
+    ('state_chip(', 1),
+    ('link_button(', 1),
+    ('section(', 1),
+    ('section_at(', 1),
+    ('row(', 2),
+    ('setting_row(', 2),
+)
+
+
+def _is_desktop_test_path(rel):
+    if rel.endswith('/network_test.rs'):
+        return False
+    return (
+        rel.endswith('/tests.rs')
+        or rel.endswith('_tests.rs')
+        or rel.endswith('_test.rs')
+        or '/tests/' in rel
+        or '_tests/' in rel
+        or '/strings/' in rel
+        or rel == 'desktop/src/app/control_center/journey.rs'
+        or rel.endswith('/defaults_gen.rs')
+        or rel.endswith('/settings_catalog_gen.rs')
+    )
+
+
+def _rust_production(source):
+    pos = 0
+    while True:
+        at = source.find('#[cfg(test)]', pos)
+        if at == -1:
+            return source
+        pos = at + len('#[cfg(test)]')
+        rest = source[pos:].lstrip()
+        while rest.startswith('#['):
+            end = rest.find(']')
+            if end == -1:
+                break
+            rest = rest[end + 1:].lstrip()
+        if rest.startswith(('mod ', 'pub mod ', 'pub(crate) mod ')):
+            return source[:at]
+
+
+def _rust_literal(text, start=0):
+    """Parse a Rust string literal starting at text[start] == '"'. Returns (value, end_idx) or None."""
+    n = len(text)
+    if start >= n or text[start] != '"':
+        return None
+    out = []
+    i = start + 1
+    while i < n:
+        c = text[i]
+        if c == '"':
+            return ''.join(out), i + 1
+        if c == '\r' and i + 1 < n and text[i + 1] == '\n':
+            i += 1
+            continue
+        if c == '\\':
+            i += 1
+            if i >= n:
+                return None
+            esc = text[i]
+            if esc == 'n':
+                out.append('\n')
+                i += 1
+            elif esc == 't':
+                out.append('\t')
+                i += 1
+            elif esc == '"':
+                out.append('"')
+                i += 1
+            elif esc == '\\':
+                out.append('\\')
+                i += 1
+            elif esc == "'":
+                out.append("'")
+                i += 1
+            elif esc == 'u' and i + 1 < n and text[i + 1] == '{':
+                end = text.find('}', i + 2)
+                if end == -1:
+                    return None
+                try:
+                    out.append(chr(int(text[i + 2:end], 16)))
+                except ValueError:
+                    return None
+                i = end + 1
+            elif esc in ('\n', '\r'):
+                i += 1
+                while i < n and text[i].isspace():
+                    i += 1
+            else:
+                return None
+        else:
+            out.append(c)
+            i += 1
+    return None
+
+
+def _rust_char_literal_end(text, start):
+    n = len(text)
+    if start + 2 >= n or text[start] != "'":
+        return None
+    if text[start + 1] == '\\':
+        end = text.find("'", start + 3)
+        return end + 1 if end != -1 else None
+    if text[start + 2] == "'":
+        return start + 3
+    return None
+
+
+def _rust_strip_comments(source):
+    text = _rust_production(source)
+    out = []
+    i = 0
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if c == '/' and i + 1 < n and text[i + 1] == '/':
+            end = text.find('\n', i)
+            if end == -1:
+                end = n
+            out.append(' ' * (end - i))
+            i = end
+        elif c == '/' and i + 1 < n and text[i + 1] == '*':
+            end = text.find('*/', i + 2)
+            end = n if end == -1 else end + 2
+            out.append(''.join('\n' if ch == '\n' else ' ' for ch in text[i:end]))
+            i = end
+        elif c == '"':
+            parsed = _rust_literal(text, i)
+            end = parsed[1] if parsed is not None else i + 1
+            out.append(text[i:end])
+            i = end
+        elif c == "'":
+            end = _rust_char_literal_end(text, i) or (i + 1)
+            out.append(text[i:end])
+            i = end
+        else:
+            out.append(c)
+            i += 1
+    return ''.join(out)
+
+
+def _rust_split_args(code, start):
+    args = []
+    depth = 0
+    seg = start
+    i = start
+    n = len(code)
+    while i < n:
+        c = code[i]
+        if c == '"':
+            parsed = _rust_literal(code, i)
+            i = parsed[1] if parsed is not None else i + 1
+            continue
+        if c == "'":
+            i = _rust_char_literal_end(code, i) or (i + 1)
+            continue
+        if c in '([{':
+            depth += 1
+        elif c in ')]}':
+            if depth == 0:
+                break
+            depth -= 1
+        elif c == ',' and depth == 0:
+            args.append(code[seg:i])
+            seg = i + 1
+        i += 1
+    tail = code[seg:i]
+    if tail.strip():
+        args.append(tail)
+    return args
+
+
+def _rust_starts_call(code, start):
+    if start == 0:
+        return True
+    prev = code[start - 1]
+    return not (prev.isalnum() or prev in ('_', '.'))
+
+
+def _scan_desktop_sources(root):
+    """Scan Desktop Rust sources + package-ios.py for marked translation literals.
+
+    Returns (marked_map, ios_keys) where marked_map maps literal -> first 'file:line' location.
+    Returns (None, set()) if client/protocol sources are not present in `root`.
+    """
+    proto = root / 'client/protocol'
+    if not (proto / 'desktop-ui/src').is_dir() and not (proto / 'desktop/src').is_dir():
+        return None, set()
+    marked = {}
+    for crate in _DESKTOP_SCAN_CRATES:
+        src_dir = proto / crate / 'src'
+        if not src_dir.is_dir():
+            continue
+        for path in sorted(src_dir.rglob('*.rs')):
+            rel = path.relative_to(proto).as_posix()
+            if _is_desktop_test_path(rel):
+                continue
+            code = _rust_strip_comments(path.read_text(encoding='utf-8'))
+            for call in ('tr(', 'trf(', 'en('):
+                pos = 0
+                while True:
+                    at = code.find(call, pos)
+                    if at == -1:
+                        break
+                    pos = at + len(call)
+                    if not _rust_starts_call(code, at):
+                        continue
+                    j = pos
+                    while j < len(code) and code[j].isspace():
+                        j += 1
+                    parsed = _rust_literal(code, j)
+                    if parsed is not None:
+                        line = code.count('\n', 0, at) + 1
+                        marked.setdefault(parsed[0], f'{rel}:{line}')
+            for prefix, count in _DESKTOP_HELPERS:
+                pos = 0
+                while True:
+                    at = code.find(prefix, pos)
+                    if at == -1:
+                        break
+                    pos = at + len(prefix)
+                    if not _rust_starts_call(code, at):
+                        continue
+                    args = _rust_split_args(code, pos)
+                    if not args or args[0].strip() != 'ui':
+                        continue
+                    skip = 4 if prefix == 'setting_row(' else 1
+                    for arg in args[skip:skip + count]:
+                        stripped = arg.strip()
+                        parsed = _rust_literal(stripped, 0)
+                        if parsed is not None and parsed[0]:
+                            line = code.count('\n', 0, at) + 1
+                            marked.setdefault(parsed[0], f'{rel}:{line}')
+    ios_keys = set()
+    ios_pkg = proto / 'desktop/package-ios.py'
+    if ios_pkg.is_file():
+        for line in ios_pkg.read_text(encoding='utf-8').splitlines():
+            if line.startswith(('SHORTCUT_TITLES = ', 'SHORTCUT_PHRASES = ')):
+                parts = line.split('"')
+                for val in parts[1::2]:
+                    ios_keys.add(val)
+    return marked, ios_keys
+
+
+def check_desktop(root, cut=False):
     issues = []
     desk_dir = root / DESKTOP_REL
     if not desk_dir.is_dir():
@@ -518,6 +783,26 @@ def check_desktop(root):
     else:
         all_keys = set()
 
+    pending_count = 0
+    stale_count = 0
+    if cut and tables:
+        marked, ios_keys = _scan_desktop_sources(root)
+        if marked is not None:
+            used_keys = set(marked) | ios_keys
+            for lang, entries in sorted(tables.items()):
+                missing = sorted(set(marked) - set(entries))
+                for key in missing[:25]:
+                    issues.append(f'desktop/{lang}.jsonl: missing marked text {key!r} ({marked[key]})')
+                if len(missing) > 25:
+                    issues.append(f'desktop/{lang}.jsonl: ... and {len(missing) - 25} more missing marked text(s)')
+                pending_count += len(missing)
+                unused = sorted(set(entries) - used_keys)
+                for key in unused[:25]:
+                    issues.append(f'desktop/{lang}.jsonl: stale unused key {key!r}')
+                if len(unused) > 25:
+                    issues.append(f'desktop/{lang}.jsonl: ... and {len(unused) - 25} more stale key(s)')
+                stale_count += len(unused)
+
     # Hotkey key-cap parity against Android strings_stream_hotkeys.xml (matches strings/tests.rs)
     res_dir = root / ANDROID_REL
     if tables and (res_dir / 'values/strings_stream_hotkeys.xml').is_file():
@@ -539,7 +824,13 @@ def check_desktop(root):
                         f'{key!r}={entries[key]!r} != {xml_key}={by_name[xml_key]!r}'
                     )
 
-    return {'locales': len(tables), 'keys': len(all_keys), 'issues': issues}
+    return {
+        'locales': len(tables),
+        'keys': len(all_keys),
+        'pending': pending_count,
+        'stale': stale_count,
+        'issues': issues,
+    }
 
 
 def desktop_table_path(root, lang):
@@ -917,11 +1208,15 @@ def check_console(root, cut=False):
             missing = sorted(all_keys - set(data))
             if missing:
                 issues.append(f'console/{loc}.json: missing {len(missing)} key(s) present in other locales (e.g. {missing[0]!r})')
-    # At beta/release cut, also invoke rust/web/i18n/texts.mjs check --cut when node & node_modules exist.
+    # At beta/release cut, console completeness MUST run rust/web/i18n/texts.mjs check --cut; fail loudly if unavailable.
     texts_mjs = root / 'rust/web/i18n/texts.mjs'
-    if cut and texts_mjs.is_file() and (root / 'rust/web/node_modules').is_dir():
+    if cut and texts_mjs.is_file():
         node = shutil.which('node')
-        if node:
+        if not node:
+            issues.append('console: cut mode requires node on PATH to run rust/web/i18n/texts.mjs check --cut')
+        elif not (root / 'rust/web/node_modules').is_dir():
+            issues.append('console: cut mode requires rust/web/node_modules (run `npm ci` in rust/web)')
+        else:
             res = subprocess.run(
                 [node, 'i18n/texts.mjs', 'check', '--cut'],
                 cwd=root / 'rust/web',
@@ -932,7 +1227,7 @@ def check_console(root, cut=False):
             )
             if res.returncode != 0:
                 lines = [l for l in (res.stdout + '\n' + res.stderr).splitlines() if l.strip()]
-                issues.extend(f'console: {l}' for l in lines[:40])
+                issues.extend(f'console: {l}' for l in (lines[:40] or [f'texts.mjs exited {res.returncode}']))
     return {'locales': len(tables), 'keys': len(all_keys), 'issues': issues}
 
 
@@ -1213,7 +1508,7 @@ def cmd_check(args):
         report['host'] = check_host(root, glossary, strict_host=args.strict_host, cut=cut)
         all_issues.extend(report['host']['issues'])
     if 'desktop' in surfaces:
-        report['desktop'] = check_desktop(root)
+        report['desktop'] = check_desktop(root, cut=cut)
         all_issues.extend(report['desktop']['issues'])
     if 'android' in surfaces:
         report['android'] = check_android(root, cut=cut)
@@ -1781,8 +2076,8 @@ def cmd_pending(args):
     """List untranslated English keys across surfaces for the beta-cut translation job."""
     root = pathlib.Path(args.root).resolve()
     glossary = load_glossary(args.glossary)
-    surfaces = ('host', 'android', 'console') if args.surface == 'all' else (args.surface,)
-    pending = {'host': {}, 'android': {}, 'android_tv': {}, 'console': {}}
+    surfaces = ('host', 'desktop', 'android', 'console') if args.surface == 'all' else (args.surface,)
+    pending = {'host': {}, 'desktop': {}, 'android': {}, 'android_tv': {}, 'console': {}}
 
     if 'host' in surfaces and (root / HOST_REL / 'en.json').is_file():
         en_flat = flatten_json(json.loads((root / HOST_REL / 'en.json').read_text(encoding='utf-8')))
@@ -1796,6 +2091,17 @@ def cmd_pending(args):
             allowed = host_legacy_allowed(glossary, loc)
             for key in sorted(set(en_flat) - set(flat) - allowed):
                 pending['host'].setdefault(key, []).append(loc)
+
+    if 'desktop' in surfaces and (root / DESKTOP_REL).is_dir():
+        marked, _ = _scan_desktop_sources(root)
+        if marked:
+            for lang in DESKTOP_LOCALES:
+                p = root / DESKTOP_REL / f'{lang}.jsonl'
+                if not p.is_file():
+                    continue
+                have = desktop_keys(p.read_text(encoding='utf-8'))
+                for key in sorted(set(marked) - have):
+                    pending['desktop'].setdefault(key, []).append(lang)
 
     if 'android' in surfaces and (root / ANDROID_REL / 'values').is_dir():
         for sec, default_name, suffix in (('android', 'values', ''), ('android_tv', 'values-television', '-television')):
@@ -1813,19 +2119,28 @@ def cmd_pending(args):
 
     if 'console' in surfaces and (root / 'rust/web/i18n/texts.mjs').is_file():
         node = shutil.which('node')
-        if node:
-            res = subprocess.run(
-                [node, 'i18n/texts.mjs', 'missing'],
-                cwd=root / 'rust/web',
-                capture_output=True,
-                text=True,
-                encoding='utf-8',
-                errors='replace',
-            )
-            for line in res.stdout.splitlines():
-                m = re.match(r'^([\w-]+):\s+(\d+)\s+in English', line.strip())
-                if m and int(m.group(2)) > 0:
-                    pending['console'][m.group(1)] = int(m.group(2))
+        if not node:
+            print('ERROR: console pending check requires node on PATH', file=sys.stderr)
+            return 1
+        if not (root / 'rust/web/node_modules').is_dir():
+            print('ERROR: console pending check requires rust/web/node_modules (run `npm ci` in rust/web)', file=sys.stderr)
+            return 1
+        res = subprocess.run(
+            [node, 'i18n/texts.mjs', 'missing'],
+            cwd=root / 'rust/web',
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+        )
+        if res.returncode != 0:
+            err_msg = (res.stderr or res.stdout or f'texts.mjs exited {res.returncode}').strip()
+            print(f'ERROR: console pending check failed: {err_msg}', file=sys.stderr)
+            return 1
+        for line in res.stdout.splitlines():
+            m = re.match(r'^([\w-]+):\s+(\d+)\s+in English', line.strip())
+            if m and int(m.group(2)) > 0:
+                pending['console'][m.group(1)] = int(m.group(2))
 
     if args.out:
         write_lf(pathlib.Path(args.out), json.dumps(pending, indent=2, ensure_ascii=False) + '\n')
@@ -1833,8 +2148,9 @@ def cmd_pending(args):
         print(json.dumps(pending, indent=2, ensure_ascii=False))
     else:
         print(
-            f'pending: host={len(pending["host"])}, android={len(pending["android"])}, '
-            f'android_tv={len(pending["android_tv"])}, console_langs={len(pending["console"])}'
+            f'pending: host={len(pending["host"])}, desktop={len(pending["desktop"])}, '
+            f'android={len(pending["android"])}, android_tv={len(pending["android_tv"])}, '
+            f'console_langs={len(pending["console"])}'
         )
     return 0
 
@@ -1928,10 +2244,15 @@ def cmd_fold(args):
                 ['git', '-C', str(root), 'checkout', pack['base'], '--', *to_checkout],
                 check=True,
             )
-        for rel in to_remove:
-            target = root / rel
-            if target.exists():
-                target.unlink()
+        if to_remove:
+            subprocess.run(
+                ['git', '-C', str(root), 'rm', '-qf', '--ignore-unmatch', '--', *to_remove],
+                check=True,
+            )
+            for rel in to_remove:
+                target = root / rel
+                if target.exists():
+                    target.unlink()
     counts = {k: len(pack[k]) for k in ('console', 'desktop', 'android', 'android_tv', 'host')}
     print(
         f'folded {pack["branch"]} (base {pack["base"][:10]}): '
@@ -1996,7 +2317,9 @@ def cmd_apply_pack(args):
                     if target.is_file():
                         buffers[target] = target.read_text(encoding='utf-8')
                     else:
-                        buffers[target] = '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n</resources>\n'
+                        needs_tools = any('tools:' in b for _, fn, b in items if fn == fname)
+                        ns = ' xmlns:tools="http://schemas.android.com/tools"' if needs_tools else ''
+                        buffers[target] = f'<?xml version="1.0" encoding="utf-8"?>\n<resources{ns}>\n</resources>\n'
                 buffers[target] = _upsert_xml_block(buffers[target], name, block)
                 stats[sec] += 1
             touched_files += len(buffers)
@@ -2055,7 +2378,7 @@ def build_parser():
     p_check.set_defaults(func=cmd_check)
 
     p_pending = sub.add_parser('pending', help='list untranslated English keys across surfaces for a beta cut')
-    p_pending.add_argument('--surface', choices=('all', 'host', 'android', 'console'), default='all')
+    p_pending.add_argument('--surface', choices=('all', 'host', 'desktop', 'android', 'console'), default='all')
     p_pending.add_argument('--json', action='store_true')
     p_pending.add_argument('--out', help='write pending report JSON to file')
     p_pending.set_defaults(func=cmd_pending)

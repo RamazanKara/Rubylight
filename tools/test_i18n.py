@@ -666,23 +666,86 @@ class BranchCutAndFoldTests(unittest.TestCase):
         merged = json.loads(o.read_text(encoding='utf-8'))
         self.assertEqual(merged, {'A': 'A_de', 'B': 'B_de', 'C': 'C_de'})
 
-        # 2. Android XML: both sides append <string> at end of <resources> -> 0 conflicts!
+        # 2. Android XML: both sides append <string> at end of <resources> AND preserve inline/section comments!
         bx = self.root / 'b.xml'
         ox = self.root / 'o.xml'
         tx = self.root / 't.xml'
-        write_lf(bx, '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <string name="a">A</string>\n</resources>\n')
-        write_lf(ox, '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <string name="a">A</string>\n    <string name="b">B</string>\n</resources>\n')
-        write_lf(tx, '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <string name="a">A</string>\n    <string name="c">C</string>\n</resources>\n')
+        write_lf(
+            bx,
+            '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n'
+            '    <!-- Header section -->\n'
+            '    <string name="a">A</string>\n\n'
+            '    <!-- Second section -->\n'
+            '    <string name="b">B</string>\n'
+            '    <!-- Trailing note -->\n'
+            '</resources>\n',
+        )
+        write_lf(
+            ox,
+            '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n'
+            '    <!-- Header section -->\n'
+            '    <string name="a">A</string>\n\n'
+            '    <!-- Second section -->\n'
+            '    <string name="b">B</string>\n'
+            '    <string name="c">C</string>\n'
+            '    <!-- Trailing note -->\n'
+            '</resources>\n',
+        )
+        write_lf(
+            tx,
+            '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n'
+            '    <!-- Header section -->\n'
+            '    <string name="a">A</string>\n\n'
+            '    <!-- Second section -->\n'
+            '    <string name="b">B</string>\n'
+            '    <!-- Added by theirs -->\n'
+            '    <string name="d">D</string>\n'
+            '    <!-- Trailing note -->\n'
+            '</resources>\n',
+        )
         self.assertEqual(i18n_merge.merge_files(str(bx), str(ox), str(tx), name='strings.xml'), 0)
         xml_txt = ox.read_text(encoding='utf-8')
-        self.assertIn('name="b">B</string>', xml_txt)
+        self.assertIn('<!-- Header section -->', xml_txt)
+        self.assertIn('<!-- Second section -->', xml_txt)
+        self.assertIn('<!-- Added by theirs -->', xml_txt)
+        self.assertIn('<!-- Trailing note -->', xml_txt)
         self.assertIn('name="c">C</string>', xml_txt)
+        self.assertIn('name="d">D</string>', xml_txt)
 
         # 3. Real same-key conflict returns exit 1 with markers.
         write_lf(ox, '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <string name="a">A_ours</string>\n</resources>\n')
         write_lf(tx, '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <string name="a">A_theirs</string>\n</resources>\n')
         self.assertEqual(i18n_merge.merge_files(str(bx), str(ox), str(tx), name='strings.xml'), 1)
         self.assertIn('<<<<<<< ours', ox.read_text(encoding='utf-8'))
+
+    def test_cut_mode_scans_desktop_rust_sources_and_fails_loudly_without_console_node_modules(self):
+        # Seed a desktop UI source with one translated text and one missing text.
+        write_lf(
+            self.root / 'client/protocol/desktop-ui/src/ui/sample.rs',
+            'fn draw() {\n    let _ = tr("Cancel");\n    let _ = en("Missing desktop cut probe");\n}\n',
+        )
+        # Branch mode passes; --cut catches the missing desktop text and stale unused table keys!
+        rc, out, err = run_cli(['--root', str(self.root), 'check', '--surface', 'desktop'])
+        self.assertEqual(rc, 0, out + err)
+        rc, out, err = run_cli(['--root', str(self.root), 'check', '--surface', 'desktop', '--cut', '--json'])
+        self.assertEqual(rc, 1, out + err)
+        issues = json.loads(out)['surfaces']['desktop']['issues']
+        self.assertTrue(any('Missing desktop cut probe' in i for i in issues), issues)
+        self.assertTrue(any('stale unused key' in i for i in issues), issues)
+
+        # `pending --surface desktop` reports the untranslated desktop text.
+        rc, out, err = run_cli(['--root', str(self.root), 'pending', '--surface', 'desktop', '--json'])
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn('Missing desktop cut probe', json.loads(out)['desktop'])
+
+        # Console --cut and pending fail loudly when texts.mjs exists without rust/web/node_modules.
+        write_lf(self.root / 'rust/web/i18n/texts.mjs', 'console.log("stub");\n')
+        rc, out, err = run_cli(['--root', str(self.root), 'check', '--surface', 'console', '--cut'])
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn('node_modules', out + err)
+        rc, out, err = run_cli(['--root', str(self.root), 'pending', '--surface', 'console'])
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn('node_modules', out + err)
 
 
 if __name__ == '__main__':

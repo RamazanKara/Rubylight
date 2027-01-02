@@ -130,15 +130,17 @@ _XML_OPEN_RES_RE = re.compile(r'(<resources\b[^>]*>)', re.S)
 
 
 def _parse_android_xml(text):
-    """Extract header, entries keyed by resource name, and footer from an Android strings XML."""
+    """Extract opening wrapper, entries keyed by resource name (preserving preceding comments/gaps),
+    trailing gap, and closing footer from an Android strings XML."""
     if '\r' in text:
         raise ValueError('CR line endings')
     if not text.strip():
-        return '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n', {}, '</resources>\n'
+        return '<?xml version="1.0" encoding="utf-8"?>\n<resources>', {}, '\n', '</resources>\n'
     m_open = _XML_OPEN_RES_RE.search(text)
     close_idx = text.rfind('</resources>')
     if not m_open or close_idx < m_open.end():
         raise ValueError('missing <resources> wrapper')
+    header = text[:m_open.end()]
     body = text[m_open.end():close_idx]
     entries = {}
     pos = 0
@@ -151,43 +153,53 @@ def _parse_android_xml(text):
         name = m.group(3)
         if name in entries:
             raise ValueError(f'duplicate XML name {name!r}')
-        entries[name] = m.group(1)
+        # Attach the entry's preceding gap (whitespace + inline comments) so comments survive merges.
+        entries[name] = gap + m.group(1)
         pos = m.end()
-    tail_cleaned = re.sub(r'<!--.*?-->', '', body[pos:], flags=re.S).strip()
+    tail = body[pos:]
+    tail_cleaned = re.sub(r'<!--.*?-->', '', tail, flags=re.S).strip()
     if tail_cleaned:
         raise ValueError('trailing non-string elements present')
-    # Preserve prefix comments before the first entry from `ours`.
-    first_match = _XML_ENTRY_RE.search(body)
-    prefix = text[:m_open.end()] + (body[:first_match.start()] if first_match else '\n')
-    if not prefix.endswith('\n'):
-        prefix += '\n'
     footer = text[close_idx:]
     if not footer.endswith('\n'):
         footer += '\n'
-    return prefix, entries, footer
+    return header, entries, tail, footer
+
+
+def _merge_scalar_3way(base, ours, theirs, label):
+    if ours == theirs or theirs == base:
+        return ours
+    if ours == base:
+        return theirs
+    raise ValueError(f'conflicting {label}')
 
 
 def _merge_android_xml(base_t, ours_t, theirs_t):
-    _, base, _ = _parse_android_xml(base_t)
-    prefix, ours, footer = _parse_android_xml(ours_t)
-    _, theirs, _ = _parse_android_xml(theirs_t)
+    hb, base, tb, _ = _parse_android_xml(base_t)
+    ho, ours, to, footer = _parse_android_xml(ours_t)
+    ht, theirs, tt, _ = _parse_android_xml(theirs_t)
+    header = _merge_scalar_3way(hb, ho, ht, 'XML header')
+    tail = _merge_scalar_3way(tb, to, tt, 'XML trailing comments')
     final, chosen, clashes = _merge_ordered_maps(base, ours, theirs)
-    lines = []
+    parts = [header]
     for key in final:
         pick = chosen[key]
         if isinstance(pick, tuple):
             o_val, t_val = pick
-            lines.append('<<<<<<< ours')
+            parts.append('\n<<<<<<< ours')
             if o_val is not None:
-                lines.append(o_val)
-            lines.append('=======')
+                parts.append(o_val if o_val.startswith('\n') else '\n' + o_val)
+            parts.append('\n=======')
             if t_val is not None:
-                lines.append(t_val)
-            lines.append('>>>>>>> theirs')
+                parts.append(t_val if t_val.startswith('\n') else '\n' + t_val)
+            parts.append('\n>>>>>>> theirs')
         else:
-            lines.append(pick)
-    body = '\n'.join(lines) + ('\n' if lines else '')
-    return prefix + body + footer, clashes
+            parts.append(pick if pick.startswith('\n') else '\n' + pick)
+    parts.append(tail if tail.startswith('\n') or not tail else '\n' + tail)
+    if not ''.join(parts).endswith('\n'):
+        parts.append('\n')
+    parts.append(footer)
+    return ''.join(parts), clashes
 
 
 def merge_files(base_p, ours_p, theirs_p, name=''):

@@ -79,42 +79,81 @@ fn game_exit_grace_secs_clamps_to_zero_through_sixty() {
     );
 }
 
+/// Strip `#` comments outside double-quoted TOML strings so brackets/quotes in comments are ignored.
+fn strip_toml_comments(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.lines() {
+        let mut in_str = false;
+        let mut escaped = false;
+        for ch in line.chars() {
+            if in_str {
+                out.push(ch);
+                if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == '"' {
+                    in_str = false;
+                }
+            } else if ch == '#' {
+                break;
+            } else {
+                if ch == '"' {
+                    in_str = true;
+                }
+                out.push(ch);
+            }
+        }
+        out.push('\n');
+    }
+    out
+}
+
 /// Extract quoted string items from a TOML `[section]` key array (e.g. `hardware_metrics = [...]`).
-fn toml_string_array<'a>(toml: &'a str, section: &str, key: &str) -> Vec<&'a str> {
+fn toml_string_array(toml: &str, section: &str, key: &str) -> Vec<String> {
     let header = format!("[{section}]\n");
     let body = toml
         .split(&header)
         .nth(1)
         .and_then(|rest| rest.split("\n[").next())
         .unwrap_or_else(|| panic!("missing [{section}] in settings.toml"));
+    let clean = strip_toml_comments(body);
     let prefix = format!("{key} = [");
-    let after = body
+    let after = clean
         .split(&prefix)
         .nth(1)
         .unwrap_or_else(|| panic!("missing {key} in [{section}]"));
     let mut out = Vec::new();
     let mut depth = 1i32;
-    let mut end = after.len();
-    for (idx, ch) in after.char_indices() {
+    let mut in_str = false;
+    let mut escaped = false;
+    let mut current = String::new();
+    for ch in after.chars() {
+        if in_str {
+            if escaped {
+                current.push(ch);
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                out.push(std::mem::take(&mut current));
+                in_str = false;
+            } else {
+                current.push(ch);
+            }
+            continue;
+        }
         match ch {
+            '"' => in_str = true,
             '[' => depth += 1,
             ']' => {
                 depth -= 1;
                 if depth == 0 {
-                    end = idx;
                     break;
                 }
             }
             _ => {}
         }
-    }
-    let slice = &after[..end];
-    let mut rest = slice;
-    while let Some(open) = rest.find('"') {
-        rest = &rest[open + 1..];
-        let close = rest.find('"').expect("closing quote in TOML array");
-        out.push(&rest[..close]);
-        rest = &rest[close + 1..];
     }
     out
 }
@@ -127,15 +166,29 @@ fn toml_inline_table_count(toml: &str, section: &str, key: &str) -> usize {
         .nth(1)
         .and_then(|rest| rest.split("\n[").next())
         .unwrap_or_else(|| panic!("missing [{section}] in settings.toml"));
+    let clean = strip_toml_comments(body);
     let prefix = format!("{key} = [");
-    let after = body
+    let after = clean
         .split(&prefix)
         .nth(1)
         .unwrap_or_else(|| panic!("missing {key} in [{section}]"));
     let mut depth = 1i32;
+    let mut in_str = false;
+    let mut escaped = false;
     let mut count = 0usize;
     for ch in after.chars() {
+        if in_str {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_str = false;
+            }
+            continue;
+        }
         match ch {
+            '"' => in_str = true,
             '[' => depth += 1,
             ']' => {
                 depth -= 1;
@@ -176,10 +229,10 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
             toml_settings_30.insert(key);
         }
     }
-    assert!(
-        toml_keys.len() >= 250,
-        "unexpectedly few settings parsed from settings.toml: {}",
-        toml_keys.len()
+    assert_eq!(
+        toml_keys.len(),
+        super::super::catalog_gen::SETTING_COUNT,
+        "settings.toml [[setting]] count drifted from catalog_gen::SETTING_COUNT"
     );
 
     let generated_overrides: BTreeSet<&str> = super::super::catalog_gen::OVERRIDE_ALLOWED
@@ -206,7 +259,11 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
 
     assert_eq!(
         HARDWARE_METRICS,
-        toml_string_array(&toml, "rust", "hardware_metrics").as_slice()
+        toml_string_array(&toml, "rust", "hardware_metrics")
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .as_slice()
     );
     assert_eq!(
         RETIRED_VALUES.len(),
@@ -218,19 +275,35 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
     );
     assert_eq!(
         REMOVED_KEYS,
-        toml_string_array(&toml, "retired", "removed").as_slice()
+        toml_string_array(&toml, "retired", "removed")
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .as_slice()
     );
     assert_eq!(
         REMOVED_PREFIXES,
-        toml_string_array(&toml, "retired", "removed_prefixes").as_slice()
+        toml_string_array(&toml, "retired", "removed_prefixes")
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .as_slice()
     );
     assert_eq!(
         FOLDED_KEYS,
-        toml_string_array(&toml, "retired", "folded").as_slice()
+        toml_string_array(&toml, "retired", "folded")
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .as_slice()
     );
     assert_eq!(
         REMOVED_APP_KEYS,
-        toml_string_array(&toml, "retired", "removed_app_keys").as_slice()
+        toml_string_array(&toml, "retired", "removed_app_keys")
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .as_slice()
     );
     assert_eq!(
         RENAMED_APP_SWITCHES.len(),

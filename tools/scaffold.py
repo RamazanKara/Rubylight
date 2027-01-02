@@ -466,16 +466,6 @@ def generate_setting_stub(
                         (restart, 'restart_order')):
         if flag:
             steps.append(f'Add "{key}" to [rust] {order}')
-    counts = ['settings (toml_keys)']
-    if override_allowed:
-        counts.append('overrides')
-    if restart:
-        counts.append('restarts')
-    if settings_30:
-        counts.append('SETTINGS_30')
-    steps.append(
-        'Raise these counts in rust/core/config/src/config/tests/catalog_parity.rs: ' + ', '.join(counts)
-    )
     if settings_30:
         steps.append('Update the count test in rust/core/config/src/config/settings30.rs')
         steps.append('The entry is pending until its feature ships: raise `pending.length` in '
@@ -483,14 +473,13 @@ def generate_setting_stub(
                      '(settings30.rs) and `live` (SettingsSchema.test.mjs)')
         if override_allowed:
             steps.append(f'Add "{key}" to PER_DEVICE in rust/core/config/src/config/settings30.rs')
-    steps.append('Raise `parts.length` in rust/web/SettingsSchema.test.mjs (one row per catalog entry)')
     if restart:
         steps.append(f'Regenerate host settings (`python tools/generated_docs.py`) so "{key}" enters butterpollo_config::config::RESTART_KEYS')
     steps.append('[web] tier lists: only for a non-everyday setting (everyday settings need none)')
     if not accessor:
         steps.append('No rust_accessor emitted: add one, or hand-write it on Config, if code reads the key')
     steps.append('python tools/generated_docs.py')
-    steps.append('Fill the translations in the spec below, then: python tools/i18n.py apply <spec.json>')
+    steps.append('Add English text in rust/assets/locale/en.json (non-English locales are filled at beta/release cut via tools/i18n.py)')
     checklist = ''.join(f'- {step}\n' for step in steps)
 
     i18n_spec = {

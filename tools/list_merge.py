@@ -28,6 +28,35 @@ def _fallback(base_p, ours_p, theirs_p):
     return 0 if res.returncode == 0 else 1
 
 
+_CREDIT_ID_RE = re.compile(r'https?://[^\s)>`"]+|[`][^`]+[`]')
+
+
+def _credit_identities(paragraph):
+    """Extract URLs and backticked paths that identify which credit/upstream entry a paragraph describes."""
+    return {m.group(0).rstrip('.,;:') for m in _CREDIT_ID_RE.finditer(paragraph)}
+
+
+def _normalize_para(paragraph):
+    return ' '.join(paragraph.split())
+
+
+def _combine_credit_blocks(ours_text, theirs_text):
+    """Merge two inserted credit blocks: deduplicate identical paragraphs and conflict (return None)
+    if different paragraphs target the same URL or backticked file path (e.g. date/license clash)."""
+    ours_paras = [p.strip() for p in re.split(r'\n{2,}', ours_text.strip()) if p.strip()]
+    theirs_paras = [p.strip() for p in re.split(r'\n{2,}', theirs_text.strip()) if p.strip()]
+    ours_norm = {_normalize_para(p) for p in ours_paras}
+    ours_ids = set().union(*(_credit_identities(p) for p in ours_paras)) if ours_paras else set()
+    merged = list(ours_paras)
+    for para in theirs_paras:
+        if _normalize_para(para) in ours_norm:
+            continue
+        if ours_ids & _credit_identities(para):
+            return None
+        merged.append(para)
+    return '\n\n'.join(merged)
+
+
 def _try_prepend_merge(base_t, ours_t, theirs_t):
     """Merge two files that each prepended new top blocks before a common base body.
 
@@ -60,12 +89,10 @@ def _try_prepend_merge(base_t, ours_t, theirs_t):
         return header + theirs_pre + base_t
     if not theirs_pre:
         return header + ours_pre + base_t
-    # Both sides prepended distinct blocks before the unchanged base: keep both cleanly.
-    if not ours_pre.endswith('\n\n'):
-        ours_pre = ours_pre.rstrip('\n') + '\n\n'
-    if not theirs_pre.endswith('\n\n'):
-        theirs_pre = theirs_pre.rstrip('\n') + '\n\n'
-    return header + ours_pre + theirs_pre + base_t
+    combined = _combine_credit_blocks(ours_pre, theirs_pre)
+    if combined is None:
+        return None
+    return header + combined + '\n\n' + base_t.lstrip('\n')
 
 
 _TABLE_ROW_RE = re.compile(r'^\s*\|.*\|\s*$')
@@ -73,7 +100,7 @@ _TABLE_SEP_RE = re.compile(r'^\s*\|[\s|:-]+\|\s*$')
 
 
 def _row_key(line):
-    cells = [c.strip() for c in line.strip().strip('|').split('|')]
+    cells = [c.strip() for c in re.split(r'(?<!\\)\|', line.strip().strip('|'))]
     return cells[0] if cells else line.strip()
 
 
@@ -175,11 +202,14 @@ def _try_table_hunk_merge(base_p, ours_p, theirs_p, allow_insert_join=False):
             out.extend(r + '\n' for r in merged_rows)
         elif allow_insert_join and not any(l.strip() for l in base_h) and ours_h and theirs_h:
             # Both branches independently inserted new entries at the same anchor (e.g. top of THIRD_PARTY.md).
-            joined = list(ours_h)
-            if joined and joined[-1].strip() and theirs_h[0].strip():
-                joined.append('')
-            joined.extend(theirs_h)
-            out.extend(r + '\n' for r in joined)
+            combined = _combine_credit_blocks('\n'.join(ours_h), '\n'.join(theirs_h))
+            if combined is not None:
+                out.extend(r + '\n' for r in combined.splitlines())
+                if ours_h[-1] == '' or theirs_h[-1] == '':
+                    out.append('\n')
+            else:
+                unresolved += 1
+                out.extend(lines[start:i])
         else:
             unresolved += 1
             out.extend(lines[start:i])

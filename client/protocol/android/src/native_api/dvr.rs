@@ -101,10 +101,6 @@ impl ProgressThrottle {
         }
     }
 
-    fn should_emit(&mut self, done: u64, total: u64, now: Instant) -> bool {
-        self.should_emit_waiting(done, total, false, now)
-    }
-
     fn should_emit_waiting(&mut self, done: u64, total: u64, waiting: bool, now: Instant) -> bool {
         let pct = done
             .saturating_mul(100)

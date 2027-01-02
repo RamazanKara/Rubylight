@@ -686,7 +686,7 @@ pub(crate) fn store_client(name: &str) -> bool {
     ) {
         return true;
     }
-    const CLIENTS: [&str; 14] = [
+    const CLIENTS: [&str; 15] = [
         "steam.exe",
         "steamwebhelper.exe",
         "epicgameslauncher.exe",
@@ -700,6 +700,7 @@ pub(crate) fn store_client(name: &str) -> bool {
         "galaxyclient.exe",
         "playnite.fullscreenapp.exe",
         "playnite.desktopapp.exe",
+        "playcaddy.exe",
         "butterpollo.exe",
     ];
     CLIENTS

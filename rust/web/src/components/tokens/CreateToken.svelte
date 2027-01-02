@@ -14,7 +14,7 @@
   import { copyText } from '../../lib/clipboard';
 
   /** Routes with nothing behind them on a Mac. */
-  const NOT_ON_MAC = /^\/api\/(playnite|rtss|lossless_scaling|radeon|usb|updates)\b/;
+  const NOT_ON_MAC = /^\/api\/(playnite|playcaddy|rtss|lossless_scaling|radeon|usb|updates)\b/;
 
   let { oncreated }: { oncreated: () => Promise<void> } = $props();
 

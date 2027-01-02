@@ -67,6 +67,8 @@ pub mod pairing_popup;
 #[cfg(all(windows, test))]
 mod per_test;
 #[cfg(windows)]
+pub mod playcaddy;
+#[cfg(windows)]
 pub mod playnite;
 #[cfg(windows)]
 pub mod power;

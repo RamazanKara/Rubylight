@@ -87,6 +87,7 @@ pub(crate) fn runs_commands(h: &crate::state::Shared, app: &App) -> bool {
             .and_then(serde_json::Value::as_str)
             .is_some_and(|id| !id.trim().is_empty())
         || playnite_fullscreen(app)
+        || playcaddy_fullscreen(app)
         || own("detached")
         || own("state-cmd")
         || own(butterpollo_input_policy::menu_commands::APP_KEY)
@@ -278,6 +279,7 @@ fn launch_in(
             placeholder.extra.remove("launcher-command");
             placeholder.extra.remove("playnite-id");
             placeholder.extra.remove("playnite-fullscreen");
+            placeholder.extra.remove("playcaddy-fullscreen");
             placeholder
                 .extra
                 .insert("exclude-global-prep-cmd".into(), true.into());
@@ -529,11 +531,18 @@ fn launch_in(
         .filter(|id| !id.is_empty() && app.cmd.trim().is_empty())
         .map(str::to_owned);
     let fullscreen = app.cmd.trim().is_empty() && playnite_fullscreen(&app);
+    let playcaddy_fs = app.cmd.trim().is_empty() && !fullscreen && playcaddy_fullscreen(&app);
     let config = h.config.read().unwrap().clone();
     // Without this the device was left on the desktop, and nothing said why.
     if !fullscreen && playnite_id.is_some() && !config.boolean("playnite_enabled", true) {
         anyhow::bail!(
             "{}: Playnite integration is turned off on this PC, and only Playnite can start this game. Turn it on in the Rubylight console, under Settings, Games.",
+            app.name
+        );
+    }
+    if playcaddy_fs && !config.boolean("playcaddy_enabled", true) {
+        anyhow::bail!(
+            "{}: PlayCaddy integration is turned off on this PC. Turn it on in the Rubylight console, under Settings, Games.",
             app.name
         );
     }
@@ -552,7 +561,7 @@ fn launch_in(
         };
     // Lossless Scaling scales the focused window; it would pull the game in
     // front of the person using the PC.
-    let lossless = if fullscreen || background || pair {
+    let lossless = if fullscreen || playcaddy_fs || background || pair {
         None
     } else {
         let fps = mode
@@ -657,6 +666,21 @@ fn launch_in(
         }
     }
     running.playnite_fullscreen = fullscreen;
+    if playcaddy_fs {
+        let launch = crate::playcaddy::Launch::start(
+            h,
+            &game_environment(&running.environment, sdl_gamepad),
+            background,
+        );
+        match launch {
+            Ok(launch) => running.playcaddy = Some(launch),
+            Err(error) => {
+                cancel(running.settings_swap.take());
+                return Err(error);
+            }
+        }
+    }
+    running.playcaddy_fullscreen = playcaddy_fs;
     if let (Some(options), Some(baseline)) = (lossless, baseline) {
         running.launch_lossless(
             &app,
@@ -723,6 +747,7 @@ pub fn opens_desktop(app: &App) -> bool {
         && !app.prep.iter().any(prepares)
         && !undone()
         && !playnite_fullscreen(app)
+        && !playcaddy_fullscreen(app)
         && ![
             "launcher-launch",
             "steam-id",
@@ -738,6 +763,13 @@ fn playnite_fullscreen(app: &App) -> bool {
     match app.extra.get("playnite-fullscreen") {
         Some(serde_json::Value::Number(n)) => n.as_i64() == Some(1),
         _ => app_bool(app, "playnite-fullscreen", false),
+    }
+}
+
+fn playcaddy_fullscreen(app: &App) -> bool {
+    match app.extra.get("playcaddy-fullscreen") {
+        Some(serde_json::Value::Number(n)) => n.as_i64() == Some(1),
+        _ => app_bool(app, "playcaddy-fullscreen", false),
     }
 }
 

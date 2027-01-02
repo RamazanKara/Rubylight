@@ -58,6 +58,7 @@ const NOT_THE_GAME: &[&str] = &[
     "battle.net launcher.exe",
     "agent.exe",
     "ealauncher.exe",
+    "playcaddy.exe",
     "eabackgroundservice.exe",
     "galaxyclientservice.exe",
     "galaxycommunication.exe",
@@ -319,4 +320,11 @@ fn normalized(path: &str) -> String {
     path.replace('/', "\\")
         .trim_end_matches('\\')
         .to_ascii_lowercase()
+}
+
+/// Whether `name` is a known launcher or browser helper rather than a game process.
+pub fn is_not_the_game(name: &str) -> bool {
+    NOT_THE_GAME
+        .iter()
+        .any(|client| name.eq_ignore_ascii_case(client))
 }

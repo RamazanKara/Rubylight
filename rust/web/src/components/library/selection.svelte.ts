@@ -1,7 +1,7 @@
 // The library's select mode and the removed games a restore can bring back.
 import type { App, DiscoveredGame, LibrarySource } from '../../lib/api';
 
-export type Launcher = LibrarySource | 'playnite';
+export type Launcher = LibrarySource | 'playnite' | 'playcaddy';
 export type LibraryFilter = 'all' | 'recent' | 'not-installed' | 'custom' | Launcher;
 export type LibrarySort = 'order' | 'recent' | 'name';
 
@@ -23,6 +23,7 @@ export const LAUNCHER_NAMES: Record<Launcher, string> = {
   local: 'Game folders',
   rom: 'ROM folders',
   playnite: 'Playnite',
+  playcaddy: 'PlayCaddy',
 };
 const isLauncher = (key: unknown): key is Launcher => typeof key === 'string' && Object.hasOwn(LAUNCHER_NAMES, key);
 
@@ -30,6 +31,7 @@ const isLauncher = (key: unknown): key is Launcher => typeof key === 'string' &&
 export function launcherOf(app: App): Launcher | null {
   if (isLauncher(app['launcher-source'])) return app['launcher-source'];
   if (typeof app['playnite-id'] === 'string' && app['playnite-id']) return 'playnite';
+  if (app['playcaddy-fullscreen']) return 'playcaddy';
   if (app['steam-id'] !== undefined && app['steam-id'] !== '') return 'steam';
   // The host's Steam uuids: steam-<appid>, or its canonical STEAM uuid.
   if (typeof app.uuid === 'string' && /^(steam-\d|53544541-4d00-5000-8000-[0-9a-f]{12}$)/i.test(app.uuid)) return 'steam';
@@ -255,6 +257,7 @@ export function removedGames(keys: string[], installed: DiscoveredGame[]): Remov
   const compare = gameNameOrder();
   const names = new Map<string, string>(installed.map((game) => [`${game.source}:${game.id}`, game.name]));
   names.set('playnite:fullscreen', 'Playnite (Fullscreen)');
+  names.set('playcaddy:fullscreen', 'PlayCaddy (Fullscreen)');
   return keys
     .map((key) => {
       const source = key.slice(0, key.indexOf(':'));

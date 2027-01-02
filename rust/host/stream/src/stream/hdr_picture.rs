@@ -160,6 +160,7 @@ fn opens_games(program: &str) -> bool {
         || name
             .get(..9)
             .is_some_and(|start| start.eq_ignore_ascii_case("playnite."))
+        || name.eq_ignore_ascii_case("playcaddy.exe")
 }
 
 /// A stream's reading of its game's picture. It lives in the stream's

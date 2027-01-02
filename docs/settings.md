@@ -250,6 +250,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Playnite: Excluded categories | `playnite_exclude_categories` | none | JSON list of Playnite category names to exclude from sync. |
 | Playnite: Excluded library plugins | `playnite_exclude_plugins` | none | JSON list of Playnite library plugin IDs to exclude from sync. |
 | Playnite: Replace older recent games | `playnite_autosync_require_replacement` | `true` | Keep the recent-games list at a fixed size by removing older synced games when new ones are added. |
+| PlayCaddy: PlayCaddy integration | `playcaddy_enabled` | `true` | Add a PlayCaddy (Fullscreen) entry when Rubylight finds PlayCaddy on this PC. Turning off removes the entry and stops PlayCaddy launches. |
 | Game folders: Game folders | `library_local_folders` | none | Folders containing one game per subfolder (such as D:\Games) for games not managed by a launcher. |
 | Game folders: Excluded folders | `library_local_exclude` | none | Subfolders inside your Game folders to skip during scanning, by name or full path. |
 | ROM folders: ROM folder profiles | `library_rom_profiles` | none | Emulator profiles that scan folders for matching ROM files and add them to your library. Playnite sync remains separate. |

@@ -20,6 +20,7 @@ import type {
   NvidiaComponent,
   Ok,
   PendingPairing,
+  PlayCaddyStatus,
   PlayniteStatus,
   RadeonPanel,
   SteamAccounts,
@@ -503,6 +504,10 @@ export const api = {
         {},
         SLOW_TIMEOUT_MS,
       ),
+  },
+  playcaddy: {
+    status: () => get<PlayCaddyStatus>('/api/playcaddy/status'),
+    sync: () => post<PlayCaddyStatus>('/api/playcaddy/sync', {}, ACTION_TIMEOUT_MS),
   },
   playnite: {
     status: () => get<PlayniteStatus>('/api/playnite/status'),

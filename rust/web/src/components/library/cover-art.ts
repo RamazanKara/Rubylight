@@ -17,12 +17,16 @@ export function placeholder(name: string): { hue: number; letters: string; icon:
   return {
     hue: COVER_HUES[hash % COVER_HUES.length] ?? COVER_HUES[0]!,
     letters: initials(name),
-    icon: key === 'desktop' ? 'monitor' : isPlayniteMenu(key) ? 'library' : key.includes('big picture') ? 'gamepad' : null,
+    icon: key === 'desktop' ? 'monitor' : isPlayniteMenu(key) || isPlayCaddyMenu(key) ? 'library' : key.includes('big picture') ? 'gamepad' : null,
   };
 }
 
 export function isPlayniteMenu(key: string): boolean {
   return /^(playnite \(fullscreen\)|playnite fullscreen|playnite big picture)$/.test(key);
+}
+
+export function isPlayCaddyMenu(key: string): boolean {
+  return /^(playcaddy \(fullscreen\)|playcaddy fullscreen)$/.test(key);
 }
 
 /** A short hash of the cover path, so a new cover is not served from the cache. */
@@ -38,7 +42,8 @@ const BROUGHT = /^(\.\/assets\/)?(box|desktop|desktop-alt|steam|playnite_boxart)
 /** What Desktop and Steam Big Picture go back to without a cover, for the clients that show it; '' for a game. */
 export function broughtPicture(name: string): string {
   const { icon } = placeholder(name);
-  return icon === 'monitor' ? 'desktop.png' : icon === 'gamepad' ? 'steam.png' : icon === 'library' ? 'playnite_boxart.png' : '';
+  const key = name.trim().toLowerCase();
+  return icon === 'monitor' ? 'desktop.png' : icon === 'gamepad' ? 'steam.png' : isPlayniteMenu(key) ? 'playnite_boxart.png' : '';
 }
 
 /** The app's own cover on the host; '' when it has none and gets a drawn one, as in Nightjar. */

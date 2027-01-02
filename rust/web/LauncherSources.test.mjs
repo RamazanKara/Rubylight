@@ -24,7 +24,7 @@ test('every launcher’s Options is a gear beside its switch, named for the laun
 
 test('each launcher’s Options opens its own group in Settings › Games', () => {
   const groups = new Set(schema.settings.filter((setting) => setting.category === 'library').map((setting) => setting.group));
-  for (const launcher of [...sources.LAUNCHER_ORDER, 'playnite']) {
+  for (const launcher of [...sources.LAUNCHER_ORDER, 'playnite', 'playcaddy']) {
     const group = LAUNCHER_GROUPS[launcher];
     assert.ok(groups.has(group), `${launcher}: ${group} is a group of the Games tab`);
     assert.equal(sources.optionsHref(launcher), `/settings/games#${groupAnchor(group)}`);
@@ -33,6 +33,7 @@ test('each launcher’s Options opens its own group in Settings › Games', () =
   assert.equal(sources.optionsHref('local'), '/settings/games#game-folders');
   assert.equal(sources.optionsHref('rom'), '/settings/games#rom-folders');
   assert.equal(sources.optionsHref('playnite'), '/settings/games#playnite');
+  assert.equal(sources.optionsHref('playcaddy'), '/settings/games#playcaddy');
   // Every launcher syncs by itself under the shared Library sync switch.
   const keys = new Set(schema.settings.map((setting) => setting.key));
   assert.ok(keys.has('library_auto_sync'));
@@ -75,9 +76,10 @@ test('a launcher the PC does not have shows its switch off and disabled', () => 
 test('launcher tiles show each launcher’s mark, not letters', () => {
   assert.match(source, /<LauncherMark source=\{source\.source\} \/>/);
   assert.match(source, /<LauncherMark source="playnite" \/>/);
+  assert.match(source, /<LauncherMark source="playcaddy" \/>/);
   assert.doesNotMatch(source, /MONOGRAM|monogram/);
   // Game folders take the last branch, a folder.
-  for (const launcher of [...sources.LAUNCHER_ORDER.filter((id) => id !== 'local'), 'playnite']) {
+  for (const launcher of [...sources.LAUNCHER_ORDER.filter((id) => id !== 'local'), 'playnite', 'playcaddy']) {
     assert.match(marks, new RegExp(`\\{(#|:else )if source === '${launcher}'\\}`), launcher);
   }
   assert.doesNotMatch(marks, /<text\b/, 'marks are drawn, never lettered');

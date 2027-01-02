@@ -118,6 +118,9 @@ pub fn dismissal_keys(app: &Value) -> Vec<String> {
     if crate::playnite::is_entry(app) {
         keys.push(crate::playnite::FULLSCREEN_KEY.to_owned());
     }
+    if crate::playcaddy::is_entry(app) {
+        keys.push(crate::playcaddy::FULLSCREEN_KEY.to_owned());
+    }
     keys.dedup();
     keys
 }

@@ -18,6 +18,7 @@ pub fn check_app(app: &App) -> Result<Option<Pair>> {
         !app_bool(app, "elevated", false)
             && !app_bool(app, "background-stream", false)
             && !app_bool(app, "playnite-fullscreen", false)
+            && !app_bool(app, "playcaddy-fullscreen", false)
             && !["launcher-launch", "steam-id", "playnite-id"]
                 .iter()
                 .any(|key| app.extra.contains_key(*key))

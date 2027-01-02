@@ -75,6 +75,7 @@ const basicKeys = new Set([
   'library_auto_sync',
   'playnite_sync_categories',
   'playnite_fullscreen_entry_enabled',
+  'playcaddy_enabled',
   'steam_enabled',
 ]);
 
@@ -170,7 +171,7 @@ const GROUP_ORDER: Record<TabId, readonly string[]> = {
   ],
   games: [
     'App behavior', 'Game sources', 'Library sync', 'Steam options', 'Epic Games options', 'Battle.net options', 'Microsoft Store and Xbox options',
-    'EA app options', 'Ubisoft Connect options', 'GOG options', 'Playnite', 'Playnite launch focus', 'Game folders', 'ROM folders',
+    'EA app options', 'Ubisoft Connect options', 'GOG options', 'Playnite', 'Playnite launch focus', 'PlayCaddy', 'Game folders', 'ROM folders',
     'Covers', 'Play together', 'Lossless Scaling', 'Commands around every app', 'Commands from devices',
   ],
   network: ['Pairing', 'Discovery and internet', 'Streams', 'WebRTC', 'File transfer', 'Shared folders', 'Clipboard'],

@@ -252,28 +252,36 @@ fn extensions_at(dir: &Path, roaming: Option<&Path>) -> Option<PathBuf> {
 }
 /// The fullscreen window has this title. Its untitled loading window can take
 /// focus first, before the controller can actually operate the menu.
-fn menu_window(pid: u32) -> Option<windows::Win32::Foundation::HWND> {
+fn menu_window_titled(pid: u32, expected: &str) -> Option<windows::Win32::Foundation::HWND> {
     use windows::Win32::UI::WindowsAndMessaging::GetWindowTextW;
     crate::lossless::windows_of(pid)
         .into_iter()
         .find(|&window| {
-            let mut title = [0; 32];
+            let mut title = [0; 64];
             // SAFETY: the title buffer outlives the read. A closed window yields zero.
             let len = unsafe { GetWindowTextW(window, &mut title) } as usize;
-            title[..len].iter().copied().eq("Playnite".encode_utf16())
+            title[..len].iter().copied().eq(expected.encode_utf16())
         })
 }
 
-pub fn menu_visible(pid: u32) -> bool {
-    menu_window(pid).is_some()
+pub fn menu_visible_titled(pid: u32, expected: &str) -> bool {
+    menu_window_titled(pid, expected).is_some()
 }
 
-pub fn focus_menu(pid: u32) -> bool {
-    menu_window(pid).is_some_and(|window| {
+pub fn focus_menu_titled(pid: u32, expected: &str) -> bool {
+    menu_window_titled(pid, expected).is_some_and(|window| {
         // SAFETY: no arguments, only comparing the borrowed window handle.
         (unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() } == window)
             || crate::lossless::to_front(window)
     })
+}
+
+pub fn menu_visible(pid: u32) -> bool {
+    menu_visible_titled(pid, "Playnite")
+}
+
+pub fn focus_menu(pid: u32) -> bool {
+    focus_menu_titled(pid, "Playnite")
 }
 
 pub fn can_restore_desktop() -> bool {
@@ -288,10 +296,11 @@ pub fn shutting_down() -> bool {
 
 /// Start the resolved executable in the signed-in user's session, without
 /// depending on a URI association or cmd.exe reporting a launch failure.
-pub fn launch(
+pub fn launch_named(
     program: &Path,
     args: &[&str],
     environment: &std::collections::BTreeMap<String, String>,
+    product: &str,
 ) -> Result<()> {
     let mut command = crate::process::quote(program.as_os_str())?;
     for arg in args {
@@ -309,11 +318,19 @@ pub fn launch(
     )
     .with_context(|| {
         format!(
-            "starting Playnite executable {} in the signed-in user's session",
+            "starting {product} executable {} in the signed-in user's session",
             program.display()
         )
     })?;
     Ok(())
+}
+
+pub fn launch(
+    program: &Path,
+    args: &[&str],
+    environment: &std::collections::BTreeMap<String, String>,
+) -> Result<()> {
+    launch_named(program, args, environment, "Playnite")
 }
 
 fn handle(file: &File) -> HANDLE {

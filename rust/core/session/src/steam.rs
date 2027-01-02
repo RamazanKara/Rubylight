@@ -39,6 +39,7 @@ pub use sync::{
     launch_uri, launched_through_steam, library_id, prune_uninstalled, reconcile,
     reconcile_checked, represented, select, shortcut_rungameid, update_uri,
 };
+pub use tracker::is_not_the_game;
 pub use tracker::{Process, Tracked, Tracker};
 pub use updates::{add_updates, apps_of, updates};
 use vdf::appinfo_entries;

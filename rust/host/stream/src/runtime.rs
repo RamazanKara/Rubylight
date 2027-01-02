@@ -532,6 +532,7 @@ fn spawn_library_tick(h: &Shared, running: &Arc<AtomicBool>) -> bool {
         let steam = crate::steam::Roots::new(butterpollo_win_io::steam::roots);
         crate::steam::watch(&h, &steam);
         crate::playnite::watch(&h);
+        crate::playcaddy::watch(&h);
         crate::library::watch(&h, &steam);
     })
 }

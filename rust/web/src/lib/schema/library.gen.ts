@@ -2,7 +2,7 @@
 import { type Setting } from '../settings-types';
 import { folders, on, playnite, playniteRecent, playniteSync, recent, steam } from './rules.gen';
 
-export const LAUNCHER_GROUPS: Record<string, string> = { steam: 'Steam options', epic: 'Epic Games options', battlenet: 'Battle.net options', microsoft: 'Microsoft Store and Xbox options', ea: 'EA app options', ubisoft: 'Ubisoft Connect options', gog: 'GOG options', local: 'Game folders', rom: 'ROM folders', playnite: 'Playnite' };
+export const LAUNCHER_GROUPS: Record<string, string> = { steam: 'Steam options', epic: 'Epic Games options', battlenet: 'Battle.net options', microsoft: 'Microsoft Store and Xbox options', ea: 'EA app options', ubisoft: 'Ubisoft Connect options', gog: 'GOG options', local: 'Game folders', rom: 'ROM folders', playnite: 'Playnite', playcaddy: 'PlayCaddy' };
 
 export const settings: Setting[] = [
   {
@@ -462,6 +462,16 @@ export const settings: Setting[] = [
     default: 'auto',
     inactiveHint: 'Enable Playnite integration.',
     visibleWhen: playnite,
+  },
+  {
+    key: 'playcaddy_enabled',
+    label: 'PlayCaddy integration',
+    description: 'Add a PlayCaddy (Fullscreen) entry when Rubylight finds PlayCaddy on this PC. Turning off removes the entry and stops PlayCaddy launches.',
+    details: 'Detects PlayCaddy from its registered playcaddy:// handler, %LOCALAPPDATA%\\Programs\\PlayCaddy, or a running PlayCaddy.exe process. Leave it on unless you do not want Rubylight to manage a PlayCaddy entry.',
+    category: 'library',
+    group: 'PlayCaddy',
+    control: { kind: 'toggle' },
+    default: true,
   },
   {
     key: 'library_local_folders',

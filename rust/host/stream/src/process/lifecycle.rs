@@ -227,6 +227,10 @@ impl RunningApp {
             launch.stop(self.exit_timeout);
         }
         self.playnite_fullscreen = false;
+        if let Some(launch) = self.playcaddy.take() {
+            launch.stop(self.exit_timeout);
+        }
+        self.playcaddy_fullscreen = false;
         if self.steam_big_picture.is_active() {
             let steam_running = steam_runs();
             match self.steam_big_picture.on_terminal_teardown(steam_running) {
@@ -482,6 +486,9 @@ impl RunningApp {
             return Ok(true);
         }
         if let Some(launch) = &self.playnite {
+            return Ok(launch.finished());
+        }
+        if let Some(launch) = &self.playcaddy {
             return Ok(launch.finished());
         }
         if self.steam.is_some() {

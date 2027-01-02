@@ -38,6 +38,7 @@ impl RunningApp {
     pub(crate) fn takes_generated_frames(&self) -> bool {
         !self.background
             && !self.playnite_fullscreen
+            && !self.playcaddy_fullscreen
             && self.deferred.is_none()
             && !self.is_desktop()
     }

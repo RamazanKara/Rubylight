@@ -148,7 +148,7 @@ test('Mac settings offer picture, sound, input and controllers, but no controlle
   const { schema, otherPlatform } = await load('/src/lib/settings-schema.ts');
   const keys = new Set(schema.settings.map((setting) => setting.key));
   for (const key of ['encoder', 'virtual_display_layout', 'virtual_sink', 'gamepad', 'sleep_after_idle_minutes', 'system_tray',
-    'playnite_enabled', 'rtss_install_path', 'lossless_scaling_path', 'internet_play']) {
+    'playnite_enabled', 'playcaddy_enabled', 'rtss_install_path', 'lossless_scaling_path', 'internet_play']) {
     assert.ok(!keys.has(key), key);
     assert.ok(otherPlatform.has(key), `${key} stays a known key`);
   }

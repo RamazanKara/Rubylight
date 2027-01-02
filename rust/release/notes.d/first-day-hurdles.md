@@ -1,0 +1,3 @@
+- **Warnings take you to the place that fixes them.** On the start page, seven more warnings, such as a port already in use, a refused cover key or a failed update, open the right setting.
+- **More errors say what to do next**, on the PC and in Nightjar: a missing permission, file transfer or USB turned off, a wrong PIN, no shared folder. **Troubleshoot** also recognises a blocked internet address directory, a missing Gamescope and a Windows without the driver for the chosen Xbox controller.
+- **The Linux installer** sends NixOS to its own instructions, and tells Fedora users with an AMD card which package they need for video.

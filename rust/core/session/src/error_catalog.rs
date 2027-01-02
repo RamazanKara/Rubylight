@@ -35,11 +35,15 @@ pub fn for_code(code: ErrorCode) -> Option<Explanation> {
         ),
         PermissionRequired => says(
             "This device needs a permission",
-            Some("On the PC, open Devices, choose Settings beside this device, and allow what it asked for."),
+            Some(
+                "On the PC, open Devices, choose Settings beside this device, and allow what it asked for.",
+            ),
         ),
         HostControlRequired => says(
             "Host control is off for this device",
-            Some("On the PC, open Devices, choose Settings beside this device, and turn on Host control under Custom permissions."),
+            Some(
+                "On the PC, open Devices, choose Settings beside this device, and turn on Host control under Custom permissions.",
+            ),
         ),
         Forbidden => says(
             "This device is not allowed to do that",
@@ -70,7 +74,9 @@ pub fn for_code(code: ErrorCode) -> Option<Explanation> {
         ),
         FileTransferDisabled => says(
             "File transfer is off on the PC",
-            Some("Turn on File transfer in Settings on the PC, and allow it for this device under Devices."),
+            Some(
+                "Turn on File transfer in Settings on the PC, and allow it for this device under Devices.",
+            ),
         ),
         InvalidName => says(
             "The PC refuses this file name",
@@ -90,7 +96,9 @@ pub fn for_code(code: ErrorCode) -> Option<Explanation> {
         ),
         NoConsoleUser => says(
             "Nobody is signed in on the PC",
-            Some("Sign in to Windows on the PC, or start Desktop to sign in from this device, then try again."),
+            Some(
+                "Sign in to Windows on the PC, or start Desktop to sign in from this device, then try again.",
+            ),
         ),
         TransferBusy => says(
             "A file transfer is already running",
@@ -98,7 +106,9 @@ pub fn for_code(code: ErrorCode) -> Option<Explanation> {
         ),
         UsbDisabled => says(
             "USB forwarding is off",
-            Some("On the PC, open Devices, press Set up for USB devices, and allow them for this device."),
+            Some(
+                "On the PC, open Devices, press Set up for USB devices, and allow them for this device.",
+            ),
         ),
         UsbLimit => says(
             "The PC forwards as many USB devices as it allows",
@@ -106,11 +116,15 @@ pub fn for_code(code: ErrorCode) -> Option<Explanation> {
         ),
         FoldersDisabled => says(
             "No folders are shared",
-            Some("Add a shared folder under Shared folders in Settings, Network on the PC, then allow it for this device under Devices."),
+            Some(
+                "Add a shared folder under Shared folders in Settings, Network on the PC, then allow it for this device under Devices.",
+            ),
         ),
         FolderUnreadable => says(
             "Windows blocks this folder",
-            Some("Choose another folder, or check that your Windows account can read it on the PC."),
+            Some(
+                "Choose another folder, or check that your Windows account can read it on the PC.",
+            ),
         ),
         CoopRefused => says("This co-op game can't be joined", None),
         HostInUse => says(
@@ -128,7 +142,9 @@ pub fn for_code(code: ErrorCode) -> Option<Explanation> {
         ),
         PairingUnconfirmed => says(
             "The new device did not finish pairing",
-            Some("Try pairing the device again, keeping the app open on the device until it finishes."),
+            Some(
+                "Try pairing the device again, keeping the app open on the device until it finishes.",
+            ),
         ),
         PairingEnded => says(
             "Too many wrong PINs",

@@ -296,7 +296,7 @@
     <div class="notice danger" role="alert">
       <FailureText title="This page will keep trying to reach the PC." detail={session.unanswered ? undefined : session.error} />
     </div>
-    <Button variant="primary" onclick={checkSession}>Retry now</Button>
+    <Button variant="primary" onclick={() => void checkSession()}>Retry now</Button>
   </AuthLayout>
 {/snippet}
 

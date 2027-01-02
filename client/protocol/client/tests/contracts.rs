@@ -12,6 +12,8 @@ mod enet_clock;
 mod enet_rtt;
 #[path = "golden_media.rs"]
 mod golden_media;
+#[path = "native_parity.rs"]
+mod native_parity;
 #[path = "redact_contract.rs"]
 mod redact_contract;
 #[path = "roaming_vectors.rs"]
@@ -33,6 +35,8 @@ fn every_top_level_test_file_is_linked() {
         "golden_media.rs",
         "http_api.rs",
         "loopback.rs",
+        "native_parity.rs",
+        "native_receive.rs",
         "redact_contract.rs",
         "roaming_vectors.rs",
         "session_loopback.rs",

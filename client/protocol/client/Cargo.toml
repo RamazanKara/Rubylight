@@ -19,6 +19,10 @@ path = "tests/loopback.rs"
 name = "session_loopback"
 path = "tests/session_loopback.rs"
 
+[[test]]
+name = "native_receive"
+path = "tests/native_receive.rs"
+
 [features]
 native-connection = ["dep:nightjar-native"]
 test-support = ["nightjar-native?/test-support"]

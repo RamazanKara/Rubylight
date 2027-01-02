@@ -733,3 +733,109 @@ fn console_coop_adopts_a_running_game_before_starting_any_copies() {
     f.host.stop_app(crate::state::AppStop::Test);
     assert_eq!(read(&file), "pc");
 }
+
+#[test]
+fn retry_and_adoption_leave_another_windows_users_swap_untouched() {
+    const USER_A: &str = "S-1-5-21-1001";
+    const USER_B: &str = "S-1-5-21-1002";
+
+    let f = Fixture::new();
+    let (app, file, environment) = game(&f);
+    let swap = launching_for(&f.host, &app, &args("tv"), &environment, Some(USER_A), false)
+        .unwrap()
+        .unwrap();
+    let id = swap.id().to_owned();
+    // Simulate User A's host crashing while User A's game process is still listed.
+    locked(&RUNNING).insert((7310, 140));
+    crashed(swap, &[watched(7310, 140)]);
+    std::fs::write(&file, "user-a-tv").unwrap();
+
+    // User B signs in: User B must NOT adopt User A's game, must NOT recover User A's files,
+    // must NOT force-release User A's swap, and receives no warning naming User A's app/device.
+    assert!(!retry_for(&f.host, Some(USER_B)));
+    assert!(f.host.current_app.lock().unwrap().is_none());
+    assert!(f.host.warnings.snapshot().is_empty());
+    assert!(release_for(&f.host, &id, Some(USER_B), true).is_err());
+    assert!(release_for(&f.host, &id, None, true).is_err());
+    assert_eq!(read(&file), "user-a-tv");
+    assert_eq!(store(&f.host.directory).journal().unwrap().swaps.len(), 1);
+
+    // Even after User A's process exits, User B still leaves User A's swap alone.
+    locked(&RUNNING).remove(&(7310, 140));
+    assert!(!retry_for(&f.host, Some(USER_B)));
+    assert_eq!(read(&file), "user-a-tv");
+    assert_eq!(store(&f.host.directory).journal().unwrap().swaps.len(), 1);
+
+    // When User A returns, User A's host recovers User A's swap cleanly.
+    assert!(!retry_for(&f.host, Some(USER_A)));
+    assert_eq!(read(&file), "pc");
+    assert!(store(&f.host.directory).journal().unwrap().swaps.is_empty());
+}
+
+#[test]
+fn launching_fails_closed_when_windows_sid_is_required_and_unreadable() {
+    let f = Fixture::new();
+    let (app, file, environment) = game(&f);
+    let err = launching_for(&f.host, &app, &args("tv"), &environment, None, true)
+        .err()
+        .expect("must fail closed when SID is unreadable");
+    assert!(
+        format!("{err:#}").contains("no signed-in Windows user"),
+        "{err:#}"
+    );
+    assert_eq!(read(&file), "pc");
+    assert!(store(&f.host.directory).journal().unwrap().swaps.is_empty());
+}
+
+#[test]
+fn single_user_crash_restart_at_winlogon_then_sign_in_recovers_settings_and_skips_defaultuser0() {
+    use butterpollo_session::session::session_return::Owner;
+    const USER_A: &str = "S-1-5-21-1001";
+
+    let f = Fixture::new();
+    let (app, file, environment) = game(&f);
+    let swap = launching_for(&f.host, &app, &args("tv"), &environment, Some(USER_A), true)
+        .unwrap()
+        .unwrap();
+    crashed(swap, &[]);
+    std::fs::write(&file, "tv-during-game").unwrap();
+
+    // After reboot, SYSTEM host starts at Winlogon (Owner::Nobody): retrier MUST NOT park
+    // (returns true) and must not touch the files yet.
+    assert!(
+        retrier_step_for(&f.host, &Owner::Nobody, true),
+        "retrier must keep polling at Winlogon instead of parking forever"
+    );
+    assert_eq!(read(&file), "tv-during-game");
+
+    // During "I forgot my PIN" (Owner::Windows / defaultuser0) or Owner::Unknown, retrier
+    // still refuses to recover and keeps polling.
+    for transient in [Owner::Windows, Owner::Unknown] {
+        assert!(
+            retrier_step_for(&f.host, &transient, true),
+            "{transient:?} must keep polling without recovering"
+        );
+        assert_eq!(read(&file), "tv-during-game");
+    }
+
+    // Legacy untagged swap (windows_sid: None) also MUST NOT run under defaultuser0.
+    let legacy_f = Fixture::new();
+    let (legacy_app, legacy_file, legacy_env) = game(&legacy_f);
+    let legacy_swap = launching_for(&legacy_f.host, &legacy_app, &args("tv"), &legacy_env, None, false)
+        .unwrap()
+        .unwrap();
+    crashed(legacy_swap, &[]);
+    std::fs::write(&legacy_file, "legacy-tv").unwrap();
+    assert!(retrier_step_for(&legacy_f.host, &Owner::Windows, true));
+    assert_eq!(read(&legacy_file), "legacy-tv");
+    assert!(!retrier_step_for(&legacy_f.host, &Owner::Account(USER_A.into()), true));
+    assert_eq!(read(&legacy_file), "pc");
+
+    // User A signs in to the console session: settings come back and retrier parks cleanly.
+    assert!(
+        !retrier_step_for(&f.host, &Owner::Account(USER_A.into()), true),
+        "retrier parks once User A's swap is recovered"
+    );
+    assert_eq!(read(&file), "pc");
+    assert!(store(&f.host.directory).journal().unwrap().swaps.is_empty());
+}

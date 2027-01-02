@@ -361,6 +361,27 @@ fn the_journal_round_trips_and_a_damaged_one_is_ignored() {
 }
 
 #[test]
+fn a_sid_bound_journal_belongs_only_to_its_own_windows_user() {
+    let mut m = streaming_machine();
+    m.set_windows_sid(Some("S-1-5-21-1001".into()));
+    let journal = m.journal().unwrap();
+    assert_eq!(journal.windows_sid.as_deref(), Some("S-1-5-21-1001"));
+    assert_eq!(Journal::parse(&journal.to_bytes()), Some(journal.clone()));
+    assert!(journal.belongs_to(Some("S-1-5-21-1001")));
+    assert!(!journal.belongs_to(Some("S-1-5-21-1002")));
+    assert!(!journal.belongs_to(None));
+
+    // Legacy journals without windows_sid still belong to any caller.
+    let legacy = Journal::parse(
+        br#"{"version":1,"state":"streaming","owner":"tv","app":null,"since_unix_ms":10}"#,
+    )
+    .unwrap();
+    assert_eq!(legacy.windows_sid, None);
+    assert!(legacy.belongs_to(None));
+    assert!(legacy.belongs_to(Some("S-1-5-21-1002")));
+}
+
+#[test]
 fn the_snapshot_feeds_session_view_without_breaking_its_owner_rule() {
     use crate::native::{LAUNCH, LIST, VIEW, session_view};
     use rubylight_native_api::session::{ActionId, Owner};

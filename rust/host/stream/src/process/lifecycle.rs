@@ -349,26 +349,44 @@ impl RunningApp {
         self.menu_undo.record(index, command);
         Some(run)
     }
-    /// The deferred app, once a user has signed in (checked once a second). An account Windows
-    /// signs in for itself is no user yet, and a device that came back by itself has its game
-    /// started only for the account it came back for; [`crate::session_return`] ends the others.
+    /// The deferred app and the signed-in account SID observed when it became ready, once a
+    /// user has signed in (checked once a second). An account Windows signs in for itself is no
+    /// user yet, and a device that came back by itself or is bound to a SID has its game started
+    /// only for that account; [`crate::session_return`] ends the others.
     pub fn take_ready_deferred(
         &mut self,
         owner: impl FnOnce() -> Owner,
-    ) -> Option<(App, HashMap<String, String>)> {
+    ) -> Option<(App, HashMap<String, String>, String)> {
         if self.deferred.is_none() || self.deferred_check.elapsed() < Duration::from_secs(1) {
             return None;
         }
         self.deferred_check = std::time::Instant::now();
         let owner = owner();
-        let starts = matches!(owner, Owner::Account(_)) && !self.waits_for_another(&owner);
-        starts.then(|| self.deferred.take()).flatten()
+        let Owner::Account(sid) = &owner else {
+            return None;
+        };
+        if self.waits_for_another(&owner) {
+            return None;
+        }
+        let sid = sid.clone();
+        self.deferred.take().map(|(app, args)| (app, args, sid))
     }
-    /// Whether its device came back for somebody else than `owner`.
+    /// Whether its device came back for, or its deferred launch is bound to, somebody else
+    /// than `owner`.
     pub fn waits_for_another(&self, owner: &Owner) -> bool {
         self.returned
             .as_ref()
             .is_some_and(|(_, returned)| returned.ends_for(owner))
+            || self.deferred_sid.as_deref().is_some_and(|expected| {
+                matches!(owner, Owner::Account(actual) if actual != expected)
+            })
+    }
+    /// The Windows user SID this deferred launch is bound to, if any (from [`Self::deferred_sid`]
+    /// or [`Self::returned`]).
+    pub fn deferred_expected_sid(&self) -> Option<String> {
+        self.deferred_sid
+            .clone()
+            .or_else(|| self.returned.as_ref().and_then(|(_, r)| r.0.clone()))
     }
     /// The next [`Self::take_ready_deferred`] looks without waiting out its second.
     #[cfg(test)]

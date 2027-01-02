@@ -101,6 +101,8 @@ pub struct Machine {
     /// replace the state while one runs, and a later teardown can enter it
     /// again, so the session settles only when the last one ends.
     teardowns: u32,
+    /// The Windows user SID whose session owns this journal, when known.
+    windows_sid: Option<String>,
 }
 impl Default for Machine {
     fn default() -> Self {
@@ -115,6 +117,7 @@ impl Default for Machine {
             launching: false,
             launch_pending: false,
             teardowns: 0,
+            windows_sid: None,
         }
     }
 }
@@ -131,6 +134,14 @@ impl Machine {
     }
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+    /// The Windows user SID stamped onto journals written by this machine.
+    pub fn windows_sid(&self) -> Option<&str> {
+        self.windows_sid.as_deref()
+    }
+    /// Records the Windows user SID for journals written by this machine.
+    pub fn set_windows_sid(&mut self, sid: Option<String>) {
+        self.windows_sid = sid;
     }
     /// When the session was suspended, for the grace deadline.
     pub fn suspended_at_ms(&self) -> Option<u64> {
@@ -372,6 +383,7 @@ impl Machine {
             app: self.app.clone(),
             since_unix_ms: self.since_ms,
             last_seen_unix_ms: self.last_seen_ms,
+            windows_sid: self.windows_sid.clone(),
         })
     }
 }
@@ -390,6 +402,10 @@ pub struct Journal {
     /// it stopped. 0 in a journal from a host before the heartbeat existed.
     #[serde(default)]
     pub last_seen_unix_ms: u64,
+    /// The Windows user SID whose session wrote this journal, when known.
+    /// `None` on non-Windows, at the sign-in screen, or in journals from older hosts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub windows_sid: Option<String>,
 }
 impl Journal {
     pub fn parse(bytes: &[u8]) -> Option<Self> {
@@ -397,6 +413,15 @@ impl Journal {
     }
     pub fn to_bytes(&self) -> Vec<u8> {
         serde_json::to_vec_pretty(self).unwrap_or_default()
+    }
+    /// Whether this journal belongs to `current_sid` (or has no recorded SID, as on
+    /// non-Windows or from an older host). A SID-tagged journal is only recovered by
+    /// that same Windows user.
+    pub fn belongs_to(&self, current_sid: Option<&str>) -> bool {
+        match self.windows_sid.as_deref() {
+            None => true,
+            Some(owner) => current_sid == Some(owner),
+        }
     }
 }
 

@@ -226,6 +226,8 @@ pub struct Ready {
     pub(super) active: Arc<AtomicUsize>,
     retained: Option<Arc<Retained>>,
     worker: Option<std::thread::JoinHandle<()>>,
+    #[cfg(test)]
+    ready_probe: Mutex<Option<Arc<dyn Fn() -> bool + Send + Sync>>>,
 }
 
 /// Names the window of [`Ready::window`]. It hears whether the capture got no new picture of it for
@@ -397,6 +399,8 @@ impl Ready {
             active,
             retained,
             worker: Some(worker),
+            #[cfg(test)]
+            ready_probe: Mutex::new(None),
         });
         Ok(StreamPreparation {
             display,
@@ -518,6 +522,8 @@ impl Ready {
             active: Arc::new(AtomicUsize::new(1)),
             retained: None,
             worker,
+            #[cfg(test)]
+            ready_probe: Mutex::new(None),
         });
         Ok(StreamPreparation {
             display,
@@ -1545,6 +1551,31 @@ impl Ready {
         let mut prepared = self._state.lock().unwrap();
         let monitor = prepared.display.as_mut()?.monitor_status()?;
         Some(monitor.swap_chain)
+    }
+
+    /// Whether the display has finished mode settlement and can hand frames to capture
+    /// without racing an initial virtual swap-chain assignment. Physical displays (and
+    /// displays whose status cannot be read) return `true` immediately; owned virtual
+    /// displays return `true` once Windows has assigned their swap chain and acquired at
+    /// least one frame.
+    pub fn display_ready(&self) -> bool {
+        #[cfg(test)]
+        if let Some(probe) = self.ready_probe.lock().unwrap().as_ref().cloned() {
+            return probe();
+        }
+        let mut prepared = self._state.lock().unwrap();
+        let Some(display) = prepared.display.as_mut() else {
+            return true;
+        };
+        match display.monitor_status() {
+            Some(status) => status.swap_chain && status.frames_acquired > 0,
+            None => true,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_display_ready_probe(&self, probe: impl Fn() -> bool + Send + Sync + 'static) {
+        *self.ready_probe.lock().unwrap() = Some(Arc::new(probe));
     }
 
     pub fn drain_display_log(&self) {

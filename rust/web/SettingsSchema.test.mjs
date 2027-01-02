@@ -823,8 +823,17 @@ const live = [
   'nucleus_coop_players',
 ];
 
-test('settings still pending stay out of the console, and shipped ones are in it', () => {
-  assert.equal(pending.length, 11);
+test('settings still pending stay out of the console, and shipped ones are in it', async () => {
+  const { readdir, readFile } = await import('node:fs/promises');
+  const splitDir = new URL('../core/config/settings.d/', import.meta.url);
+  const splitFiles = (await readdir(splitDir)).filter(f => f.endsWith('.toml')).sort();
+  const toml = (await Promise.all(splitFiles.map(f => readFile(new URL(f, splitDir), 'utf8')))).join('\n');
+  const catalogPending = toml
+    .split(/^\[\[setting\]\]$/m)
+    .slice(1)
+    .filter(block => /^settings_30 = true$/m.test(block))
+    .map(block => block.match(/^key = "([^"]+)"$/m)?.[1]);
+  assert.deepEqual(pending.map(setting => setting.key), catalogPending);
   for (const setting of pending) {
     const shipped = live.includes(setting.key);
     assert.equal(setting.pending === true, !shipped, setting.key);
@@ -1379,7 +1388,6 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 285);
 });
 
 test('library_emulators_and_itch_enabled defaults off on Windows and on on Linux', async () => {

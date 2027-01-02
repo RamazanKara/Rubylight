@@ -15,9 +15,9 @@ use super::microphone::{
 };
 use super::policy::{PolicyVtbl, SpeakerLayout, full_range_mask};
 use super::steam_driver::{
-    STEAM_ENDPOINT_WAIT, SteamInf, SteamInstall, has_disabled_virtual_sink, multi_sz_utf16_bytes,
-    needs_steam_speakers_install_with, steam_install_due, steam_speakers_with, switch_on_with,
-    wants_virtual_speakers,
+    STEAM_ENDPOINT_WAIT, SteamInf, SteamInstall, has_disabled_virtual_sink, install_settling_with,
+    multi_sz_utf16_bytes, needs_steam_speakers_install_with, steam_install_due,
+    steam_install_running, steam_speakers_with, switch_on_with, wants_virtual_speakers,
 };
 use super::*;
 use std::time::Duration;

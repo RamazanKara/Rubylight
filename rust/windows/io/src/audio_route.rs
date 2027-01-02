@@ -63,11 +63,11 @@ use snapshot::{
 };
 #[cfg(test)]
 use snapshot::{select_fallback_default, select_physical_speaker};
-pub use steam_driver::warm_steam_speakers;
 use steam_driver::{
     STEAM_INSTALL, clear_futile_install, needs_steam_speakers_install,
     steam_speakers_without_active,
 };
+pub use steam_driver::{prepare_workstation_speakers, warm_steam_speakers};
 pub use watch::PendingRestoreWatch;
 
 struct Active {

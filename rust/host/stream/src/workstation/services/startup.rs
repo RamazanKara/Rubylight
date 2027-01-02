@@ -1623,6 +1623,12 @@ fn install(
     let mut journal = RecoveryJournalV2::open(&h.directory).map_err(|_| RECOVER)?;
     // The page shows where the question for the password stands.
     h.work_setup.offered.lock().unwrap().newest = services.worker.clone();
+    #[cfg(windows)]
+    prepare_sound_with(policy.playback, || {
+        butterpollo_win_io::audio_route::prepare_workstation_speakers(&config, &h.directory, || {
+            live(h)
+        })
+    })?;
     let mut check = provisioned_desktop(
         if ask {
             SignIn::LocalWindowsPrompt
@@ -1742,6 +1748,24 @@ fn install(
     WorkstationRuntime::register(h, &proof, Arc::new(services), socket, desktop, kept).map_err(
         |_| "Second desktop registration failed. Check the TLS identity, local policy and recovery journal.",
     )?;
+    Ok(())
+}
+
+/// Before opening a second desktop check (and before Windows asks for the
+/// password), ensure virtual speakers are installed and the PC's sound has
+/// rested. While waiting, readiness stays [`CHECKING`] with no password
+/// prompt open. Returns `Err(DISABLED)` only if the host stopped mid-wait.
+#[cfg(any(windows, test))]
+fn prepare_sound_with(
+    playback: bool,
+    prepare: impl FnOnce() -> butterpollo_session::workstation::supervisor::SoundSettle,
+) -> std::result::Result<(), Stopped> {
+    if !playback {
+        return Ok(());
+    }
+    if prepare() == butterpollo_session::workstation::supervisor::SoundSettle::Stopped {
+        return Err(DISABLED.into());
+    }
     Ok(())
 }
 
@@ -1880,14 +1904,16 @@ fn measurement_result<T>(
             "Work startup measurement failed"
         );
         let mut stopped = Stopped::from(reason);
+        // Right after a restart the second desktop can take longer to come up than one check waits.
         stopped.signing_in = !asked
             && butterpollo_session::workstation::supervisor::Refusal::from_error(&err).is_some_and(
                 |r| {
-                    r.reason == RefusalReason::OwnerConsole
-                        && matches!(
-                            r.step,
-                            Some(RefusalStep::InputDesktop | RefusalStep::ConsoleSignIn)
-                        )
+                    r.reason == RefusalReason::ChildDesktop
+                        || r.reason == RefusalReason::OwnerConsole
+                            && matches!(
+                                r.step,
+                                Some(RefusalStep::InputDesktop | RefusalStep::ConsoleSignIn)
+                            )
                 },
             );
         stopped
@@ -2432,7 +2458,11 @@ mod tests {
                 true,
                 false
             ),
-            Err(CHILD_DESKTOP.into())
+            // Nobody asked, so it is worth another check by itself.
+            Err(Stopped {
+                signing_in: true,
+                ..CHILD_DESKTOP.into()
+            })
         );
         let dir = std::path::Path::new("workstation-blocker-test");
         report(dir, DISABLED);
@@ -3114,6 +3144,20 @@ mod tests {
         let expected_looks: usize = 1 + SIGN_IN_WAIT.iter().map(|&n| n as usize + 1).sum::<usize>();
         assert_eq!(never_looks, expected_looks);
         assert_eq!(run(true, &never).1, [false]);
+        // A second desktop that came up too slowly on a PC still busy with its start: again by itself.
+        let slow = |asked| {
+            measurement_result::<()>(
+                Err(RefusalReason::ChildDesktop.into_error()),
+                true,
+                true,
+                asked,
+            )
+        };
+        let (_, slow_checks) = run(false, &|by_itself| {
+            if by_itself { Ok(()) } else { slow(false) }
+        });
+        assert_eq!(slow_checks, [false, true]);
+        assert!(!slow(true).unwrap_err().signing_in);
     }
 
     /// Fault 2 replay: password opened the session, then first-sound virtual
@@ -3769,5 +3813,51 @@ mod tests {
         expect("Mail", &[mail]);
         report(&host.directory, MEASURE);
         assert_eq!(setup_state(host), ("blocked", MEASURE.to_owned()));
+    }
+
+    #[test]
+    fn sound_settles_while_checking_before_password_prompt_and_never_blocks_noisy_pc() {
+        use butterpollo_session::workstation::supervisor::SoundSettle;
+        let fixture = crate::state::test_support::Fixture::new();
+        let host = &fixture.host;
+        let _check = begin(host);
+        // During the wait, the user sees the existing checking status with no password prompt yet.
+        assert_eq!(setup_state(host), ("checking", CHECKING.to_owned()));
+        assert!(asking(host).is_none());
+
+        // Playback enabled: both Still and TimedOut proceed to the check.
+        for outcome in [SoundSettle::Still, SoundSettle::TimedOut] {
+            let mut waited = false;
+            prepare_sound_with(true, || {
+                waited = true;
+                assert_eq!(setup_state(host).0, "checking");
+                assert!(asking(host).is_none());
+                outcome
+            })
+            .unwrap();
+            assert!(waited);
+        }
+        // Host stop/cancel aborts cleanly without opening a password prompt.
+        assert_eq!(
+            prepare_sound_with(true, || SoundSettle::Stopped),
+            Err(DISABLED.into())
+        );
+        // Playback disabled: never waits for virtual speakers.
+        prepare_sound_with(false, || panic!("playback is off")).unwrap();
+
+        // Wiring pin: install() prepares and settles speakers strictly before
+        // provisioned_desktop() can open a password prompt.
+        let src = include_str!("startup.rs");
+        let install_fn = src.split("\nfn install(").nth(1).unwrap();
+        let prepare_pos = install_fn
+            .find("prepare_sound_with(policy.playback,")
+            .expect("install() must prepare and settle speakers before opening check");
+        let prompt_pos = install_fn
+            .find("let mut check = provisioned_desktop(")
+            .unwrap();
+        assert!(
+            prepare_pos < prompt_pos,
+            "speakers must install and settle before the password prompt opens"
+        );
     }
 }

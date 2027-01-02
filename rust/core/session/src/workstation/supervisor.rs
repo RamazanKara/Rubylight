@@ -40,6 +40,91 @@ pub use refusal::{Asking, InputStop, Refusal, RefusalReason, RefusalStep};
 pub fn sound_changed(refusal: Refusal) -> bool {
     refusal.can_pass_next_time()
 }
+
+/// How long devices and default roles must remain unchanged before a second
+/// desktop check treats the PC's sound as still.
+pub const SOUND_STILL: std::time::Duration = std::time::Duration::from_secs(3);
+/// Hard upper bound on waiting for the PC's sound to settle so a PC whose
+/// sound keeps changing is never blocked.
+pub const SOUND_SETTLE_MAX: std::time::Duration = std::time::Duration::from_secs(20);
+/// Interval between sound stability samples while waiting.
+pub const SOUND_SETTLE_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Result of waiting for the PC's sound devices and defaults to rest before a
+/// second desktop check (and before Windows asks for the password).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SoundSettle {
+    /// Devices and default roles stayed unchanged for the full quiet window.
+    Still,
+    /// Sound kept changing or remained busy until the cap; proceed as today.
+    TimedOut,
+    /// The check was cancelled or the host is stopping.
+    Stopped,
+}
+
+/// Waits until `sample` returns the same `Some(snapshot)` continuously for
+/// `quiet` while `live()` stays true, bounded by `max_wait` starting at
+/// `started`. `sample` returns `None` while a driver installation or audio
+/// restore is still in flight or when reading devices fails transiently.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "injectable clock, sleep, liveness and sound-state seams for zero-sleep tests"
+)]
+pub fn wait_until_sound_still<S: PartialEq>(
+    started: std::time::Instant,
+    quiet: std::time::Duration,
+    max_wait: std::time::Duration,
+    poll: std::time::Duration,
+    mut now: impl FnMut() -> std::time::Instant,
+    mut sleep: impl FnMut(std::time::Duration),
+    mut live: impl FnMut() -> bool,
+    mut sample: impl FnMut() -> Option<S>,
+) -> SoundSettle {
+    let mut last: Option<S> = None;
+    let mut quiet_since: Option<std::time::Instant> = None;
+    loop {
+        if !live() {
+            return SoundSettle::Stopped;
+        }
+        let t = now();
+        match sample() {
+            Some(current) => {
+                if last.as_ref() == Some(&current) {
+                    let since = *quiet_since.get_or_insert(t);
+                    if t.saturating_duration_since(since) >= quiet {
+                        return SoundSettle::Still;
+                    }
+                } else {
+                    last = Some(current);
+                    quiet_since = Some(t);
+                }
+            }
+            None => {
+                last = None;
+                quiet_since = None;
+            }
+        }
+        let elapsed = t.saturating_duration_since(started);
+        if elapsed >= max_wait {
+            return SoundSettle::TimedOut;
+        }
+        let remaining_cap = max_wait.saturating_sub(elapsed);
+        let step = match quiet_since {
+            Some(since) => {
+                let remaining_quiet = quiet.saturating_sub(t.saturating_duration_since(since));
+                poll.min(remaining_cap).min(remaining_quiet)
+            }
+            None => poll.min(remaining_cap),
+        };
+        if step.is_zero() {
+            if quiet_since.is_some_and(|since| t.saturating_duration_since(since) >= quiet) {
+                return SoundSettle::Still;
+            }
+            return SoundSettle::TimedOut;
+        }
+        sleep(step);
+    }
+}
 pub use rubylight_native_api::workspace::{Application, MAX_APPLICATIONS};
 
 type Result<T> = std::result::Result<T, ProviderError>;

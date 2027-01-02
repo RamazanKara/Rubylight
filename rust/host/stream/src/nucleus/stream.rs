@@ -244,8 +244,9 @@ fn keep_screens_on(
     warnings: &Warnings,
     now: Instant,
 ) {
+    let attempt = screens.wakes_sent();
     match screens.look(instance.screens(), pictures, now) {
-        Some(Screens::Wake) => instance.wake_screens(),
+        Some(Screens::Wake) => instance.wake_screens_attempt(attempt),
         Some(Screens::CameOn) => instance.still(slot),
         None => {}
     }
@@ -672,6 +673,7 @@ mod tests {
             still: Default::default(),
             screens: Default::default(),
             woken: Default::default(),
+            woken_attempts: Default::default(),
             inputs: Default::default(),
             reports: Default::default(),
         });
@@ -701,6 +703,7 @@ mod tests {
         assert_eq!(look(9600, 60), (3, false));
         assert_eq!(look(9700, 60), (3, false));
         assert_eq!(*pc.still.lock().unwrap(), [0], "drawn again, once");
+        assert_eq!(*pc.woken_attempts.lock().unwrap(), [0, 1, 2]);
     }
 
     /// #516: the games start one after another. The first player's stream
@@ -726,6 +729,7 @@ mod tests {
             still: Default::default(),
             screens: Default::default(),
             woken: Default::default(),
+            woken_attempts: Default::default(),
             inputs: Default::default(),
             reports: Default::default(),
         });

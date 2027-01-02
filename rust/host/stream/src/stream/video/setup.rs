@@ -340,9 +340,10 @@ impl SessionThread<'_> {
                     // Wake it as a client's first mouse move does, on the lock
                     // screen's desktop when locked, a few times while it powers up.
                     if butterpollo_media_policy::cold_launch::wake_now(now.duration_since(waiting_since), wakes, prepared.display_swap_chain()) {
+                        let attempt = wakes;
                         wakes += 1;
-                        if let Err(error) = butterpollo_win_io::wake::wake_console("first frame wait") {
-                            tracing::warn!(error = %format!("{error:#}"), "could not wake the console display while waiting for the first frame");
+                        if let Err(error) = butterpollo_win_io::wake::wake_console_attempt("first frame wait", attempt) {
+                            tracing::warn!(error = %format!("{error:#}"), attempt, "could not wake the console display while waiting for the first frame");
                         }
                     }
                 }

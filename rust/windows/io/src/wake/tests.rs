@@ -9,6 +9,72 @@ fn a_launch_wakes_the_console_display_only_after_the_idle_threshold() {
 }
 
 #[test]
+fn wake_attempts_try_the_unassigned_key_before_the_mouse_move() {
+    assert_eq!(wake_kind_for_attempt(0), WakeKind::Key);
+    assert_eq!(wake_kind_for_attempt(1), WakeKind::Mouse);
+    assert_eq!(wake_kind_for_attempt(2), WakeKind::Mouse);
+    assert_eq!(wake_kind_for_attempt(3), WakeKind::Mouse);
+}
+
+#[test]
+fn wake_inputs_send_the_key_without_scan_code_then_the_net_zero_mouse_move() -> Result<()> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        INPUT, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, MOUSEEVENTF_MOVE,
+    };
+
+    let capture = |launch: bool, kind: WakeKind| -> Result<Vec<Vec<INPUT>>> {
+        let mut batches = Vec::new();
+        send_wake_inputs(launch, kind, &mut |inputs| {
+            batches.push(inputs.to_vec());
+            Ok(())
+        })?;
+        Ok(batches)
+    };
+
+    for launch in [true, false] {
+        let batches = capture(launch, wake_kind_for_attempt(0))?;
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0].len(), 2);
+        for (input, expected_flags) in batches[0]
+            .iter()
+            .zip([KEYBD_EVENT_FLAGS(0), KEYEVENTF_KEYUP])
+        {
+            assert_eq!(input.r#type, INPUT_KEYBOARD);
+            // SAFETY: `r#type` was just checked to be `INPUT_KEYBOARD`.
+            let ki = unsafe { input.Anonymous.ki };
+            assert_eq!(ki.wVk.0, 0xE8);
+            assert_eq!(ki.wScan, 0);
+            assert_eq!(ki.dwFlags, expected_flags);
+            assert_eq!(ki.time, 0);
+            assert_eq!(ki.dwExtraInfo, 0);
+        }
+    }
+
+    let launch_mouse = capture(true, wake_kind_for_attempt(1))?;
+    assert_eq!(launch_mouse.len(), 1);
+    assert_eq!(launch_mouse[0].len(), 2);
+    for (input, delta) in launch_mouse[0].iter().zip([1, -1]) {
+        assert_eq!(input.r#type, INPUT_MOUSE);
+        // SAFETY: `r#type` was just checked to be `INPUT_MOUSE`.
+        let mi = unsafe { input.Anonymous.mi };
+        assert_eq!((mi.dx, mi.dy), (delta, delta));
+        assert_eq!(mi.dwFlags, MOUSEEVENTF_MOVE);
+    }
+
+    let retry_mouse = capture(false, wake_kind_for_attempt(1))?;
+    assert_eq!(retry_mouse.len(), 2);
+    for (batch, delta) in retry_mouse.iter().zip([1, -1]) {
+        assert_eq!(batch.len(), 1);
+        assert_eq!(batch[0].r#type, INPUT_MOUSE);
+        // SAFETY: `r#type` was just checked to be `INPUT_MOUSE`.
+        let mi = unsafe { batch[0].Anonymous.mi };
+        assert_eq!((mi.dx, mi.dy), (delta, delta));
+        assert_eq!(mi.dwFlags, MOUSEEVENTF_MOVE);
+    }
+    Ok(())
+}
+
+#[test]
 fn media_follow_the_interface_type_and_ndis() {
     assert_eq!(medium(6, 14), Medium::Wired);
     assert_eq!(medium(6, 0), Medium::Wired);

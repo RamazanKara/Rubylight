@@ -76,9 +76,7 @@ impl Receiver {
         if let Part::Clock(clock) = part
             && head.flags & datagram::CLOCK_ANSWER != 0
         {
-            let Some(sequence) = self.clock.take_answer(clock, now) else {
-                return None;
-            };
+            let sequence = self.clock.take_answer(clock, now)?;
             self.last_clock_sync_seq = sequence;
         }
         Some((head, part))

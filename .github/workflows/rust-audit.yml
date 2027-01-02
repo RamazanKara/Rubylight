@@ -1,0 +1,201 @@
+name: Rust dependency audit and Miri
+
+# Checks known security notices for all three Cargo.lock files, dependency licenses
+# against deny.toml (aligned with rust/THIRD_PARTY.md), and runs Miri over the small
+# portable protocol crates. Runs once a week and on manual dispatch only -- never on
+# pull requests or pushes.
+on:
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: rust-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    name: Security notices and licenses
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@2b545d4fd42fdd72ed2a44eab8fedd1850e8f731
+        with:
+          tool: cargo-audit@0.23.0,cargo-deny@0.22.3
+      - name: Check known security notices
+        id: audit
+        run: |
+          set +e
+          status=0
+          mkdir -p audit-out
+          db="$RUNNER_TEMP/advisory-db"
+          for entry in "root:Cargo.lock" "client:client/protocol/Cargo.lock" "service:rust/service/Cargo.lock"; do
+            name="${entry%%:*}"
+            lock="${entry#*:}"
+            if [ "$name" = "root" ]; then
+              fetch_flag=""
+            else
+              fetch_flag="--no-fetch"
+            fi
+            # Fails only on vulnerability advisories; unmaintained warnings stay visible in the summary.
+            cargo audit --db "$db" $fetch_flag -f "$lock" --json > "audit-out/audit-${name}.json" 2> "audit-out/audit-${name}.err"
+            rc=$?
+            echo "${name}_rc=$rc" >> "$GITHUB_OUTPUT"
+            if [ "$rc" -ne 0 ]; then
+              status=1
+            fi
+          done
+          exit "$status"
+      - name: Check dependency licenses
+        id: licenses
+        run: |
+          set +e
+          status=0
+          mkdir -p audit-out
+          for entry in "root:Cargo.toml" "client:client/protocol/Cargo.toml" "service:rust/service/Cargo.toml"; do
+            name="${entry%%:*}"
+            manifest="${entry#*:}"
+            cargo deny --config deny.toml --locked --manifest-path "$manifest" check --hide-inclusion-graph licenses > "audit-out/licenses-${name}.txt" 2>&1
+            rc=$?
+            echo "${name}_rc=$rc" >> "$GITHUB_OUTPUT"
+            if [ "$rc" -ne 0 ]; then
+              status=1
+            fi
+          done
+          exit "$status"
+      - name: Write audit summary
+        if: always()
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json, pathlib
+
+          out = pathlib.Path("audit-out")
+          print("## Rust security notices (cargo-audit)")
+          print()
+          for name, lock in [("root", "Cargo.lock"), ("client", "client/protocol/Cargo.lock"), ("service", "rust/service/Cargo.lock")]:
+              p = out / f"audit-{name}.json"
+              if not p.exists():
+                  print(f"- **{lock}**: did not run")
+                  continue
+              try:
+                  data = json.loads(p.read_text(encoding="utf-8"))
+              except Exception as exc:
+                  print(f"- **{lock}**: unreadable output ({exc})")
+                  continue
+              vulns = data.get("vulnerabilities", {}).get("list", [])
+              unmaint = data.get("warnings", {}).get("unmaintained", [])
+              print(f"- **{lock}**: {len(vulns)} vulnerability notice(s), {len(unmaint)} unmaintained warning(s)")
+              for v in vulns:
+                  adv = v.get("advisory", {})
+                  pkg = v.get("package", {})
+                  patched = ", ".join(v.get("versions", {}).get("patched", [])) or "none"
+                  print(f"  - `{adv.get('id', '?')}` `{pkg.get('name', '?')} {pkg.get('version', '?')}` — {adv.get('title', '')} (patched: `{patched}`)")
+          print()
+          print("## Dependency licenses (cargo-deny)")
+          print()
+          for name, manifest in [("root", "Cargo.toml"), ("client", "client/protocol/Cargo.toml"), ("service", "rust/service/Cargo.toml")]:
+              p = out / f"licenses-{name}.txt"
+              if not p.exists():
+                  print(f"- **{manifest}**: did not run")
+                  continue
+              lines = [l.strip() for l in p.read_text(encoding="utf-8").splitlines() if l.strip()]
+              summary = lines[-1] if lines else "no output"
+              print(f"- **{manifest}**: `{summary}`")
+          PY
+
+  miri:
+    name: Miri on portable protocol crates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      MIRI_TOOLCHAIN: nightly-2026-12-20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install pinned nightly toolchain with Miri
+        run: |
+          rustup toolchain install "$MIRI_TOOLCHAIN" --profile minimal --component miri --no-self-update
+          rustup component add --toolchain "$MIRI_TOOLCHAIN" rust-src
+          cargo "+$MIRI_TOOLCHAIN" miri --version
+      - name: Run Miri on small portable protocol crates
+        id: miri
+        run: |
+          set +e
+          status=0
+          mkdir -p audit-out
+          # Skip the exhaustive model-check, the 100us-stepped frame_retry pacing simulations, and
+          # the 50k-iteration fuzz loop under Miri's interpreter; normal `cargo test` runs all of them.
+          cargo "+$MIRI_TOOLCHAIN" miri test --locked -p rubylight-vdisplay-proto --lib -- \
+            --skip every_interleaving_of_driver_host_and_gpus_keeps_slots_apart \
+            --skip frame_retry::tests \
+            > "audit-out/miri-rubylight-vdisplay-proto.txt" 2>&1
+          rc=$?
+          echo "rubylight-vdisplay-proto_rc=$rc" >> "$GITHUB_OUTPUT"
+          if [ "$rc" -ne 0 ]; then
+            status=1
+          fi
+          # Skip the two large random fuzz loops and the test that reads an .inx file from disk
+          # (blocked by Miri's default isolation); normal `cargo test` runs all three.
+          cargo "+$MIRI_TOOLCHAIN" miri test --locked -p rubylight-vgamepad-proto --lib -- \
+            --skip fuzz_vhid_protocol_and_state_machines \
+            --skip no_request_of_any_length_breaks_the_pad \
+            --skip vhid_inf_satisfies_security_and_declarative_invariants \
+            > "audit-out/miri-rubylight-vgamepad-proto.txt" 2>&1
+          rc=$?
+          echo "rubylight-vgamepad-proto_rc=$rc" >> "$GITHUB_OUTPUT"
+          if [ "$rc" -ne 0 ]; then
+            status=1
+          fi
+          # Skip the 1920x1080 checkerboard encoding loop, the long input_repeat / phase_lock /
+          # present_clock timing simulations, the 5000-prefix string-scan stress tests, the
+          # exhaustive packed444 pixel tests, the 4K pyrowave row-table and 6 MB jumbo-frame tests,
+          # and the proptest fuzz suites under Miri's interpreter (proptest also calls getcwd for
+          # failure persistence); normal `cargo test` runs all of them.
+          cargo "+$MIRI_TOOLCHAIN" miri test --locked --manifest-path client/protocol/Cargo.toml -p rubylight-protocol --lib -- \
+            --skip frame_warp::tests::a_full_size_checkerboard_does_not_fit_and_its_halves_do \
+            --skip input_repeat::tests \
+            --skip invite_uri::tests::extract_runs_linearly_on_many_malformed_prefixes \
+            --skip packed444::tests \
+            --skip pairing_uri::tests::extract_trims_markdown_and_scans_past_malformed_prefix \
+            --skip phase_lock::tests \
+            --skip present_clock:: \
+            --skip pyrowave::rows::tests \
+            --skip pyrowave::tests::jumbo_packets_build_frames_above_stocks_five_point_seven_megabytes \
+            --skip pyrowave::tests::partial_frame_recovery_cache_is_bounded_by_max_frame_bytes \
+            --skip pyrowave::tests::random_losses_and_feed_sizes_never_differ_from_the_whole_frame \
+            --skip fuzz:: \
+            > "audit-out/miri-rubylight-protocol.txt" 2>&1
+          rc=$?
+          echo "rubylight-protocol_rc=$rc" >> "$GITHUB_OUTPUT"
+          if [ "$rc" -ne 0 ]; then
+            status=1
+          fi
+          exit "$status"
+      - name: Write Miri summary
+        if: always()
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import pathlib
+
+          out = pathlib.Path("audit-out")
+          print("## Miri")
+          print()
+          for pkg in ["rubylight-vdisplay-proto", "rubylight-vgamepad-proto", "rubylight-protocol"]:
+              p = out / f"miri-{pkg}.txt"
+              if not p.exists():
+                  print(f"- **{pkg}**: did not run")
+                  continue
+              lines = [l.strip() for l in p.read_text(encoding="utf-8").splitlines() if l.strip()]
+              result = next((l for l in reversed(lines) if l.startswith("test result:")), lines[-1] if lines else "no output")
+              print(f"- **{pkg}**: `{result}`")
+          PY

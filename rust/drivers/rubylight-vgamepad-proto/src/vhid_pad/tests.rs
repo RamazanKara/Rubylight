@@ -270,10 +270,17 @@ fn challenge_proof_binds_caller_handles_zero_fallback_and_ignores_game_features(
                 other => panic!("spinner DoS broke 0x84 fallback: {other:?}"),
             }
         }
-        assert_eq!(
-            state.on_get_feature(0, true, kind, HID_FEATURE_REPORT_CHANNEL_PROOF, 2, 777),
-            GetFeatureAction::AccessDenied
-        );
+        // Once adopted, proof is permanently closed and GET_FEATURE(0x84) falls through to the
+        // shared `ds5_profile` zeroed stub `[0x84, 0, ...]` (never RLCP), while SET_FEATURE(0x84)
+        // stays permanently DeniedProof.
+        match state.on_get_feature(0, true, kind, HID_FEATURE_REPORT_CHANNEL_PROOF, 2, 777) {
+            GetFeatureAction::Reply { len: 64, reply } => {
+                assert_eq!(reply[0], HID_FEATURE_REPORT_CHANNEL_PROOF);
+                assert!(reply[1..].iter().all(|&b| b == 0), "post-adoption 0x84 must be zeroed");
+                assert!(ChannelProof::from_ps_feature_report(&reply).unwrap().check(2).is_err());
+            }
+            other => panic!("unexpected post-adoption 0x84 action: {other:?}"),
+        }
         assert_eq!(
             state.on_set_feature(HOST_FILE, true, Some(challenge), kind, &ok_set),
             SetFeatureAction::DeniedProof
@@ -443,16 +450,129 @@ fn pad_shm_seqlock_and_56_slot_ring_wrap_and_overflow() {
 }
 
 #[test]
+fn dualsense_uses_single_ds5_profile_table_and_refuses_firmware_update_sets() {
+    let mut state = FeatureState::new();
+    let ds5_expected = dualsense_feature_state(PadKind::DualSense, 3, true);
+
+    // 273-byte RL#601 wired DualSense descriptor, exact match with ds5_profile.
+    assert_eq!(PadKind::DualSense.report_descriptor().len(), 273);
+    assert_eq!(
+        PadKind::DualSense.report_descriptor(),
+        ds5_profile::REPORT_DESCRIPTOR
+    );
+
+    // All 20 declared DualSense feature reports match ds5_profile::get_feature byte-for-byte.
+    let declared_ids: [(u8, usize); 20] = [
+        (0x05, 41),
+        (0x08, 48),
+        (0x09, 20),
+        (0x0A, 27),
+        (0x20, 64),
+        (0x21, 5),
+        (0x22, 64),
+        (0x80, 64),
+        (0x81, 64),
+        (0x82, 10),
+        (0x83, 64),
+        (0x84, 64),
+        (0x85, 3),
+        (0xA0, 2),
+        (0xE0, 64),
+        (0xF0, 64),
+        (0xF1, 64),
+        (0xF2, 16),
+        (0xF4, 64),
+        (0xF5, 4),
+    ];
+    for (id, expected_len) in declared_ids {
+        let mut expected_buf = [0u8; 64];
+        let n = ds5_profile::get_feature(id, &mut expected_buf, &ds5_expected);
+        assert_eq!(n, expected_len, "ds5_profile length mismatch for {id:#04x}");
+        match state.on_get_feature(0x1001, true, PadKind::DualSense, id, 3, 777) {
+            GetFeatureAction::Reply { len, reply } => {
+                assert_eq!(len, expected_len, "vhid length mismatch for {id:#04x}");
+                assert_eq!(
+                    &reply[..len],
+                    &expected_buf[..len],
+                    "vhid payload diverged from ds5_profile for {id:#04x}"
+                );
+            }
+            other => panic!("expected Reply for declared feature {id:#04x}, got {other:?}"),
+        }
+    }
+    assert_eq!(
+        state.on_get_feature(0x1001, true, PadKind::DualSense, 0xFE, 3, 777),
+        GetFeatureAction::NotImplemented
+    );
+
+    // DualSense Edge reuses ds5_profile for shared IDs and preserves Edge 53-byte 0xF2 & 0x60..0x7B.
+    match state.on_get_feature(0x1001, true, PadKind::DualSenseEdge, 0x20, 1, 777) {
+        GetFeatureAction::Reply { len: 64, reply } => assert_eq!(reply, ds5_profile::FIRMWARE),
+        other => panic!("unexpected Edge 0x20 reply: {other:?}"),
+    }
+    match state.on_get_feature(0x1001, true, PadKind::DualSenseEdge, 0xF2, 1, 777) {
+        GetFeatureAction::Reply { len: 53, reply } => assert_eq!(reply[0], 0xF2),
+        other => panic!("unexpected Edge 0xF2 reply: {other:?}"),
+    }
+    match state.on_get_feature(0x1001, true, PadKind::DualSenseEdge, 0x60, 1, 777) {
+        GetFeatureAction::Reply { len: 64, reply } => assert_eq!(reply[0], 0x60),
+        other => panic!("unexpected Edge 0x60 reply: {other:?}"),
+    }
+
+    // Firmware-update / manufacturing SET_FEATURE IDs are refused on both DualSense & Edge.
+    for kind in [PadKind::DualSense, PadKind::DualSenseEdge] {
+        for fw_id in [0xA0u8, 0xE0, 0xF0, 0xF1, 0xF2, 0xF4, 0xF5] {
+            let mut req = [0u8; 64];
+            req[0] = fw_id;
+            assert_eq!(
+                state.on_set_feature(0x1001, true, None, kind, &req),
+                SetFeatureAction::Refused,
+                "{kind:?} must refuse firmware-update SET_FEATURE {fw_id:#04x}"
+            );
+        }
+        // Valid 0x08 control SET_FEATURE is accepted via ds5_profile::set_feature; bad 0x08 refused.
+        let mut valid_08 = [0u8; 48];
+        valid_08[0] = ds5_profile::FEATURE_CONTROL_ID;
+        valid_08[1] = 2;
+        assert_eq!(
+            state.on_set_feature(0x1001, true, None, kind, &valid_08),
+            SetFeatureAction::Ack { written: 48 }
+        );
+        let bad_08 = [ds5_profile::FEATURE_CONTROL_ID, 9, 0, 0];
+        assert_eq!(
+            state.on_set_feature(0x1001, true, None, kind, &bad_08),
+            SetFeatureAction::Refused
+        );
+        // Undeclared ID refused.
+        assert_eq!(
+            state.on_set_feature(0x1001, true, None, kind, &[0xFE, 1, 2]),
+            SetFeatureAction::Refused
+        );
+    }
+}
+
+#[test]
 fn clock_stamping_and_deck_feature_replies() {
     let mut ds = *PadKind::DualSense.neutral_report();
-    stamp_report_clock(PadKind::DualSense, &mut ds, 42, 10_000);
+    let mut out = [0u8; 48];
+    out[0] = ds5_profile::OUTPUT_REPORT_ID;
+    out[33..37].copy_from_slice(&0x1234_5678u32.to_le_bytes());
+    let host_ts = extract_dualsense_host_timestamp(PadKind::DualSense, &out).unwrap();
+    assert_eq!(host_ts, 0x1234_5678);
+
+    stamp_report_clock(PadKind::DualSense, &mut ds, 42, 10_000, host_ts);
     assert_eq!(ds[7], 42);
     assert_eq!(u32::from_le_bytes(ds[12..16].try_into().unwrap()), 42);
     assert_eq!(u32::from_le_bytes(ds[28..32].try_into().unwrap()), 30_000);
-    assert_eq!(u32::from_le_bytes(ds[49..53].try_into().unwrap()), 35_900);
+    assert_eq!(
+        u32::from_le_bytes(ds[44..48].try_into().unwrap()),
+        0x1234_5678
+    );
+    assert_eq!(u32::from_le_bytes(ds[49..53].try_into().unwrap()), 10_000);
+    assert_eq!(ds[54], ds5_profile::USB_STATUS_PLUGGED);
 
     let mut deck = *PadKind::SteamDeck.neutral_report();
-    stamp_report_clock(PadKind::SteamDeck, &mut deck, 99, 4_000);
+    stamp_report_clock(PadKind::SteamDeck, &mut deck, 99, 4_000, 0);
     assert_eq!(u32::from_le_bytes(deck[4..8].try_into().unwrap()), 99);
 
     let mut serial = [0u8; 16];
@@ -560,7 +680,7 @@ fn fuzz_vhid_protocol_and_state_machines() {
             SetFeatureAction::ArmedProof { .. } => {
                 panic!("random payload forged 128-bit challenge (iter={iter})");
             }
-            SetFeatureAction::DeniedProof => {}
+            SetFeatureAction::DeniedProof | SetFeatureAction::Refused => {}
             SetFeatureAction::ForwardToHost {
                 written,
                 len: flen,

@@ -262,6 +262,10 @@ impl KeyboardMode {
     }
 }
 
+/// Keeps `rubylight_vhid` off for all players until the owner approves the console switch
+/// and real-PC validation completes. Flip this single constant to allow config opt-in.
+pub const NATIVE_HID_PADS_ENABLED: bool = false;
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct Policy {
     pub keyboard: bool,
@@ -323,8 +327,8 @@ pub struct Policy {
     /// Automatic picks no pad that brings a mouse of its own ([`Policy::leave_out_mice`]).
     pub mice_left_out: bool,
     /// Opt-in to Rubylight's user-mode HID minidriver (`rubylight_vhid`) for DualSense,
-    /// DualSense Edge, and Steam Deck when `usbip-win2` is not installed. Defaults to `false`
-    /// so existing VHF DualSense and `usbip-win2` players never switch silently.
+    /// DualSense Edge, and Steam Deck when `usbip-win2` is not installed. Held off for all
+    /// players by [`NATIVE_HID_PADS_ENABLED`].
     pub native_hid_pads: bool,
 }
 impl Policy {
@@ -411,7 +415,7 @@ impl Policy {
             xinput_instead: false,
             steam_app: false,
             mice_left_out: false,
-            native_hid_pads: config.boolean("native_hid_pads", false),
+            native_hid_pads: NATIVE_HID_PADS_ENABLED && config.boolean("native_hid_pads", false),
         })
     }
     /// For a PC that goes down once a mouse is removed

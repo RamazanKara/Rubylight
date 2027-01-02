@@ -475,7 +475,7 @@ pub const DUALSENSE_NEUTRAL: [u8; 64] = {
     r[42] = 0x09; // R2 neutral zone
     r[43] = 0x09; // L2 neutral zone
     r[53] = 0x2A; // charged
-    r[54] = 0x18; // USB data + power
+    r[54] = ds5_profile::USB_STATUS_PLUGGED; // USB data + power
     r
 };
 
@@ -488,25 +488,37 @@ pub const STEAM_DECK_NEUTRAL: [u8; 64] = {
     r
 };
 
-/// DualSense / Edge feature `0x20` firmware reply. Update version `0x0999` (bytes 44..46)
-/// exceeds Sony's shipping firmware so PlayStation Accessories skips fake firmware updates,
-/// and is >= `0x0224` so games select `COMPATIBLE_VIBRATION2`.
-#[rustfmt::skip]
-pub const DUALSENSE_FIRMWARE: [u8; 64] = [
-    0x20, 0x4A, 0x75, 0x6E, 0x20, 0x31, 0x39, 0x20, 0x32, 0x30, 0x32, 0x33, 0x31, 0x34, 0x3A, 0x34,
-    0x37, 0x3A, 0x33, 0x34, 0x03, 0x00, 0x44, 0x00, 0x08, 0x02, 0x00, 0x01, 0x36, 0x00, 0x00, 0x01,
-    0xC1, 0xC8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x99, 0x09, 0x00, 0x00,
-    0x14, 0x00, 0x00, 0x00, 0x0B, 0x00, 0x01, 0x00, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-];
+/// Build the shared `ds5_profile::Ds5FeatureState` with this pad's per-slot MAC so
+/// `rubylight_vhid` answers every declared DualSense feature from the single `ds5_profile` table.
+pub const fn dualsense_feature_state(
+    kind: PadKind,
+    index: u8,
+    sensors_enabled: bool,
+) -> ds5_profile::Ds5FeatureState {
+    ds5_profile::Ds5FeatureState {
+        address: [ps_mac_low(kind, index), 0xE7, 0xD6, 0x3A, 0x53, 0x35],
+        sensors_enabled,
+    }
+}
 
-/// DualSense / Edge feature `0x09` pairing reply with per-pad unique MAC low octet.
-pub fn dualsense_pairing_reply(kind: PadKind, index: u8) -> [u8; 20] {
-    let mut r = [
-        0x09, 0x74, 0xE7, 0xD6, 0x3A, 0x53, 0x35, 0x08, 0x25, 0x00, 0x1E, 0x00, 0xEE, 0x74, 0xD0,
-        0xBC, 0x00, 0x00, 0x00, 0x00,
-    ];
-    r[1] = ps_mac_low(kind, index);
-    r
+/// Whether `report_id` is one of the DualSense Edge-only profile feature slots (`0x60..=0x7B`).
+const fn is_dualsense_edge_profile_feature(report_id: u8) -> bool {
+    matches!(report_id, 0x60..=0x65 | 0x68 | 0x70..=0x7B)
+}
+
+/// Extract the 32-bit `HostTimestamp` (bytes `33..37`) from a DualSense/Edge output report `0x02`
+/// so the driver can echo it in input report `0x01` bytes `44..48` like a real wired DualSense.
+pub const fn extract_dualsense_host_timestamp(kind: PadKind, report: &[u8]) -> Option<u32> {
+    if kind.is_dualsense_family()
+        && report.len() >= 37
+        && report[0] == ds5_profile::OUTPUT_REPORT_ID
+    {
+        Some(u32::from_le_bytes([
+            report[33], report[34], report[35], report[36],
+        ]))
+    } else {
+        None
+    }
 }
 
 /// Steam Deck `GET_FEATURE` reply to the last normal `SET_FEATURE` command (command byte first).
@@ -564,16 +576,30 @@ pub fn deck_feature_reply(last_set: &[u8], serial: &[u8]) -> [u8; 64] {
     r
 }
 
-/// Stamp the identity's own report sequence and sensor clocks into an outgoing input report.
-pub fn stamp_report_clock(kind: PadKind, report: &mut [u8; 64], serial: u32, elapsed_us: u64) {
+/// Stamp the identity's own report sequence, sensor clocks, and wired USB status into an
+/// outgoing input report. Matches `ds5_profile::encode_input` and RL#601:
+/// - `SensorTimestamp` (`28..32`): 3 MHz (`elapsed_us * 3`)
+/// - `HostTimestamp` echo (`44..48`): last DualSense output `0x02` `HostTimestamp`
+/// - `DeviceTimeStamp` (`49..53`): microseconds (`elapsed_us`)
+/// - `status[1]` (`54`): `ds5_profile::USB_STATUS_PLUGGED` (`0x18`)
+pub fn stamp_report_clock(
+    kind: PadKind,
+    report: &mut [u8; 64],
+    serial: u32,
+    elapsed_us: u64,
+    host_timestamp: u32,
+) {
     match kind {
         PadKind::DualSense | PadKind::DualSenseEdge => {
-            report[0] = 0x01;
+            report[0] = ds5_profile::INPUT_REPORT_ID;
             report[7] = serial as u8;
             report[12..16].copy_from_slice(&serial.to_le_bytes());
-            let ticks = elapsed_us.wrapping_mul(3);
-            report[28..32].copy_from_slice(&(ticks as u32).to_le_bytes());
-            report[49..53].copy_from_slice(&(ticks.wrapping_add(5_900) as u32).to_le_bytes());
+            let sensor_ticks = elapsed_us.wrapping_mul(3) as u32;
+            let device_us = elapsed_us as u32;
+            report[28..32].copy_from_slice(&sensor_ticks.to_le_bytes());
+            report[44..48].copy_from_slice(&host_timestamp.to_le_bytes());
+            report[49..53].copy_from_slice(&device_us.to_le_bytes());
+            report[54] = ds5_profile::USB_STATUS_PLUGGED;
         }
         PadKind::SteamDeck => {
             report[0] = 0x01;
@@ -957,6 +983,9 @@ pub enum SetFeatureAction {
     ArmedProof { written: usize },
     /// Proof attempt rejected (wrong challenge, missing mailbox, or already adopted).
     DeniedProof,
+    /// Feature write refused (firmware-update/manufacturing report ID, invalid `0x08` payload,
+    /// or undeclared report ID — mirrors `ds5_profile` / RL#601).
+    Refused,
     /// Steam Deck `0xEB` rumble command to publish to host (subject to rate limiter).
     ForwardToHost {
         written: usize,
@@ -1020,6 +1049,7 @@ fn is_nonzero_16(b: &[u8; 16]) -> bool {
 pub struct FeatureState {
     /// `Some(file_key)` when proof is armed (`0` means `WDFFILEOBJECT` was unavailable).
     proof_armed: Option<usize>,
+    ds5_sensors_enabled: bool,
     last_steam_set: [u8; 64],
 }
 
@@ -1033,6 +1063,7 @@ impl FeatureState {
     pub const fn new() -> Self {
         Self {
             proof_armed: None,
+            ds5_sensors_enabled: true,
             last_steam_set: [0; 64],
         }
     }
@@ -1067,7 +1098,10 @@ impl FeatureState {
         if kind != PadKind::SteamDeck {
             let clamped_len = clamp_report_len(raw_bytes.len());
             let bytes = &raw_bytes[..clamped_len];
-            if bytes.first() == Some(&HID_FEATURE_REPORT_CHANNEL_PROOF) {
+            let Some(&id) = bytes.first() else {
+                return SetFeatureAction::Refused;
+            };
+            if id == HID_FEATURE_REPORT_CHANNEL_PROOF {
                 let submitted = bytes.get(1..17).unwrap_or(&[]);
                 if Self::verify_challenge(is_adopted, boot_challenge, submitted) {
                     self.proof_armed = Some(file_key);
@@ -1077,9 +1111,27 @@ impl FeatureState {
                 }
                 return SetFeatureAction::DeniedProof;
             }
-            return SetFeatureAction::Ack {
-                written: clamped_len,
-            };
+            if ds5_profile::is_firmware_update_feature(id) {
+                return SetFeatureAction::Refused;
+            }
+            if id == ds5_profile::FEATURE_CONTROL_ID {
+                let mut ds5 = dualsense_feature_state(kind, 0, self.ds5_sensors_enabled);
+                if ds5_profile::set_feature(id, bytes, &mut ds5) {
+                    self.ds5_sensors_enabled = ds5.sensors_enabled;
+                    return SetFeatureAction::Ack {
+                        written: clamped_len,
+                    };
+                }
+                return SetFeatureAction::Refused;
+            }
+            let declared = ds5_profile::feature_report_len(id).is_some()
+                || (kind == PadKind::DualSenseEdge && is_dualsense_edge_profile_feature(id));
+            if declared {
+                return SetFeatureAction::Ack {
+                    written: clamped_len,
+                };
+            }
+            return SetFeatureAction::Refused;
         }
 
         // Steam Deck unnumbered 64-byte feature: Windows HidD_SetFeature prepends a 0x00 report ID
@@ -1136,8 +1188,12 @@ impl FeatureState {
             self.proof_armed = None;
         }
         match kind {
-            PadKind::DualSense | PadKind::DualSenseEdge => match report_id {
-                HID_FEATURE_REPORT_CHANNEL_PROOF => {
+            PadKind::DualSense | PadKind::DualSenseEdge => {
+                // Pre-adoption `0x84` serves the sealed challenge-authenticated ChannelProof.
+                // Once `PadShm` is adopted, proof replies are permanently disabled and `0x84`
+                // falls through to `ds5_profile::get_feature(0x84)` (`[0x84, 0, ...]`, never RLCP)
+                // so all 20 declared DualSense feature reports match a real wired pad.
+                if !is_adopted && report_id == HID_FEATURE_REPORT_CHANNEL_PROOF {
                     let Some(armed_file) = self.proof_armed else {
                         return GetFeatureAction::AccessDenied;
                     };
@@ -1154,32 +1210,34 @@ impl FeatureState {
                     let mut reply = [0u8; 64];
                     reply[0] = HID_FEATURE_REPORT_CHANNEL_PROOF;
                     reply[1..17].copy_from_slice(&proof.to_bytes());
-                    GetFeatureAction::Reply { len: 64, reply }
+                    return GetFeatureAction::Reply { len: 64, reply };
                 }
-                ds5_profile::FEATURE_CALIBRATION_ID => {
-                    let mut reply = [0u8; 64];
-                    let cal = &ds5_profile::CALIBRATION;
-                    reply[..cal.len()].copy_from_slice(cal);
-                    GetFeatureAction::Reply {
-                        len: cal.len(),
-                        reply,
+
+                // DualSense Edge descriptor deltas on top of the shared `ds5_profile` table:
+                // `0xF2` is 53 bytes (`0x95, 0x34` + ID) and profile slots `0x60..=0x7B` are 64 B.
+                if kind == PadKind::DualSenseEdge {
+                    if report_id == 0xF2 {
+                        let mut reply = [0u8; 64];
+                        reply[0] = 0xF2;
+                        return GetFeatureAction::Reply { len: 53, reply };
+                    }
+                    if is_dualsense_edge_profile_feature(report_id) {
+                        let mut reply = [0u8; 64];
+                        reply[0] = report_id;
+                        return GetFeatureAction::Reply { len: 64, reply };
                     }
                 }
-                ds5_profile::FEATURE_PAIRING_ID => {
-                    let mut reply = [0u8; 64];
-                    let pairing = dualsense_pairing_reply(kind, pad_index);
-                    reply[..pairing.len()].copy_from_slice(&pairing);
-                    GetFeatureAction::Reply {
-                        len: pairing.len(),
-                        reply,
-                    }
+
+                // Single source of truth for all 20 declared DualSense feature reports (`ds5_profile`).
+                let ds5 = dualsense_feature_state(kind, pad_index, self.ds5_sensors_enabled);
+                let mut reply = [0u8; 64];
+                let len = ds5_profile::get_feature(report_id, &mut reply, &ds5);
+                if len > 0 {
+                    GetFeatureAction::Reply { len, reply }
+                } else {
+                    GetFeatureAction::NotImplemented
                 }
-                ds5_profile::FEATURE_FIRMWARE_ID => GetFeatureAction::Reply {
-                    len: DUALSENSE_FIRMWARE.len(),
-                    reply: DUALSENSE_FIRMWARE,
-                },
-                _ => GetFeatureAction::NotImplemented,
-            },
+            }
             PadKind::SteamDeck => {
                 if let Some(armed_file) = self.proof_armed
                     && (armed_file == 0 || file_key == 0 || armed_file == file_key)

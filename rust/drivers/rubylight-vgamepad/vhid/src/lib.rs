@@ -27,8 +27,9 @@ use rubylight_vgamepad_proto::vhid_pad::{
     DUALSENSE_NEUTRAL, FeatureState, GetFeatureAction, HID_FEATURE_REPORT_CHANNEL_PROOF,
     MAILBOX_SUFFIX_PROPKEY_GUID, MAILBOX_SUFFIX_PROPKEY_PID, OutputAdmit, OutputRateLimiter,
     PadKind, REPORT_PERIOD_US, STATUS_NO_PAD_IDENTITY, SetFeatureAction,
-    format_mailbox_name_from_hex, pad_kind_from_hwids, parse_pad_index_location,
-    report_valid_for_kind, resolve_hid_string, serve_due, stamp_report_clock,
+    extract_dualsense_host_timestamp, format_mailbox_name_from_hex, pad_kind_from_hwids,
+    parse_pad_index_location, report_valid_for_kind, resolve_hid_string, serve_due,
+    stamp_report_clock,
 };
 use wdk_sys::{
     NTSTATUS, PCUNICODE_STRING, PDRIVER_OBJECT, PWDFDEVICE_INIT, ULONG, WDF_DRIVER_CONFIG,
@@ -54,6 +55,7 @@ use crate::wdf::{
 pub const STATUS_SUCCESS: NTSTATUS = 0x0000_0000u32 as i32;
 pub const STATUS_NOT_IMPLEMENTED: NTSTATUS = 0xC000_0002u32 as i32;
 pub const STATUS_INVALID_PARAMETER: NTSTATUS = 0xC000_000Du32 as i32;
+pub const STATUS_INVALID_DEVICE_REQUEST: NTSTATUS = 0xC000_0010u32 as i32;
 pub const STATUS_ACCESS_DENIED: NTSTATUS = 0xC000_0022u32 as i32;
 pub const STATUS_BUFFER_TOO_SMALL: NTSTATUS = 0xC000_0023u32 as i32;
 pub const STATUS_INSUFFICIENT_RESOURCES: NTSTATUS = 0xC000_009Au32 as i32;
@@ -78,6 +80,7 @@ static FEATURES: Mutex<FeatureState> = Mutex::new(FeatureState::new());
 static OUTPUT_LIMITER: Mutex<OutputRateLimiter> = Mutex::new(OutputRateLimiter::new());
 static PENDING_OUTPUT: Mutex<Option<(usize, [u8; 64])>> = Mutex::new(None);
 static REPORT_SERIAL: AtomicU32 = AtomicU32::new(1);
+static HOST_TIMESTAMP: AtomicU32 = AtomicU32::new(0);
 static EPOCH: OnceLock<Instant> = OnceLock::new();
 static TICKER_STOP: AtomicBool = AtomicBool::new(false);
 static TICKER: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
@@ -395,7 +398,13 @@ fn tick_loop() {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let serial = REPORT_SERIAL.fetch_add(1, Ordering::Relaxed);
-                stamp_report_clock(kind, &mut report, serial, now_us);
+                stamp_report_clock(
+                    kind,
+                    &mut report,
+                    serial,
+                    now_us,
+                    HOST_TIMESTAMP.load(Ordering::Relaxed),
+                );
                 match req.copy_to_output(&report) {
                     Ok(written) => req.complete_with_info(STATUS_SUCCESS, written),
                     Err(st) => req.complete(st),
@@ -479,13 +488,14 @@ unsafe extern "C" fn evt_io_device_control(
                 &mut report,
                 REPORT_SERIAL.load(Ordering::Relaxed),
                 elapsed_us(),
+                HOST_TIMESTAMP.load(Ordering::Relaxed),
             );
             match request.copy_to_output(&report) {
                 Ok(n) => request.complete_with_info(STATUS_SUCCESS, n),
                 Err(st) => request.complete(st),
             }
         }
-        IOCTL_HID_WRITE_REPORT | IOCTL_UMDF_HID_SET_OUTPUT_REPORT => on_output_report(request),
+        IOCTL_HID_WRITE_REPORT | IOCTL_UMDF_HID_SET_OUTPUT_REPORT => on_output_report(request, kind),
         IOCTL_UMDF_HID_SET_FEATURE => on_set_feature(request, kind),
         IOCTL_UMDF_HID_GET_FEATURE => on_get_feature(request, kind),
         _ => request.complete(STATUS_NOT_IMPLEMENTED),
@@ -515,7 +525,7 @@ fn on_get_string(request: Request, kind: PadKind) {
     }
 }
 
-fn on_output_report(request: Request) {
+fn on_output_report(request: Request, kind: PadKind) {
     let (clamped_len, bytes) = match request.read_clamped_input() {
         Ok(v) => v,
         Err(st) => {
@@ -523,6 +533,9 @@ fn on_output_report(request: Request) {
             return;
         }
     };
+    if let Some(host_ts) = extract_dualsense_host_timestamp(kind, &bytes[..clamped_len]) {
+        HOST_TIMESTAMP.store(host_ts, Ordering::Relaxed);
+    }
     let admit = OUTPUT_LIMITER
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -560,6 +573,9 @@ fn on_set_feature(request: Request, kind: PadKind) {
         }
         SetFeatureAction::DeniedProof => {
             request.complete(STATUS_ACCESS_DENIED);
+        }
+        SetFeatureAction::Refused => {
+            request.complete(STATUS_INVALID_DEVICE_REQUEST);
         }
         SetFeatureAction::ForwardToHost {
             written,
@@ -609,7 +625,8 @@ fn on_get_feature(request: Request, kind: PadKind) {
     match action {
         GetFeatureAction::Reply { len, reply } => {
             let out_cap = request.output_len();
-            let send_len = if kind.is_dualsense_family()
+            let send_len = if !is_adopted
+                && kind.is_dualsense_family()
                 && report_id == HID_FEATURE_REPORT_CHANNEL_PROOF
                 && out_cap > 0
             {

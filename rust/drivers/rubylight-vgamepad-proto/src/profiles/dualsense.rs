@@ -179,6 +179,12 @@ pub const fn feature_report_len(id: u8) -> Option<usize> {
     }
 }
 
+/// Report IDs used for DualSense firmware update or manufacturing writes.
+/// Both USB/IP and `rubylight_vhid` refuse `SET_FEATURE` on these IDs.
+pub const fn is_firmware_update_feature(id: u8) -> bool {
+    matches!(id, 0xA0 | 0xE0 | 0xF0..=0xF2 | 0xF4 | 0xF5)
+}
+
 pub fn get_feature(id: u8, buffer: &mut [u8], state: &Ds5FeatureState) -> usize {
     let Some(length) = feature_report_len(id) else {
         return 0;

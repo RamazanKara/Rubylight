@@ -1366,11 +1366,20 @@ fn vhid_fake_driver_handles_dualsense_edge_and_steam_deck_when_opted_in() {
     assert_ne!(report[10] & EDGE_BTN_BACK_RIGHT, 0, "Edge R4 paddle preserved");
     assert_ne!(report[10] & EDGE_BTN_FN_LEFT, 0, "Edge L5 Fn preserved");
 
-    // Post-adoption feature 0x84 proof query is permanently refused.
+    // Post-adoption feature 0x84 proof writes are denied and reads return zeroed ds5_profile stub (never RLCP).
+    let mut probe_84 = [0u8; 64];
+    probe_84[0] = HID_FEATURE_REPORT_CHANNEL_PROOF;
     assert_eq!(
-        ds_ctrl.query_get_feature(HID_FEATURE_REPORT_CHANNEL_PROOF),
-        GetFeatureAction::AccessDenied
+        ds_ctrl.inject_set_feature(&probe_84),
+        rubylight_vgamepad_proto::vhid_pad::SetFeatureAction::DeniedProof
     );
+    match ds_ctrl.query_get_feature(HID_FEATURE_REPORT_CHANNEL_PROOF) {
+        GetFeatureAction::Reply { len: 64, reply } => {
+            assert_eq!(reply[0], HID_FEATURE_REPORT_CHANNEL_PROOF);
+            assert!(reply[1..].iter().all(|&b| b == 0));
+        }
+        other => panic!("expected zeroed ds5_profile 0x84 reply after adoption, got {other:?}"),
+    }
 
     // Game output report (rumble + RGB lightbar + right trigger effect) flows back via Pads::feedback.
     let mut out = [0u8; 48];

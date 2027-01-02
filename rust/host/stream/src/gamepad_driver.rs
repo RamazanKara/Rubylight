@@ -298,7 +298,8 @@ pub fn status(h: &Shared) -> Value {
         let config = h.config.read().unwrap();
         (
             config.get("gamepad", "auto").to_owned(),
-            config.boolean("native_hid_pads", false),
+            butterpollo_input_policy::input_policy::NATIVE_HID_PADS_ENABLED
+                && config.boolean("native_hid_pads", false),
         )
     };
     let usbip_available = butterpollo_win_io::input::usbip_available();

@@ -521,7 +521,8 @@ mod win_transport {
         core::{BOOL, GUID, HRESULT, HSTRING, PCWSTR, PWSTR, w},
     };
 
-    const ATTACH_TIMEOUT: Duration = Duration::from_millis(2500);
+    // 5 s covers cold first-time PnP bind after an INF install or upgrade (~2.6 s seen in VM).
+    const ATTACH_TIMEOUT: Duration = Duration::from_secs(5);
     const MAX_TOKEN_USER_BYTES: usize = 4096;
     const MAX_FEATURE_REPORT_BYTES: usize = 4096;
     static PRESENT_CACHE: Mutex<Option<(Instant, bool)>> = Mutex::new(None);

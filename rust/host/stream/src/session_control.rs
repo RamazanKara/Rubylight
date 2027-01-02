@@ -1135,13 +1135,43 @@ impl Host {
             let _ = std::fs::remove_file(&stash);
             Journal::parse(&bytes).filter(|journal| journal.belongs_to(current_sid))
         })?;
+        self.report_interrupted_journal(&journal);
+        Some(journal)
+    }
+
+    /// Recovers only the stashed interrupted-session journal (`session-interrupted-<sid>.json`)
+    /// for `sid` after a Winlogon startup once a Windows account signs in. Never reads or
+    /// removes the live `session.json` (which may belong to the stream through which the user
+    /// just signed in), and clears `pending_session_recovery` only when no stashed journals
+    /// remain on disk.
+    pub(crate) fn recover_stashed_session_for(&self, sid: &str) -> Option<Journal> {
+        let control = locked(&self.session);
+        let stash = stashed_journal_path(&control.journal, sid)?;
+        let journal = match std::fs::read(&stash) {
+            Ok(bytes) => {
+                let _ = std::fs::remove_file(&stash);
+                Journal::parse(&bytes).filter(|journal| journal.belongs_to(Some(sid)))
+            }
+            Err(_) => None,
+        };
+        if !has_stashed_journals(&control.journal) {
+            self.pending_session_recovery
+                .store(false, std::sync::atomic::Ordering::Release);
+        }
+        drop(control);
+        let journal = journal?;
+        self.report_interrupted_journal(&journal);
+        Some(journal)
+    }
+
+    fn report_interrupted_journal(&self, journal: &Journal) {
         let game = journal
             .app
             .as_ref()
             .map_or_else(String::new, |app| format!(" of {}", app.title));
         // The Sessions page shows the stream the crash cut short; it has no
         // statistics, only what the journal kept.
-        self.record_interrupted_session(&journal);
+        self.record_interrupted_session(journal);
         self.warnings.event(
             "session_interrupted",
             format!(
@@ -1150,7 +1180,6 @@ impl Host {
             ),
             Duration::from_secs(3600),
         );
-        Some(journal)
     }
     /// A clean shutdown: no session survives, and no journal.
     pub fn session_shutdown(&self) {

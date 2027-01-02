@@ -668,6 +668,95 @@ fn winlogon_restart_marks_pending_recovery_and_recovers_when_user_signs_in() {
 }
 
 #[test]
+fn recover_stashed_session_preserves_live_session_json_and_other_users_stash() {
+    use std::sync::atomic::Ordering;
+    const USER_A: &str = "S-1-5-21-1001";
+    const USER_B: &str = "S-1-5-21-1002";
+
+    let directory = Fixture::profile();
+    let now = now_ms();
+    let stashed_a = Journal {
+        version: 1,
+        state: State::Streaming,
+        owner: Some("device-a".into()),
+        app: Some(rubylight_native_api::session::SessionApp {
+            install_id: "id-a".into(),
+            app_id: 9,
+            title: "Previous Crash Game".into(),
+        }),
+        since_unix_ms: now.saturating_sub(60_000),
+        last_seen_unix_ms: now.saturating_sub(50_000),
+        windows_sid: Some(USER_A.into()),
+    };
+    let stashed_b = Journal {
+        version: 1,
+        state: State::Streaming,
+        owner: Some("device-b".into()),
+        app: Some(rubylight_native_api::session::SessionApp {
+            install_id: "id-b".into(),
+            app_id: 11,
+            title: "Bob's Crash Game".into(),
+        }),
+        since_unix_ms: now.saturating_sub(70_000),
+        last_seen_unix_ms: now.saturating_sub(65_000),
+        windows_sid: Some(USER_B.into()),
+    };
+    let live_stream = Journal {
+        version: 1,
+        state: State::Streaming,
+        owner: Some("device-live".into()),
+        app: Some(rubylight_native_api::session::SessionApp {
+            install_id: "id-live".into(),
+            app_id: 1,
+            title: "Desktop".into(),
+        }),
+        since_unix_ms: now.saturating_sub(5_000),
+        last_seen_unix_ms: now,
+        windows_sid: Some(USER_A.into()),
+    };
+    let live_bytes = live_stream.to_bytes();
+    let stash_a_path = directory.join(format!("session-interrupted-{USER_A}.json"));
+    let stash_b_path = directory.join(format!("session-interrupted-{USER_B}.json"));
+    std::fs::write(&stash_a_path, stashed_a.to_bytes()).unwrap();
+    std::fs::write(&stash_b_path, stashed_b.to_bytes()).unwrap();
+    std::fs::write(directory.join(JOURNAL), &live_bytes).unwrap();
+
+    let f = Fixture::load(directory.clone());
+    f.host.pending_session_recovery.store(true, Ordering::Release);
+
+    // User A signs in through an active stream: recover_stashed_session_for recovers ONLY
+    // User A's stash, leaves the live session.json byte-for-byte identical, leaves User B's
+    // stash intact, and keeps pending_session_recovery true while User B's stash remains.
+    let recovered_a = f.host.recover_stashed_session_for(USER_A).unwrap();
+    assert_eq!(recovered_a, stashed_a);
+    assert!(!stash_a_path.exists());
+    assert_eq!(
+        std::fs::read(directory.join(JOURNAL)).unwrap(),
+        live_bytes,
+        "live session.json must remain byte-for-byte identical"
+    );
+    assert!(
+        stash_b_path.exists(),
+        "another account's stashed journal must stay on disk"
+    );
+    assert!(
+        f.host.pending_session_recovery.load(Ordering::Acquire),
+        "pending_session_recovery stays set while another stash remains"
+    );
+
+    // Once User B's stash is also recovered, no stash remains and pending_session_recovery clears.
+    let recovered_b = f.host.recover_stashed_session_for(USER_B).unwrap();
+    assert_eq!(recovered_b, stashed_b);
+    assert!(!stash_b_path.exists());
+    assert!(!f.host.pending_session_recovery.load(Ordering::Acquire));
+    assert_eq!(
+        std::fs::read(directory.join(JOURNAL)).unwrap(),
+        live_bytes,
+        "live session.json still untouched"
+    );
+}
+
+#[test]
 fn a_clean_shutdown_leaves_no_journal_to_recover() {
     let setup = Setup::new("");
     let session = setup.streaming();

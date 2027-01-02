@@ -863,7 +863,8 @@ pub async fn maintain(
             deferred_limiter.poll(&h, Instant::now());
         }
         // Retry stashed session-journal recovery (and wake game-settings recovery) once a
-        // Windows account signs in after a Winlogon startup.
+        // Windows account signs in after a Winlogon startup. Never touches live `session.json`
+        // so signing in through an active stream keeps its journal intact.
         if h.pending_session_recovery.load(Ordering::Acquire)
             && Instant::now() >= session_recovery_at
         {
@@ -871,7 +872,7 @@ pub async fn maintain(
             let h = h.clone();
             spawn_exclusive(&session_recovering, move || {
                 if let Some(sid) = crate::session_control::current_windows_sid() {
-                    h.recover_session_for(Some(&sid));
+                    h.recover_stashed_session_for(&sid);
                     crate::game_settings::nudge();
                 }
             });

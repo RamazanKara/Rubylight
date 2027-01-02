@@ -205,6 +205,10 @@ class GeneratedDocs(unittest.TestCase):
         )
         nj_targets = [d.path for d in generated_docs.affected(['client/protocol/policy/settings.toml'])]
         self.assertEqual(
+            [d.path for d in generated_docs.affected(['client/protocol/policy/settings.d/03-video-display.toml'])],
+            nj_targets,
+        )
+        self.assertEqual(
             set(nj_targets),
             {
                 'client/docs/settings.md',

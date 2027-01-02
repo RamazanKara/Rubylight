@@ -75,12 +75,14 @@ fn needs_classic(
     if req.mic_only {
         return None;
     }
-    if matches!(
+    if (matches!(
         req.host_display,
         HostDisplay::ExtendedPrimary
             | HostDisplay::ExtendedPrimaryIsolated
             | HostDisplay::ExtendedIsolated
-    ) || (req.wants_virtual_display(caps) && req.virtual_display_scale != 100)
+    ) && !listing
+        .is_some_and(|l| l.has_feature(rubylight_native_api::feature::NATIVE_EXTENDED_DISPLAYS)))
+        || (req.wants_virtual_display(caps) && req.virtual_display_scale != 100)
     {
         return Some(DISPLAY);
     }
@@ -141,6 +143,9 @@ fn picture(req: &LaunchRequest, caps: &HostCapabilities, o: Offer) -> Option<Pic
         HostDisplay::Physical => Some(Display::Physical),
         HostDisplay::Exclusive => Some(Display::Exclusive),
         HostDisplay::Extended => Some(Display::Extended),
+        HostDisplay::ExtendedPrimary => Some(Display::ExtendedPrimary),
+        HostDisplay::ExtendedPrimaryIsolated => Some(Display::ExtendedPrimaryIsolated),
+        HostDisplay::ExtendedIsolated => Some(Display::ExtendedIsolated),
         _ if req.wants_virtual_display(caps) => Some(Display::Extended),
         _ => None,
     };

@@ -168,6 +168,9 @@ pub enum Display {
     Physical,
     Extended,
     Exclusive,
+    ExtendedPrimary,
+    ExtendedPrimaryIsolated,
+    ExtendedIsolated,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

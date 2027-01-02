@@ -1105,3 +1105,178 @@ async fn resume_without_game_target_matches_moonlight_and_native() -> Result<()>
     }
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn extended_display_modes_match_moonlight_and_native() -> Result<()> {
+    use butterpollo_media_policy::display_policy::{Arrangement, HostDisplay as HostMode};
+    use nightjar_core::http::HostDisplay as ClientMode;
+
+    for (client_mode, expected_arrangement) in [
+        (ClientMode::ExtendedPrimary, Arrangement::Primary),
+        (
+            ClientMode::ExtendedPrimaryIsolated,
+            Arrangement::PrimaryIsolated,
+        ),
+        (ClientMode::ExtendedIsolated, Arrangement::Isolated),
+    ] {
+        for native in [false, true] {
+            let h = Harness::configured_with(10_000, 1, "", Some(native_api::router())).await?;
+            let (listener, https_pc, native_pc) = if native {
+                let (listener, native_pc) = bind_native_play(&h)?;
+                let https_pc = HostClient::new(
+                    "127.0.0.1",
+                    h.ports.http,
+                    Arc::new(native_pc.identity().unwrap().clone()),
+                )?
+                .with_https_port(h.ports.https)
+                .with_server_certificate_pem(&h.h.identity.certificate)?;
+                (Some(listener), https_pc, Some(native_pc))
+            } else {
+                (None, device(&h, u32::MAX, &[])?, None)
+            };
+            let mut info = https_pc.server_info(true)?;
+            let mut evidence = info
+                .capabilities
+                .evidence()
+                .cloned()
+                .expect("server evidence");
+            evidence.virtual_display_capable = Some(true);
+            evidence.virtual_display_driver_ready = Some(true);
+            info.capabilities = nightjar_policy::http::HostCapabilities::from_evidence(evidence);
+            assert!(
+                info.capabilities
+                    .has(nightjar_core::http::Feature::HostDisplayModes)
+            );
+            let apps = https_pc.app_list(&info.capabilities)?;
+            let desktop = h.h.apps.read().unwrap()[0].clone();
+            let app = apps
+                .iter()
+                .find(|app| app.id as u32 == desktop.id())
+                .expect("desktop app");
+            let req = LaunchRequest {
+                app_id: app.id,
+                app_uuid: app.uuid.clone(),
+                width: 640,
+                height: 480,
+                fps: 60,
+                host_display: client_mode,
+                ri_key: KEY,
+                ri_key_id: KEY_ID,
+                ..Default::default()
+            };
+
+            let (session, stream, _recorder) = if native {
+                let listing = https_pc.native_capabilities_with_files()?;
+                assert!(
+                    listing.has_feature(rubylight_native_api::feature::NATIVE_EXTENDED_DISPLAYS)
+                );
+                // Older host without NATIVE_EXTENDED_DISPLAYS keeps the classic Moonlight road.
+                let mut older = listing.clone();
+                older
+                    .capabilities
+                    .features
+                    .retain(|f| f != rubylight_native_api::feature::NATIVE_EXTENDED_DISPLAYS);
+                let mut fell_back = false;
+                let _ = launch_stream(
+                    native_pc.as_ref().unwrap(),
+                    &req,
+                    &info.capabilities,
+                    Some(&older),
+                    Offer {
+                        mode: Mode::Automatic,
+                        formats: VIDEO_FORMAT_H264,
+                        server_formats: info.server_codec_mode_support,
+                        bitrate_kbps: 10_000,
+                        ..Default::default()
+                    },
+                    || {
+                        fell_back = true;
+                        Ok(None)
+                    },
+                )?;
+                assert!(
+                    fell_back,
+                    "older host without NATIVE_EXTENDED_DISPLAYS must keep Moonlight"
+                );
+
+                start_native(
+                    &h,
+                    &https_pc,
+                    native_pc.unwrap(),
+                    LaunchRequest {
+                        host_display: client_mode,
+                        ..Default::default()
+                    },
+                    Offer::default(),
+                )
+                .await?
+            } else {
+                let launch_info = info.clone();
+                let launched =
+                    tokio::task::spawn_blocking(move || https_pc.launch(&req, &launch_info))
+                        .await??
+                        .expect("classic launch");
+                let recorder = Recorder::default();
+                let mut iv = [0; 16];
+                iv[..4].copy_from_slice(&KEY_ID.to_be_bytes());
+                let config = SessionConfig {
+                    stream: StreamConfig {
+                        width: 640,
+                        height: 480,
+                        fps: 60,
+                        packet_size: 1024,
+                        remote_input_aes_key: KEY,
+                        remote_input_aes_iv: iv,
+                        supported_video_formats: VIDEO_FORMAT_H264,
+                        ..Default::default()
+                    },
+                    location: Location::Auto,
+                    ..Default::default()
+                };
+                let host_info = HostInfo {
+                    address: "127.0.0.1".into(),
+                    app_version: info.game_stream().app_version.clone().expect("appversion"),
+                    rtsp_session_url: launched.ticket.rtsp_session_url().map(str::to_owned),
+                    server_codec_mode_support: info.server_codec_mode_support,
+                };
+                let rec = recorder.clone();
+                let stream = tokio::task::spawn_blocking(move || {
+                    Stream::start(
+                        &host_info,
+                        config,
+                        Box::new(rec.clone()),
+                        Box::new(rec.clone()),
+                        Arc::new(rec),
+                        &Interrupt::default(),
+                    )
+                })
+                .await?
+                .map_err(|e| anyhow::anyhow!("classic stream failed: {e:?}"))?;
+                let session =
+                    h.h.sessions
+                        .lock()
+                        .unwrap()
+                        .active
+                        .values()
+                        .next()
+                        .expect("active classic session")
+                        .clone();
+                until("classic video", LOADED, || recorder.frames() > 2).await;
+                (session, stream, recorder)
+            };
+
+            assert_eq!(
+                session.launch.options.display.host,
+                Some(Ok(HostMode::Virtual(expected_arrangement))),
+                "native={native} mode={client_mode:?}"
+            );
+
+            stream.stop();
+            if let Some(listener) = listener {
+                listener.shutdown().await;
+            }
+            h.finish().await?;
+        }
+    }
+    Ok(())
+}

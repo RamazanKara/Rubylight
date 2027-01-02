@@ -689,7 +689,11 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
         .chain(
             h.native_play_port()
                 .is_some()
-                .then_some([feature::NATIVE_CONNECTION, feature::NATIVE_RESUME])
+                .then_some([
+                    feature::NATIVE_CONNECTION,
+                    feature::NATIVE_RESUME,
+                    feature::NATIVE_EXTENDED_DISPLAYS,
+                ])
                 .into_iter()
                 .flatten(),
         )

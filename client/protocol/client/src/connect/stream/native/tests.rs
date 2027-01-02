@@ -549,3 +549,73 @@ fn resume_without_game_target_needs_both_sides_and_falls_back_on_older_host() {
     assert!(!targeted.resume);
     assert!(targeted.running.is_some());
 }
+
+#[test]
+fn extended_display_modes_need_both_sides_and_fall_back_on_older_host() {
+    let (caps, mut listing, pc) = paired_listing();
+    let offer = Offer {
+        formats: VIDEO_FORMAT_H264,
+        server_formats: SCM_H264,
+        bitrate_kbps: 10_000,
+        ..Default::default()
+    };
+    for (host_display, expected) in [
+        (HostDisplay::ExtendedPrimary, Display::ExtendedPrimary),
+        (
+            HostDisplay::ExtendedPrimaryIsolated,
+            Display::ExtendedPrimaryIsolated,
+        ),
+        (HostDisplay::ExtendedIsolated, Display::ExtendedIsolated),
+    ] {
+        let req = LaunchRequest {
+            host_display,
+            ..Default::default()
+        };
+        // Older host listing (connection.native.v1 only) keeps the classic Moonlight road.
+        assert_eq!(
+            needs_classic(&req, &caps, Some(&listing), offer),
+            Some(DISPLAY)
+        );
+        super::launch(&pc, &req, &caps, Some(&listing), offer, classic)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            fallback_notice(Some(classic_road(&req.ri_key))),
+            Some(DISPLAY.road)
+        );
+
+        let mut newer = listing.clone();
+        newer
+            .capabilities
+            .features
+            .push(rubylight_native_api::feature::NATIVE_EXTENDED_DISPLAYS.into());
+        assert_eq!(needs_classic(&req, &caps, Some(&newer), offer), None);
+        let built = build(&req, &caps, offer).unwrap();
+        assert!(matches!(
+            built.plan.pictures[0].source,
+            PictureSource::Display {
+                display: Some(d),
+                ..
+            } if d == expected
+        ));
+    }
+    listing
+        .capabilities
+        .features
+        .push(rubylight_native_api::feature::NATIVE_EXTENDED_DISPLAYS.into());
+    // Unrelated render-scale fallback still stays on Moonlight when scale != 100.
+    let caps_vd = HostCapabilities::from_server_info_xml(
+        "<root><PairStatus>1</PairStatus><RustHostVersion>9.0.0</RustHostVersion><VirtualDisplayAvailable>1</VirtualDisplayAvailable></root>",
+    )
+    .unwrap();
+    let scaled = LaunchRequest {
+        host_display: HostDisplay::ExtendedPrimary,
+        virtual_display: true,
+        virtual_display_scale: 150,
+        ..Default::default()
+    };
+    assert_eq!(
+        needs_classic(&scaled, &caps_vd, Some(&listing), offer),
+        Some(DISPLAY)
+    );
+}

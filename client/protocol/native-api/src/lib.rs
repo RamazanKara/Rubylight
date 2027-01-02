@@ -57,6 +57,8 @@ pub mod feature {
     pub const NATIVE_CONNECTION: &str = "connection.native.v1";
     /// Native Play LAUNCH accepts `resume: true` without a `GameTarget`.
     pub const NATIVE_RESUME: &str = "connection.native.resume.v1";
+    /// Native Play accepts extended-primary and isolated virtual display modes.
+    pub const NATIVE_EXTENDED_DISPLAYS: &str = "connection.native.extended_displays.v1";
     pub const LIBRARY: &str = "library";
     /// [`crate::library::Game::update`] is filled in where a store's files say it, and
     /// `POST /library/update` asks the store to update a game without starting a stream.

@@ -465,10 +465,7 @@ fn ordered_flagged_keys<'a>(
     keys
 }
 
-fn load_catalog(
-    base: &Path,
-    dir: &Path,
-) -> (BaseCatalog, String, Vec<SettingEntry>) {
+fn load_catalog(base: &Path, dir: &Path) -> (BaseCatalog, String, Vec<SettingEntry>) {
     println!("cargo:rerun-if-changed={}", base.display());
     let (mut cat, base_raw) = parse_toml::<BaseCatalog>(base);
     let mut entries = Vec::new();
@@ -539,9 +536,12 @@ fn render_catalog(
         String::new(),
         "pub const DEFAULT_VOICE_CHAT_APPS: &[&str] = &[".to_owned(),
     ];
-    let voice_apps = by_key
-        .get("voice_chat_apps")
-        .unwrap_or_else(|| panic!("{}: missing setting \"voice_chat_apps\"", base_path.display()));
+    let voice_apps = by_key.get("voice_chat_apps").unwrap_or_else(|| {
+        panic!(
+            "{}: missing setting \"voice_chat_apps\"",
+            base_path.display()
+        )
+    });
     for app in voice_apps.default_str_vec() {
         lines.push(format!("    {},", rs_str(app)));
     }
@@ -665,8 +665,12 @@ fn render_catalog(
         match v.kind.get_ref().as_str() {
             "select" | "host" => {}
             "int_range" => {
-                let lo = v.min.unwrap_or_else(|| panic!("{vloc}: int_range requires `min`"));
-                let hi = v.max.unwrap_or_else(|| panic!("{vloc}: int_range requires `max`"));
+                let lo = v
+                    .min
+                    .unwrap_or_else(|| panic!("{vloc}: int_range requires `min`"));
+                let hi = v
+                    .max
+                    .unwrap_or_else(|| panic!("{vloc}: int_range requires `max`"));
                 let err = v
                     .error
                     .as_deref()
@@ -761,32 +765,50 @@ fn render_catalog(
             }
             "clamped_int" => {
                 let df = entry.default_int();
-                let lo = acc.min.unwrap_or_else(|| panic!("{aloc}: clamped_int requires `min`"));
-                let hi = acc.max.unwrap_or_else(|| panic!("{aloc}: clamped_int requires `max`"));
-                let ret = acc.ret.as_deref().unwrap_or_else(|| panic!("{aloc}: clamped_int requires `ret`"));
+                let lo = acc
+                    .min
+                    .unwrap_or_else(|| panic!("{aloc}: clamped_int requires `min`"));
+                let hi = acc
+                    .max
+                    .unwrap_or_else(|| panic!("{aloc}: clamped_int requires `max`"));
+                let ret = acc
+                    .ret
+                    .as_deref()
+                    .unwrap_or_else(|| panic!("{aloc}: clamped_int requires `ret`"));
                 lines.push(format!(
                     "    pub fn {method}(&self) -> {ret} {{ self.integer({k}, {df}).clamp({lo}, {hi}) as {ret} }}"
                 ));
             }
             "ranged_int" => {
                 let df = entry.default_int();
-                let lo = acc.min.unwrap_or_else(|| panic!("{aloc}: ranged_int requires `min`"));
-                let hi = acc.max.unwrap_or_else(|| panic!("{aloc}: ranged_int requires `max`"));
-                let ret = acc.ret.as_deref().unwrap_or_else(|| panic!("{aloc}: ranged_int requires `ret`"));
+                let lo = acc
+                    .min
+                    .unwrap_or_else(|| panic!("{aloc}: ranged_int requires `min`"));
+                let hi = acc
+                    .max
+                    .unwrap_or_else(|| panic!("{aloc}: ranged_int requires `max`"));
+                let ret = acc
+                    .ret
+                    .as_deref()
+                    .unwrap_or_else(|| panic!("{aloc}: ranged_int requires `ret`"));
                 lines.push(format!(
                     "    pub fn {method}(&self) -> {ret} {{ self.check_range({k}, self.integer({k}, {df}), {df}, {lo}..={hi}) as {ret} }}"
                 ));
             }
             "mib_bytes" => {
                 let df = entry.default_int();
-                let lo = acc.min.unwrap_or_else(|| panic!("{aloc}: mib_bytes requires `min`"));
+                let lo = acc
+                    .min
+                    .unwrap_or_else(|| panic!("{aloc}: mib_bytes requires `min`"));
                 let hi_expr = acc
                     .max_expr
                     .as_deref()
                     .map(|s| s.replace("(1024 * 1024)", "MIB"))
                     .unwrap_or_else(|| {
                         acc.max
-                            .unwrap_or_else(|| panic!("{aloc}: mib_bytes requires `max` or `max_expr`"))
+                            .unwrap_or_else(|| {
+                                panic!("{aloc}: mib_bytes requires `max` or `max_expr`")
+                            })
                             .to_string()
                     });
                 lines.push(format!(
@@ -795,7 +817,10 @@ fn render_catalog(
             }
             "set_int" => {
                 let df = entry.default_int();
-                let ret = acc.ret.as_deref().unwrap_or_else(|| panic!("{aloc}: set_int requires `ret`"));
+                let ret = acc
+                    .ret
+                    .as_deref()
+                    .unwrap_or_else(|| panic!("{aloc}: set_int requires `ret`"));
                 let allowed = acc
                     .allowed
                     .as_ref()
@@ -821,16 +846,20 @@ fn render_catalog(
                     .variants
                     .as_ref()
                     .unwrap_or_else(|| panic!("{aloc}: {kind} requires `variants`"));
-                let default_variant = variants
-                    .iter()
-                    .find(|[name, _]| name == df)
-                    .unwrap_or_else(|| {
-                        panic!("{aloc}: default {df:?} not found in `variants` for {key:?}")
-                    })[1]
-                    .as_str();
+                let default_variant =
+                    variants
+                        .iter()
+                        .find(|[name, _]| name == df)
+                        .unwrap_or_else(|| {
+                            panic!("{aloc}: default {df:?} not found in `variants` for {key:?}")
+                        })[1]
+                        .as_str();
                 lines.push(format!("    pub fn {method}(&self) -> {ret} {{"));
                 if kind == "enum_ci" {
-                    lines.push(format!("        let value = self.get({k}, {});", rs_str(df)));
+                    lines.push(format!(
+                        "        let value = self.get({k}, {});",
+                        rs_str(df)
+                    ));
                     lines.push(
                         "        match unquote(value.trim()).to_ascii_lowercase().as_str() {"
                             .to_owned(),
@@ -954,5 +983,8 @@ fn main() {
         &out_dir.join("catalog_gen.rs"),
         &render_catalog(base, &base_raw, &cat, &settings),
     );
-    write_if_changed(&out_dir.join("retired_gen.rs"), &render_retired(&cat.retired));
+    write_if_changed(
+        &out_dir.join("retired_gen.rs"),
+        &render_retired(&cat.retired),
+    );
 }

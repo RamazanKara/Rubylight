@@ -751,6 +751,11 @@ impl DualSense {
     fn is_firmware_update_feature(id: u8) -> bool {
         matches!(id, 0xa0 | 0xe0 | 0xf0..=0xf2 | 0xf4 | 0xf5)
     }
+    /// 12-hex USB serial matching feature report 0x09's MSB-first MAC
+    /// (`02:59:42:55:52:0x`), keeping a stable Windows ContainerId per slot.
+    fn usb_serial(&self) -> String {
+        format!("0259425552{:02X}", self.slot)
+    }
     fn feature(&self, id: u8) -> Option<Vec<u8>> {
         let len = Self::declared_feature_len(id)?;
         match id {
@@ -823,7 +828,7 @@ impl DualSense {
                         0 => Some(vec![4, 3, 9, 4]),
                         1 => Some(usb_string("Sony Interactive Entertainment")),
                         2 => Some(usb_string("DualSense Wireless Controller")),
-                        3 => Some(usb_string(&format!("RUBYDS5{}", self.slot))),
+                        3 => Some(usb_string(&self.usb_serial())),
                         _ => None,
                     },
                     6 => Some(vec![10, 6, 0, 2, 0, 0, 0, 64, 1, 0]),

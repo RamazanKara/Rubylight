@@ -148,6 +148,24 @@ fn composite_enumeration_exposes_native_usb_features_and_fixed_audio() {
     let pairing = pad.control(&request(0xa1, 1, 0x0309, 3, 20), &[]).unwrap();
     assert_eq!(&pairing[7..10], &[8, 0x25, 0]);
     assert_ne!(pairing, DualSense::new(4, 1).feature(9).unwrap());
+    let serial_desc = pad
+        .control(&request(0x80, 6, 0x0303, 0x0409, 64), &[])
+        .unwrap();
+    let serial: String = serial_desc[2..]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&b| char::from(u16::from_le_bytes(b) as u8))
+        .collect();
+    let expected_mac: String = pairing[1..7]
+        .iter()
+        .rev()
+        .map(|b| format!("{b:02X}"))
+        .collect();
+    assert_eq!(serial, "025942555203");
+    assert_eq!(serial, expected_mac);
+    assert_eq!(DualSense::new(0, 0).usb_serial(), "025942555200");
+    assert_eq!(DualSense::new(15, 0).usb_serial(), "02594255520F");
     assert_eq!(
         pad.control(&request(0xa2, 0x81, 0x100, 1, 3), &[]),
         Some(vec![0x80, 0xbb, 0])

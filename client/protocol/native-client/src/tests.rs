@@ -20,7 +20,9 @@ pub(crate) fn pair() -> (Endpoint, HostClient) {
     (endpoint, pc)
 }
 
-fn pair_with(hook: Arc<dyn rubylight_native::Packets>) -> (Endpoint, HostClient, UdpSocket) {
+pub(crate) fn pair_with(
+    hook: Arc<dyn rubylight_native::Packets>,
+) -> (Endpoint, HostClient, UdpSocket) {
     let host = fixture_host();
     let client = fixture();
     let mut roots = RootCertStore::empty();

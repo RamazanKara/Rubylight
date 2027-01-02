@@ -19,7 +19,7 @@ use std::{
     collections::HashMap,
     sync::{Arc, Mutex, Weak},
 };
-use tokio::{task::JoinSet, time::timeout};
+use tokio::{sync::OwnedSemaphorePermit, task::JoinSet, time::timeout};
 
 #[derive(Default)]
 pub(super) struct Parents(Mutex<HashMap<[u8; 32], Parent>>);
@@ -123,8 +123,8 @@ pub(super) async fn serve(device: &Device, mut urgent: Stream, receive_kib: u32)
                 tasks.spawn(async move {
                     let Ok(stream)=next.await else {return};
                     let Ok(mut file)=File::new(stream) else {return};
-                    let Some(_slot)=slot else {file.reset(close::LIMIT);return};
-                    let result=transfer(caller,&mut file,receive_kib).await;
+                    let Some(slot)=slot else {file.reset(close::LIMIT);return};
+                    let result=transfer(caller,&mut file,receive_kib,slot).await;
                     if let Err(code)=result {file.reset(code);}
                 });
             }
@@ -132,7 +132,13 @@ pub(super) async fn serve(device: &Device, mut urgent: Stream, receive_kib: u32)
     }
 }
 
-async fn transfer(mut caller: Device, file: &mut File, receive_kib: u32) -> Result<(), u32> {
+async fn transfer(
+    mut caller: Device,
+    file: &mut File,
+    receive_kib: u32,
+    slot: OwnedSemaphorePermit,
+) -> Result<(), u32> {
+    let mut slot = Some(slot);
     let request = timeout(STALL, file.request())
         .await
         .map_err(|_| close::TIME)?
@@ -158,6 +164,10 @@ async fn transfer(mut caller: Device, file: &mut File, receive_kib: u32) -> Resu
         result=async {
             body::dispatch(&caller,file,request,end.clone(),receive_kib).await?;
             if file_grant(&caller).ok()!=Some(before) {return Err(caller.denial_code());}
+            // Release the per-device slot before sending FIN so a client that
+            // immediately launches a queued transfer on FIN never races the
+            // host's FIN-ACK wait (`delivered`) and hits close::LIMIT.
+            drop(slot.take());
             file.finish().map_err(|_|close::CANCELLED)?;
             timeout(STALL,delivered).await.map_err(|_|close::TIME)?
                 .then_some(()).ok_or(close::CANCELLED)

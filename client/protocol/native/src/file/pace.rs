@@ -4,7 +4,10 @@ use std::{
     io,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU8, AtomicU64, Ordering::Relaxed},
+        atomic::{
+            AtomicU8, AtomicU64,
+            Ordering::{AcqRel, Acquire, Relaxed},
+        },
         mpsc,
     },
     time::{Duration, Instant},
@@ -118,14 +121,30 @@ impl Delivery {
             (window > 3 * MTU).then(|| window.saturating_sub(bytes).max(3 * MTU))
         });
     }
-    pub fn reset(&self) {
-        self.generation.fetch_add(1, Relaxed);
+    fn clear(&self) {
         self.bytes.store(0, Relaxed);
         self.rtt.store(0, Relaxed);
         self.smoothed.store(0, Relaxed);
         self.cap.store(0, Relaxed);
         self.cwnd.store(0, Relaxed);
         self.lost.store(0, Relaxed);
+    }
+    pub fn reset(&self) {
+        self.generation.fetch_add(1, AcqRel);
+        self.clear();
+    }
+    /// Reset pacing counters at most once for a route generation so a deferred
+    /// controller callback cannot wipe post-move ACKs or first-flight caps.
+    pub fn reset_to(&self, generation: u64) {
+        if self
+            .generation
+            .fetch_update(AcqRel, Acquire, |current| {
+                (generation > current).then_some(generation)
+            })
+            .is_ok()
+        {
+            self.clear();
+        }
     }
     fn take(&self, limit: usize, pressure: Pressure, kib: u32) -> Result<usize, Duration> {
         let mut state = self.rate.lock().unwrap();
@@ -141,7 +160,7 @@ impl Delivery {
         }
         let now = Instant::now();
         let all = self.bytes.load(Relaxed);
-        let generation = self.generation.load(Relaxed);
+        let generation = self.generation.load(Acquire);
         let rate = state.get_or_insert_with(|| Rate::start(now, all, self.direction));
         if generation != rate.generation
             || all < rate.last
@@ -682,5 +701,26 @@ mod tests {
             "slow uplink step grew by {} bps (> one packet {max_one_packet} bps)",
             slow.bps.saturating_sub(after_cut)
         );
+    }
+
+    #[test]
+    fn reset_to_same_generation_keeps_post_move_acks_and_cap() {
+        let sender = Delivery::default();
+        sender.ack(1200, Duration::from_micros(200), Duration::from_micros(200));
+        sender.reset_to(1);
+        sender.ack(1200, Duration::from_millis(60), Duration::from_millis(60));
+        // A deferred controller callback seeing the same generation must not
+        // wipe the post-move ACK or first-flight cap.
+        sender.reset_to(1);
+        assert!(sender.take(1200, Pressure::Playing, 4096).is_ok());
+        let cap = sender.window(1 << 20);
+        assert!(
+            cap >= 30_000,
+            "duplicate reset_to(1) wiped post-move ACK (cap={cap})"
+        );
+        // Advancing to generation 2 clears the previous path state.
+        sender.reset_to(2);
+        assert!(sender.take(1200, Pressure::Playing, 4096).is_ok());
+        assert_eq!(sender.window(1 << 20), 4 * MTU);
     }
 }

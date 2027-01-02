@@ -81,10 +81,13 @@ impl Route {
         self.origin + Duration::from_nanos(self.file_moved_ns.load(Ordering::Acquire))
     }
 
-    fn register_delivery(&self, delivery: &Arc<Delivery>) {
+    fn register_delivery(&self, delivery: &Arc<Delivery>) -> u64 {
         let mut files = self.files.lock().unwrap();
         files.deliveries.retain(|d| d.strong_count() > 0);
         files.deliveries.push(Arc::downgrade(delivery));
+        let generation = self.file_generation.load(Ordering::Acquire);
+        delivery.reset_to(generation);
+        generation
     }
     pub(crate) fn file_delivery(
         connection: &rubylight_native::Connection,
@@ -158,15 +161,16 @@ impl Route {
             .saturating_duration_since(self.origin)
             .as_nanos() as u64;
         self.file_moved_ns.fetch_max(moved_ns, Ordering::Release);
-        self.file_generation.fetch_add(1, Ordering::AcqRel);
+        let next = self.file_generation.load(Ordering::Relaxed) + 1;
         files.deliveries.retain(|d| {
             if let Some(delivery) = d.upgrade() {
-                delivery.reset();
+                delivery.reset_to(next);
                 true
             } else {
                 false
             }
         });
+        self.file_generation.store(next, Ordering::Release);
         drop(files);
         if let Some(child) = failed {
             // The caller can retry the transfer. Never undo proven media.
@@ -211,15 +215,19 @@ struct Factory(Arc<Route>, bool);
 impl ControllerFactory for Factory {
     fn build(self: Arc<Self>, now: Instant, mtu: u16) -> Box<dyn Controller> {
         let delivery = Arc::new(Delivery::default());
-        if self.1 {
-            self.0.register_delivery(&delivery);
-        }
+        let generation = if self.1 {
+            self.0.register_delivery(&delivery)
+        } else {
+            let generation = self.0.generation(false);
+            delivery.reset_to(generation);
+            generation
+        };
         Box::new(Path {
             route: self.0.clone(),
             file: self.1,
             delivery,
             since: now,
-            generation: self.0.generation(self.1),
+            generation,
             cubic: Cubic::new(Arc::new(CubicConfig::default()), now, mtu),
         })
     }
@@ -239,7 +247,7 @@ impl Path {
         let next = self.route.generation(self.file);
         if next != self.generation {
             self.generation = next;
-            self.delivery.reset();
+            self.delivery.reset_to(next);
             self.since = if self.file {
                 now.max(self.route.file_moved_at())
             } else {
@@ -498,6 +506,25 @@ async fn pre_move_ack_before_move_files_never_poisons_file_pacing_base() {
             socket.try_send(transmit)
         }
     }
+    // Keep all old-path (127.0.0.1) ACKs flowing unhindered, including late
+    // pre-move ACKs, while withholding sub-millisecond loopback replies to the
+    // new path (127.0.0.2) that this test models as a 60 ms network.
+    #[derive(Debug)]
+    struct DropNewPath;
+    impl Packets for DropNewPath {
+        fn try_send(
+            &self,
+            socket: &dyn AsyncUdpSocket,
+            transmit: &Transmit<'_>,
+        ) -> std::io::Result<()> {
+            if transmit.destination.ip()
+                == std::net::IpAddr::V4(std::net::Ipv4Addr::new(127, 0, 0, 2))
+            {
+                return Ok(());
+            }
+            socket.try_send(transmit)
+        }
+    }
     let drop_once = Arc::new(DropOnce::default());
     let route = Arc::new(Route::default());
     let separate = Arc::new(
@@ -510,7 +537,7 @@ async fn pre_move_ack_before_move_files_never_poisons_file_pacing_base() {
     );
     route.move_files(separate.local_addr().unwrap(), StreamLocation::Local);
     assert!(route.files(&separate));
-    let (server, _pc) = crate::tests::pair();
+    let (server, _pc, _server_socket) = crate::tests::pair_with(Arc::new(DropNewPath));
     let mut config = rubylight_native::client_config(
         crate::identity(&fixture()),
         Some(fixture_host().certificate_der()),
@@ -566,4 +593,43 @@ async fn pre_move_ack_before_move_files_never_poisons_file_pacing_base() {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn deferred_path_reset_never_wipes_post_move_ack_or_first_flight_cap() {
+    use rubylight_native::file::pace::{Pressure, Turns};
+    let route = Arc::new(Route::default());
+    let mut controller = Arc::new(Factory(route.clone(), true)).build(Instant::now(), 1200);
+    let delivery = controller
+        .clone_box()
+        .into_any()
+        .downcast::<Path>()
+        .unwrap()
+        .delivery;
+    let turns = Turns::new(delivery.clone(), 4096, || Pressure::Playing, |_| {}).unwrap();
+
+    // Move 1: file pace sets the 4-packet first-flight cap before Quinn's first
+    // post-move on_sent(). Path::reset_if_moved must not reset Delivery a second
+    // time and uncap Cubic back to its full initial window.
+    route.move_files(SocketAddr::from(([127, 0, 0, 2], 0)), StreamLocation::Local);
+    let _ = turns.take(1200).await.unwrap();
+    assert_eq!(delivery.window(1 << 20), 4 * 1200);
+    controller.on_sent(Instant::now(), 1200, 1);
+    assert_eq!(
+        controller.window(),
+        4 * 1200,
+        "deferred Path::reset_if_moved uncapped first-flight window"
+    );
+
+    // Move 2: a post-move 60 ms ACK arrives before Path::reset_if_moved runs.
+    // The deferred controller callback must not wipe delivery.rtt back to 0.
+    route.move_files(SocketAddr::from(([127, 0, 0, 1], 0)), StreamLocation::Local);
+    delivery.ack(1200, Duration::from_millis(60), Duration::from_millis(60));
+    controller.on_sent(Instant::now(), 1200, 2);
+    let _ = turns.take(1200).await.unwrap();
+    let cap = delivery.window(1 << 20);
+    assert!(
+        cap >= 30_000,
+        "deferred Path::reset_if_moved wiped post-move 60 ms ACK (cap={cap})"
+    );
 }

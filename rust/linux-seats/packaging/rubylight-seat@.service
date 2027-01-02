@@ -1,6 +1,7 @@
-# Managed seat unit: isolated pasta netns, ProtectProc=invisible, DevicePolicy=closed (char-drm
-# with card* kept root:video + DAC-isolated char-input, NO char-hidraw, NO globs), System D-Bus
-# hidden, and crash seat-reap.
+# Managed seat unit: isolated pasta netns, ProtectProc=invisible, DevicePolicy=closed (literal
+# /dev/dri/renderD<N> and /dev/nvidia* emitted at seat start so card* stays closed; NO char-drm,
+# NO char-hidraw so host /dev/hidraw* is blocked in cgroup BPF without udevadm trigger; NO globs;
+# DAC-isolated char-input), System D-Bus hidden, and crash seat-reap.
 [Unit]
 Description=Rubylight multi-seat %i
 After=local-fs.target
@@ -23,7 +24,6 @@ DeviceAllow=/dev/zero rw
 DeviceAllow=/dev/full rw
 DeviceAllow=/dev/random r
 DeviceAllow=/dev/urandom r
-DeviceAllow=char-drm rw
 DeviceAllow=char-input rw
 RuntimeDirectory=rubylight-seat-%i
 RuntimeDirectoryMode=0700

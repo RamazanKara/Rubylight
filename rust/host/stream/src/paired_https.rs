@@ -59,42 +59,126 @@ pub fn served(h: Shared, routes: Router<Shared>) -> Router {
         .with_state(h)
 }
 
-/// Returns true for HTTP/HTTPS paths that are hard-disabled inside a managed Linux seat (D6 / F1):
-/// pairing happens only through the owner host, and privileged host-wide Native API / power actions
-/// are forbidden inside a seat.
-#[cfg(any(target_os = "linux", test))]
-pub fn seat_contract_blocks_path(path: &str) -> bool {
-    const BLOCKED: &[&str] = &[
-        "/pair",
-        "/unpair",
-        "/pin",
-        "/power-actions/v1",
-        "/api/native/v1/power",
-        "/api/native/v1/update",
-        "/api/native/v1/wake",
-        "/api/native/v1/workstation",
-        "/api/native/v1/pairing",
-        "/api/native/v1/seats",
-    ];
-    BLOCKED
-        .iter()
-        .any(|p| path == *p || path.starts_with(&format!("{p}/")))
+/// Body returned when a route is refused inside a managed Linux seat.
+#[cfg(any(target_os = "linux", test, feature = "test-support"))]
+pub const SEAT_DISABLED_BODY: &str = "disabled inside a managed seat";
+
+/// Strict HTTP allowlist for a managed Linux seat (D6 / F1): ONLY `/serverinfo` so Nightjar can
+/// discover the seat and read its ports. Pairing, unpairing, and every other path return `403`.
+#[cfg(any(target_os = "linux", test, feature = "test-support"))]
+pub const SEAT_HTTP_ALLOWED_PATHS: &[&str] = &["/serverinfo"];
+
+/// Strict HTTPS allowlist for a managed Linux seat (D6 / F1): ONLY the routes a paired Nightjar
+/// needs to stream from this seat. Everything else — including pairing, PAKE, power, updates,
+/// files, folders, USB, displays, guests, workstation, hub, and any route added in the future —
+/// fails closed with `403 Forbidden`.
+#[cfg(any(target_os = "linux", test, feature = "test-support"))]
+pub const SEAT_HTTPS_ALLOWED_PATHS: &[&str] = &[
+    // Moonlight / GameStream streaming lifecycle & probes
+    "/serverinfo",
+    "/applist",
+    "/launch",
+    "/launch-paused",
+    "/resume",
+    "/cancel",
+    "/cancel-game",
+    "/appasset",
+    "/bitrate",
+    "/api/abr/capabilities",
+    "/pyrowave-bandwidth-probe",
+    "/pyrowave-udp-probe",
+    "/actions/clipboard",
+    // Paired HTTPS stream status, bandwidth probe, and clipboard blob upload
+    "/api/hardware-metrics",
+    "/api/network-path",
+    butterpollo_media_policy::bandwidth_probe::ROUTE,
+    "/api/v1/clipboard/blob",
+    // Native API v1: read-only seat capabilities/library/session and stream lifecycle only
+    "/api/native/v1/capabilities",
+    "/api/native/v1/library",
+    "/api/native/v1/session",
+    "/api/native/v1/session/disconnect",
+    "/api/native/v1/session/end",
+    "/api/native/v1/session/auto-rate-check",
+    "/api/native/v1/session/continue-here",
+    "/api/native/v1/session/close-game",
+    "/api/native/v1/session/quit-game",
+    "/api/native/v1/session/couch-menu",
+];
+
+/// Returns true iff `path` is explicitly allowed on a managed seat's HTTP port.
+#[cfg(any(target_os = "linux", test, feature = "test-support"))]
+pub fn seat_http_allows_path(path: &str) -> bool {
+    SEAT_HTTP_ALLOWED_PATHS.contains(&path)
 }
 
-/// Wraps a seat's HTTP/HTTPS router so pairing and privileged host routes return `403 Forbidden`.
-#[cfg(any(target_os = "linux", test))]
-pub fn harden_seat_router(router: Router) -> Router {
+/// Returns true iff `path` is explicitly allowed on a managed seat's HTTPS port.
+#[cfg(any(target_os = "linux", test, feature = "test-support"))]
+pub fn seat_https_allows_path(path: &str) -> bool {
+    if SEAT_HTTPS_ALLOWED_PATHS.contains(&path) {
+        return true;
+    }
+    // Parameterized single-segment clipboard blob download: `/api/v1/clipboard/blob/{id}`.
+    if let Some(id) = path.strip_prefix("/api/v1/clipboard/blob/") {
+        return !id.is_empty() && !id.contains('/') && id != "." && id != "..";
+    }
+    false
+}
+
+/// Default-deny wrapper for a seat's plain HTTP router: only `seat_http_allows_path` passes;
+/// everything else returns `403 Forbidden`.
+#[cfg(any(target_os = "linux", test, feature = "test-support"))]
+pub fn harden_seat_http_router(router: Router) -> Router {
     router.layer(axum::middleware::from_fn(
         |req: axum::extract::Request, next: axum::middleware::Next| async move {
-            if seat_contract_blocks_path(req.uri().path()) {
+            if !seat_http_allows_path(req.uri().path()) {
                 return axum::response::IntoResponse::into_response((
                     axum::http::StatusCode::FORBIDDEN,
-                    "disabled inside a managed seat",
+                    SEAT_DISABLED_BODY,
                 ));
             }
             next.run(req).await
         },
     ))
+}
+
+/// Default-deny wrapper for a seat's HTTPS router: only `seat_https_allows_path` passes;
+/// everything else (including future routes added anywhere in the host) returns `403 Forbidden`.
+#[cfg(any(target_os = "linux", test, feature = "test-support"))]
+pub fn harden_seat_https_router(router: Router) -> Router {
+    router.layer(axum::middleware::from_fn(
+        |req: axum::extract::Request, next: axum::middleware::Next| async move {
+            if !seat_https_allows_path(req.uri().path()) {
+                return axum::response::IntoResponse::into_response((
+                    axum::http::StatusCode::FORBIDDEN,
+                    SEAT_DISABLED_BODY,
+                ));
+            }
+            next.run(req).await
+        },
+    ))
+}
+
+/// Test helper so host-level route audits can exercise real Axum routers without adding `axum`
+/// or `tower` as direct dependencies of `butterpollo`.
+#[cfg(any(test, feature = "test-support"))]
+pub async fn test_seat_route_response(router: Router, method: &str, path: &str) -> (u16, String) {
+    use tower::ServiceExt;
+    let res = router
+        .oneshot(
+            axum::http::Request::builder()
+                .method(method)
+                .uri(path)
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = res.status().as_u16();
+    let body = axum::body::to_bytes(res.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    (status, String::from_utf8_lossy(&body).into_owned())
 }
 
 /// Request parameter of Nightjar's Dual screen mode: `1` on every HTTPS request of a device's
@@ -124,63 +208,69 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn seat_contract_router_returns_403_for_pairing_and_privileged_routes_f1() {
-        use tower::ServiceExt;
+    async fn seat_contract_router_is_strict_default_deny_allowlist_f1() {
         let base = Router::new()
             .route("/serverinfo", get(|| async { "ok" }))
+            .route("/applist", get(|| async { "ok" }))
             .route("/pair", get(|| async { "pair" }))
             .route("/unpair", get(|| async { "unpair" }))
-            .route("/power-actions/v1/sleep", get(|| async { "sleep" }))
-            .route("/api/native/v1/power", get(|| async { "power" }))
-            .route("/api/native/v1/update", get(|| async { "update" }))
-            .route("/api/native/v1/wake", get(|| async { "wake" }))
-            .route("/api/native/v1/workstation", get(|| async { "ws" }))
-            .route("/api/native/v1/pairing", get(|| async { "pairing" }))
-            .route("/api/native/v1/seats", get(|| async { "seats" }))
-            .route("/api/native/v1/apps", get(|| async { "apps" }));
-        let app = harden_seat_router(base);
+            .route("/access/v1/pake/start", post(|| async { "pake" }))
+            .route("/power-actions/v1/sleep", post(|| async { "sleep" }))
+            .route("/api/v1/clipboard/blob/{id}", get(|| async { "blob" }))
+            .route("/api/native/v1/capabilities", get(|| async { "caps" }))
+            .route("/api/native/v1/files", get(|| async { "files" }))
+            .route("/api/native/v1/future-unlisted", get(|| async { "future" }));
+        let http = harden_seat_http_router(base.clone());
+        let https = harden_seat_https_router(base);
+
+        // HTTP allows ONLY /serverinfo; everything else (even /applist or future routes) is 403.
+        assert_eq!(
+            test_seat_route_response(http.clone(), "GET", "/serverinfo").await,
+            (200, "ok".into())
+        );
         for blocked in [
+            "/applist",
             "/pair",
             "/unpair",
-            "/power-actions/v1/sleep",
-            "/api/native/v1/power",
-            "/api/native/v1/update",
-            "/api/native/v1/wake",
-            "/api/native/v1/workstation",
-            "/api/native/v1/pairing",
-            "/api/native/v1/seats",
+            "/api/native/v1/capabilities",
+            "/api/native/v1/future-unlisted",
         ] {
-            let res = app
-                .clone()
-                .oneshot(
-                    axum::http::Request::builder()
-                        .uri(blocked)
-                        .body(axum::body::Body::empty())
-                        .unwrap(),
-                )
-                .await
-                .unwrap();
             assert_eq!(
-                res.status(),
-                axum::http::StatusCode::FORBIDDEN,
-                "{blocked} must return 403"
+                test_seat_route_response(http.clone(), "GET", blocked).await,
+                (403, SEAT_DISABLED_BODY.into()),
+                "HTTP {blocked} must return 403"
             );
         }
-        for allowed in ["/serverinfo", "/api/native/v1/apps"] {
-            let res = app
-                .clone()
-                .oneshot(
-                    axum::http::Request::builder()
-                        .uri(allowed)
-                        .body(axum::body::Body::empty())
-                        .unwrap(),
-                )
-                .await
-                .unwrap();
+
+        // HTTPS allows explicit streaming routes & single-segment clipboard blob download; denies all else.
+        for allowed in [
+            "/serverinfo",
+            "/applist",
+            "/api/native/v1/capabilities",
+            "/api/v1/clipboard/blob/abc123",
+        ] {
             assert_eq!(
-                res.status(),
-                axum::http::StatusCode::OK,
-                "{allowed} must remain 200"
+                test_seat_route_response(https.clone(), "GET", allowed)
+                    .await
+                    .0,
+                200,
+                "HTTPS {allowed} must remain 200"
+            );
+        }
+        for (method, blocked) in [
+            ("GET", "/pair"),
+            ("GET", "/unpair"),
+            ("POST", "/access/v1/pake/start"),
+            ("POST", "/power-actions/v1/sleep"),
+            ("GET", "/api/native/v1/files"),
+            ("GET", "/api/native/v1/future-unlisted"),
+            ("GET", "/api/v1/clipboard/blob/.."),
+            ("GET", "/api/v1/clipboard/blob/a/b"),
+        ] {
+            assert_eq!(
+                test_seat_route_response(https.clone(), method, blocked).await,
+                (403, SEAT_DISABLED_BODY.into()),
+                "HTTPS {method} {blocked} must return 403"
             );
         }
     }

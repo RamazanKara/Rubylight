@@ -306,6 +306,24 @@ pub fn render_user_slice_dropin(uid: u32) -> Result<String, PolicyError> {
     ))
 }
 
+/// Validates a literal GPU device node emitted in a seat drop-in (no `char-drm`, no `/dev/dri/card*`,
+/// no `/dev/nvidia-modeset`, no globs).
+pub fn is_valid_seat_gpu_device(s: &str) -> bool {
+    if s.contains('*') || s.contains('[') || s.chars().any(char::is_control) {
+        return false;
+    }
+    if let Some(rest) = s.strip_prefix("/dev/dri/renderD") {
+        return !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit());
+    }
+    if s == "/dev/nvidiactl" || s == "/dev/nvidia-uvm" {
+        return true;
+    }
+    if let Some(rest) = s.strip_prefix("/dev/nvidia") {
+        return !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit());
+    }
+    false
+}
+
 pub fn render_seat_service_dropin(
     account: &str,
     uid: u32,
@@ -313,7 +331,7 @@ pub fn render_seat_service_dropin(
     seat_home: &Path,
     libs: &[LibraryMount],
     env_file: &Path,
-    nvidia_devices: &[PathBuf],
+    gpu_devices: &[PathBuf],
 ) -> Result<String, PolicyError> {
     if parse_managed_account(account)? != slot || uid == 0 {
         return Err(PolicyError("invalid account/slot/uid".into()));
@@ -331,13 +349,9 @@ pub fn render_seat_service_dropin(
         seat_home.display(),
         net.resolv_conf_path().display(),
     );
-    for dev in nvidia_devices {
+    for dev in gpu_devices {
         let s = dev.to_string_lossy();
-        if !s.starts_with("/dev/nvidia")
-            || s.contains('*')
-            || s.contains('[')
-            || s.chars().any(char::is_control)
-        {
+        if !is_valid_seat_gpu_device(&s) {
             return Err(PolicyError(format!(
                 "invalid literal DeviceAllow path: {s}"
             )));
@@ -427,44 +441,77 @@ mod tests {
         let unit = include_str!("../packaging/rubylight-seat@.service");
         for l in unit.lines().filter(|l| l.starts_with("DeviceAllow=")) {
             assert!(
-                !l.contains('*') && !l.contains('[') && !l.contains("char-hidraw"),
+                !l.contains('*')
+                    && !l.contains('[')
+                    && !l.contains("char-hidraw")
+                    && !l.contains("char-drm"),
                 "bad {l}"
             );
         }
         assert!(
-            unit.contains("DeviceAllow=char-drm rw")
+            !unit.contains("DeviceAllow=char-drm")
                 && unit.contains("InaccessiblePaths=-/run/dbus/system_bus_socket")
         );
         assert!(
-            include_str!("../packaging/95-rubylight-seats.rules")
-                .contains("hidraw*|event*|js[0-9]*")
+            include_str!("../packaging/95-rubylight-seats.rules").contains("event*|js[0-9]*")
+                && !include_str!("../packaging/95-rubylight-seats.rules")
+                    .contains("SUBSYSTEM==\"hidraw|input\"")
         );
         let polkit = include_str!("../packaging/00-rubylight-seats.rules");
         assert!(polkit.contains("return polkit.Result.NO;") && !polkit.contains("var blocked"));
+        let one_card = render_seat_service_dropin(
+            "rl-seat-1",
+            980,
+            SeatSlot::new(1).unwrap(),
+            Path::new("/h"),
+            &[],
+            Path::new("/run/e"),
+            &[PathBuf::from("/dev/dri/renderD128")],
+        )
+        .unwrap();
+        assert!(one_card.contains("DeviceAllow=/dev/dri/renderD128 rw\n"));
+        assert!(!one_card.contains("card0") && !one_card.contains("char-drm"));
+        let two_cards = render_seat_service_dropin(
+            "rl-seat-1",
+            980,
+            SeatSlot::new(1).unwrap(),
+            Path::new("/h"),
+            &[],
+            Path::new("/run/e"),
+            &[
+                PathBuf::from("/dev/dri/renderD128"),
+                PathBuf::from("/dev/dri/renderD129"),
+                PathBuf::from("/dev/nvidia0"),
+            ],
+        )
+        .unwrap();
         assert!(
-            render_seat_service_dropin(
-                "rl-seat-1",
-                980,
-                SeatSlot::new(1).unwrap(),
-                Path::new("/h"),
-                &[],
-                Path::new("/run/e"),
-                &[PathBuf::from("/dev/nvidia0")]
-            )
-            .is_ok()
+            two_cards.contains("DeviceAllow=/dev/dri/renderD128 rw\n")
+                && two_cards.contains("DeviceAllow=/dev/dri/renderD129 rw\n")
+                && two_cards.contains("DeviceAllow=/dev/nvidia0 rw\n")
         );
-        assert!(
-            render_seat_service_dropin(
-                "rl-seat-1",
-                980,
-                SeatSlot::new(1).unwrap(),
-                Path::new("/h"),
-                &[],
-                Path::new("/run/e"),
-                &[PathBuf::from("/dev/nvidia[0-9]*")]
-            )
-            .is_err()
-        );
+        for bad in [
+            "/dev/dri/card0",
+            "/dev/dri/card1",
+            "/dev/dri/renderD*",
+            "char-drm",
+            "/dev/nvidia[0-9]*",
+            "/dev/nvidia-modeset",
+        ] {
+            assert!(
+                render_seat_service_dropin(
+                    "rl-seat-1",
+                    980,
+                    SeatSlot::new(1).unwrap(),
+                    Path::new("/h"),
+                    &[],
+                    Path::new("/run/e"),
+                    &[PathBuf::from(bad)],
+                )
+                .is_err(),
+                "must reject {bad}"
+            );
+        }
         assert!(render_user_slice_dropin(0).is_err());
 
         let env = render_seat_env(

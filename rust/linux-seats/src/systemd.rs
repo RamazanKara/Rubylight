@@ -151,16 +151,12 @@ pub fn systemctl(args: &[&str]) -> bool {
         .is_ok_and(|s| s.success())
 }
 
-fn reload_and_trigger_udev() {
+/// Reloads udev rules without triggering host input/hidraw devices (triggering would disrupt an
+/// active seat0 player; host `/dev/hidraw*` is already blocked by `DevicePolicy=closed` omitting
+/// `char-hidraw` in `rubylight-seat@.service`).
+fn reload_udev_rules() {
     if let Some(u) = find_tool("udevadm") {
         let _ = Command::new(&u).args(["control", "--reload"]).status();
-        let _ = Command::new(&u)
-            .args([
-                "trigger",
-                "--subsystem-match=input",
-                "--subsystem-match=hidraw",
-            ])
-            .status();
     }
 }
 
@@ -319,7 +315,11 @@ fn delete_verified_os_account(account: &str, seat_id: &str) -> Result<(), Policy
 pub fn run_serve(paths: &SeatPaths) -> Result<(), PolicyError> {
     fs::create_dir_all(&paths.run_dir)?;
     let listener = crate::pads::bind_pads_sock(paths)?;
-    reload_and_trigger_udev();
+    // Do NOT run `udevadm trigger` here: `rubylight-seats.service` sets `ProtectKernelTunables=yes`
+    // (read-only `/sys` -> silent EROFS) and triggering host input/hidraw devices would disrupt
+    // someone actively playing on seat0. Host `/dev/hidraw*` is blocked from every seat by cgroup
+    // `DevicePolicy=closed` in `rubylight-seat@.service` (which omits `char-hidraw` entirely), while
+    // seat virtual pads are matched on creation by `95-rubylight-seats.rules`.
     if let Ok(sock_path) = std::env::var("NOTIFY_SOCKET")
         && let Ok(sock) = UnixDatagram::unbound()
     {
@@ -327,6 +327,23 @@ pub fn run_serve(paths: &SeatPaths) -> Result<(), PolicyError> {
     }
     crate::pads::accept_pads_loop(paths, listener);
     Ok(())
+}
+
+/// Enumerates literal `/dev/dri/renderD<N>` nodes in `dir` (sorted), never `/dev/dri/card*`.
+pub fn enumerate_dri_render_devices_in(dir: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<_> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| {
+            n.strip_prefix("renderD")
+                .is_some_and(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_digit()))
+        })
+        .map(|n| PathBuf::from("/dev/dri").join(n))
+        .collect();
+    out.sort();
+    out
 }
 
 fn enumerate_nvidia_devices() -> Vec<PathBuf> {
@@ -344,6 +361,12 @@ fn enumerate_nvidia_devices() -> Vec<PathBuf> {
         .map(|n| PathBuf::from("/dev").join(n))
         .collect();
     out.sort();
+    out
+}
+
+fn enumerate_gpu_devices() -> Vec<PathBuf> {
+    let mut out = enumerate_dri_render_devices_in(Path::new("/dev/dri"));
+    out.extend(enumerate_nvidia_devices());
     out
 }
 
@@ -412,7 +435,7 @@ pub fn start_seat(paths: &SeatPaths, seat_id: &str) -> Result<(), PolicyError> {
             &paths.seat_data(&seat.id).join("home"),
             &libs,
             &env_file,
-            &enumerate_nvidia_devices(),
+            &enumerate_gpu_devices(),
         )?;
         write_private_file(&paths.service_dropin(&seat.account), unit.as_bytes(), 0o644)?;
         run_checked(
@@ -581,7 +604,7 @@ pub fn delete_seat(paths: &SeatPaths, seat_id: &str) -> Result<(), PolicyError> 
         }
     }
     systemctl(&["daemon-reload"]);
-    reload_and_trigger_udev();
+    reload_udev_rules();
     ledger.seats.retain(|s| s.id != seat_id);
     save_ledger(paths, &ledger)?;
     Ok(())
@@ -612,7 +635,7 @@ pub fn run_cleanup(paths: &SeatPaths, uninstall: bool) -> Result<(), PolicyError
                 let _ = remove_file_no_follow(&f);
             }
             let _ = fs::remove_dir_all(paths.vouched_dir());
-            reload_and_trigger_udev();
+            reload_udev_rules();
         }
         return Ok(());
     }
@@ -667,12 +690,13 @@ pub fn run_cleanup(paths: &SeatPaths, uninstall: bool) -> Result<(), PolicyError
         paths.vouched_dir(),
         paths.run_dir.join("seats"),
         paths.run_dir.join("pads"),
-        PathBuf::from("/run/rubylight-seats"),
     ] {
         if d.exists() && !d.is_symlink() {
             let _ = fs::remove_dir_all(&d);
         }
     }
+    let mountinfo = fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+    cleanup_stage_dir_and_parent(&paths.stage_dir, &mountinfo, unmount_path);
     for d in [
         paths.state_dir.join("seats"),
         paths.state_dir.join("trust"),
@@ -681,7 +705,7 @@ pub fn run_cleanup(paths: &SeatPaths, uninstall: bool) -> Result<(), PolicyError
         let _ = fs::remove_dir(&d);
     }
     systemctl(&["daemon-reload"]);
-    reload_and_trigger_udev();
+    reload_udev_rules();
     Ok(())
 }
 
@@ -898,6 +922,54 @@ fn unmount_stage_tree(dir: &Path) -> Result<(), PolicyError> {
     Ok(())
 }
 
+/// Unmounts every mountpoint at or beneath `stage_dir` (deepest-first) before removing
+/// `stage_dir` and its parent directory. Never hardcodes `/run/rubylight-seats` and refuses
+/// removal if any unmount fails or if the parent is a top-level system directory.
+fn cleanup_stage_dir_and_parent(
+    stage_dir: &Path,
+    mountinfo: &str,
+    mut unmount_fn: impl FnMut(&Path) -> bool,
+) -> bool {
+    let stage_str = stage_dir.to_string_lossy();
+    let stage_prefix = stage_str.trim_end_matches('/');
+    let mut mounts: Vec<String> = mountinfo
+        .lines()
+        .filter_map(|l| l.split_whitespace().nth(4))
+        .filter(|mp| {
+            *mp == stage_prefix
+                || mp
+                    .strip_prefix(stage_prefix)
+                    .is_some_and(|rest| rest.starts_with('/'))
+        })
+        .map(str::to_owned)
+        .collect();
+    mounts.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| b.cmp(a)));
+    mounts.dedup();
+    let mut all_ok = true;
+    for mp in &mounts {
+        if !unmount_fn(Path::new(mp)) {
+            all_ok = false;
+        }
+    }
+    if !all_ok {
+        return false;
+    }
+    if stage_dir.exists() && !stage_dir.is_symlink() {
+        let _ = fs::remove_dir_all(stage_dir);
+    }
+    if let Some(parent) = stage_dir.parent()
+        && !matches!(
+            parent.to_str(),
+            None | Some("") | Some("/") | Some("/run") | Some("/var") | Some("/tmp")
+        )
+        && parent.exists()
+        && !parent.is_symlink()
+    {
+        let _ = fs::remove_dir_all(parent);
+    }
+    true
+}
+
 #[allow(unsafe_code)]
 pub fn chown_path(path: &Path, uid: u32, gid: u32, mode: u32) -> Result<(), PolicyError> {
     let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
@@ -969,5 +1041,101 @@ mod tests {
             discover_managed_accounts_from_passwd(&passwd),
             vec![("rl-seat-1".into(), 980, "001122334455".into())]
         );
+    }
+
+    #[test]
+    fn dri_render_enumeration_handles_one_and_two_cards_and_excludes_card_nodes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dri1 = tmp.path().join("dri1");
+        fs::create_dir_all(dri1.join("by-path")).unwrap();
+        fs::write(dri1.join("card0"), b"").unwrap();
+        fs::write(dri1.join("controlD64"), b"").unwrap();
+        fs::write(dri1.join("renderD128"), b"").unwrap();
+        let one = enumerate_dri_render_devices_in(&dri1);
+        assert_eq!(one, vec![PathBuf::from("/dev/dri/renderD128")]);
+        let drop1 = render_seat_service_dropin(
+            "rl-seat-1",
+            980,
+            SeatSlot::new(1).unwrap(),
+            Path::new("/h"),
+            &[],
+            Path::new("/run/e"),
+            &one,
+        )
+        .unwrap();
+        assert!(drop1.contains("DeviceAllow=/dev/dri/renderD128 rw\n"));
+        assert!(!drop1.contains("card0") && !drop1.contains("char-drm"));
+
+        let dri2 = tmp.path().join("dri2");
+        fs::create_dir_all(&dri2).unwrap();
+        for f in ["card0", "card1", "renderD129", "renderD128", "renderDbad"] {
+            fs::write(dri2.join(f), b"").unwrap();
+        }
+        let two = enumerate_dri_render_devices_in(&dri2);
+        assert_eq!(
+            two,
+            vec![
+                PathBuf::from("/dev/dri/renderD128"),
+                PathBuf::from("/dev/dri/renderD129"),
+            ]
+        );
+        let drop2 = render_seat_service_dropin(
+            "rl-seat-1",
+            980,
+            SeatSlot::new(1).unwrap(),
+            Path::new("/h"),
+            &[],
+            Path::new("/run/e"),
+            &two,
+        )
+        .unwrap();
+        assert!(drop2.contains("DeviceAllow=/dev/dri/renderD128 rw\n"));
+        assert!(drop2.contains("DeviceAllow=/dev/dri/renderD129 rw\n"));
+        assert!(
+            !drop2.contains("card0") && !drop2.contains("card1") && !drop2.contains("char-drm")
+        );
+    }
+
+    #[test]
+    fn uninstall_unmounts_all_stage_dir_mounts_before_removing_parent_without_fixed_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let parent = tmp.path().join("custom-runtime");
+        let stage = parent.join("stage");
+        let m1 = stage.join("orphan1/lib-a/common");
+        let m2 = stage.join("orphan2/lib-b/common");
+        fs::create_dir_all(&m1).unwrap();
+        fs::create_dir_all(&m2).unwrap();
+        fs::write(parent.join("prepare.lock"), b"").unwrap();
+
+        let mountinfo = format!(
+            "10 1 8:1 / / rw - ext4 /dev/sda1 rw\n\
+             20 10 8:2 / {} ro,nosuid,nodev - ext4 /dev/sda2 rw\n\
+             21 10 8:2 / {} ro,nosuid,nodev - ext4 /dev/sda2 rw\n\
+             22 10 8:2 / {} ro,nosuid,nodev - ext4 /dev/sda2 rw\n",
+            stage.join("orphan1").display(),
+            m1.display(),
+            m2.display(),
+        );
+
+        // If any unmount fails, neither stage nor its parent may be removed.
+        let mut seen_fail = Vec::new();
+        assert!(!cleanup_stage_dir_and_parent(&stage, &mountinfo, |p| {
+            seen_fail.push(p.to_path_buf());
+            false
+        }));
+        assert!(stage.exists() && parent.exists());
+        assert_eq!(seen_fail.len(), 3);
+        // Deepest mounts must be unmounted before shallower ancestors.
+        assert_eq!(seen_fail[2], stage.join("orphan1"));
+
+        // When all unmounts succeed, every stage mount is unmounted BEFORE removing stage & parent.
+        let mut unmounted = Vec::new();
+        assert!(cleanup_stage_dir_and_parent(&stage, &mountinfo, |p| {
+            assert!(stage.exists(), "must unmount before removing stage_dir");
+            unmounted.push(p.to_path_buf());
+            true
+        }));
+        assert_eq!(unmounted.len(), 3);
+        assert!(!stage.exists() && !parent.exists());
     }
 }

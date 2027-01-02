@@ -309,6 +309,11 @@ CLIENT_DESKTOP_UI_INPUTS = (
     'client/design/tokens.json',
     'client/site/assets/nightjar.svg',
 )
+# Nightjar settings catalog files read by nightjar-policy/build.rs and staged into desktop-config.
+CLIENT_SETTINGS_INPUTS = (
+    'client/protocol/policy/settings.toml',
+    'client/protocol/policy/settings.d/',
+)
 # The website, the documents it shows with their pictures, and the console's colours and font, which it shares.
 # Together with every *.md they are the paths of its workflow.
 WEBSITE_INPUTS = ('www/', 'docs/', 'client/docs/', 'client/plugins/', 'client/site/assets/', 'client/app/src/main/res/values/',
@@ -587,6 +592,9 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
             hit = True
         if under(path, CLIENT_DESKTOP_UI_INPUTS) and 'client/protocol/desktop-ui' in client:
             client_dirs.add('client/protocol/desktop-ui')
+            hit = True
+        if under(path, CLIENT_SETTINGS_INPUTS) and 'client/protocol/desktop-config' in client:
+            client_dirs.add('client/protocol/desktop-config')
             hit = True
         if path.startswith('tests/interop/'):
             interop_hit = True

@@ -2369,6 +2369,13 @@ class LinuxTier0(unittest.TestCase):
             self.assertIn('client-protocol', tok, path)
             self.assertIn('nightjar-desktop-ui', tok['client-protocol'].items)
 
+        # Nightjar settings catalog changes test both nightjar-policy and nightjar-desktop-config,
+        # even in --local mode.
+        pol_local, _ = dev.plan(['client/protocol/policy/settings.toml'], ROOT, local=True, platform='linux')
+        pol_map = {c.name: c for c in pol_local}
+        self.assertIn('nightjar-policy', pol_map['client-protocol'].items)
+        self.assertIn('nightjar-desktop-config', pol_map['client-protocol'].items)
+
     def test_client_scripts_python_uses_jsonschema_venv_when_system_lacks_it(self):
         with tempfile.TemporaryDirectory() as td:
             cache = pathlib.Path(td)

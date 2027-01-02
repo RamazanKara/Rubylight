@@ -205,8 +205,6 @@ class GeneratedDocs(unittest.TestCase):
             set(nj_targets),
             {
                 'client/docs/settings.md',
-                'client/protocol/policy/src/settings_catalog_gen.rs',
-                'client/protocol/desktop-config/src/config/defaults_gen.rs',
                 'client/app/src/main/java/com/limelight/preferences/SettingsCatalogGen.java',
                 'rust/web/src/lib/schema/search.gen.ts',
             },
@@ -226,8 +224,6 @@ class GeneratedDocs(unittest.TestCase):
     def test_whole_file_generated_module_conflict_merges_as_ours(self):
         for rel in (
             'rust/core/config/src/config/retired_gen.rs',
-            'client/protocol/policy/src/settings_catalog_gen.rs',
-            'client/protocol/desktop-config/src/config/defaults_gen.rs',
             'client/app/src/main/java/com/limelight/preferences/SettingsCatalogGen.java',
         ):
             with self.subTest(rel=rel):

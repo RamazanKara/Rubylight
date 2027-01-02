@@ -187,8 +187,6 @@ class NightjarSettingsCodegen(unittest.TestCase):
     def test_nightjar_targets_are_registered_current_lf_and_headed(self):
         expected = {
             'client/docs/settings.md',
-            'client/protocol/policy/src/settings_catalog_gen.rs',
-            'client/protocol/desktop-config/src/config/defaults_gen.rs',
             'client/app/src/main/java/com/limelight/preferences/SettingsCatalogGen.java',
         }
         self.assertEqual({d.path for d in NIGHTJAR_DOCS}, expected)

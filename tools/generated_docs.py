@@ -1070,13 +1070,7 @@ DOCS = [
         ('<!-- device-results:start -->', '<!-- device-results:end -->'),
         ('client/scripts/device-docs.mjs', 'client/site/data/device-results.json'),
         check_command=['node', 'scripts/device-docs.mjs', '--check']),
-    # Nightjar settings generated from client/protocol/policy/settings.toml (standalone client/scripts/generate-settings.py)
-    Doc('client/protocol/policy/src/settings_catalog_gen.rs',
-        [sys.executable, 'scripts/generate-settings.py', '--target', 'protocol/policy/src/settings_catalog_gen.rs'], 'client',
-        inputs=NIGHTJAR_SETTINGS_INPUTS),
-    Doc('client/protocol/desktop-config/src/config/defaults_gen.rs',
-        [sys.executable, 'scripts/generate-settings.py', '--target', 'protocol/desktop-config/src/config/defaults_gen.rs'], 'client',
-        inputs=NIGHTJAR_SETTINGS_INPUTS),
+    # Nightjar settings generated from client/protocol/policy/settings.toml (Rust modules are generated in build.rs)
     Doc('client/app/src/main/java/com/limelight/preferences/SettingsCatalogGen.java',
         [sys.executable, 'scripts/generate-settings.py', '--target', 'app/src/main/java/com/limelight/preferences/SettingsCatalogGen.java'], 'client',
         inputs=NIGHTJAR_SETTINGS_INPUTS),

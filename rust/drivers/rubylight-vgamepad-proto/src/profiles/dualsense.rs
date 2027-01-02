@@ -4,6 +4,8 @@
 // Ported from Nonary/libvirtualgamepad include/libvirtualgamepad/ds5_usb.h and
 // driver/src/dualsense.h / dualsense.cpp.
 // Adapted for Rubylight by RamazanKara (https://github.com/RamazanKara/Rubylight).
+// Updated 2027-01-02 to align SwSeries, feature 0x22, and USB status[1] with a real
+// wired DualSense 054c:0ce6 (RL#601).
 
 //! DualSense (USB, `VID_054C&PID_0CE6`) profile with adaptive triggers and LEDs.
 
@@ -23,6 +25,9 @@ pub const FEATURE_CALIBRATION_ID: u8 = 0x05;
 pub const FEATURE_CONTROL_ID: u8 = 0x08;
 pub const FEATURE_PAIRING_ID: u8 = 0x09;
 pub const FEATURE_FIRMWARE_ID: u8 = 0x20;
+pub const FEATURE_HARDWARE_ID: u8 = 0x22;
+/// USB input report status[1] bits on a wired DualSense: PluggedUsbData | PluggedUsbPower.
+pub const USB_STATUS_PLUGGED: u8 = 0x18;
 
 pub const VENDOR_ID: u16 = 0x054C;
 pub const PRODUCT_ID: u16 = 0x0CE6;
@@ -81,7 +86,7 @@ pub const FIRMWARE: [u8; 64] = [
     FEATURE_FIRMWARE_ID,
     b'J', b'u', b'n', b' ', b'1', b'9', b' ', b'2', b'0', b'2', b'3',
     b'1', b'4', b':', b'4', b'7', b':', b'3', b'4',
-    0x03, 0x00, 0x44, 0x00, 0x08, 0x02, 0x00, 0x01,
+    0x03, 0x00, 0x04, 0x00, 0x08, 0x02, 0x00, 0x01,
     0x3e, 0x00, 0x00, 0x01,
     0xC1, 0xC8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     0x30, 0x06, 0x00, 0x00, 0x14, 0x00, 0x00, 0x00,
@@ -159,6 +164,7 @@ pub const fn feature_report_len(id: u8) -> Option<usize> {
         FEATURE_CALIBRATION_ID => Some(CALIBRATION.len()),
         FEATURE_PAIRING_ID => Some(20),
         FEATURE_FIRMWARE_ID => Some(FIRMWARE.len()),
+        FEATURE_HARDWARE_ID => Some(64),
         _ => None,
     }
 }
@@ -174,6 +180,7 @@ pub fn get_feature(id: u8, buffer: &mut [u8], state: &Ds5FeatureState) -> usize 
     match id {
         FEATURE_CALIBRATION_ID => buffer[..length].copy_from_slice(&CALIBRATION),
         FEATURE_FIRMWARE_ID => buffer[..length].copy_from_slice(&FIRMWARE),
+        FEATURE_HARDWARE_ID => buffer[0] = FEATURE_HARDWARE_ID,
         FEATURE_PAIRING_ID => fill_pairing(&mut buffer[..length], &state.address),
         _ => {}
     }
@@ -295,6 +302,7 @@ pub fn encode_input(
             status |= 0x10;
         }
         r[53] = status;
+        r[54] = USB_STATUS_PLUGGED;
 
         for i in 0..TOUCH_CONTACTS {
             let off = 33 + i * 4;
@@ -308,6 +316,7 @@ pub fn encode_input(
         }
     } else {
         r[24..26].copy_from_slice(&(ACCEL_COUNTS_PER_G as i16).to_le_bytes());
+        r[54] = USB_STATUS_PLUGGED;
         pack_touch_point(&mut r[33..37], false, 0, 0, 0);
         pack_touch_point(&mut r[37..41], false, 0, 0, 0);
     }
@@ -488,10 +497,20 @@ mod tests {
         let mut features = Ds5FeatureState::default();
         let mut buf = [0u8; 80];
         assert_eq!(get_feature(FEATURE_FIRMWARE_ID, &mut buf, &features), 64);
+        assert_eq!(u16::from_le_bytes([buf[22], buf[23]]), 0x0004);
         assert!(u32::from_le_bytes([buf[28], buf[29], buf[30], buf[31]]) >= 0x1003E);
         assert!(u16::from_le_bytes([buf[44], buf[45]]) >= 0x0630);
         assert_eq!(buf[1], b'J');
         assert_ne!(buf[20], 0);
+        let mut st = Ds5State::default();
+        assert_eq!(
+            encode_input(&InputStateRequest::default(), Some(&mut st), 0)[54],
+            USB_STATUS_PLUGGED
+        );
+        assert_eq!(
+            encode_input(&InputStateRequest::default(), None, 0)[54],
+            USB_STATUS_PLUGGED
+        );
 
         buf.fill(0);
         buf[0] = FEATURE_CONTROL_ID;
@@ -553,6 +572,7 @@ mod tests {
             (FEATURE_CALIBRATION_ID, CALIBRATION.len()),
             (FEATURE_PAIRING_ID, 20),
             (FEATURE_FIRMWARE_ID, FIRMWARE.len()),
+            (FEATURE_HARDWARE_ID, 64),
         ] {
             buf.fill(0xA5);
             assert_eq!(get_feature(report, &mut buf, &features), length);

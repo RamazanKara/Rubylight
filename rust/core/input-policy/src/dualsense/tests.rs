@@ -3,9 +3,10 @@ use super::*;
 #[test]
 fn controller_audio_separates_speaker_and_haptics_and_gates_microphone() {
     let mut pad = DualSense::new(0, 2);
+    assert_eq!(pad.input_report()[54], 0x18);
     pad.capabilities(haptics::CAPABILITY);
     pad.audio(controller_audio::CONTROL, &[1, 1, 2, 0, 7, 0, 0, 0]);
-    assert_eq!(pad.input_report()[54], 9);
+    assert_eq!(pad.input_report()[54], 0x19);
     let data = [1, 2, 3, 4, 5, 6, 7, 8].repeat(48);
     // Drain as of before the frames were made: a loaded test machine must
     // not age them past the queues' 20 ms limit.
@@ -31,6 +32,7 @@ fn controller_audio_separates_speaker_and_haptics_and_gates_microphone() {
     pad.audio(controller_audio::MICROPHONE, &mic);
     assert_eq!(pad.iso(2, true, &[], 196), Some(vec![0; 192]));
     pad.suspend_audio();
+    assert_eq!(pad.input_report()[54], 0x18);
     pad.audio(controller_audio::MICROPHONE, &mic);
     assert_eq!(pad.iso(2, true, &[], 196), Some(vec![0; 192]));
 }
@@ -94,8 +96,13 @@ fn composite_enumeration_exposes_native_usb_features_and_fixed_audio() {
         Some(vec![0x85, 0, 0])
     );
     let firmware = pad.control(&request(0xa1, 1, 0x0320, 3, 64), &[]).unwrap();
+    assert_eq!(u16::from_le_bytes([firmware[22], firmware[23]]), 0x0004);
     assert_eq!(&firmware[28..32], &[0x3e, 0, 0, 1]);
-    assert!(u16::from_le_bytes([firmware[44], firmware[45]]) >= 0x390);
+    assert!(u16::from_le_bytes([firmware[44], firmware[45]]) >= 0x0630);
+    let hardware = pad.control(&request(0xa1, 1, 0x0322, 3, 64), &[]).unwrap();
+    assert_eq!(hardware.len(), 64);
+    assert_eq!(hardware[0], 0x22);
+    assert!(hardware[1..].iter().all(|&b| b == 0));
     let pairing = pad.control(&request(0xa1, 1, 0x0309, 3, 20), &[]).unwrap();
     assert_eq!(&pairing[7..10], &[8, 0x25, 0]);
     assert_ne!(pairing, DualSense::new(4, 1).feature(9).unwrap());
@@ -1107,4 +1114,128 @@ fn actuator_filters_flush_tiny_tails_to_zero() {
         !pad.fallback.filter_nonzero(),
         "filter states must flush to exact zero during continuous silence"
     );
+}
+
+#[test]
+fn hid_output_echoes_host_timestamp_into_input_report() {
+    let mut pad = DualSense::new(0, 0);
+    let mut report = [0u8; 48];
+    report[0] = 2;
+    report[33..37].copy_from_slice(&0x1234_5678u32.to_le_bytes());
+    assert!(pad.output(3, &report));
+    assert_eq!(&pad.input_report()[44..48], &0x1234_5678u32.to_le_bytes());
+}
+
+#[test]
+fn output_and_feature_diagnostics_record_mode_counts_peaks_and_stalls() {
+    use std::sync::{Arc, Mutex};
+    use tracing::{Event, Metadata, Subscriber, field::Visit, span};
+
+    #[derive(Default)]
+    struct Collector(Arc<Mutex<Vec<String>>>);
+    #[derive(Default)]
+    struct LineVisitor(Vec<String>);
+    impl Visit for LineVisitor {
+        fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+            self.0.push(format!("{}={value}", field.name()));
+        }
+        fn record_u64(&mut self, field: &tracing::field::Field, value: u64) {
+            self.0.push(format!("{}={value}", field.name()));
+        }
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            self.0.push(format!("{}={value:?}", field.name()));
+        }
+    }
+    impl Subscriber for Collector {
+        fn enabled(&self, _: &Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
+            span::Id::from_u64(1)
+        }
+        fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
+        fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
+        fn event(&self, event: &Event<'_>) {
+            let mut v = LineVisitor::default();
+            event.record(&mut v);
+            let line = v.0.join(" ");
+            if line.contains("DualSense HID output and audio summary")
+                || line.contains("DualSense unsupported HID feature report")
+            {
+                self.0.lock().unwrap().push(line);
+            }
+        }
+        fn enter(&self, _: &span::Id) {}
+        fn exit(&self, _: &span::Id) {}
+    }
+
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    tracing::subscriber::with_default(Collector(lines.clone()), || {
+        let start = Instant::now();
+        let mut pad = DualSense::new(0, 1);
+
+        // Unsupported feature report logs once per distinct ID.
+        assert!(pad.control(&request(0xa1, 1, 0x0380, 3, 64), &[]).is_none());
+        assert!(pad.control(&request(0xa1, 1, 0x0380, 3, 64), &[]).is_none());
+
+        // First output report logs immediately (compatible rumble mode).
+        let mut out = [0u8; 48];
+        out[0] = 2;
+        out[1] = 0x03;
+        out[3] = 40;
+        out[4] = 90;
+        assert!(pad.hid_output_at(&out, start));
+
+        // Identical mode within the rate-limit interval is batched, not spammed.
+        out[3] = 55;
+        assert!(pad.hid_output_at(&out, start + Duration::from_millis(20)));
+        assert!(pad.hid_output_at(&out, start + Duration::from_millis(40)));
+
+        // Feed 1 ms of ISO OUT audio (speaker peak 1200, actuator peak 8500).
+        let frame = [
+            1200i16.to_le_bytes(),
+            (-600i16).to_le_bytes(),
+            (-8500i16).to_le_bytes(),
+            4000i16.to_le_bytes(),
+        ]
+        .concat();
+        let packet = frame.repeat(48);
+        pad.diag.record_iso(
+            pad.client,
+            packet.as_chunks::<8>().0,
+            start + Duration::from_millis(50),
+        );
+
+        // Mode transition (switch to audio haptics: flag0=0x00) logs immediately with batched counts & peaks.
+        out[1] = 0x00;
+        out[3] = 0;
+        out[4] = 0;
+        out[8] = 0x20; // Ignored because flag0 bit 7 (AllowAudioControl) is clear.
+        assert!(pad.hid_output_at(&out, start + Duration::from_millis(60)));
+
+        // Rapid alternating mode flips stay bounded within one interval.
+        for step in 0..40u64 {
+            out[1] = if step % 2 == 0 { 0x03 } else { 0x00 };
+            assert!(pad.hid_output_at(&out, start + Duration::from_millis(70 + step)));
+        }
+    });
+
+    let logged = lines.lock().unwrap();
+    assert!(
+        logged.len() <= 11,
+        "rapid mode flips must stay bounded, got {} lines",
+        logged.len()
+    );
+    assert!(logged[0].contains("DualSense unsupported HID feature report"));
+    assert!(logged[0].contains("report=0x80"));
+    assert!(logged[1].contains("flag0=0x03"));
+    assert!(logged[1].contains("reports=1"));
+    assert!(logged[1].contains("rumble_left_peak=90"));
+    assert!(logged[2].contains("flag0=0x00"));
+    assert!(logged[2].contains("audio_ctl=0x00"));
+    assert!(logged[2].contains("reports=3"));
+    assert!(logged[2].contains("rumble_right_peak=55"));
+    assert!(logged[2].contains("iso_frames=48"));
+    assert!(logged[2].contains("actuator_peak=8500"));
+    assert!(logged[2].contains("speaker_peak=1200"));
 }

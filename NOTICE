@@ -1,11 +1,12 @@
 2027-01-01 — RamazanKara's Rubylight (formerly Butterpollo,
 https://github.com/RamazanKara/Rubylight) ported Samsung Tizen EMSS codec
 profile/level selection, audio track parameters and packet timing into
-client/tizen/wasm/src/emss.rs from Moonlight Tizen v2.0.0
-(https://github.com/brightcraft/moonlight-tizen, wasm/wasmplayer.cpp and
-wasm/main.cpp, GPL-3.0, Moonlight Tizen and Moonlight ChromeOS contributors).
-This crate is standalone under client/tizen/wasm and is never linked into iOS,
-iPadOS or tvOS builds.
+client/tizen/wasm/src/emss.rs, and zero-timestamp phantom gamepad slot
+filtering into client/tizen/app/tizen-input.js, from Moonlight Tizen v2.0.0 /
+v1.20.0 (https://github.com/brightcraft/moonlight-tizen, wasm/wasmplayer.cpp,
+wasm/main.cpp and wasm/gamepad.cpp PR #192, GPL-3.0, Moonlight Tizen and
+Moonlight ChromeOS contributors). This crate is standalone under
+client/tizen/wasm and is never linked into iOS, iPadOS or tvOS builds.
 
 Material Design product sounds by Google, CC BY 4.0
 https://creativecommons.org/licenses/by/4.0/

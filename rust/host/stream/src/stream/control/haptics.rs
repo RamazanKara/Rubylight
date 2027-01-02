@@ -90,6 +90,8 @@ pub(super) fn send_pad_feedback(
             (None, Some(player)) if poll_feedback => {
                 !suspended && player.feedback_allowed(RUMBLE_DATA)
             }
+            #[cfg(any(test, feature = "test-support"))]
+            (None, None) if h.reconnect_fixture().is_some() => !suspended,
             _ => false,
         };
         if allowed {

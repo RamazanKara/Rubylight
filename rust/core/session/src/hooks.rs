@@ -184,16 +184,13 @@ impl HookEntry {
 
     /// Hook name from `name` or `id` only — never exposes `run`.
     pub fn display_name(&self, index: usize) -> String {
-        for candidate in [self.name.as_deref(), self.id.as_deref()] {
-            if let Some(raw) = candidate {
-                let clean: String = raw.chars().filter(|c| !c.is_control()).collect();
-                let trimmed = clean.trim();
-                if !trimmed.is_empty() {
-                    return trimmed.to_owned();
-                }
-            }
-        }
-        format!("hook {}", index + 1)
+        [self.name.as_deref(), self.id.as_deref()]
+            .into_iter()
+            .flatten()
+            .map(|raw| raw.chars().filter(|c| !c.is_control()).collect::<String>())
+            .map(|clean| clean.trim().to_owned())
+            .find(|name| !name.is_empty())
+            .unwrap_or_else(|| format!("hook {}", index + 1))
     }
 
     pub fn log_label(&self, index: usize) -> String {

@@ -21,7 +21,7 @@ fi
 
 REPO_ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 CACHE_DIR="${VM_CACHE_DIR:-$HOME/.cache/more-devices/linux-seats}"
-LOG_DIR="${VM_LOG_DIR:-/home/rambo/logs/native-stack/more-devices/linux-seats}"
+LOG_DIR="${VM_LOG_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/rubylight-linux-seats-vm}"
 DISK="$CACHE_DIR/vm-disk.qcow2"
 SEED_ISO="$CACHE_DIR/seed.iso"
 SSH_KEY="${VM_SSH_KEY:-$CACHE_DIR/vm_id_ed25519}"

@@ -24,7 +24,7 @@ pub use inspect::{
     session_processes, shell_command, steam_command, stop_processes, usage,
 };
 pub(crate) use inspect::{belongs_to, environment, quoted, variable, words};
-pub(crate) use inspect::{pidfd, pids, stat, wait_fd};
+pub(crate) use inspect::{pidfd, pids, started_unix_secs, stat, wait_fd};
 pub use job::Group;
 pub use rubylight_linux_desktop::gamescope;
 pub use seat::*;

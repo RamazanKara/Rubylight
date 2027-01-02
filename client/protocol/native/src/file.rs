@@ -31,11 +31,17 @@ pub fn supported(verb: &str, target: &str) -> bool {
     let components: Vec<_> = path.split('/').collect();
     match (verb, components.as_slice()) {
         ("POST", ["api", "native", "v1", "stream", "timing", "transfer"])
-        | ("GET", ["appasset"] | ["api", "native", "v1", "files", "content"])
+        | (
+            "GET",
+            ["appasset"]
+            | ["api", "native", "v1", "files"]
+            | ["api", "native", "v1", "files", "content"],
+        )
         | ("POST", ["api", "native", "v1", "files"] | ["api", "v1", "clipboard", "blob"])
         | ("POST", ["actions", "clipboard"]) => true,
         ("GET", ["actions", "clipboard"]) => crate::routes::lookup(verb, target).is_none(),
-        ("GET" | "PUT", ["api", "native", "v1", "folders", key, "content"])
+        ("GET", ["api", "native", "v1", "folders", key, "entries"])
+        | ("GET" | "PUT", ["api", "native", "v1", "folders", key, "content"])
         | ("GET", ["api", "native", "v1", "dvr", "clips", key, "content"])
         | ("GET", ["api", "native", "v1", "hub", "covers", key])
         | ("GET", ["api", "v1", "clipboard", "blob", key])
@@ -283,18 +289,27 @@ mod tests {
             "/launch",
             "/api/native/v1/session/end",
             "/api/native/v1/folders/%2f/content",
+            "/api/native/v1/folders/%2f/entries",
+            "/api/native/v1/dvr",
+            "/api/native/v1/folders",
             "/api/v1/clipboard/blob/../x",
             "//appasset",
         ] {
-            for verb in ["GET", "POST", "PUT"] {
-                assert!(!supported(verb, target));
+            for verb in ["GET", "POST", "PUT", "DELETE"] {
+                assert!(!supported(verb, target), "{verb} {target}");
             }
         }
         assert!(supported(
             "PUT",
             "/api/native/v1/folders/d/content?path=a%2Fb"
         ));
-        assert!(!supported("GET", "/api/native/v1/files"));
+        assert!(supported("GET", "/api/native/v1/files"));
+        assert!(supported(
+            "GET",
+            "/api/native/v1/folders/d/entries?path=a%2Fb"
+        ));
+        assert!(!supported("DELETE", "/api/native/v1/files"));
+        assert!(!supported("POST", "/api/native/v1/folders/d/entries"));
     }
 
     #[tokio::test]

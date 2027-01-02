@@ -415,14 +415,20 @@ mod tests {
             "launch",
             "cancel",
             "api/native/v1/files",
+            "api/native/v1/folders/a/entries",
             "api/native/v1/folders/a/content",
             "api/v1/clipboard/blob",
-            "api/native/v1/dvr",
             "api/native/v1/dvr/clips/id/content",
             "api/native/v1/future",
         ] {
             assert!(limits("GET", path, 0).is_none());
         }
+        assert!(limits("GET", "api/native/v1/dvr", 0).is_some());
+        assert!(limits("GET", "api/native/v1/dvr/clips", 0).is_some());
+        assert!(limits("GET", "api/native/v1/folders", 0).is_some());
+        assert!(limits("POST", "api/native/v1/dvr/clip", 128).is_some());
+        assert!(limits("POST", "api/native/v1/dvr/record", 128).is_some());
+        assert!(limits("DELETE", "api/native/v1/dvr/clips/clip-1", 0).is_some());
         assert!(limits("POST", "api/native/v1/library/update", 256 << 10).is_some());
         assert!(limits("POST", "api/native/v1/library/update", (256 << 10) + 1).is_none());
     }

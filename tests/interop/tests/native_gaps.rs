@@ -450,3 +450,193 @@ async fn running_game_guests_changed_and_session_switch_match_moonlight_and_nati
     }
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn files_folders_and_clips_routes_match_https_over_native_route_and_file() -> Result<()> {
+    use axum::{
+        extract::Request as HttpRequest,
+        middleware::{Next, from_fn},
+    };
+    use nightjar_core::host_page;
+    use rubylight_native_api::dvr::RecordAction;
+    use std::sync::Mutex;
+
+    struct PageGuard;
+    impl Drop for PageGuard {
+        fn drop(&mut self) {
+            host_page::hide();
+        }
+    }
+
+    let https_hits = Arc::new(Mutex::new(Vec::<String>::new()));
+    let native_hits = Arc::new(Mutex::new(Vec::<String>::new()));
+    let observe = |hits: Arc<Mutex<Vec<String>>>| {
+        native_api::router().layer(from_fn(move |req: HttpRequest, next: Next| {
+            let hits = hits.clone();
+            async move {
+                hits.lock()
+                    .unwrap()
+                    .push(format!("{} {}", req.method(), req.uri().path()));
+                next.run(req).await
+            }
+        }))
+    };
+
+    let h = Harness::configured_with(10_000, 1, "", Some(observe(https_hits.clone()))).await?;
+    let transfer_dir = h.directory.join("transfer");
+    let shared_dir = h.directory.join("shared");
+    let clips_dir = h.directory.join("clips");
+    std::fs::create_dir_all(&transfer_dir)?;
+    std::fs::create_dir_all(shared_dir.join("sub"))?;
+    std::fs::create_dir_all(&clips_dir)?;
+    std::fs::write(transfer_dir.join("hello.txt"), b"hello native file")?;
+    std::fs::write(shared_dir.join("sub/note.txt"), b"shared note")?;
+    {
+        let mut cfg = h.h.config.write().unwrap();
+        cfg.values.insert("file_transfer".into(), "true".into());
+        cfg.values.insert(
+            "file_transfer_dir".into(),
+            transfer_dir.to_string_lossy().into_owned(),
+        );
+        cfg.values.insert(
+            "dvr_directory".into(),
+            clips_dir.to_string_lossy().into_owned(),
+        );
+        cfg.values.insert(
+            "shared_folders".into(),
+            serde_json::json!([{
+                "id": "docs",
+                "name": "Docs",
+                "path": shared_dir.to_string_lossy(),
+            }])
+            .to_string(),
+        );
+    }
+    let socket = loop {
+        let candidate = UdpSocket::bind("127.0.0.1:0")?;
+        if candidate.local_addr()?.port() <= u16::MAX - 5 {
+            break candidate;
+        }
+    };
+    let port = socket.local_addr()?.port();
+    let native_router = paired_https::router(h.h.clone(), observe(native_hits.clone()));
+    let listener = listen_play(
+        h.h.clone(),
+        socket,
+        native_router,
+        h.media.clone().expect("media pipeline"),
+    )?;
+    let client = device(&h, u32::MAX, &[])?;
+    paired(&h, |client| {
+        client.extra.insert("file_download".into(), true.into());
+        client.extra.insert("host_control".into(), true.into());
+        client.extra.insert(
+            "shared_folders".into(),
+            serde_json::json!({ "docs": "read" }),
+        );
+    });
+    let identity = Arc::new(client.identity().unwrap().clone());
+    let https_pc = HostClient::new("127.0.0.1", h.ports.http, identity.clone())?
+        .with_https_port(h.ports.https)
+        .with_server_certificate_pem(&h.h.identity.certificate)?;
+    let native_pc = HostClient::new("127.0.0.1", port + 5, identity)?
+        .with_https_port(h.ports.https)
+        .with_server_certificate_pem(&h.h.identity.certificate)?;
+
+    let info = https_pc.server_info(true)?;
+    let mut listing = https_pc.native_capabilities_with_files()?;
+    listing
+        .capabilities
+        .features
+        .push(rubylight_native_api::feature::NATIVE_CONNECTION.into());
+
+    // Classic HTTPS baseline.
+    let https_files = https_pc.list_files()?;
+    let https_folders = https_pc.shared_folders()?;
+    let https_entries = https_pc.folder_entries("docs", "sub")?;
+    let https_dvr = https_pc.dvr_status()?;
+    let https_clips = https_pc.dvr_clips(50, None)?;
+    let https_clip_err = format!("{:?}", https_pc.save_dvr_clip(Some(10)).unwrap_err());
+    let https_rec_err = format!(
+        "{:?}",
+        https_pc.dvr_record(RecordAction::Start).unwrap_err()
+    );
+    let https_del_err = format!(
+        "{:?}",
+        https_pc.delete_dvr_clip("missing-clip").unwrap_err()
+    );
+
+    // Open native host page so ROUTE and FILE transport handle all paired calls.
+    let _page_guard = PageGuard;
+    host_page::visible(&native_pc, &info.capabilities, Some(&listing), Mode::Native);
+    until("native host page connected", LOADED, || {
+        host_page::road() == Some("Native")
+    })
+    .await;
+    https_hits.lock().unwrap().clear();
+    native_hits.lock().unwrap().clear();
+
+    let native_pc = Arc::new(native_pc);
+    let pc = native_pc.clone();
+    let (
+        native_files,
+        native_folders,
+        native_entries,
+        native_dvr,
+        native_clips,
+        native_clip_err,
+        native_rec_err,
+        native_del_err,
+    ) = tokio::task::spawn_blocking(move || -> Result<_> {
+        Ok((
+            pc.list_files()?,
+            pc.shared_folders()?,
+            pc.folder_entries("docs", "sub")?,
+            pc.dvr_status()?,
+            pc.dvr_clips(50, None)?,
+            format!("{:?}", pc.save_dvr_clip(Some(10)).unwrap_err()),
+            format!("{:?}", pc.dvr_record(RecordAction::Start).unwrap_err()),
+            format!("{:?}", pc.delete_dvr_clip("missing-clip").unwrap_err()),
+        ))
+    })
+    .await??;
+
+    assert_eq!(native_files.folder, https_files.folder);
+    assert_eq!(native_files.max_file_bytes, https_files.max_file_bytes);
+    assert_eq!(native_files.files, https_files.files);
+    assert!(native_files.free_bytes > 0 && https_files.free_bytes > 0);
+    assert_eq!(native_folders, https_folders);
+    assert_eq!(native_entries, https_entries);
+    assert_eq!(native_dvr, https_dvr);
+    assert_eq!(native_clips, https_clips);
+    assert_eq!(native_clip_err, https_clip_err);
+    assert_eq!(native_rec_err, https_rec_err);
+    assert_eq!(native_del_err, https_del_err);
+
+    assert!(
+        https_hits.lock().unwrap().is_empty(),
+        "expected zero HTTPS fallbacks, saw {:?}",
+        *https_hits.lock().unwrap()
+    );
+    let seen = native_hits.lock().unwrap().clone();
+    for expected in [
+        "GET /api/native/v1/files",
+        "GET /api/native/v1/folders",
+        "GET /api/native/v1/folders/docs/entries",
+        "GET /api/native/v1/dvr",
+        "GET /api/native/v1/dvr/clips",
+        "POST /api/native/v1/dvr/clip",
+        "POST /api/native/v1/dvr/record",
+        "DELETE /api/native/v1/dvr/clips/missing-clip",
+    ] {
+        assert!(
+            seen.iter().any(|hit| hit == expected),
+            "missing native hit {expected:?} in {seen:?}"
+        );
+    }
+
+    host_page::hide();
+    listener.shutdown().await;
+    h.finish().await?;
+    Ok(())
+}

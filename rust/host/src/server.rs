@@ -1008,6 +1008,7 @@ async fn run_logged(
     // A launch still running its preparation commands stops too, at once: the undo commands of
     // those that finished run while the host shuts down, and it starts no game.
     h.stop_launch_for_shutdown();
+    h.hooks.shutdown(left(Duration::from_secs(2)));
     // A game moved to another device whose new stream came since the last tick stays with that
     // device: the move is settled while the stream still counts as arrived (telling
     // the clients below stops their sessions). A launch that holds

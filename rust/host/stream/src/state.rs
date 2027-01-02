@@ -329,6 +329,8 @@ pub struct Host {
     pub wake: crate::wake::Wake,
     /// The `webhooks` setting's deliveries and each hook's last status.
     pub webhooks: crate::webhooks::Webhooks,
+    /// Host lifecycle events ring, command hooks (`hooks.json`), and launch holds.
+    pub hooks: Arc<crate::hooks::Hooks>,
     /// Nucleus Co-op: its install, the co-op entries and the session it runs.
     pub nucleus: crate::nucleus::Registry,
     /// The NVIDIA component's download, removal and last failure.

@@ -33,6 +33,8 @@ pub const GAMES_UNCAPPED: &str = "games_uncapped";
 
 /// Rubylight's Gamescope package is older than Rubylight.
 pub const GAMESCOPE_OLDER: &str = "gamescope_older";
+/// A `hold: true` launch hook did not finish before its time limit.
+pub const HOOK_TIMED_OUT: &str = "hook_timed_out";
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Saved {

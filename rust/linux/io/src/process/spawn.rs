@@ -154,11 +154,22 @@ impl Process {
     }
 
     fn start(
+        command: Command,
+        directory: Option<&Path>,
+        extras: &BTreeMap<String, String>,
+        lifetime: Lifetime<'_>,
+        stdio: impl Fn() -> Stdio,
+    ) -> Result<(Self, Pipes)> {
+        Self::start_with_stdin(command, directory, extras, lifetime, stdio, false)
+    }
+
+    fn start_with_stdin(
         mut command: Command,
         directory: Option<&Path>,
         extras: &BTreeMap<String, String>,
         lifetime: Lifetime<'_>,
         stdio: impl Fn() -> Stdio,
+        stdin_piped: bool,
     ) -> Result<(Self, Pipes)> {
         let detached = matches!(lifetime, Lifetime::Detached);
         let headless = matches!(lifetime, Lifetime::Gamescope(..));
@@ -174,7 +185,10 @@ impl Process {
             }
             command.env(key, value);
         }
-        command.stdin(stdio()).stdout(stdio()).stderr(stdio());
+        command
+            .stdin(if stdin_piped { Stdio::piped() } else { stdio() })
+            .stdout(stdio())
+            .stderr(stdio());
         let mut job = match lifetime {
             Lifetime::Gamescope(job, layer) => {
                 if let Some(dir) = layer {
@@ -223,6 +237,15 @@ impl Process {
                 // The host's thread may run above normal priority; a game must not inherit it.
                 libc::setpriority(libc::PRIO_PROCESS, 0, 0);
                 crate::sched::restore_child_limit();
+                // Mark every inherited fd above stderr close-on-exec (CLOSE_RANGE_CLOEXEC = 1 << 2);
+                // ignore ENOSYS/EINVAL on older kernels. Async-signal-safe single syscall.
+                const CLOSE_RANGE_CLOEXEC: libc::c_uint = 1 << 2;
+                let _ = libc::syscall(
+                    libc::SYS_close_range,
+                    3 as libc::c_uint,
+                    libc::c_uint::MAX,
+                    CLOSE_RANGE_CLOEXEC,
+                );
                 Ok(())
             });
         }
@@ -357,6 +380,32 @@ impl Process {
         };
         line.arg("-c").arg(shell_command(command));
         Ok(Self::start(line, directory, extras, lifetime, Stdio::null)?.0)
+    }
+    /// Start a contained hook process (own session/process group, stdin piped,
+    /// stdout/stderr discarded, close-on-exec on extra descriptors, no shell).
+    pub fn spawn_hook(
+        program: &Path,
+        args: &[OsString],
+        directory: Option<&Path>,
+        extras: &BTreeMap<String, String>,
+    ) -> Result<PipedChild> {
+        Target::User { elevated: false }.allowed()?;
+        let mut command = Command::new(program);
+        command.args(args);
+        let (process, (input, _, _)) = Self::start_with_stdin(
+            command,
+            directory,
+            extras,
+            Lifetime::Owned,
+            Stdio::null,
+            true,
+        )?;
+        Ok(PipedChild {
+            process,
+            stdin: input.map(|p| std::fs::File::from(OwnedFd::from(p))),
+            stdout: None,
+            stderr: None,
+        })
     }
     /// Start `program` with its standard input, output and error on pipes.
     pub fn spawn_piped(program: &Path, args: &[OsString], target: Target) -> Result<PipedChild> {

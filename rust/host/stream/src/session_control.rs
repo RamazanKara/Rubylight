@@ -905,6 +905,7 @@ impl Host {
     /// A launch that takes the lock later is stopped as it starts (`launch_started`).
     pub fn stop_launch_for_shutdown(&self) {
         self.stop_isolated_start(&|_| true);
+        self.hooks.cancel_holds_for(&|_| true);
         if let Some(cancel) = self.launch_cancellation()
             && let Err(error) = cancel.cancel()
         {
@@ -931,6 +932,7 @@ impl Host {
         }
         let started = std::time::Instant::now();
         // Scoped requests dispatch their isolated launch directly by UUID.
+        self.hooks.cancel_holds_for(&device_may);
         let game = target.is_none() && self.stop_isolated_start(&device_may);
         let mut stopped = false;
         loop {

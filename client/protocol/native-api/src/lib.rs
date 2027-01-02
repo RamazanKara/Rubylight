@@ -55,6 +55,8 @@ pub const SERVERINFO_FIELD: &str = "NativeApiVersion";
 pub mod feature {
     /// Native Play over QUIC on the host’s HTTPS port number (UDP).
     pub const NATIVE_CONNECTION: &str = "connection.native.v1";
+    /// Native Play LAUNCH accepts `resume: true` without a `GameTarget`.
+    pub const NATIVE_RESUME: &str = "connection.native.resume.v1";
     pub const LIBRARY: &str = "library";
     /// [`crate::library::Game::update`] is filled in where a store's files say it, and
     /// `POST /library/update` asks the store to update a game without starting a stream.

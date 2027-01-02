@@ -16,6 +16,9 @@ pub struct Launch {
     pub app_id: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_uuid: Option<String>,
+    /// Resume the running game without naming a `GameTarget`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resume: bool,
     /// A deliberate join of this generation. An automatic return uses RESUME.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub running: Option<GameTarget>,

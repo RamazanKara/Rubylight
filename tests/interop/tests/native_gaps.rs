@@ -37,6 +37,7 @@ fn bind_native_play(h: &Harness) -> Result<(Listener, HostClient)> {
         router,
         h.media.clone().expect("media pipeline"),
     )?;
+    h.h.record_native_play_bind(port);
     let client = device(h, u32::MAX, &[])?;
     let identity = Arc::new(client.identity().unwrap().clone());
     // Native Play dials `base - 5` on `peer.host`.
@@ -864,6 +865,243 @@ async fn reference_frame_invalidation_negotiation_matches_moonlight_and_native()
             }
             h.finish().await?;
         }
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resume_without_game_target_matches_moonlight_and_native() -> Result<()> {
+    for native in [false, true] {
+        let h = Harness::configured_with(10_000, 1, "", Some(native_api::router())).await?;
+        let game = butterpollo_session::state::App {
+            name: "ResumeGapGame".into(),
+            ..butterpollo_session::state::App::desktop()
+        };
+        h.h.apps.write().unwrap().push(game.clone());
+        let (listener, https_pc, native_pc) = if native {
+            let (listener, native_pc) = bind_native_play(&h)?;
+            let https_pc = HostClient::new(
+                "127.0.0.1",
+                h.ports.http,
+                Arc::new(native_pc.identity().unwrap().clone()),
+            )?
+            .with_https_port(h.ports.https)
+            .with_server_certificate_pem(&h.h.identity.certificate)?;
+            (
+                Some(listener),
+                Arc::new(https_pc),
+                Some(Arc::new(native_pc)),
+            )
+        } else {
+            (None, Arc::new(device(&h, u32::MAX, &[])?), None)
+        };
+        let info = https_pc.server_info(true)?;
+        // Strip GameQuitTarget so the client sees a running non-desktop game without a GameTarget.
+        let targetless_caps = nightjar_policy::http::HostCapabilities::from_server_info_xml(
+            &format!(
+                "<root><PairStatus>1</PairStatus><NativeApiVersion>1</NativeApiVersion><currentgame>{}</currentgame><GameIsDesktop>0</GameIsDesktop></root>",
+                game.id()
+            ),
+        )?;
+        assert!(!targetless_caps.runs_desktop());
+        assert!(targetless_caps.quit_target().is_none());
+
+        let req = LaunchRequest {
+            app_id: game.id() as i32,
+            width: 640,
+            height: 480,
+            fps: 60,
+            ri_key: KEY,
+            ri_key_id: KEY_ID,
+            ..Default::default()
+        };
+
+        // 1) Nothing running: both classic /resume and native LAUNCH{resume:true} refuse with NOTHING_TO_RESUME.
+        *h.h.current_app.lock().unwrap() = None;
+        if native {
+            let listing = https_pc.native_capabilities_with_files()?;
+            assert!(listing.has_feature(rubylight_native_api::feature::NATIVE_RESUME));
+            // Older host (without NATIVE_RESUME) must keep the classic Moonlight path.
+            let mut older = listing.clone();
+            older
+                .capabilities
+                .features
+                .retain(|f| f != rubylight_native_api::feature::NATIVE_RESUME);
+            let mut fell_back = false;
+            let _ = launch_stream(
+                native_pc.as_ref().unwrap(),
+                &req,
+                &targetless_caps,
+                Some(&older),
+                Offer {
+                    mode: Mode::Automatic,
+                    resume: true,
+                    formats: VIDEO_FORMAT_H264,
+                    server_formats: info.server_codec_mode_support,
+                    bitrate_kbps: 10_000,
+                    ..Default::default()
+                },
+                || {
+                    fell_back = true;
+                    Ok(None)
+                },
+            )?;
+            assert!(
+                fell_back,
+                "older host without NATIVE_RESUME must keep Moonlight"
+            );
+
+            let err = {
+                let pc = native_pc.as_ref().unwrap().clone();
+                let req = req.clone();
+                let caps = targetless_caps.clone();
+                let listing = listing.clone();
+                tokio::task::spawn_blocking(move || {
+                    launch_stream(
+                        &pc,
+                        &req,
+                        &caps,
+                        Some(&listing),
+                        Offer {
+                            mode: Mode::Native,
+                            resume: true,
+                            formats: VIDEO_FORMAT_H264,
+                            server_formats: info.server_codec_mode_support,
+                            bitrate_kbps: 10_000,
+                            ..Default::default()
+                        },
+                        || panic!("native resume must not fall back"),
+                    )
+                })
+                .await?
+                .unwrap_err()
+            };
+            assert!(
+                err.to_string()
+                    .contains(butterpollo_stream::launch::NOTHING_TO_RESUME),
+                "unexpected native idle refusal: {err}"
+            );
+        } else {
+            let err = {
+                let pc = https_pc.clone();
+                let req = req.clone();
+                let info = info.clone();
+                tokio::task::spawn_blocking(move || pc.resume(&req, &info))
+                    .await?
+                    .unwrap_err()
+            };
+            assert!(
+                err.to_string()
+                    .contains(butterpollo_stream::launch::NOTHING_TO_RESUME),
+                "unexpected classic idle refusal: {err}"
+            );
+        }
+
+        // 2) Running game present: both classic /resume and native LAUNCH{resume:true} rejoin the same generation and stream video.
+        let owner =
+            h.h.paired
+                .read()
+                .unwrap()
+                .clients
+                .last()
+                .expect("paired device")
+                .uuid
+                .clone();
+        let mut running =
+            butterpollo_stream::process::RunningApp::with_environment(&game, Default::default())?;
+        running.owner = owner;
+        let generation = running.generation.clone();
+        *h.h.current_app.lock().unwrap() = Some(running);
+
+        let launched = if native {
+            let listing = https_pc.native_capabilities_with_files()?;
+            let pc = native_pc.unwrap();
+            let req = req.clone();
+            let caps = targetless_caps.clone();
+            tokio::task::spawn_blocking(move || {
+                launch_stream(
+                    &pc,
+                    &req,
+                    &caps,
+                    Some(&listing),
+                    Offer {
+                        mode: Mode::Native,
+                        resume: true,
+                        formats: VIDEO_FORMAT_H264,
+                        server_formats: info.server_codec_mode_support,
+                        bitrate_kbps: 10_000,
+                        ..Default::default()
+                    },
+                    || panic!("native resume must not fall back"),
+                )
+            })
+            .await??
+            .expect("native resume ticket")
+        } else {
+            let pc = https_pc.clone();
+            let req = req.clone();
+            let info = info.clone();
+            tokio::task::spawn_blocking(move || pc.resume(&req, &info))
+                .await??
+                .expect("classic resume ticket")
+        };
+
+        let recorder = Recorder::default();
+        let mut iv = [0; 16];
+        iv[..4].copy_from_slice(&KEY_ID.to_be_bytes());
+        let config = SessionConfig {
+            stream: StreamConfig {
+                width: 640,
+                height: 480,
+                fps: 60,
+                packet_size: 1024,
+                remote_input_aes_key: KEY,
+                remote_input_aes_iv: iv,
+                supported_video_formats: VIDEO_FORMAT_H264,
+                ..Default::default()
+            },
+            location: Location::Auto,
+            ..Default::default()
+        };
+        let host_info = HostInfo {
+            address: "127.0.0.1".into(),
+            app_version: info.game_stream().app_version.clone().expect("appversion"),
+            rtsp_session_url: launched.ticket.rtsp_session_url().map(str::to_owned),
+            server_codec_mode_support: info.server_codec_mode_support,
+        };
+        let rec = recorder.clone();
+        let stream = tokio::task::spawn_blocking(move || {
+            Stream::start(
+                &host_info,
+                config,
+                Box::new(rec.clone()),
+                Box::new(rec.clone()),
+                Arc::new(rec),
+                &Interrupt::default(),
+            )
+        })
+        .await?
+        .map_err(|e| anyhow::anyhow!("stream did not start (native={native}): {e:?}"))?;
+        until("resumed video at Nightjar's decoder", LOADED, || {
+            recorder.frames() > 2
+        })
+        .await;
+        assert_eq!(
+            h.h.current_app.lock().unwrap().as_ref().unwrap().generation,
+            generation,
+            "native={native} must keep the running game generation"
+        );
+        assert_eq!(
+            launched.game_target.as_ref().map(|g| g.app_id),
+            Some(game.id()),
+            "native={native} must report the resumed game target"
+        );
+
+        stream.stop();
+        if let Some(listener) = listener {
+            listener.shutdown().await;
+        }
+        h.finish().await?;
     }
     Ok(())
 }

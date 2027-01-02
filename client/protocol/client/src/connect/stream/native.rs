@@ -52,7 +52,12 @@ const RESUME: Unsupported = Unsupported {
     reason: "The PC did not identify which game to continue on the native connection.",
 };
 
-fn needs_classic(req: &LaunchRequest, caps: &HostCapabilities, o: Offer) -> Option<Unsupported> {
+fn needs_classic(
+    req: &LaunchRequest,
+    caps: &HostCapabilities,
+    listing: Option<&NativeCapabilities>,
+    o: Offer,
+) -> Option<Unsupported> {
     if !req.mic_only && (req.role != AppRole::Stream || req.small_stream_input_only)
         || req.speakers_only
     {
@@ -79,7 +84,11 @@ fn needs_classic(req: &LaunchRequest, caps: &HostCapabilities, o: Offer) -> Opti
     {
         return Some(DISPLAY);
     }
-    if o.resume && !caps.runs_desktop() && caps.quit_target().is_none() {
+    if o.resume
+        && !caps.runs_desktop()
+        && caps.quit_target().is_none()
+        && !listing.is_some_and(|l| l.has_feature(rubylight_native_api::feature::NATIVE_RESUME))
+    {
         return Some(RESUME);
     }
     None
@@ -222,14 +231,17 @@ fn build(req: &LaunchRequest, caps: &HostCapabilities, o: Offer) -> Option<Launc
         ..Default::default()
     };
     let ask = req.asks(caps);
+    let running = if o.resume && !caps.runs_desktop() {
+        caps.quit_target()
+    } else {
+        None
+    };
+    let resume = o.resume && !caps.runs_desktop() && running.is_none();
     Some(Launch {
         app_id: u32::try_from(req.app_id).unwrap_or_default(),
         app_uuid: (!req.app_uuid.is_empty()).then(|| req.app_uuid.clone()),
-        running: if o.resume && !caps.runs_desktop() {
-            Some(caps.quit_target()?)
-        } else {
-            None
-        },
+        resume,
+        running,
         plan: Plan {
             pictures: vec![p],
             sounds: vec![sound],
@@ -330,7 +342,7 @@ pub(super) fn launch(
         }
         return classic();
     }
-    if let Some(feature) = needs_classic(req, caps, o)
+    if let Some(feature) = needs_classic(req, caps, listing, o)
         .or_else(|| pc.page_peer().is_some_and(|p| p.second).then_some(SCREENS))
     {
         if o.mode == Mode::Native || o.recover_native {

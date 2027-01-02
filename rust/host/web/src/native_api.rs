@@ -689,7 +689,9 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
         .chain(
             h.native_play_port()
                 .is_some()
-                .then_some(feature::NATIVE_CONNECTION),
+                .then_some([feature::NATIVE_CONNECTION, feature::NATIVE_RESUME])
+                .into_iter()
+                .flatten(),
         )
         .chain(extension_features)
         // A Mac's sound is stereo to begin with; the rest isn't there yet.

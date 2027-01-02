@@ -814,3 +814,67 @@ async fn native_stream_failed_start_gives_back_the_claim_without_ending_unstarte
     );
     listener.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn launch_resume_without_game_target_rejoins_running_game_and_refuses_when_idle() {
+    let f = Fixture::new();
+    let client = f.client(u32::MAX);
+    f.host
+        .set_reconnect_fixture(Arc::new(reconnect_harness::Fixture::default()));
+    let game = App {
+        name: "TargetlessResumeGame".into(),
+        ..App::desktop()
+    };
+    *f.host.apps.write().unwrap() = vec![game.clone()];
+    let listener = listen_on(
+        f.host.clone(),
+        socket(),
+        Arc::new(()),
+        axum::Router::new(),
+        false,
+        Some(Media::loopback().unwrap()),
+    )
+    .unwrap();
+    let address = listener.endpoint.local_addr().unwrap();
+
+    // Nothing running yet: resume without GameTarget refuses with NOTHING_TO_RESUME.
+    let mut peer = Peer::new(&f, address).await;
+    let mut resume_req = launch(game.id());
+    resume_req.resume = true;
+    resume_req.running = None;
+    let refused = peer.call(method::LAUNCH, 1, resume_req.clone()).await;
+    assert_ne!(refused.status, 200);
+    let body: Refusal = serde_json::from_slice(&refused.json).unwrap();
+    assert!(
+        body.message
+            .contains(butterpollo_stream::launch::NOTHING_TO_RESUME),
+        "unexpected refusal: {body:?}"
+    );
+
+    // Start the game so it is running on the host, then resume without GameTarget.
+    let mut running = RunningApp::with_environment(&game, Default::default()).unwrap();
+    running.owner = client.uuid.clone();
+    let generation = running.generation.clone();
+    *f.host.current_app.lock().unwrap() = Some(running);
+
+    let answer = peer.change(method::LAUNCH, 2, resume_req).await;
+    peer.ready(answer.tracks.pictures[0].track.epoch, true, false)
+        .await;
+    assert_eq!(
+        f.host
+            .current_app
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .generation,
+        generation,
+        "target-less resume must keep the running game generation"
+    );
+    assert_eq!(answer.game.as_ref().map(|g| g.app_id), Some(game.id()));
+    assert_eq!(
+        peer.call(method::END, 3, answer.attachment).await.status,
+        200
+    );
+    listener.shutdown().await;
+}

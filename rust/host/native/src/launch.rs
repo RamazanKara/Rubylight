@@ -187,7 +187,7 @@ fn play(
 ) -> Result<Answer, Failure> {
     let service = &device.service;
     let (request, settings) = plan::prepare(&link.hello, &launch)?;
-    let resume = launch.running.is_some();
+    let resume = launch.resume || launch.running.is_some();
     let audio = tokio::runtime::Handle::current().block_on(negotiate::probe_play_audio(
         &service.h,
         &request,
@@ -297,6 +297,10 @@ impl DeviceProtocol for Native<'_> {
         ensure!(
             launch.options.guest.is_none() && launch.background != Some(true),
             LaunchRefusal::Invalid("This stream needs a separate desktop or guest connection.")
+        );
+        ensure!(
+            launch.role != butterpollo_session::session::Role::RemoteMonitor,
+            LaunchRefusal::Invalid("This stream needs a remote monitor connection.")
         );
         Ok(())
     }

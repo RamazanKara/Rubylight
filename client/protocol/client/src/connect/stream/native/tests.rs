@@ -144,7 +144,10 @@ fn a_missing_offer_or_a_second_screen_cannot_start_native() {
         other_screen: Some((720, 480)),
         ..Default::default()
     };
-    assert_eq!(needs_classic(&req, &caps, Offer::default()), Some(SCREENS));
+    assert_eq!(
+        needs_classic(&req, &caps, Some(&listing), Offer::default()),
+        Some(SCREENS)
+    );
 }
 
 #[test]
@@ -213,9 +216,10 @@ fn existing_desktop_reuses_its_app_id_and_dpi_is_windows_scale() {
         bitrate_kbps: 12000,
         ..Default::default()
     };
-    assert_eq!(needs_classic(&req, &caps, offer), None);
+    assert_eq!(needs_classic(&req, &caps, None, offer), None);
     let play = build(&req, &caps, offer).unwrap();
     assert_eq!(play.app_id, 7);
+    assert!(!play.resume);
     assert!(play.running.is_none());
     assert!(matches!(
         play.plan.pictures[0].source,
@@ -357,7 +361,7 @@ fn native_input_microphone_only_does_not_require_a_decoder_or_an_app() {
         ..Default::default()
     };
     let offer = Offer::default();
-    assert_eq!(needs_classic(&req, &caps, offer), None);
+    assert_eq!(needs_classic(&req, &caps, None, offer), None);
     let voice = build(&req, &caps, offer).unwrap();
     assert!(
         voice.plan.microphone && voice.plan.pictures.is_empty() && voice.plan.sounds.is_empty()
@@ -367,6 +371,7 @@ fn native_input_microphone_only_does_not_require_a_decoder_or_an_app() {
         needs_classic(
             &req,
             &caps,
+            None,
             Offer {
                 guest: true,
                 ..offer
@@ -496,4 +501,51 @@ fn invalidation_follows_decoder_video_capabilities_and_skips_pyrowave() {
         ..Default::default()
     };
     assert!(!build(&req, &caps, pyrowave).unwrap().plan.pictures[0].invalidation);
+}
+
+#[test]
+fn resume_without_game_target_needs_both_sides_and_falls_back_on_older_host() {
+    let (caps, mut listing, pc) = paired_listing();
+    let req = LaunchRequest {
+        app_id: 9,
+        ..Default::default()
+    };
+    let offer = Offer {
+        resume: true,
+        formats: VIDEO_FORMAT_H264,
+        server_formats: SCM_H264,
+        bitrate_kbps: 10_000,
+        ..Default::default()
+    };
+    // Older host listing (connection.native.v1 only) keeps the classic Moonlight road.
+    assert_eq!(
+        needs_classic(&req, &caps, Some(&listing), offer),
+        Some(RESUME)
+    );
+    super::launch(&pc, &req, &caps, Some(&listing), offer, classic)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        fallback_notice(Some(classic_road(&req.ri_key))),
+        Some(RESUME.road)
+    );
+
+    // Host advertising connection.native.resume.v1 lets native Play resume without GameTarget.
+    listing
+        .capabilities
+        .features
+        .push(rubylight_native_api::feature::NATIVE_RESUME.into());
+    assert_eq!(needs_classic(&req, &caps, Some(&listing), offer), None);
+    let built = build(&req, &caps, offer).unwrap();
+    assert!(built.resume);
+    assert!(built.running.is_none());
+
+    // When GameTarget IS present, native Play still sends `running: Some(target)` with `resume: false`.
+    let with_target = HostCapabilities::from_server_info_xml(
+        "<root><PairStatus>1</PairStatus><currentgame>9</currentgame><GameQuitTarget>9.321cc676-7410-4bdf-bd40-ad077d399d19.1</GameQuitTarget></root>",
+    )
+    .unwrap();
+    let targeted = build(&req, &with_target, offer).unwrap();
+    assert!(!targeted.resume);
+    assert!(targeted.running.is_some());
 }

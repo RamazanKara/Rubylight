@@ -699,3 +699,206 @@ fn a_stream_that_lost_something_says_goodbye_once_the_reason_is_known() {
     session.stop();
     assert!(!session.awaits_reason());
 }
+
+#[test]
+fn record_video_frame_sent_matches_legacy_gamestream_sequence() {
+    use butterpollo_media_policy::{
+        host_timing::HostTimingRequest,
+        performance::{Stamps, Timing},
+        timing_record,
+    };
+    use std::time::Duration;
+
+    let setup = || {
+        let session = Session::new(launch("golden", Role::Stream), Negotiated::default());
+        let (sink, rows) = timing_record::channel(16);
+        *session.timing_record.write().unwrap() = Some(Arc::new(sink));
+        session.host_timings.on_request(
+            &HostTimingRequest {
+                enabled: true,
+                ..Default::default()
+            }
+            .encode(),
+        );
+        (session, rows)
+    };
+    let (legacy, legacy_rows) = setup();
+    let (shared, shared_rows) = setup();
+
+    let epoch = Instant::now();
+    let make_stamps = |base_us: u64| {
+        let at = |delta_us: u64| epoch + Duration::from_micros(base_us + delta_us);
+        Stamps {
+            presented: at(0),
+            detected: at(50),
+            acquired: at(150),
+            published: at(200),
+            claimed: at(250),
+            submitted: at(450),
+            ready: at(450),
+            encoded: at(2_450),
+            packetized: at(2_550),
+            prepared: at(2_650),
+            first_sent: at(2_700),
+            last_sent: at(2_900),
+            streamed: None,
+        }
+    };
+
+    let period = Duration::from_micros(16_667);
+    let frames = [
+        // 1: Normal stamped frame.
+        (
+            1u32,
+            9_000u32,
+            epoch + Duration::from_micros(3_000),
+            Timing {
+                period,
+                encode: 2_000,
+                host: 2_650,
+                age: 250,
+                sent: 2_650,
+            },
+            24_000u64,
+            Some(make_stamps(100)),
+            2_300u64,
+            false,
+        ),
+        // 2: Abandoned frame (even if stamps are passed, only given_up_bytes is recorded).
+        (
+            2,
+            10_500,
+            epoch + Duration::from_micros(19_667),
+            Timing {
+                period,
+                encode: 2_100,
+                host: 2_800,
+                age: 300,
+                sent: 2_500,
+            },
+            9_500,
+            Some(make_stamps(16_767)),
+            2_400,
+            true,
+        ),
+        // 3: Sent frame without stamps (absorbs frame 2's given_up_bytes into timing/history).
+        (
+            3,
+            12_000,
+            epoch + Duration::from_micros(36_334),
+            Timing {
+                period,
+                encode: 1_900,
+                host: 2_400,
+                age: 200,
+                sent: 2_200,
+            },
+            18_500,
+            None,
+            0,
+            false,
+        ),
+        // 4: Abandoned frame without stamps.
+        (
+            4,
+            13_500,
+            epoch + Duration::from_micros(53_001),
+            Timing {
+                period,
+                encode: 2_200,
+                host: 2_900,
+                age: 350,
+                sent: 2_550,
+            },
+            4_200,
+            None,
+            0,
+            true,
+        ),
+        // 5: Normal stamped frame past 1s to roll the history second and fold frame 4's bytes.
+        (
+            5,
+            108_000,
+            epoch + Duration::from_micros(1_103_000),
+            Timing {
+                period,
+                encode: 2_500,
+                host: 3_300,
+                age: 400,
+                sent: 2_900,
+            },
+            31_000,
+            Some(make_stamps(1_100_100)),
+            3_100,
+            false,
+        ),
+    ];
+
+    for (wire_frame, rtp_ts, sent_at, timing, sent_bytes, stamps, moonlight_host_us, abandoned) in
+        frames
+    {
+        // Pre-d8bf38d112 inline GameStream sequence (whole.rs / sliced.rs / transport.rs).
+        {
+            let mut performance = legacy.stats.performance.lock().unwrap();
+            if abandoned {
+                performance.record_given_up(sent_bytes);
+            } else {
+                performance.record_timing(sent_at, timing, sent_bytes);
+            }
+            if !abandoned
+                && let Some(stamps) = stamps.as_ref()
+            {
+                performance.record_stages(stamps, moonlight_host_us);
+            }
+        }
+        if !abandoned
+            && let Some(stamps) = stamps.as_ref()
+        {
+            legacy.record_sent(wire_frame, rtp_ts, stamps, epoch);
+        }
+
+        // Shared path introduced by d8bf38d112.
+        shared.record_video_frame_sent(
+            wire_frame,
+            rtp_ts,
+            sent_at,
+            timing,
+            sent_bytes,
+            stamps.as_ref(),
+            moonlight_host_us,
+            epoch,
+            abandoned,
+        );
+    }
+
+    let now = epoch + Duration::from_millis(1_110);
+    let legacy_snap = legacy.stats.performance.lock().unwrap().snapshot(now);
+    let shared_snap = shared.stats.performance.lock().unwrap().snapshot(now);
+    assert_eq!(shared_snap, legacy_snap);
+    assert_eq!(shared_snap["sample_frames"], 3);
+    assert_eq!(shared_snap["stages"]["frames"], 2);
+    assert!(
+        shared_snap["bitrate_mbps"].as_f64().unwrap() > 0.0,
+        "sent and given-up bytes must feed bitrate_mbps"
+    );
+    assert!(
+        !shared_snap["history"].as_array().unwrap().is_empty(),
+        "second boundary must roll a history bucket"
+    );
+
+    let legacy_report = legacy.host_timings.take_report();
+    let shared_report = shared.host_timings.take_report();
+    assert!(legacy_report.is_some());
+    assert_eq!(shared_report, legacy_report);
+
+    let drain = |rx: std::sync::mpsc::Receiver<timing_record::Row>| {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .map(|r| (r.wire_frame, r.rtp_us, r.points))
+            .collect::<Vec<_>>()
+    };
+    let legacy_records = drain(legacy_rows);
+    let shared_records = drain(shared_rows);
+    assert_eq!(shared_records.len(), 2);
+    assert_eq!(shared_records, legacy_records);
+    assert_eq!(shared.info()["stutter"], legacy.info()["stutter"]);
+}

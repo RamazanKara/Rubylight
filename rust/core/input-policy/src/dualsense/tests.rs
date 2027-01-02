@@ -1846,3 +1846,105 @@ fn actuator_quiet_release_pulses_stay_separate_and_above_motor_floor() {
         "DeckPulse 42 ms hold merges 40 ms pauses"
     );
 }
+
+fn simulate_texture(total_ms: u64, hz: f32, amp_at: impl Fn(u64) -> f32) -> Vec<(u64, [u16; 2])> {
+    let start = Instant::now();
+    let mut pad = DualSense::new(0, 0);
+    let mut events = vec![];
+    for ms in 0..total_ms {
+        let at = start + Duration::from_millis(ms);
+        let packet = actuator_packet(ms as usize, hz, amp_at(ms) * 32_767., [1, 1]);
+        pad.fallback.push(&packet, at);
+        if ms % 4 == 3 {
+            for (kind, data) in pad.feedback_at(at, true, true) {
+                assert_eq!(kind, 0x010b);
+                events.push((ms, motors_from(&data)));
+            }
+        }
+    }
+    events
+}
+
+fn max_level_in(events: &[(u64, [u16; 2])], t0: u64, t1: u64) -> u16 {
+    let mut current = 0;
+    let mut peak = 0;
+    for &(t, m) in events {
+        let val = m[0].max(m[1]);
+        if t < t0 {
+            current = val;
+        } else if t < t1 {
+            peak = peak.max(val);
+        }
+    }
+    peak.max(current)
+}
+
+#[test]
+fn actuator_faint_textures_drop_after_lift_and_strikes_on_top_lift_again() {
+    // (hz, amp, wobble, beta2_level, max_msgs)
+    let textures = [
+        (60., 0.06, 0.0, 0x1000, 3),
+        (200., 0.06, 0.0, 0x0000, 0),
+        (60., 0.10, 0.0, 0x1000, 3),
+        (200., 0.10, 0.0, 0x1000, 3),
+        (60., 0.06, 0.02, 0x1000, 18),
+        (200., 0.06, 0.02, 0x1000, 7),
+        (60., 0.10, 0.02, 0x2000, 20),
+        (200., 0.10, 0.02, 0x1000, 8),
+    ];
+    for (hz, amp, wobble, want_level, max_msgs) in textures {
+        let events = simulate_texture(3200, hz, |ms| {
+            if ms >= 3000 {
+                0.
+            } else {
+                amp + wobble * (ms as f32 * std::f32::consts::TAU / 1000.).sin()
+            }
+        });
+        let after_lift = max_level_in(&events, 500, 2900);
+        assert_eq!(
+            after_lift, want_level,
+            "texture ({hz}Hz, amp={amp}, wobble={wobble}): got {after_lift:#x}, want {want_level:#x}"
+        );
+        assert!(
+            events.len() <= max_msgs,
+            "texture ({hz}Hz, amp={amp}, wobble={wobble}): sent {} msgs (max {max_msgs})",
+            events.len()
+        );
+        if want_level != 0 {
+            assert_eq!(events.last().map(|&(_, m)| m), Some([0, 0]));
+        }
+    }
+
+    // 0.11 strikes on top of a running 0.06 texture (additive 0.17 and replacing 0.11)
+    // lift back to 0x4000 for each strike, then fall back to the texture level between them.
+    for (hz, strike_amp, gap_want) in [
+        (60., 0.17, 0x1000),
+        (200., 0.17, 0x0000),
+        (60., 0.11, 0x1000),
+    ] {
+        let events = simulate_texture(2600, hz, |ms| {
+            if ms >= 2400 {
+                0.
+            } else if (200..280).contains(&(ms % 400)) {
+                strike_amp
+            } else {
+                0.06
+            }
+        });
+        for cycle in 0..6u64 {
+            let peak = max_level_in(&events, cycle * 400 + 205, cycle * 400 + 275);
+            assert!(
+                peak >= 0x4000,
+                "strike {cycle} ({hz}Hz, amp={strike_amp}) was not lifted: {peak:#x}"
+            );
+            if cycle < 5 {
+                let gap = max_level_in(&events, cycle * 400 + 320, cycle * 400 + 395);
+                assert_eq!(
+                    gap, gap_want,
+                    "gap {cycle} ({hz}Hz, amp={strike_amp}) stayed at {gap:#x}, want {gap_want:#x}"
+                );
+            }
+        }
+        assert_eq!(events.last().map(|&(_, m)| m), Some([0, 0]));
+    }
+}

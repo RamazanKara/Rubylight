@@ -61,9 +61,9 @@ fn progress_waiting_uses_transfer_cancel_clock_without_flickering() {
     progress.set(64, 1024);
     assert_eq!(progress.get(), (64, 1024));
     assert!(!progress.waiting());
-    cancel.waiting(Some(std::time::Instant::now()));
+    *cancel.wait_state().lock().unwrap() = Some(std::time::Instant::now());
     assert!(progress.waiting());
-    cancel.waiting(None);
+    *cancel.wait_state().lock().unwrap() = None;
     assert!(!progress.waiting());
 }
 

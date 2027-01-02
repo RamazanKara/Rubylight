@@ -571,7 +571,8 @@ async fn bulk_non_play_address_change_closes_with_again_and_revocation_with_revo
         relay_tasks.push(tokio::spawn(async move {
             let mut buf = vec![0u8; 65536];
             while let Ok(n) = rx.recv(&mut buf).await {
-                if let Some(target) = *peer.lock().unwrap() {
+                let target = *peer.lock().unwrap();
+                if let Some(target) = target {
                     let _ = tx.send_to(&buf[..n], target).await;
                 }
             }
@@ -647,8 +648,7 @@ async fn bulk_non_play_address_change_closes_with_again_and_revocation_with_revo
         file2.response().await.unwrap(),
         Response::Credit(_)
     ));
-    f.host.paired.write().unwrap().clients[0].perm &=
-        !butterpollo_stream::device_access::FILE_TRANSFER;
+    f.host.paired.write().unwrap().clients[0].perm &= !butterpollo_session::native::FILE_UPLOAD;
     let err = timeout(Duration::from_secs(3), file2.response())
         .await
         .expect("revocation must end the transfer")

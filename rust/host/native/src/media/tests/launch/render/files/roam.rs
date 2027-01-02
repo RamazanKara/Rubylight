@@ -1551,7 +1551,7 @@ async fn bulk_play_child_requires_proven_ip_on_attach_and_during_transfer() {
     .unwrap();
     assert!(
         bad_child
-            .bind_bulk(&peer.conn, peer.greeting.run)
+            .bind_bulk(&peer.conn, host.service.run)
             .await
             .is_err(),
         "Play bulk child from unproven IP must be rejected even when parent QUIC peer drifted"
@@ -1570,7 +1570,7 @@ async fn bulk_play_child_requires_proven_ip_on_attach_and_during_transfer() {
     )
     .unwrap();
     let _urgent = child_conn
-        .bind_bulk(&peer.conn, peer.greeting.run)
+        .bind_bulk(&peer.conn, host.service.run)
         .await
         .unwrap();
     let mut file = child_conn

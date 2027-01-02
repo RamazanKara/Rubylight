@@ -344,7 +344,7 @@ async fn bulk_tightest_player_also_slows_a_different_device() {
     let b = Peer::new(&f, addr).await;
     let hub = host.service.hub.as_ref().unwrap();
     let link = |peer: &Peer| {
-        hub.routes.lock().unwrap().peers[&peer._endpoint.local_addr().unwrap()]
+        hub.routes.read().unwrap().peers[&peer._endpoint.local_addr().unwrap()]
             .upgrade()
             .unwrap()
     };
@@ -388,7 +388,7 @@ async fn bulk_tightest_player_also_slows_a_different_device() {
     // file overhead and retransmissions cannot inflate the media rate.
     assert!(
         !hub.routes
-            .lock()
+            .read()
             .unwrap()
             .peers
             .contains_key(&separate.local_addr().unwrap())

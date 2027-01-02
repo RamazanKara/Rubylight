@@ -31,7 +31,7 @@ enum Direction {
 impl Direction {
     fn target_us(self) -> u64 {
         match self {
-            Self::Upload => 1_000,
+            Self::Upload => FLIGHT_US,
             Self::Download => 2_000,
         }
     }
@@ -248,7 +248,7 @@ impl Rate {
                 .busy_cut
                 .is_none_or(|at| now.saturating_duration_since(at) >= interval)
         {
-            self.bps = (self.bps / 2).min(FIRST).max(128_000);
+            self.bps = (self.bps / 2).clamp(128_000, FIRST);
             self.busy_cut = Some(now);
         }
         self.busy = busy;
@@ -266,11 +266,12 @@ impl Rate {
             let delivered = all.saturating_sub(self.last).saturating_mul(8_000_000) / elapsed;
             self.last = all;
             self.sampled = now;
+            let rate_sample = delivered.min(self.bps);
             let bin = &mut self.bins[(second % 10) as usize];
             if bin.0 != second {
-                *bin = (second, 0, delivered);
+                *bin = (second, 0, rate_sample);
             } else {
-                bin.2 = bin.2.max(delivered);
+                bin.2 = bin.2.max(rate_sample);
             }
             // Subtract one full-sized packet's own wire serialization time
             // (estimated from the recent peak delivery rate) so a slow uplink
@@ -422,14 +423,14 @@ mod tests {
         for direction in [Direction::Upload, Direction::Download] {
             let mut r = Rate::start(start, 0, direction);
             r.update(start, 1000, 60_000, 60_000, Pressure::Playing);
-            // At ~13.1 Mbit/s one packet takes ~732 us to serialize, so 2_000 us
-            // extra RTT is ~1_268 us of queueing: above Upload's 1 ms target and
-            // below Download's 2 ms target.
+            // At FIRST = 5 Mbit/s one packet takes 1_920 us to serialize, so
+            // 3_700 us extra RTT is 1_780 us of queueing: above Upload's 1.5 ms
+            // target and below Download's 2.0 ms target.
             r.update(
                 start + Duration::from_millis(61),
                 101_000,
-                62_000,
-                62_000,
+                63_700,
+                63_700,
                 Pressure::Playing,
             );
             match direction {

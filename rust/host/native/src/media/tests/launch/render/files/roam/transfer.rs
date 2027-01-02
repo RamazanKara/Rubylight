@@ -135,6 +135,101 @@ async fn native_stream_roam_with_upload() {
     );
 }
 
+/// Asymmetric 5 Mbit/s uplink / 20 Mbit/s downlink with 60 ms RTT and MTU 1280.
+/// Verifies an upload does not throttle itself on a 5 Mbit/s uplink's single-packet
+/// wire time (~1.9 ms) while keeping input delay tight.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+#[ignore = "isolated shaped 5 Mbit/s uplink with two addresses, run alone"]
+async fn native_stream_five_mbps_uplink() {
+    assert_eq!(std::env::var("RUBYLIGHT_LINE_MBPS").as_deref(), Ok("5"));
+    let mut passed = true;
+    for moving in [false, true] {
+        let fixture = Fixture::new();
+        let size = if moving { 42_000_000 } else { 6_000_000 };
+        let run = start(&fixture, size, Output::default()).await;
+        let media = run.host.service.pipeline.clone().unwrap();
+        let mut poll = media.recorded_input(&fixture.host);
+        let (driver, send) = run.keyboard();
+        if !moving {
+            run.signal(2);
+            run.moving(false).await;
+        }
+        let worker = run.upload(size);
+        let read = || run.uploaded.load(Ordering::Acquire);
+        if moving {
+            until("fast upload", Duration::from_secs(60), || {
+                poll();
+                assert!(!worker.is_finished(), "early finish at {} bytes", read());
+                read() >= 36_000_000
+            })
+            .await;
+        }
+        run.retain_last_callback();
+        let start = Instant::now();
+        let mut n = read();
+        eprintln!("uplink5 moving={moving} start after {n} bytes");
+        if moving {
+            run.signal(2);
+        }
+        let mut rates = Vec::new();
+        let mut inputs = Vec::new();
+        for i in 0..16 {
+            send.send(i % 2 == 0).unwrap();
+            driver.waker().unpark();
+            let sent = Instant::now();
+            let mut applied = None;
+            while start.elapsed() < Duration::from_millis(500 * (i + 1)) {
+                poll();
+                if applied.is_none() && run.edges().len() > i as usize {
+                    applied = Some(sent.elapsed().as_millis());
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            let now = read();
+            let rate = (now - n) as f64 * 16e-6;
+            n = now;
+            eprintln!(
+                "uplink5 moving={moving} t={} ms file={rate:.3} Mbit/s input_ms={applied:?}",
+                (i + 1) * 500
+            );
+            if let Some(ms) = applied {
+                inputs.push(ms);
+            }
+            if (2..15).contains(&i) {
+                rates.push(rate);
+            }
+        }
+        let avg = rates.iter().sum::<f64>() / rates.len() as f64;
+        let peak = rates.iter().copied().fold(0.0f64, f64::max);
+        let max_input = inputs.iter().copied().max().unwrap_or(u128::MAX);
+        let gaps = run.gaps("uplink5");
+        // 5 Mbit/s gross (~4.5 Mbit/s net payload): steady average >= 2.5 Mbit/s
+        // proves no self-throttling; input stays <= 45 ms (30 ms one-way + ~2 ms/pkt).
+        let input_ok = inputs.len() == 16 && max_input <= 45;
+        let rate_ok = avg >= 2.5 && peak >= 3.0;
+        eprintln!(
+            "uplink5 moving={moving} avg={avg:.3} peak={peak:.3} max_input={max_input} input_ok={input_ok} rate_ok={rate_ok} gaps={gaps:?}"
+        );
+        passed &= input_ok && rate_ok;
+        poll();
+        let expected: Vec<bool> = (0..16).map(|i| i % 2 == 0).collect();
+        assert_eq!(run.edges(), expected);
+        if !worker.is_finished() {
+            run.signal(1);
+        }
+        until("complete response", Duration::from_secs(60), || {
+            poll();
+            worker.is_finished()
+        })
+        .await;
+        worker.await.unwrap();
+        assert_eq!(read(), size as usize);
+        drop(driver);
+        run.stop().await;
+    }
+    assert!(passed, "5 Mbit/s uplink throughput or input delay failed");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn bulk_failed_move_releases_the_paused_upload() {
     const SIZE: u64 = 16_000_000;

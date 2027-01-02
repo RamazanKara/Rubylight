@@ -299,6 +299,7 @@ mod tests {
             let response = Response {
                 status: 200,
                 reason: "OK".into(),
+                content_type: None,
                 headers: vec![],
                 body: vec![],
             };
@@ -315,8 +316,11 @@ mod tests {
         let identity = Arc::new(crate::http::identity::tests::fixture());
         let cert = identity.certificate_der().to_vec();
         let client = HostClient::new("127.0.0.1", 47989, identity).unwrap();
-        client.set_server_cert_der(cert);
-        client.state.lock().unwrap().https_port = 47984;
+        {
+            let mut state = client.state.lock().unwrap();
+            state.server_certificate = Some(cert);
+            state.https_port = 47984;
+        }
         let peer = Arc::new(client.page_peer().unwrap());
         let _guard = register(peer, false, Arc::new(PreHeadTransport));
         let tls = client.tls().unwrap();

@@ -251,6 +251,27 @@ fn reply_sources(
     );
     sent("datagrams");
     expected.extend(video.iter().cloned());
+    let slab: Vec<u8> = video.iter().flatten().copied().collect();
+    let mut slab_batch = Batch::default();
+    pin();
+    assert_eq!(
+        slab_batch
+            .send_slab(host, &slab, 256, video.len(), peer)
+            .context("slab segmented")?,
+        3 * 256
+    );
+    sent("slab segmented");
+    expected.extend(video.iter().cloned());
+    slab_batch.offload = false;
+    pin();
+    assert_eq!(
+        slab_batch
+            .send_slab(host, &slab, 256, video.len(), peer)
+            .context("slab datagrams")?,
+        3 * 256
+    );
+    sent("slab datagrams");
+    expected.extend(video.iter().cloned());
     let mut sources = Vec::new();
     let mut buffer = [0u8; 2048];
     for expected in expected {
@@ -681,5 +702,99 @@ fn failed_sends_check_the_route_at_most_once_per_recheck() -> Result<()> {
         host.answer_from(peer, Some(local));
     }
     assert_eq!(LOOKUPS.load(Ordering::Relaxed), 2, "once per RECHECK");
+    Ok(())
+}
+
+/// A connected UDP client (as Nightjar opens for video and audio) drops every
+/// reply that leaves from another local address than the one it connected to.
+/// Proves both the unpinned drop and that `ReplySocket` delivers control,
+/// audio, video batches, video slabs, and unsegmented fallbacks to the
+/// connected client when the host listens on the wildcard across two local
+/// addresses on one machine.
+#[test]
+fn connected_client_receives_all_media_paths_from_reached_second_address() -> Result<()> {
+    let addresses: Vec<IpAddr> = unicast_addresses()?
+        .into_iter()
+        .filter(|ip| ip.is_ipv4())
+        .collect();
+    let mut tested = false;
+    'pairs: for &client_ip in &addresses {
+        for &reached in &addresses {
+            if client_ip == reached {
+                continue;
+            }
+            let host = ReplySocket::new(UdpSocket::bind("0.0.0.0:0")?)?;
+            let Ok(client) = UdpSocket::bind((client_ip, 0)) else {
+                continue;
+            };
+            host.set_read_timeout(Some(std::time::Duration::from_millis(300)))?;
+            let target = SocketAddr::new(reached, host.local_addr()?.port());
+            if client.connect(target).is_err() || client.send(b"ping").is_err() {
+                continue;
+            }
+            let mut buffer = [0u8; 2048];
+            let Ok((size, peer, local)) = host.receive(&mut buffer) else {
+                continue;
+            };
+            assert_eq!(&buffer[..size], b"ping");
+            assert_eq!(local, Some(reached));
+
+            // Without pinning, if the OS routes replies to `client_ip` from a
+            // different address than `reached`, the connected client drops it.
+            if let Ok(routed) = crate::platform::routed_source(crate::platform::raw(&host), peer)
+                && routed != reached
+            {
+                client.set_read_timeout(Some(std::time::Duration::from_millis(120)))?;
+                host.send_to(b"unpinned", peer)?;
+                let dropped = client.recv(&mut buffer);
+                assert!(
+                    matches!(
+                        dropped,
+                        Err(ref e)
+                            if matches!(
+                                e.kind(),
+                                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                            )
+                    ),
+                    "connected client on {client_ip} connected to {reached} should drop unpinned reply routed via {routed}, got {dropped:?}"
+                );
+            }
+
+            client.set_read_timeout(Some(std::time::Duration::from_secs(2)))?;
+            host.answer_from(peer, local);
+            let sources = reply_sources(&host, &client, peer, local, &|_| {})?;
+            assert!(
+                sources.iter().all(|source| *source == reached),
+                "{client_ip} connected to {reached}; replies came from {sources:?}"
+            );
+            tested = true;
+            break 'pairs;
+        }
+    }
+    if !tested {
+        println!(
+            "skipped connected_client_receives_all_media_paths: fewer than two reachable IPv4 addresses among {addresses:?}"
+        );
+    }
+    Ok(())
+}
+
+/// On macOS, a wildcard `ReplySocket` always pins non-loopback peers even when
+/// `routed_source` currently agrees with `local`, so a multi-homed Mac with
+/// multiple same-subnet interfaces cannot drift replies to another interface
+/// between pings or route checks.
+#[cfg(target_os = "macos")]
+#[test]
+fn wildcard_socket_pins_non_loopback_even_when_route_matches() -> Result<()> {
+    let mut host = ReplySocket::new(UdpSocket::bind("0.0.0.0:0")?)?;
+    let lan = IpAddr::from([192, 0, 2, 10]);
+    host.route = |_, _| Ok(IpAddr::from([192, 0, 2, 10]));
+    let peer: SocketAddr = "192.0.2.50:50000".parse().unwrap();
+    host.answer_from(peer, Some(lan));
+    assert_eq!(
+        host.source(peer),
+        Some(lan),
+        "wildcard macOS socket must keep non-loopback pin even when route currently matches"
+    );
     Ok(())
 }

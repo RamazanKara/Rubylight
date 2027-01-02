@@ -226,6 +226,7 @@ struct Setting {
     description: Option<Value>,
     details: Option<Value>,
     doc_default: Option<Value>,
+    doc_hidden: Option<bool>,
     doc_section: Option<String>,
     doc_summary: Option<Value>,
     group: Option<Value>,

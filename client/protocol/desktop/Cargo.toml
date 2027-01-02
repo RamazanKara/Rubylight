@@ -17,6 +17,8 @@ default = []
 # The Android demo's 36 games on the real launcher with no network and no host, driven from stdin
 # for captures (ui/demo.rs). Never in a build that ships.
 demo-library = ["nightjar-desktop-ui/demo-library", "nightjar-desktop-media/demo-library"]
+# Opt-in build switch for native-first-run testing only; never enabled by default or in releases.
+native-connection = ["nightjar-core/native-connection", "rubylight-protocol/native-test-enable"]
 
 [dependencies]
 nightjar-desktop-config = { path = "../desktop-config" }

@@ -205,13 +205,14 @@ impl App {
         self.overlay.cached_display = Some(display);
         let pacing = connecting.pacing;
         eprintln!(
-            "nightjar: streaming {}x{}@{} {} at {} kbps, pacing {:?}",
+            "nightjar: streaming {}x{}@{} {} at {} kbps, pacing {:?}, road {}",
             facts.width,
             facts.height,
             facts.fps,
             stream::codec_name(facts.format),
             facts.bitrate_kbps,
-            pacing
+            pacing,
+            session.connection_road().unwrap_or("Moonlight"),
         );
         // Without V-Sync the GPU renderer tears where it can (`prefers_immediate`); the property
         // holds for the stream, so the VRR pacing's later interval changes follow it too.

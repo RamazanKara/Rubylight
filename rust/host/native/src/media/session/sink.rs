@@ -328,6 +328,7 @@ impl Sink for Active {
                 state.answer.tracks.pictures[0].track = track;
                 crate::launch::plan::apply(&mut state.answer.plan, &s.effective_config());
                 state.ready = false;
+                state.feedback.reset(track.epoch);
                 link.notify(Urgent::TrackChanged {
                     track: track.id,
                     epoch: track.epoch,
@@ -336,7 +337,9 @@ impl Sink for Active {
                 });
             }
             if !state.ready && !frame.idr {
-                s.request_host_keyframe();
+                if !s.idr.load(std::sync::atomic::Ordering::Acquire) {
+                    s.request_host_keyframe();
+                }
                 return Ok(());
             }
             (link, track)
@@ -483,24 +486,24 @@ impl Sink for Active {
                 }
             });
         }
+        let is_idr = frame.idr;
         // Ownership moves from the encoder pool for at most one picture.
         // A retry can read it without keeping a second plaintext slab.
         video.recent = result.as_ref().is_ok_and(|sent| *sent).then_some(frame);
         let mut state = self.state.lock().unwrap();
-        if state.sending(&link, track)
-            && !s.stopping()
-            && link.live()
-            && link.viewer()
-            && result?
-            && !state.ready
-        {
-            state.ready = true;
-            link.notify(Urgent::TrackReady {
-                track: track.id,
-                epoch: track.epoch,
-                picture: number,
-                format: 0,
-            });
+        if state.sending(&link, track) && !s.stopping() && link.live() && link.viewer() && result? {
+            if is_idr {
+                state.feedback.on_keyframe_sent(track.epoch, Instant::now());
+            }
+            if !state.ready {
+                state.ready = true;
+                link.notify(Urgent::TrackReady {
+                    track: track.id,
+                    epoch: track.epoch,
+                    picture: number,
+                    format: 0,
+                });
+            }
         }
         Ok(())
     }

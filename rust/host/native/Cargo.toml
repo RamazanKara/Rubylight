@@ -7,6 +7,8 @@ license.workspace = true
 
 [features]
 test-support = []
+# Opt-in build switch for native-first-run testing only; never enabled by default or in releases.
+native-test-enable = ["rubylight-protocol/native-test-enable"]
 
 [dependencies]
 anyhow.workspace = true

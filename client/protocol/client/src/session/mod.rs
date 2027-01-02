@@ -25,25 +25,23 @@ pub use nightjar_engine::session::*;
 
 use std::io;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 pub use gauges::{AudioGauges, VideoGauges};
 
-use shared::HostWatch;
-use nightjar_gamestream::session::parts::Parts;
 #[cfg(test)]
 use nightjar_gamestream::session::audio_recv;
-use nightjar_gamestream::session::{start, video_recv};
+use nightjar_gamestream::session::parts::Parts;
 #[cfg(test)]
 use nightjar_gamestream::session::{ping, roam};
+use nightjar_gamestream::session::{start, video_recv};
+use shared::HostWatch;
 use start::start;
 
 use crate::control::ControlHandle;
-use crate::control::{
-    ClientMessage, HdrMetadata, SendError,
-};
+use crate::control::{ClientMessage, HdrMetadata, SendError};
 use crate::input::InputQueue;
 use crate::stream_settings::NegotiatedStream;
 
@@ -97,8 +95,9 @@ impl Session {
     fn from_parts(parts: Parts) -> Self {
         Self {
             #[cfg(feature = "native-connection")]
-            road: parts.outcome.as_ref().map_or("Moonlight", |o|
-                crate::connect::stream::classic_road(&o.config.remote_input_aes_key)),
+            road: parts.outcome.as_ref().map_or("Moonlight", |o| {
+                crate::connect::stream::classic_road(&o.config.remote_input_aes_key)
+            }),
             parts,
             #[cfg(feature = "native-connection")]
             native: None,
@@ -108,9 +107,13 @@ impl Session {
     /// The road actually used by this stream, including the fallback reason.
     pub fn connection_road(&self) -> Option<&'static str> {
         #[cfg(feature = "native-connection")]
-        { Some(self.road) }
+        {
+            Some(self.road)
+        }
         #[cfg(not(feature = "native-connection"))]
-        { None }
+        {
+            None
+        }
     }
 
     fn teardown(&mut self) -> bool {
@@ -147,12 +150,19 @@ impl Session {
                 parts.remote = Some(play.remote_address());
                 let source = if play.microphone_only() {
                     play.roaming(config.roaming);
-                    let outcome = play.start_microphone(config.stream, &parts.shared)
+                    let outcome = play
+                        .start_microphone(config.stream, &parts.shared)
                         .ok_or_else(crate::connect::stream::unavailable)?;
                     parts.outcome = Some(outcome);
                     native_input::Source::Microphone(play)
                 } else {
-                    let started = play.start_media(config, video, audio, parts.shared.clone(), parts.audio_shared.clone())?;
+                    let started = play.start_media(
+                        config,
+                        video,
+                        audio,
+                        parts.shared.clone(),
+                        parts.audio_shared.clone(),
+                    )?;
                     parts.video_receive_buffer = started.playback.receive_buffer;
                     parts.outcome = Some(started.outcome);
                     parts.audio = Some(started.audio);
@@ -163,7 +173,11 @@ impl Session {
             return match launched {
                 Ok(native) => {
                     parts.shared.started();
-                    Ok(Self { parts, native: Some(native), road: "Native" })
+                    Ok(Self {
+                        parts,
+                        native: Some(native),
+                        road: "Native",
+                    })
                 }
                 Err(mut error) => {
                     parts.shared.start_failed();
@@ -205,7 +219,8 @@ impl Session {
     /// Whether the connection ended with this session's host's disconnect rather than a silence
     /// ([`ControlHandle::said_goodbye`]).
     pub fn host_said_goodbye(&self) -> bool {
-        self.control_opt().is_some_and(|control| control.said_goodbye())
+        self.control_opt()
+            .is_some_and(|control| control.said_goodbye())
     }
 
     /// Whether the PC said that the stream failed, just back from a long silence
@@ -220,11 +235,20 @@ impl Session {
     /// with the goodbye of a host whose server then closes (the PC shuts down, the host stops or
     /// restarts) reports [`error::HOST_GONE`]. For clients that run the check here; the Android app
     /// runs its own over both of its engines.
-    pub fn watch_host(&self, port: u16, gateway: impl Fn(IpAddr) -> Option<IpAddr> + Send + Sync + 'static) {
+    pub fn watch_host(
+        &self,
+        port: u16,
+        gateway: impl Fn(IpAddr) -> Option<IpAddr> + Send + Sync + 'static,
+    ) {
         let (Some(remote), Some(control)) = (self.parts.remote, self.parts.control.clone()) else {
             return;
         };
-        *self.parts.shared.host_watch.lock().unwrap_or_else(|p| p.into_inner()) = Some(HostWatch {
+        *self
+            .parts
+            .shared
+            .host_watch
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(HostWatch {
             said_goodbye: Arc::new(move || control.said_goodbye()),
             host: SocketAddr::new(remote.ip(), port),
             gateway: Arc::new(gateway),
@@ -305,7 +329,8 @@ impl Session {
     /// The control driver has stopped receiving replies and is holding input
     /// through the network grace period. Reading this flag takes no locks.
     pub fn input_contact_lost(&self) -> bool {
-        self.control().contact_lost()
+        self.control_opt()
+            .is_some_and(|control| control.contact_lost())
     }
 
     /// The input queue for another thread, such as the one reading the mouse.
@@ -349,9 +374,14 @@ impl Session {
         #[cfg(feature = "native-connection")]
         if let Some(native) = &self.native {
             return match message {
-                m @ (ClientMessage::CursorShapeRequest{..}|ClientMessage::ClipboardSync(_))=>native.source.play().desktop(m),
-                ClientMessage::RateChange(rate) =>
-                    native.source.play().rate_change(rate, self.parts.shared.clone()),
+                m
+                @ (ClientMessage::CursorShapeRequest { .. } | ClientMessage::ClipboardSync(_)) => {
+                    native.source.play().desktop(m)
+                }
+                ClientMessage::RateChange(rate) => native
+                    .source
+                    .play()
+                    .rate_change(rate, self.parts.shared.clone()),
                 _ => Err(SendError::Unsupported),
             };
         }
@@ -373,7 +403,11 @@ impl Session {
     pub fn send_capture_clock_probe(&self, client_us: u64) -> Result<(), SendError> {
         #[cfg(feature = "native-connection")]
         if let Some(native) = &self.native {
-            return native.source.play().capture_clock_probe(client_us).map_err(|_| SendError::Stopped);
+            return native
+                .source
+                .play()
+                .capture_clock_probe(client_us)
+                .map_err(|_| SendError::Stopped);
         }
         match self.control_opt() {
             Some(control) => control.send_capture_clock_probe(client_us),
@@ -502,7 +536,10 @@ impl Session {
         if let Some(native) = &self.native {
             return native.source.picture().map_or(0, |p| p.video.queue.len());
         }
-        self.parts.video_shared.as_ref().map_or(0, |video| video.queue.len())
+        self.parts
+            .video_shared
+            .as_ref()
+            .map_or(0, |video| video.queue.len())
     }
 
     /// The newest video frame number and its 90 kHz stream timestamp, available from
@@ -522,7 +559,8 @@ impl Session {
         if let Some(native) = &self.native {
             return Some((native.source.play().rtt(), Duration::ZERO));
         }
-        self.control_opt().and_then(|control| control.round_trip_time())
+        self.control_opt()
+            .and_then(|control| control.round_trip_time())
     }
 
     /// The video figures a decoder may read while it decodes, None without video. They never
@@ -545,8 +583,7 @@ impl Session {
         let mut stats = SessionStats {
             rtt: self.rtt(),
             input_contact_lost: control.is_some_and(|control| control.contact_lost()),
-            connection_status: control
-                .map(ControlHandle::connection_status),
+            connection_status: control.map(ControlHandle::connection_status),
             audio: *self
                 .parts
                 .audio_shared
@@ -570,7 +607,10 @@ impl Session {
         if let Some(video) = &self.parts.video_shared {
             fill_video(&mut stats, video);
         }
-        fn fill_video<R: video::DecoderFeedback>(stats: &mut SessionStats, video: &video::VideoPipeline<R>) {
+        fn fill_video<R: video::DecoderFeedback>(
+            stats: &mut SessionStats,
+            video: &video::VideoPipeline<R>,
+        ) {
             stats.video = video.stats();
             stats.frames_submitted = video.counters.submitted.load(Ordering::Relaxed);
             stats.frames_need_idr = video.counters.need_idr.load(Ordering::Relaxed);

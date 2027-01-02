@@ -237,6 +237,7 @@ impl Book {
                 .map(|game| butterpollo_stream::quit::game_target(&service.h, &game))
         };
         let hold = network::ping_timeout(&service.h.config.read().unwrap());
+        let initial_epoch = answer.tracks.pictures.first().map_or(0, |p| p.track.epoch);
         let state = State {
             answer: answer.clone(),
             link: Arc::downgrade(link),
@@ -247,6 +248,7 @@ impl Book {
             sounding: false,
             access_warning: None,
             access_ended_sent: false,
+            feedback: FeedbackState::new(initial_epoch),
         };
         let watched = (!answer.plan.pictures.is_empty() || answer.plan.microphone)
             .then(|| {
@@ -404,6 +406,9 @@ impl Book {
         state.paused = false;
         state.ready = false;
         state.sounding = false;
+        if let Some(epoch) = state.answer.tracks.pictures.first().map(|p| p.track.epoch) {
+            state.feedback.reset(epoch);
+        }
         if session.client_ip() != link.peer().ip() {
             link.roamed();
         }
@@ -560,13 +565,15 @@ impl Link {
                     if !paused {
                         let current = &mut state.answer.tracks.pictures[0].track;
                         current.epoch = current.epoch.checked_add(1).ok_or(reason::GONE)?;
+                        let next_epoch = current.epoch;
                         self.notify(Urgent::TrackChanged {
                             track,
-                            epoch: current.epoch,
+                            epoch: next_epoch,
                             format: 0,
                             reason: reason::RESUMED,
                         });
                         state.ready = false;
+                        state.feedback.reset(next_epoch);
                         if let Some(session) = active.session() {
                             session.request_host_keyframe();
                         }
@@ -578,6 +585,53 @@ impl Link {
             _ => return Err(reason::UNKNOWN),
         }
         Ok(())
+    }
+}
+
+/// Grace window after sending a keyframe so an in-flight pre-keyframe
+/// `Feedback(need=Keyframe, shards=0)` never requests a second startup keyframe.
+const KEYFRAME_FLIGHT_GRACE: Duration = Duration::from_millis(150);
+
+pub(super) struct FeedbackState {
+    epoch: u16,
+    last_report: Option<u32>,
+    shards: u32,
+    lost: u32,
+    unrepaired: u32,
+    need_requested: bool,
+    seen_clean: bool,
+    last_keyframe_at: Option<Instant>,
+}
+
+impl FeedbackState {
+    fn new(epoch: u16) -> Self {
+        Self {
+            epoch,
+            last_report: None,
+            shards: 0,
+            lost: 0,
+            unrepaired: 0,
+            need_requested: false,
+            seen_clean: false,
+            last_keyframe_at: None,
+        }
+    }
+    pub(super) fn reset(&mut self, epoch: u16) {
+        self.epoch = epoch;
+        self.last_report = None;
+        self.shards = 0;
+        self.lost = 0;
+        self.unrepaired = 0;
+        self.need_requested = false;
+        self.seen_clean = false;
+        self.last_keyframe_at = None;
+    }
+    pub(super) fn on_keyframe_sent(&mut self, epoch: u16, at: Instant) {
+        if self.epoch != epoch {
+            self.reset(epoch);
+        }
+        self.need_requested = false;
+        self.last_keyframe_at = Some(at);
     }
 }
 
@@ -593,6 +647,7 @@ struct State {
     /// deadline for which a 5-minute warning was queued.
     access_warning: Option<u64>,
     access_ended_sent: bool,
+    feedback: FeedbackState,
 }
 impl State {
     fn last_received(&self) -> Option<Instant> {
@@ -757,7 +812,7 @@ impl Active {
         let Some(session) = self.session().filter(|s| !s.stopping()) else {
             return;
         };
-        let state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap();
         if !state.on(link) || state.parked() {
             return;
         }
@@ -772,13 +827,58 @@ impl Active {
         else {
             return;
         };
-        if status.need != Need::Nothing {
-            session.request_client_keyframe();
-        } else if !report.missing.is_empty()
-            && let Ok(mut video) = self.video.try_lock()
+        if state
+            .feedback
+            .last_report
+            .is_some_and(|last| (report.report.wrapping_sub(last) as i32) <= 0)
         {
+            return;
+        }
+        state.feedback.last_report = Some(report.report);
+        if state.feedback.epoch != track.epoch {
+            state.feedback.reset(track.epoch);
+        }
+        let now = Instant::now();
+        let d_shards = status.shards.wrapping_sub(state.feedback.shards);
+        let d_lost = status.lost.wrapping_sub(state.feedback.lost);
+        let d_unrepaired = status.unrepaired.wrapping_sub(state.feedback.unrepaired);
+        state.feedback.shards = status.shards;
+        state.feedback.lost = status.lost;
+        state.feedback.unrepaired = status.unrepaired;
+        let loss_delta = d_shards > 0 || d_lost > 0 || d_unrepaired > 0;
+        let request_keyframe = if status.need == Need::Nothing {
+            state.feedback.seen_clean = true;
+            state.feedback.need_requested = false;
+            false
+        } else if !state.ready
+            || state.feedback.need_requested
+            || session.idr.load(Ordering::Acquire)
+        {
+            false
+        } else {
+            let real_need = d_unrepaired > 0
+                || d_lost > 0
+                || d_shards > 0
+                || status.have > 0
+                || state.feedback.seen_clean
+                || state
+                    .feedback
+                    .last_keyframe_at
+                    .is_some_and(|at| now.saturating_duration_since(at) >= KEYFRAME_FLIGHT_GRACE);
+            if real_need {
+                state.feedback.need_requested = true;
+            }
+            real_need
+        };
+        let want_resend = status.need == Need::Nothing && !report.missing.is_empty();
+        drop(state);
+        if loss_delta {
+            session.record_native_loss(d_shards, d_lost, d_unrepaired, now);
+        }
+        if request_keyframe {
+            session.request_client_keyframe();
+        } else if want_resend && let Ok(mut video) = self.video.try_lock() {
             // Never delay an in-progress picture to retry one it supersedes.
-            drop(state);
             let sink::Video {
                 recent, packets, ..
             } = &mut *video;
@@ -1414,5 +1514,322 @@ mod review_m5_tests {
             media.remove_native(&id, false);
             host.shutdown().await;
         }
+    }
+
+    #[tokio::test]
+    async fn native_encoder_keyframe_pattern_matches_gamestream_on_start_return_and_loss() {
+        use butterpollo_media_policy::{
+            encoded::{Encoded, Unit},
+            performance::Claims,
+        };
+        use butterpollo_stream::stream::native::Sink;
+        use rubylight_native::wire::feedback::{Feedback, Need, TrackState};
+
+        let f = Fixture::new();
+        let client = f.client(u32::MAX);
+        let media = Media::loopback().unwrap();
+        let host = crate::listen_on(
+            f.host.clone(),
+            std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+            Arc::new(()),
+            axum::Router::new(),
+            false,
+            Some(media.clone()),
+        )
+        .unwrap();
+        let mut ep = rubylight_native::endpoint(
+            std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+            None,
+            Arc::new(()),
+        )
+        .unwrap();
+        ep.set_default_client_config(
+            rubylight_native::client_config(
+                crate::identity(&f.host).unwrap(),
+                Some(&f.host.identity.der),
+                false,
+            )
+            .unwrap(),
+        );
+        let conn = rubylight_native::Connection::new(
+            ep.connect(host.endpoint.local_addr().unwrap(), "localhost")
+                .unwrap()
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let mut urgent = conn
+            .open(rubylight_native::wire::stream::URGENT)
+            .await
+            .unwrap();
+        let (ciphers, fastest) = rubylight_wire::native_media::ciphers();
+        let hello = ClientHello {
+            version: VERSION,
+            role: role::PLAY,
+            ciphers,
+            fastest,
+            picture_tracks: 1,
+            sound_tracks: 1,
+            kinds: vec![
+                kind::PICTURE,
+                kind::PARITY,
+                kind::SOUND,
+                kind::FEEDBACK,
+                kind::CLOCK,
+                kind::INPUT,
+            ],
+            codecs: vec![rubylight_native::wire::hello::CodecOffer {
+                codec: codec::HEVC,
+                width: 2560,
+                height: 1440,
+                rate: 120_000,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut buf = vec![];
+        assert!(hello.encode_into(&mut buf));
+        urgent.write_record(&buf).await.unwrap();
+        let _ = urgent.read_record(&mut buf).await.unwrap();
+        let link = host
+            .service
+            .hub
+            .as_ref()
+            .unwrap()
+            .routes
+            .read()
+            .unwrap()
+            .peers
+            .values()
+            .find_map(Weak::upgrade)
+            .unwrap();
+        let answer = Answer {
+            plan: Plan {
+                revision: 1,
+                pictures: vec![Picture {
+                    id: 5,
+                    width: 2560,
+                    height: 1440,
+                    rate_millihz: 120_000,
+                    bitrate_kbps: 25_004,
+                    codec: codec::HEVC,
+                    bits: 8,
+                    chroma: chroma::YUV420,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let (active, answer) = host
+            .service
+            .sessions
+            .begin(
+                &host.service,
+                [1; 32],
+                &link,
+                answer,
+                &Options::default(),
+                None,
+            )
+            .unwrap();
+        let track = answer.tracks.pictures[0].track;
+
+        let neg = butterpollo_media_policy::rtsp::Negotiated {
+            codec: 1,
+            width: 2560,
+            height: 1440,
+            fps: 120,
+            rate_millihz: 120_000,
+            bitrate_kbps: 25_004,
+            moonlight_features: butterpollo_media_policy::rtsp::FEC_STATUS_FEATURE,
+            ..Default::default()
+        };
+        let gs = Session::new(f.launch(client.clone(), Role::Stream), neg.clone());
+        let mut nv_launch = f.launch(client, Role::Stream);
+        nv_launch.transport = Transport::Native;
+        let nv = Session::new(nv_launch, neg);
+        let id = nv.launch.id.clone();
+        f.host
+            .sessions
+            .lock()
+            .unwrap()
+            .active
+            .insert(id.clone(), nv.clone());
+        let _ = active.session.set(Arc::downgrade(&nv));
+        media.register_native(&id, active.clone());
+
+        let feedback = |report: u32,
+                        epoch: u16,
+                        need: Need,
+                        have: u32,
+                        shards: u32,
+                        lost: u32,
+                        unrepaired: u32| {
+            Feedback {
+                report,
+                stride: 1,
+                tracks: vec![TrackState {
+                    track: track.id,
+                    epoch,
+                    need,
+                    have,
+                    shards,
+                    lost,
+                    unrepaired,
+                }],
+                ..Default::default()
+            }
+        };
+        let make_frame = |idr: bool| Encoded {
+            bytes: vec![0, 0, 0, 1, 0x40, 1, 2, 3, 4, 5],
+            framing: None,
+            unit: Unit::Whole,
+            idr,
+            after_invalidation: false,
+            ltr_marked: false,
+            frame_cap_bytes: None,
+            reencoded: false,
+            frame_cap_target: None,
+            latency: Some(Duration::from_millis(2)),
+            ready_at: Some(Instant::now()),
+            presentation: Some(Instant::now()),
+        };
+        let mut claims = Claims::default();
+
+        // Phase 1: Start — 6 periodic startup Feedback packets while the first keyframe encodes.
+        assert!(gs.idr.load(Ordering::Acquire));
+        assert!(nv.idr.load(Ordering::Acquire));
+        for seq in 0..6 {
+            active.feedback(
+                &link,
+                &feedback(seq, track.epoch, Need::Keyframe, 0, 0, 0, 0),
+            );
+        }
+        assert_eq!(
+            nv.stats.idr_requests.load(Ordering::Relaxed),
+            gs.stats.idr_requests.load(Ordering::Relaxed),
+            "startup feedback must not add extra keyframe requests"
+        );
+        assert!(
+            !nv.warnings().iter().any(|w| w.code == "client_idr_storm"),
+            "startup must never raise client_idr_storm"
+        );
+
+        // Encoder consumes initial IDR on both and sends keyframe #1 on native.
+        assert!(gs.idr.swap(false, Ordering::AcqRel));
+        assert!(nv.idr.swap(false, Ordering::AcqRel));
+        active
+            .video(&nv, make_frame(true), Duration::from_millis(2), &mut claims)
+            .unwrap();
+        // An in-flight startup Feedback arriving right after keyframe #1 was sent must not re-trigger.
+        active.feedback(&link, &feedback(6, track.epoch, Need::Keyframe, 0, 0, 0, 0));
+        assert_eq!(nv.stats.idr_requests.load(Ordering::Relaxed), 0);
+        assert!(!nv.idr.load(Ordering::Acquire));
+
+        // Client receives keyframe #1 cleanly.
+        active.feedback(&link, &feedback(7, track.epoch, Need::Nothing, 1, 10, 0, 0));
+        assert_eq!(
+            nv.stats.performance.lock().unwrap().fec_totals().reports,
+            1,
+            "clean native feedback must register in session FEC totals"
+        );
+
+        // Phase 2: Return (track pause -> unpause, same pattern as reconnect) + trailing P-frame + 5 startup Feedbacks.
+        gs.request_host_keyframe();
+        link.action(Urgent::TrackPause {
+            track: track.id,
+            paused: true,
+        })
+        .unwrap();
+        link.action(Urgent::TrackPause {
+            track: track.id,
+            paused: false,
+        })
+        .unwrap();
+        let next_epoch = active.state.lock().unwrap().answer.tracks.pictures[0]
+            .track
+            .epoch;
+        // Trailing P-frame before encoder consumes the return IDR must not double-request.
+        active
+            .video(
+                &nv,
+                make_frame(false),
+                Duration::from_millis(2),
+                &mut claims,
+            )
+            .unwrap();
+        for seq in 8..13 {
+            active.feedback(
+                &link,
+                &feedback(seq, next_epoch, Need::Keyframe, 0, 0, 0, 0),
+            );
+        }
+        assert_eq!(
+            nv.stats.idr_requests.load(Ordering::Relaxed),
+            gs.stats.idr_requests.load(Ordering::Relaxed),
+            "return must ask the encoder for exactly one keyframe, matching GameStream"
+        );
+        assert!(gs.idr.swap(false, Ordering::AcqRel));
+        assert!(nv.idr.swap(false, Ordering::AcqRel));
+        active
+            .video(&nv, make_frame(true), Duration::from_millis(2), &mut claims)
+            .unwrap();
+
+        // Phase 3: Real lost keyframe / frame — 5 repeated Feedbacks while recovery encodes must count ONCE.
+        gs.request_client_keyframe();
+        for seq in 13..18 {
+            active.feedback(
+                &link,
+                &feedback(seq, next_epoch, Need::Keyframe, 0, 20, 5, 3),
+            );
+        }
+        assert_eq!(
+            nv.stats.idr_requests.load(Ordering::Relaxed),
+            gs.stats.idr_requests.load(Ordering::Relaxed),
+            "repeated feedback for the same loss must count once while recovery is pending"
+        );
+        assert!(nv.idr.load(Ordering::Acquire));
+        assert!(
+            !nv.warnings().iter().any(|w| w.code == "client_idr_storm"),
+            "deduplicated recovery must not trip client_idr_storm"
+        );
+        let fec = nv.stats.performance.lock().unwrap().fec_totals();
+        assert_eq!(fec.missing_packets, 5);
+        assert_eq!(fec.unrecoverable_frames, 1);
+        assert!(nv.packets_lost_within(Instant::now(), Duration::from_secs(5)));
+
+        // Encoder sends recovery keyframe, then a second real loss occurs -> counts once more.
+        assert!(gs.idr.swap(false, Ordering::AcqRel));
+        assert!(nv.idr.swap(false, Ordering::AcqRel));
+        active
+            .video(&nv, make_frame(true), Duration::from_millis(2), &mut claims)
+            .unwrap();
+        gs.request_client_keyframe();
+        active.feedback(
+            &link,
+            &feedback(18, next_epoch, Need::Keyframe, 0, 30, 8, 5),
+        );
+        active.feedback(
+            &link,
+            &feedback(19, next_epoch, Need::Keyframe, 0, 30, 8, 5),
+        );
+        assert_eq!(
+            nv.stats.idr_requests.load(Ordering::Relaxed),
+            gs.stats.idr_requests.load(Ordering::Relaxed),
+            "a second real loss after recovery must request one more keyframe"
+        );
+        assert_eq!(
+            nv.stats
+                .performance
+                .lock()
+                .unwrap()
+                .fec_totals()
+                .missing_packets,
+            8
+        );
+
+        media.remove_native(&id, false);
+        host.shutdown().await;
     }
 }

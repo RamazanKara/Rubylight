@@ -626,9 +626,15 @@ pub fn stop() {
         .store(MIC_STATE_OFF, Ordering::SeqCst);
     // Detaches what is attached here; the host detaches its side as the stream ends.
     if let Some((id, session)) = session {
+        let road = session.connection_road().unwrap_or("Moonlight");
+        let stats = session.stats();
+        let wire_bytes = session.wire_bytes();
         crate::usb::end(id);
         session.stop_checked();
-        platform::info("Stream stopped");
+        platform::info(&format!(
+            "Stream stopped (road={road}, frames={}, audio_packets={}, wire_bytes={wire_bytes})",
+            stats.frames_submitted, stats.audio_packets
+        ));
     }
 }
 

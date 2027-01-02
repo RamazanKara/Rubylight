@@ -690,9 +690,9 @@ impl Streaming {
         if quality_failed {
             streaming.show_toast(tr(MSG_AUTO_QUALITY_NO_MODE));
         }
-        if let Some(notice) = nightjar_core::connect::stream::fallback_notice(
-            streaming.session.connection_road(),
-        ) {
+        if let Some(notice) =
+            nightjar_core::connect::stream::fallback_notice(streaming.session.connection_road())
+        {
             streaming.show_toast(notice);
         }
         streaming
@@ -849,6 +849,12 @@ impl Streaming {
                 stats.decode_queue_overflows,
                 self.shared.counters.replaced.load(Ordering::Relaxed)
             )
+        );
+        eprintln!(
+            "nightjar: transport={} audio_packets={} wire_bytes={}",
+            self.session.connection_road().unwrap_or("Moonlight"),
+            stats.audio_packets,
+            self.session.wire_bytes(),
         );
         if let Some(summary) = self.shared.counters.chip.summary() {
             eprintln!("nightjar: {summary}");

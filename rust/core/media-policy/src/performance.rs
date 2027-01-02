@@ -421,6 +421,22 @@ impl Performance {
             unrecoverable_frames: self.fec_unrecoverable_frames,
         }
     }
+    /// Counts one native `Feedback` loss interval into the same FEC totals
+    /// that `record_fec_status` updates for GameStream.
+    pub fn record_native_loss_report(
+        &mut self,
+        missing: u32,
+        recovered: bool,
+        unrecoverable: bool,
+    ) {
+        self.fec_reports = self.fec_reports.saturating_add(1);
+        self.fec_missing_packets = self.fec_missing_packets.saturating_add(u64::from(missing));
+        if unrecoverable {
+            self.fec_unrecoverable_frames = self.fec_unrecoverable_frames.saturating_add(1);
+        } else if recovered {
+            self.fec_recovered_frames = self.fec_recovered_frames.saturating_add(1);
+        }
+    }
     /// Counts one block report and returns what it says, or `None` for an
     /// invalid, unsent, stale or duplicate report.
     pub fn record_fec_status(&mut self, payload: &[u8], last_sent: Option<u32>) -> Option<Block> {

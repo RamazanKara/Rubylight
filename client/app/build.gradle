@@ -1004,6 +1004,9 @@ abstract class CargoAndroidBuild extends DefaultTask {
     @Input
     abstract Property<Boolean> getNetworkSdks()
 
+    @Input
+    abstract Property<Boolean> getNativeConnection()
+
     @Internal
     abstract Property<String> getNdkPath()
 
@@ -1131,6 +1134,9 @@ abstract class CargoAndroidBuild extends DefaultTask {
             cmd.addAll(['--jobs', cargoJobs.toString()])
         }
         cmd.addAll(['-p', 'nightjar-android', '--target', triple])
+        if (nativeConnection.get()) {
+            cmd.addAll(['--features', 'native-connection'])
+        }
 
         if (!parallel) {
             execOperations.exec { spec ->
@@ -1364,6 +1370,7 @@ def buildRustEngine = tasks.register('buildRustEngine', CargoAndroidBuild) {
     ndkPath.set(androidComponents.sdkComponents.ndkDirectory.map { it.asFile.absolutePath })
     cargoProfile.set(rustProfile)
     networkSdks.set(project.hasProperty('overlaySdk'))
+    nativeConnection.set(project.findProperty('nativeConnection')?.toString()?.equalsIgnoreCase('true') ?: false)
     abiParallelism.set(rustAbiParallelism)
     protocolDir.set(protocolRoot)
     outputDir.set(layout.buildDirectory.dir('rustJniLibs'))

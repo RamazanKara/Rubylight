@@ -287,6 +287,29 @@ impl<P, A> Session<P, A> {
             }
         }
     }
+    /// Records one native `Feedback` track-loss delta through the same session
+    /// statistics, audio-redundancy, and keyframe-loss trackers used by GameStream.
+    pub fn record_native_loss(&self, shards: u32, lost: u32, unrepaired: u32, now: Instant) {
+        if shards == 0 && lost == 0 && unrepaired == 0 {
+            return;
+        }
+        {
+            let mut perf = self.stats.performance.lock().unwrap();
+            perf.record_native_loss_report(lost, unrepaired == 0 && lost > 0, unrepaired > 0);
+        }
+        self.keyframe_loss.lock().unwrap().set_reports_losses(true);
+        if lost > 0 {
+            *self.packets_lost_at.lock().unwrap() = Some(now);
+        }
+        let sent_since = self.take_audio_redundancy_sent_packets();
+        let received = sent_since
+            .saturating_sub(lost)
+            .max(shards.saturating_sub(lost));
+        let mut redundancy = self.audio_redundancy.lock().unwrap();
+        let active = redundancy.report(now, received, lost);
+        self.audio_redundancy_active
+            .store(active, Ordering::Release);
+    }
     /// Starts the stream's FEC at the configured percentage (`fec_percentage`,
     /// 0-80 for conventional codecs — the share `stream_policy` budgets and
     /// clamps a hand-edited file to — or up to 255 for PyroWave). Returns it.

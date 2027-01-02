@@ -5,7 +5,10 @@
 //! Clients still check the host capability before choosing the connection.
 
 /// Whether the native Play listener and port hints are available in this build.
+#[cfg(not(feature = "native-test-enable"))]
 pub const ENABLED: bool = false;
+#[cfg(feature = "native-test-enable")]
+pub const ENABLED: bool = cfg!(feature = "native-test-enable");
 
 /// Checked Play / Nightjar native UDP port for `base_port` (`base_port - 5`).
 ///
@@ -29,7 +32,10 @@ mod tests {
 
     #[test]
     fn gate_is_off_and_play_port_derivation_is_checked() {
+        #[cfg(not(feature = "native-test-enable"))]
         assert!(!std::hint::black_box(ENABLED));
+        #[cfg(feature = "native-test-enable")]
+        assert!(std::hint::black_box(ENABLED));
         for base in 0..=5 {
             assert_eq!(play_port(base), None, "base {base}");
             assert!(!matches_play_port(base, 0));

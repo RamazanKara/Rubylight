@@ -404,8 +404,10 @@ pub(crate) fn tick_with<R: crate::launch_focus::DesktopReader>(
         |desktop, pids| desktop.curtain_windows(pids),
         |desktop, pid| desktop.is_store_client(pid),
         crate::launch_focus::foreground_size,
-        |desktop| desktop.secure_desktop_shown(),
-        |desktop| desktop.session_locked(),
+        |desktop| {
+            let secure = desktop.secure_desktop_shown();
+            (secure, secure && desktop.session_locked())
+        },
     );
 }
 
@@ -427,8 +429,7 @@ fn look(
         |(), pids| read(pids),
         |(), pid| store_client(pid),
         foreground_size,
-        |()| secure_desktop(),
-        |()| false,
+        |()| (secure_desktop(), false),
     );
 }
 
@@ -439,8 +440,7 @@ fn look_with<Ctx>(
     read: impl FnOnce(&mut Ctx, &BTreeSet<u32>) -> (Vec<(u32, bool)>, Option<ForegroundWindow>),
     store_client: impl Fn(&mut Ctx, u32) -> bool,
     foreground_size: impl FnOnce(&str, Option<ForegroundWindow>, u32) -> ForegroundSize,
-    secure_desktop: impl FnOnce(&mut Ctx) -> bool,
-    session_locked: impl FnOnce(&mut Ctx) -> bool,
+    desktop_lock: impl FnOnce(&mut Ctx) -> (bool, bool),
 ) {
     let Some((generation, started, display)) = h.curtain.waiting() else {
         return;
@@ -485,8 +485,13 @@ fn look_with<Ctx>(
             }
         }
     }
-    look.secure_desktop = look.app_running && secure_desktop(ctx);
-    look.session_locked = look.secure_desktop && session_locked(ctx);
+    let (secure, locked) = if look.app_running {
+        desktop_lock(ctx)
+    } else {
+        (false, false)
+    };
+    look.secure_desktop = secure;
+    look.session_locked = secure && locked;
     look.launcher = seen
         .as_ref()
         .and_then(|(_, owner)| h.notes.launcher_notice(owner));

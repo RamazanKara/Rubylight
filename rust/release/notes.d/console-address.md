@@ -1,0 +1,2 @@
+# Windows, Linux & macOS
+- **Console links follow a fixed listen address:** when `bind_address` is set to a specific IPv4 or IPv6 address, the tray or menu-bar links, `Start Rubylight`, `rubylight-start`, `--open-web`, and the Windows setup finish screen now open that address instead of `localhost` (IPv6 addresses are wrapped in brackets, and `port.conf` records the address for later starts while still reading older files). Thanks to **yangzz05** (@yangzz05, [#495](https://github.com/RamazanKara/Rubylight/issues/495)).

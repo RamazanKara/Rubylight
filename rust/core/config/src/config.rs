@@ -33,7 +33,8 @@ pub use types::{
     MAX_STREAM_RESOLUTION, MAX_STREAM_RESOLUTION_NATIVE, MAX_STREAM_RESOLUTION_RANGE,
     MIC_PORT_OFFSET, PacketPacing, Ports, PrivacyCurtainMode, QuickSuspendMode,
     RemoteTakeoverConfirm, RemoveRemoteMonitor, UpdatesMode, WEBRTC_MEDIA_PORT, WEBRTC_PORT,
-    parse_klid, parse_max_stream_resolution, parse_resolution,
+    console_host, console_host_for, console_url, parse_console_bind, parse_klid,
+    parse_max_stream_resolution, parse_resolution,
 };
 
 mod folders;

@@ -785,9 +785,10 @@ fn run_install(args: &Arguments) -> i32 {
                     &found.other_hosts(),
                 )
             });
+            let console_host = install::console_host(&install::profile());
             if let Some(text) = &side_by_side_text {
                 log::line(format!(
-                    "console: https://localhost:{}; {text}",
+                    "console: https://{console_host}:{}; {text}",
                     outcome.web_port
                 ));
             }
@@ -795,7 +796,7 @@ fn run_install(args: &Arguments) -> i32 {
                 let mut text = format!("Installed in {}.", outcome.install.display());
                 if outcome.not_ready.is_none() {
                     text = format!(
-                        "Pair a device and add apps at https://localhost:{}.\n{text}",
+                        "Pair a device and add apps at https://{console_host}:{}.\n{text}",
                         outcome.web_port
                     );
                 }
@@ -818,6 +819,7 @@ fn run_install(args: &Arguments) -> i32 {
                     args.quiet,
                     !args.no_start,
                     outcome.not_ready.as_deref(),
+                    &console_host,
                     outcome.web_port,
                     &text,
                 );

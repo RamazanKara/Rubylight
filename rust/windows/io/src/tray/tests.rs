@@ -70,24 +70,39 @@ fn the_first_tray_icon_added_is_logged() {
 
 #[test]
 fn the_pairing_pages_lead_to_the_devices_page() {
-    assert_eq!(console_url(47990, PAGE_HOME), "https://localhost:47990/");
     assert_eq!(
-        console_url(47990, PAGE_ENTER_PIN),
+        console_url(47990, PAGE_HOME, None),
+        "https://localhost:47990/"
+    );
+    assert_eq!(
+        console_url(47990, PAGE_ENTER_PIN, None),
         "https://localhost:47990/devices?pair=pin"
     );
     assert_eq!(
-        console_url(47990, PAGE_PAIR_QR),
+        console_url(47990, PAGE_PAIR_QR, None),
         "https://localhost:47990/devices?pair=qr"
     );
     assert_eq!(
-        console_url(47990, PAGE_BACKUP),
+        console_url(47990, PAGE_BACKUP, None),
         "https://localhost:47990/troubleshoot#backup"
     );
     assert_eq!(
-        console_url(47990, PAGE_UPDATES),
+        console_url(47990, PAGE_UPDATES, None),
         "https://localhost:47990/settings/pc#updates"
     );
-    assert!(open_web_page(47990, "//evil.example/").is_err());
+    assert_eq!(
+        console_url(47990, PAGE_HOME, Some("192.168.1.5".parse().unwrap())),
+        "https://192.168.1.5:47990/"
+    );
+    assert_eq!(
+        console_url(47990, PAGE_HOME, Some("fd00::5".parse().unwrap())),
+        "https://[fd00::5]:47990/"
+    );
+    assert_eq!(
+        console_url(47990, PAGE_HOME, Some("0.0.0.0".parse().unwrap())),
+        "https://localhost:47990/"
+    );
+    assert!(open_web_page(47990, "//evil.example/", None).is_err());
 }
 
 #[test]

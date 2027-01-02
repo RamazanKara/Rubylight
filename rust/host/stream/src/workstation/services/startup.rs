@@ -1755,7 +1755,7 @@ fn install(
 /// password), ensure virtual speakers are installed and the PC's sound has
 /// rested. While waiting, readiness stays [`CHECKING`] with no password
 /// prompt open. Returns `Err(DISABLED)` only if the host stopped mid-wait.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, all(test, target_os = "linux")))]
 fn prepare_sound_with(
     playback: bool,
     prepare: impl FnOnce() -> butterpollo_session::workstation::supervisor::SoundSettle,

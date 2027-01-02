@@ -1,4 +1,6 @@
 {
+"DualSense vibration on other controllers": "Vibración de DualSense en otros mandos",
+"Some games send their vibration only to a DualSense. Turns it into ordinary vibration for controllers that can't play it.": "Algunos juegos solo envían vibración a un DualSense. Esta opción la convierte en vibración normal para los mandos que no pueden reproducirla.",
 "\n\nOther saved permissions include ": "\n\nOtros permisos guardados: ",
 " Restored devices need new approval for second desktop access.": " Los dispositivos restaurados necesitan una nueva aprobación para acceder al segundo escritorio.",
 " of {value}": " de {value}",
@@ -6689,6 +6691,9 @@
 "Windows did not let Rubylight switch off the rule that blocks it: {error}": "Windows no dejó que Rubylight desactivara la regla que lo bloquea: {error}",
 "Windows did not list the apps from the Microsoft Store. Sign in at the PC, then try again.": "Windows no mostró las aplicaciones de Microsoft Store. Inicia sesión en el PC y vuelve a intentarlo.",
 "Windows did not open the second desktop with this password. Restart the PC, then try again.": "Windows no abrió el segundo escritorio con esta contraseña. Reinicia el PC y vuelve a intentarlo.",
+"Approve this device on the PC to connect.": "Permite este dispositivo en el PC para conectarte.",
+"This PC's sound was changing during the check of the second desktop. Press once more to try again.": "El sonido de este PC estaba cambiando durante la comprobación del segundo escritorio. Pulsa otra vez para volver a intentarlo.",
+"Windows was not ready to confirm the clipboard settings yet. Try again.": "Windows aún no estaba listo para confirmar los ajustes del portapapeles. Vuelve a intentarlo.",
 "Windows did not report where these displays sit, so they are listed in order.": "Windows no indicó dónde están estas pantallas, así que aparecen en orden.",
 "Windows did not report whether an independent child session is available.": "Windows no indicó si hay una sesión secundaria independiente disponible.",
 "Windows did not sign in to its second session by itself. Restart this PC once, then try again.": "Windows no inició sesión por sí solo en su segunda sesión. Reinicia este PC una vez y vuelve a intentarlo.",

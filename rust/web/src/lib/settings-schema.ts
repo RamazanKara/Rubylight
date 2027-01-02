@@ -64,6 +64,7 @@ const basicKeys = new Set([
   'controller',
   'gamepad',
   'forward_rumble',
+  'dualsense_rumble',
   'couch_menu',
   'terminate_on_pause',
   'enable_discovery',

@@ -367,6 +367,13 @@ fn follow_stick_touch(h: &Shared, p: &mut ControlPeer, s: &Session, version: u64
     {
         h.controller_sessions
             .set_stick_touch(&s.launch, config.steam_stick_touch_threshold());
+        let forward_rumble = config::forward_rumble(&config);
+        let dualsense_rumble = config::dualsense_rumble(&config);
+        h.controller_sessions
+            .set_rumble(&s.launch, forward_rumble, dualsense_rumble);
+        if let Some(i) = &mut p.injector {
+            i.set_forward_rumble(forward_rumble);
+        }
         p.pads_wait.stick_touch_version = Some(version);
     }
 }

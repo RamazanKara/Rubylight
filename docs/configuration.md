@@ -753,6 +753,8 @@ A Nightjar client tells the host which controller it has (USB vendor and product
 
 With a waveform-capable client and usbip-win2 installed on the host, Automatic can expose a DualSense with its matching USB audio endpoint. The explicit **DualSense (USB/IP, waveform haptics)** choice (`gamepad = usbip_ds5`) works with any client: it publishes Sony's USB identity and exposes the audio endpoint, while native actuator waveforms still need a client that supports them. Games can then send their native actuator waveforms alongside ordinary rumble and adaptive triggers. See [setup and current limitations](dualsense-haptics.md).
 
+**DualSense vibration on other controllers** (`dualsense_rumble`, on by default) turns the game's DualSense actuator signals into ordinary rumble if the controller cannot play the waveform. Choose **DualSense (USB/IP)** to make the audio endpoint available to games when using the Steam Deck's built-in controls. You can turn conversion off for one device or game. Turning off **Controller vibration** stops both forms of feedback.
+
 **Host audio-to-haptics** (`audio_haptics`, off by default) feeds such a client's DualSense waveform haptics made from the game's bass and impacts while the game sends it none, with `audio_haptics_strength` (0 to 200 %). It needs no USB/IP and stops as soon as the game vibrates the controller itself. See [haptics from game audio](dualsense-haptics.md#haptics-from-game-audio).
 
 ### Motion server for emulators (DSU)

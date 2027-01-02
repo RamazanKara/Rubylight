@@ -70,6 +70,7 @@ GRADLE_ENV = 'RUBYLIGHT_GRADLE_LANE'
 DEFAULT_GRADLE_LANE = pathlib.Path(r'D:\CodexArtifacts\locks\gradle-lane')
 CARGO_SLOTS_ENV = 'RUBYLIGHT_CARGO_SLOTS'
 CARGO_JOBS_ENV = 'RUBYLIGHT_CARGO_JOBS'
+FIRST_ENV = 'RUBYLIGHT_FIRST_IN_LINE'  # '1': a release's own check waits for a free slot, not for the others in line
 RESERVED_THREADS_ENV = 'RUBYLIGHT_RESERVED_THREADS'
 # Measured 2026-11-18 (docs/building.md, "Build locks and lanes"): a dev-check
 # Cargo stage (a cold host check) runs at -j 4 and peaked at 7.0 GB of commit charge,
@@ -994,7 +995,7 @@ class StageLease:
         deadline, last = start + self.timeout, None
         shared_lanes = [name for name, _ in self.groups if name in _SHARED_QUEUE_LANES]
         queue_dir = self.build.parent / 'lanes' / '.queue'
-        ticket = _WaitTicket(queue_dir, shared_lanes)
+        ticket = _WaitTicket(queue_dir, shared_lanes, 1 if os.environ.get(FIRST_ENV, '').strip() == '1' else None)
         try:
             while True:
                 if self.cancel and self.cancel():

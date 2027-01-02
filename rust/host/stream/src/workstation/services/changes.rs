@@ -298,7 +298,7 @@ mod tests {
     use std::{net::Ipv4Addr, sync::LazyLock};
 
     type Standing = Vec<(Switch, Option<u32>)>;
-    /// One Windows for the one test that uses it: what stands there, by switch.
+    /// One Windows for the tests that change it, one after the other ([`alone`]): what stands there, by switch.
     static STANDS: LazyLock<Mutex<Standing>> = LazyLock::new(|| {
         Mutex::new(vec![
             (Switch::ChildSessions, Some(0)),
@@ -307,6 +307,12 @@ mod tests {
             (Switch::ClipboardSync, None),
         ])
     });
+
+    /// Held by every test that uses [`Pretend`]: `cargo test` runs them side by side in one process.
+    fn alone() -> std::sync::MutexGuard<'static, ()> {
+        static ONE: Mutex<()> = Mutex::new(());
+        ONE.lock().unwrap_or_else(|failed| failed.into_inner())
+    }
 
     struct Pretend;
     impl Windows for Pretend {
@@ -338,6 +344,7 @@ mod tests {
 
     #[test]
     fn recovery_finishes_before_the_console_can_change_windows() {
+        let _alone = alone();
         use crate::state::test_support::Fixture;
         thread_local! {
             static STARTING: std::cell::RefCell<Option<Shared>> = const { std::cell::RefCell::new(None) };
@@ -363,6 +370,7 @@ mod tests {
 
     #[test]
     fn status_during_restore_waits_for_the_note_instead_of_reporting_damage() {
+        let _alone = alone();
         use crate::state::test_support::Fixture;
         thread_local! {
             static DURING_RESTORE: std::cell::RefCell<Option<Shared>> = const { std::cell::RefCell::new(None) };
@@ -393,6 +401,7 @@ mod tests {
 
     #[test]
     fn interrupted_or_failed_turn_on_keeps_the_pending_restore() {
+        let _alone = alone();
         use crate::state::test_support::Fixture;
         for failed in [false, true] {
             let f = Fixture::load(std::fs::canonicalize(Fixture::profile()).unwrap());
@@ -418,6 +427,7 @@ mod tests {
 
     #[test]
     fn cannot_save_work_as_off_if_the_note_cannot_be_marked() {
+        let _alone = alone();
         use crate::state::test_support::Fixture;
         use butterpollo_session::workstation::windows_changes::NOTE;
         let f = Fixture::load(std::fs::canonicalize(Fixture::profile()).unwrap());
@@ -457,6 +467,7 @@ mod tests {
 
     #[test]
     fn a_missing_encoder_blocks_direct_repairs_but_never_undo() {
+        let _alone = alone();
         use crate::state::test_support::Fixture;
         let f = Fixture::load(std::fs::canonicalize(Fixture::profile()).unwrap());
         let h = &f.host;
@@ -476,6 +487,7 @@ mod tests {
     /// From the first press over a restart to "Turn off Work", with the host's own functions.
     #[test]
     fn windows_is_changed_by_the_press_kept_over_a_restart_and_put_back_with_work() {
+        let _alone = alone();
         use crate::state::test_support::Fixture;
         let now = || STANDS.lock().unwrap().clone();
         let settled = |host: &Shared| {

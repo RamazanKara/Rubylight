@@ -1,4 +1,6 @@
 {
+"DualSense vibration on other controllers": "Вибрация DualSense на других контроллерах",
+"Some games send their vibration only to a DualSense. Turns it into ordinary vibration for controllers that can't play it.": "Некоторые игры отправляют вибрацию только на DualSense. Для контроллеров, которые не могут её воспроизвести, эта настройка преобразует её в обычную вибрацию.",
 "\n\nOther saved permissions include ": "\n\nДругие сохранённые разрешения: ",
 " Restored devices need new approval for second desktop access.": " Восстановленным устройствам нужно новое подтверждение доступа ко второму рабочему столу.",
 " of {value}": " «{value}»",
@@ -6689,6 +6691,9 @@
 "Windows did not let Rubylight switch off the rule that blocks it: {error}": "Windows не дала Rubylight отключить правило, которое его блокирует: {error}",
 "Windows did not list the apps from the Microsoft Store. Sign in at the PC, then try again.": "Windows не предоставила список приложений из Microsoft Store. Войдите в систему на ПК и повторите попытку.",
 "Windows did not open the second desktop with this password. Restart the PC, then try again.": "Windows не открыл второй рабочий стол с этим паролем. Перезагрузите ПК и попробуйте снова.",
+"Approve this device on the PC to connect.": "Разрешите это устройство на ПК, чтобы подключиться.",
+"This PC's sound was changing during the check of the second desktop. Press once more to try again.": "Во время проверки второго рабочего стола звук этого ПК менялся. Нажмите ещё раз, чтобы повторить попытку.",
+"Windows was not ready to confirm the clipboard settings yet. Try again.": "Windows ещё не была готова подтвердить настройки буфера обмена. Попробуйте снова.",
 "Windows did not report where these displays sit, so they are listed in order.": "Windows не сообщила расположение этих дисплеев, поэтому они показаны по порядку.",
 "Windows did not report whether an independent child session is available.": "Windows не сообщила, доступен ли независимый дочерний сеанс.",
 "Windows did not sign in to its second session by itself. Restart this PC once, then try again.": "Windows не выполнил вход во второй сеанс самостоятельно. Перезагрузите этот ПК один раз и попробуйте снова.",

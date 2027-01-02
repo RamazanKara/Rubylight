@@ -40,7 +40,7 @@ export const places: Record<Product, Partial<Record<SectionId, readonly Place[]>
     ],
     'everyday-use': [
       ['docs/everyday-use.md', 'Games, devices and sharing'],
-      ['docs/workstation-mode.md', 'Work'],
+      ['docs/workstation-mode.md', 'Second desktop'],
       ['docs/usb-forwarding.md', 'USB devices'],
     ],
     'play-anywhere': [

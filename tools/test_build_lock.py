@@ -1094,6 +1094,28 @@ class CargoHint(unittest.TestCase):
         self.assertFalse(dead.exists())
         self.assertEqual(list(queue_dir.glob('*.ticket')), [])
 
+    def test_a_release_check_goes_to_the_front_of_the_line(self):
+        root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        slot = lambda: build_lock.HandleSlot(root / 'lanes' / 'cargo-1.lock')
+        lane, order, queued = slot(), [], {'helper': threading.Event(), 'release': threading.Event()}
+        self.assertTrue(lane.try_take('holder'))
+
+        def waiter(tag):
+            with build_lock.StageLease([('cargo', lambda: [slot()])], root, tag, timeout=10, poll=0.02,
+                                       say=lambda msg, **_: queued[tag].set()):
+                order.append(tag)
+
+        helper, release = (threading.Thread(target=waiter, args=(tag,)) for tag in queued)
+        helper.start()
+        self.assertTrue(queued['helper'].wait(5))
+        with mock.patch.dict(os.environ, {build_lock.FIRST_ENV: '1'}):
+            release.start()
+            self.assertTrue(queued['release'].wait(5))
+        time.sleep(0.05)
+        lane.release()
+        helper.join(10), release.join(10)
+        self.assertEqual(order, ['release', 'helper'])
+
     def test_a_busy_target_folder_lets_others_pass_but_keeps_the_place_in_line(self):
         root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         slot = lambda name: build_lock.HandleSlot(root / 'lanes' / f'{name}.lock')

@@ -264,10 +264,16 @@ impl Gamepads {
         }
         for (id, pad) in &self.dualsenses {
             reports.extend(
-                pad.feedback()
+                pad.feedback_with_policy(&self.policy, self.haptics_on)
                     .into_iter()
                     .map(|(kind, data)| (*id, kind, data)),
             );
+        }
+        let mut stops = std::mem::take(&mut self.converted_stops);
+        while stops != 0 {
+            let id = stops.trailing_zeros() as u16;
+            stops &= stops - 1;
+            reports.insert(0, (id, 0x010b, vec![0; 4]));
         }
         // Nobody can stop the rumble a pad that is gone was playing: motors and triggers off.
         for id in self.usb_stopped.drain(..) {

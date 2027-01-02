@@ -34,6 +34,12 @@ pub use launch::{LaunchBackend, LaunchQueue, LaunchReply, LaunchRequest, LaunchT
 use provision::Approvals;
 pub use provision::{ApprovalKey, Provision};
 pub use refusal::{Asking, InputStop, Refusal, RefusalReason, RefusalStep};
+
+/// Whether `refusal` came from the PC's virtual speakers stirring on first use
+/// (or a late sound readback), so a fresh automatic session may pass.
+pub fn sound_changed(refusal: Refusal) -> bool {
+    refusal.can_pass_next_time()
+}
 pub use rubylight_native_api::workspace::{Application, MAX_APPLICATIONS};
 
 type Result<T> = std::result::Result<T, ProviderError>;
@@ -596,6 +602,9 @@ pub struct SupervisedDesktop<L: Launcher> {
     launcher: L,
     /// Let Windows ask for the password. Else it signs in by itself or not at all.
     prompt: bool,
+    /// Whether the last opening asked Windows for the password. A retry after a
+    /// prompted opening must never proceed silently without a password.
+    prompted: bool,
     /// The check opened this session and left it open, see [`Self::keep`].
     kept: bool,
     /// An End of this generation failed before.
@@ -621,6 +630,7 @@ impl<L: Launcher> SupervisedDesktop<L> {
         Self {
             launcher,
             prompt,
+            prompted: false,
             kept: false,
             end_failed: false,
             last_word: None,
@@ -636,15 +646,36 @@ impl<L: Launcher> SupervisedDesktop<L> {
         }
     }
 
+    /// What the desktop or its owner gave as the reason for `error`.
+    pub fn refusal(&self, error: &ProviderError) -> Option<Refusal> {
+        Refusal::from_error(error).or(self.last_word)
+    }
+
+    /// Whether the last opening asked Windows for the password.
+    pub fn prompted(&self) -> bool {
+        self.prompted
+    }
+
     /// For a check that opens a session only to end it, once Windows has confirmed that end:
     /// whether `error` came from sound or the microphone alone, so that one more session may
     /// pass. True once for speakers that stirred, and once for each extra that the next session
     /// goes without. The owner disconnects at once and signs out before it answers, so its reason
-    /// can come with the End alone.
+    /// can come with the End alone. Never retries silently after a password prompt.
     pub fn opens_once_more(&mut self, error: &ProviderError) -> bool {
-        let Some(why) = Refusal::from_error(error).or(self.last_word) else {
+        let Some(why) = self.refusal(error) else {
             return false;
         };
+        if self.prompted {
+            if why.can_pass_next_time() {
+                tracing::warn!(
+                    step = why.step.map(RefusalStep::code),
+                    status = why.status,
+                    again = false,
+                    "the PC's sound changed during the check of Work"
+                );
+            }
+            return false;
+        }
         // A sound device that changed while the session was open counts too: the next opening
         // looks at it anew, and goes without sound if it has to.
         let stirred = why.can_pass_next_time() && !std::mem::replace(&mut self.repeated, true);
@@ -699,6 +730,7 @@ impl<L: Launcher> SupervisedDesktop<L> {
     /// One try to open the session with what the launcher gives it now.
     fn open(&mut self, generation: u64) -> Result<ChildSessions> {
         self.generation = generation;
+        self.prompted = false;
         self.end_failed = false;
         self.last_word = None;
         let (handle, parent) = self.launcher.owner()?;
@@ -706,13 +738,11 @@ impl<L: Launcher> SupervisedDesktop<L> {
         let owner = self.owner.insert(Link::new(handle, generation));
         // Windows says "connected" before it has made the session's display.
         let opening = self.launcher.opening();
-        let Status::Connected { child } = owner.call(Command::Open {
-            parent,
-            // The local press authorizes one question, including when a later
-            // sound failure causes an automatic retry with fewer extras.
-            prompt: std::mem::take(&mut self.prompt),
-        })?
-        else {
+        // The local press authorizes one question; record it so a later sound
+        // failure never triggers a silent retry without a password.
+        let prompt = std::mem::take(&mut self.prompt);
+        self.prompted = prompt;
+        let Status::Connected { child } = owner.call(Command::Open { parent, prompt })? else {
             return Err(ProviderError::Unavailable);
         };
         let pair = ChildSessions { parent, child };
@@ -909,9 +939,10 @@ impl<L: Launcher> ChildDesktop for SupervisedDesktop<L> {
                 Ok(pair) => return Ok(pair),
                 Err(error) => error,
             };
-            // Nothing opens beside a session that Windows still shows. Whoever asked for this one
-            // ends it again, which then has nothing left to do.
-            if self.launcher.extras().is_none()
+            // Nothing opens beside a session that Windows still shows, and a
+            // prompted opening never retries silently without a password.
+            if self.prompted
+                || self.launcher.extras().is_none()
                 || !extras::may_name_an_extra(&error)
                 || self.end(generation).is_err()
             {

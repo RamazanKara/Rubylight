@@ -188,6 +188,141 @@ fn steam_rumble_does_not_outlive_a_parked_session() {
     assert_eq!(rumbles.last(), Some(&ON.to_vec()), "{rumbles:?}");
 }
 
+struct DualSenseHarness {
+    pads: Gamepads,
+    playing: Arc<AtomicBool>,
+    one_shot: Arc<AtomicBool>,
+    phase: usize,
+}
+impl Pads<WaitSource> for DualSenseHarness {
+    fn set_policy(&mut self, policy: Policy) -> Result<()> {
+        Pads::set_policy(&mut self.pads, policy)
+    }
+    fn set_haptics(&mut self, enabled: bool) {
+        Pads::set_haptics(&mut self.pads, enabled);
+    }
+    fn reset_feedback_state(&mut self) {
+        Pads::reset_feedback_state(&mut self.pads);
+    }
+    fn apply(&mut self, event: &Event) -> Result<()> {
+        Pads::apply(&mut self.pads, event)
+    }
+    fn refresh(&mut self) -> Result<()> {
+        Pads::refresh(&mut self.pads)
+    }
+    fn feedback(&mut self) -> Vec<(u16, u16, Vec<u8>)> {
+        if let Some(pad) = self.pads.dualsenses.get(&0) {
+            if self.one_shot.swap(false, Ordering::AcqRel) {
+                pad.actuator_hit();
+            } else if self.playing.load(Ordering::Acquire) {
+                for _ in 0..4 {
+                    pad.actuator_wave(self.phase);
+                    self.phase += 1;
+                }
+            }
+        }
+        Pads::feedback(&mut self.pads)
+    }
+    fn motion_supported(&self, id: u16) -> bool {
+        Pads::motion_supported(&self.pads, id)
+    }
+    fn plugged(&self) -> bool {
+        Pads::plugged(&self.pads)
+    }
+    fn release_all(&mut self) -> Result<()> {
+        Pads::release_all(&mut self.pads)
+    }
+}
+
+fn dualsense_fake() -> (GamepadThread, Arc<AtomicBool>, Arc<AtomicBool>) {
+    let playing = Arc::new(AtomicBool::new(false));
+    let one_shot = Arc::new(AtomicBool::new(false));
+    let pads = GamepadThread::spawn_reported(
+        {
+            let playing = playing.clone();
+            let one_shot = one_shot.clone();
+            move || {
+                let mut pads = super::super::tests::scripted_pads();
+                let pad =
+                    super::super::UsbDualSense::unlinked(super::super::Slot::reserve().unwrap());
+                pads.dualsenses.insert(0, pad);
+                Ok(DualSenseHarness {
+                    pads,
+                    playing: playing.clone(),
+                    one_shot: one_shot.clone(),
+                    phase: 0,
+                })
+            }
+        },
+        Default::default(),
+    )
+    .unwrap();
+    (pads, playing, one_shot)
+}
+
+fn first_nonzero_rumble(pads: &GamepadThread) -> Option<Vec<u8>> {
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < deadline {
+        for report in pads.reports() {
+            if let PadReport::Feedback {
+                id: 0,
+                kind: RUMBLE_DATA,
+                data,
+            } = report
+                && data != OFF
+            {
+                return Some(data);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    None
+}
+
+#[test]
+fn converted_rumble_follows_the_clients_haptics_setting() {
+    let (pads, playing, _) = dualsense_fake();
+    let mut injector = crate::input::Injector::new(r"\\.\DISPLAY99", "vhf").unwrap();
+    let pads = Arc::new(pads);
+    injector.use_gamepads(pads.clone());
+    playing.store(true, Ordering::Release);
+    pads.send(state(0, 1, 0, 0));
+    assert!(
+        first_nonzero_rumble(&pads).is_some(),
+        "converted rumble must start while actuator audio plays"
+    );
+    injector.apply(&Event::Haptics(false)).unwrap();
+    assert_eq!(
+        rumbles_until(&pads, Some(OFF)).last().map(Vec::as_slice),
+        Some(OFF.as_slice()),
+        "turning client haptics off must emit a stop message"
+    );
+    // Steady actuator audio continues while haptics are off, and stays silent.
+    assert!(quiet(&pads));
+    injector.apply(&Event::Haptics(true)).unwrap();
+    assert!(
+        first_nonzero_rumble(&pads).is_some(),
+        "turning client haptics back on must resume converted rumble at once"
+    );
+    playing.store(false, Ordering::Release);
+}
+
+#[test]
+fn converted_rumble_restarts_after_rapid_park_and_activate() {
+    let (pads, _, one_shot) = dualsense_fake();
+    pads.send(state(0, 1, 0, 0));
+    one_shot.store(true, Ordering::Release);
+    let first = first_nonzero_rumble(&pads).expect("initial converted rumble");
+    // Rapid park + activate (< 8 ms, before any parked poll clears sent state).
+    pads.park();
+    pads.activate();
+    // An immediately repeated hit at the exact same quantized level must reach the new client.
+    one_shot.store(true, Ordering::Release);
+    let resumed = first_nonzero_rumble(&pads)
+        .expect("reconnected client must receive converted rumble again");
+    assert_eq!(resumed, first);
+}
+
 /// A pad whose driver signals an event when its feedback request
 /// completes, as ViGEmBus's notification does.
 struct Signalled {

@@ -517,6 +517,17 @@ export const settings: Setting[] = [
     visibleWhen: controllerOn,
   },
   {
+    key: 'dualsense_rumble',
+    label: 'DualSense vibration on other controllers',
+    description: "Some games send their vibration only to a DualSense. Turns it into ordinary vibration for controllers that can't play it.",
+    category: 'input',
+    group: 'Controllers',
+    control: { kind: 'toggle' },
+    default: true,
+    inactiveHint: 'Enable Controller input and Controller vibration to use this setting.',
+    visibleWhen: rumbleOn,
+  },
+  {
     key: 'audio_haptics',
     label: 'Host audio-to-haptics',
     description: "Convert game bass and impacts into DualSense haptics when a game sends no rumble of its own; this host setting is separate from the client's audio-to-haptics. Applies immediately.",

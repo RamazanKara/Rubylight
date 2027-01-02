@@ -1,4 +1,6 @@
 {
+"DualSense vibration on other controllers": "在其他控制器上使用 DualSense 震動",
+"Some games send their vibration only to a DualSense. Turns it into ordinary vibration for controllers that can't play it.": "有些遊戲只會向 DualSense 傳送震動訊號。此選項會將訊號轉換成一般震動，讓無法重現這種震動效果的控制器也能使用。",
 "\n\nOther saved permissions include ": "\n\n其他已儲存的權限包括",
 " Restored devices need new approval for second desktop access.": "還原的裝置需要重新核准才能存取第二個桌面。",
 " of {value}": "（{value}）",
@@ -6689,6 +6691,9 @@
 "Windows did not let Rubylight switch off the rule that blocks it: {error}": "Windows 不允許 Rubylight 關閉封鎖它的規則：{error}",
 "Windows did not list the apps from the Microsoft Store. Sign in at the PC, then try again.": "Windows 未列出來自 Microsoft Store 的應用程式。請先在電腦上登入，然後再試一次。",
 "Windows did not open the second desktop with this password. Restart the PC, then try again.": "Windows 未以此密碼開啟第二個桌面。請重新啟動電腦，然後再試一次。",
+"Approve this device on the PC to connect.": "請在電腦上允許此裝置以進行連線。",
+"This PC's sound was changing during the check of the second desktop. Press once more to try again.": "檢查第二個桌面時，此電腦的聲音正在變更。請再按一次重試。",
+"Windows was not ready to confirm the clipboard settings yet. Try again.": "Windows 尚未準備好確認剪貼簿設定。請再試一次。",
 "Windows did not report where these displays sit, so they are listed in order.": "Windows 未回報這些顯示器的位置，因此依序列出。",
 "Windows did not report whether an independent child session is available.": "Windows 未回報是否有獨立的子工作階段可用。",
 "Windows did not sign in to its second session by itself. Restart this PC once, then try again.": "Windows 沒有自動登入到第二個工作階段。請重新啟動這台電腦一次，然後再試。",

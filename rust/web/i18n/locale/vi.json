@@ -1,4 +1,6 @@
 {
+"DualSense vibration on other controllers": "Rung DualSense trên các tay cầm khác",
+"Some games send their vibration only to a DualSense. Turns it into ordinary vibration for controllers that can't play it.": "Một số trò chơi chỉ gửi tín hiệu rung đến DualSense. Tùy chọn này chuyển tín hiệu đó thành rung thông thường cho các tay cầm không hỗ trợ kiểu rung này.",
 "\n\nOther saved permissions include ": "\n\nCác quyền khác đã lưu gồm ",
 " Restored devices need new approval for second desktop access.": " Thiết bị được khôi phục cần chấp thuận mới để có quyền Màn hình nền thứ hai.",
 " of {value}": " {value}",
@@ -6689,6 +6691,9 @@
 "Windows did not let Rubylight switch off the rule that blocks it: {error}": "Windows không cho Rubylight tắt quy tắc đang chặn nó: {error}",
 "Windows did not list the apps from the Microsoft Store. Sign in at the PC, then try again.": "Windows không liệt kê các ứng dụng từ Microsoft Store. Hãy đăng nhập trên PC rồi thử lại.",
 "Windows did not open the second desktop with this password. Restart the PC, then try again.": "Windows không mở Màn hình nền thứ hai với mật khẩu này. Hãy khởi động lại PC rồi thử lại.",
+"Approve this device on the PC to connect.": "Hãy cho phép thiết bị này trên PC để kết nối.",
+"This PC's sound was changing during the check of the second desktop. Press once more to try again.": "Âm thanh của PC này đang thay đổi trong lúc kiểm tra Màn hình nền thứ hai. Hãy nhấn thêm một lần để thử lại.",
+"Windows was not ready to confirm the clipboard settings yet. Try again.": "Windows chưa sẵn sàng xác nhận cài đặt bảng tạm. Hãy thử lại.",
 "Windows did not report where these displays sit, so they are listed in order.": "Windows không báo vị trí của các màn hình này nên chúng được liệt kê theo thứ tự.",
 "Windows did not report whether an independent child session is available.": "Windows không cho biết có phiên con độc lập hay không.",
 "Windows did not sign in to its second session by itself. Restart this PC once, then try again.": "Windows không tự đăng nhập vào phiên thứ hai. Hãy khởi động lại PC này một lần rồi thử lại.",

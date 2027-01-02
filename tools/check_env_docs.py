@@ -78,6 +78,7 @@ INTERNAL_ENV_VARS: dict[str, str] = {
     "RUBYLIGHT_LIMITER_FILE": "internal path passed to the Linux limiter helper process",
     "RUBYLIGHT_MENU": "internal macOS tray menu mode switch",
     "RUBYLIGHT_SIGNED_APP": "internal macOS updater path override for signed app tests",
+    "RUBYLIGHT_TEST_APPROVAL_REVEAL_OUT": "internal output path handed to the approval window's child test process",
     "RUBYLIGHT_WORKSTATION_IDLE": "internal workstation probe idle setting",
     "RUBYLIGHT_WORKSTATION_INPUT_SETTINGS": "internal workstation probe input setting",
     "RUBYLIGHT_WORKSTATION_ITERATIONS": "internal workstation endurance probe iteration count",

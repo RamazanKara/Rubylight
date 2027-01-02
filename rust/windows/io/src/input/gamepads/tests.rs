@@ -631,7 +631,7 @@ impl Gamepads {
 
 /// A driver whose answers a test scripts, for the paths that only a real
 /// sleep can otherwise reach.
-fn scripted_pads() -> Gamepads {
+pub(super) fn scripted_pads() -> Gamepads {
     let mut pads = broken_pads();
     pads.profile = butterpollo_input_policy::input_policy::VHF_XBOX_SERIES;
     pads.available = 1 << (butterpollo_input_policy::input_policy::VHF_XBOX_SERIES - 1);
@@ -1275,4 +1275,22 @@ fn broken_pads() -> Gamepads {
     .unwrap();
     pads.profile = 0;
     pads
+}
+
+#[test]
+fn converted_rumble_stops_on_detach_even_when_the_last_pad_leaves() {
+    use butterpollo_session::gamepad_thread::Pads;
+    let mut pads = scripted_pads();
+    let pad = UsbDualSense::unlinked(Slot::reserve().unwrap());
+    pad.actuator_hit();
+    pads.dualsenses.insert(0, pad);
+    let buzz = pads.feedback();
+    assert_eq!(buzz.len(), 1);
+    assert_eq!(buzz[0].1, 0x010b);
+    assert_ne!(buzz[0].2, [0; 4]);
+    pads.reconcile_controllers(0).unwrap();
+    assert!(pads.plugged() && pads.feedback_ready());
+    assert_eq!(pads.feedback(), [(0, 0x010b, vec![0; 4])]);
+    assert!(!pads.plugged());
+    assert!(pads.feedback().is_empty());
 }

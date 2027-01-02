@@ -1311,6 +1311,21 @@ fn refused(id: u64, reason: wire::RefusalReason, message: &str) -> Value {
         code: rubylight_native_api::workstation_refusals::code_for(message).map(Into::into),
     })
 }
+fn approval_refused(id: u64, declined: bool) -> Value {
+    let message = if declined {
+        rubylight_native_api::workstation_refusals::APPROVAL_COOLDOWN
+    } else {
+        "Approve this device on the PC to connect."
+    };
+    refused(id, wire::RefusalReason::ApprovalRequired, message)
+}
+fn approval_failure(id: u64, declined: bool, err: CoordinatorError) -> Reply {
+    if matches!(err, CoordinatorError::ConfirmationRequired) || declined {
+        Ok(approval_refused(id, declined))
+    } else {
+        Err(error(err))
+    }
+}
 impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
     fn update_policy(
         &self,
@@ -1671,16 +1686,9 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                         let attempt = attempt.map_err(error)?;
                         drop(transition);
                         drop(admission);
-                        let wait = || {
-                            refused(
-                                id,
-                                wire::RefusalReason::ApprovalRequired,
-                                rubylight_native_api::workstation_refusals::APPROVAL_COOLDOWN,
-                            )
-                        };
                         let prompt = match approval::prompt(h, &mut live, attempt) {
-                            Err(_) if recently_declined(&key) => return Ok(wait()),
-                            result => result.map_err(error)?,
+                            Ok(pending) => pending,
+                            Err(e) => return approval_failure(id, recently_declined(&key), e),
                         };
                         drop(book);
                         drop(live);
@@ -1693,10 +1701,16 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                                     return Err(Denied);
                                 }
                                 if let Poll::Ready(result) = pending.poll(&mut locked) {
-                                    if result.is_err() && recently_declined(&key) {
-                                        return Ok(wait());
+                                    match result {
+                                        Ok(answer) => break Some(answer),
+                                        Err(e) => {
+                                            return approval_failure(
+                                                id,
+                                                recently_declined(&key),
+                                                e,
+                                            );
+                                        }
                                     }
-                                    break Some(result.map_err(error)?);
                                 }
                                 drop(locked);
                                 butterpollo_win_graphics::timing::wait(Duration::from_millis(10));
@@ -1776,6 +1790,9 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                             Err(e) => {
                                 if fresh && !live.has_pending_cleanup() {
                                     self.resources.recover().map_err(|_| Unavailable)?
+                                }
+                                if matches!(e, CoordinatorError::ConfirmationRequired) {
+                                    return Ok(approval_refused(id, recently_declined(&key)));
                                 }
                                 // Windows asks for the password only at the PC, and only after a
                                 // press there.
@@ -3222,6 +3239,97 @@ mod readiness_tests {
                 0
             );
         }
+    }
+
+    #[test]
+    fn confirmation_required_returns_structured_approval_refusal() {
+        let f = crate::state::test_support::Fixture::new();
+        let client = f.client(butterpollo_session::native::VIEW);
+        let checked = Checked {
+            stub: Arc::new(StubProvider::new()),
+            isolated: true,
+            bad_policy: false,
+            refuse_once: Arc::default(),
+            ended: Arc::default(),
+        };
+        WorkstationRuntime::install(
+            &f.host,
+            &checked.stub.evidence(StubProvider::identity()),
+            Arc::new(checked.clone()),
+            TcpListener::bind("127.0.0.1:0").unwrap(),
+            checked,
+            None,
+            Hooks {
+                serve: listener::fixture::connect,
+                start_browser: listener::fixture::start,
+                watch_lock: |_, _| (),
+                #[cfg(target_os = "linux")]
+                browser_control_supported: false,
+                launch_app: |_, _, _, _, _| panic!("no device is there"),
+            },
+        )
+        .unwrap();
+        {
+            let paired = f.host.paired.read().unwrap();
+            let seen = f.host.work_access.snapshot(&paired.clients).unwrap();
+            f.host
+                .work_access
+                .update(
+                    &paired.clients,
+                    butterpollo_session::workstation::access::Update::Grant {
+                        expected_revision: seen.revision,
+                        id: seen.devices[0].id.clone(),
+                        grant: butterpollo_session::workstation::access::Grant {
+                            view: true,
+                            control: true,
+                            require_approval: true,
+                            ..Default::default()
+                        },
+                    },
+                )
+                .unwrap();
+        }
+        // Console unavailable (e.g. PC locked): local approval cannot open and
+        // yields ConfirmationRequired. The device must receive a structured
+        // approval_required refusal rather than PermissionRequired.
+        let runtime = f.host.work_runtime.get().unwrap();
+        runtime.engine.pc_lock(&f.host, Lock::Found);
+        let reply = runtime
+            .request(
+                &f.host,
+                &client,
+                AccessPath::Lan,
+                Request::Session(wire::SessionRequest {
+                    attachment: String::new(),
+                    generation: 1,
+                    request_id: 19,
+                    expected_generation: 0,
+                    expected_revision: 0,
+                    action: wire::SessionAction::Start {},
+                }),
+                &AtomicBool::new(false),
+            )
+            .expect("ConfirmationRequired must not turn into an HTTP permission error");
+        assert_eq!(reply["result"], "refused");
+        assert_eq!(reply["request_id"], 19);
+        assert_eq!(reply["reason"], "approval_required");
+        assert_eq!(
+            reply["message"],
+            "Approve this device on the PC to connect."
+        );
+        assert!(reply.get("code").is_none());
+
+        // After an explicit PC decline, the structured refusal keeps the
+        // existing approval_cooldown code that older clients already know.
+        let cooled = approval_failure(21, true, CoordinatorError::ConfirmationRequired).unwrap();
+        assert_eq!(cooled["result"], "refused");
+        assert_eq!(cooled["request_id"], 21);
+        assert_eq!(cooled["reason"], "approval_required");
+        assert_eq!(cooled["code"], "approval_cooldown");
+        assert_eq!(
+            cooled["message"],
+            rubylight_native_api::workstation_refusals::APPROVAL_COOLDOWN
+        );
     }
 
     #[test]

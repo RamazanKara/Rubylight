@@ -40,6 +40,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
     thread::ThreadId,
+    time::{Duration, Instant},
 };
 use windows::{
     ApplicationModel::DataTransfer::Clipboard,
@@ -88,6 +89,57 @@ impl ClipboardRefusal {
             Self::Invalid => "invalid",
             Self::Unknown => "unknown",
         }
+    }
+
+    /// Fixed small tag for carrying this refusal across the helper pipe.
+    pub const fn tag(self) -> i32 {
+        match self {
+            Self::WorkerIdentity => 1,
+            Self::Runtime => 2,
+            Self::HistorySubscription => 3,
+            Self::RoamingSubscription => 4,
+            Self::InvalidSubscriptionToken => 5,
+            Self::SettingsQueryUnavailable => 6,
+            Self::HistoryEnabled => 7,
+            Self::RoamingEnabled => 8,
+            Self::Notification => 9,
+            Self::Drift => 10,
+            Self::WrongThread => 11,
+            Self::Invalid => 12,
+            Self::Unknown => 13,
+        }
+    }
+
+    /// Decode a fixed tag produced by [`Self::tag`].
+    pub const fn from_tag(tag: i32) -> Option<Self> {
+        match tag {
+            1 => Some(Self::WorkerIdentity),
+            2 => Some(Self::Runtime),
+            3 => Some(Self::HistorySubscription),
+            4 => Some(Self::RoamingSubscription),
+            5 => Some(Self::InvalidSubscriptionToken),
+            6 => Some(Self::SettingsQueryUnavailable),
+            7 => Some(Self::HistoryEnabled),
+            8 => Some(Self::RoamingEnabled),
+            9 => Some(Self::Notification),
+            10 => Some(Self::Drift),
+            11 => Some(Self::WrongThread),
+            12 => Some(Self::Invalid),
+            13 => Some(Self::Unknown),
+            _ => None,
+        }
+    }
+
+    /// Whether Windows could not answer the clipboard settings query yet,
+    /// as opposed to reporting an enabled setting or a privacy change.
+    pub const fn unavailable_yet(self) -> bool {
+        matches!(
+            self,
+            Self::Runtime
+                | Self::HistorySubscription
+                | Self::RoamingSubscription
+                | Self::SettingsQueryUnavailable
+        )
     }
 
     /// Return only a locally typed refusal stage; unknown errors are generic.
@@ -175,12 +227,16 @@ impl ClipboardPrivacyWatch {
     }
 
     fn start(worker: SettingsWorker, invalidate: Option<PlaybackInvalidator>) -> Result<Self> {
-        worker.recheck().map_err(worker_refusal)?;
         let owner = std::thread::current().id();
-        let events = Arc::new(AtomicU64::new(0));
-        let monitor = SettingsMonitor::start_watched(&events, invalidate.clone())?;
-        let state = run_acquire(&events, || worker.recheck(), || monitor.read())?;
-        monitor.verified(std::time::Instant::now())?;
+        let (state, events, monitor) =
+            acquire_with_retry(ACQUIRE_BUDGET, &ACQUIRE_PAUSES, std::thread::sleep, || {
+                worker.recheck().map_err(worker_refusal)?;
+                let events = Arc::new(AtomicU64::new(0));
+                let monitor = SettingsMonitor::start_watched(&events, invalidate.clone())?;
+                let state = run_acquire(&events, || worker.recheck(), || monitor.read())?;
+                monitor.verified(Instant::now())?;
+                Ok((state, events, monitor))
+            })?;
         Ok(Self {
             owner,
             worker,
@@ -536,6 +592,50 @@ fn validate_snapshot(snapshot: ClipboardPrivacySnapshot) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Bounded startup retry window for WinRT clipboard queries while a newly
+/// signed-in child session is still starting its clipboard service. Fits well
+/// inside `Command::Enter`'s 25 s timeout.
+const ACQUIRE_BUDGET: Duration = Duration::from_secs(8);
+const ACQUIRE_PAUSES: [Duration; 5] = [
+    Duration::from_millis(250),
+    Duration::from_millis(500),
+    Duration::from_millis(1000),
+    Duration::from_millis(1500),
+    Duration::from_millis(1500),
+];
+
+/// Retry only initial watch acquisition when Windows could not answer yet.
+/// Enabled settings, notifications, drift and worker failures stop at once.
+fn acquire_with_retry<T>(
+    budget: Duration,
+    pauses: &[Duration],
+    mut sleep: impl FnMut(Duration),
+    mut attempt: impl FnMut() -> Result<T>,
+) -> Result<T> {
+    let started = Instant::now();
+    let mut waits = pauses.iter().copied();
+    loop {
+        match attempt() {
+            Ok(watch) => return Ok(watch),
+            Err(error) => {
+                if !ClipboardRefusal::classify(&error).unavailable_yet() {
+                    return Err(error);
+                }
+                let Some(pause) = waits.next() else {
+                    return Err(error);
+                };
+                let Some(remaining) = budget.checked_sub(started.elapsed()) else {
+                    return Err(error);
+                };
+                if remaining.is_zero() {
+                    return Err(error);
+                }
+                sleep(pause.min(remaining));
+            }
+        }
+    }
 }
 
 fn run_acquire(
@@ -1144,10 +1244,13 @@ mod tests {
         ];
         for (refusal, code) in cases {
             assert_eq!(refusal.code(), code);
+            assert_eq!(ClipboardRefusal::from_tag(refusal.tag()), Some(refusal));
             let error = refuse(refusal, "fixed clipboard privacy refusal");
             assert_eq!(ClipboardRefusal::classify(&error), refusal);
             assert_eq!(ClipboardRefusal::classify(&error).code(), code);
         }
+        assert_eq!(ClipboardRefusal::from_tag(0), None);
+        assert_eq!(ClipboardRefusal::from_tag(99), None);
 
         let unknown = anyhow::anyhow!("account S-1-5-21-secret clipboard content metadata");
         assert_eq!(
@@ -1158,6 +1261,107 @@ mod tests {
             ClipboardRefusal::classify(&unknown.context("identifier detail")),
             ClipboardRefusal::Unknown
         );
+    }
+
+    /// Fault 5 replay: during a slow child logon Windows' WinRT clipboard
+    /// service may not answer immediately while both settings are off.
+    /// Transient query unavailability is retried boundedly; enabled settings
+    /// and privacy/identity failures stop at once.
+    #[test]
+    fn acquire_retries_when_windows_cannot_be_asked_yet_but_never_when_setting_is_on() {
+        let pauses = [
+            Duration::from_millis(10),
+            Duration::from_millis(20),
+            Duration::from_millis(40),
+        ];
+        // Transient unavailability clears on attempt 3.
+        for transient in [
+            ClipboardRefusal::Runtime,
+            ClipboardRefusal::HistorySubscription,
+            ClipboardRefusal::RoamingSubscription,
+            ClipboardRefusal::SettingsQueryUnavailable,
+        ] {
+            assert!(transient.unavailable_yet(), "{transient:?}");
+            let (mut tries, mut slept) = (0, Vec::new());
+            let found = acquire_with_retry(
+                Duration::from_secs(5),
+                &pauses,
+                |d| slept.push(d),
+                || {
+                    tries += 1;
+                    if tries < 3 {
+                        Err(refuse(transient, "not ready yet"))
+                    } else {
+                        Ok("ready")
+                    }
+                },
+            );
+            assert_eq!(found.unwrap(), "ready");
+            assert_eq!(tries, 3);
+            assert_eq!(slept, [pauses[0], pauses[1]]);
+        }
+
+        // Exhausted retries return the exact refusal.
+        let (mut tries, mut slept) = (0, Vec::new());
+        let failed: Result<()> = acquire_with_retry(
+            Duration::from_secs(5),
+            &pauses,
+            |d| slept.push(d),
+            || {
+                tries += 1;
+                Err(refuse(
+                    ClipboardRefusal::SettingsQueryUnavailable,
+                    "still unavailable",
+                ))
+            },
+        );
+        assert_eq!(
+            classified(failed),
+            ClipboardRefusal::SettingsQueryUnavailable
+        );
+        assert_eq!(tries, pauses.len() + 1);
+        assert_eq!(slept, pauses);
+
+        // Zero budget stops after the first attempt.
+        let mut tries = 0;
+        let zero: Result<()> = acquire_with_retry(
+            Duration::ZERO,
+            &pauses,
+            |_| panic!("must not sleep past budget"),
+            || {
+                tries += 1;
+                Err(refuse(ClipboardRefusal::Runtime, "timed out"))
+            },
+        );
+        assert_eq!(classified(zero), ClipboardRefusal::Runtime);
+        assert_eq!(tries, 1);
+
+        // Enabled settings, notifications, drift and worker failures stop at once.
+        for final_refusal in [
+            ClipboardRefusal::HistoryEnabled,
+            ClipboardRefusal::RoamingEnabled,
+            ClipboardRefusal::Notification,
+            ClipboardRefusal::Drift,
+            ClipboardRefusal::WorkerIdentity,
+            ClipboardRefusal::InvalidSubscriptionToken,
+            ClipboardRefusal::WrongThread,
+            ClipboardRefusal::Invalid,
+            ClipboardRefusal::Unknown,
+        ] {
+            assert!(!final_refusal.unavailable_yet(), "{final_refusal:?}");
+            let mut tries = 0;
+            let stopped: Result<()> = acquire_with_retry(
+                Duration::from_secs(5),
+                &pauses,
+                |_| panic!("must not retry {final_refusal:?}"),
+                || {
+                    tries += 1;
+                    Err(refuse(final_refusal, "final refusal"))
+                },
+            );
+            assert_eq!(classified(stopped), final_refusal);
+            assert_eq!(tries, 1);
+        }
     }
 
     #[test]

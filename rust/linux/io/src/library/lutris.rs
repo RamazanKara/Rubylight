@@ -40,6 +40,10 @@ fn find_cover(data: &Path, cache: &Path, icons: Option<&Path>, slug: &str) -> Op
     if !plain(slug) {
         return None;
     }
+    let mut allowed = vec![data, cache];
+    if let Some(icons) = icons {
+        allowed.push(icons);
+    }
     [data, cache]
         .into_iter()
         .flat_map(|root| ["coverart", "banners"].map(|kind| root.join(kind)))
@@ -52,7 +56,7 @@ fn find_cover(data: &Path, cache: &Path, icons: Option<&Path>, slug: &str) -> Op
                     .join(format!("lutris_{slug}.png"))
             })
         }))
-        .find(|path| path.is_file())
+        .find_map(|path| butterpollo_session::library::paths::checked_file_within(&path, &allowed))
 }
 
 /// Read installed non-Steam games from a Lutris `pga.db` file.

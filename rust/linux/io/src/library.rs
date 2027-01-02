@@ -342,14 +342,21 @@ pub fn discover(settings: &library::Settings) -> Discovery {
                 local(settings, games, errors);
                 lutris::discover(games, errors);
                 stores::discover(games, errors);
-                itch::discover(games, errors);
-                emulators::discover(games, errors);
+                if settings.emulators_and_itch {
+                    itch::discover(games, errors);
+                }
+                // User XDG_DATA_HOME desktop overrides take precedence over Flatpak exports.
+                menu::discover_user(games, errors);
                 flatpak::discover(games, errors);
-                menu::discover(games, errors);
+                menu::discover_system(games, errors);
                 true
             }
             Source::Rom => {
                 roms(settings, games, errors);
+                true
+            }
+            Source::Emulator => {
+                emulators::discover(games, errors);
                 true
             }
             // Wine launchers are catalogued by their front ends under local games.

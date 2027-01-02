@@ -12,6 +12,7 @@ pub mod esde;
 pub mod itch_parse;
 mod local;
 mod microsoft;
+pub mod paths;
 pub mod retroarch;
 mod rom;
 mod stores;
@@ -52,6 +53,7 @@ pub enum Source {
     Microsoft,
     Local,
     Rom,
+    Emulator,
 }
 impl Source {
     /// Compare the same Epic namespace/item across legacy and v2 manifests.
@@ -65,7 +67,7 @@ impl Source {
         id.into()
     }
 
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Steam,
         Self::Epic,
         Self::Battlenet,
@@ -75,6 +77,7 @@ impl Source {
         Self::Microsoft,
         Self::Local,
         Self::Rom,
+        Self::Emulator,
     ];
     pub fn key(self) -> &'static str {
         match self {
@@ -87,6 +90,7 @@ impl Source {
             Self::Microsoft => "microsoft",
             Self::Local => "local",
             Self::Rom => "rom",
+            Self::Emulator => "emulator",
         }
     }
     pub fn name(self) -> &'static str {
@@ -100,6 +104,7 @@ impl Source {
             Self::Microsoft => "Microsoft Store and Xbox",
             Self::Local => "Game folders",
             Self::Rom => "ROM folders",
+            Self::Emulator => "Emulators",
         }
     }
     /// What Playnite calls the library plugin for this launcher, now and before the
@@ -113,7 +118,7 @@ impl Source {
             Self::Ubisoft => &["ubisoft", "uplay"],
             Self::Gog => &["gog"],
             Self::Microsoft => &["xbox"],
-            Self::Local | Self::Rom => &[],
+            Self::Local | Self::Rom | Self::Emulator => &[],
         }
     }
     /// The launcher whose library a Playnite library plugin (`playnite-plugin-name`) reads.
@@ -131,7 +136,7 @@ impl Source {
 /// The sources the launcher sync keeps in step, each with Steam's options from the shared
 /// Library sync group and its own switch ([`Options`]): every launcher but Steam, which keeps
 /// its own sync (`crate::steam`), plus game folders and ROM folders.
-pub const SYNCED: [Source; 8] = [
+pub const SYNCED: [Source; 9] = [
     Source::Epic,
     Source::Battlenet,
     Source::Ea,
@@ -140,6 +145,7 @@ pub const SYNCED: [Source; 8] = [
     Source::Microsoft,
     Source::Local,
     Source::Rom,
+    Source::Emulator,
 ];
 impl Source {
     /// Whether the launcher records when each game was last played in a file the scan reads,
@@ -155,6 +161,7 @@ impl Source {
         match self {
             Self::Local => "library_local",
             Self::Rom => "library_rom",
+            Self::Emulator => "library_emulator",
             _ => self.key(),
         }
     }
@@ -191,7 +198,7 @@ impl Options {
         let name = |option: &str| format!("{prefix}_{option}");
         let count =
             |option: &str, default: i64| config.integer(&name(option), default).max(0) as u64;
-        let folder_source = matches!(source, Source::Local | Source::Rom);
+        let folder_source = matches!(source, Source::Local | Source::Rom | Source::Emulator);
         // The shared Library sync value, which a launcher's own key of earlier
         // releases overrides (kept when the launcher differed at the fold).
         let shared_boolean =
@@ -244,6 +251,17 @@ impl Options {
     }
 }
 
+/// Configuration key gating automatic discovery of standalone emulators, RetroArch playlists,
+/// ES-DE gamelists and itch.io games (off by default on Windows, on when unset on Linux).
+pub const EMULATORS_AND_ITCH_KEY: &str = "library_emulators_and_itch_enabled";
+
+/// Whether a `Source::Local` id comes from a prefixed catalogue source rather than a folder scan.
+pub fn is_prefixed_local(id: &str) -> bool {
+    ["menu:", "lutris:", "bottles:", "itch:"]
+        .iter()
+        .any(|prefix| id.starts_with(prefix))
+}
+
 /// Which launchers the scan reads and how the launcher sync keeps each one (`library_*` and
 /// `<launcher>_*` keys, [`Options`]), and the game folders Add games lists.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -256,6 +274,8 @@ pub struct Settings {
     pub local_exclude: Vec<String>,
     /// User-configured generic emulator ROM-folder profiles.
     pub rom_profiles: Vec<RomProfile>,
+    /// Opt-in switch for installed emulators, RetroArch playlists, ES-DE gamelists and itch.io.
+    pub emulators_and_itch: bool,
     /// Steam's switch, `steam_enabled` as Steam's own sync reads it (`crate::steam::Settings`):
     /// off, the scan skips Steam as it skips any launcher that is off.
     pub steam: bool,
@@ -285,6 +305,8 @@ impl Settings {
                 vec![]
             }
         };
+        let emulators_and_itch =
+            config.boolean(EMULATORS_AND_ITCH_KEY, cfg!(target_os = "linux"));
         let mut sources: BTreeMap<Source, Options> = SYNCED
             .into_iter()
             .map(|source| (source, Options::from_config(config, source)))
@@ -294,6 +316,9 @@ impl Settings {
         }
         if let Some(rom) = sources.get_mut(&Source::Rom) {
             rom.enabled = !rom_profiles.is_empty();
+        }
+        if let Some(emulator) = sources.get_mut(&Source::Emulator) {
+            emulator.enabled = emulators_and_itch;
         }
         let steam = crate::steam::Settings::from_config(config);
         Self {
@@ -305,6 +330,7 @@ impl Settings {
                 .map(|entry| entry.trim().to_owned())
                 .collect(),
             rom_profiles,
+            emulators_and_itch,
             steam: steam.enabled,
             steam_include_shortcuts: steam.include_shortcuts,
         }
@@ -320,6 +346,7 @@ impl Settings {
             // A Linux host also reads installed game entries from the application menu.
             Source::Local if !self.local_folders.is_empty() => true,
             Source::Rom => !self.rom_profiles.is_empty(),
+            Source::Emulator => self.emulators_and_itch,
             Source::Steam => self.steam,
             _ => self.options(source).is_some_and(|options| options.enabled),
         }
@@ -360,18 +387,19 @@ impl Settings {
     /// nothing about one it does not read.
     pub fn reads_local(&self, id: &str) -> bool {
         #[cfg(target_os = "linux")]
-        if ["menu:", "lutris:", "bottles:", "itch:", "retroarch:", "esde:", "emu:"]
+        if id.starts_with("itch:") {
+            return self.emulators_and_itch && self.enabled(Source::Local);
+        }
+        #[cfg(target_os = "linux")]
+        if ["menu:", "lutris:", "bottles:"]
             .iter()
             .any(|prefix| id.starts_with(prefix))
         {
             return self.enabled(Source::Local);
         }
         #[cfg(windows)]
-        if ["itch:", "retroarch:", "esde:", "emu:"]
-            .iter()
-            .any(|prefix| id.starts_with(prefix))
-        {
-            return self.enabled(Source::Local);
+        if id.starts_with("itch:") {
+            return self.emulators_and_itch;
         }
         let folder = folder_key(id);
         folder.rsplit_once('\\').is_some_and(|(parent, _)| {
@@ -608,7 +636,10 @@ impl Game {
         let text = |key: &str| app[key].as_str().unwrap_or("");
         let name = name_key(&self.name);
         let same_name = !name.is_empty() && name_key(text("name")) == name;
-        if self.source == Source::Steam {
+        if matches!(self.source, Source::Steam | Source::Emulator) {
+            return false;
+        }
+        if self.source == Source::Local && is_prefixed_local(&self.id) {
             return false;
         }
         if self.source == Source::Epic

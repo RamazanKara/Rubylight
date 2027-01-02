@@ -3,19 +3,45 @@
 use butterpollo_session::library::{
     Game, Launch,
     emulators::{self, EMULATORS, EmulatorSpec},
-    esde, quote_win_arg, retroarch,
+    esde, paths, quote_win_arg, retroarch,
 };
+use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use windows::Win32::Storage::FileSystem;
+
+/// `GetDriveTypeW` value for a fixed local disk (never remote/optical/unknown).
+const DRIVE_FIXED: u32 = 3;
+
+/// Whether `path` sits on a local fixed drive of this PC, avoiding network shares and
+/// removable/sleeping drives during background scans.
+pub(super) fn is_local_fixed_drive(path: &Path) -> bool {
+    if !paths::is_safe_abs_path(path) || !super::on_this_pc(path) {
+        return false;
+    }
+    let Some(root) = path.ancestors().last() else {
+        return false;
+    };
+    let mut wide: Vec<u16> = root.as_os_str().encode_wide().collect();
+    if !wide.ends_with(&[b'\\' as u16]) {
+        wide.push(b'\\' as u16);
+    }
+    wide.push(0);
+    // SAFETY: `wide` is NUL-terminated UTF-16.
+    unsafe { FileSystem::GetDriveTypeW(windows::core::PCWSTR(wide.as_ptr())) == DRIVE_FIXED }
+}
 
 fn env_dir(name: &str) -> Option<PathBuf> {
     std::env::var_os(name)
         .map(PathBuf::from)
-        .filter(|path| path.is_absolute() && path.is_dir())
+        .filter(|path| is_local_fixed_drive(path) && path.is_dir())
 }
 
 fn find_on_path(names: &[&str]) -> Option<PathBuf> {
     let path_var = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&path_var) {
+        if !is_local_fixed_drive(&dir) {
+            continue;
+        }
         for name in names {
             let candidate = dir.join(name);
             if candidate.is_file() {
@@ -47,7 +73,7 @@ fn config_dirs_for(roots: &[PathBuf], spec: &EmulatorSpec) -> Vec<PathBuf> {
     for root in roots {
         for rel in spec.windows_config_dirs {
             let candidate = root.join(rel);
-            if candidate.is_dir() {
+            if is_local_fixed_drive(&candidate) && candidate.is_dir() {
                 dirs.push(candidate);
             }
         }
@@ -63,7 +89,6 @@ fn esde_launch(system: &str, rom_path: &Path, exe_roots: &[PathBuf]) -> Option<L
         "psp" => "ppsspp",
         "ps3" => "rpcs3",
         "wiiu" => "cemu",
-        "xbox" => "xemu",
         _ => return None,
     };
     let spec = EMULATORS.iter().find(|s| s.id == emu_id)?;
@@ -106,20 +131,29 @@ pub(super) fn discover(games: &mut Vec<Game>, errors: &mut Vec<String>) {
     if let Some(dir) = &appdata {
         retro_dirs.push(dir.join("RetroArch"));
     }
-    retro_dirs.push(PathBuf::from(r"C:\RetroArch-Win64"));
+    let default_retro = PathBuf::from(r"C:\RetroArch-Win64");
+    if is_local_fixed_drive(&default_retro) {
+        retro_dirs.push(default_retro);
+    }
     let playlist_dirs: Vec<PathBuf> = retro_dirs.iter().map(|d| d.join("playlists")).collect();
+    let core_dirs: Vec<PathBuf> = retro_dirs
+        .iter()
+        .map(|d| d.join("cores"))
+        .filter(|d| is_local_fixed_drive(d) && d.is_dir())
+        .collect();
     let thumbs = retro_dirs
         .iter()
         .map(|d| d.join("thumbnails"))
         .find(|d| d.is_dir());
-    let retro_exe = find_windows_exe("RetroArch", &["retroarch.exe"], &exe_roots)
-        .or_else(|| {
-            let fallback = PathBuf::from(r"C:\RetroArch-Win64\retroarch.exe");
-            fallback.is_file().then_some(fallback)
-        });
+    let retro_exe = find_windows_exe("RetroArch", &["retroarch.exe"], &exe_roots).or_else(|| {
+        let fallback = PathBuf::from(r"C:\RetroArch-Win64\retroarch.exe");
+        (is_local_fixed_drive(&fallback) && fallback.is_file()).then_some(fallback)
+    });
     retroarch::scan_playlists(
         &playlist_dirs,
         retro_exe.as_deref(),
+        None,
+        &core_dirs,
         thumbs.as_deref(),
         games,
         errors,

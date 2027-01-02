@@ -1,8 +1,8 @@
 //! Table-driven read-only game-list reader for major standalone emulators on Linux and Windows.
 //!
-//! Covers Dolphin, PCSX2, DuckStation, PPSSPP, RPCS3, Cemu and xemu from native, Flatpak,
-//! AppImage and Windows locations using their documented command-line flags and local covers.
-use super::{Game, Launch, Source, folder_key, retroarch::quote_arg, rom::clean_rom_title};
+//! Covers Dolphin, PCSX2, DuckStation, PPSSPP, RPCS3 and Cemu from native, Flatpak, AppImage and
+//! Windows locations using their documented command-line flags and local covers.
+use super::{Game, Launch, Source, folder_key, paths, retroarch::quote_arg, rom::clean_rom_title};
 use serde::Deserialize;
 use std::collections::{HashSet, VecDeque};
 use std::io::Read;
@@ -27,8 +27,6 @@ pub enum ConfigFormat {
     Rpcs3Yaml,
     /// `settings.xml` `<GamePaths><Entry>` (Cemu).
     CemuXml,
-    /// `xemu.toml` `[sys.files] dvd_path` (xemu).
-    XemuToml,
 }
 
 /// One row of the table-driven standalone emulator registry.
@@ -141,21 +139,6 @@ pub const EMULATORS: &[EmulatorSpec] = &[
         windows_config_dirs: &["Cemu"],
         windows_exes: &["Cemu.exe"],
     },
-    EmulatorSpec {
-        id: "xemu",
-        name: "xemu",
-        format: ConfigFormat::XemuToml,
-        config_rel: "xemu.toml",
-        extensions: &[".iso", ".xiso"],
-        cover_dirs: &[],
-        launch_prefix: &["-full-screen", "-dvd_path"],
-        flatpak_id: "app.xemu.xemu",
-        linux_config_dirs: &[".local/share/xemu/xemu"],
-        linux_bins: &["xemu"],
-        appimage_prefixes: &["xemu"],
-        windows_config_dirs: &["xemu/xemu"],
-        windows_exes: &["xemu.exe"],
-    },
 ];
 
 /// A discovered game folder with recursion flag.
@@ -180,7 +163,6 @@ pub fn parse_config(format: ConfigFormat, text: &str) -> ParsedConfig {
         ConfigFormat::RecentFilesIni => parse_recent_ini(text),
         ConfigFormat::Rpcs3Yaml => parse_rpcs3_yaml(text),
         ConfigFormat::CemuXml => parse_cemu_xml(text),
-        ConfigFormat::XemuToml => parse_xemu_toml(text),
     }
 }
 
@@ -213,7 +195,7 @@ fn parse_dolphin_ini(text: &str) -> ParsedConfig {
     ParsedConfig {
         folders: indexed
             .into_iter()
-            .filter(|p| p.is_absolute())
+            .filter(|p| paths::is_safe_abs_path(p))
             .map(|path| GameFolder { path, recursive })
             .collect(),
         files: vec![],
@@ -244,7 +226,7 @@ fn parse_gamelist_ini(text: &str) -> ParsedConfig {
         };
         for part in value.split(';').map(str::trim).filter(|p| !p.is_empty()) {
             let path = PathBuf::from(part);
-            if path.is_absolute() {
+            if paths::is_safe_abs_path(&path) {
                 folders.push(GameFolder { path, recursive });
             }
         }
@@ -275,7 +257,7 @@ fn parse_recent_ini(text: &str) -> ParsedConfig {
             .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
         {
             let path = PathBuf::from(value);
-            if path.is_absolute() {
+            if paths::is_safe_abs_path(&path) {
                 files.push((None, path));
             }
         }
@@ -305,7 +287,7 @@ fn parse_rpcs3_yaml(text: &str) -> ParsedConfig {
             continue;
         }
         let path = PathBuf::from(path_str);
-        if path.is_absolute() {
+        if paths::is_safe_abs_path(&path) {
             files.push((Some(id.to_owned()), path));
         }
     }
@@ -339,7 +321,7 @@ fn parse_cemu_xml(text: &str) -> ParsedConfig {
         .filter_map(|entry| {
             let trimmed = entry.trim();
             let path = PathBuf::from(trimmed);
-            (!trimmed.is_empty() && path.is_absolute()).then_some(GameFolder {
+            (!trimmed.is_empty() && paths::is_safe_abs_path(&path)).then_some(GameFolder {
                 path,
                 recursive: true,
             })
@@ -348,34 +330,6 @@ fn parse_cemu_xml(text: &str) -> ParsedConfig {
     ParsedConfig {
         folders,
         files: vec![],
-    }
-}
-
-fn parse_xemu_toml(text: &str) -> ParsedConfig {
-    let mut section = "";
-    let mut files = Vec::new();
-    for raw in text.lines() {
-        let line = raw.split('#').next().unwrap_or("").trim();
-        if let Some(name) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-            section = name.trim();
-            continue;
-        }
-        if !section.eq_ignore_ascii_case("sys.files") {
-            continue;
-        }
-        if let Some((key, value)) = line.split_once('=')
-            && key.trim().eq_ignore_ascii_case("dvd_path")
-        {
-            let value = value.trim().trim_matches(['"', '\'']);
-            let path = PathBuf::from(value);
-            if !value.is_empty() && path.is_absolute() {
-                files.push((None, path));
-            }
-        }
-    }
-    ParsedConfig {
-        folders: vec![],
-        files,
     }
 }
 
@@ -435,33 +389,28 @@ fn find_local_cover(config_dir: &Path, spec: &EmulatorSpec, game_path: &Path, ke
         if let Some(stem) = stem
             && let Some(found) = COVER_EXTS
                 .iter()
-                .map(|ext| parent.join(format!("{stem}.{ext}")))
-                .find(|p| p.is_file())
+                .find_map(|ext| paths::checked_file_within(&parent.join(format!("{stem}.{ext}")), &[parent]))
         {
             return Some(found);
         }
     }
     if spec.id == "rpcs3" {
-        let icon = game_path.join("ICON0.PNG");
-        if icon.is_file() {
-            return Some(icon);
-        }
-        let nested = game_path.join("PS3_GAME/ICON0.PNG");
-        if nested.is_file() {
-            return Some(nested);
+        for rel in ["ICON0.PNG", "PS3_GAME/ICON0.PNG"] {
+            if let Some(found) = paths::checked_file_within(&game_path.join(rel), &[game_path]) {
+                return Some(found);
+            }
         }
     }
     let stem = game_path.file_stem().map(|s| s.to_string_lossy().into_owned());
     for dir_rel in spec.cover_dirs {
         let dir = config_dir.join(dir_rel);
         for candidate_stem in [key, stem.as_deref()].into_iter().flatten() {
-            if candidate_stem.is_empty() || candidate_stem.contains(['/', '\\', '\0']) {
+            if candidate_stem.is_empty() || candidate_stem.contains(['/', '\\', '\0']) || candidate_stem == ".." {
                 continue;
             }
             if let Some(found) = COVER_EXTS
                 .iter()
-                .map(|ext| dir.join(format!("{candidate_stem}.{ext}")))
-                .find(|p| p.is_file())
+                .find_map(|ext| paths::checked_file_within(&dir.join(format!("{candidate_stem}.{ext}")), &[&dir]))
             {
                 return Some(found);
             }
@@ -583,7 +532,10 @@ pub fn scan_emulator(
             return;
         }
         entries_seen += 1;
-        if !path.exists() {
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || (!meta.is_file() && !meta.is_dir()) {
             continue;
         }
         let target_key = folder_key(&path.to_string_lossy());
@@ -592,16 +544,17 @@ pub fn scan_emulator(
         }
         let title = resolve_game_title(spec, &path, key.as_deref());
         let mut game = Game::new(
-            Source::Local,
-            format!("emu:{}:{target_key}", spec.id),
+            Source::Emulator,
+            paths::canonical_rom_id(&path),
             title,
-            if path.is_dir() {
-                &path
-            } else {
-                path.parent().unwrap_or(&path)
-            },
+            Path::new(""),
             build_launch(spec, exe, flatpak_bin, &path),
         );
+        game.working_dir = if meta.is_dir() {
+            path.clone()
+        } else {
+            path.parent().unwrap_or(Path::new("")).to_path_buf()
+        };
         game.cover = find_local_cover(config_dir, spec, &path, key.as_deref());
         games.push(game);
     }
@@ -648,12 +601,13 @@ pub fn scan_emulator(
                 }
                 let title = resolve_game_title(spec, &path, None);
                 let mut game = Game::new(
-                    Source::Local,
-                    format!("emu:{}:{target_key}", spec.id),
+                    Source::Emulator,
+                    paths::canonical_rom_id(&path),
                     title,
-                    path.parent().unwrap_or(&path),
+                    Path::new(""),
                     build_launch(spec, exe, flatpak_bin, &path),
                 );
+                game.working_dir = path.parent().unwrap_or(Path::new("")).to_path_buf();
                 game.cover = find_local_cover(config_dir, spec, &path, None);
                 games.push(game);
             }
@@ -737,12 +691,6 @@ mod tests {
             &fill(include_str!("fixtures/emulators/cemu_settings.xml")),
         );
         assert_eq!(cemu.folders.len(), 1);
-
-        let xemu = parse_config(
-            ConfigFormat::XemuToml,
-            &fill(include_str!("fixtures/emulators/xemu.toml")),
-        );
-        assert_eq!(xemu.files.len(), 1);
     }
 
     #[test]
@@ -769,8 +717,14 @@ mod tests {
         );
         assert!(errors.is_empty());
         assert_eq!(games.len(), 1);
+        assert_eq!(games[0].source, Source::Emulator);
+        assert!(games[0].id.starts_with("rom:"));
+        assert!(games[0].install_dir.is_empty());
         assert_eq!(games[0].name, "Orbit Legends");
-        assert_eq!(games[0].cover, Some(ps3_game.join("ICON0.PNG")));
+        assert_eq!(
+            games[0].cover,
+            Some(std::fs::canonicalize(ps3_game.join("ICON0.PNG")).unwrap())
+        );
         assert!(games[0].launch.as_ref().unwrap().command().contains("--no-gui"));
 
         let cemu_dir = dir.path().join("cemu");

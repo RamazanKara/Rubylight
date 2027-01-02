@@ -3,9 +3,9 @@
 //! Handles verdict candidate selection, safe relative paths, cover CDN allowlisting,
 //! RFC 3339 / Unix timestamp parsing, and `seconds_run` conversion without tying callers
 //! to a specific SQLite binding.
-use super::{Game, Launch, Source};
+use super::{Game, Launch, Source, paths};
 use serde::Deserialize;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 /// Maximum number of itch.io caves read per database.
 pub const MAX_ITCH_GAMES: usize = 10_000;
@@ -42,21 +42,10 @@ pub fn itch_cover_url(url: &str) -> bool {
 
 /// Join a relative executable path onto `folder`, refusing absolute paths and `..` traversal.
 pub fn safe_relative(folder: &Path, value: &str) -> Option<PathBuf> {
-    if value.is_empty()
-        || value.contains(['\0', ':'])
-        || value.starts_with(['/', '\\'])
-        || value.split(['/', '\\']).any(|part| part == "..")
-    {
+    if !paths::is_safe_rel_path(value) {
         return None;
     }
-    let path = Path::new(value);
-    if !path
-        .components()
-        .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
-    {
-        return None;
-    }
-    Some(folder.join(path))
+    Some(folder.join(value))
 }
 
 /// Pick the best native executable from a cave's `verdict` JSON for the current OS.
@@ -85,9 +74,7 @@ pub fn pick_executable_for(
         })
         .filter_map(|candidate| {
             let path = safe_relative(install_dir, &candidate.path)?;
-            if !path.is_file() {
-                return None;
-            }
+            let path = paths::checked_file_within(&path, &[install_dir])?;
             let flavor = candidate.flavor.to_ascii_lowercase();
             let flavor_rank = match flavor.as_str() {
                 "linux" | "windows" => 0u8,
@@ -207,10 +194,14 @@ pub fn build_itch_game(row: ItchRow<'_>, key: &str, has_client: bool) -> Option<
     {
         return None;
     }
-    let install_dir = if !row.custom_dir.is_empty() && Path::new(row.custom_dir).is_absolute() {
+    let install_dir = if !row.custom_dir.is_empty() && paths::is_safe_abs_path(Path::new(row.custom_dir)) {
         PathBuf::from(row.custom_dir)
-    } else if Path::new(row.install_root).is_absolute() && plain_segment(row.folder_name) {
-        Path::new(row.install_root).join(row.folder_name)
+    } else if paths::is_safe_abs_path(Path::new(row.install_root)) && plain_segment(row.folder_name) {
+        let joined = Path::new(row.install_root).join(row.folder_name);
+        if !paths::is_safe_abs_path(&joined) {
+            return None;
+        }
+        joined
     } else {
         return None;
     };
@@ -241,8 +232,7 @@ pub fn build_itch_game(row: ItchRow<'_>, key: &str, has_client: bool) -> Option<
         .map(str::to_owned);
     game.cover = ["cover.png", "cover.jpg", "folder.jpg"]
         .into_iter()
-        .map(|name| install_dir.join(name))
-        .find(|path| path.is_file());
+        .find_map(|name| paths::checked_file_within(&install_dir.join(name), &[&install_dir]));
     Some(game)
 }
 
@@ -295,5 +285,16 @@ mod tests {
             Some(win.as_path())
         );
         assert!(safe_relative(dir.path(), "../escape").is_none());
+        #[cfg(unix)]
+        {
+            let outside = tempfile::tempdir().unwrap();
+            let target = outside.path().join("evil.x86_64");
+            std::fs::write(&target, b"elf").unwrap();
+            let link = dir.path().join("escape.x86_64");
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            let link_verdict =
+                r#"{"candidates":[{"path":"escape.x86_64","flavor":"linux","arch":"amd64"}]}"#;
+            assert!(pick_executable_for(dir.path(), link_verdict, false).is_none());
+        }
     }
 }

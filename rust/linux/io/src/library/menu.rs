@@ -20,23 +20,32 @@ pub(super) fn catalogued_names(games: &[Game]) -> HashSet<String> {
         .collect()
 }
 
-/// The programs of the desktop's menu that are games, excluding launchers, Flatpak exports
-/// (handled by `flatpak.rs`) and games Steam, Heroic, Lutris, Bottles or itch.io list themselves.
-pub(super) fn discover(games: &mut Vec<Game>, errors: &mut Vec<String>) {
-    let mut roots = vec![];
+/// Scan user-local (`XDG_DATA_HOME`) menu overrides so they win over Flatpak exports.
+pub(super) fn discover_user(games: &mut Vec<Game>, errors: &mut Vec<String>) {
     let home = std::env::home_dir();
-    if let Some(data) = std::env::var_os("XDG_DATA_HOME")
+    let Some(data) = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .filter(|dir| dir.is_absolute())
         .or_else(|| home.map(|home| home.join(".local/share")))
-    {
-        roots.push(data);
-    }
+    else {
+        return;
+    };
+    discover_roots(&[data], games, errors);
+}
+
+/// The programs of the system desktop menu that are games, excluding launchers, Flatpak exports
+/// (handled by `flatpak.rs`) and games Steam, Heroic, Lutris, Bottles or itch.io list themselves.
+pub(super) fn discover_system(games: &mut Vec<Game>, errors: &mut Vec<String>) {
     let system = std::env::var_os("XDG_DATA_DIRS").filter(|dirs| !dirs.is_empty());
-    roots.extend(std::env::split_paths(
+    let mut roots: Vec<PathBuf> = std::env::split_paths(
         &system.unwrap_or_else(|| "/usr/local/share:/usr/share".into()),
-    ));
+    )
+    .collect();
     roots.push(PathBuf::from("/var/lib/snapd/desktop"));
+    discover_roots(&roots, games, errors);
+}
+
+fn discover_roots(roots: &[PathBuf], games: &mut Vec<Game>, errors: &mut Vec<String>) {
     let flatpak_roots: HashSet<_> = super::flatpak::export_roots().into_iter().collect();
     let mut seen: std::collections::BTreeSet<String> = games
         .iter()
@@ -46,8 +55,8 @@ pub(super) fn discover(games: &mut Vec<Game>, errors: &mut Vec<String>) {
         .collect();
     let mut scanned = std::collections::BTreeSet::new();
     let catalogued = catalogued_names(games);
-    for root in roots.into_iter().filter(|root| root.is_absolute()) {
-        if flatpak_roots.contains(&root) || !scanned.insert(root.clone()) {
+    for root in roots.iter().filter(|root| root.is_absolute()) {
+        if flatpak_roots.contains(root) || !scanned.insert(root.clone()) {
             continue;
         }
         for path in catalogue(&root.join("applications"), errors) {

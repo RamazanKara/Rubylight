@@ -11,6 +11,34 @@ use std::path::{Path, PathBuf};
 
 const ICON_SIZES: &[&str] = &["512x512", "256x256", "128x128", "64x64", "scalable"];
 
+/// `flatpak run` options that consume the next word when written without `=`.
+const VALUE_FLAGS: &[&str] = &[
+    "--arch",
+    "--branch",
+    "--command",
+    "--commit",
+    "--cwd",
+    "--device",
+    "--env",
+    "--env-fd",
+    "--file-forwarding",
+    "--filesystem",
+    "--installation",
+    "--nofilesystem",
+    "--nosocket",
+    "--own-name",
+    "--runtime",
+    "--runtime-version",
+    "--share",
+    "--socket",
+    "--system-own-name",
+    "--system-talk-name",
+    "--talk-name",
+    "--unshare",
+    "--app-path",
+    "--usr-path",
+];
+
 /// Extract a Flatpak application ID from a `.desktop` entry's `X-Flatpak` field or `Exec` words.
 pub(super) fn entry_app_id(
     entry: &std::collections::BTreeMap<&str, &str>,
@@ -23,9 +51,21 @@ pub(super) fn entry_app_id(
     if iter.next().map(String::as_str) != Some("run") {
         return None;
     }
-    iter.find(|word| !word.starts_with('-'))
-        .filter(|id| plain(id))
-        .cloned()
+    while let Some(word) = iter.next() {
+        if word == "--" {
+            return iter.next().filter(|id| plain(id)).cloned();
+        }
+        if word.starts_with('-') {
+            if !word.contains('=') && VALUE_FLAGS.contains(&word.as_str()) {
+                let _ = iter.next();
+            }
+            continue;
+        }
+        if plain(word) {
+            return Some(word.clone());
+        }
+    }
+    None
 }
 
 /// Resolve an exported Flatpak icon name under `<export_root>/icons/hicolor/*/apps/`.
@@ -35,23 +75,26 @@ fn resolve_icon(export_root: &Path, icon: &str) -> Option<PathBuf> {
     }
     let as_path = PathBuf::from(icon);
     if as_path.is_absolute() {
-        return as_path.is_file().then_some(as_path);
+        return butterpollo_session::library::paths::checked_file_within(&as_path, &[export_root]);
     }
     if !plain(icon) {
         return None;
     }
-    ICON_SIZES
-        .iter()
-        .flat_map(|size| {
-            ["png", "svg"].map(|ext| {
-                export_root
-                    .join("icons/hicolor")
-                    .join(size)
-                    .join("apps")
-                    .join(format!("{icon}.{ext}"))
-            })
-        })
-        .find(|path| path.is_file())
+    for size in ICON_SIZES {
+        for ext in ["png", "svg"] {
+            let candidate = export_root
+                .join("icons/hicolor")
+                .join(size)
+                .join("apps")
+                .join(format!("{icon}.{ext}"));
+            if let Some(verified) =
+                butterpollo_session::library::paths::checked_file_within(&candidate, &[export_root])
+            {
+                return Some(verified);
+            }
+        }
+    }
+    None
 }
 
 /// Parse the running application ID from a Flatpak sandbox's `/.flatpak-info` file.
@@ -104,7 +147,12 @@ fn discover_in(
     games: &mut Vec<Game>,
     errors: &mut Vec<String>,
 ) {
-    let mut seen = BTreeSet::new();
+    let mut seen: BTreeSet<String> = games
+        .iter()
+        .filter(|game| game.source == butterpollo_session::library::Source::Local)
+        .filter_map(|game| game.id.strip_prefix("menu:"))
+        .map(|id| format!("{id}.desktop"))
+        .collect();
     let mut scanned = BTreeSet::new();
     for root in roots.iter().filter(|root| root.is_absolute()) {
         if !scanned.insert(root.clone()) {
@@ -194,6 +242,19 @@ mod tests {
         assert_eq!(
             entry_app_id(&empty, &fallback_words).as_deref(),
             Some("org.example.Fallback")
+        );
+        let spaced_flags = vec![
+            "/usr/bin/flatpak".into(),
+            "run".into(),
+            "--command".into(),
+            "custom-bin".into(),
+            "--branch".into(),
+            "stable".into(),
+            "org.example.Spaced".into(),
+        ];
+        assert_eq!(
+            entry_app_id(&empty, &spaced_flags).as_deref(),
+            Some("org.example.Spaced")
         );
         assert_eq!(
             parse_flatpak_info(FLATPAK_INFO).as_deref(),

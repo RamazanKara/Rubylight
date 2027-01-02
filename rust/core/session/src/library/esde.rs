@@ -3,12 +3,12 @@
 //! Reads game names, existing local artwork (`<image>`, `<thumbnail>`, or EmuDeck
 //! `downloaded_media/<system>/covers`), `<lastplayed>` (`YYYYMMDDTHHMMSS`) and `<gametime>`
 //! (seconds converted to minutes). Read-only; never downloads metadata or artwork.
-use super::{Game, Launch, Source, folder_key, itch_parse::days_from_civil};
+use super::{Game, Launch, Source, itch_parse::days_from_civil, paths};
 use anyhow::Result;
 use serde::Deserialize;
 use std::collections::HashSet;
 use std::io::Read;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 /// Maximum entries accepted across an ES-DE / EmulationStation scan.
 pub const MAX_ESDE_GAMES: usize = 20_000;
@@ -59,26 +59,22 @@ pub fn parse_es_timestamp(raw: &str) -> Option<u64> {
     (total > 0).then_some(total as u64)
 }
 
-/// Resolve a relative `./file` entry inside `base_dir`, refusing `..` traversal.
-fn resolve_entry_path(base_dir: &Path, raw: &str) -> Option<PathBuf> {
+/// Resolve a relative `./file` entry inside `base_dir` (or an absolute path strictly inside
+/// `allowed_roots`), refusing `..` traversal, control characters, UNC paths and escaping links.
+fn resolve_entry_path(base_dir: &Path, raw: &str, allowed_roots: &[&Path]) -> Option<PathBuf> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.contains('\0') {
+    if paths::has_forbidden_chars(trimmed) {
         return None;
     }
     let candidate = Path::new(trimmed);
-    if candidate.is_absolute() {
-        return (!candidate
-            .components()
-            .any(|c| matches!(c, Component::ParentDir)))
-        .then(|| candidate.to_path_buf());
-    }
-    if candidate
-        .components()
-        .any(|c| matches!(c, Component::ParentDir))
-    {
+    let joined = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else if paths::is_safe_rel_path(trimmed) {
+        base_dir.join(candidate)
+    } else {
         return None;
-    }
-    Some(base_dir.join(candidate))
+    };
+    paths::checked_file_within(&joined, allowed_roots)
 }
 
 fn find_esde_cover(
@@ -89,10 +85,12 @@ fn find_esde_cover(
     image: &str,
     thumbnail: &str,
 ) -> Option<PathBuf> {
+    let mut allowed = vec![gamelist_dir];
+    if let Some(media) = media_root {
+        allowed.push(media);
+    }
     for raw in [image, thumbnail] {
-        if let Some(path) = resolve_entry_path(gamelist_dir, raw)
-            && path.is_file()
-        {
+        if let Some(path) = resolve_entry_path(gamelist_dir, raw, &allowed) {
             return Some(path);
         }
     }
@@ -101,12 +99,13 @@ fn find_esde_cover(
         return None;
     }
     let stem = rom_path.file_stem()?.to_string_lossy();
+    let system_media = media.join(system);
     for kind in ["covers", "miximages", "screenshots"] {
-        let dir = media.join(system).join(kind);
+        let dir = system_media.join(kind);
         for ext in COVER_EXTS {
             let candidate = dir.join(format!("{stem}.{ext}"));
-            if candidate.is_file() {
-                return Some(candidate);
+            if let Some(verified) = paths::checked_file_within(&candidate, &[&system_media]) {
+                return Some(verified);
             }
         }
     }
@@ -138,12 +137,9 @@ pub fn parse_gamelist(
             truncated = true;
             break;
         }
-        let Some(rom_path) = resolve_entry_path(gamelist_dir, &item.path) else {
+        let Some(rom_path) = resolve_entry_path(gamelist_dir, &item.path, &[gamelist_dir]) else {
             continue;
         };
-        if !rom_path.is_file() {
-            continue;
-        }
         let title = if !item.name.trim().is_empty() && !item.name.chars().any(char::is_control) {
             item.name.trim().to_owned()
         } else {
@@ -157,12 +153,13 @@ pub fn parse_gamelist(
         }
         let launch = resolve_launch(system, &rom_path);
         let mut game = Game::new(
-            Source::Local,
-            format!("esde:{}", folder_key(&rom_path.to_string_lossy())),
+            Source::Emulator,
+            paths::canonical_rom_id(&rom_path),
             title,
-            rom_path.parent().unwrap_or(&rom_path),
+            Path::new(""),
             launch,
         );
+        game.working_dir = rom_path.parent().unwrap_or(Path::new("")).to_path_buf();
         game.cover = find_esde_cover(
             media_root,
             system,
@@ -297,33 +294,58 @@ mod tests {
         assert!(!truncated);
         assert_eq!(games.len(), 2);
 
+        assert_eq!(games[0].source, Source::Emulator);
+        assert!(games[0].id.starts_with("rom:"));
+        assert!(games[0].install_dir.is_empty());
         assert_eq!(games[0].name, "Chrono Sample");
-        assert_eq!(games[0].cover.as_deref(), Some(cover1.as_path()));
+        assert_eq!(
+            games[0].cover.as_deref(),
+            Some(std::fs::canonicalize(&cover1).unwrap().as_path())
+        );
         assert_eq!(games[0].playtime_minutes, Some(61));
         assert_eq!(games[0].last_played, Some(1_798_749_000));
 
         assert_eq!(games[1].name, "Pixel Runner");
-        assert_eq!(games[1].cover.as_deref(), Some(cover2.as_path()));
+        assert_eq!(
+            games[1].cover.as_deref(),
+            Some(std::fs::canonicalize(&cover2).unwrap().as_path())
+        );
         assert_eq!(games[1].playtime_minutes, Some(2));
         assert_eq!(games[1].last_played, Some(1_794_734_100));
     }
 
     #[test]
-    fn falls_back_to_esde_downloaded_media_covers() {
+    fn falls_back_to_esde_downloaded_media_covers_and_rejects_outside_paths() {
         let dir = tempfile::tempdir().unwrap();
         let rom_dir = dir.path().join("roms/snes");
         let media = dir.path().join("downloaded_media");
+        let outside = dir.path().join("outside_secret.png");
         let cover = media.join("snes/covers/Pixel Runner.png");
         std::fs::create_dir_all(&rom_dir).unwrap();
         std::fs::create_dir_all(cover.parent().unwrap()).unwrap();
         std::fs::write(rom_dir.join("Pixel Runner.sfc"), b"rom").unwrap();
         std::fs::write(&cover, b"png").unwrap();
+        std::fs::write(&outside, b"secret").unwrap();
 
-        let xml = r#"<gameList><game><path>./Pixel Runner.sfc</path><name>Pixel Runner</name></game></gameList>"#;
+        let xml = format!(
+            r#"<gameList><game><path>./Pixel Runner.sfc</path><name>Pixel Runner</name><image>{}</image></game></gameList>"#,
+            outside.display()
+        );
         let (games, _) =
             parse_gamelist(xml.as_bytes(), "snes", &rom_dir, Some(&media), 10, |_, _| None)
                 .unwrap();
         assert_eq!(games.len(), 1);
-        assert_eq!(games[0].cover.as_deref(), Some(cover.as_path()));
+        assert_eq!(
+            games[0].cover.as_deref(),
+            Some(std::fs::canonicalize(&cover).unwrap().as_path())
+        );
+        let no_media_xml = format!(
+            r#"<gameList><game><path>./Pixel Runner.sfc</path><name>Pixel Runner</name><image>{}</image></game></gameList>"#,
+            outside.display()
+        );
+        let (games, _) =
+            parse_gamelist(no_media_xml.as_bytes(), "snes", &rom_dir, None, 10, |_, _| None)
+                .unwrap();
+        assert_eq!(games[0].cover, None);
     }
 }

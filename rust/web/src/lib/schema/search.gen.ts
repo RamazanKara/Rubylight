@@ -140,6 +140,7 @@ export const SEARCH_WORDS: Readonly<Record<string, readonly string[]>> = {
   playnite_fullscreen_entry_enabled: ['playnite', 'big picture', 'fullscreen'],
   library_local_folders: ['add games', 'custom games', 'portable games'],
   library_rom_profiles: ['emulator games', 'retroarch', 'roms'],
+  library_emulators_and_itch_enabled: ['emulators', 'itch', 'retroarch', 'emulationstation', 'dolphin'],
   steamgriddb_api_key: ['game covers', 'artwork', 'missing pictures'],
   guest_join: ['split screen', 'multiplayer', 'second player', 'local coop'],
   pen_barrel_roll: ['apple pencil', 's pen', 'drawing'],

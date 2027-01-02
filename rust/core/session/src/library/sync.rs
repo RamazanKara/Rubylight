@@ -291,6 +291,7 @@ fn source_of(app: &Value) -> Option<Source> {
         "microsoft" => Some(Source::Microsoft),
         "local" => Some(Source::Local),
         "rom" => Some(Source::Rom),
+        "emulator" => Some(Source::Emulator),
         _ => None,
     }
 }
@@ -939,6 +940,11 @@ impl AppIndex {
                     return;
                 }
             }
+        }
+        if game.source == Source::Emulator
+            || (game.source == Source::Local && super::is_prefixed_local(&game.id))
+        {
+            return;
         }
         if !self.by_name.is_empty() {
             let name = name_key(&game.name);

@@ -255,6 +255,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Game folders: Game folders | `library_local_folders` | none | Folders containing one game per subfolder (such as D:\Games) for games not managed by a launcher. |
 | Game folders: Excluded folders | `library_local_exclude` | none | Subfolders inside your Game folders to skip during scanning, by name or full path. |
 | ROM folders: ROM folder profiles | `library_rom_profiles` | none | Emulator profiles that scan folders for matching ROM files and add them to your library. Playnite sync remains separate. |
+| ROM folders: Emulators and itch.io | `library_emulators_and_itch_enabled` | `false` | Scan installed emulators, RetroArch playlists, ES-DE gamelists and itch.io games read-only. Off by default on Windows so background scans do not wake sleeping drives. |
 | Covers: SteamGridDB API key | `steamgriddb_api_key` | none | Automatically fetch cover art from SteamGridDB for apps without covers. Sends app names or Steam IDs to SteamGridDB. |
 | Play together: Background game mode | `background_mode` | `workstation` (Second desktop) | How a game plays for a device while someone else uses this PC. Second desktop runs it in a Windows session of its own once set up; Co-op helper plays the games it supports. |
 | Play together: Co-op helper folder | `nucleus_path` | empty | Folder containing the unpacked co-op helper 2.4.2 (under C:\Program Files) required for multi-instance co-op and for background games when you select Co-op helper. |

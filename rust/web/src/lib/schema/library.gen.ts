@@ -495,6 +495,16 @@ export const settings: Setting[] = [
     default: '[]',
   },
   {
+    key: 'library_emulators_and_itch_enabled',
+    label: 'Emulators and itch.io',
+    description: 'Scan installed emulators, RetroArch playlists, ES-DE gamelists and itch.io games read-only. Off by default on Windows so background scans do not wake sleeping drives.',
+    details: 'Uses existing local covers and never downloads files. On Linux this is on until turned off.',
+    category: 'library',
+    group: 'ROM folders',
+    control: { kind: 'toggle' },
+    default: false,
+  },
+  {
     key: 'steamgriddb_api_key',
     label: 'SteamGridDB API key',
     description: 'Automatically fetch cover art from SteamGridDB for apps without covers. Sends app names or Steam IDs to SteamGridDB.',

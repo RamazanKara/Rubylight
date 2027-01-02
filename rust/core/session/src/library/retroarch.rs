@@ -3,7 +3,7 @@
 //! Reads playlists strictly read-only, verifies ROM files and core paths exist on disk,
 //! resolves local thumbnails (`Named_Boxarts`, `Named_Snaps`, `Named_Titles`) and never
 //! downloads artwork or cores.
-use super::{Game, Launch, Source, folder_key, quote_win_arg};
+use super::{Game, Launch, Source, folder_key, paths, quote_win_arg};
 use anyhow::Result;
 use serde::Deserialize;
 use std::collections::HashSet;
@@ -12,9 +12,11 @@ use std::path::{Path, PathBuf};
 
 /// Maximum entries accepted across a RetroArch playlist scan.
 pub const MAX_PLAYLIST_GAMES: usize = 20_000;
+const MAX_PLAYLIST_FILES: usize = 256;
 const MAX_PLAYLIST_BYTES: u64 = 16 * 1024 * 1024;
 const THUMB_KINDS: [&str; 3] = ["Named_Boxarts", "Named_Titles", "Named_Snaps"];
 const THUMB_EXTS: [&str; 3] = ["png", "jpg", "jpeg"];
+const FLATPAK_ID: &str = "org.libretro.RetroArch";
 
 #[derive(Deserialize)]
 struct Playlist {
@@ -48,15 +50,7 @@ pub(super) fn quote_arg(value: &str) -> String {
 /// Strip RetroArch's `#inner` archive member suffix when locating the underlying ROM file.
 fn rom_file_path(raw: &str) -> Option<&str> {
     let base = raw.split('#').next()?.trim();
-    if base.is_empty()
-        || base.contains('\0')
-        || Path::new(base)
-            .components()
-            .any(|c| matches!(c, std::path::Component::ParentDir))
-    {
-        return None;
-    }
-    Path::new(base).is_absolute().then_some(base)
+    paths::is_safe_abs_path(Path::new(base)).then_some(base)
 }
 
 /// Sanitize a RetroArch thumbnail name the same way RetroArch maps labels to filenames.
@@ -87,22 +81,39 @@ fn find_thumbnail(thumbnails_root: &Path, playlist_name: &str, label: &str) -> O
         let dir = system_dir.join(kind);
         for ext in THUMB_EXTS {
             let candidate = dir.join(format!("{stem}.{ext}"));
-            if candidate.is_file() {
-                return Some(candidate);
+            if let Some(verified) = paths::checked_file_within(&candidate, &[&system_dir]) {
+                return Some(verified);
             }
         }
     }
     None
 }
 
-fn choose_core(item_core: &str, default_core: &str) -> Option<PathBuf> {
+fn is_core_library(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            ["so", "dll", "dylib"]
+                .iter()
+                .any(|allowed| ext.eq_ignore_ascii_case(allowed))
+        })
+}
+
+fn choose_core(item_core: &str, default_core: &str, core_dirs: &[PathBuf]) -> Option<PathBuf> {
+    let allowed: Vec<&Path> = core_dirs.iter().map(PathBuf::as_path).collect();
+    if allowed.is_empty() {
+        return None;
+    }
     [item_core, default_core].into_iter().find_map(|raw| {
         let trimmed = raw.trim();
         if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("detect") {
             return None;
         }
-        let path = PathBuf::from(trimmed);
-        (path.is_absolute() && path.is_file()).then_some(path)
+        let path = Path::new(trimmed);
+        if !is_core_library(path) {
+            return None;
+        }
+        paths::checked_file_within(path, &allowed)
     })
 }
 
@@ -111,11 +122,14 @@ pub fn parse_playlist(
     bytes: &[u8],
     playlist_name: &str,
     retroarch_exe: Option<&Path>,
+    flatpak_bin: Option<&Path>,
+    core_dirs: &[PathBuf],
     thumbnails_root: Option<&Path>,
     remaining: usize,
 ) -> Result<(Vec<Game>, bool)> {
     let playlist: Playlist = serde_json::from_slice(bytes)?;
-    let exe = retroarch_exe.filter(|path| path.is_file());
+    let exe = retroarch_exe.filter(|path| paths::is_safe_abs_path(path) && path.is_file());
+    let flatpak = flatpak_bin.filter(|path| paths::is_safe_abs_path(path) && path.is_file());
     let mut games = Vec::new();
     let mut truncated = false;
     for item in playlist.items {
@@ -126,10 +140,9 @@ pub fn parse_playlist(
         let Some(rom_str) = rom_file_path(&item.path) else {
             continue;
         };
-        let rom_path = Path::new(rom_str);
-        if !rom_path.is_file() {
+        let Some(rom_path) = paths::checked_local_file(Path::new(rom_str)) else {
             continue;
-        }
+        };
         let name = {
             let label = item.label.trim();
             if !label.is_empty() && !label.chars().any(char::is_control) {
@@ -144,12 +157,20 @@ pub fn parse_playlist(
         if name.is_empty() {
             continue;
         }
-        let core = choose_core(&item.core_path, &playlist.default_core_path);
-        let launch = match (exe, core.as_deref()) {
-            (Some(exe), Some(core)) => Some(Launch::Program {
-                program: exe.to_string_lossy().into_owned(),
+        let core = choose_core(&item.core_path, &playlist.default_core_path, core_dirs);
+        let launch = match core.as_deref() {
+            Some(core) if exe.is_some() => Some(Launch::Program {
+                program: exe.unwrap().to_string_lossy().into_owned(),
                 arguments: format!(
                     "-L {} {}",
+                    quote_arg(&core.to_string_lossy()),
+                    quote_arg(rom_str)
+                ),
+            }),
+            Some(core) if flatpak.is_some() => Some(Launch::Program {
+                program: flatpak.unwrap().to_string_lossy().into_owned(),
+                arguments: format!(
+                    "run {FLATPAK_ID} -L {} {}",
                     quote_arg(&core.to_string_lossy()),
                     quote_arg(rom_str)
                 ),
@@ -157,12 +178,13 @@ pub fn parse_playlist(
             _ => None,
         };
         let mut game = Game::new(
-            Source::Local,
-            format!("retroarch:{}", folder_key(rom_str)),
+            Source::Emulator,
+            paths::canonical_rom_id(&rom_path),
             name.clone(),
-            rom_path.parent().unwrap_or(rom_path),
+            Path::new(""),
             launch,
         );
+        game.working_dir = rom_path.parent().unwrap_or(Path::new("")).to_path_buf();
         let db = item
             .db_name
             .trim()
@@ -180,6 +202,8 @@ pub fn parse_playlist(
 pub fn scan_playlists(
     playlist_dirs: &[PathBuf],
     retroarch_exe: Option<&Path>,
+    flatpak_bin: Option<&Path>,
+    core_dirs: &[PathBuf],
     thumbnails_root: Option<&Path>,
     games: &mut Vec<Game>,
     errors: &mut Vec<String>,
@@ -187,7 +211,10 @@ pub fn scan_playlists(
     let mut seen_dirs = HashSet::new();
     let mut added = 0usize;
     for dir in playlist_dirs {
-        if !dir.is_dir() || !seen_dirs.insert(folder_key(&dir.to_string_lossy())) {
+        if !paths::is_safe_abs_path(dir)
+            || !dir.is_dir()
+            || !seen_dirs.insert(folder_key(&dir.to_string_lossy()))
+        {
             continue;
         }
         let entries = match std::fs::read_dir(dir) {
@@ -197,15 +224,23 @@ pub fn scan_playlists(
                 continue;
             }
         };
-        let mut paths: Vec<PathBuf> = entries
+        let mut paths_list: Vec<PathBuf> = entries
+            .take(MAX_PLAYLIST_FILES + 1)
             .filter_map(|entry| entry.ok().map(|e| e.path()))
             .filter(|path| {
                 path.extension()
                     .is_some_and(|ext| ext.eq_ignore_ascii_case("lpl"))
             })
             .collect();
-        paths.sort();
-        for path in paths {
+        if paths_list.len() > MAX_PLAYLIST_FILES {
+            paths_list.truncate(MAX_PLAYLIST_FILES);
+            errors.push(format!(
+                "Only the first {MAX_PLAYLIST_FILES} RetroArch playlists in {} were read",
+                dir.display()
+            ));
+        }
+        paths_list.sort();
+        for path in paths_list {
             if added >= MAX_PLAYLIST_GAMES {
                 errors.push(format!(
                     "Only the first {MAX_PLAYLIST_GAMES} RetroArch games were read"
@@ -235,6 +270,8 @@ pub fn scan_playlists(
                 &buf,
                 &playlist_name,
                 retroarch_exe,
+                flatpak_bin,
+                core_dirs,
                 thumbnails_root,
                 MAX_PLAYLIST_GAMES - added,
             ) {
@@ -261,6 +298,10 @@ mod tests {
     const SAMPLE_LPL: &str =
         include_str!("fixtures/retroarch/Nintendo - Super Nintendo Entertainment System.lpl");
 
+    fn json_path_escape(path: &Path) -> String {
+        path.to_string_lossy().replace('\\', "\\\\")
+    }
+
     #[test]
     fn parses_recorded_lpl_with_cores_archives_and_thumbnails() {
         let dir = tempfile::tempdir().unwrap();
@@ -281,12 +322,14 @@ mod tests {
         std::fs::write(&boxart, b"png").unwrap();
 
         let text = SAMPLE_LPL
-            .replace("__ROM_DIR__", &rom_dir.to_string_lossy())
-            .replace("__CORE_DIR__", &core_dir.to_string_lossy());
+            .replace("__ROM_DIR__", &json_path_escape(&rom_dir))
+            .replace("__CORE_DIR__", &json_path_escape(&core_dir));
         let (games, truncated) = parse_playlist(
             text.as_bytes(),
             "Nintendo - Super Nintendo Entertainment System",
             Some(&exe),
+            None,
+            &[core_dir],
             Some(&thumbs),
             MAX_PLAYLIST_GAMES,
         )
@@ -294,8 +337,14 @@ mod tests {
         assert!(!truncated);
         // Missing Game and ../escape.sfc are skipped.
         assert_eq!(games.len(), 2);
+        assert_eq!(games[0].source, Source::Emulator);
+        assert!(games[0].id.starts_with("rom:"));
+        assert!(games[0].install_dir.is_empty());
         assert_eq!(games[0].name, "Chrono Sample");
-        assert_eq!(games[0].cover.as_deref(), Some(boxart.as_path()));
+        assert_eq!(
+            games[0].cover.as_deref(),
+            Some(std::fs::canonicalize(&boxart).unwrap().as_path())
+        );
         let Some(Launch::Program { program, arguments }) = &games[0].launch else {
             panic!("expected launch command");
         };
@@ -310,5 +359,20 @@ mod tests {
         };
         assert!(arguments.contains("bsnes_libretro.so"));
         assert!(arguments.contains("Mega Sample (World).zip"));
+    }
+
+    #[test]
+    fn rejects_core_outside_core_dirs_and_unc_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let allowed = dir.path().join("cores");
+        let outside = dir.path().join("evil");
+        std::fs::create_dir_all(&allowed).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let evil_core = outside.join("evil_libretro.so");
+        std::fs::write(&evil_core, b"so").unwrap();
+        assert!(choose_core(&evil_core.to_string_lossy(), "", &[allowed.clone()]).is_none());
+        assert!(choose_core(r"\\attacker\share\evil.dll", "", &[allowed]).is_none());
+        assert!(rom_file_path(r"\\attacker\share\rom.sfc").is_none());
+        assert!(rom_file_path("/roms/bad\nname.sfc").is_none());
     }
 }

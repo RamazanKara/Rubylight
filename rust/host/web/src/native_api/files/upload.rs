@@ -522,10 +522,8 @@ mod tests {
                 let _ = std::fs::remove_dir_all(&self.0);
             }
         }
-        let raw = std::env::temp_dir().join(format!(
-            "rubylight-upload-hold-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let raw =
+            std::env::temp_dir().join(format!("rubylight-upload-hold-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&raw).unwrap();
         let dir = TempDir(std::fs::canonicalize(&raw).unwrap());
 

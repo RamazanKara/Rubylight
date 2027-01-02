@@ -536,13 +536,22 @@ async fn bulk_cached_child_reconnects_after_child_close() {
     f.client(u32::MAX);
     let (host, _) = setup_with(
         &f,
-        Router::new().route("/api/native/v1/files/content", get(|| async { [7u8; 4].to_vec() })),
+        Router::new().route(
+            "/api/native/v1/files/content",
+            get(|| async { [7u8; 4].to_vec() }),
+        ),
     );
     let (_pages, client) = open(&f, host.endpoint.local_addr().unwrap().port()).await;
     let run = || {
         let pc = client.clone();
         tokio::task::spawn_blocking(move || {
-            pc.download_file("x", 4, &mut io::sink(), &mut |_, _| {}, &TransferCancel::new())
+            pc.download_file(
+                "x",
+                4,
+                &mut io::sink(),
+                &mut |_, _| {},
+                &TransferCancel::new(),
+            )
         })
     };
     assert_eq!(timeout(WAIT, run()).await.unwrap().unwrap().unwrap(), 4);

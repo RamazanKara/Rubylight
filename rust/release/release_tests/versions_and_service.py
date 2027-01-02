@@ -455,7 +455,7 @@ class ServiceInputs(unittest.TestCase):
     comes with a new version of the service."""
 
     def setUp(self):
-        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
         import service_inputs
         self.tool = service_inputs
         self.temp = tempfile.TemporaryDirectory()
@@ -615,7 +615,7 @@ class PreviousService(unittest.TestCase):
     while the service's version is unchanged."""
 
     def setUp(self):
-        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
         import previous_service
         self.tool = previous_service
         self.temp = tempfile.TemporaryDirectory()

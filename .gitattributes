@@ -10,7 +10,9 @@ client/protocol/native-api/tests/fixtures/** text eol=lf
 rust/release/fixtures/timing/** text eol=lf
 # Host and Nightjar settings catalogs, locales, and skills are LF-checked on Windows runners.
 rust/core/config/settings.toml text eol=lf
+rust/core/config/settings.d/*.toml text eol=lf
 client/protocol/policy/settings.toml text eol=lf
+client/protocol/policy/settings.d/*.toml text eol=lf
 rust/assets/locale/*.json text eol=lf
 client/app/src/main/res/values*/*.xml text eol=lf
 .agents/skills/**/*.md text eol=lf

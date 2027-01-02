@@ -198,12 +198,18 @@ def _python_reverse_imports(directory):
         if siblings else None
     )
     reverse = {name: set() for name in siblings}
-    for path in py_files:
+    scan_items = [(path, path.name, path.name in tests) for path in py_files]
+    for test_name in sorted(tests):
+        pkg_dir = base / f'{test_name.removeprefix("test_").removesuffix(".py")}_tests'
+        if pkg_dir.is_dir():
+            for sub in sorted(pkg_dir.glob('*.py')):
+                if sub.is_file():
+                    scan_items.append((sub, test_name, True))
+    for path, owner_name, is_test in scan_items:
         try:
             tree = ast.parse(path.read_text(encoding='utf-8'))
         except (OSError, SyntaxError, ValueError):
             return None
-        is_test = path.name in tests
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 targets = [alias.name.split('.')[0] for alias in node.names]
@@ -218,15 +224,15 @@ def _python_reverse_imports(directory):
             elif is_test and sib_re is not None and isinstance(node, ast.Constant) and isinstance(node.value, str):
                 for match in sib_re.finditer(node.value):
                     ref = match.group(1)
-                    if ref != path.name:
-                        reverse[ref].add(path.name)
+                    if ref != owner_name:
+                        reverse[ref].add(owner_name)
                 continue
             else:
                 continue
             for target in targets:
                 target_file = f'{target}.py'
-                if target in local_mods and target_file != path.name:
-                    reverse[target_file].add(path.name)
+                if target in local_mods and target_file != owner_name:
+                    reverse[target_file].add(owner_name)
     return reverse
 
 
@@ -256,11 +262,14 @@ def select_python_tests(root, suite_dir, edited_paths, all_suites, shared_files=
             return full
         if '/' in rel:
             subdir = rel.split('/', 1)[0].replace('-', '_')
-            candidate = f'test_{subdir}.py'
-            if candidate in suite_set:
-                selected.add(candidate)
-                continue
-            return full
+            for stem in (subdir, subdir.removesuffix('_tests')):
+                candidate = f'test_{stem}.py'
+                if candidate in suite_set:
+                    selected.add(candidate)
+                    break
+            else:
+                return full
+            continue
         if rel.startswith('test_') and rel.endswith('.py'):
             if rel in suite_set:
                 selected.add(rel)

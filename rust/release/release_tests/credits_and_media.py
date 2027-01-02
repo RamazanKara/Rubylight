@@ -19,7 +19,7 @@ class LinkCompare(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
         import linkcompare
         cls.lc = linkcompare
 
@@ -330,7 +330,7 @@ class ReceiverPath(unittest.TestCase):
     """The receiver finds the FFmpeg it was built with, not the package's minimal one."""
 
     def test_the_host_package_goes_last_on_the_receivers_path(self):
-        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
         # e2e_host needs requests only to talk to hosts; CI's Python may not have it.
         sys.modules.setdefault('requests', __import__('types').ModuleType('requests'))
         import e2e_host
@@ -350,7 +350,7 @@ class DemoContent(unittest.TestCase):
     """e2e.py --content: a looped game clip in one captured window instead of the motion strip."""
 
     def setUp(self):
-        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
         import demo_content, e2e_result
         self.content, self.evaluate = demo_content, e2e_result.evaluate
 
@@ -501,7 +501,7 @@ class SinkVolume(unittest.TestCase):
     """rc.4's tone checks ran into Steam Streaming Speakers at 2 % volume: the result says so, the check never changes it."""
 
     def setUp(self):
-        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
         sys.modules.setdefault('requests', __import__('types').ModuleType('requests'))
         import e2e_host
         self.host = e2e_host
@@ -515,12 +515,12 @@ class SinkVolume(unittest.TestCase):
         self.assertIsNone(warning('Steam Streaming Speakers', 1.0, False))
 
     def test_the_result_carries_the_warning(self):
-        tools = pathlib.Path(__file__).resolve().parent
+        tools = pathlib.Path(__file__).resolve().parents[1]
         self.assertEqual((tools / 'e2e.py').read_text().count('**audio_sink)'), 2)
         self.assertIn("audio_sink=sink, warnings=", (tools / 'soak.py').read_text())
 
     def test_the_volume_is_only_read(self):
-        source = (pathlib.Path(__file__).resolve().parent / 'e2e_host.py').read_text()
+        source = (pathlib.Path(__file__).resolve().parents[1] / 'e2e_host.py').read_text()
         self.assertNotRegex(source, r'SetMasterVolume|SetMute|SetChannelVolume')
 
     @unittest.skipUnless(sys.platform == 'win32', 'Windows audio endpoints')
@@ -551,7 +551,7 @@ class MachineLoad(unittest.TestCase):
     """check.ps1 and soak.ps1 wait for a quiet CPU: rc.4's check failed twice under other lanes' builds."""
 
     def setUp(self):
-        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
         import machine_load
         self.load = machine_load
 

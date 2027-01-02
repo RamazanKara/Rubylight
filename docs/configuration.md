@@ -57,7 +57,23 @@ The format is `key = value`, one setting per line. Stop the host before editing 
 
 ### Settings outside the console
 
-These keys are read from `sunshine.conf` in the profile folder and have no field in the console. Their full key list, defaults and descriptions are generated in [All settings — Settings outside the console](settings.md#settings-outside-the-console).
+These keys are read from the configuration file (`sunshine.conf` in the profile folder) but have no field in the console:
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `wgc_compute_copy` | `true` | Windows Graphics Capture frames are copied on a compute queue (see [Capture and video](#capture-and-video)). `false` copies on the graphics queue instead; the console's compute-conversion switch still governs conversion. |
+| `wgc_high_rate_capture` | `false` | Capture Windows Graphics Capture frames at a 1 ms diagnostic cadence instead of the stream's cadence. Leave it off. |
+| `wgc_drain_to_newest` | `false` | When capture falls behind, drop to the newest frame at once. Leave it off. |
+| `wgc_cursor_capture` | `true` | Capture the mouse pointer into the picture. `false` streams without it while the device draws the pointer itself; otherwise it stays in the picture. |
+| `wgc_helper_streaming_scope` | `false` | Capture helper scheduling scope for its streaming work. Leave it off unless isolating a capture problem. |
+| `wgc_helper_zero_copy` | `true` | The conversion reads the capture helper's shared texture in place on AMD with compute copies, instead of copying it first. |
+| `wgc_user_helper` | `false` | Runs the capture helper in the signed-in user's session even when the host runs as the system service. Leave it off unless the service's helper cannot start. |
+| `idd_push_zero_copy` | `true` | On a Rubylight virtual display, the compute conversion reads the display driver's shared textures in place instead of copying each frame (see [Capture and video](#capture-and-video)). |
+| `frame_warp_separate_analysis` | `true` | Windows. While a device uses Frame Warp, the graphics card looks at each picture for it apart from colour conversion instead of in line with it. If that fails, the stream shows a warning and goes on as with `false`. Takes effect the next time a stream starts to use Frame Warp or reopens its capture. |
+| `frame_pacing_predictive` | `true` | Predictive frame pacing for variable-refresh streams. Leave it on. |
+| `video_send_thread` | `true` | Send video from its own thread when pacing needs it. `false` sends on the stream thread. |
+| `packetsize` | — | Ignored when set: video packets always use the size the device asks for, and a saved value is reported at stream start. Remove it from the file. |
+| `file_state`, `file_apps`, `credentials_file`, `cert`, `pkey` | `sunshine_state.json`, `apps.json`, the console sign-in file, `credentials/cacert.pem`, `credentials/cakey.pem` | Where the profile's paired devices, apps, console sign-in, certificate and private key are kept. A relative path is inside the profile folder. Leave them unset unless you share files with another installation. |
 
 Webhooks have their own console page; see [Webhooks](webhooks.md).
 

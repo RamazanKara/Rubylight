@@ -8,6 +8,7 @@ import ci  # noqa: E402
 import release_nightjar  # noqa: E402
 
 CACHE_KEYS = '.github/actions/setup-windows-rust/cache_keys.py'
+PUSH = {'github.event_name': 'push', 'github.ref': 'refs/heads/main', 'github.run_id': '77'}
 
 
 

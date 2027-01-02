@@ -12,6 +12,7 @@ serde_json.workspace = true
 tracing.workspace = true
 
 [build-dependencies]
+serde.workspace = true
 toml = { version = "1", default-features = false, features = ["parse", "preserve_order", "serde"] }
 
 [dev-dependencies]

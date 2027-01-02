@@ -2376,6 +2376,10 @@ class LinuxTier0(unittest.TestCase):
         self.assertIn('nightjar-policy', pol_map['client-protocol'].items)
         self.assertIn('nightjar-desktop-config', pol_map['client-protocol'].items)
 
+        # Editing a split test submodule under ci_tests/ narrows tools-py to test_ci.py.
+        ci_sub, _ = dev.plan(['tools/ci_tests/mirror.py'], ROOT, local=True, platform='linux')
+        self.assertEqual({c.name: c.items for c in ci_sub}['tools-py'], ['test_ci.py'])
+
     def test_client_scripts_python_uses_jsonschema_venv_when_system_lacks_it(self):
         with tempfile.TemporaryDirectory() as td:
             cache = pathlib.Path(td)

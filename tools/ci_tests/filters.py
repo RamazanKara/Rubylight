@@ -7,8 +7,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import ci  # noqa: E402
 import release_nightjar  # noqa: E402
 
-from ci_tests.common import CACHE_KEYS, _expression, _git, cache_key  # noqa: E402
-from ci_tests.workflows import PullRequestRunners  # noqa: E402
+from ci_tests.common import CACHE_KEYS, PUSH, _expression, _git, cache_key  # noqa: E402
 
 
 class Filters(unittest.TestCase):
@@ -311,7 +310,7 @@ chmod +x "$2"/configure"""
         self.assertEqual(save['with']['path'], restore['with']['path'])
         self.assertIn('steps.week.outputs.key', restore['with']['key'])
         self.assertLess(next(i for i, s in enumerate(steps) if s.get('id') == 'tools'), steps.index(save))
-        main = PullRequestRunners.PUSH | {'github.job': 'windows', 'env.SIGNPATH_ENABLED': 'false'}
+        main = PUSH | {'github.job': 'windows', 'env.SIGNPATH_ENABLED': 'false'}
         self.assertFalse(_expression(restore['if'], main))
         self.assertTrue(_expression(restore['if'], main | {'github.job': 'test-build'}))
         self.assertTrue(_expression(save['if'], main | {'github.job': 'test-build'}))
@@ -330,7 +329,7 @@ chmod +x "$2"/configure"""
                 cache = step.get('id', action)
                 for event in ({}, {'inputs.beta': 'version-commit'}, {'inputs.publish': True},
                               {'github.ref_type': 'tag', 'github.ref': 'refs/tags/v1'}):
-                    values = PullRequestRunners.PUSH | {'github.ref_type': 'branch', 'env.SIGNPATH_ENABLED': 'false'} | event
+                    values = PUSH | {'github.ref_type': 'branch', 'env.SIGNPATH_ENABLED': 'false'} | event
                     with self.subTest(job=name, cache=cache, event=event):
                         if _expression(str(step.get('if', 'true')), values):
                             self.assertTrue(_expression(str(step['with'].get('lookup-only', 'false')), values))

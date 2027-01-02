@@ -8,12 +8,40 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-use toml::Value;
+use toml::{Table, Value};
+
+fn parse_toml_file(path: &Path) -> Table {
+    let raw = fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    toml::from_str::<Table>(&raw).unwrap_or_else(|e| {
+        if let Some(span) = e.span() {
+            let line = raw[..span.start.min(raw.len())]
+                .bytes()
+                .filter(|&b| b == b'\n')
+                .count()
+                + 1;
+            panic!("{}:{line}: {e}", path.display());
+        }
+        panic!("{}: {e}", path.display());
+    })
+}
+
+fn merge_table(dst: &mut Table, src: Table, file: &Path) {
+    for (k, v) in src {
+        match (dst.get_mut(&k), v) {
+            (Some(Value::Array(arr)), Value::Array(more)) => arr.extend(more),
+            (Some(Value::Table(sub)), Value::Table(more)) => merge_table(sub, more, file),
+            (Some(_), _) => panic!("{}: duplicate key {k:?}", file.display()),
+            (None, val) => {
+                dst.insert(k, val);
+            }
+        }
+    }
+}
 
 fn load_host_settings() -> Vec<Value> {
     let base = Path::new("../config/settings.toml");
     println!("cargo:rerun-if-changed={}", base.display());
-    let mut raw = fs::read_to_string(base).expect("read ../config/settings.toml");
+    let mut catalog = parse_toml_file(base);
     let split_dir = Path::new("../config/settings.d");
     if split_dir.is_dir() {
         println!("cargo:rerun-if-changed={}", split_dir.display());
@@ -25,15 +53,15 @@ fn load_host_settings() -> Vec<Value> {
         parts.sort();
         for part in parts {
             println!("cargo:rerun-if-changed={}", part.display());
-            raw.push('\n');
-            raw.push_str(
-                &fs::read_to_string(&part)
-                    .unwrap_or_else(|e| panic!("read {}: {e}", part.display())),
-            );
+            let sub = parse_toml_file(&part);
+            merge_table(&mut catalog, sub, &part);
         }
     }
-    let catalog: toml::Table = raw.parse().expect("parse host settings catalog");
-    catalog["setting"].as_array().unwrap().clone()
+    catalog
+        .get("setting")
+        .and_then(Value::as_array)
+        .expect("missing `setting` array in host settings catalog")
+        .clone()
 }
 
 fn write_if_changed(path: &Path, content: &str) {
@@ -44,6 +72,7 @@ fn write_if_changed(path: &Path, content: &str) {
 }
 
 fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/assist/keys.rs");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let settings = load_host_settings();

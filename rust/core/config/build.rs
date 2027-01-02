@@ -1,17 +1,49 @@
 //! Generates `catalog_gen.rs` and `retired_gen.rs` into `$OUT_DIR` from `settings.toml`
-//! (plus `settings.d/*.toml`) using the `toml` crate.
+//! (plus `settings.d/*.toml`) using `toml` and `serde`.
 
+use serde::Deserialize;
 use std::collections::BTreeMap;
+use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 use std::{env, fs};
-use toml::{Table, Value};
+use toml::{Spanned, Value};
 
-static SOURCES: OnceLock<Vec<(PathBuf, String)>> = OnceLock::new();
+#[derive(Clone)]
+struct Loc {
+    file: PathBuf,
+    line: usize,
+}
 
-fn key_loc(t: &Table, key: &str) -> String {
-    let ctx = t.get("key").and_then(Value::as_str);
-    find_key_loc(SOURCES.get().map(Vec::as_slice).unwrap_or(&[]), key, ctx)
+impl fmt::Display for Loc {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}:{}", self.file.display(), self.line)
+    }
+}
+
+fn line_of(raw: &str, offset: usize) -> usize {
+    raw[..offset.min(raw.len())]
+        .bytes()
+        .filter(|&b| b == b'\n')
+        .count()
+        + 1
+}
+
+fn loc_of<T>(path: &Path, raw: &str, spanned: &Spanned<T>) -> Loc {
+    Loc {
+        file: path.to_path_buf(),
+        line: line_of(raw, spanned.span().start),
+    }
+}
+
+fn parse_toml<T: serde::de::DeserializeOwned>(path: &Path) -> (T, String) {
+    let raw = fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    let parsed = toml::from_str::<T>(&raw).unwrap_or_else(|e| {
+        if let Some(span) = e.span() {
+            panic!("{}:{}: {e}", path.display(), line_of(&raw, span.start));
+        }
+        panic!("{}: {e}", path.display());
+    });
+    (parsed, raw)
 }
 
 fn write_if_changed(path: &Path, content: &str) {
@@ -38,53 +70,417 @@ fn rs_str(s: &str) -> String {
     out
 }
 
-fn parse_toml_file(path: &Path) -> (Table, String) {
-    let raw = fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-    let tbl = toml::from_str::<Table>(&raw).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    (tbl, raw)
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code)]
+struct BaseCatalog {
+    docs: DocsSection,
+    rust: RustSection,
+    web: WebSection,
+    retired: RetiredSection,
+    #[serde(default)]
+    setting: Vec<Setting>,
 }
 
-fn merge_table(dst: &mut Table, src: Table, file: &Path) {
-    for (k, v) in src {
-        match (dst.get_mut(&k), v) {
-            (Some(Value::Array(arr)), Value::Array(more)) => arr.extend(more),
-            (Some(Value::Table(sub)), Value::Table(more)) => merge_table(sub, more, file),
-            (Some(_), _) => panic!("{}: duplicate key {k:?}", file.display()),
-            (None, val) => {
-                dst.insert(k, val);
-            }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TopicFile {
+    #[serde(default)]
+    setting: Vec<Setting>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code)]
+struct DocsSection {
+    sections: Vec<DocSection>,
+    outside_console: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code)]
+struct DocSection {
+    heading: String,
+    keys: Vec<String>,
+    before_note: Option<String>,
+    after_note: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RustSection {
+    hardware_metrics: Vec<String>,
+    override_order: Vec<Spanned<String>>,
+    restart_order: Vec<Spanned<String>>,
+    settings_30_order: Vec<Spanned<String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code)]
+struct WebSection {
+    shared_options: BTreeMap<String, Vec<ControlOption>>,
+    shared_aliases: BTreeMap<String, Aliases>,
+    always_on: Option<Value>,
+    automatic_keys: Option<Value>,
+    debug_group: Option<Value>,
+    diagnostics: Option<Value>,
+    folded_groups: Option<Value>,
+    games_page_keys: Option<Value>,
+    launcher_groups: Option<Value>,
+    main_budget: Option<Value>,
+    main_sections: Option<Value>,
+    origin_category: Option<Value>,
+    trailing_groups: Option<Value>,
+    update_keys: Option<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code)]
+struct ControlOption {
+    value: String,
+    label: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Aliases {
+    #[serde(rename = "match")]
+    match_mode: Option<String>,
+    #[serde(default)]
+    spellings: toml::Table,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RetiredSection {
+    values: Vec<RetiredValue>,
+    renamed: Vec<RenamedKey>,
+    library_prefixes: Vec<String>,
+    library_history_prefixes: Vec<String>,
+    library_sync_options: Vec<LibrarySyncOption>,
+    removed: Vec<String>,
+    removed_prefixes: Vec<String>,
+    folded: Vec<String>,
+    min_qp: Vec<MinQp>,
+    removed_app_keys: Vec<String>,
+    renamed_app_switches: Vec<RenamedKey>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RetiredValue {
+    key: String,
+    old: String,
+    current: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RenamedKey {
+    old: String,
+    current: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LibrarySyncOption {
+    option: String,
+    default: String,
+    scope: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MinQp {
+    key: String,
+    default: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code)]
+struct Setting {
+    key: Spanned<String>,
+    #[serde(rename = "type")]
+    kind: String,
+    default: Option<Spanned<Value>>,
+    #[serde(default)]
+    override_allowed: bool,
+    #[serde(default)]
+    restart: bool,
+    #[serde(default)]
+    settings_30: bool,
+    settings_30_default: Option<Spanned<String>>,
+    validate: Option<Validate>,
+    rust_accessor: Option<RustAccessor>,
+    control: Option<Control>,
+    aliases: Option<Aliases>,
+    aliases_ref: Option<Spanned<String>>,
+    advanced: Option<Value>,
+    category: Option<Value>,
+    caution_when: Option<Value>,
+    default_text: Option<Value>,
+    description: Option<Value>,
+    details: Option<Value>,
+    doc_default: Option<Value>,
+    doc_section: Option<String>,
+    doc_summary: Option<Value>,
+    group: Option<Value>,
+    host_gated: Option<Value>,
+    host_reason: Option<Value>,
+    inactive_hint: Option<Value>,
+    label: Option<Value>,
+    part: Option<Value>,
+    part_of: Option<Value>,
+    pending: Option<Value>,
+    required_when: Option<Value>,
+    search: Option<Value>,
+    tier: Option<Value>,
+    visible_when: Option<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Validate {
+    kind: Spanned<String>,
+    min: Option<i64>,
+    max: Option<i64>,
+    error: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code)]
+struct RustAccessor {
+    kind: Spanned<String>,
+    method: String,
+    ret: Option<String>,
+    min: Option<i64>,
+    max: Option<i64>,
+    max_expr: Option<String>,
+    allowed: Option<Vec<i64>>,
+    variants: Option<Vec<[String; 2]>>,
+    doc: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code)]
+struct Control {
+    kind: Option<String>,
+    options: Option<Vec<ControlOption>>,
+    options_ref: Option<Spanned<String>>,
+    browse: Option<Value>,
+    daily: Option<Value>,
+    fixed: Option<Value>,
+    max: Option<Value>,
+    min: Option<Value>,
+    mono: Option<Value>,
+    placeholder: Option<Value>,
+    pnp: Option<Value>,
+    presets: Option<Value>,
+    step: Option<Value>,
+    time: Option<Value>,
+    unit: Option<Value>,
+}
+
+struct SettingEntry {
+    setting: Setting,
+    file: PathBuf,
+    raw: String,
+    loc: Loc,
+}
+
+impl SettingEntry {
+    fn key(&self) -> &str {
+        self.setting.key.get_ref()
+    }
+
+    fn span_loc<T>(&self, sp: &Spanned<T>) -> Loc {
+        loc_of(&self.file, &self.raw, sp)
+    }
+
+    fn default_val(&self) -> (&Value, Loc) {
+        let sp = self
+            .setting
+            .default
+            .as_ref()
+            .unwrap_or_else(|| panic!("{}: missing `default` for {:?}", self.loc, self.key()));
+        (sp.get_ref(), self.span_loc(sp))
+    }
+
+    fn default_int(&self) -> i64 {
+        let (val, loc) = self.default_val();
+        val.as_integer().unwrap_or_else(|| {
+            panic!(
+                "{loc}: expected integer `default` for {:?}, got {val:?}",
+                self.key()
+            )
+        })
+    }
+
+    fn default_bool(&self) -> bool {
+        match &self.setting.default {
+            None => false,
+            Some(sp) => sp.get_ref().as_bool().unwrap_or_else(|| {
+                panic!(
+                    "{}: expected bool `default` for {:?}, got {:?}",
+                    self.span_loc(sp),
+                    self.key(),
+                    sp.get_ref()
+                )
+            }),
         }
+    }
+
+    fn default_str(&self) -> &str {
+        let (val, loc) = self.default_val();
+        val.as_str().unwrap_or_else(|| {
+            panic!(
+                "{loc}: expected string `default` for {:?}, got {val:?}",
+                self.key()
+            )
+        })
+    }
+
+    fn default_str_vec(&self) -> Vec<&str> {
+        let (val, loc) = self.default_val();
+        val.as_array()
+            .unwrap_or_else(|| {
+                panic!(
+                    "{loc}: expected array `default` for {:?}, got {val:?}",
+                    self.key()
+                )
+            })
+            .iter()
+            .map(|v| {
+                v.as_str().unwrap_or_else(|| {
+                    panic!(
+                        "{loc}: expected string in `default` array for {:?}, got {v:?}",
+                        self.key()
+                    )
+                })
+            })
+            .collect()
     }
 }
 
-fn find_key_loc(files: &[(PathBuf, String)], key: &str, context_key: Option<&str>) -> String {
-    for (path, raw) in files {
-        let mut in_context = context_key.is_none();
-        for (idx, line) in raw.lines().enumerate() {
-            let trimmed = line.trim_start();
-            if let Some(ctx) = context_key
-                && trimmed.starts_with("key =")
-            {
-                in_context = trimmed.contains(&format!("\"{ctx}\""));
-            }
-            if in_context
-                && trimmed.starts_with(key)
-                && trimmed[key.len()..].trim_start().starts_with('=')
-            {
-                return format!("{}:{}", path.display(), idx + 1);
-            }
-        }
+fn val_to_default_string(v: &Value, loc: &Loc) -> String {
+    match v {
+        Value::Boolean(b) => if *b { "true" } else { "false" }.to_owned(),
+        Value::Integer(n) => n.to_string(),
+        Value::Float(f) => f.to_string(),
+        Value::String(s) => s.clone(),
+        other => panic!("{loc}: unexpected default value type: {other:?}"),
     }
-    files
-        .first()
-        .map(|(p, _)| format!("{}:1", p.display()))
-        .unwrap_or_else(|| "settings.toml:1".to_owned())
 }
 
-fn load_split(base: &Path, dir: &Path) -> (Table, Vec<(PathBuf, String)>) {
+fn select_choices<'a>(web: &'a WebSection, entry: &'a SettingEntry) -> (Vec<&'a str>, bool) {
+    let control = entry.setting.control.as_ref().unwrap_or_else(|| {
+        panic!(
+            "{}: select setting {:?} is missing `control`",
+            entry.loc,
+            entry.key()
+        )
+    });
+    let options: &[ControlOption] = if let Some(opts) = &control.options {
+        opts
+    } else if let Some(oref) = &control.options_ref {
+        web.shared_options.get(oref.get_ref()).unwrap_or_else(|| {
+            panic!(
+                "{}: unknown `control.options_ref` {:?}",
+                entry.span_loc(oref),
+                oref.get_ref()
+            )
+        })
+    } else {
+        panic!(
+            "{}: select setting {:?} requires `control.options` or `control.options_ref`",
+            entry.loc,
+            entry.key()
+        )
+    };
+    let aliases: Option<&Aliases> = if let Some(aref) = &entry.setting.aliases_ref {
+        Some(web.shared_aliases.get(aref.get_ref()).unwrap_or_else(|| {
+            panic!(
+                "{}: unknown `aliases_ref` {:?}",
+                entry.span_loc(aref),
+                aref.get_ref()
+            )
+        }))
+    } else {
+        entry.setting.aliases.as_ref()
+    };
+    let mut choices: Vec<&'a str> = Vec::new();
+    for opt in options {
+        if !opt.value.is_empty() {
+            choices.push(opt.value.as_str());
+        }
+    }
+    let mut letters = false;
+    if let Some(al) = aliases {
+        for (k, _) in &al.spellings {
+            if !choices.contains(&k.as_str()) {
+                choices.push(k.as_str());
+            }
+        }
+        letters = al.match_mode.as_deref() == Some("letters");
+    }
+    (choices, letters)
+}
+
+fn ordered_flagged_keys<'a>(
+    base: (&Path, &str),
+    order: (&str, &'a [Spanned<String>]),
+    settings: &'a [SettingEntry],
+    by_key: &BTreeMap<&'a str, &'a SettingEntry>,
+    flag_name: &str,
+    flag: impl Fn(&Setting) -> bool,
+) -> Vec<&'a str> {
+    let (base_path, base_raw) = base;
+    let (order_name, order_items) = order;
+    let mut keys = Vec::new();
+    for item in order_items {
+        let key = item.get_ref().as_str();
+        let loc = loc_of(base_path, base_raw, item);
+        let entry = by_key.get(key).unwrap_or_else(|| {
+            panic!("{loc}: unknown setting {key:?} in [rust].{order_name}");
+        });
+        assert!(
+            flag(&entry.setting),
+            "{loc}: {key:?} in [rust].{order_name} but {flag_name} is false (defined at {})",
+            entry.loc
+        );
+        keys.push(key);
+    }
+    for entry in settings {
+        let key = entry.key();
+        if flag(&entry.setting) && !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    keys
+}
+
+fn load_catalog(
+    base: &Path,
+    dir: &Path,
+) -> (BaseCatalog, String, Vec<SettingEntry>) {
     println!("cargo:rerun-if-changed={}", base.display());
-    let (mut cat, base_raw) = parse_toml_file(base);
-    let mut files = vec![(base.to_path_buf(), base_raw)];
+    let (mut cat, base_raw) = parse_toml::<BaseCatalog>(base);
+    let mut entries = Vec::new();
+    for s in std::mem::take(&mut cat.setting) {
+        let loc = loc_of(base, &base_raw, &s.key);
+        entries.push(SettingEntry {
+            setting: s,
+            file: base.to_path_buf(),
+            raw: base_raw.clone(),
+            loc,
+        });
+    }
     if dir.is_dir() {
         println!("cargo:rerun-if-changed={}", dir.display());
         let mut parts: Vec<PathBuf> = fs::read_dir(dir)
@@ -95,174 +491,38 @@ fn load_split(base: &Path, dir: &Path) -> (Table, Vec<(PathBuf, String)>) {
         parts.sort();
         for part in parts {
             println!("cargo:rerun-if-changed={}", part.display());
-            let (sub, raw) = parse_toml_file(&part);
-            merge_table(&mut cat, sub, &part);
-            files.push((part, raw));
-        }
-    }
-    (cat, files)
-}
-
-fn req_table<'a>(t: &'a Table, key: &str) -> &'a Table {
-    t.get(key)
-        .and_then(Value::as_table)
-        .unwrap_or_else(|| panic!("{}: expected table for key {key:?}", key_loc(t, key)))
-}
-
-fn req_array<'a>(t: &'a Table, key: &str) -> &'a [Value] {
-    t.get(key)
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_else(|| panic!("{}: expected array for key {key:?}", key_loc(t, key)))
-}
-
-fn req_tables<'a>(t: &'a Table, key: &str) -> Vec<&'a Table> {
-    req_array(t, key)
-        .iter()
-        .map(|v| {
-            v.as_table().unwrap_or_else(|| {
-                panic!(
-                    "{}: expected table in array {key:?}, got {v:?}",
-                    key_loc(t, key)
-                )
-            })
-        })
-        .collect()
-}
-
-fn req_str<'a>(t: &'a Table, key: &str) -> &'a str {
-    t.get(key)
-        .and_then(Value::as_str)
-        .unwrap_or_else(|| panic!("{}: expected string for key {key:?}", key_loc(t, key)))
-}
-
-fn opt_str<'a>(t: &'a Table, key: &str) -> Option<&'a str> {
-    match t.get(key) {
-        None => None,
-        Some(v) => Some(v.as_str().unwrap_or_else(|| {
-            panic!(
-                "{}: expected string for optional key {key:?}, got {v:?}",
-                key_loc(t, key)
-            )
-        })),
-    }
-}
-
-fn req_int(t: &Table, key: &str) -> i64 {
-    t.get(key)
-        .and_then(Value::as_integer)
-        .unwrap_or_else(|| panic!("{}: expected integer for key {key:?}", key_loc(t, key)))
-}
-
-fn bool_or(t: &Table, key: &str, default: bool) -> bool {
-    match t.get(key) {
-        None => default,
-        Some(v) => v.as_bool().unwrap_or_else(|| {
-            panic!(
-                "{}: expected bool for key {key:?}, got {v:?}",
-                key_loc(t, key)
-            )
-        }),
-    }
-}
-
-fn req_str_vec<'a>(t: &'a Table, key: &str) -> Vec<&'a str> {
-    req_array(t, key)
-        .iter()
-        .map(|v| {
-            v.as_str().unwrap_or_else(|| {
-                panic!(
-                    "{}: expected string in array {key:?}, got {v:?}",
-                    key_loc(t, key)
-                )
-            })
-        })
-        .collect()
-}
-
-fn val_to_default_string(v: &Value) -> String {
-    match v {
-        Value::Boolean(b) => if *b { "true" } else { "false" }.to_owned(),
-        Value::Integer(n) => n.to_string(),
-        Value::Float(f) => f.to_string(),
-        Value::String(s) => s.clone(),
-        other => panic!("unexpected default value type: {other:?}"),
-    }
-}
-
-fn select_choices<'a>(cat: &'a Table, entry: &'a Table) -> (Vec<&'a str>, bool) {
-    let web = req_table(cat, "web");
-    let control = req_table(entry, "control");
-    let options = match control.get("options") {
-        Some(Value::Array(a)) => a.as_slice(),
-        None => req_array(req_table(web, "shared_options"), req_str(control, "options_ref")),
-        other => panic!("unexpected control.options: {other:?}"),
-    };
-    let aliases = if let Some(aref) = opt_str(entry, "aliases_ref") {
-        Some(req_table(req_table(web, "shared_aliases"), aref))
-    } else {
-        entry.get("aliases").map(|v| {
-            v.as_table()
-                .unwrap_or_else(|| panic!("expected table for aliases, got {v:?}"))
-        })
-    };
-    let mut choices: Vec<&'a str> = Vec::new();
-    for opt in options {
-        let v = req_str(
-            opt.as_table()
-                .unwrap_or_else(|| panic!("expected option table, got {opt:?}")),
-            "value",
-        );
-        if !v.is_empty() {
-            choices.push(v);
-        }
-    }
-    let mut letters = false;
-    if let Some(al) = aliases {
-        if let Some(Value::Table(spellings)) = al.get("spellings") {
-            for (k, _) in spellings {
-                if !choices.contains(&k.as_str()) {
-                    choices.push(k.as_str());
-                }
+            let (topic, raw) = parse_toml::<TopicFile>(&part);
+            for s in topic.setting {
+                let loc = loc_of(&part, &raw, &s.key);
+                entries.push(SettingEntry {
+                    setting: s,
+                    file: part.clone(),
+                    raw: raw.clone(),
+                    loc,
+                });
             }
         }
-        letters = opt_str(al, "match") == Some("letters");
     }
-    (choices, letters)
+    (cat, base_raw, entries)
 }
 
-fn ordered_flagged_keys<'a>(
-    rust: &'a Table,
-    settings: &[&'a Table],
-    by_key: &BTreeMap<&'a str, &'a Table>,
-    order_key: &str,
-    flag_key: &str,
-) -> Vec<&'a str> {
-    let mut keys = Vec::new();
-    for key in req_str_vec(rust, order_key) {
-        assert!(
-            bool_or(by_key[key], flag_key, false),
-            "{key} in {order_key} but {flag_key} is false"
-        );
-        keys.push(key);
-    }
-    for s in settings {
-        let key = req_str(s, "key");
-        if bool_or(s, flag_key, false) && !keys.contains(&key) {
-            keys.push(key);
+fn render_catalog(
+    base_path: &Path,
+    base_raw: &str,
+    cat: &BaseCatalog,
+    settings: &[SettingEntry],
+) -> String {
+    let mut by_key: BTreeMap<&str, &SettingEntry> = BTreeMap::new();
+    for entry in settings {
+        let k = entry.key();
+        if let Some(prev) = by_key.insert(k, entry) {
+            panic!(
+                "{}: duplicate setting {k:?} (first defined at {})",
+                entry.loc, prev.loc
+            );
         }
     }
-    keys
-}
-
-fn render_catalog(cat: &Table) -> String {
-    let settings = req_tables(cat, "setting");
-    let mut by_key: BTreeMap<&str, &Table> = BTreeMap::new();
-    for s in &settings {
-        let k = req_str(s, "key");
-        assert!(by_key.insert(k, *s).is_none(), "duplicate setting {k:?}");
-    }
-    let rust = req_table(cat, "rust");
+    let rust = &cat.rust;
 
     let mut lines = vec![
         "use super::{".to_owned(),
@@ -279,25 +539,41 @@ fn render_catalog(cat: &Table) -> String {
         String::new(),
         "pub const DEFAULT_VOICE_CHAT_APPS: &[&str] = &[".to_owned(),
     ];
-    for app in req_str_vec(by_key["voice_chat_apps"], "default") {
+    let voice_apps = by_key
+        .get("voice_chat_apps")
+        .unwrap_or_else(|| panic!("{}: missing setting \"voice_chat_apps\"", base_path.display()));
+    for app in voice_apps.default_str_vec() {
         lines.push(format!("    {},", rs_str(app)));
     }
     lines.push("];".to_owned());
 
     lines.push("pub const HARDWARE_METRICS: &[&str] = &[".to_owned());
-    for metric in req_str_vec(rust, "hardware_metrics") {
+    for metric in &rust.hardware_metrics {
         lines.push(format!("    {},", rs_str(metric)));
     }
     lines.push("];".to_owned());
 
     lines.push("pub const OVERRIDE_ALLOWED: &[&str] = &[".to_owned());
-    for key in ordered_flagged_keys(rust, &settings, &by_key, "override_order", "override_allowed")
-    {
+    for key in ordered_flagged_keys(
+        (base_path, base_raw),
+        ("override_order", &rust.override_order),
+        settings,
+        &by_key,
+        "override_allowed",
+        |s| s.override_allowed,
+    ) {
         lines.push(format!("    {},", rs_str(key)));
     }
     lines.push("];".to_owned());
 
-    let restart_order = ordered_flagged_keys(rust, &settings, &by_key, "restart_order", "restart");
+    let restart_order = ordered_flagged_keys(
+        (base_path, base_raw),
+        ("restart_order", &rust.restart_order),
+        settings,
+        &by_key,
+        "restart",
+        |s| s.restart,
+    );
     lines.push("pub const RESTART_KEYS: &[&str] = &[".to_owned());
     for key in &restart_order {
         lines.push(format!("    {},", rs_str(key)));
@@ -306,35 +582,53 @@ fn render_catalog(cat: &Table) -> String {
 
     lines.push("pub(super) const RESTART_DEFAULTS: &[(&str, &str)] = &[".to_owned());
     for key in &restart_order {
-        let def = val_to_default_string(by_key[key].get("default").expect("default"));
+        let (val, loc) = by_key[key].default_val();
+        let def = val_to_default_string(val, &loc);
         lines.push(format!("    ({}, {}),", rs_str(key), rs_str(&def)));
     }
     lines.push("];".to_owned());
 
     lines.push("pub const SETTINGS_30: &[(&str, &str)] = &[".to_owned());
-    for key in ordered_flagged_keys(rust, &settings, &by_key, "settings_30_order", "settings_30") {
+    for key in ordered_flagged_keys(
+        (base_path, base_raw),
+        ("settings_30_order", &rust.settings_30_order),
+        settings,
+        &by_key,
+        "settings_30",
+        |s| s.settings_30,
+    ) {
         let entry = by_key[key];
+        let s30_def = entry
+            .setting
+            .settings_30_default
+            .as_ref()
+            .unwrap_or_else(|| {
+                panic!(
+                    "{}: setting {key:?} has settings_30 = true without `settings_30_default`",
+                    entry.loc
+                )
+            });
         lines.push(format!(
             "    ({}, {}),",
             rs_str(key),
-            rs_str(req_str(entry, "settings_30_default"))
+            rs_str(s30_def.get_ref())
         ));
     }
     lines.push("];".to_owned());
 
     lines.push("pub(super) const CHOICES: &[(&str, bool, &[&str])] = &[".to_owned());
-    for entry in &settings {
-        let Some(Value::Table(v)) = entry.get("validate") else {
+    for entry in settings {
+        let Some(v) = &entry.setting.validate else {
             continue;
         };
-        if req_str(v, "kind") != "select" {
+        if v.kind.get_ref() != "select" {
             continue;
         }
-        let (choices, letters) = select_choices(cat, entry);
+        let (choices, letters) = select_choices(&cat.web, entry);
         let lits: Vec<String> = choices.iter().map(|s| rs_str(s)).collect();
         lines.push(format!(
             "    ({}, {}, &[{}]),",
-            rs_str(req_str(entry, "key")),
+            rs_str(entry.key()),
             letters,
             lits.join(", ")
         ));
@@ -362,19 +656,25 @@ fn render_catalog(cat: &Table) -> String {
         "    };".to_owned(),
     ]);
 
-    for entry in &settings {
-        let Some(Value::Table(v)) = entry.get("validate") else {
+    for entry in settings {
+        let Some(v) = &entry.setting.validate else {
             continue;
         };
-        let key = req_str(entry, "key");
-        match req_str(v, "kind") {
+        let key = entry.key();
+        let vloc = entry.span_loc(&v.kind);
+        match v.kind.get_ref().as_str() {
             "select" | "host" => {}
             "int_range" => {
-                let (lo, hi) = (req_int(v, "min"), req_int(v, "max"));
+                let lo = v.min.unwrap_or_else(|| panic!("{vloc}: int_range requires `min`"));
+                let hi = v.max.unwrap_or_else(|| panic!("{vloc}: int_range requires `max`"));
+                let err = v
+                    .error
+                    .as_deref()
+                    .unwrap_or_else(|| panic!("{vloc}: int_range requires `error`"));
                 lines.push(format!(
                     "    if changed({k}) && !parse_integer(&next.values[{k}]).is_some_and(|n| ({lo}..={hi}).contains(&n)) {{ bail!({err}); }}",
                     k = rs_str(key),
-                    err = rs_str(req_str(v, "error"))
+                    err = rs_str(err)
                 ));
             }
             "tristate" => {
@@ -398,18 +698,31 @@ fn render_catalog(cat: &Table) -> String {
                 );
             }
             "bool" => {
+                let err = v
+                    .error
+                    .as_deref()
+                    .unwrap_or_else(|| panic!("{vloc}: bool validation requires `error`"));
                 lines.push(format!(
                     "    if changed({k}) && parse_boolean(&next.values[{k}]).is_none() {{ bail!({err}); }}",
                     k = rs_str(key),
-                    err = rs_str(req_str(v, "error"))
+                    err = rs_str(err)
                 ));
             }
             "zero_or_range" => {
-                let (lo, hi) = (req_int(v, "min"), req_int(v, "max"));
+                let lo = v
+                    .min
+                    .unwrap_or_else(|| panic!("{vloc}: zero_or_range requires `min`"));
+                let hi = v
+                    .max
+                    .unwrap_or_else(|| panic!("{vloc}: zero_or_range requires `max`"));
+                let err = v
+                    .error
+                    .as_deref()
+                    .unwrap_or_else(|| panic!("{vloc}: zero_or_range requires `error`"));
                 lines.push(format!(
                     "    if changed({k}) && !parse_integer(&next.values[{k}]).is_some_and(|n| n == 0 || ({lo}..={hi}).contains(&n)) {{ bail!({err}); }}",
                     k = rs_str(key),
-                    err = rs_str(req_str(v, "error"))
+                    err = rs_str(err)
                 ));
             }
             "hardware_metrics_list" => {
@@ -418,7 +731,7 @@ fn render_catalog(cat: &Table) -> String {
                     k = rs_str(key)
                 ));
             }
-            other => panic!("unknown validation kind: {other:?}"),
+            other => panic!("{vloc}: unknown validation kind: {other:?}"),
         }
     }
     lines.extend([
@@ -431,55 +744,63 @@ fn render_catalog(cat: &Table) -> String {
         "    }".to_owned(),
     ]);
 
-    for entry in &settings {
-        let Some(Value::Table(acc)) = entry.get("rust_accessor") else {
+    for entry in settings {
+        let Some(acc) = &entry.setting.rust_accessor else {
             continue;
         };
-        let key = req_str(entry, "key");
-        let method = req_str(acc, "method");
+        let key = entry.key();
+        let method = &acc.method;
         let k = rs_str(key);
-        match req_str(acc, "kind") {
+        let aloc = entry.span_loc(&acc.kind);
+        match acc.kind.get_ref().as_str() {
             "bool" => {
-                let df = bool_or(entry, "default", false);
+                let df = entry.default_bool();
                 lines.push(format!(
                     "    pub fn {method}(&self) -> bool {{ self.boolean({k}, {df}) }}"
                 ));
             }
             "clamped_int" => {
-                let df = req_int(entry, "default");
-                let (lo, hi, ret) = (req_int(acc, "min"), req_int(acc, "max"), req_str(acc, "ret"));
+                let df = entry.default_int();
+                let lo = acc.min.unwrap_or_else(|| panic!("{aloc}: clamped_int requires `min`"));
+                let hi = acc.max.unwrap_or_else(|| panic!("{aloc}: clamped_int requires `max`"));
+                let ret = acc.ret.as_deref().unwrap_or_else(|| panic!("{aloc}: clamped_int requires `ret`"));
                 lines.push(format!(
                     "    pub fn {method}(&self) -> {ret} {{ self.integer({k}, {df}).clamp({lo}, {hi}) as {ret} }}"
                 ));
             }
             "ranged_int" => {
-                let df = req_int(entry, "default");
-                let (lo, hi, ret) = (req_int(acc, "min"), req_int(acc, "max"), req_str(acc, "ret"));
+                let df = entry.default_int();
+                let lo = acc.min.unwrap_or_else(|| panic!("{aloc}: ranged_int requires `min`"));
+                let hi = acc.max.unwrap_or_else(|| panic!("{aloc}: ranged_int requires `max`"));
+                let ret = acc.ret.as_deref().unwrap_or_else(|| panic!("{aloc}: ranged_int requires `ret`"));
                 lines.push(format!(
                     "    pub fn {method}(&self) -> {ret} {{ self.check_range({k}, self.integer({k}, {df}), {df}, {lo}..={hi}) as {ret} }}"
                 ));
             }
             "mib_bytes" => {
-                let df = req_int(entry, "default");
-                let lo = req_int(acc, "min");
-                let hi_expr = opt_str(acc, "max_expr")
+                let df = entry.default_int();
+                let lo = acc.min.unwrap_or_else(|| panic!("{aloc}: mib_bytes requires `min`"));
+                let hi_expr = acc
+                    .max_expr
+                    .as_deref()
                     .map(|s| s.replace("(1024 * 1024)", "MIB"))
-                    .unwrap_or_else(|| req_int(acc, "max").to_string());
+                    .unwrap_or_else(|| {
+                        acc.max
+                            .unwrap_or_else(|| panic!("{aloc}: mib_bytes requires `max` or `max_expr`"))
+                            .to_string()
+                    });
                 lines.push(format!(
                     "    pub fn {method}(&self) -> u64 {{ const MIB: i64 = 1024 * 1024; let mib = self.check_range({k}, self.integer({k}, {df}), {df}, {lo}..={hi_expr}); (mib * MIB) as u64 }}"
                 ));
             }
             "set_int" => {
-                let df = req_int(entry, "default");
-                let ret = req_str(acc, "ret");
-                let pat: Vec<String> = req_array(acc, "allowed")
-                    .iter()
-                    .map(|v| {
-                        v.as_integer()
-                            .unwrap_or_else(|| panic!("expected int in allowed, got {v:?}"))
-                            .to_string()
-                    })
-                    .collect();
+                let df = entry.default_int();
+                let ret = acc.ret.as_deref().unwrap_or_else(|| panic!("{aloc}: set_int requires `ret`"));
+                let allowed = acc
+                    .allowed
+                    .as_ref()
+                    .unwrap_or_else(|| panic!("{aloc}: set_int requires `allowed`"));
+                let pat: Vec<String> = allowed.iter().map(i64::to_string).collect();
                 lines.push(format!(
                     "    pub fn {method}(&self) -> {ret} {{ let value = self.integer({k}, {df}); if matches!(value, {pat}) {{ value as {ret} }} else {{ invalid({k}, self.get({k}, \"\")); {df} }} }}",
                     pat = pat.join(" | ")
@@ -491,31 +812,25 @@ fn render_catalog(cat: &Table) -> String {
                 ));
             }
             kind @ ("enum_ci" | "enum_exact") => {
-                let df = req_str(entry, "default");
-                let ret = req_str(acc, "ret");
-                let variants: Vec<(&str, &str)> = req_array(acc, "variants")
-                    .iter()
-                    .map(|pair| {
-                        let a = pair
-                            .as_array()
-                            .unwrap_or_else(|| panic!("expected variant pair array, got {pair:?}"));
-                        (
-                            a[0].as_str().expect("variant name str"),
-                            a[1].as_str().expect("variant expr str"),
-                        )
-                    })
-                    .collect();
+                let df = entry.default_str();
+                let ret = acc
+                    .ret
+                    .as_deref()
+                    .unwrap_or_else(|| panic!("{aloc}: {kind} requires `ret`"));
+                let variants = acc
+                    .variants
+                    .as_ref()
+                    .unwrap_or_else(|| panic!("{aloc}: {kind} requires `variants`"));
                 let default_variant = variants
                     .iter()
-                    .find(|(name, _)| *name == df)
-                    .expect("default variant")
-                    .1;
+                    .find(|[name, _]| name == df)
+                    .unwrap_or_else(|| {
+                        panic!("{aloc}: default {df:?} not found in `variants` for {key:?}")
+                    })[1]
+                    .as_str();
                 lines.push(format!("    pub fn {method}(&self) -> {ret} {{"));
                 if kind == "enum_ci" {
-                    lines.push(format!(
-                        "        let value = self.get({k}, {});",
-                        rs_str(df)
-                    ));
+                    lines.push(format!("        let value = self.get({k}, {});", rs_str(df)));
                     lines.push(
                         "        match unquote(value.trim()).to_ascii_lowercase().as_str() {"
                             .to_owned(),
@@ -527,7 +842,7 @@ fn render_catalog(cat: &Table) -> String {
                     ));
                     lines.push("        match value {".to_owned());
                 }
-                for (name, variant) in &variants {
+                for [name, variant] in variants {
                     lines.push(format!("            {} => {variant},", rs_str(name)));
                 }
                 lines.push(format!(
@@ -536,7 +851,7 @@ fn render_catalog(cat: &Table) -> String {
                 lines.push("        }".to_owned());
                 lines.push("    }".to_owned());
             }
-            other => panic!("unknown rust_accessor kind: {other:?}"),
+            other => panic!("{aloc}: unknown rust_accessor kind: {other:?}"),
         }
     }
     lines.push("}".to_owned());
@@ -544,33 +859,33 @@ fn render_catalog(cat: &Table) -> String {
     lines.join("\n")
 }
 
-fn render_retired(cat: &Table) -> String {
-    let ret = req_table(cat, "retired");
+fn render_retired(ret: &RetiredSection) -> String {
     let mut lines = vec!["pub const RETIRED_VALUES: &[(&str, &str, &str)] = &[".to_owned()];
-    for item in req_tables(ret, "values") {
+    for item in &ret.values {
         lines.push(format!(
             "    ({}, {}, {}),",
-            rs_str(req_str(item, "key")),
-            rs_str(req_str(item, "old")),
-            rs_str(req_str(item, "current"))
+            rs_str(&item.key),
+            rs_str(&item.old),
+            rs_str(&item.current)
         ));
     }
     lines.push("];".to_owned());
     lines.push("pub const RENAMED_KEYS: &[(&str, &str)] = &[".to_owned());
-    for item in req_tables(ret, "renamed") {
+    for item in &ret.renamed {
         lines.push(format!(
             "    ({}, {}),",
-            rs_str(req_str(item, "old")),
-            rs_str(req_str(item, "current"))
+            rs_str(&item.old),
+            rs_str(&item.current)
         ));
     }
     lines.push("];".to_owned());
     lines.push("pub const LIBRARY_PREFIXES: &[&str] = &[".to_owned());
-    for p in req_str_vec(ret, "library_prefixes") {
+    for p in &ret.library_prefixes {
         lines.push(format!("    {},", rs_str(p)));
     }
     lines.push("];".to_owned());
-    let hist: Vec<String> = req_str_vec(ret, "library_history_prefixes")
+    let hist: Vec<String> = ret
+        .library_history_prefixes
         .iter()
         .map(|s| rs_str(s))
         .collect();
@@ -579,60 +894,50 @@ fn render_retired(cat: &Table) -> String {
         hist.join(", ")
     ));
     lines.push("pub const LIBRARY_SYNC_OPTIONS: &[(&str, &str, &[&str])] = &[".to_owned());
-    for item in req_tables(ret, "library_sync_options") {
-        let scope = if req_str(item, "scope") == "all" {
+    for item in &ret.library_sync_options {
+        let scope = if item.scope == "all" {
             "LIBRARY_PREFIXES"
         } else {
             "LIBRARY_HISTORY_PREFIXES"
         };
         lines.push(format!(
             "    ({}, {}, {scope}),",
-            rs_str(req_str(item, "option")),
-            rs_str(req_str(item, "default"))
+            rs_str(&item.option),
+            rs_str(&item.default)
         ));
     }
     lines.push("];".to_owned());
     lines.push("pub const REMOVED_KEYS: &[&str] = &[".to_owned());
-    for k in req_str_vec(ret, "removed") {
+    for k in &ret.removed {
         lines.push(format!("    {},", rs_str(k)));
     }
     lines.push("];".to_owned());
-    let rpref: Vec<String> = req_str_vec(ret, "removed_prefixes")
-        .iter()
-        .map(|s| rs_str(s))
-        .collect();
+    let rpref: Vec<String> = ret.removed_prefixes.iter().map(|s| rs_str(s)).collect();
     lines.push(format!(
         "pub const REMOVED_PREFIXES: &[&str] = &[{}];",
         rpref.join(", ")
     ));
     lines.push("pub const FOLDED_KEYS: &[&str] = &[".to_owned());
-    for k in req_str_vec(ret, "folded") {
+    for k in &ret.folded {
         lines.push(format!("    {},", rs_str(k)));
     }
     lines.push("];".to_owned());
     lines.push("pub const MIN_QP: &[(&str, i64)] = &[".to_owned());
-    for item in req_tables(ret, "min_qp") {
-        lines.push(format!(
-            "    ({}, {}),",
-            rs_str(req_str(item, "key")),
-            req_int(item, "default")
-        ));
+    for item in &ret.min_qp {
+        lines.push(format!("    ({}, {}),", rs_str(&item.key), item.default));
     }
     lines.push("];".to_owned());
-    let rapp: Vec<String> = req_str_vec(ret, "removed_app_keys")
-        .iter()
-        .map(|s| rs_str(s))
-        .collect();
+    let rapp: Vec<String> = ret.removed_app_keys.iter().map(|s| rs_str(s)).collect();
     lines.push(format!(
         "pub const REMOVED_APP_KEYS: &[&str] = &[{}];",
         rapp.join(", ")
     ));
     lines.push("pub const RENAMED_APP_SWITCHES: &[(&str, &str)] = &[".to_owned());
-    for item in req_tables(ret, "renamed_app_switches") {
+    for item in &ret.renamed_app_switches {
         lines.push(format!(
             "    ({}, {}),",
-            rs_str(req_str(item, "old")),
-            rs_str(req_str(item, "current"))
+            rs_str(&item.old),
+            rs_str(&item.current)
         ));
     }
     lines.push("];".to_owned());
@@ -642,9 +947,12 @@ fn render_retired(cat: &Table) -> String {
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    let (cat, files) = load_split(Path::new("settings.toml"), Path::new("settings.d"));
-    let _ = SOURCES.set(files);
+    let base = Path::new("settings.toml");
+    let (cat, base_raw, settings) = load_catalog(base, Path::new("settings.d"));
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
-    write_if_changed(&out_dir.join("catalog_gen.rs"), &render_catalog(&cat));
-    write_if_changed(&out_dir.join("retired_gen.rs"), &render_retired(&cat));
+    write_if_changed(
+        &out_dir.join("catalog_gen.rs"),
+        &render_catalog(base, &base_raw, &cat, &settings),
+    );
+    write_if_changed(&out_dir.join("retired_gen.rs"), &render_retired(&cat.retired));
 }
